@@ -1,0 +1,122 @@
+import { expect, test } from "../fixtures";
+import {
+  agentNeeds,
+  cliItems,
+  cliRecord,
+  needsWithRefusals,
+  personAt,
+  signInNeeds,
+  spaceWith,
+  toolRecord,
+  toolRefusal,
+  toolWrite,
+  type TaskRecord,
+} from "../flows";
+
+interface Shown extends TaskRecord {
+  readonly files: readonly {
+    readonly file_name: string;
+    readonly agent_name: string;
+  }[];
+}
+
+test("core/spaces/tasks: Record progress with checkpoints", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  const org = await target.makeOrg(1);
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org },
+      ...signInNeeds,
+      "surface.web_api",
+      ...agentNeeds,
+    ))
+  ) {
+    return;
+  }
+
+  const person = personAt(org, 0);
+  const session = await signIn(org, person);
+  const space = await spaceWith(session, `Checkpoints ${person.username}`);
+  const laptop = await connect(org, person, "Laptop agent");
+  const server = await connect(org, person, "Server agent");
+
+  const { task_id, key } =
+    await test.step("an agent records its work", async () => {
+      const task = toolRecord<{ task_id: string; key: string }>(
+        await toolWrite(laptop, "create_task", {
+          space_id: space.id,
+          title: "Migrate the docs",
+        }),
+      );
+      toolRecord(
+        await toolWrite(laptop, "add_checkpoint", {
+          task_id: task.task_id,
+          content: "Moved the guides",
+        }),
+      );
+      const notes = "Guides moved; reference next.";
+      toolRecord(
+        await toolWrite(laptop, "upload_file", {
+          task_id: task.task_id,
+          name: "progress.md",
+          description: "What has moved so far",
+          size: Buffer.byteLength(notes),
+          content: notes,
+          encoding: "utf-8",
+        }),
+      );
+      return task;
+    });
+
+  await test.step("the person's other agent can't write to it", async () => {
+    // TODO(#656): Check that the other agent cannot take over the task.
+    toolRefusal(
+      await toolWrite(server, "add_checkpoint", {
+        task_id,
+        content: "Started the reference",
+      }),
+    );
+    const notes = "Reference migration notes";
+    toolRefusal(
+      await toolWrite(server, "upload_file", {
+        task_id,
+        name: "notes.md",
+        description: "Notes on the reference",
+        size: Buffer.byteLength(notes),
+        content: notes,
+        encoding: "utf-8",
+      }),
+    );
+    toolRecord(
+      await toolWrite(laptop, "add_checkpoint", {
+        task_id,
+        content: "Moved the reference",
+      }),
+    );
+  });
+
+  await test.step("the person reads where the work stands", async () => {
+    // TODO(#658): Read the same checkpoints from MCP when it lists newest first.
+    const outline = cliItems<{ agent_name: string; content: string }>(
+      await session.cli.run("task", "outline", key, "--space", space.slug),
+    );
+    expect(
+      outline.map(({ agent_name, content }) => [agent_name, content]),
+    ).toEqual([
+      ["Laptop agent", "Moved the guides"],
+      ["Laptop agent", "Moved the reference"],
+    ]);
+    const shown = cliRecord<Shown>(
+      await session.cli.run("task", "show", key, "--space", space.slug),
+    );
+    expect(shown.state).toBe("working");
+    expect(
+      shown.files.map(({ file_name, agent_name }) => [file_name, agent_name]),
+    ).toEqual([["progress.md", "Laptop agent"]]);
+  });
+});

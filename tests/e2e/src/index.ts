@@ -13,17 +13,26 @@ export {
   cliItems,
   cliRecord,
   cliRefusal,
+  createEntry,
   needsAll,
+  needsWithRefusals,
+  onlyProposal,
   personAt,
+  proposeEntryChange,
+  showEntry,
   signInNeeds,
   spaceWith,
   toolRecord,
   toolRefusal,
   toolWrite,
   type AddedRole,
+  type EntryRecord,
+  type ProposalRecord,
+  type RequestRecord,
   type Space,
+  type TaskRecord,
 } from "./flows";
-export type { Agent, ToolResult } from "./mcp";
+export { McpAuthenticationChallenge, type Agent, type ToolResult } from "./mcp";
 export { CliCodePage } from "./pages/cli-code";
 export { ConsentPage } from "./pages/consent";
 export { SignInPage } from "./pages/sign-in";

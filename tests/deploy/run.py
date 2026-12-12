@@ -20,6 +20,7 @@ from pathlib import Path
 from artifacts import NATIVE_ARCHIVES, TARGET
 
 
+# TODO(#468): run the @lorebay/e2e journeys, which bring their own people, from the client image.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
 from people import create_journey_people
 
@@ -403,8 +404,8 @@ class Suite:
         self.copy(self.root / "authority.pem", name, "/inputs/authority.pem")
         self.copy(self.root / "lorebay/lorebay", name, "/usr/local/bin/lorebay")
         self.copy(HERE / "fixtures.py", name, "/fixtures.py")
-        self.copy(HERE.parent / "common/clients.py", name, "/common/clients.py")
         # TODO(#468): run the @lorebay/e2e journeys from this client image.
+        self.copy(HERE.parent / "common/clients.py", name, "/common/clients.py")
         self.copy(HERE.parent / "e2e/journeys.py", name, "/journeys.py")
         self.execute(name, "certutil", "-N", "--empty-password", "-d", "sql:/root/.pki/nssdb")
         self.execute(

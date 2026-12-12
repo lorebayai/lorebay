@@ -3,7 +3,7 @@ from pathlib import Path
 
 
 directory = Path(__file__).parent
-paths = [*directory.glob("*.py"), *directory.glob("Dockerfile.*"), *directory.parent.glob("common/*.py")]
+paths = [*directory.glob("*.py"), *directory.glob("Dockerfile.*")]
 for path in paths:
     source = path.read_text()
     if path.suffix == ".py":

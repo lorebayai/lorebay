@@ -7,6 +7,8 @@ export interface CliProblem {
   readonly code: string;
   readonly exit_code: number;
   readonly detail: string;
+  /** The HTTP status from a server problem. */
+  readonly status?: number;
   readonly errors?: readonly unknown[];
 }
 

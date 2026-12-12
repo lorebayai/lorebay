@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
 
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import type { Discovery } from "@lorebay/web/api";
 
+import { at } from "./address";
 import type { Capability } from "./capabilities";
 import type { CliResult } from "./cli";
-import { needs, type Session } from "./fixtures";
+import { needs, test, type Session } from "./fixtures";
 import type { Agent, ToolResult } from "./mcp";
+import { CliCodePage } from "./pages/cli-code";
+import { SignInPage } from "./pages/sign-in";
 import type { Org, Person } from "./target";
 
 /** The record a successful CLI command printed first. */
@@ -25,10 +29,12 @@ export function cliItems<T>(result: CliResult): T[] {
   ) as T[];
 }
 
-/** Expects a CLI command the server refused to exit with a printed problem. */
+/** Expects a CLI command to exit with a 4xx problem from the server. */
 export function cliRefusal(result: CliResult): void {
   expect(result.exitCode).not.toBe(0);
-  expect(result.problem).toBeDefined();
+  const status = result.problem?.status;
+  expect(status).toBeGreaterThanOrEqual(400);
+  expect(status).toBeLessThan(500);
 }
 
 /** The structured content of a tool call that succeeded. */
@@ -63,9 +69,71 @@ export const signInNeeds = [
 /** The capabilities `connect` and an agent's tool calls use. */
 export const agentNeeds = ["surface.oauth", "surface.mcp"] as const;
 
+function missingNeeds(capabilities: readonly Capability[]): Capability[] {
+  return capabilities.filter((capability) => !needs(capability));
+}
+
 /** Whether discovery lists every capability; each missing one is recorded as the journey's absent branch. */
 export function needsAll(...capabilities: readonly Capability[]): boolean {
-  return capabilities.map((capability) => needs(capability)).every(Boolean);
+  return missingNeeds(capabilities).length === 0;
+}
+
+/** Records every missing need and checks its documented refusal where the target's public surfaces can expose it. */
+export async function needsWithRefusals(
+  {
+    discovery,
+    page,
+    org,
+  }: { readonly discovery: Discovery; readonly page: Page; readonly org: Org },
+  ...capabilities: readonly Capability[]
+): Promise<boolean> {
+  const missing =
+    await test.step("reads gates from discovery capabilities", () =>
+      missingNeeds(capabilities));
+  if (missing.length === 0) return true;
+
+  const { api, mcp, web } = discovery.bases;
+  const post = {
+    method: "POST",
+    credentials: "omit",
+    redirect: "manual",
+  } as const;
+  if (missing.includes("surface.mcp")) {
+    await test.step("the unreleased MCP surface refuses a call", async () => {
+      expect((await fetch(at(mcp, org.slug), post)).status).toBe(501);
+    });
+  }
+  if (missing.includes("surface.web_api")) {
+    await test.step("the unreleased Web API refuses a space write", async () => {
+      const response = await fetch(
+        at(api, `v1/namespaces/${org.slug}/spaces`),
+        post,
+      );
+      expect(response.status).toBe(501);
+    });
+  }
+  if (missing.includes("surface.oauth")) {
+    await test.step("the unreleased OAuth surface refuses registration", async () => {
+      expect((await fetch(at(api, "oauth/register"), post)).status).toBe(501);
+    });
+  }
+  if (!missing.includes("surface.sign_in")) {
+    const signInPage = new SignInPage(page, web);
+    if (missing.includes("sign_in_methods.password")) {
+      await test.step("the sign-in page omits password sign-in", async () => {
+        await signInPage.open();
+        await signInPage.expectPasswordUnavailable();
+      });
+    } else if (missing.includes("surface.cli_sign_in")) {
+      await test.step("the unreleased CLI code page shows the link notice", async () => {
+        const person = personAt(org, 0);
+        await signInPage.signIn(person.username, person.password);
+        const codePage = await page.context().newPage();
+        await new CliCodePage(codePage, web).expectUnavailable();
+      });
+    }
+  }
+  return false;
 }
 
 /** The org's person at `index`, for journeys that name each person. */
@@ -113,4 +181,96 @@ export async function spaceWith(
     cliRecord(added);
   }
   return space;
+}
+
+/** The task fields journeys read, as MCP prints them. */
+export interface TaskRecord {
+  readonly task_id: string;
+  readonly key: string;
+  readonly title: string;
+  readonly state: string;
+  readonly person: string;
+  readonly holder: string | null;
+  readonly agent_name: string | null;
+  readonly state_reason: string | null;
+  readonly result: string;
+  readonly result_version: number;
+}
+
+/** One proposal of a Knowledge request. */
+export interface ProposalRecord {
+  readonly id: string;
+  readonly revision: number;
+}
+
+/** The request fields journeys read, as MCP and the CLI print them. */
+export interface RequestRecord {
+  readonly id: string;
+  readonly key: string;
+  readonly proposals: readonly ProposalRecord[];
+}
+
+/** The only proposal of a request that asks for one change. */
+export function onlyProposal(request: RequestRecord): ProposalRecord {
+  expect(request.proposals).toHaveLength(1);
+  const [proposal] = request.proposals;
+  if (!proposal) throw new Error("The request has no proposal");
+  return proposal;
+}
+
+/** A Knowledge entry's fields journeys read, as the CLI prints them. */
+export interface EntryRecord {
+  readonly id: string;
+  readonly key: string;
+  readonly version: number;
+  readonly content: string;
+}
+
+export async function createEntry(
+  session: Session,
+  space: Space,
+  path: string,
+  summary: string,
+  content: string,
+): Promise<EntryRecord> {
+  return cliRecord<EntryRecord>(
+    await session.cli.run(
+      "knowledge",
+      "create",
+      path,
+      "--space",
+      space.slug,
+      "--summary",
+      summary,
+      "--content",
+      content,
+    ),
+  );
+}
+
+export async function showEntry(
+  session: Session,
+  space: Space,
+  key: string,
+): Promise<EntryRecord> {
+  return cliRecord<EntryRecord>(
+    await session.cli.run("knowledge", "show", key, "--space", space.slug),
+  );
+}
+
+export async function proposeEntryChange(
+  agent: Agent,
+  taskId: string,
+  entryId: string,
+  content: string,
+): Promise<RequestRecord> {
+  // TODO(#660): Supply the entry version and an agent rationale when the proposal tool takes them.
+  return toolRecord<RequestRecord>(
+    await toolWrite(agent, "create_request", {
+      task_id: taskId,
+      action: "change",
+      target_entry_id: entryId,
+      content,
+    }),
+  );
 }

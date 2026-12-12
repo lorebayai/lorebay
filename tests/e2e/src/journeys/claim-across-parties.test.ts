@@ -1,0 +1,115 @@
+import { expect, test } from "../fixtures";
+import {
+  agentNeeds,
+  cliItems,
+  cliRecord,
+  needsWithRefusals,
+  personAt,
+  signInNeeds,
+  spaceWith,
+  toolRecord,
+  toolRefusal,
+  toolWrite,
+  type TaskRecord,
+} from "../flows";
+
+test("core/spaces/tasks: Claim planned work without colliding", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  const org = await target.makeOrg(2);
+  if (
+    !(await needsWithRefusals(
+      { discovery, page, org },
+      ...signInNeeds,
+      "surface.web_api",
+      ...agentNeeds,
+    ))
+  ) {
+    return;
+  }
+
+  const owner = personAt(org, 0);
+  const teammate = personAt(org, 1);
+  const session = await signIn(org, owner);
+  const space = await spaceWith(session, `Claims ${owner.username}`, [
+    [teammate, "contributor"],
+  ]);
+  const planner = await connect(org, owner, "Planner");
+  const worker = await connect(org, teammate, "Worker");
+
+  const { task_id, key } =
+    await test.step("an agent plans a task while it works", async () => {
+      // TODO(#656): Cover agent-only planning with a plan linked to the planner's working task.
+      toolRecord(
+        await toolWrite(planner, "create_task", {
+          space_id: space.id,
+          title: "Prepare the release",
+        }),
+      );
+      const planned = toolRecord<{ task_id: string; key: string }>(
+        await toolWrite(planner, "create_task", {
+          space_id: space.id,
+          title: "Write the release notes",
+          planned: true,
+        }),
+      );
+      const read = toolRecord<TaskRecord>(
+        await planner.call("get_task", { task_id: planned.task_id }),
+      );
+      expect(read.state).toBe("planned");
+      return planned;
+    });
+
+  await test.step("another party's agent finds and claims it", async () => {
+    const teammateSession = await signIn(org, teammate);
+    const { caller_person } = cliRecord<{ caller_person: string }>(
+      await teammateSession.cli.run("space", "show", space.slug),
+    );
+    const planned = toolRecord<{ data: TaskRecord[] }>(
+      await worker.call("list_tasks", { space_id: space.id, state: "planned" }),
+    );
+    expect(planned.data.map((task) => task.task_id)).toContain(task_id);
+    expect(
+      toolRecord<TaskRecord>(
+        await toolWrite(worker, "claim_task", { task_id }),
+      ),
+    ).toMatchObject({
+      state: "working",
+      holder: "Worker",
+      person: caller_person,
+    });
+  });
+
+  await test.step("the planner's agent can't take it or write to it", async () => {
+    toolRefusal(await toolWrite(planner, "claim_task", { task_id }));
+    toolRefusal(
+      await toolWrite(planner, "add_checkpoint", {
+        task_id,
+        content: "Drafted",
+      }),
+    );
+    toolRecord(
+      await toolWrite(worker, "add_checkpoint", {
+        task_id,
+        content: "Drafted the notes",
+      }),
+    );
+  });
+
+  // TODO(#656): Cover claims staying held when agents cannot release tasks.
+  await test.step("one holder and its work", async () => {
+    expect(
+      toolRecord<TaskRecord>(await worker.call("get_task", { task_id })).holder,
+    ).toBe("Worker");
+    const outline = cliItems<{ agent_name: string; content: string }>(
+      await session.cli.run("task", "outline", key, "--space", space.slug),
+    );
+    expect(
+      outline.map(({ agent_name, content }) => [agent_name, content]),
+    ).toEqual([["Worker", "Drafted the notes"]]);
+  });
+});

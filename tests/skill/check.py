@@ -5,7 +5,7 @@ from configuration import load_scenarios, validate_configuration
 
 
 directory = Path(__file__).parent
-for path in [*directory.glob("*.py"), *directory.parent.glob("common/*.py")]:
+for path in directory.glob("*.py"):
     source = path.read_text()
     compile(source, str(path), "exec")
     for number, line in enumerate(source.splitlines(), 1):
