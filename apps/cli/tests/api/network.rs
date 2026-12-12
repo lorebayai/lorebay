@@ -135,6 +135,7 @@ async fn space_create_retries_in_progress_write_until_deadline() {
     let proxy = Proxy::start().await;
     proxy.login().await;
     for (fault, seconds, name) in [
+        (WRITE_IN_PROGRESS_ZERO, 1, "Zero retry"),
         (WRITE_IN_PROGRESS, 4, "Explicit retry"),
         (WRITE_IN_PROGRESS_DEFAULT, 1, "Default retry"),
         (WRITE_IN_PROGRESS_DEADLINE, 60, "Deadline retry"),
@@ -173,13 +174,17 @@ async fn space_create_retries_in_progress_write_until_deadline() {
             assert_success(&output);
             assert_eq!(
                 requests.len(),
-                if fault == WRITE_IN_PROGRESS { 3 } else { 2 }
+                if fault == WRITE_IN_PROGRESS { 4 } else { 2 }
             );
             for repeated in &requests[1..] {
                 assert_eq!(requests[0]["key"], repeated["key"]);
                 assert_eq!(requests[0]["body"], repeated["body"]);
             }
             assert_eq!(requests.last().unwrap()["status"], 201);
+            if fault == WRITE_IN_PROGRESS {
+                assert_eq!(requests[1]["status"], 401);
+                assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 1);
+            }
             assert!(pending_writes(&proxy).is_empty());
         }
     }
@@ -497,6 +502,8 @@ const WRITE_IN_PROGRESS_DEFAULT: u8 = 35;
 const WRITE_IN_PROGRESS_DEADLINE: u8 = 36;
 const WRITE_IN_PROGRESS_AGAIN: u8 = 37;
 const REFRESH_ENDED: u8 = 38;
+const WRITE_IN_PROGRESS_ZERO: u8 = 39;
+const WRITE_UNAUTHORIZED: u8 = 40;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -778,6 +785,13 @@ fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> O
         let response = format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes();
         return Some(response);
     }
+    if take_fault(&state.fault, WRITE_UNAUTHORIZED) {
+        state.fault.store(WRITE_IN_PROGRESS_AGAIN, Ordering::SeqCst);
+        let problem = json!({"code":"auth.unauthorized", "exit_code":3, "status":401,
+            "detail":"Refresh this sign-in."})
+        .to_string();
+        return Some(format!("HTTP/1.1 401 Unauthorized\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes());
+    }
     let fault = state.fault.load(Ordering::SeqCst);
     if headers.contains("idempotency-key: ")
         && [
@@ -785,17 +799,19 @@ fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> O
             WRITE_IN_PROGRESS_DEFAULT,
             WRITE_IN_PROGRESS_DEADLINE,
             WRITE_IN_PROGRESS_AGAIN,
+            WRITE_IN_PROGRESS_ZERO,
         ]
         .contains(&fault)
     {
         if fault == WRITE_IN_PROGRESS {
-            state.fault.store(WRITE_IN_PROGRESS_AGAIN, Ordering::SeqCst);
+            state.fault.store(WRITE_UNAUTHORIZED, Ordering::SeqCst);
         } else if fault != WRITE_IN_PROGRESS_DEADLINE {
             take_fault(&state.fault, fault);
         }
         let retry = match fault {
             WRITE_IN_PROGRESS | WRITE_IN_PROGRESS_AGAIN => "Retry-After: 2\r\n",
             WRITE_IN_PROGRESS_DEADLINE => "Retry-After: 120\r\n",
+            WRITE_IN_PROGRESS_ZERO => "Retry-After: 0\r\n",
             _ => "",
         };
         let problem = json!({"code":"idempotency.in_progress", "exit_code":8,

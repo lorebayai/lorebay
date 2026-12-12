@@ -1,5 +1,6 @@
 use std::env;
 use std::fs;
+use std::future::Future;
 use std::time::{Duration, SystemTime};
 
 use httpdate::parse_http_date;
@@ -18,8 +19,9 @@ use uuid::Uuid;
 
 use crate::constants::{
     CLI_CONNECTION, CLI_CREDENTIALS, CLI_LOGIN_REQUIRED, CLI_USAGE, CLIENT_ID_FIELD, CODE, DETAIL,
-    DEVICE_CODE, DISCOVERY_PATH, ERROR, EXIT_CODE, FAILURE_EXIT, GRANT_TYPE, IDEMPOTENCY_KEY,
-    INVALID_GRANT, LOGIN_REQUIRED_EXIT, REFRESH_TOKEN, RESOURCE, SIGN_IN_PATH,
+    DEVICE_CODE, DISCOVERY_PATH, ERROR, EXIT_CODE, FAILURE_EXIT, GRANT_TYPE,
+    IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY, INVALID_GRANT, LOGIN_REQUIRED_EXIT, REFRESH_TOKEN,
+    RESOURCE, SIGN_IN_PATH,
 };
 
 use crate::credentials::{Bases, CliSignIn, Session, Store, now};
@@ -211,21 +213,22 @@ impl Http {
         mut sign_in: CliSignIn,
         request: &ApiRequest<'_>,
     ) -> Result<Response> {
-        let deadline = Instant::now() + WRITE_RETRY_LIMIT;
+        let mut retry = None;
         let mut refreshed = false;
         if sign_in.expires_at <= now() {
             sign_in = self.refresh_latest(store, &sign_in).await?;
             refreshed = true;
         }
-        let result = self.call(&sign_in, request, deadline).await;
+        let result = self.call(&sign_in, request, &mut retry).await;
         let result = match result {
             Err(error)
                 if error.body()["status"] == StatusCode::UNAUTHORIZED.as_u16()
                     && !error.is_ended()
                     && !refreshed =>
             {
-                sign_in = self.refresh_latest(store, &sign_in).await?;
-                self.call(&sign_in, request, deadline).await
+                sign_in =
+                    within_retry(retry.as_ref(), self.refresh_latest(store, &sign_in)).await?;
+                self.call(&sign_in, request, &mut retry).await
             }
             result => result,
         };
@@ -292,56 +295,69 @@ impl Http {
         &self,
         sign_in: &CliSignIn,
         request: &ApiRequest<'_>,
-        deadline: Instant,
+        retry: &mut Option<WriteRetry>,
     ) -> Result<Response> {
-        let mut last_progress = None;
-        let result = timeout_at(deadline, async {
-            loop {
-                let url = api_url(&sign_in.bases, request.path)?;
-                let call = request;
-                let mut request = self
-                    .client
-                    .request(call.method.clone(), url)
-                    .bearer_auth(sign_in.access_token.expose());
-                if let Some(body) = call.body {
-                    request = request.json(body);
-                }
-                if let Some(write) = call.write {
-                    request = request.header(IDEMPOTENCY_KEY, write.key.to_string());
-                }
-                let response = request.send().await.map_err(Failure::connection)?;
-                if response.status().is_success() {
-                    return Ok(response);
-                }
-                let status = response.status();
-                let delay = retry_after(&response).unwrap_or(Duration::from_secs(1));
-                let error = match decode(
+        loop {
+            let response = within_retry(retry.as_ref(), self.send(sign_in, request)).await?;
+            if response.status().is_success() {
+                return Ok(response);
+            }
+            let status = response.status();
+            let delay = retry_after(&response)
+                .unwrap_or(DEFAULT_WRITE_RETRY_DELAY)
+                .max(DEFAULT_WRITE_RETRY_DELAY);
+            let error = match within_retry(
+                retry.as_ref(),
+                decode(
                     response,
                     &[
                         sign_in.access_token.expose(),
                         sign_in.refresh_token.expose(),
                     ],
-                )
-                .await
-                {
-                    Err(error) => error,
-                    Ok(_) => return Err(invalid_response()),
-                };
-                if call.write.is_none()
-                    || status != StatusCode::SERVICE_UNAVAILABLE
-                    || error.body()[CODE] != "idempotency.in_progress"
-                {
-                    return Err(error);
-                }
-                last_progress = Some(error);
-                sleep(delay).await;
+                ),
+            )
+            .await
+            {
+                Err(error) => error,
+                Ok(_) => return Err(invalid_response()),
+            };
+            if request.write.is_none()
+                || status != StatusCode::SERVICE_UNAVAILABLE
+                || error.body()[CODE] != IDEMPOTENCY_IN_PROGRESS
+            {
+                return Err(error);
             }
-        })
-        .await;
-        result.unwrap_or_else(|_| {
-            Err(last_progress
-                .unwrap_or_else(|| Failure::local(CLI_CONNECTION, "The server request timed out.")))
-        })
+            if let Some(retry) = retry {
+                retry.problem = error.body();
+            } else {
+                *retry = Some(
+                    WriteRetry::builder()
+                        .deadline(Instant::now() + WRITE_RETRY_LIMIT)
+                        .problem(error.body())
+                        .build(),
+                );
+            }
+            within_retry(retry.as_ref(), async {
+                sleep(delay).await;
+                Ok(())
+            })
+            .await?;
+        }
+    }
+
+    async fn send(&self, sign_in: &CliSignIn, request: &ApiRequest<'_>) -> Result<Response> {
+        let url = api_url(&sign_in.bases, request.path)?;
+        let mut outgoing = self
+            .client
+            .request(request.method.clone(), url)
+            .bearer_auth(sign_in.access_token.expose());
+        if let Some(body) = request.body {
+            outgoing = outgoing.json(body);
+        }
+        if let Some(write) = request.write {
+            outgoing = outgoing.header(IDEMPOTENCY_KEY, write.key.to_string());
+        }
+        outgoing.send().await.map_err(Failure::connection)
     }
 }
 
@@ -485,6 +501,7 @@ pub(crate) fn retry_after(response: &Response) -> Option<Duration> {
         })
 }
 
+const DEFAULT_WRITE_RETRY_DELAY: Duration = Duration::from_secs(1);
 const WRITE_RETRY_LIMIT: Duration = Duration::from_secs(60);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -504,6 +521,25 @@ struct ApiRequest<'a> {
 struct Discovery {
     bases: Bases,
     surfaces: Vec<String>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct WriteRetry {
+    deadline: Instant,
+    problem: Value,
+}
+
+async fn within_retry<T>(
+    retry: Option<&WriteRetry>,
+    operation: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    match retry {
+        Some(retry) => timeout_at(retry.deadline, operation)
+            .await
+            .unwrap_or_else(|_| Err(Failure::server(retry.problem.clone()))),
+        None => operation.await,
+    }
 }
 
 fn redact(value: &mut Value, secrets: &[&str]) {

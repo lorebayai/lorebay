@@ -42,11 +42,9 @@ cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' 
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- file download 'acme/team#F-1' --replace
 cargo run -p lorebay-cli -- knowledge list --space acme/team --prefix deploy/
-cargo run -p lorebay-cli -- knowledge list --space acme/team --keyword staging --json
 cargo run -p lorebay-cli -- knowledge show K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- knowledge history 'acme/team#K-1'
 cargo run -p lorebay-cli -- knowledge create deploy/staging.md --space acme/team --summary 'Staging steps' --content '# Staging'
-cargo run -p lorebay-cli -- knowledge create deploy/production.md --space acme/team --summary 'Production steps' --content-file guide.md
 cargo run -p lorebay-cli -- knowledge change K-1 --space acme/team --path deploy/test.md --version 1
 cargo run -p lorebay-cli -- knowledge change K-1 --space acme/team --content-file - --version 2 < guide.md
 cargo run -p lorebay-cli -- knowledge delete K-1 --space acme/team --yes --version 1
