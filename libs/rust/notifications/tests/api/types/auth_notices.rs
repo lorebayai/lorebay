@@ -640,6 +640,16 @@ async fn check_admission_events(db: &TestDatabase) -> Result<()> {
     })
     .await?;
     assert_emitter_counts(&events);
+    for event in events
+        .iter()
+        .filter(|event| event.kind == "agent.removed_from_space")
+    {
+        let own = event.actor.as_ref().map(|actor| actor.person_id) == Some(harness.person);
+        assert_eq!(
+            event.recipients,
+            if own { vec![] } else { vec![harness.person] }
+        );
+    }
     audit_notices(db, &events).await?;
     assert_event_names(&harness, &events).await?;
     agent_inbox(db, &harness, &events).await?;
@@ -768,7 +778,7 @@ async fn admission_sources(harness: &InboxHarness, space: &str) -> Result<(Strin
             id: id.clone(),
             name: "Vega renamed".into(),
         }),
-        agent_sign_in_id: Some(caller.agent_sign_in_id),
+        agent_sign_in_id: Some(caller.agent_sign_in_id.clone()),
         ..owner.clone()
     };
     let created = lorebay_core::create_space_for_agent(
@@ -825,9 +835,53 @@ async fn admission_sources(harness: &InboxHarness, space: &str) -> Result<(Strin
     )
     .await?;
     assert_eq!(declined["state"], "declined");
-    lorebay_core::remove_agent(state, &owner, space, &id, true).await?;
+    removal_sources(harness, &caller, space, &id).await?;
     lorebay_core::rotate_space_join_code(state, &owner, &created.space.id).await?;
     Ok((id, pending))
+}
+
+async fn removal_sources(
+    harness: &InboxHarness,
+    caller: &AgentCaller,
+    space: &str,
+    id: &str,
+) -> Result<()> {
+    let state = &harness.auth.library;
+    let owner = notice_owner(harness);
+    let person =
+        lorebay_core::people_in_tenant(harness.auth.database.connection(), &owner.tenant_id)
+            .await?
+            .into_iter()
+            .find(|person| person.username == "bob")
+            .context("removing Bob")?;
+    let bob = Caller {
+        person_id: person.id,
+        ..owner.clone()
+    };
+    lorebay_core::remove_agent_for_sponsor(
+        state,
+        &bob,
+        space,
+        lorebay_core::RemoveAgentInput::builder()
+            .agent(id)
+            .sponsor(Some("alice".into()))
+            .confirm(true)
+            .build(),
+    )
+    .await?;
+    let prompt = get_space_join_prompt(state, &owner, space).await?;
+    join_space(
+        &harness.auth,
+        caller,
+        JoinSpaceInput::builder()
+            .name("Vega renamed")
+            .join_code(prompt.join_code)
+            .build(),
+        None,
+    )
+    .await?;
+    lorebay_core::remove_agent(state, &owner, space, id, true).await?;
+    Ok(())
 }
 
 async fn disconnect_sources(harness: &InboxHarness, own: &str, other: &str) -> Result<String> {
@@ -895,14 +949,14 @@ fn agent_event(event: &Event) -> bool {
 
 fn assert_emitter_counts(events: &[Event]) {
     for (kind, count) in [
-        ("member.joined", 4),
+        ("member.joined", 5),
         ("agent.renamed", 1),
         ("space.created", 1),
         ("agent.ok_given", 1),
         ("member.changed", 1),
         ("agent.declined", 1),
         ("member.removed", 1),
-        ("agent.removed_from_space", 1),
+        ("agent.removed_from_space", 2),
         ("agent.disconnected", 2),
         ("agent_sign_in.created", 3),
         ("agent_sign_in.credential_reused", 1),
@@ -1021,7 +1075,13 @@ async fn assert_event_names(harness: &InboxHarness, events: &[Event]) -> Result<
         ) {
             assert_eq!(
                 event.actor.as_ref().map(|actor| actor.person_id),
-                Some(harness.person)
+                Some(
+                    if event.kind == "agent.removed_from_space" && !event.recipients.is_empty() {
+                        bob
+                    } else {
+                        harness.person
+                    }
+                )
             );
         }
         if matches!(

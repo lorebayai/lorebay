@@ -500,7 +500,7 @@ async fn complete(
 ) -> Result<()> {
     match kind {
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
-        AGENT_DECLINED => {
+        AGENT_DECLINED | AGENT_REMOVED => {
             if let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
                 && let Some(member) = MemberRepository::builder()
                     .connection(transaction)
@@ -508,7 +508,11 @@ async fn complete(
                     .by_agent(space, agent)
                     .await?
             {
-                event.recipients = vec![member.account_id];
+                if kind == AGENT_DECLINED
+                    || event.actor.as_ref().map(|actor| actor.person_id) != Some(member.account_id)
+                {
+                    event.recipients = vec![member.account_id];
+                }
             }
             Ok(())
         }
