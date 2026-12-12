@@ -13,6 +13,7 @@ use super::access::{
 use super::person_sign_in::cli_host;
 use super::stored::stored_id;
 use crate::OrgTenant;
+use crate::repository::account::AccountRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, Verified};
 
@@ -170,9 +171,19 @@ async fn browser_tenant(
             return Ok(tenant.id);
         }
     }
-    // Other addresses keep the bootstrap org, so the route still answers its own 401 or 404.
-    org_tenant
-        .get()
-        .map(str::to_owned)
-        .ok_or(AccessError::Unauthorized)
+    if let Some(org_id) = org_tenant.get() {
+        match linked_person(transaction, account, org_id).await {
+            Ok(Some(_)) => return Ok(org_id.to_owned()),
+            Ok(None) | Err(TenantError::NotFound) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    // Personal fallback lets routes give the same 404 for foreign and missing namespaces.
+    let account = AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(account)
+        .await?
+        .ok_or(AccessError::Unauthorized)?;
+    Ok(account.namespace_tenant_id.to_string())
 }

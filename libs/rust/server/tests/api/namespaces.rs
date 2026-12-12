@@ -244,6 +244,35 @@ async fn assert_openapi(address: SocketAddr) {
     );
     assert_problem_openapi(&document);
     assert_list_openapi(&document);
+    assert_device_openapi(&document);
+}
+
+fn assert_device_openapi(document: &Value) {
+    let schemas = &document["components"]["schemas"];
+    let decision = &schemas["DeviceDecisionRequest"];
+    assert_eq!(decision["properties"]["namespace"]["type"], "string");
+    assert!(
+        !decision["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("namespace"))
+    );
+    assert_eq!(
+        schemas["DeviceResponse"]["properties"]["namespaces"]["items"]["$ref"],
+        "#/components/schemas/DeviceNamespaceResponse"
+    );
+    for field in ["id", "slug", "name"] {
+        assert_eq!(
+            schemas["DeviceNamespaceResponse"]["properties"][field]["type"],
+            "string"
+        );
+        assert!(
+            schemas["DeviceNamespaceResponse"]["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(field))
+        );
+    }
 }
 
 fn assert_problem_openapi(document: &Value) {

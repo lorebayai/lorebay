@@ -1,6 +1,7 @@
+use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
-    OrgRole, Person, TenantError, TenantKind, lock_tenant_for_write, person_by_id,
-    person_matches_identity, require_live_tenant,
+    OrgRole, Person, Tenant, TenantError, TenantKind, lock_tenant_for_write, person_by_id,
+    person_matches_identity, require_live_tenant, tenants_by_id,
 };
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, TransactionTrait};
@@ -10,7 +11,7 @@ use uuid::Uuid;
 
 use super::account_deletion::refuse_deleted_account;
 use super::token::{Claims, TokenKind};
-use crate::domain::stored::{require_stored_id, stored_id, wire_time};
+use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::account_person;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::{account::AccountRepository, account_person::AccountPersonRepository};
@@ -61,6 +62,102 @@ pub struct PersonCaller {
     pub tenant_kind: TenantKind,
     pub org_role: Option<OrgRole>,
     pub sign_in: PersonSignIn,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ActiveNamespace {
+    pub tenant: Tenant,
+    pub kind: TenantKind,
+    pub org_role: Option<OrgRole>,
+    pub person_id: String,
+    pub joined_at: DateTime<FixedOffset>,
+}
+
+pub(crate) async fn active_account_namespaces(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<Vec<ActiveNamespace>, AccessError> {
+    let account = AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(account_id)
+        .await?
+        .ok_or(AccessError::Unauthorized)?;
+    refuse_deleted_account(transaction, account_id).await?;
+    let links = AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_account(account_id)
+        .await?;
+    let tenant_ids: Vec<_> = links
+        .iter()
+        .map(|link| link.tenant_id.to_string())
+        .collect();
+    let mut tenants = tenants_by_id(transaction, &tenant_ids).await?;
+    let mut namespaces = Vec::with_capacity(links.len());
+    // Core has no cross-tenant batch person read; each link is checked in its tenant.
+    for link in links {
+        let Some(tenant) = tenants.remove(&link.tenant_id.to_string()) else {
+            continue;
+        };
+        if let Some(namespace) =
+            active_namespace(transaction, account.namespace_tenant_id, link, tenant).await?
+        {
+            namespaces.push(namespace);
+        }
+    }
+    namespaces.sort_by(|left, right| {
+        (
+            left.kind != TenantKind::Personal,
+            left.joined_at,
+            &left.tenant.id,
+        )
+            .cmp(&(
+                right.kind != TenantKind::Personal,
+                right.joined_at,
+                &right.tenant.id,
+            ))
+    });
+    Ok(namespaces)
+}
+
+async fn active_namespace(
+    transaction: &DatabaseTransaction,
+    personal_tenant_id: Uuid,
+    link: account_person::Model,
+    tenant: Tenant,
+) -> Result<Option<ActiveNamespace>, AccessError> {
+    let Some(person) = person_by_id(transaction, &tenant.id, &link.person_id.to_string())
+        .await?
+        .filter(|person| person.removed_at.is_none())
+    else {
+        return Ok(None);
+    };
+    let kind = if link.tenant_id == personal_tenant_id {
+        TenantKind::Personal
+    } else {
+        TenantKind::Org
+    };
+    let org_role = if kind == TenantKind::Org {
+        Some(
+            link.role
+                .as_deref()
+                .and_then(OrgRole::parse)
+                .ok_or_else(|| anyhow::anyhow!("missing or invalid org role"))?,
+        )
+    } else {
+        None
+    };
+    Ok(Some(
+        ActiveNamespace::builder()
+            .tenant(tenant)
+            .kind(kind)
+            .org_role(org_role)
+            .person_id(person.id)
+            .joined_at(stored_time(person.created_at)?)
+            .build(),
+    ))
 }
 
 pub(crate) async fn verify_agent(
