@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_core::read_namespace;
+use lorebay_core::{VendorMark, read_namespace};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -164,9 +164,6 @@ pub(crate) async fn create_sign_in(
     let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
     let request: SignInDecisionRequest = read_json(request, &state).await?;
     let mut input = request.request.validate()?;
-    if matches!(request.decision, SignInDecision::Connect) && request.posts.is_none() {
-        return Err(field_problem("posts", "required", "Choose whether this agent posts.").into());
-    }
     input.expected_tenant = Some(tenant.id);
     input.posts = request.posts;
     let (decision, status) = match request.decision {
@@ -196,7 +193,7 @@ fn invalid_parameter(field: &str) -> AuthProblem {
 struct SignInDecisionRequest {
     request: AuthorizationRequest,
     decision: SignInDecision,
-    /// Whether the agent posts. A boolean is required for `connect`.
+    /// Whether the agent posts. A boolean is required for `connect` unless the registered client declared `posts`.
     posts: Option<bool>,
 }
 
@@ -226,20 +223,38 @@ struct SignInRequestResponse {
     posts: bool,
     #[schema(required = true)]
     posts_set_by: Option<&'static str>,
+    #[schema(required = true)]
+    data_terms: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct ToolResponse {
     name: String,
+    #[schema(required = true)]
+    software_id: Option<String>,
+    #[schema(required = true)]
+    version: Option<String>,
     vendor: VendorResponse,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct VendorResponse {
+pub(super) struct VendorResponse {
+    #[schema(required = true)]
+    code: Option<String>,
     name: String,
-    strength: &'static str,
+    strength: String,
+}
+
+impl From<VendorMark> for VendorResponse {
+    fn from(vendor: VendorMark) -> Self {
+        Self::builder()
+            .code(vendor.code.map(str::to_owned))
+            .name(vendor.name)
+            .strength(vendor.strength.as_str().to_owned())
+            .build()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -260,17 +275,16 @@ struct TenantResponse {
 
 impl From<SignInRequestDetails> for SignInRequestResponse {
     fn from(details: SignInRequestDetails) -> Self {
+        let posts = details.authorization.posts;
+        let data_terms = details.authorization.vendor.data_terms;
         Self::builder()
             .kind("first_sign_in")
             .tool(
                 ToolResponse::builder()
-                    .name(details.authorization.client_name.clone())
-                    .vendor(
-                        VendorResponse::builder()
-                            .name(details.authorization.client_name)
-                            .strength("self_described")
-                            .build(),
-                    )
+                    .name(details.authorization.client_name)
+                    .software_id(details.authorization.software_id)
+                    .version(details.authorization.software_version)
+                    .vendor(VendorResponse::from(details.authorization.vendor))
                     .build(),
             )
             .person(
@@ -287,8 +301,9 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
                     .build(),
             )
             .read_only(false)
-            .posts(false)
-            .posts_set_by(None)
+            .posts(posts.unwrap_or(false))
+            .posts_set_by(posts.map(|_| "tool"))
+            .data_terms(data_terms)
             .build()
     }
 }

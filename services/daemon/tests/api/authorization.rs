@@ -50,13 +50,23 @@ async fn get_sign_in_request_returns_tool_person_and_tenant() {
     assert_eq!(
         body,
         json!({
-            "kind": "first_sign_in", "tool": {"name": "Example client", "vendor": {
-                "name": "Example client", "strength": "self_described"}},
+            "kind": "first_sign_in",
+            "tool": {
+                "name": "Example client",
+                "software_id": null,
+                "version": null,
+                "vendor": {
+                    "code": null,
+                    "name": "Example client",
+                    "strength": "self_described"
+                }
+            },
             "person": {"id": person["id"], "name": TEST_USERNAME},
             "tenant": {"id": tenant["id"], "slug": "team", "name": "Team"},
-            "read_only": false, "posts": false, "posts_set_by": null
+            "read_only": false, "posts": false, "posts_set_by": null, "data_terms": null
         })
     );
+    assert_sign_in_request_metadata(&server, &session).await;
     assert_problem(
         server
             .client
@@ -424,7 +434,157 @@ async fn create_sign_in_returns_redirect_with_code_when_person_connects() {
     )
     .await;
     assert_eq!(server.agent_names(&cli).await, ["Example client"]);
+    assert_posting_provenance_decisions(&server, &session, &cli).await;
     server.stop().await;
+}
+
+async fn assert_sign_in_request_metadata(server: &Server, session: &Value) {
+    let cases = [
+        (
+            metadata_registration(
+                "Declared Claude",
+                &[REDIRECT_URI],
+                Some("claude-code"),
+                Some("1.4.0"),
+                Some(("eyJhbGciOiJFUzI1NiJ9.e30.sig", true)),
+            ),
+            REDIRECT_URI,
+            json!({"name": "Declared Claude", "software_id": "claude-code", "version": "1.4.0",
+                "vendor": {"code": "claude", "name": "Claude", "strength": "declared"}}),
+            (true, Some("tool")),
+        ),
+        (
+            metadata_registration(
+                "ChatGPT App",
+                &["https://chatgpt.com/callback"],
+                Some("claude-code"),
+                Some("2026.1"),
+                None,
+            ),
+            "https://chatgpt.com/callback",
+            json!({"name": "ChatGPT App", "software_id": "claude-code", "version": "2026.1",
+                "vendor": {"code": "chatgpt", "name": "ChatGPT", "strength": "verified"}}),
+            (false, None),
+        ),
+        (
+            metadata_registration(
+                "Claude",
+                &["https://chatgpt.com.evil.example/callback"],
+                Some("devin"),
+                None,
+                None,
+            ),
+            "https://chatgpt.com.evil.example/callback",
+            json!({"name": "Claude", "software_id": "devin", "version": null,
+                "vendor": {"code": null, "name": "Claude", "strength": "self_described"}}),
+            (false, None),
+        ),
+        (
+            metadata_registration(
+                "Mixed Redirect App",
+                &["https://chatgpt.com/callback", REDIRECT_URI],
+                Some("chatgpt"),
+                Some("2026.2"),
+                None,
+            ),
+            "https://chatgpt.com/callback",
+            json!({"name": "Mixed Redirect App", "software_id": "chatgpt", "version": "2026.2",
+                "vendor": {"code": "chatgpt", "name": "ChatGPT", "strength": "declared"}}),
+            (false, None),
+        ),
+    ];
+    for case in cases {
+        assert_sign_in_request_case(server, session, case).await;
+    }
+}
+
+fn metadata_registration(
+    client_name: &str,
+    redirect_uris: &[&str],
+    software_id: Option<&str>,
+    software_version: Option<&str>,
+    statement_and_posts: Option<(&str, bool)>,
+) -> Value {
+    let mut body = json!({
+        "client_name": client_name,
+        "redirect_uris": redirect_uris,
+        "token_endpoint_auth_method": "none",
+    });
+    if let Some(id) = software_id {
+        body["software_id"] = json!(id);
+    }
+    if let Some(version) = software_version {
+        body["software_version"] = json!(version);
+    }
+    if let Some((statement, posts)) = statement_and_posts {
+        body["software_statement"] = json!(statement);
+        body["posts"] = json!(posts);
+    }
+    body
+}
+
+async fn assert_sign_in_request_case(
+    server: &Server,
+    session: &Value,
+    (reg, redirect, expected_tool, (posts, posts_set_by)): (
+        Value,
+        &str,
+        Value,
+        (bool, Option<&str>),
+    ),
+) {
+    let client_id = server.register_client_with(reg).await;
+    let query = authorization_request(&client_id, redirect, server);
+    let response = read_request(server, query, Some(session)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["tool"], expected_tool);
+    assert_eq!(body["posts"], posts);
+    assert_eq!(body["posts_set_by"], json!(posts_set_by));
+    assert_eq!(body["data_terms"], Value::Null);
+}
+
+async fn assert_posting_provenance_decisions(server: &Server, session: &Value, cli: &Value) {
+    for (name, override_posts, expected_posts, expected_source) in [
+        ("Tool posts agent", None, true, "tool"),
+        ("Person override agent", Some(false), false, "person"),
+    ] {
+        let client = server
+            .register_client_with(json!({
+                "client_name": name,
+                "redirect_uris": [REDIRECT_URI],
+                "token_endpoint_auth_method": "none",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "software_id": "codex",
+                "software_version": "0.9.0",
+                "posts": true
+            }))
+            .await;
+        let mut req = authorization_request(&client, REDIRECT_URI, server);
+        req["resource"] = json!(format!("https://lorebay.test:8443{}", mcp_path()));
+        req["decision"] = json!("connect");
+        if let Some(posts) = override_posts {
+            req["posts"] = json!(posts);
+        }
+        let query = decide(server, "team", req, session).await;
+        let exchanged = server
+            .exchange_code_at(&client, &query["code"], REDIRECT_URI)
+            .await;
+        assert_eq!(exchanged.status(), StatusCode::OK);
+        let items = list(server, cli, &api("/namespaces/team/agents")).await;
+        let item = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["name"] == name)
+            .unwrap();
+        assert_eq!(item["posts"], expected_posts);
+        assert_eq!(item["posts_set_by"], expected_source);
+        assert_eq!(
+            item["vendor"],
+            json!({"code": "codex", "name": "Codex", "strength": "declared"})
+        );
+    }
 }
 
 #[tokio::test]

@@ -42,8 +42,10 @@ Stories in Storybook
 │ Inbox 3  │ Sign-in & security │ Photo       (M)  [ Change ]                                      │
 │ Feed     │ Notifications      │ Name        [ Maya Chen                      ]                   │
 │ Spaces • │ Appearance         │ Username    lorebay.example.com/[ maya ]                         │
-│ Agents   │ ‹settingsNavItems› │             Old links work until someone else takes it.          │
-│          │                    │             Your agents, tokens and webhooks keep working.       │
+│ Agents   │ ‹settingsNavItems› │             Old links stop working once it changes, and someone  │
+│          │                    │             else can take the old username only once the change  │
+│          │                    │             finishes. Your tokens, webhooks, and agents at the   │
+│          │                    │             new address keep working.                            │
 │          │ DEVELOPER          │ Email       maya@acme.example   [ Change ]                       │
 │          │ Tokens             │             A link goes to the new address to confirm.           │
 │          │ Webhooks           │ Time zone   [ Europe/Berlin ▾ ]  for due times and emails        │

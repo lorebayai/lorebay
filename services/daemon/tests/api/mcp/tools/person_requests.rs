@@ -338,6 +338,31 @@ async fn assert_invalid_person_requests(server: &Server, agent: &Value, task: &V
             "request.invalid_body"
         );
     }
+    for (body, field) in [
+        (
+            json!({"action":"create", "path":"Unused", "summary":"Summary\0", "content":"Content"}),
+            "summary",
+        ),
+        (
+            json!({"action":"create", "path":"Unused", "summary":"Summary", "content":"Content\0"}),
+            "content",
+        ),
+        (
+            json!({"action":"change", "target_entry_id":knowledge_key(1), "summary":"Summary\0"}),
+            "summary",
+        ),
+        (
+            json!({"action":"change", "target_entry_id":knowledge_key(1), "content":"Content\0"}),
+            "content",
+        ),
+    ] {
+        let mut arguments = body;
+        arguments["task_id"] = task["task_id"].clone();
+        let error = call_error(server, agent, "create_request", arguments).await;
+        assert_eq!(error["code"], "request.invalid_body");
+        assert_eq!(error["errors"][0]["field"], field);
+        assert_eq!(error["errors"][0]["message"], "Must not contain NUL bytes.");
+    }
 }
 
 async fn assert_invalid_filters(server: &Server, agent: &Value) {

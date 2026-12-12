@@ -259,7 +259,7 @@ function Profile({ notify }: { notify: Notify }) {
         <SettingsRow
           label="Username"
           value={<Mono>lorebay.example.com/{world.me.personal}</Mono>}
-          hint="Old links work until someone else takes it."
+          hint="Old links stop working once it changes, and someone else can take the old username only once the change finishes. Your tokens, webhooks, and agents at the new address keep working."
           action={
             <OpenButton
               opens="Change username"

@@ -123,6 +123,12 @@ async fn register_client_returns_client_id() {
         ("HTTPS client", "https://client.example/callback"),
     ] {
         let mut expected = registration(name, redirect);
+        if name == "Claude Code (lorebay)" {
+            expected["software_id"] = json!("claude-code");
+            expected["software_version"] = json!("2.1.42");
+            expected["software_statement"] = json!("eyJhbGciOiJFUzI1NiJ9.e30.sig");
+            expected["posts"] = json!(true);
+        }
         let response = register(&server, &expected).await;
         assert_eq!(response.status(), StatusCode::CREATED);
         assert_eq!(response.headers()["content-type"], "application/json");
@@ -236,6 +242,17 @@ async fn register_client_fails_when_registration_metadata_exceeds_limits() {
         "Expected a JSON client registration object.",
     )
     .await;
+    for field in ["software_id", "software_version", "software_statement"] {
+        let mut blank = registration("Codex", "http://127.0.0.1:46137/callback");
+        blank[field] = json!("   ");
+        assert_error(
+            register(&server, &blank).await,
+            StatusCode::BAD_REQUEST,
+            "invalid_client_metadata",
+            "Unsupported or invalid client metadata.",
+        )
+        .await;
+    }
     body.as_object_mut().unwrap().remove("padding");
     body["client_name"] = json!("x".repeat(256));
     body["redirect_uris"] = json!(

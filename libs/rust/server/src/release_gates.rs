@@ -106,8 +106,6 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("knowledge_view"), true),
     (Surface("library_view"), true),
     (Surface("personal_spaces"), false),
-    (Surface("previews"), true),
-    (Surface("rich_previews"), true),
     (Surface("web_uploads"), true),
     (Surface("trim"), true),
 ];

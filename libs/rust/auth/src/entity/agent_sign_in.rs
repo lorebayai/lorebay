@@ -13,6 +13,18 @@ pub struct Model {
     pub oauth_client_id: Uuid,
     #[sea_orm(column_type = "Text", unique_key = "agent_sign_in_account_name")]
     pub name: String,
+    #[sea_orm(column_type = "Text")]
+    pub tool_name: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub tool_code: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub software_version: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub vendor_code: Option<String>,
+    #[sea_orm(column_type = "Text")]
+    pub vendor_name: String,
+    #[sea_orm(column_type = "Text")]
+    pub vendor_strength: String,
     pub posts: bool,
     #[sea_orm(column_type = "Text", nullable)]
     pub posts_source: Option<String>,

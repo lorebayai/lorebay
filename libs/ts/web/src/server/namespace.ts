@@ -12,7 +12,6 @@ import { isReleased, releasedSurfaces } from "../capabilities";
 import type { Bases } from "../host";
 import { liveSlug } from "../live/scope";
 import { isReserved, routePath } from "../routes";
-import { firstPathSegment } from "../routes/namespace";
 import { namespaceHeader, requestAddress, webAddress } from "./address";
 import { call, WebApiError } from "./caller";
 import { readDiscovery } from "./discovery";
@@ -85,27 +84,6 @@ async function lostAddress(
   address.searchParams.set("notice", "lost");
   address.searchParams.set("org", lost);
   return address.href;
-}
-
-function movedAddress(
-  bases: Bases,
-  path: string,
-  from: string,
-  to: string,
-): string {
-  const base = new URL(bases.web);
-  const target = new URL(base.origin + path);
-  const prefix = base.pathname.replace(/\/+$/, "");
-  const addressPrefix = target.pathname.startsWith(`${prefix}/`) ? prefix : "";
-  const localPath = target.pathname.slice(addressPrefix.length);
-  const [, , ...rest] = localPath.split("/");
-  if (firstPathSegment(localPath) === from) {
-    target.pathname = `${addressPrefix}/${[encodeURIComponent(to), ...rest].join("/")}`;
-  } else {
-    target.searchParams.set("namespace", to);
-  }
-  target.searchParams.set("notice", "moved");
-  return target.href;
 }
 
 type NamespaceResolution =
@@ -187,11 +165,6 @@ export async function resolveNamespace(
 
   try {
     const namespace = await read(slug);
-    if (namespace.slug !== slug)
-      return {
-        kind: "move",
-        address: movedAddress(bases, address, slug, namespace.slug),
-      };
     return {
       kind: "current",
       namespace: { ...namespace, permissions: new Set(namespace.permissions) },
