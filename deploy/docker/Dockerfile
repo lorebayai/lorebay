@@ -4,7 +4,6 @@ RUN npm install --global pnpm@12.21.0
 WORKDIR /repo
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/app/package.json apps/app/
-COPY libs/ts/mcp/package.json libs/ts/mcp/
 COPY libs/ts/ui/package.json libs/ts/ui/
 COPY libs/ts/web/package.json libs/ts/web/
 COPY tests/e2e/package.json tests/e2e/

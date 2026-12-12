@@ -6,6 +6,16 @@ workspace:
   inheritedTasks:
     include: []
 
+fileGroups:
+  entities:
+    - "ci/generate-entities.sh"
+    - "libs/rust/server/scripts/entity-generation.sh"
+    - "libs/rust/*/src/migration/**/*"
+    - "libs/rust/server/src/**/*"
+    - "libs/rust/database/src/**/*"
+    - "**/Cargo.toml"
+    - "Cargo.lock"
+
 tasks:
   lint:
     toolchains: ["javascript", "node", "typescript"]
@@ -14,11 +24,119 @@ tasks:
       prettier --check .
       eslint --max-warnings 0 .
       lychee --offline '**/*.md'
-    deps: ["libs/ts/ui:tokens", "apps/app:typegen"]
+    deps: ["@lorebay/ui:tokens", "@lorebay/app:typegen"]
     options:
       cache: false
       # The task declares no inputs, so only `always` runs it on every pull request.
       runInCI: "always"
+  crate-layers:
+    toolchains: ["system"]
+    command: "bash .moon/check-layers.sh"
+    inputs:
+      - ".moon/check-layers.sh"
+      - ".moon/layers.toml"
+      - "**/Cargo.toml"
+  request-card:
+    toolchains: ["javascript", "node", "typescript"]
+    command: "node .moon/check-request-card.mjs"
+    inputs:
+      - ".moon/check-request-card.mjs"
+      - "libs/rust/mcp/src/request-card.html"
+      - ".prettierrc.json"
+      - "eslint.base.js"
+      - "tsconfig.base.json"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+  generate-entities-auth:
+    toolchains: ["system"]
+    command: "bash ci/generate-entities.sh auth"
+    inputs:
+      - "@group(entities)"
+      - "libs/rust/auth/entity-tables.txt"
+      - "libs/rust/auth/src/entity/**/*"
+    options:
+      cache: false
+      runInCI: false
+  entities-check-auth:
+    extends: "generate-entities-auth"
+    args: ["--check"]
+    options:
+      runInCI: true
+  generate-entities-core:
+    toolchains: ["system"]
+    command: "bash ci/generate-entities.sh core"
+    inputs:
+      - "@group(entities)"
+      - "libs/rust/core/entity-tables.txt"
+      - "libs/rust/core/src/entity/**/*"
+    options:
+      cache: false
+      runInCI: false
+  entities-check-core:
+    extends: "generate-entities-core"
+    args: ["--check"]
+    options:
+      runInCI: true
+  generate-entities-live:
+    toolchains: ["system"]
+    command: "bash ci/generate-entities.sh live"
+    inputs:
+      - "@group(entities)"
+      - "libs/rust/live/entity-tables.txt"
+      - "libs/rust/live/src/entity/**/*"
+    options:
+      cache: false
+      runInCI: false
+  entities-check-live:
+    extends: "generate-entities-live"
+    args: ["--check"]
+    options:
+      runInCI: true
+  generate-entities-notifications:
+    toolchains: ["system"]
+    command: "bash ci/generate-entities.sh notifications"
+    inputs:
+      - "@group(entities)"
+      - "libs/rust/notifications/entity-tables.txt"
+      - "libs/rust/notifications/src/entity/**/*"
+    options:
+      cache: false
+      runInCI: false
+  entities-check-notifications:
+    extends: "generate-entities-notifications"
+    args: ["--check"]
+    options:
+      runInCI: true
+  generate-entities-server:
+    toolchains: ["system"]
+    command: "bash ci/generate-entities.sh server"
+    inputs:
+      - "@group(entities)"
+      - "libs/rust/server/entity-tables.txt"
+    options:
+      cache: false
+      runInCI: false
+  entities-check-server:
+    extends: "generate-entities-server"
+    args: ["--check"]
+    options:
+      runInCI: true
+  generate-entities-storage:
+    toolchains: ["system"]
+    command: "bash ci/generate-entities.sh storage"
+    inputs:
+      - "@group(entities)"
+      - "libs/rust/storage/entity-tables.txt"
+      - "libs/rust/storage/src/entity/**/*"
+    options:
+      cache: false
+      runInCI: false
+  entities-check-storage:
+    extends: "generate-entities-storage"
+    args: ["--check"]
+    options:
+      runInCI: true
   integration-batch:
     toolchains: ["system"]
     command: "python3 -B .moon/integration-batch.py integration"
