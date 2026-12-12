@@ -347,7 +347,65 @@ async fn assert_waiting_page(
         assert!(next.get(field).is_none());
     }
     assert_ne!(page["items"][0]["id"], next["items"][0]["id"]);
+    assert_namespace_list(server, alice, &human_bob, &page["counts"]).await;
     cursor.to_owned()
+}
+
+async fn assert_namespace_list(server: &Server, alice: &Value, bob: &Value, counts: &Value) {
+    let team_ns = list_page(server, alice, "/v1/namespaces/team", &[]).await;
+    let first = list_page(server, alice, "/v1/namespaces", &[("limit", "1")]).await;
+    let alice_items = first["items"].as_array().unwrap();
+    assert_eq!(alice_items.len(), 1);
+    assert_namespace_row(&alice_items[0], "alice", "alice", ("personal", None), 0);
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let second = list_page(
+        server,
+        alice,
+        "/v1/namespaces",
+        &[("limit", "1"), ("cursor", cursor)],
+    )
+    .await;
+    assert_eq!(second["next_cursor"], Value::Null);
+    let second_items = second["items"].as_array().unwrap();
+    assert_eq!(second_items.len(), 1);
+    assert_eq!(second_items[0]["id"], team_ns["id"]);
+    let total: u64 = counts
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|count| count.as_u64().unwrap())
+        .sum();
+    assert_eq!(total, 12);
+    assert_namespace_row(
+        &second_items[0],
+        "team",
+        "Team",
+        ("org", Some("member")),
+        total,
+    );
+    let bob_page = list_page(server, bob, "/v1/namespaces", &[]).await;
+    assert_eq!(bob_page["next_cursor"], Value::Null);
+    let bob_items = bob_page["items"].as_array().unwrap();
+    assert_eq!(bob_items.len(), 2, "{bob_page}");
+    assert_namespace_row(&bob_items[0], "bob", "bob", ("personal", None), 0);
+    assert_eq!(bob_items[1]["id"], team_ns["id"]);
+    assert_namespace_row(&bob_items[1], "team", "Team", ("org", Some("member")), 0);
+}
+
+fn assert_namespace_row(
+    item: &Value,
+    slug: &str,
+    name: &str,
+    (kind, role): (&str, Option<&str>),
+    waiting: u64,
+) {
+    assert!(Uuid::parse_str(item["id"].as_str().unwrap()).is_ok());
+    assert_eq!(item["slug"], slug);
+    assert_eq!(item["name"], name);
+    assert_eq!(item["kind"], kind);
+    assert_eq!(item["role"], role.map_or(Value::Null, Value::from));
+    assert!(DateTime::parse_from_rfc3339(item["joined_at"].as_str().unwrap()).is_ok());
+    assert_eq!(item["waiting"], waiting);
 }
 
 async fn assert_also_decide(server: &Server, bob: &Value) {

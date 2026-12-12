@@ -4,6 +4,7 @@ use axum::routing::{delete, get, patch, post};
 use lorebay_http::idempotency_layer;
 
 use crate::AuthState;
+use crate::me::namespaces;
 
 pub use openapi::openapi;
 
@@ -13,6 +14,7 @@ where
     S: Clone + Send + Sync + 'static,
 {
     Router::new()
+        .route("/namespaces", get(namespaces::list))
         .route("/namespaces/{namespace}/agents", get(agents::list))
         .route(
             "/namespaces/{namespace}/agents/{agent}/disconnect",

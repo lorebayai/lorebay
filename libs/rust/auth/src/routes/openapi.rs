@@ -5,10 +5,11 @@ use utoipa::openapi::OpenApi as Document;
 use super::{
     agents, authorization, device_sign_in, people, sessions, setup_links, username, users,
 };
-use crate::me;
+use crate::me::{self, namespaces};
 
 #[derive(OpenApi)]
 #[openapi(paths(
+    namespaces::list,
     users::list,
     setup_links::accept,
     people::change,
@@ -26,7 +27,7 @@ use crate::me;
 ))]
 struct AuthDocument;
 
-/// The contract for people, agents, the account profile, and Internal sign-in and setup routes.
+/// The contract for namespaces, people, agents, the account profile, and Internal sign-in and setup routes.
 pub fn openapi() -> Document {
     let mut document = AuthDocument::openapi();
     set_openapi_bearer_auth(&mut document);

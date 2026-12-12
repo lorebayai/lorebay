@@ -15,23 +15,22 @@ and reports `Option<FlowMode>` (`None` for an unavailable flow), `SecondStep`
 An outside identity adapter uses `AccountInbound::new(state)` to run
 `ensure_account`, `change_account_email`, `delete_account_sessions`,
 `add_account_event` and `get_sign_up_policy` in-process as the server.
-`state(&Parts)` needs `Arc<dyn TokenVerifier>` and `Arc<dyn SignUpPolicy>` to
-assemble `AuthState`. `profile_routes()` serves `GET /me/profile` behind
-`profile`. `openapi()` documents the contract routes. Unprefixed `routes()`
-serves browser `POST /namespaces/{namespace}/people` with `setup_link` and
-`revision`. Addressed links need a verified address match. Others need `code`.
-`session_routes()` exports Internal `POST /me/username/accept`,
-`POST /me/sessions` and `GET /me/setup-links/by-code` behind `sign_in`.
-The by-code read takes `?code=` without a caller. Session `method` is
-`password` or `hosted`. Hosted sign-in returns a live recorded session or
-creates one from an outside bearer token. First use needs the earliest timed
-`amr` entry or `auth_time` within the past 24 hours or up to 60 seconds ahead.
+`state(&Parts)` needs `TokenVerifier` and `SignUpPolicy` for `AuthState`.
+`profile_routes()` serves `GET /me/profile` behind `profile`. `openapi()`
+documents contract routes. `routes()` serves `GET /namespaces` for people (CLI
+on Public, browser on Internal; Personal first, then orgs by join time and ID,
+with Core waiting counts) and `POST /namespaces/{namespace}/people`
+(`setup_link`+`revision`; email/code). `session_routes()` exports Internal
+`POST /me/username/accept`, `POST /me/sessions`, `GET /me/setup-links/by-code`
+behind `sign_in` (`?code=` needs no caller). Session `method` is `password` or
+`hosted`. Hosted sign-in returns a live recorded session or creates one from an
+outside bearer token. First use needs the earliest timed `amr` entry or
+`auth_time` within the past 24 hours or up to 60 seconds ahead.
 `consent_routes()` exports Internal-only consent read and decision routes.
-`cli_sign_in_routes()` serves Internal `GET` and `POST` device approval at
+`cli_sign_in_routes()` serves Internal `GET`/`POST` device approval at
 `/me/device-requests/{user_code}` behind `cli_sign_in`. `oauth_routes()` serves
-root OAuth and authorization metadata. Converted auth routes and
-`VerifiedCaller` answer contract problems without the `data` envelope.
-The web process serves the consent page at `<web base>/oauth/authorize`.
+root OAuth/metadata. Converted auth routes and `VerifiedCaller` answer contract
+problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
 
 `create_setup_link` gives or renews a live link by org and address (72 hours
 by default) and records `CreateSetupLink`. Only new links return a code.
@@ -42,10 +41,11 @@ creates the org with its creator as admin and owner of an optional first space.
 and `Arc<dyn Clock>`. It checks all three local token kinds and reports their
 audiences and bound tenant. `Identity` matches `identity.issuers` token issuer,
 subject and session ID to a linked account and live recorded session.
-`caller_resolver(&Parts, Surface)` requires `Arc<dyn TokenVerifier>`, `Bases`,
-`DatabaseConnection` and `OrgTenant` (or `Arc<Identity>`) in `Parts`. Tokens
-need the API base for `WEB_API_SURFACE` or the MCP base for `MCP_SURFACE`, which
-takes agents' tokens only, in their audiences. Browser tokens are Internal-only.
+`caller_resolver(&Parts, Surface)` needs `TokenVerifier`, `Bases`,
+`DatabaseConnection` and `OrgTenant` (or `Identity`); `verify_web_api_bearer`
+checks Web API tokens without a tenant. Tokens need the API base for
+`WEB_API_SURFACE` or MCP base for `MCP_SURFACE` (agents only). Browser tokens
+are Internal-only.
 
 `UsersFileAccounts` implements `AccountStore` for password verification only.
 `apply(&state, org_tenant_id)` syncs users via the Host's `UsersFileAccountMap`.
