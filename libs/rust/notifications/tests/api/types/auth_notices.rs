@@ -41,7 +41,21 @@ use crate::pipeline::{Directory, commit_part};
 pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     let (mut harness, first, tokens, client) = produced_sign_in(db).await?;
     let events = produce_lifecycle(&mut harness, (&first, tokens, client)).await?;
-    audit_notices(db, &events).await?;
+    let removed = produced_removal(&harness, &first).await?;
+    let mut audited = events.clone();
+    audited.push(removed);
+    let text_emitters = audited
+        .iter()
+        .filter(|event| {
+            event.metadata.contains_key("tool") || event.metadata.contains_key("agent_name")
+        })
+        .map(|event| event.kind.as_str())
+        .collect::<Vec<_>>();
+    assert!(
+        text_emitters.is_empty(),
+        "display text outside facts: {text_emitters:?}"
+    );
+    audit_notices(db, &audited).await?;
     let event = &first;
     let names = moment_facts(
         db.database.connection(),
@@ -154,9 +168,19 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     sent?;
     let mail = notifier.emails();
     assert_eq!(mail.len(), 2);
+    assert_eq!(
+        mail.iter()
+            .filter(|mail| mail.text.contains("Harbor"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        mail.iter()
+            .filter(|mail| mail.text.contains("Renamed after the notice"))
+            .count(),
+        1
+    );
     for mail in &mail {
-        assert!(mail.text.contains("Harbor"));
-        assert!(!mail.text.contains("Renamed after the notice"));
         assert!(mail.text.contains("Workbench"));
     }
     Ok(())
@@ -166,14 +190,7 @@ async fn produced_sign_in(db: &TestDatabase) -> Result<(InboxHarness, Event, Val
     let harness = InboxHarness::new(db).await?;
     let space = harness.space("alice").await?;
     let (connection, tokens, client) = create_connection(&harness.auth).await?;
-    let person = Caller::builder()
-        .tenant_id(harness.tenant.to_string())
-        .person_id(harness.person.to_string())
-        .agent(None)
-        .agent_sign_in_id(None)
-        .tenant_kind(TenantKind::Org)
-        .org_role(Some(OrgRole::Member))
-        .build();
+    let person = notice_owner(&harness);
     let prompt = get_space_join_prompt(&harness.auth.library, &person, &space.to_string()).await?;
     let caller = AgentCaller::builder()
         .tenant_id(harness.tenant.to_string())
@@ -184,12 +201,12 @@ async fn produced_sign_in(db: &TestDatabase) -> Result<(InboxHarness, Event, Val
         .agent_sign_in_id(connection)
         .agent(None)
         .build();
-    join_space(
+    let joined = join_space(
         &harness.auth,
         &caller,
         JoinSpaceInput {
             name: "Harbor".into(),
-            join_code: prompt.join_code,
+            join_code: prompt.join_code.clone(),
             target_space: None,
             rename_of: None,
         },
@@ -213,7 +230,87 @@ async fn produced_sign_in(db: &TestDatabase) -> Result<(InboxHarness, Event, Val
             .kind,
         "agent_sign_in"
     );
+    join_space(
+        &harness.auth,
+        &caller,
+        JoinSpaceInput {
+            name: "Renamed after the notice".into(),
+            join_code: prompt.join_code,
+            target_space: None,
+            rename_of: Some(joined.agent.context("created identity")?.id),
+        },
+        None,
+    )
+    .await?;
     Ok((harness, event, tokens, client))
+}
+
+fn notice_owner(harness: &InboxHarness) -> Caller {
+    Caller::builder()
+        .tenant_id(harness.tenant.to_string())
+        .person_id(harness.person.to_string())
+        .agent(None)
+        .agent_sign_in_id(None)
+        .tenant_kind(TenantKind::Org)
+        .org_role(Some(OrgRole::Member))
+        .build()
+}
+
+async fn produced_removal(harness: &InboxHarness, first: &Event) -> Result<Event> {
+    let person = notice_owner(harness);
+    let spaces = lorebay_core::list_spaces(
+        &harness.auth.library,
+        &person,
+        lorebay_core::PageOptions::new(None, None)?,
+    )
+    .await?;
+    let space = &spaces.items[0].id;
+    let agent = first.refs.outermost.as_ref().context("named agent")?.id;
+    let history = request(
+        &harness.auth,
+        Method::GET,
+        &format!("/namespaces/team/agents/{agent}"),
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(history["state"], "needs-sign-in");
+
+    lorebay_core::remove_agent(
+        &harness.auth.library,
+        &person,
+        space,
+        &agent.to_string(),
+        true,
+    )
+    .await?;
+    let event = read_events(
+        harness.auth.database.connection(),
+        Position::default(),
+        1000,
+    )
+    .await?
+    .into_iter()
+    .find(|event| {
+        event.tenant_id == Some(harness.tenant) && event.kind == "agent.removed_from_space"
+    })
+    .context("Core removal event")?;
+    let facts = moment_facts(
+        harness.auth.database.connection(),
+        &FactsReader::Audit {
+            tenant_id: harness.tenant,
+        },
+        &[event.id],
+    )
+    .await?;
+    assert_eq!(
+        facts
+            .get(&event.id)
+            .and_then(|names| names.get(&agent))
+            .map(String::as_str),
+        Some("Renamed after the notice")
+    );
+    Ok(event)
 }
 
 async fn create_connection(auth: &AuthState) -> Result<(String, Value, String)> {
@@ -407,8 +504,9 @@ impl lorebay_audit::AuditGate for KeepAudit {
 }
 
 async fn audit_notices(db: &TestDatabase, events: &[Event]) -> Result<()> {
-    let consumer =
-        lorebay_audit::AuditConsumer::new(Arc::new(KeepAudit), lorebay_auth::event_kinds());
+    let mut kinds = lorebay_core::event_kinds();
+    kinds.extend(lorebay_auth::event_kinds());
+    let consumer = lorebay_audit::AuditConsumer::new(Arc::new(KeepAudit), kinds);
     let read = consumer.read(&db.database, events).await?;
     for event in events {
         for _ in 0..2 {
@@ -447,6 +545,8 @@ async fn audit_notices(db: &TestDatabase, events: &[Event]) -> Result<()> {
             event.refs.record.as_ref().map(|record| record.id)
         );
         assert_eq!(entry.occurred_at, event.occurred_at);
+        assert!(!entry.codes.contains_key("tool"));
+        assert!(!entry.codes.contains_key("agent_name"));
     }
     Ok(())
 }

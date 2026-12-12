@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
 use uuid::Uuid;
@@ -15,13 +17,7 @@ pub(crate) async fn withdraw_host_joins(
     cause: &str,
 ) -> anyhow::Result<()> {
     let person = require_stored_id(person)?;
-    let repo = PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let candidates = repo.pending_agent_approvals(tenant, person).await?;
-    let parents = repo
-        .locked_ids(&candidates.iter().map(|row| row.id).collect::<Vec<_>>())
-        .await?;
+    let parents = locked_host_joins(write.transaction(), tenant, person).await?;
     for parent in parents {
         if parent.status != "pending" {
             continue;
@@ -105,6 +101,7 @@ pub(super) async fn pass_join_lead(
         } else {
             let mut row = lead.clone().into_active_model();
             row.person_id = Set(successor);
+            row.updated_at = Set(stored_time(super::time::now_millis()?)?);
             repo.update(row).await?;
         }
     }
@@ -156,4 +153,31 @@ async fn finish_join(
         .update(member)
         .await?;
     Ok(())
+}
+
+async fn locked_host_joins(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    person: Uuid,
+) -> anyhow::Result<Vec<space_person_request::Model>> {
+    let repo = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build();
+    let candidates = repo.pending_agent_approvals(tenant, person).await?;
+    MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_spaces(
+            &candidates
+                .iter()
+                .map(|row| row.space_id)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>(),
+        )
+        .await?;
+    let parents = repo
+        .locked_ids(&candidates.iter().map(|row| row.id).collect::<Vec<_>>())
+        .await?;
+    Ok(parents)
 }

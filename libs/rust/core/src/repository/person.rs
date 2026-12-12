@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use sea_orm::sea_query::{LockType, OnConflict};
 use sea_orm::{
@@ -107,6 +107,24 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
             .limit(limit)
             .all(self.connection)
             .await
+    }
+
+    pub async fn share_ids(&self, tenant: &str, ids: &[String]) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(stored_id(tenant)))
+            .filter(
+                Column::Id.is_in(
+                    ids.iter()
+                        .filter_map(|id| stored_id(id))
+                        .collect::<BTreeSet<_>>(),
+                ),
+            )
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            // SHARE conflicts with removal's NO KEY UPDATE, unlike KEY SHARE.
+            query = query.lock(LockType::Share);
+        }
+        query.all(self.connection).await
     }
 
     pub async fn lock_by_id(&self, tenant: &str, id: &str) -> Result<Option<Model>, DbErr> {

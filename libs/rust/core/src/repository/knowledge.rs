@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::KnowledgeTarget;
 use crate::domain::key::ItemRef;
-use crate::domain::stored::stored_id;
+use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space;
 use crate::entity::space_knowledge::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::space_knowledge_version::{Column as VersionColumn, Entity as VersionEntity};
@@ -46,6 +46,27 @@ pub(crate) struct KnowledgeListRequest<'a> {
 }
 
 impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
+    pub async fn release_unpublished(&self, ids: &[Uuid], at: i64) -> Result<(), DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(Column::LatestVersion.is_null())
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        let rows = query.all(self.connection).await?;
+        let at = stored_time(at)?;
+        Entity::update_many()
+            .col_expr(Column::PathKey, Expr::value(Option::<String>::None))
+            .col_expr(Column::DeletedAt, Expr::value(Some(at)))
+            .col_expr(Column::UpdatedAt, Expr::value(at))
+            .filter(Column::Id.is_in(rows.into_iter().map(|row| row.id)))
+            .filter(Column::LatestVersion.is_null())
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn lock_targets(
         &self,
         space: &str,

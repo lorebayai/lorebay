@@ -373,9 +373,14 @@ fn agent_approval() -> TableCreateStatement {
         .col(uuid(SpaceAgentApproval::PersonId))
         .col(text(SpaceAgentApproval::State))
         .col(text(SpaceAgentApproval::Origin))
-        .check(Expr::col(SpaceAgentApproval::Origin).is_in(["host", "lead"]))
+        .check((
+            "space_agent_approval_origin_check",
+            Expr::col(SpaceAgentApproval::Origin).is_in(["host", "lead"]),
+        ))
         .col(uuid_null(SpaceAgentApproval::DecidedBy))
         .col(timestamp_with_time_zone_null(SpaceAgentApproval::DecidedAt))
+        .col(timestamp_with_time_zone(SpaceAgentApproval::CreatedAt))
+        .col(timestamp_with_time_zone(SpaceAgentApproval::UpdatedAt))
         .check((
             "space_agent_approval_state_check",
             Expr::col(SpaceAgentApproval::State).is_in(["pending", "approved", "declined"]),
@@ -389,11 +394,13 @@ fn agent_approval() -> TableCreateStatement {
         )
         .foreign_key(
             ForeignKey::create()
+                .name("space_agent_approval_request_id_fkey")
                 .from(SpaceAgentApproval::Table, SpaceAgentApproval::RequestId)
                 .to(SpacePersonRequest::Table, SpacePersonRequest::Id),
         )
         .foreign_key(
             ForeignKey::create()
+                .name("space_agent_approval_member_id_fkey")
                 .from(SpaceAgentApproval::Table, SpaceAgentApproval::MemberId)
                 .to(Member::Table, Member::Id),
         )

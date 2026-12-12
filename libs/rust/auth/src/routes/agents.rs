@@ -90,7 +90,8 @@ pub(crate) struct JoinResponse {
     short_link: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentEffectsResponse {
     spaces: u64,
     working_tasks: u64,
@@ -98,7 +99,8 @@ pub(crate) struct AgentEffectsResponse {
     requests: u64,
 }
 
-#[derive(Clone, Debug, Serialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentControlResponse {
     outcome: String,
     agents: Vec<NamedAgentResponse>,
@@ -147,7 +149,8 @@ pub(crate) enum SessionStartResponse {
     },
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct NamedStartResponse {
     agent: NamedAgentResponse,
     sponsor: NamedAgentResponse,
@@ -164,7 +167,8 @@ pub(crate) struct NamedStartResponse {
     work: Option<Vec<serde_json::Value>>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct SessionBindingResponse {
     connection: String,
     session: String,

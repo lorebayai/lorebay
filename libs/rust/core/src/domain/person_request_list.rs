@@ -9,7 +9,7 @@ use super::agent_names::agent_names;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
-use super::space_access::{READ_ROLES, SpaceRole, check_space, role_in_space};
+use super::space_access::{READ_ROLES, SpaceRole, check_space, roles_in_spaces};
 use super::spaces::SpaceIdentity;
 use super::{
     Page, PageOptions, PersonRequestAction, PersonRequestError, PersonRequestFilters,
@@ -22,7 +22,7 @@ use crate::entity::{
 };
 use crate::operation::OperationAccess;
 use crate::repository::{
-    AgentApprovalRepository, KnowledgeProposalRepository, MemberRepository, PersonRequestAfter,
+    AgentApprovalRepository, KnowledgeProposalRepository, PersonRequestAfter,
     PersonRequestListRequest, PersonRequestRepository, RequestAssignmentRepository,
     SpaceRepository, TaskRepository, WaitingRequestRepository,
 };
@@ -614,21 +614,8 @@ async fn space_roles(
 ) -> Result<HashMap<Uuid, Option<SpaceRole>>, PersonRequestError> {
     let mut roles: HashMap<Uuid, Option<SpaceRole>> =
         space_ids.iter().map(|id| (*id, None)).collect();
-    for member in MemberRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .by_spaces_and_account(space_ids, caller.person_id())
-        .await?
-    {
-        let role = if caller.is_agent() {
-            role_in_space(handle.transaction(), caller, &member.space_id.to_string()).await?
-        } else {
-            Some(
-                SpaceRole::try_from(member.role.as_str())
-                    .map_err(|error| anyhow::anyhow!(error))?,
-            )
-        };
-        roles.insert(member.space_id, role);
+    for (space, role) in roles_in_spaces(handle.transaction(), caller, space_ids).await? {
+        roles.insert(space, Some(role));
     }
     Ok(roles)
 }

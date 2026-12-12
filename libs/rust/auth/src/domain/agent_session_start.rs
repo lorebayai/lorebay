@@ -2,6 +2,7 @@ use lorebay_core::{
     AgentIdentity, Caller, PageOptions, PersonRequestFilters, PersonRequestStatus, TaskFilters,
     TaskInclude, list_person_requests, list_spaces, list_tasks, person_by_id, read_task_by_id,
 };
+use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
 
 use super::access::AgentCaller;
@@ -112,9 +113,6 @@ async fn named_start(
         .filter(|row| row.state == "pending")
         .cloned()
         .collect::<Vec<_>>();
-    if !pending.is_empty() {
-        return Ok(json!({"status":"pending","joins":pending}));
-    }
     let transaction = state.database.connection().begin().await?;
     let sponsor = person_by_id(&transaction, &caller.tenant_id, caller.person_id())
         .await
@@ -124,6 +122,9 @@ async fn named_start(
     let spaces = list_spaces(&state.library, &caller, page())
         .await
         .map_err(anyhow::Error::from)?;
+    if spaces.items.is_empty() && !pending.is_empty() {
+        return Ok(json!({"status":"pending","joins":pending}));
+    }
     let waiting_count = lorebay_core::count_agent_waiting_requests(&state.library, &caller)
         .await
         .map_err(anyhow::Error::from)?;
@@ -224,5 +225,3 @@ fn page() -> PageOptions {
         cursor: None,
     }
 }
-
-use sea_orm::TransactionTrait;

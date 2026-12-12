@@ -32,7 +32,7 @@ use crate::retention::AUDIT_RETENTION;
 
 pub const AUDIT_CONSUMER: &str = "audit";
 /// Raised by hand whenever what the consumer writes changes.
-pub const AUDIT_HANDLER_VERSION: i32 = 4;
+pub const AUDIT_HANDLER_VERSION: i32 = 5;
 pub const AUDIT_LEASE: LeaseKey = LeaseKey::new(4);
 
 /// Answers whether the audit log records a tenant's events at a time. A Personal namespace answers false.

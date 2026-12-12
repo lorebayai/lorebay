@@ -1,3 +1,4 @@
+use crate::helpers::Server;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -174,7 +175,86 @@ async fn call_create_task_returns_task_id_and_key() {
         .await,
         tasks::mcp_task(task)
     );
+    assert_multi_agent_selection(&server, &person, &agent, &prompt, &joined).await;
     server.stop().await;
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one MCP foreign selection refusal and unbound multi-agent continuation"
+)]
+async fn assert_multi_agent_selection(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    prompt: &Value,
+    joined: &Value,
+) {
+    let foreign = authorize_for(server, person, "Uncarried identity").await;
+    let foreign_id = named_agent_id(server, &foreign).await;
+    assert_eq!(
+        call_error(
+            server,
+            agent,
+            "get_session_start",
+            json!({"agent_id":foreign_id})
+        )
+        .await["code"],
+        "not_found.generic"
+    );
+    let waiting = call(
+        server,
+        agent,
+        "join_space",
+        json!({"name":"Second carried identity","code":prompt["join_code"]}),
+    )
+    .await;
+    let short = waiting["short_link"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let resolved = server
+        .internal(
+            Method::GET,
+            &format!("/v1/namespaces/team/links/{short}"),
+            "127.0.0.1",
+        )
+        .bearer_auth(person["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resolved.status(), StatusCode::OK);
+    let resolved: Value = resolved.json().await.unwrap();
+    let accepted = server.internal(Method::POST, "/v1/namespaces/team/sign-ins", "127.0.0.1")
+        .bearer_auth(person["access_token"].as_str().unwrap()).json(&json!({"request":resolved["request"],"decision":"connect","name":"Second carried identity","posts":false})).send().await.unwrap();
+    assert_eq!(accepted.status(), StatusCode::OK);
+    assert_eq!(
+        call(server, agent, "get_session_start", json!({})).await["agents"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        call_error(
+            server,
+            agent,
+            "create_task",
+            json!({"space_id":server.space_id(),"title":"Unselected identity"})
+        )
+        .await["code"],
+        "agent.not_named"
+    );
+    let selected = call(
+        server,
+        agent,
+        "get_session_start",
+        json!({"agent_id":joined["agent"]["id"]}),
+    )
+    .await;
+    assert_eq!(selected["agent"]["id"], joined["agent"]["id"]);
 }
 
 #[tokio::test]

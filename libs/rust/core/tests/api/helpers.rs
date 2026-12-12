@@ -611,6 +611,7 @@ pub async fn admit_agent(
         write,
         caller,
         lorebay_core::AgentAdmissionInput {
+            graph_changed: false,
             agent: named.clone(),
             code,
             approvals: Vec::new(),

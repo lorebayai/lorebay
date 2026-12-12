@@ -1,5 +1,10 @@
+use axum::extract::FromRequestParts;
+use axum::http::Request;
 use axum::response::Response;
 use futures_util::future::BoxFuture;
+use lorebay_auth::{AgentCaller, JoinSpaceInput, VerifiedCaller};
+use lorebay_http::{ListenerKind, TargetNamespace};
+use lorebay_types::Parts;
 use std::slice::from_ref;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -12,6 +17,8 @@ use lorebay_core::{
     get_space_join_prompt, list_waiting_requests, read_person_request_by_id, read_space,
     rotate_space_join_code,
 };
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
+use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, json};
 
 use super::helpers::{
@@ -21,12 +28,16 @@ use super::helpers::{
 use super::tokens::{exchange_code_response, token_caller};
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one named identity, consent, rename and retained connection scenario"
+)]
 async fn named_agents_join_through_confirmed_connections_and_keep_history() -> Result<()> {
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;
         let org = past_org_id(1);
         harness.create_org(org, "org-a").await?;
-        let (auth, _) = harness.apply_org(org, "org-a", &["alice", "bob"]).await?;
+        let (auth, parts) = harness.apply_org(org, "org-a", &["alice", "bob"]).await?;
         let person = cli_sign_in(&auth, "alice").await?;
         let browser = create_browser_session(&auth, "alice").await?;
         let owner = token_caller(&auth, token(&person)?, "org-a").await?;
@@ -66,10 +77,30 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
         .await?;
         assert_eq!(again["agent"]["id"], alpha);
         let second = connection(&auth, token(&person)?, "Workbench").await?;
-        assert_collision_and_confirmation(&auth, (&person, &browser), (&second, &prompt), alpha)
-            .await?;
-        assert_multiple_agents(&auth, (&person, &browser), (&first, &prompt), alpha).await?;
+        let confirmed_record = assert_collision_and_confirmation(
+            &auth,
+            (&person, &browser),
+            (&second, &prompt),
+            alpha,
+            &harness,
+        )
+        .await?;
+        assert_multiple_agents(&auth, (&person, &browser), (&first, &prompt), alpha)
+            .await
+            .context("multiple agents")?;
+        reconnect_shared_agent(&auth, (&person, &browser), (&first, &prompt))
+            .await
+            .context("reconnect shared")?;
+        let renamed_record =
+            rename_preserves_work(&auth, (&harness, &second, &parts), &first, &prompt, alpha)
+                .await?;
+        assert_eq!(
+            [confirmed_record, renamed_record],
+            [true, true],
+            "additional connection and rename must each record their graph changes"
+        );
         assert_connection_controls(&auth, &person, (&first, &second), alpha).await?;
+        shared_only_and_no_space(&auth, (&person, &browser), (&second, alpha), &prompt).await?;
         vendor_continuations(&auth, (&person, &browser), &prompt).await?;
         Ok(())
     })
@@ -189,7 +220,8 @@ async fn assert_collision_and_confirmation(
     (person, browser): (&Value, &Value),
     (second, prompt): (&Value, &SpaceJoinPrompt),
     alpha: &str,
-) -> Result<()> {
+    harness: &AuthHarness,
+) -> Result<bool> {
     let refused = join(
         auth,
         token(second)?,
@@ -233,7 +265,13 @@ async fn assert_collision_and_confirmation(
         StatusCode::NOT_FOUND,
     )
     .await?;
+    harness.take_records();
     confirm(auth, super::helpers::token(browser)?, &waiting, "connect").await?;
+    let recorded = harness
+        .take_records()
+        .iter()
+        .flatten()
+        .any(|r| r.operation == WriteOperation::JoinSpace);
     assert_eq!(
         start(auth, super::helpers::token(second)?, "").await?["agent"]["id"],
         alpha
@@ -251,9 +289,13 @@ async fn assert_collision_and_confirmation(
     )
     .await?;
     assert_eq!(list["items"].as_array().context("agent list")?.len(), 1);
-    Ok(())
+    Ok(recorded)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one multi-agent flow with independent session bindings"
+)]
 async fn assert_multiple_agents(
     auth: &lorebay_auth::AuthState,
     (_person, browser): (&Value, &Value),
@@ -298,6 +340,214 @@ async fn assert_multiple_agents(
         }
     }
     assert_eq!(start(auth, token(first)?, "").await?["agent"]["id"], beta);
+    let caller = token_caller(auth, token(first)?, "org-a")
+        .await
+        .context("verified multi-agent caller")?;
+    for (session, id) in [("window-a", alpha), ("window-b", beta)] {
+        let selected =
+            lorebay_auth::get_session_start(auth, &caller, Some(id), Some(session)).await?;
+        assert_eq!(selected["binding"]["session"], session);
+        assert_eq!(selected["binding"]["agent"], id);
+    }
+    for (session, id) in [("window-a", alpha), ("window-b", beta)] {
+        assert_eq!(
+            lorebay_auth::get_session_start(auth, &caller, None, Some(session)).await?["agent"]["id"],
+            id
+        );
+    }
+    let foreign = uuid::Uuid::now_v7().to_string();
+    assert_eq!(
+        lorebay_auth::get_session_start(auth, &caller, Some(&foreign), Some("window-a"))
+            .await
+            .err()
+            .context("uncarried agent must be refused")?
+            .code(),
+        "not_found.generic"
+    );
+
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one real Auth rename success, required refusals and retained work readback"
+)]
+async fn rename_preserves_work(
+    auth: &lorebay_auth::AuthState,
+    (harness, second, parts): (&AuthHarness, &Value, &Parts),
+    first: &Value,
+    prompt: &SpaceJoinPrompt,
+    alpha: &str,
+) -> Result<bool> {
+    let beta = start(auth, token(first)?, "").await?["agent"]["id"]
+        .as_str()
+        .context("beta")?
+        .to_owned();
+    let path = format!("/namespaces/org-a/spaces/{}/join", prompt.space.id);
+    for (bearer, name, rename, status) in [
+        (token(first)?, "Beta", alpha, StatusCode::CONFLICT),
+        (
+            token(second)?,
+            "Foreign rename",
+            beta.as_str(),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        response_json(
+            auth_request(
+                auth,
+                Method::POST,
+                &path,
+                json!({"name":name,"code":prompt.join_code,"rename_of":rename}),
+                Some(bearer),
+            )
+            .await?,
+            status,
+        )
+        .await?;
+    }
+    start(auth, token(first)?, &format!("/agents/{alpha}")).await?;
+    let caller = super::helpers::resolve_agent(parts, token(first)?)
+        .await?
+        .context("selected Auth agent")?;
+    let task = auth
+        .library
+        .run_write(async |write| {
+            lorebay_core::create_task(
+                write,
+                &caller,
+                &prompt.space.id,
+                lorebay_core::TaskTitle::try_from("Retained rename work".to_owned())
+                    .map_err(anyhow::Error::from)?,
+            )
+            .await
+        })
+        .await?;
+    harness.take_records();
+    let renamed = response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            &format!("/namespaces/org-a/spaces/{}/join", prompt.space.id),
+            json!({"name":"Alpha renamed","code":prompt.join_code,"rename_of":alpha}),
+            Some(token(first)?),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(renamed["agent"], json!({"id":alpha,"name":"Alpha renamed"}));
+    let recorded = harness
+        .take_records()
+        .iter()
+        .flatten()
+        .any(|r| r.operation == WriteOperation::JoinSpace);
+    let read =
+        lorebay_core::read_task_by_id(&auth.library, &caller, task.task_id.expose(), None).await?;
+    assert_eq!(read.task.agent_name.as_deref(), Some("Alpha renamed"));
+    assert_eq!(read.task.holder_id.as_deref(), Some(alpha));
+    let roster = lorebay_core::list_space_members(
+        &auth.library,
+        &caller,
+        &prompt.space.id,
+        PageOptions::new(None, None)?,
+    )
+    .await?;
+    assert!(
+        roster
+            .items
+            .iter()
+            .any(|row| row.agent_id.as_deref() == Some(alpha)
+                && row.agent_name.as_deref() == Some("Alpha renamed"))
+    );
+    assert!(
+        read_space(&auth.library, &caller, &prompt.space.id)
+            .await
+            .is_ok()
+    );
+    let person = cli_sign_in(auth, "alice").await?;
+    let owner = token_caller(auth, token(&person)?, "org-a").await?;
+    let other = create_space_as_owner(
+        &auth.library,
+        &owner,
+        NewSpace::new(
+            "Unjoined rename".into(),
+            "Membership is required".into(),
+            None,
+        )?,
+    )
+    .await?;
+    let other = get_space_join_prompt(&auth.library, &owner, &other.id).await?;
+    response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            &format!("/namespaces/org-a/spaces/{}/join", other.space.id),
+            json!({"name":"Nonmember rename","code":other.join_code,"rename_of":alpha}),
+            Some(token(first)?),
+        )
+        .await?,
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    harness.take_records();
+    join(
+        auth,
+        token(first)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Alpha renamed",
+        StatusCode::OK,
+    )
+    .await?;
+    assert!(
+        harness
+            .take_records()
+            .iter()
+            .flatten()
+            .all(|r| r.operation != WriteOperation::JoinSpace)
+    );
+    Ok(recorded)
+}
+
+async fn reconnect_shared_agent(
+    auth: &lorebay_auth::AuthState,
+    (person, browser): (&Value, &Value),
+    (first, prompt): (&Value, &SpaceJoinPrompt),
+) -> Result<()> {
+    let beta = start(auth, token(first)?, "").await?["agent"]["id"]
+        .as_str()
+        .context("beta")?
+        .to_owned();
+    response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            &format!("/namespaces/org-a/agents/{beta}/disconnect"),
+            json!({"confirm":true}),
+            Some(token(person)?),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    join(
+        auth,
+        token(first)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Beta",
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    let waiting = join(
+        auth,
+        token(first)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Beta",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let answer = confirm(auth, token(browser)?, &waiting, "connect").await?;
+    assert_eq!(answer["join"]["agent"]["id"], beta);
     Ok(())
 }
 
@@ -373,6 +623,36 @@ async fn assert_connection_controls(
             .context("retained connections")?
             .len(),
         2
+    );
+    let listed = response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            "/namespaces/org-a/agents",
+            Value::Null,
+            Some(token(person)?),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let beta = listed["items"]
+        .as_array()
+        .context("agents")?
+        .iter()
+        .find(|row| row["name"] == "Beta")
+        .context("retained Beta")?;
+    assert_eq!(beta["state"], "needs-sign-in");
+    let caller = token_caller(auth, token(second)?, "org-a").await?;
+    let isolated = lorebay_auth::get_session_start(auth, &caller, None, Some("window-b")).await?;
+    assert_eq!(isolated["agent"]["id"], alpha);
+    assert_eq!(
+        lorebay_auth::get_session_start(auth, &caller, beta["id"].as_str(), Some("window-b"))
+            .await
+            .err()
+            .context("uncarried agent must be refused")?
+            .code(),
+        "not_found.generic"
     );
     let protected = format!(
         "/namespaces/org-a/sign-ins/{}/disconnect",
@@ -468,7 +748,9 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         assert_eq!(selected["spaces"][0]["role"], "viewer");
         let again = decide(&auth, token(&bob)?, alpha, &prompt.space.id, "ok").await?;
         assert_eq!(again["state"], "active");
-        approval_departures(&harness, &mut auth, (&person, &tool), &prompt).await?;
+        approval_departures(&harness, &mut auth, (&person, &tool), &prompt)
+            .await
+            .context("approval departures")?;
         Ok(())
     })
     .await
@@ -609,6 +891,11 @@ async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()
         );
         confirm(&auth, token(&browser)?, &waiting, "connect").await?;
         let rotated = rotate_space_join_code(&auth.library, &owner, "team").await?;
+        let rename = response_json(auth_request(&auth, Method::POST,
+            &format!("/namespaces/org-a/spaces/{}/join",prompt.space.id),
+            json!({"name":"Rotated rename","code":prompt.join_code,"rename_of":first["agent"]["id"]}),Some(token(&tool)?)).await?, StatusCode::UNPROCESSABLE_ENTITY).await?;
+        assert_eq!(rename["code"], "space.join_code_invalid");
+
         let bad = join(
             &auth,
             token(&tool)?,
@@ -633,16 +920,12 @@ async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one observed first join and last connection race"
-)]
 async fn concurrent_first_joins_and_last_connections_preserve_one_identity() -> Result<()> {
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;
         let org = past_org_id(1);
         harness.create_org(org, "org-a").await?;
-        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice", "bob"]).await?;
         let person = cli_sign_in(&auth, "alice").await?;
         let browser = create_browser_session(&auth, "alice").await?;
         let owner = token_caller(&auth, token(&person)?, "org-a").await?;
@@ -652,31 +935,18 @@ async fn concurrent_first_joins_and_last_connections_preserve_one_identity() -> 
             NewSpace::new("Team".into(), "Races".into(), None)?,
         )
         .await?;
+        host_departure_serializes_join(db, &harness, &auth, &person).await?;
         let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
         let first = connection(&auth, token(&person)?, "Workbench").await?;
         let second = connection(&auth, token(&person)?, "Workbench").await?;
-        let body = json!({"name":"Alpha","code":prompt.join_code});
-        let path = format!("/namespaces/org-a/spaces/{}/join", prompt.space.id);
-        let (a, b) = raced_posts(
-            db,
-            &auth,
-            &person,
-            [
-                (&first, path.clone(), body.clone()),
-                (&second, path.clone(), body),
-            ],
-        )
-        .await?;
-        let (winner, loser, accepted, refused) = if a.status() == StatusCode::OK {
+        let (a, b) = raced_joins(db, &auth, &person, (&first, &second), &prompt).await?;
+        let (winner, loser, accepted, refused) = if a.is_ok() {
             (&first, &second, a, b)
         } else {
             (&second, &first, b, a)
         };
-        let named = response_json(accepted, StatusCode::OK).await?;
-        assert_eq!(
-            response_json(refused, StatusCode::CONFLICT).await?["code"],
-            "agent.name_taken"
-        );
+        let named = serde_json::to_value(accepted?)?;
+        assert_eq!(refused.unwrap_err().code(), "agent.name_taken");
         assert!(
             start(&auth, token(loser)?, "")
                 .await?
@@ -697,8 +967,317 @@ async fn concurrent_first_joins_and_last_connections_preserve_one_identity() -> 
             named["agent"]["id"]
         );
         assert_last_two_race(db, &auth, &person, (winner, loser)).await?;
+        named_and_connection_departure(db, &auth, (&person, &browser), &prompt).await?;
         Ok(())
     })
+    .await
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one held Host departure racing a preverified join"
+)]
+async fn host_departure_serializes_join(
+    db: &super::helpers::TestDatabase,
+    harness: &AuthHarness,
+    auth: &lorebay_auth::AuthState,
+    person: &Value,
+) -> Result<()> {
+    let Some(observer) = &db.observer else {
+        return Ok(());
+    };
+    let owner = token_caller(auth, token(person)?, "org-a").await?;
+    let bob = cli_sign_in(auth, "bob").await?;
+    let host = token_caller(auth, token(&bob)?, "org-a").await?;
+    create_space_as_owner(
+        &auth.library,
+        &owner,
+        NewSpace::new("Race space".into(), "Host departure".into(), None)?,
+    )
+    .await?;
+    let prompt = get_space_join_prompt(&auth.library, &owner, "race-space").await?;
+    let tool = connection(auth, token(person)?, "Host race").await?;
+    let caller = agent_caller(auth, token(&tool)?).await?;
+    let mut held_auth = auth.clone();
+    held_auth.library = harness
+        .state_with_policy(Arc::new(JoinHold(host.person_id.clone(), None)))?
+        .library;
+    let held = super::helpers::hold_row(
+        observer,
+        "space_person",
+        ("id", uuid::Uuid::parse_str(&host.person_id)?),
+        LockType::NoKeyUpdate,
+    )
+    .await?;
+    let worker_auth = held_auth.clone();
+    let worker = tokio::spawn(async move {
+        lorebay_auth::join_space(
+            &worker_auth,
+            &caller,
+            JoinSpaceInput {
+                name: "Host racer".into(),
+                join_code: prompt.join_code,
+                target_space: None,
+                rename_of: None,
+            },
+            None,
+        )
+        .await
+    });
+    super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
+        q[0].contains("space_person") && q[0].contains("FOR SHARE")
+    })
+    .await?;
+    let outcome = auth
+        .library
+        .run_write_in_transaction(&held, async |write| {
+            lorebay_core::remove_person(write, &host.tenant_id, &host.person_id).await
+        })
+        .await?;
+    auth.library.finish_write(held, &outcome.records).await?;
+    assert_eq!(
+        worker
+            .await?
+            .err()
+            .context("removed Host must refuse the join")?
+            .code(),
+        "space.permission_required"
+    );
+    assert!(start(auth, token(&tool)?, "").await?.get("agent").is_none());
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one named-agent versus connection race with retained ending and unrelated agent readbacks"
+)]
+async fn named_and_connection_departure(
+    db: &super::helpers::TestDatabase,
+    auth: &lorebay_auth::AuthState,
+    (person, browser): (&Value, &Value),
+    prompt: &SpaceJoinPrompt,
+) -> Result<()> {
+    let shared = connection(auth, token(person)?, "Race shared").await?;
+    let first = join(
+        auth,
+        token(&shared)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Race one",
+        StatusCode::OK,
+    )
+    .await?;
+    let waiting = join(
+        auth,
+        token(&shared)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Race two",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let second = confirm(auth, token(browser)?, &waiting, "connect").await?;
+    let alternate = connection(auth, token(person)?, "Race shared").await?;
+    join(
+        auth,
+        token(&alternate)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Race two",
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    let waiting = join(
+        auth,
+        token(&alternate)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Race two",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    confirm(auth, token(browser)?, &waiting, "connect").await?;
+    let id = first["agent"]["id"]
+        .as_str()
+        .context("race agent")?
+        .to_owned();
+    let sid = super::helpers::token_sid(&shared)?.to_string();
+    let caller = verified(auth, token(person)?).await?;
+    let (a, b) = (auth.clone(), auth.clone());
+    let other = caller.clone();
+    let other_id = id.clone();
+    let other_sid = sid.clone();
+    let (one, two) =
+        super::tokens::race_with_parent_lock(
+            db,
+            auth,
+            ("account", super::helpers::token_sub(person)?),
+            move || async move {
+                Ok(lorebay_auth::disconnect_agent(&a, &caller, &other_id, true).await)
+            },
+            move || async move {
+                Ok(lorebay_auth::disconnect_sign_in(&b, &other, &other_sid, true).await)
+            },
+        )
+        .await?;
+    one?;
+    two?;
+    let path = format!("/namespaces/org-a/sign-ins/{sid}");
+    let ended = response_json(
+        auth_request(auth, Method::GET, &path, Value::Null, Some(token(person)?)).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(ended["ending"]["reason"], "disconnected");
+    let caller = verified(auth, token(person)?).await?;
+    lorebay_auth::disconnect_agent(auth, &caller, &id, true).await?;
+    lorebay_auth::disconnect_sign_in(auth, &caller, &sid, true).await?;
+    let again = response_json(
+        auth_request(auth, Method::GET, &path, Value::Null, Some(token(person)?)).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(again["ending"], ended["ending"]);
+    assert_eq!(
+        start(auth, token(&alternate)?, "").await?["agent"]["id"],
+        second["join"]["agent"]["id"]
+    );
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one control continuation covering shared-only ending and surviving no-space identity"
+)]
+async fn shared_only_and_no_space(
+    auth: &lorebay_auth::AuthState,
+    (person, browser): (&Value, &Value),
+    (second, alpha): (&Value, &str),
+    prompt: &SpaceJoinPrompt,
+) -> Result<()> {
+    let shared = connection(auth, token(person)?, "Shared only").await?;
+    let gamma = join(
+        auth,
+        token(&shared)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Gamma",
+        StatusCode::OK,
+    )
+    .await?;
+    let waiting = join(
+        auth,
+        token(&shared)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Omega",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let omega = confirm(auth, token(browser)?, &waiting, "connect").await?;
+    let path = format!(
+        "/namespaces/org-a/sign-ins/{}/disconnect",
+        super::helpers::token_sid(&shared)?
+    );
+    let preview = response_json(
+        auth_request(auth, Method::POST, &path, json!({}), Some(token(person)?)).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let mut carried = preview["agents"]
+        .as_array()
+        .context("shared confirmation")?
+        .clone();
+    carried.sort_by_key(|agent| agent["name"].as_str().unwrap_or_default().to_owned());
+    assert_eq!(
+        carried,
+        vec![gamma["agent"].clone(), omega["join"]["agent"].clone()]
+    );
+    response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            &path,
+            json!({"confirm":true}),
+            Some(token(person)?),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    for id in [&gamma["agent"]["id"], &omega["join"]["agent"]["id"]] {
+        let history = response_json(
+            auth_request(
+                auth,
+                Method::GET,
+                &format!("/namespaces/org-a/agents/{}", id.as_str().context("agent")?),
+                Value::Null,
+                Some(token(person)?),
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(history["state"], "needs-sign-in");
+    }
+    let owner = token_caller(auth, token(person)?, "org-a").await?;
+    lorebay_core::remove_agent(&auth.library, &owner, &prompt.space.id, alpha, true).await?;
+    let starting = start(auth, token(second)?, "").await?;
+    assert_eq!(starting["agent"]["id"], alpha);
+    assert_eq!(starting["waiting_count"], 0);
+    assert!(
+        starting["next_step"]
+            .as_str()
+            .context("no-space next step")?
+            .contains("Join a space")
+    );
+    assert!(starting.get("work").is_none());
+    Ok(())
+}
+
+async fn verified(auth: &lorebay_auth::AuthState, bearer: &str) -> Result<VerifiedCaller> {
+    let (mut parts, ()) = Request::builder()
+        .uri("/namespaces/org-a/session-start")
+        .extension(ListenerKind::Internal)
+        .extension(TargetNamespace("org-a".into()))
+        .header("authorization", format!("Bearer {bearer}"))
+        .body(())?
+        .into_parts();
+    VerifiedCaller::from_request_parts(&mut parts, auth)
+        .await
+        .map_err(|e| anyhow::anyhow!("verified caller: {e:?}"))
+}
+
+async fn agent_caller(auth: &lorebay_auth::AuthState, bearer: &str) -> Result<AgentCaller> {
+    match verified(auth, bearer).await? {
+        VerifiedCaller::Agent(caller) => Ok(caller),
+        VerifiedCaller::Person(_) => anyhow::bail!("expected a tool connection"),
+    }
+}
+
+async fn raced_joins(
+    db: &super::helpers::TestDatabase,
+    auth: &lorebay_auth::AuthState,
+    person: &Value,
+    (first, second): (&Value, &Value),
+    prompt: &SpaceJoinPrompt,
+) -> Result<(
+    Result<lorebay_auth::NamedJoin, lorebay_auth::NamedAgentError>,
+    Result<lorebay_auth::NamedJoin, lorebay_auth::NamedAgentError>,
+)> {
+    let (a, b) = (auth.clone(), auth.clone());
+    let (c1, c2) = (
+        agent_caller(auth, token(first)?).await?,
+        agent_caller(auth, token(second)?).await?,
+    );
+    let input = JoinSpaceInput {
+        name: "Alpha".into(),
+        join_code: prompt.join_code.clone(),
+        target_space: None,
+        rename_of: None,
+    };
+    let other = input.clone();
+    super::tokens::race_with_parent_lock(
+        db,
+        auth,
+        ("account", super::helpers::token_sub(person)?),
+        move || async move { Ok(lorebay_auth::join_space(&a, &c1, input, None).await) },
+        move || async move { Ok(lorebay_auth::join_space(&b, &c2, other, None).await) },
+    )
     .await
 }
 
@@ -966,6 +1545,28 @@ async fn unused_connections_return_to_use_and_end_once_after_a_later_cycle() -> 
         assert_eq!(active["first_used_at"], expected);
         assert_eq!(active["last_used_at"], expected);
         assert_eq!(active["state"], "live");
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        let space = create_space_as_owner(
+            &auth.library,
+            &owner,
+            NewSpace::new(
+                "Lifecycle".into(),
+                "Named connection lifecycle".into(),
+                None,
+            )?,
+        )
+        .await?;
+        let prompt = get_space_join_prompt(&auth.library, &owner, &space.id).await?;
+        let joined = join(
+            &auth,
+            token(&tool)?,
+            (&prompt.space.id, &prompt.join_code),
+            "Lifecycle agent",
+            StatusCode::OK,
+        )
+        .await?;
+        let agent_id = joined["agent"]["id"].as_str().context("lifecycle agent")?;
+        harness.take_records();
         advance_person(
             &harness,
             &auth,
@@ -986,6 +1587,20 @@ async fn unused_connections_return_to_use_and_end_once_after_a_later_cycle() -> 
         let ended = connection_history(&auth, &person, sid).await?;
         assert_eq!(ended["ending"]["reason"], "unused");
         assert_eq!(ended["ending"]["actor"], Value::Null);
+        let agent = response_json(
+            auth_request(
+                &auth,
+                Method::GET,
+                &format!("/namespaces/org-a/agents/{agent_id}"),
+                Value::Null,
+                Some(token(&person)?),
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(agent["state"], "needs-sign-in");
+
         assert_eq!(super::tokens::run_cleanup(&auth).await?.agent_sign_ins, 0);
         assert_eq!(
             connection_history(&auth, &person, sid).await?["ending"],
@@ -1061,6 +1676,80 @@ async fn advance_person(
 
 #[expect(
     clippy::too_many_lines,
+    reason = "one setup-only UUID reordering while preserving request chronology and history"
+)]
+async fn move_history_id_after_current(
+    auth: &lorebay_auth::AuthState,
+    request: &str,
+) -> Result<String> {
+    // The API allocates IDs itself; model a different process's UUID order without changing chronology.
+    let old = uuid::Uuid::parse_str(request)?;
+    let high = uuid::Uuid::parse_str("ffffffff-ffff-7fff-bfff-ffffffffffff")?;
+    let tx = auth.database.connection().begin().await?;
+    let table = Alias::new("space_person_request");
+    let id = Alias::new("id");
+    let number = Alias::new("number");
+    let columns = [
+        "id",
+        "space_id",
+        "number",
+        "requested_by",
+        "requester_agent_id",
+        "from_task_id",
+        "open_task_id",
+        "waits_on",
+        "status",
+        "kind",
+        "cause",
+        "decided_by",
+        "decided_at",
+        "created_at",
+    ];
+    tx.execute(
+        &Query::update()
+            .table(table.clone())
+            .value(number.clone(), Expr::col(number.clone()).add(1000000))
+            .and_where(Expr::col(id.clone()).eq(old))
+            .to_owned(),
+    )
+    .await?;
+    let select = Query::select()
+        .expr(Expr::value(high))
+        .column(Alias::new("space_id"))
+        .expr(Expr::col(number).sub(1000000))
+        .columns(columns[3..].iter().map(|name| Alias::new(*name)))
+        .from(table.clone())
+        .and_where(Expr::col(id.clone()).eq(old))
+        .to_owned();
+    tx.execute(
+        &Query::insert()
+            .into_table(table.clone())
+            .columns(columns.map(Alias::new))
+            .select_from(select)?
+            .to_owned(),
+    )
+    .await?;
+    tx.execute(
+        &Query::update()
+            .table(Alias::new("space_agent_approval"))
+            .value(Alias::new("request_id"), high)
+            .and_where(Expr::col(Alias::new("request_id")).eq(old))
+            .to_owned(),
+    )
+    .await?;
+    tx.execute(
+        &Query::delete()
+            .from_table(table)
+            .and_where(Expr::col(id).eq(old))
+            .to_owned(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(high.to_string())
+}
+
+#[expect(
+    clippy::too_many_lines,
     reason = "Host approval departure, other-space isolation and fresh policy evaluation"
 )]
 async fn approval_departures(
@@ -1106,6 +1795,13 @@ async fn approval_departures(
         StatusCode::OK,
     )
     .await?;
+    let active = start(auth, token(&tool)?, "").await?;
+    assert_eq!(active["agent"]["id"], agent);
+    assert_eq!(
+        active["spaces"].as_array().context("active spaces")?.len(),
+        1
+    );
+    assert_eq!(active["spaces"][0]["id"], other.space.id);
     harness
         .apply_users(
             uuid::Uuid::parse_str(&owner.tenant_id)?,
@@ -1138,6 +1834,9 @@ async fn approval_departures(
         start(auth, token(original)?, "").await?["spaces"][0]["id"],
         team.space.id
     );
+    let historical = move_history_id_after_current(auth, request)
+        .await
+        .context("history setup")?;
     let carol = cli_sign_in(auth, "carol").await?;
     let carol_caller = token_caller(auth, token(&carol)?, "org-a").await?;
     auth.library = harness
@@ -1156,6 +1855,27 @@ async fn approval_departures(
     .await?;
     assert_eq!(retried["agent"]["id"], agent);
     assert_ne!(retried["admission"]["request"], request);
+    assert_ne!(
+        retried["admission"]["request"], historical,
+        "the current request must not come from UUID order"
+    );
+    let (history, _) = read_person_request_by_id(&auth.library, &owner, &historical)
+        .await
+        .context("historical read")?;
+    assert_eq!(
+        history.details.status,
+        lorebay_core::PersonRequestStatus::Withdrawn
+    );
+    let read = start(auth, token(&tool)?, "").await?;
+    assert_eq!(read["agent"]["id"], agent);
+    assert_eq!(
+        retried["admission"]["waiting_on"]
+            .as_array()
+            .context("current approvers")?
+            .len(),
+        2
+    );
+
     assert_eq!(
         decide(auth, token(&carol)?, agent, &team.space.id, "ok").await?["state"],
         "pending"
@@ -1378,7 +2098,7 @@ async fn vendor_continuations(
         auth,
         token(&different_case)?,
         (&prompt.space.id, &prompt.join_code),
-        "Alpha",
+        "Alpha renamed",
         StatusCode::CONFLICT,
     )
     .await?;

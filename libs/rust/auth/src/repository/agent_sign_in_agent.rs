@@ -48,6 +48,7 @@ impl<C: ConnectionTrait> AgentSignInAgentRepository<'_, C> {
     pub async fn end_agent(&self, tenant: Uuid, agent: Uuid, at: i64) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(Column::EndedAt, Expr::value(stored_time(at)?))
+            .col_expr(Column::UpdatedAt, Expr::value(stored_time(at)?))
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::AgentId.eq(agent))
             .filter(Column::EndedAt.is_null())

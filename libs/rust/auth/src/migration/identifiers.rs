@@ -266,16 +266,19 @@ pub(super) enum AgentSignInAgent {
     AgentId,
     AgentSignInId,
     ConfirmedAt,
+    CreatedAt,
     EndedAt,
     Id,
     Table,
     TenantId,
+    UpdatedAt,
 }
 
 #[derive(DeriveIden)]
 pub(super) enum AgentSession {
     AgentId,
     AgentSignInId,
+    CreatedAt,
     Id,
     SessionId,
     Table,
@@ -299,4 +302,5 @@ pub(super) enum ConsentHandOff {
     TakenAt,
     TenantId,
     Token,
+    UpdatedAt,
 }

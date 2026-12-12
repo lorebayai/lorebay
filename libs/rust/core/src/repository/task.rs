@@ -170,6 +170,15 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         model.insert(self.connection).await
     }
 
+    pub async fn update_ids(&self, ids: &[Uuid], model: ActiveModel) -> Result<(), DbErr> {
+        Entity::update_many()
+            .set(model)
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
     }

@@ -290,7 +290,7 @@ impl From<lorebay_core::AgentMembershipError> for ApiProblem {
                     code: "space.join_code_invalid",
                     status: 422,
                     title: "Invalid join code",
-                    exit_code: 1,
+                    exit_code: 2,
                 },
                 error.to_string(),
             ),

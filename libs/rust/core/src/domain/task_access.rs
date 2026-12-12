@@ -2,7 +2,9 @@ use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 
 use super::key::{ItemRef, KeyKind};
-use super::space_access::{SpaceAccessError, SpaceRole, role_in_space, tenant_space};
+use super::space_access::{
+    SpaceAccessError, SpaceRole, role_in_space, share_agent_membership, tenant_space,
+};
 use crate::domain::stored::stored_id;
 use crate::entity::space;
 use crate::entity::space_task::Model;
@@ -105,6 +107,7 @@ pub(super) async fn check_task(
     }
     if let Some(task) = task.as_ref() {
         access.check_space(&task.space_id.to_string())?;
+        share_agent_membership(handle, caller, task.space_id).await?;
     }
     let path_role = match path.as_ref() {
         Some(space) => Some(

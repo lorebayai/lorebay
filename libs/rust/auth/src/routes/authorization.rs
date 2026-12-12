@@ -469,8 +469,9 @@ async fn hand_off_existing_tool(
             .await
             .map_err(|error| internal_problem(&error, "consent links"))?;
         let link = links
-            .into_iter()
+            .iter()
             .find(|link| link.agent_sign_in_id != connection)
+            .or_else(|| links.first())
             .ok_or_else(not_found_problem)?;
         crate::repository::agent_sign_in::AgentSignInRepository::builder()
             .connection(transaction)

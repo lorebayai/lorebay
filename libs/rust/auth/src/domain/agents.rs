@@ -98,6 +98,8 @@ pub(crate) struct Ending {
     pub actor: Option<String>,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct AgentFacts {
     agents: Vec<agent::Model>,
     connections: Vec<(agent_sign_in::Model, Option<oauth_client::Model>)>,

@@ -5,6 +5,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::space_agent_approval::{ActiveModel, Column, Entity, Model};
+use crate::entity::space_person_request;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -29,13 +30,18 @@ impl<C: ConnectionTrait> AgentApprovalRepository<'_, C> {
             .await
     }
 
-    pub async fn for_member(&self, member: Uuid) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::MemberId.eq(member))
-            .order_by_desc(Column::RequestId)
+    pub async fn for_members(&self, members: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        // Request numbers are allocated under their space lock; UUID order is not chronology.
+        Ok(Entity::find()
+            .filter(Column::MemberId.is_in(members.iter().copied()))
+            .order_by_desc(space_person_request::Column::Number)
             .order_by_asc(Column::Id)
+            .find_also_related(space_person_request::Entity)
             .all(self.connection)
-            .await
+            .await?
+            .into_iter()
+            .map(|(row, _)| row)
+            .collect())
     }
 
     pub async fn insert_many(&self, models: Vec<ActiveModel>) -> Result<(), DbErr> {

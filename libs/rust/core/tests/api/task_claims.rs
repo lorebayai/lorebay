@@ -1,3 +1,5 @@
+mod membership;
+
 use lorebay_core::{WriteOperation, claim_task, plan_task};
 use tokio::sync::mpsc;
 
@@ -58,6 +60,7 @@ async fn claim_task_allows_exactly_one_concurrent_claim_of_planned_task() {
         assert_eq!(stored.task.holder, winner.task.holder);
         assert_eq!(stored.task.person, winner.task.person);
         assert_eq!(stored.task.planner.as_deref(), Some("alice"));
+        membership::check(fixture).await.unwrap();
     })
     .await;
 }

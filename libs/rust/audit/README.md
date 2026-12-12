@@ -15,28 +15,32 @@ Run from the repository root:
 moon run libs/rust/audit:format libs/rust/audit:lint libs/rust/audit:build
 moon run libs/rust/audit:integration
 moon run libs/rust/audit:integration-postgres
+moon run libs/rust/audit:generate-entities
+moon run libs/rust/audit:entities-check
 ```
 
-The Postgres scenarios use Docker. A Host that uses the crate directly
-enables its database backend (`sqlite` or `postgres`) on `lorebay-core` and
-`lorebay-database`. Apply the Core event, Storage, Jobs, and Audit migrations
-before registering the consumer.
+Entity tasks start disposable Postgres, apply migrations and generate or
+check this crate's entities. The Postgres scenarios use Docker. A Host that
+uses the crate directly enables its database backend (`sqlite` or
+`postgres`) on `lorebay-core` and `lorebay-database`. Apply the Core event,
+Storage, Jobs, and Audit migrations before registering the consumer.
 
-`consumers(entitlements)` returns the consumer for Core's `event_kinds`, gated
-by `Entitlements::audit_enabled`; `lorebay-server` registers it. A Host that
-uses the crate directly constructs `AuditConsumer::new` with the Host's
-historical `AuditGate` and the map of event kinds and schema versions to
-record, every deletion kind included. Before accepting writes, register it with Core's
-`register_positions` and pass it to `EventLog::new`, so a deletion's own
-write records its entry, and run it with `LogConsumerJob`.
-A first registration starts at the current log head. Include the rules returned
-by `lorebay_audit::retention_rules` when calling `lorebay_jobs::jobs`.
+`consumers(entitlements, kinds)` records the Host-supplied complete
+event-kind map, gated by `Entitlements::audit_enabled`; `lorebay-server`
+registers it. A Host that uses the crate directly constructs
+`AuditConsumer::new` with the Host's historical `AuditGate` and the map of
+event kinds and schema versions to record, every deletion kind included.
+Before accepting writes, register it with Core's `register_positions` and
+pass it to `EventLog::new`, so a deletion's own write records its entry, and
+run it with `LogConsumerJob`. A first registration starts at the current log
+head. Include the rules returned by `lorebay_audit::retention_rules` when
+calling `lorebay_jobs::jobs`.
 
 Use `AuditConsumer::with_bus` to publish a tenant hint for each new audit
 entry in the same transaction. The consumer drains after commit and rebuilds
 resync hints from stored entries when recovering publication. Each entry
 holds its moment's facts until the entry expires. The audit handler uses
-library version 4. All holders sharing a consumer position
+library version 5. All holders sharing a consumer position
 must use the same bus configuration. For the built-in adapters and their
 migration and job setup, see [Live usage](../live/README.md#usage).
 

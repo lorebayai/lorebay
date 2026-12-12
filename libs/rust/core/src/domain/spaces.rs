@@ -14,7 +14,7 @@ use super::pagination::{Page, PageOptions, PageSizeError};
 use super::people::people_names;
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, WRITE_ROLES,
-    check_space, role_in_space,
+    check_space, roles_in_spaces,
 };
 use super::space_slug::{
     SETTINGS_SLUG, checked_slug, claim_space_slug, rename_space_slug, slug_from_name,
@@ -366,17 +366,22 @@ async fn caller_memberships(
         .build()
         .agent_membership_page(request, caller.agent()?)
         .await?;
-    let mut memberships = Vec::new();
-    for row in rows {
-        let space_id = row.space_id.to_string();
-        if let Some(role) = role_in_space(handle.transaction(), caller, &space_id).await? {
-            memberships.push(Membership {
-                space_id,
+    let roles = roles_in_spaces(
+        handle.transaction(),
+        caller,
+        &rows.iter().map(|row| row.space_id).collect::<Vec<_>>(),
+    )
+    .await?;
+    let memberships = rows
+        .into_iter()
+        .filter_map(|row| {
+            roles.get(&row.space_id).map(|role| Membership {
+                space_id: row.space_id.to_string(),
                 joined_at: wire_time(row.created_at),
-                role,
-            });
-        }
-    }
+                role: *role,
+            })
+        })
+        .collect();
     Ok(memberships)
 }
 

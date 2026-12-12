@@ -42,6 +42,7 @@ async fn named_agents_follow_host_policy_and_all_required_approvals() {
     );
     let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
     refused_continuations(addresses, &alice, &prompt, &policy).await;
+    refused_second_agent(addresses, &alice, &prompt, &policy).await;
     required_approvals(addresses, (&alice, &bob, &carol), &prompt, &policy).await;
     serving.abort();
     let _ = serving.await;
@@ -98,6 +99,86 @@ async fn refused_continuations(
         let joined = join(addresses.0, &retry, prompt, name, 200).await;
         assert_eq!(joined["agent"]["id"], retained["id"]);
     }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one policy-refused second-agent handoff and fresh sponsor-consent retry"
+)]
+async fn refused_second_agent(
+    addresses: (SocketAddr, SocketAddr),
+    person: &str,
+    prompt: &Value,
+    policy: &TestCallerPolicy,
+) {
+    let token = connection(addresses, person, prompt, "Consent policy tool").await;
+    join(addresses.0, &token, prompt, "Carried worker", 200).await;
+    let waiting = join(addresses.0, &token, prompt, "Refused second", 202).await;
+    let short = waiting["short_link"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let path = format!("/v1/namespaces/team/links/{short}");
+    let link = json_call(addresses.1, ("GET", &path), person, Value::Null, 200).await;
+    *policy.join.lock().unwrap() = Some(Allowance::Refused(
+        Refusal::builder()
+            .kind(RefusalKind::Rule)
+            .code("join.test_refusal")
+            .sentence("The Host must allow this join.")
+            .build(),
+    ));
+    json_call(addresses.1, ("POST", "/v1/namespaces/team/sign-ins"), person,
+        json!({"request":link["request"],"decision":"connect","name":"Refused second","posts":false}), 403).await;
+    json_call(addresses.1, ("GET", &path), person, Value::Null, 404).await;
+    let listed = json_call(
+        addresses.0,
+        ("GET", "/api/v1/namespaces/team/agents"),
+        person,
+        Value::Null,
+        200,
+    )
+    .await;
+    let retained = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "Refused second")
+        .unwrap();
+    *policy.join.lock().unwrap() = None;
+    let retry = join(addresses.0, &token, prompt, "Refused second", 202).await;
+    let short = retry["short_link"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let link = json_call(
+        addresses.1,
+        ("GET", &format!("/v1/namespaces/team/links/{short}")),
+        person,
+        Value::Null,
+        200,
+    )
+    .await;
+    let details = json_call(
+        addresses.1,
+        (
+            "GET",
+            &format!(
+                "/v1/me/sign-in-requests/{}",
+                link["request"].as_str().unwrap()
+            ),
+        ),
+        person,
+        Value::Null,
+        200,
+    )
+    .await;
+    let accepted = json_call(addresses.1, ("POST", "/v1/namespaces/team/sign-ins"), person,
+        json!({"request":link["request"],"decision":"connect","name":"Refused second","agent":details["agent"]["id"],"posts":false}), 200).await;
+    assert_eq!(accepted["join"]["agent"]["id"], retained["id"]);
 }
 
 #[expect(

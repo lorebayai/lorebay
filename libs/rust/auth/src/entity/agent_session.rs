@@ -18,6 +18,7 @@ pub struct Model {
     pub session_id: String,
     pub agent_id: Uuid,
     pub updated_at: DateTimeWithTimeZone,
+    pub created_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

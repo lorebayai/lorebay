@@ -1,3 +1,4 @@
+pub(crate) mod agent_approval_departure;
 pub use agent_departure::*;
 pub use agent_file_input::*;
 pub use agent_file_stores::*;
@@ -168,7 +169,6 @@ mod waiting_requests;
 
 mod agent_members;
 
-pub(crate) mod agent_approval_departure;
 mod agent_departure;
 
 mod agent_names;

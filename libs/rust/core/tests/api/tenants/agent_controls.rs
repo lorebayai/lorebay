@@ -1,8 +1,8 @@
 use anyhow::Result;
 use lorebay_core::{
     Caller, CreatedTask, NewKnowledgeEntry, NewSpace, PersonRequestContent, PersonRequestSource,
-    PersonRequestStatus, TaskState, create_space_as_owner, create_task, plan_task,
-    read_person_request_by_id, remove_agent, submit_person_request,
+    PersonRequestStatus, TaskState, create_knowledge_entry, create_space_as_owner, create_task,
+    plan_task, read_person_request_by_id, remove_agent, submit_person_request,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -86,6 +86,22 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
     assert_eq!(withdrawn.details.cause.as_deref(), Some("agent_removed"));
     assert!(withdrawn.details.waits_on.is_none());
     assert!(withdrawn.decided_at.is_some());
+    state
+        .run_write(async |write| {
+            create_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                NewKnowledgeEntry::new(
+                    "pending-guide".into(),
+                    None,
+                    "Reusable".into(),
+                    "Content".into(),
+                )?,
+            )
+            .await
+        })
+        .await?;
     let planned = fixture.read(&planned).await.task;
     assert_eq!(planned.state, TaskState::Planned);
     assert!(planned.holder.is_none());

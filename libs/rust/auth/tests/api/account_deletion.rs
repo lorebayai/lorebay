@@ -543,11 +543,17 @@ async fn deleted_account_username_claimable() -> Result<()> {
         let (org_a, org_b, org_c) = (past_org_id(1), past_org_id(2), future_org_id(1));
         harness.create_org(org_a, "org-a").await?;
         harness.create_org(org_b, "org-b").await?;
-        let (auth_a, _) = harness.apply_org(org_a, "org-a", &["alice", "bob"]).await?;
+        let (auth_a, parts_a) = harness.apply_org(org_a, "org-a", &["alice", "bob"]).await?;
         let _ = harness.apply_org(org_b, "org-b", &["alice"]).await?;
         harness.create_org(org_c, "org-c").await?;
         let (auth_c, _) = harness.apply_org(org_c, "org-c", &["alice"]).await?;
-        let setup = setup_s1_state(&harness, (&auth_a, &auth_c), (org_a, org_b, org_c)).await?;
+        let setup = setup_s1_state(
+            &harness,
+            (&auth_a, &auth_c),
+            (org_a, org_b, org_c),
+            &parts_a,
+        )
+        .await?;
 
         verify_s1_before_job(
             &harness,
@@ -698,6 +704,8 @@ struct S1Setup {
     person_a: Uuid,
     person_b: Uuid,
     person_c: Uuid,
+    alice_agent_id: String,
+    alice_sign_in_id: String,
     alice_cli_token: String,
     alice_ended_cli_token: String,
     bob_cli_token: String,
@@ -705,10 +713,15 @@ struct S1Setup {
     session_refresh: String,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one deletion fixture with retained named identity and surviving initial admin"
+)]
 async fn setup_s1_state(
     harness: &AuthHarness,
     (auth_a, auth_c): (&AuthState, &AuthState),
     (org_a, org_b, org_c): (Uuid, Uuid, Uuid),
+    parts: &Parts,
 ) -> Result<S1Setup> {
     let alice_p = Uuid::parse_str(&harness.personal_tenant("alice").await?.id)?;
     let bob_p = harness.personal_tenant("bob").await?.id;
@@ -717,12 +730,28 @@ async fn setup_s1_state(
     assert!(org_a < org_b && org_b < alice_p && alice_p < org_c);
 
     let alice_cli_a = cli_sign_in(auth_a, "alice").await?;
-    let _ = agent_sign_in(auth_a, token(&alice_cli_a)?, "s1-agent").await?;
+    let (_, alice_agent) = agent_sign_in(auth_a, token(&alice_cli_a)?, "s1-agent").await?;
     let _ = register_and_authorize(auth_a, token(&alice_cli_a)?, "s1-pending").await?;
     let _ = approved_device_code(auth_a, token(&alice_cli_a)?).await?;
     let alice_ended_cli = sign_out_new_cli(auth_a, "alice").await?;
     let _ = cli_sign_in(auth_c, "alice").await?;
     let bob_cli = cli_sign_in(auth_a, "bob").await?;
+    let bob_person = super::tokens::token_caller(auth_a, token(&bob_cli)?, "org-a").await?;
+    // Bootstrap the first org admin; the users-file setup exposes no role input.
+    harness
+        .state
+        .database
+        .connection()
+        .execute(
+            &Query::update()
+                .table(Alias::new("account_person"))
+                .value(Alias::new("role"), "admin")
+                .and_where(
+                    Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(&bob_person.person_id)?),
+                )
+                .to_owned(),
+        )
+        .await?;
 
     let (session_id, session_refresh) = setup_s1_session(auth_a).await?;
 
@@ -749,6 +778,14 @@ async fn setup_s1_state(
         .person_a(person_id_in(harness, org_a, "alice").await?)
         .person_b(person_id_in(harness, org_b, "alice").await?)
         .person_c(person_id_in(harness, org_c, "alice").await?)
+        .alice_agent_id(
+            resolve_agent(parts, token(&alice_agent)?)
+                .await?
+                .context("named org agent")?
+                .agent()?
+                .to_owned(),
+        )
+        .alice_sign_in_id(token_sid(&alice_agent)?.to_string())
         .alice_cli_token(token(&alice_cli_a)?)
         .alice_ended_cli_token(token(&alice_ended_cli)?)
         .bob_cli_token(token(&bob_cli)?)
@@ -907,6 +944,7 @@ async fn run_s1_job_to_completion(
                 .build()
         )
     );
+    retained_org_history(auth_a, setup).await?;
     assert_s1_tombstones_and_privacy(harness, setup).await
 }
 
@@ -981,6 +1019,55 @@ async fn assert_s1_post_deletion_api(
     Ok(())
 }
 
+async fn retained_org_history(auth: &AuthState, setup: &S1Setup) -> Result<()> {
+    let caller = super::tokens::token_caller(auth, &setup.bob_cli_token, "org-a").await?;
+    let namespace = lorebay_core::read_namespace(&auth.library, &caller, "org-a").await?;
+    assert!(
+        namespace
+            .permissions
+            .iter()
+            .any(|permission| permission == "manage_agents")
+    );
+    let agent = response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            &format!("/namespaces/org-a/agents/{}", setup.alice_agent_id),
+            Value::Null,
+            Some(&setup.bob_cli_token),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(agent["id"], setup.alice_agent_id);
+    assert_eq!(agent["name"], "s1-agent");
+    assert_eq!(agent["sponsor"], setup.person_a.to_string());
+    let connection = response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            &format!("/namespaces/org-a/sign-ins/{}", setup.alice_sign_in_id),
+            Value::Null,
+            Some(&setup.bob_cli_token),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(connection["id"], setup.alice_sign_in_id);
+    assert_eq!(connection["state"], "disconnected");
+    assert!(connection["ending"]["at"].is_string());
+    assert!(
+        connection["agents"]
+            .as_array()
+            .context("retained carried agents")?
+            .iter()
+            .any(|row| row["id"] == setup.alice_agent_id)
+    );
+    Ok(())
+}
+
 async fn assert_s1_tombstones_and_privacy(harness: &AuthHarness, setup: &S1Setup) -> Result<()> {
     assert_tombstone(
         harness,
@@ -1046,6 +1133,7 @@ async fn assert_s1_mid_state(
         StatusCode::OK,
     )
     .await?;
+    retained_org_history(auth_a, setup).await?;
     let calls = harness.store.deleted_identities();
     assert_eq!(calls.len(), 1);
     assert!(!calls[0].0);

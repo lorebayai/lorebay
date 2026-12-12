@@ -250,6 +250,7 @@ pub(super) enum Member {
 
 #[derive(DeriveIden)]
 pub(super) enum SpaceAgentApproval {
+    CreatedAt,
     DecidedAt,
     DecidedBy,
     Id,
@@ -259,4 +260,5 @@ pub(super) enum SpaceAgentApproval {
     RequestId,
     State,
     Table,
+    UpdatedAt,
 }

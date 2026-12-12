@@ -4,6 +4,7 @@ use std::sync::Arc;
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_core::Event;
 use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::moments::{ACTOR_PERSON_ID, AGENT_ID, SPACE_ID, TENANT_ID};
@@ -14,6 +15,7 @@ use super::{
 use crate::zone::zoned_time;
 
 const AT: &str = "at";
+const SIGN_IN_ID: &str = "sign_in_id";
 const AGENTS_PATH: &str = "/agents";
 
 pub(super) fn types() -> [NotificationType; 5] {
@@ -27,7 +29,9 @@ pub(super) fn types() -> [NotificationType; 5] {
                 "agent_sign_in.disconnected".into(),
                 vec![1],
             )]))
-            .handler(Arc::new(ConnectionNotice(ConnectionMoment::Disconnected)))
+            .handler(Arc::new(ConnectionNotice {
+                moment: ConnectionMoment::Disconnected,
+            }))
             .build(),
         NotificationType::builder()
             .key("agents.unused")
@@ -35,7 +39,9 @@ pub(super) fn types() -> [NotificationType; 5] {
             .update_kind(Some(UpdateKind::Security))
             .email(EmailRule::Never)
             .moments(BTreeMap::from([("agent_sign_in.unused".into(), vec![1])]))
-            .handler(Arc::new(ConnectionNotice(ConnectionMoment::Unused)))
+            .handler(Arc::new(ConnectionNotice {
+                moment: ConnectionMoment::Unused,
+            }))
             .build(),
         NotificationType::builder()
             .key("agents.credential_reused")
@@ -49,7 +55,9 @@ pub(super) fn types() -> [NotificationType; 5] {
                 "agent_sign_in.credential_reused".into(),
                 vec![1],
             )]))
-            .handler(Arc::new(ConnectionNotice(ConnectionMoment::Reused)))
+            .handler(Arc::new(ConnectionNotice {
+                moment: ConnectionMoment::Reused,
+            }))
             .build(),
         NotificationType::builder()
             .key("agents.new_sign_in")
@@ -77,11 +85,6 @@ struct NewSignIn;
 
 impl TypeHandler for NewSignIn {
     fn fields(&self, event: &Event) -> Option<Fields> {
-        let tool = event
-            .metadata
-            .get(moments::TOOL)?
-            .as_str()
-            .filter(|tool| !tool.trim().is_empty())?;
         let verified = event
             .metadata
             .get(moments::VERIFIED)
@@ -89,7 +92,7 @@ impl TypeHandler for NewSignIn {
             == Some(true);
         Some(Fields(BTreeMap::from([
             (AGENT_ID.into(), json!(moments::agent(event)?)),
-            (moments::TOOL.into(), json!(tool)),
+            (SIGN_IN_ID.into(), json!(connection_id(event)?)),
             (moments::VERIFIED.into(), json!(verified)),
             (TENANT_ID.into(), json!(event.tenant_id?)),
             (
@@ -108,7 +111,9 @@ impl TypeHandler for NewSignIn {
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        let tool = fields.text(moments::TOOL)?;
+        let tool = context
+            .name(Some(fields.uuid(SIGN_IN_ID)?))
+            .unwrap_or("your tool");
         let tenant_id = fields.uuid(TENANT_ID)?;
         let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
         let agent = context
@@ -182,28 +187,22 @@ impl TypeHandler for Disconnected {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum ConnectionMoment {
     Disconnected,
     Reused,
     Unused,
 }
 
-struct ConnectionNotice(ConnectionMoment);
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ConnectionNotice {
+    moment: ConnectionMoment,
+}
 
 impl TypeHandler for ConnectionNotice {
     fn fields(&self, event: &Event) -> Option<Fields> {
-        let connection = event
-            .refs
-            .record
-            .as_ref()
-            .filter(|record| record.kind == "agent_sign_in")?
-            .id;
-        let tool = event
-            .metadata
-            .get(moments::TOOL)?
-            .as_str()
-            .filter(|tool| !tool.trim().is_empty())?;
+        let connection = connection_id(event)?;
         let agents = event.metadata.get("agents")?.as_array()?;
         if agents
             .iter()
@@ -212,19 +211,16 @@ impl TypeHandler for ConnectionNotice {
             return None;
         }
         Some(Fields(BTreeMap::from([
-            ("sign_in_id".into(), json!(connection)),
+            (SIGN_IN_ID.into(), json!(connection)),
             (TENANT_ID.into(), json!(event.tenant_id?)),
             ("agents".into(), json!(agents)),
-            (moments::TOOL.into(), json!(tool)),
             (ACTOR_PERSON_ID.into(), json!(moments::actor_person(event))),
         ])))
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        let connection = fields.uuid("sign_in_id")?;
-        let tool = context
-            .name(Some(connection))
-            .or_else(|| fields.text(moments::TOOL))?;
+        let connection = fields.uuid(SIGN_IN_ID)?;
+        let tool = context.name(Some(connection)).unwrap_or("your tool");
         let names = fields
             .0
             .get("agents")?
@@ -238,7 +234,7 @@ impl TypeHandler for ConnectionNotice {
         } else {
             format!(" It carried {}.", names.join(", "))
         };
-        let words = match self.0 {
+        let words = match self.moment {
             ConnectionMoment::Unused => format!("Your tool connection is unused: {tool}.{carried}"),
             ConnectionMoment::Reused => format!(
                 "A credential for {tool} was reused. The connection was disconnected.{carried}"
@@ -249,4 +245,13 @@ impl TypeHandler for ConnectionNotice {
         };
         Some(RenderedText::sentence(words, None))
     }
+}
+
+fn connection_id(event: &Event) -> Option<Uuid> {
+    event
+        .refs
+        .record
+        .as_ref()
+        .filter(|record| record.kind == "agent_sign_in")
+        .map(|record| record.id)
 }

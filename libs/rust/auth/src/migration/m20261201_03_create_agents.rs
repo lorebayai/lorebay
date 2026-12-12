@@ -333,6 +333,8 @@ fn agent_sign_in_agent() -> TableCreateStatement {
         .col(uuid(AgentSignInAgent::AgentId))
         .col(timestamp_with_time_zone(AgentSignInAgent::ConfirmedAt))
         .col(timestamp_with_time_zone_null(AgentSignInAgent::EndedAt))
+        .col(timestamp_with_time_zone(AgentSignInAgent::CreatedAt))
+        .col(timestamp_with_time_zone(AgentSignInAgent::UpdatedAt))
         .index(
             Index::create()
                 .name("agent_sign_in_agent_tenant_id_agent_sign_in_id_agent_id_key")
@@ -343,11 +345,13 @@ fn agent_sign_in_agent() -> TableCreateStatement {
         )
         .foreign_key(
             ForeignKey::create()
+                .name("agent_sign_in_agent_agent_sign_in_id_fkey")
                 .from(AgentSignInAgent::Table, AgentSignInAgent::AgentSignInId)
                 .to(AgentSignIn::Table, AgentSignIn::Id),
         )
         .foreign_key(
             ForeignKey::create()
+                .name("agent_sign_in_agent_agent_id_fkey")
                 .from(AgentSignInAgent::Table, AgentSignInAgent::AgentId)
                 .to(Agent::Table, Agent::Id),
         )
@@ -363,6 +367,7 @@ fn agent_session() -> TableCreateStatement {
         .col(text(AgentSession::SessionId))
         .col(uuid(AgentSession::AgentId))
         .col(timestamp_with_time_zone(AgentSession::UpdatedAt))
+        .col(timestamp_with_time_zone(AgentSession::CreatedAt))
         .index(
             Index::create()
                 .name("agent_session_tenant_id_agent_sign_in_id_session_id_key")
@@ -373,11 +378,13 @@ fn agent_session() -> TableCreateStatement {
         )
         .foreign_key(
             ForeignKey::create()
+                .name("agent_session_agent_sign_in_id_fkey")
                 .from(AgentSession::Table, AgentSession::AgentSignInId)
                 .to(AgentSignIn::Table, AgentSignIn::Id),
         )
         .foreign_key(
             ForeignKey::create()
+                .name("agent_session_agent_id_fkey")
                 .from(AgentSession::Table, AgentSession::AgentId)
                 .to(Agent::Table, Agent::Id),
         )
@@ -400,6 +407,7 @@ fn consent_hand_off() -> TableCreateStatement {
         .col(timestamp_with_time_zone(ConsentHandOff::CreatedAt))
         .col(timestamp_with_time_zone(ConsentHandOff::ExpiresAt))
         .col(timestamp_with_time_zone_null(ConsentHandOff::TakenAt))
+        .col(timestamp_with_time_zone(ConsentHandOff::UpdatedAt))
         .check((
             "consent_hand_off_kind_check",
             Expr::col(ConsentHandOff::Kind).is_in(["second_agent", "second_sign_in"]),
@@ -410,6 +418,7 @@ fn consent_hand_off() -> TableCreateStatement {
         ))
         .foreign_key(
             ForeignKey::create()
+                .name("consent_hand_off_agent_sign_in_id_fkey")
                 .from(ConsentHandOff::Table, ConsentHandOff::AgentSignInId)
                 .to(AgentSignIn::Table, AgentSignIn::Id),
         )

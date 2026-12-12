@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
@@ -9,8 +9,8 @@ use super::stored::{require_stored_id, stored_time};
 use crate::entity::{member, space_person_request, space_task};
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeProposalRepository, MemberRepository, PersonRequestRepository, SpaceRepository,
-    TaskRepository,
+    KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, PersonRequestRepository,
+    SpaceRepository, TaskRepository,
 };
 use crate::{Caller, Write};
 
@@ -40,6 +40,8 @@ pub enum AgentMembershipEffect {
     Remove,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct DepartureRows {
     members: Vec<member::Model>,
     tasks: Vec<space_task::Model>,
@@ -84,15 +86,28 @@ pub async fn end_agent_work(
 ) -> Result<AgentDeparture, AgentMembershipError> {
     let rows = locked_departure_rows(write.transaction(), tenant, input).await?;
     let counts = rows.counts();
-    for task in rows.tasks {
-        end_task(write.transaction(), task, input).await?;
-    }
+    end_tasks(write.transaction(), &rows.tasks, input).await?;
     let requests = rows.requests.iter().map(|row| row.id).collect::<Vec<_>>();
     let actor = input
         .actor_id
         .as_deref()
         .map(require_stored_id)
         .transpose()?;
+    let proposals = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .children(&requests)
+        .await?;
+    let unpublished = proposals
+        .into_iter()
+        .filter(|(proposal, _)| proposal.status == "pending" && proposal.action == "create")
+        .map(|(proposal, _)| proposal.knowledge_id)
+        .collect::<BTreeSet<_>>();
+    KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .release_unpublished(&unpublished.into_iter().collect::<Vec<_>>(), input.now)
+        .await?;
     KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
@@ -160,36 +175,47 @@ async fn locked_departure_rows(
     departure_rows(transaction, tenant, input).await
 }
 
-async fn end_task(
+async fn end_tasks(
     transaction: &DatabaseTransaction,
-    task: space_task::Model,
+    tasks: &[space_task::Model],
     input: &AgentDepartureInput,
 ) -> Result<(), AgentMembershipError> {
-    let working = task.state != "planned";
-    let mut model = task.into_active_model();
     let now = stored_time(input.now)?;
-    if working {
-        model.state = Set("canceled".into());
-        model.state_reason = Set(Some(input.cause.clone()));
-        model.ended_at = Set(Some(now));
-    } else {
-        model.agent_id = Set(None);
+    for working in [false, true] {
+        let ids = tasks
+            .iter()
+            .filter(|task| (task.state != "planned") == working)
+            .map(|task| task.id)
+            .collect::<Vec<_>>();
+        if ids.is_empty() {
+            continue;
+        }
+        let mut model = space_task::ActiveModel {
+            holder: Set(None),
+            waiting_request_id: Set(None),
+            state_changed_by: Set(input
+                .actor_id
+                .as_deref()
+                .map(require_stored_id)
+                .transpose()?),
+            state_changed_agent_id: Set(None),
+            state_changed_at: Set(now),
+            last_activity_at: Set(now),
+            ..Default::default()
+        };
+        if working {
+            model.state = Set("canceled".into());
+            model.state_reason = Set(Some(input.cause.clone()));
+            model.ended_at = Set(Some(now));
+        } else {
+            model.agent_id = Set(None);
+        }
+        TaskRepository::builder()
+            .connection(transaction)
+            .build()
+            .update_ids(&ids, model)
+            .await?;
     }
-    model.holder = Set(None);
-    model.waiting_request_id = Set(None);
-    model.state_changed_by = Set(input
-        .actor_id
-        .as_deref()
-        .map(require_stored_id)
-        .transpose()?);
-    model.state_changed_agent_id = Set(None);
-    model.state_changed_at = Set(now);
-    model.last_activity_at = Set(now);
-    TaskRepository::builder()
-        .connection(transaction)
-        .build()
-        .update(model)
-        .await?;
     Ok(())
 }
 
@@ -414,7 +440,6 @@ pub async fn remove_agent(
                             "effects".into(),
                             serde_json::to_value(&effects).map_err(anyhow::Error::from)?,
                         ),
-                        ("agent_name".into(), serde_json::json!(member.agent_name)),
                     ]),
                 );
                 effects

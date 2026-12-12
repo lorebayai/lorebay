@@ -1,7 +1,10 @@
+use std::collections::HashMap;
+
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::stored::{require_stored_id, stored_id};
 use crate::entity::member;
@@ -254,15 +257,7 @@ pub(super) async fn check_space(
     handle.check_live_tenant(&caller.tenant_id).await?;
     let (space, slug) = tenant_space(handle.transaction(), caller, slug).await?;
     access.check_space(&space.id.to_string())?;
-    if matches!(handle, OperationHandle::Write(_))
-        && let Some(agent) = caller.agent_id()
-    {
-        MemberRepository::builder()
-            .connection(handle.transaction())
-            .build()
-            .share_agent(space.id, agent)
-            .await?;
-    }
+    share_agent_membership(handle, caller, space.id).await?;
     let role = role_in_space(handle.transaction(), caller, &space.id.to_string())
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
@@ -270,6 +265,23 @@ pub(super) async fn check_space(
         return Err(SpaceAccessError::PermissionRequired);
     }
     Ok(AuthorizedSpace { space, slug, role })
+}
+
+pub(super) async fn share_agent_membership(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: Uuid,
+) -> Result<(), DbErr> {
+    if matches!(handle, OperationHandle::Write(_))
+        && let Some(agent) = caller.agent_id()
+    {
+        MemberRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .share_agent(space, agent)
+            .await?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn role_in_space(
@@ -305,6 +317,54 @@ pub(crate) async fn role_in_space(
     } else {
         role.for_agent()
     }))
+}
+
+pub(crate) async fn roles_in_spaces(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    spaces: &[Uuid],
+) -> Result<HashMap<Uuid, SpaceRole>, SpaceAccessError> {
+    let repo = MemberRepository::builder().connection(transaction).build();
+    let sponsors = repo
+        .by_spaces_and_account(spaces, caller.person_id())
+        .await?;
+    let mut roles = HashMap::new();
+    if caller.is_agent() {
+        let agent = require_stored_id(caller.agent()?)?;
+        let members = repo.agent_memberships(agent, spaces).await?;
+        let sponsors = sponsors
+            .iter()
+            .map(|row| (row.space_id, row))
+            .collect::<HashMap<_, _>>();
+        for member in members
+            .into_iter()
+            .filter(|row| row.account_id.to_string() == caller.person_id())
+        {
+            if member.state != "active" {
+                refuse_membership(transaction, caller, &member).await?;
+            }
+            if let Some(sponsor) = sponsors.get(&member.space_id) {
+                let role =
+                    SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?;
+                roles.insert(
+                    member.space_id,
+                    if sponsor.role == "viewer" {
+                        SpaceRole::Viewer
+                    } else {
+                        role.for_agent()
+                    },
+                );
+            }
+        }
+    } else {
+        for member in sponsors {
+            roles.insert(
+                member.space_id,
+                SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?,
+            );
+        }
+    }
+    Ok(roles)
 }
 
 async fn refuse_membership(

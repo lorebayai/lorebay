@@ -72,13 +72,10 @@ pub(super) async fn new_connection(
                 .build(),
         ))
         .refs(connection_refs(connection.id, Some(agent.id)))
-        .metadata(serde_json::Map::from_iter([
-            ("tool".into(), json!(connection.tool_name)),
-            (
-                "verified".into(),
-                json!(connection.vendor_strength == "verified"),
-            ),
-        ]))
+        .metadata(serde_json::Map::from_iter([(
+            "verified".into(),
+            json!(connection.vendor_strength == "verified"),
+        )]))
         .build();
     let names = BTreeMap::from([
         (agent.id, agent.name.clone()),
@@ -173,7 +170,6 @@ async fn connection_moment(
         .refs(connection_refs(connection.id, None))
         .metadata(serde_json::Map::from_iter([
             ("reason".into(), json!(ending.reason)),
-            ("tool".into(), json!(connection.tool_name)),
             (
                 "agents".into(),
                 json!(agents.iter().map(|agent| agent.id).collect::<Vec<_>>()),
@@ -237,11 +233,7 @@ pub(super) async fn agent_disconnected(
                 .ok_or_else(|| anyhow::anyhow!("invalid ending time"))?,
         )
         .tenant_id(Some(agent.tenant_id))
-        .recipients(if person == agent.sponsor_person_id {
-            Vec::new()
-        } else {
-            vec![agent.sponsor_person_id]
-        })
+        .recipients(Vec::new())
         .actor(Some(
             Actor::builder()
                 .kind(ActorKind::Person)
