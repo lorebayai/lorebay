@@ -5,9 +5,9 @@
 policy, entitlements and key provider, adds routes, MCP tools, jobs, change
 consumers, notifications, purges, migrations and surfaces, then calls `run()`
 to bind the role listeners until SIGINT or SIGTERM. It drains connections
-and jobs for at most ten seconds before closing the database. The crate
-also holds the org directory port, `OrgDirectory`, its default, Core's release
-table and create migration. `build().await?` opens stores, migrates, loads
+and jobs for at most ten seconds before closing the database. It also holds
+`OrgDirectory`, its default, Core's release table and create migration.
+`build().await?` opens stores, migrates, loads
 identity and constructs the library, auth and Web API states, returning the
 Public router without binding listeners. Both entry points insert absent
 `server_setting` defaults: unlimited quotas, everyone as creators and admins
@@ -31,8 +31,7 @@ Register a host migrator with `.migrations(HostMigrations::of::<M>())`, using
 applies every numbered migration into `lorebay_migration`. The host's
 migrator uses its own prefixed history table. One lock and transaction
 cover both sets. `OSS_TABLES` names the tables protected from Host column
-changes, drops and incoming foreign keys. Registration refusals use
-`ServerError`.
+changes, drops and incoming foreign keys; refusals use `ServerError`.
 Old history tables, earlier schemas and unknown OSS versions refuse startup.
 Refusals remain `MigrationRefusal` errors in the returned error chain, so a
 Host can supply its own recovery instructions.
@@ -59,7 +58,7 @@ moon run libs/rust/server:entities-check
 | `bases.web` | `http://127.0.0.1:8080` | Public web base; omission logs one notice |
 | `bases.api` | Web origin + `/api` | Web API `/v1`, OAuth protocol and issuer base |
 | `bases.mcp` | Web origin + `/mcp` | Base of each namespace's MCP address, `<base>/<namespace>`, and allowed Origin |
-| `bases.previews` | None | Optional preview base; omission serves native `/previews` beneath web |
+| `bases.previews` | None | Base for unavailable `/previews/...` paths (501); omission uses the web base |
 | `users_file` | None | Optional YAML or JSON users file |
 | `org.name`, `org.slug` | `Team`, `team` | Name and slug of the bootstrap org |
 | `org.bootstrap` | `true` | Creates or renames the org at start; off refuses a users file |
@@ -75,14 +74,15 @@ moon run libs/rust/server:entities-check
 
 Default-off surfaces: `sign_in_security`, `account_deletion`, `appearance`,
 `single_key_shortcuts`, `notifications`, `unsubscribe`, `inbox`, `live`,
-`presence` and `personal_spaces`.
+`presence` and `personal_spaces`. Preview surfaces are absent from discovery;
+`release.previews` and `release.rich_previews` are ignored with unknown-surface
+warnings. Public preview paths answer 501 without `exit_code`.
 
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.
 Builder entry points refuse non-HTTPS bases outside loopback, unreserved first
 segments and overlaps (except root web) before directory or database effects.
 `release.<surface>` accepts `true` or `false`, quoted or not, from JSON,
-dotenv or the environment. After these sources merge, any other value
-refuses loading with the full key.
+dotenv or the environment; other merged values refuse loading with the full key.
 
 `.release(&[Surface("host_surface")])` adds host surfaces, on by default.
 Core defaults remain fixed; config overrides apply to both tables.

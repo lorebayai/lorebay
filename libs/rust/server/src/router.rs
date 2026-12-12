@@ -174,7 +174,7 @@ fn origin_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Vec<(Url, Rou
     });
     let mut web = web;
     if state.bases.previews.is_none() {
-        web = web.merge(preview(state));
+        web = web.merge(previews::routes(state));
     }
     let bases = &state.bases;
     let mut origins: BTreeMap<String, (Url, Router<AppState>)> = BTreeMap::new();
@@ -184,7 +184,7 @@ fn origin_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Vec<(Url, Rou
         (&bases.mcp, transport(state)),
     ];
     if let Some(base) = &bases.previews {
-        branches.push((base, preview(state)));
+        branches.push((base, previews::routes(state)));
     }
     for (base, routes) in branches {
         let entry = origins
@@ -291,6 +291,7 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut routes = lorebay_auth::routes()
         .merge(lorebay_web_api::routes())
         .merge(file_routes())
+        .merge(previews::operation_routes(state))
         .merge(gate(
             lorebay_auth::profile_routes(),
             state,
@@ -346,9 +347,6 @@ fn transport(state: &AppState) -> Router<AppState> {
         MCP_SURFACE,
         Some(MCP_SURFACE),
     )
-}
-fn preview(state: &AppState) -> Router<AppState> {
-    gate(previews::routes(), state, Surface("previews"), None)
 }
 
 fn listener(router: Router, kind: ListenerKind, http: &Config, proxy: Option<WebProxy>) -> Router {
