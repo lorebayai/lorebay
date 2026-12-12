@@ -33,11 +33,22 @@
   `moon run <project>:format`, `moon run <project>:lint` and
   `moon run <project>:typecheck`, plus `moon run <project>:build` where it
   exists.
-- A project's `moon.yml` must list, as task inputs in
-  `fileGroups.typescript`, the `src/**/*` and `package.json` of every
-  `workspace:*` package it depends on, directly or through another. moon
-  picks the tasks a change affects by their inputs, so a missing entry lets
-  a change to a dependency skip the project's checks.
+- moon infers a project's direct `workspace:*` packages from its
+  `package.json`. A project's `moon.yml` must list in `dependsOn`, by package
+  name, each one it reaches only through another or names in a project
+  input. The shared `format`, `lint` and `typecheck` tasks in
+  `.moon/tasks/typescript.yml` take the `src/**/*` and `package.json` of
+  every dependency through the input
+  `{ project: "^", filter: ["src/**/*", "package.json"] }`. In a project with
+  dependencies, a task its `moon.yml` defines with `@group(typescript)` adds
+  the same input. moon picks the tasks a change affects by their inputs, so
+  a missing dependency lets a change to it skip the project's checks.
+- Every `moon.yml` must name other projects by package or crate name, never
+  by path, in `dependsOn`, task deps and project inputs. A `moon.yml` under
+  `libs/` or `tests/e2e/` must also name no file by a workspace-root path
+  (`/...`) and run no task from the workspace root, so a host's moon
+  workspace can list the project from a vendored copy. Root files every
+  project shares stay in `.moon/tasks/`.
 - Formatting fixes should use `pnpm --filter <package> exec prettier --write .`;
   automatic lint fixes should use `pnpm --filter <package> exec eslint --fix .`.
   Authors must review automatic fixes and rerun the moon checks.

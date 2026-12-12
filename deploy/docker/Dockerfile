@@ -1,10 +1,9 @@
 FROM node:26.13.1-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS web
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN npm install --global pnpm@12.21.0
+RUN npm install --global --ignore-scripts pnpm@12.21.0
 WORKDIR /repo
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/app/package.json apps/app/
-COPY libs/ts/mcp/package.json libs/ts/mcp/
 COPY libs/ts/ui/package.json libs/ts/ui/
 COPY libs/ts/web/package.json libs/ts/web/
 COPY tests/e2e/package.json tests/e2e/

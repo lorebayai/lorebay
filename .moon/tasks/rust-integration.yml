@@ -8,3 +8,5 @@ tasks:
     inputs:
       - "@group(rust)"
       - "@group(rust-tests)"
+      - project: "^"
+        filter: ["src/**/*", "Cargo.toml"]

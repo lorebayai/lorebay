@@ -1,17 +1,15 @@
 language: "rust"
 layer: "library"
 
-fileGroups:
-  rust:
-    - "/libs/rust/database/src/**/*"
-    - "/libs/rust/types/src/**/*"
+dependsOn:
+  - "lorebay-database"
+  - "lorebay-testkit"
+  - "lorebay-types"
 
 tasks:
   integration:
     env:
       LOREBAY_TEST_DATABASE: sqlite
-    inputs:
-      - "/libs/rust/testkit/src/**/*"
     options:
       cache: false
   integration-postgres:
@@ -21,9 +19,7 @@ tasks:
     inputs:
       - "@group(rust)"
       - "@group(rust-tests)"
-      - "/libs/rust/testkit/src/**/*"
+      - project: "^"
+        filter: ["src/**/*", "Cargo.toml"]
     options:
       cache: false
-  lint:
-    inputs:
-      - "/libs/rust/testkit/src/**/*"

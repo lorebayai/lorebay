@@ -1,60 +1,14 @@
 language: "rust"
 layer: "library"
 
-fileGroups:
-  rust:
-    - "/libs/rust/database/src/**/*"
-    - "/libs/rust/jobs/src/**/*"
-    - "/libs/rust/storage/src/**/*"
-    - "/libs/rust/types/src/**/*"
+dependsOn:
+  - "lorebay-database"
+  - "lorebay-jobs"
+  - "lorebay-storage"
+  - "lorebay-testkit"
+  - "lorebay-types"
 
 tasks:
   integration:
-    inputs:
-      - "/libs/rust/testkit/src/**/*"
     options:
       cache: false
-  lint:
-    script: |
-      set -e
-      cargo clippy --all-targets --locked -- -D warnings
-      bash $workspaceRoot/.moon/check-layers.sh
-    inputs:
-      - "/.moon/check-layers.sh"
-      - "/.moon/layers.toml"
-      - "/**/Cargo.toml"
-      - "/libs/rust/testkit/src/**/*"
-  test:
-    inputs:
-      - "/libs/rust/testkit/src/**/*"
-  generate-entities:
-    command: "bash ci/generate-entities.sh core"
-    inputs:
-      - "/ci/generate-entities.sh"
-      - "entity-tables.txt"
-      - "/libs/rust/server/scripts/entity-generation.sh"
-      - "/libs/rust/*/src/migration/**/*"
-      - "/libs/rust/server/src/**/*"
-      - "/libs/rust/database/src/**/*"
-      - "/**/Cargo.toml"
-      - "/Cargo.lock"
-      - "src/entity/**/*"
-    options:
-      cache: false
-      runInCI: false
-      runFromWorkspaceRoot: true
-  entities-check:
-    command: "bash ci/generate-entities.sh core --check"
-    inputs:
-      - "/ci/generate-entities.sh"
-      - "entity-tables.txt"
-      - "/libs/rust/server/scripts/entity-generation.sh"
-      - "/libs/rust/*/src/migration/**/*"
-      - "/libs/rust/server/src/**/*"
-      - "/libs/rust/database/src/**/*"
-      - "/**/Cargo.toml"
-      - "/Cargo.lock"
-      - "src/entity/**/*"
-    options:
-      cache: false
-      runFromWorkspaceRoot: true

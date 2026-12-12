@@ -30,8 +30,10 @@
   with `[lints] workspace = true`; they must not define their own lint tables.
 - A crate must not declare Cargo `[features]` unless a consumer must be able
   to omit a heavy optional dependency.
-- Rust projects must declare `language: rust` and their layer in `moon.yml`.
-  Their project dependencies must come from `Cargo.toml`, not `moon.yml`.
+- Rust projects must declare `language: rust` and their layer in `moon.yml`,
+  and list in `dependsOn`, by crate name, every workspace crate they build
+  on, directly or through another, dev-dependencies included. moon infers no
+  crate dependency from `Cargo.toml`.
 
 ## Checks and lint policy
 
@@ -42,10 +44,25 @@
   `moon run <project>:build`, plus `moon run <project>:test` and
   `moon run <project>:integration` where those tasks exist. Tools must
   inherit only `format`, `lint` and `build`, with no `test` task.
-- A crate's `moon.yml` must list, as task inputs in `fileGroups.rust`, the
-  `src/**/*` of every workspace crate it depends on, directly or through
-  another. moon picks the tasks a change affects by their inputs, so a
-  missing entry lets a change to a dependency skip the crate's checks.
+- The shared `format`, `lint` and `build` tasks in `.moon/tasks/rust.yml`,
+  `test` in `rust-test.yml` and `integration` in `rust-integration.yml` take
+  the `src/**/*` and `Cargo.toml` of every `dependsOn` crate through the
+  input `{ project: "^", filter: ["src/**/*", "Cargo.toml"] }`. In a crate
+  with dependencies, a task its `moon.yml` defines with `@group(rust)` adds
+  the same input. Another crate's other files come in as a named project
+  input, such as
+  `{ project: "lorebay-core", filter: ["tests/api/helpers/sqlite_busy.rs"] }`.
+  moon picks the tasks a change affects by their inputs, so a crate missing
+  from `dependsOn` lets a change to it skip the crate's checks.
+- Every `moon.yml` must name other projects by crate or package name, never
+  by path, in `dependsOn`, task deps and project inputs. A `moon.yml` under
+  `libs/` must also name no file by a workspace-root path (`/...`) and run no
+  task from the workspace root, so a host's moon workspace can list the
+  crate from a vendored copy. Root files every crate shares stay in
+  `.moon/tasks/`.
+- These moon rules stay unchecked: moon doesn't compare `dependsOn` with
+  `Cargo.toml`, and a project path that names a host's own project in its
+  workspace still resolves.
 - Formatting fixes should use `cargo fmt`; automatic lint fixes should use
   `cargo clippy --fix`. Authors must review automatic fixes and rerun the
   corresponding moon checks.

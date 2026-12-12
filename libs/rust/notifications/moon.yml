@@ -1,20 +1,22 @@
 language: "rust"
 layer: "library"
 
+dependsOn:
+  - "lorebay-auth"
+  - "lorebay-config"
+  - "lorebay-core"
+  - "lorebay-database"
+  - "lorebay-http"
+  - "lorebay-jobs"
+  - "lorebay-live"
+  - "lorebay-problem"
+  - "lorebay-storage"
+  - "lorebay-testkit"
+  - "lorebay-types"
+
 fileGroups:
   rust:
     - "templates/**/*"
-    - "/libs/rust/auth/src/**/*"
-    - "/libs/rust/config/src/**/*"
-    - "/libs/rust/core/src/**/*"
-    - "/libs/rust/http/src/**/*"
-    - "/libs/rust/problem/src/**/*"
-    - "/libs/rust/database/src/**/*"
-    - "/libs/rust/jobs/src/**/*"
-    - "/libs/rust/live/src/**/*"
-    - "/libs/rust/storage/src/**/*"
-    - "/libs/rust/testkit/src/**/*"
-    - "/libs/rust/types/src/**/*"
 
 tasks:
   integration:
@@ -29,36 +31,7 @@ tasks:
     inputs:
       - "@group(rust)"
       - "@group(rust-tests)"
+      - project: "^"
+        filter: ["src/**/*", "Cargo.toml"]
     options:
       cache: false
-  generate-entities:
-    command: "bash ci/generate-entities.sh notifications"
-    inputs:
-      - "/ci/generate-entities.sh"
-      - "entity-tables.txt"
-      - "/libs/rust/server/scripts/entity-generation.sh"
-      - "/libs/rust/*/src/migration/**/*"
-      - "/libs/rust/server/src/**/*"
-      - "/libs/rust/database/src/**/*"
-      - "/**/Cargo.toml"
-      - "/Cargo.lock"
-      - "src/entity/**/*"
-    options:
-      cache: false
-      runInCI: false
-      runFromWorkspaceRoot: true
-  entities-check:
-    command: "bash ci/generate-entities.sh notifications --check"
-    inputs:
-      - "/ci/generate-entities.sh"
-      - "entity-tables.txt"
-      - "/libs/rust/server/scripts/entity-generation.sh"
-      - "/libs/rust/*/src/migration/**/*"
-      - "/libs/rust/server/src/**/*"
-      - "/libs/rust/database/src/**/*"
-      - "/**/Cargo.toml"
-      - "/Cargo.lock"
-      - "src/entity/**/*"
-    options:
-      cache: false
-      runFromWorkspaceRoot: true

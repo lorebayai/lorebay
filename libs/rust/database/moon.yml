@@ -1,17 +1,15 @@
 language: "rust"
 layer: "library"
 
-fileGroups:
-  rust:
-    - "/libs/rust/types/src/**/*"
+dependsOn:
+  - "lorebay-testkit"
+  - "lorebay-types"
 
 tasks:
   integration:
     command: "cargo test --test api --features sqlite --locked"
     env:
       LOREBAY_TEST_DATABASE: sqlite
-    inputs:
-      - "/libs/rust/testkit/src/**/*"
     options:
       cache: false
       mergeArgs: "replace"
@@ -22,12 +20,11 @@ tasks:
     inputs:
       - "@group(rust)"
       - "@group(rust-tests)"
-      - "/libs/rust/testkit/src/**/*"
+      - project: "^"
+        filter: ["src/**/*", "Cargo.toml"]
     options:
       cache: false
   lint:
     command: "cargo clippy --all-targets --features postgres,sqlite --locked -- -D warnings"
-    inputs:
-      - "/libs/rust/testkit/src/**/*"
     options:
       mergeArgs: "replace"
