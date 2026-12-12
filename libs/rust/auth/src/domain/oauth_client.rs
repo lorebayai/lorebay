@@ -1,6 +1,8 @@
+use lorebay_core::{VendorMark, derive_vendor_mark};
 use lorebay_database::Database;
 use lorebay_types::{Clock, UnixMillisError, unix_millis};
 use sea_orm::{DbErr, Set};
+use serde::Deserialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
@@ -24,6 +26,32 @@ pub(crate) enum OAuthClientError {
 pub(crate) struct NewOAuthClient {
     pub client_name: String,
     pub metadata: String,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RegisteredClientMetadata {
+    pub redirect_uris: Vec<String>,
+    #[serde(default)]
+    pub software_id: Option<String>,
+    #[serde(default)]
+    pub software_version: Option<String>,
+    #[serde(default)]
+    pub posts: Option<bool>,
+}
+
+impl RegisteredClientMetadata {
+    pub(crate) fn parse(metadata: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(metadata)
+    }
+
+    pub(crate) fn vendor_mark(&self, client_name: &str) -> VendorMark {
+        derive_vendor_mark(
+            client_name,
+            self.software_id.as_deref(),
+            &self.redirect_uris,
+        )
+    }
 }
 
 pub(crate) async fn register_client(

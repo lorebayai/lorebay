@@ -63,8 +63,14 @@ Account-bound calls take account and live-tenant key-share locks and a link
 share lock before credential locks and writes, including replay revocation.
 Unbound device requests are global. Exchange rechecks binding under their lock.
 Only the device grant issues CLI sign-ins, binding tenant, person,
-`Lorebay CLI` and `last_used_at`. Agent sign-ins and refresh keep their
-bindings. Device-code token answers include the bound `namespace` slug.
+`Lorebay CLI` and `last_used_at`. Agent OAuth registration preserves
+`software_id`, `software_version`, `software_statement` and `posts`, derives a
+vendor mark (`verified` from matching `redirect_origins`, `declared` from a
+recognized `software_id`, or `self_described`), exposes those values on consent
+and `GET /v1/namespaces/{namespace}/agents`, and snapshots them with posting
+provenance (`tool` or `person`) onto `agent_sign_in` at token exchange. Agent
+sign-ins and refresh keep their bindings. Device-code token answers include the
+bound `namespace` slug.
 Browser session creation takes `FOR NO KEY UPDATE` on the account and writes
 the session and device as account-scoped `CreateSession`,
 keeping existing sessions live. Password sign-in resets the source address

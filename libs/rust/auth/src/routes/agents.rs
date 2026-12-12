@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
+use super::authorization::VendorResponse;
 use crate::AuthState;
 use crate::domain::agents::{self, Agent, AgentError};
 use crate::domain::caller::{PersonCallerError, VerifiedCaller};
@@ -25,7 +26,22 @@ use crate::problem::{internal, not_found, person_only, tenant_problem};
 pub(crate) struct AgentResponse {
     name: String,
     client_id: String,
+    tool: AgentToolResponse,
+    vendor: VendorResponse,
+    posts: bool,
+    #[schema(required = true)]
+    posts_set_by: Option<String>,
     created_at: ApiTime,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentToolResponse {
+    name: String,
+    #[schema(required = true)]
+    software_id: Option<String>,
+    #[schema(required = true)]
+    version: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -49,6 +65,22 @@ impl TryFrom<Agent> for AgentResponse {
         Ok(Self::builder()
             .name(agent.name)
             .client_id(agent.client_id)
+            .tool(
+                AgentToolResponse::builder()
+                    .name(agent.tool_name)
+                    .software_id(agent.software_id)
+                    .version(agent.software_version)
+                    .build(),
+            )
+            .vendor(
+                VendorResponse::builder()
+                    .code(agent.vendor_code)
+                    .name(agent.vendor_name)
+                    .strength(agent.vendor_strength)
+                    .build(),
+            )
+            .posts(agent.posts)
+            .posts_set_by(agent.posts_set_by)
             .created_at(created_at)
             .build())
     }

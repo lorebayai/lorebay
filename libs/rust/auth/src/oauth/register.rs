@@ -27,9 +27,21 @@ pub(super) struct RegistrationRequest {
     client_name: String,
     #[serde(default = "default_grant_types")]
     grant_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    posts: Option<bool>,
     redirect_uris: Vec<String>,
     #[serde(default = "default_response_types")]
     response_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    software_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    software_statement: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    software_version: Option<String>,
     token_endpoint_auth_method: String,
 }
 
@@ -92,6 +104,18 @@ impl RegistrationRequest {
         }
         if self.token_endpoint_auth_method != PUBLIC_CLIENT_AUTH_METHOD
             || self.client_name.trim().is_empty()
+            || self
+                .software_id
+                .as_deref()
+                .is_some_and(|value| value.trim().is_empty())
+            || self
+                .software_version
+                .as_deref()
+                .is_some_and(|value| value.trim().is_empty())
+            || self
+                .software_statement
+                .as_deref()
+                .is_some_and(|value| value.trim().is_empty())
             || self
                 .application_type
                 .as_deref()

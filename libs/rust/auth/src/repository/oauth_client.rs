@@ -27,6 +27,10 @@ impl<'a, C: ConnectionTrait> OAuthClientRepository<'a, C> {
         model.insert(self.connection).await
     }
 
+    pub(crate) async fn by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id).one(self.connection).await
+    }
+
     pub(crate) async fn by_client_id(&self, client_id: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::ClientId.eq(decode_random_id(client_id)))

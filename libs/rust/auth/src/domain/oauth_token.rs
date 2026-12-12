@@ -14,6 +14,7 @@ use uuid::Uuid;
 use super::access::{AccessError, account_has_active_person, linked_person, lock_account_link};
 use super::authorization::validate_agent_name;
 use super::device_sign_in::{DeviceError, exchange_device_code};
+use super::oauth_client::RegisteredClientMetadata;
 use super::person_sign_in::{
     LoginError, RefreshTransport, Tokens, issue_tokens, new_refresh_token, refresh_with_transport,
     sign_in_expiry, token_audiences,
@@ -295,14 +296,29 @@ async fn create_agent(
         refresh_token.clone(),
         now,
     )?;
+    let client = OAuthClientRepository::new(transaction)
+        .by_id(code.oauth_client_id)
+        .await?
+        .ok_or(TokenError::InvalidGrant)?;
+    let metadata =
+        RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
+    let vendor = metadata.vendor_mark(&client.client_name);
     let model = ActiveModel {
         id: Set(id),
         account_id: Set(code.account_id),
         tenant_id: Set(code.tenant_id),
         oauth_client_id: Set(code.oauth_client_id),
         name: Set(code.agent_name),
+        tool_name: Set(client.client_name),
+        tool_code: Set(metadata.software_id),
+        software_version: Set(metadata.software_version),
+        vendor_code: Set(vendor.code.map(str::to_owned)),
+        vendor_name: Set(vendor.name),
+        vendor_strength: Set(vendor.strength.as_str().to_owned()),
         posts: Set(code.posts.unwrap_or(false)),
-        posts_source: Set(code.posts.map(|_| PostsSetBy::Person.to_value())),
+        posts_source: Set(code
+            .posts_source
+            .or_else(|| code.posts.map(|_| PostsSetBy::Person.to_value()))),
         refresh_token_hash: Set(sha256_hex(refresh_token.expose())),
         refresh_expires_at: Set(stored_time(sign_in_expiry(state, now))?),
         created_at: Set(stored_time(now)?),

@@ -8,8 +8,8 @@ use url::Url;
 use crate::authorization::read_request;
 use crate::helpers::{
     AuthorizedAgent, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_TIMEOUT, agent_path,
-    agents_path, assert_problem, authorize_for_client, list_page, list_response, login, two_people,
-    walk,
+    agents_path, assert_problem, authorize_for_client, authorize_for_client_with, list_page,
+    list_response, login, two_people, walk,
 };
 
 #[tokio::test]
@@ -17,17 +17,18 @@ async fn list_agents_returns_own_agents_only() {
     let server = two_people().await;
     let alice = server.tokens().await;
     let bob = login(&server, "bob").await;
-    let shared = server.register_client("Shared name").await;
-    let alice_only = server.register_client("Alice only").await;
-    let bob_only = server.register_client("Bob only").await;
-    for (client, person) in [
-        (&shared, &alice),
-        (&alice_only, &alice),
-        (&shared, &bob),
-        (&bob_only, &bob),
-    ] {
-        authorize_for_client(&server, client, person).await;
-    }
+    let (shared, alice_only, bob_only) = register_own_agent_clients(&server).await;
+    authorize_for_client_with(&server, &shared, &alice, REDIRECT_URI, None).await;
+    authorize_for_client_with(
+        &server,
+        &alice_only,
+        &alice,
+        "https://chatgpt.com/callback",
+        Some(false),
+    )
+    .await;
+    authorize_for_client_with(&server, &shared, &bob, REDIRECT_URI, None).await;
+    authorize_for_client(&server, &bob_only, &bob).await;
     for (person, expected) in [
         (&alice, json!(["Alice only", "Shared name"])),
         (&bob, json!(["Bob only", "Shared name"])),
@@ -36,15 +37,7 @@ async fn list_agents_returns_own_agents_only() {
         assert_eq!(names(&page), expected);
         assert_eq!(page.get("next_cursor"), Some(&Value::Null));
         for agent in page["items"].as_array().unwrap() {
-            assert_eq!(agent.as_object().unwrap().len(), 3);
-            let expected_client = match agent["name"].as_str().unwrap() {
-                "Shared name" => &shared,
-                "Alice only" => &alice_only,
-                "Bob only" => &bob_only,
-                name => panic!("unexpected agent {name}"),
-            };
-            assert_eq!(agent["client_id"], *expected_client);
-            assert!(agent["created_at"].is_string());
+            assert_listed_agent_metadata(agent, (&shared, &alice_only, &bob_only));
         }
     }
     assert_problem(
@@ -62,6 +55,68 @@ async fn list_agents_returns_own_agents_only() {
     )
     .await;
     server.stop().await;
+}
+
+async fn register_own_agent_clients(server: &Server) -> (String, String, String) {
+    let shared = server
+        .register_client_with(json!({
+            "client_name": "Shared name",
+            "redirect_uris": [REDIRECT_URI],
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "software_id": "claude-code",
+            "software_version": "2.1.0",
+            "software_statement": "eyJhbGciOiJFUzI1NiJ9.e30.sig",
+            "posts": true
+        }))
+        .await;
+    let alice_only = server
+        .register_client_with(json!({
+            "client_name": "Alice only",
+            "redirect_uris": ["https://chatgpt.com/callback"],
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "software_id": "chatgpt",
+            "software_version": "2026.1"
+        }))
+        .await;
+    let bob_only = server.register_client("Bob only").await;
+    (shared, alice_only, bob_only)
+}
+
+fn assert_listed_agent_metadata(agent: &Value, (shared, alice_only, bob_only): (&str, &str, &str)) {
+    assert_eq!(agent.as_object().unwrap().len(), 7);
+    let (expected_client, expected_tool, expected_vendor, expected_posts, expected_source) =
+        match agent["name"].as_str().unwrap() {
+            "Shared name" => (
+                shared,
+                json!({"name": "Shared name", "software_id": "claude-code", "version": "2.1.0"}),
+                json!({"code": "claude", "name": "Claude", "strength": "declared"}),
+                true,
+                "tool",
+            ),
+            "Alice only" => (
+                alice_only,
+                json!({"name": "Alice only", "software_id": "chatgpt", "version": "2026.1"}),
+                json!({"code": "chatgpt", "name": "ChatGPT", "strength": "verified"}),
+                false,
+                "person",
+            ),
+            "Bob only" => (
+                bob_only,
+                json!({"name": "Bob only", "software_id": null, "version": null}),
+                json!({"code": null, "name": "Bob only", "strength": "self_described"}),
+                false,
+                "person",
+            ),
+            name => panic!("unexpected agent {name}"),
+        };
+    assert_eq!(agent["client_id"], *expected_client);
+    assert_eq!(agent["tool"], expected_tool);
+    assert_eq!(agent["vendor"], expected_vendor);
+    assert_eq!(agent["posts"], expected_posts);
+    assert_eq!(agent["posts_set_by"], expected_source);
+    assert!(agent["created_at"].is_string());
 }
 
 #[tokio::test]

@@ -18,8 +18,14 @@ pub(super) enum AgentSignIn {
     PostsSource,
     RefreshExpiresAt,
     RefreshTokenHash,
+    SoftwareVersion,
     Table,
     TenantId,
+    ToolCode,
+    ToolName,
+    VendorCode,
+    VendorName,
+    VendorStrength,
 }
 
 #[derive(DeriveIden)]
@@ -62,6 +68,7 @@ pub(super) enum OauthCode {
     Id,
     OauthClientId,
     Posts,
+    PostsSource,
     RedirectUri,
     Table,
     TenantId,

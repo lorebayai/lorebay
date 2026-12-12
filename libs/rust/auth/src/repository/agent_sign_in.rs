@@ -16,6 +16,8 @@ use crate::entity::{oauth_client, refresh_token_history};
 pub(crate) enum PostsSetBy {
     #[sea_orm(string_value = "person")]
     Person,
+    #[sea_orm(string_value = "tool")]
+    Tool,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

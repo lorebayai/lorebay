@@ -146,16 +146,9 @@ impl Server {
         assert_eq!(claims["iss"], metadata["issuer"]);
     }
 
-    pub async fn register_client(&self, name: &str) -> String {
+    pub async fn register_client_with(&self, body: Value) -> String {
         let response = self
-            .json(
-                Method::POST,
-                &oauth("/register"),
-                json!({"client_name": name, "redirect_uris": [REDIRECT_URI],
-                    "token_endpoint_auth_method": "none",
-                    "grant_types": ["authorization_code", "refresh_token"]}),
-                None,
-            )
+            .json(Method::POST, &oauth("/register"), body, None)
             .await;
         assert_eq!(response.status(), StatusCode::CREATED);
         response.json::<Value>().await.unwrap()["client_id"]
@@ -164,9 +157,34 @@ impl Server {
             .to_owned()
     }
 
+    pub async fn register_client(&self, name: &str) -> String {
+        self.register_client_with(json!({
+            "client_name": name,
+            "redirect_uris": [REDIRECT_URI],
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"]
+        }))
+        .await
+    }
+
     pub async fn approve_code(&self, client_id: &str) -> String {
         let tokens = self.tokens().await;
         self.approve_code_for(client_id, tokens["access_token"].as_str().unwrap(), None)
+            .await
+    }
+
+    pub async fn approve_code_with(
+        &self,
+        client_id: &str,
+        person_token: &str,
+        redirect_uri: &str,
+        posts: Option<bool>,
+    ) -> String {
+        let team = format!("{}/{NAMESPACE}", self.mcp_resource);
+        let input = json!({"client_id": client_id, "redirect_uri": redirect_uri,
+            "response_type": "code", "code_challenge": PKCE_CHALLENGE,
+            "code_challenge_method": "S256", "resource": team});
+        self.approve_code_request(&input, person_token, NAMESPACE, posts)
             .await
     }
 
@@ -182,6 +200,17 @@ impl Server {
         let input = json!({"client_id": client_id, "redirect_uri": REDIRECT_URI,
             "response_type": "code", "code_challenge": PKCE_CHALLENGE,
             "code_challenge_method": "S256", "resource": resource});
+        self.approve_code_request(&input, person_token, namespace, Some(false))
+            .await
+    }
+
+    async fn approve_code_request(
+        &self,
+        input: &Value,
+        person_token: &str,
+        namespace: &str,
+        posts: Option<bool>,
+    ) -> String {
         let mut query = form_urlencoded::Serializer::new(String::new());
         for (key, value) in input.as_object().unwrap() {
             query.append_pair(key, value.as_str().unwrap());
@@ -199,6 +228,10 @@ impl Server {
         assert_eq!(details.status(), StatusCode::OK);
         let details: Value = details.json().await.unwrap();
         assert_eq!(details["tenant"]["slug"], namespace);
+        let mut body = json!({"request": input, "decision": "connect"});
+        if let Some(posts) = posts {
+            body["posts"] = json!(posts);
+        }
         let response = self
             .internal(
                 Method::POST,
@@ -206,7 +239,7 @@ impl Server {
                 "127.0.0.1",
             )
             .bearer_auth(person_token)
-            .json(&json!({"request":input, "decision":"connect","posts":false}))
+            .json(&body)
             .send()
             .await
             .unwrap();
@@ -222,11 +255,20 @@ impl Server {
     }
 
     pub async fn exchange_code(&self, client_id: &str, code: &str) -> Response {
+        self.exchange_code_at(client_id, code, REDIRECT_URI).await
+    }
+
+    pub async fn exchange_code_at(
+        &self,
+        client_id: &str,
+        code: &str,
+        redirect_uri: &str,
+    ) -> Response {
         self.token_request(&[
             ("grant_type", "authorization_code"),
             ("client_id", client_id),
             ("code", code),
-            ("redirect_uri", REDIRECT_URI),
+            ("redirect_uri", redirect_uri),
             ("code_verifier", PKCE_VERIFIER),
         ])
         .await
@@ -390,10 +432,25 @@ pub async fn authorize_for_client(
     client: &str,
     person: &Value,
 ) -> AuthorizedAgent {
+    authorize_for_client_with(server, client, person, REDIRECT_URI, Some(false)).await
+}
+
+pub async fn authorize_for_client_with(
+    server: &Server,
+    client: &str,
+    person: &Value,
+    redirect_uri: &str,
+    posts: Option<bool>,
+) -> AuthorizedAgent {
     let code = server
-        .approve_code_for(client, person["access_token"].as_str().unwrap(), None)
+        .approve_code_with(
+            client,
+            person["access_token"].as_str().unwrap(),
+            redirect_uri,
+            posts,
+        )
         .await;
-    let response = server.exchange_code(client, &code).await;
+    let response = server.exchange_code_at(client, &code, redirect_uri).await;
     assert_eq!(response.status(), StatusCode::OK);
     AuthorizedAgent::builder()
         .client_id(client)

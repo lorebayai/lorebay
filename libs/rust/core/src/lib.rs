@@ -15,6 +15,7 @@ pub use org_role::*;
 pub use retention::*;
 pub use storage::*;
 pub use transaction::*;
+pub use vendors::*;
 
 mod caller_policy;
 mod config;
@@ -37,3 +38,4 @@ mod repository;
 mod retention;
 mod storage;
 mod transaction;
+mod vendors;
