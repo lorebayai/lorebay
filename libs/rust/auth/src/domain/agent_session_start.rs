@@ -35,6 +35,8 @@ pub async fn get_session_start(
     let mut connection = connection_caller(state, caller).await?;
     let selected = if let Some(agent) = agent {
         Some(bind_agent_session(state, &connection, agent, session).await?)
+    } else if let Some(selected) = caller.agent.clone() {
+        Some(selected)
     } else {
         selected_agent(
             state.database.connection(),

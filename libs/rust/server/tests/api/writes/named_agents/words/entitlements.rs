@@ -13,6 +13,7 @@ use uuid::Uuid;
 #[derive(Default)]
 pub(super) struct ConfirmedCreate {
     pub refusal: Mutex<Option<Refusal>>,
+    pub preview_refusal: Mutex<Option<Refusal>>,
 }
 
 impl Entitlements for ConfirmedCreate {
@@ -49,6 +50,11 @@ impl Entitlements for ConfirmedCreate {
         connection: &'a DatabaseExecutor<'a>,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Preview>> {
+        if ask.operation == lorebay_core::WriteOperation::CreateSpace
+            && let Some(refusal) = self.preview_refusal.lock().unwrap().clone()
+        {
+            return ready(Ok(Preview::builder().refusal(Some(refusal)).build())).boxed();
+        }
         AllowAll.preview(connection, ask)
     }
 

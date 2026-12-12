@@ -434,12 +434,12 @@ async fn departed_sponsor(
             .build(),
     );
     let tail = if bring_back.is_empty() {
-        String::new()
+        ".".to_owned()
     } else {
-        format!(" {bring_back}")
+        format!("; {bring_back}")
     };
     Ok(AccessError::AgentSponsorDeparted(format!(
-        "{} {action} {}. {subject} can't work there now;{tail}",
+        "{} {action} {}. {subject} can't work there now{tail}",
         sponsor.name, tenant.name
     )))
 }

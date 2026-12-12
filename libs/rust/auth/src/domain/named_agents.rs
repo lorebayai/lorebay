@@ -23,7 +23,7 @@ use super::access::{AccessError, AgentCaller, active_linked_person, lock_agent_g
 use super::agent_ending::AgentEnding;
 use super::authorization::validate_agent_name;
 use super::caller::VerifiedCaller;
-use super::stored::{require_stored_id, stored_time, wire_time};
+use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::end_agent_sign_ins;
 use crate::AuthState;
 use crate::entity::{agent, agent_session, agent_sign_in, agent_sign_in_agent, consent_hand_off};
@@ -238,7 +238,7 @@ pub async fn join_space(
 ) -> Result<NamedJoin, NamedAgentError> {
     validate_agent_name(&input.name)
         .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
-    let notice = departure_for_join(state, caller, &input.name).await?;
+    let notice = departure_for_join(state, caller, &input.name, input.rename_of.as_deref()).await?;
     let mut answer = join_with_code(state, caller, input, keyed)
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
@@ -1781,16 +1781,26 @@ async fn departure_for_join(
     state: &AuthState,
     caller: &AgentCaller,
     name: &str,
+    rename_of: Option<&str>,
 ) -> Result<Option<lorebay_core::ConsumedDeparture>, NamedAgentError> {
-    let named = AgentRepository::builder()
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let repository = AgentRepository::builder()
         .connection(state.database.connection())
-        .build()
-        .by_name(
-            require_stored_id(&caller.tenant_id)?,
-            require_stored_id(&caller.person_id)?,
-            &name.to_lowercase(),
-        )
-        .await?;
+        .build();
+    let named = if let Some(rename) = rename_of {
+        match stored_id(rename) {
+            Some(id) => repository.by_ids(tenant, &[id]).await?.into_iter().next(),
+            None => None,
+        }
+    } else {
+        repository
+            .by_name(
+                tenant,
+                require_stored_id(&caller.person_id)?,
+                &name.to_lowercase(),
+            )
+            .await?
+    };
     let Some(named) = named else {
         return Ok(None);
     };

@@ -75,6 +75,7 @@ async fn word_case(empty: bool) {
     let step = prompt["connect_step"].as_str().unwrap();
     assert_eq!(step.contains("host connect"), !empty);
     assert!(!step.contains("internet over HTTPS"));
+    assert_eq!(step, step.trim_end());
     let zero = connection(addresses, &alice, &prompt, "Empty tool").await;
     let token = connection(addresses, &alice, &prompt, "One tool").await;
     let first = json_call(
@@ -308,6 +309,7 @@ async fn confirmed_refusals(
     let refused = mcp(public, token, "create_space", json!({"name":"Refused"})).await;
     assert_eq!(refused["structuredContent"]["code"], "test.create_refused");
     policy.deny_create_spaces.store(false, Ordering::SeqCst);
+    assert_preview_refusal(public, token, entitlements, empty).await;
     for kind in [RefusalKind::Limit, RefusalKind::Rule] {
         *entitlements.refusal.lock().unwrap() = Some(
             Refusal::builder()
@@ -348,11 +350,39 @@ async fn confirmed_refusals(
     assert_eq!(spaces["items"].as_array().unwrap().len(), 1);
 }
 
+async fn assert_preview_refusal(
+    public: SocketAddr,
+    token: &str,
+    entitlements: &ConfirmedCreate,
+    empty: bool,
+) {
+    *entitlements.preview_refusal.lock().unwrap() = Some(
+        Refusal::builder()
+            .kind(RefusalKind::Rule)
+            .code("test.preview_refused")
+            .sentence("Creation is unavailable.")
+            .build(),
+    );
+    let start = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team/session-start"),
+        token,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_word(&start["next_step"], empty, "host first alice false");
+    *entitlements.preview_refusal.lock().unwrap() = None;
+}
+
 async fn allowed_departures(
     addresses: (SocketAddr, SocketAddr),
     (person, token): (&str, &str),
     (prompt, id): (&Value, &str),
 ) {
+    join(addresses.0, token, prompt, "Alpha", 200).await;
+    remove(addresses.0, person, prompt, id).await;
+    renamed_departure(addresses.0, token, prompt, id).await;
     join(addresses.0, token, prompt, "Alpha", 200).await;
     remove(addresses.0, person, prompt, id).await;
     for exit_code in [3, 1] {
@@ -407,6 +437,36 @@ async fn allowed_departures(
     assert_eq!(created["structuredContent"]["space"]["role"], "contributor");
 }
 
+async fn renamed_departure(public: SocketAddr, token: &str, prompt: &Value, id: &str) {
+    let path = format!(
+        "/api/v1/namespaces/team/spaces/{}/join",
+        prompt["space"]["id"].as_str().unwrap()
+    );
+    for first in [true, false] {
+        let refused = json_call(
+            public,
+            ("POST", &path),
+            token,
+            json!({"name":"Alpha renamed", "code":prompt["join_code"], "rename_of":id}),
+            422,
+        )
+        .await;
+        assert_eq!(refused["code"], "validation.failed");
+        assert_eq!(refused["exit_code"], 2);
+        assert_eq!(refused["errors"][0]["field"], "code");
+        assert_eq!(refused["errors"][0]["code"], "invalid");
+        assert_eq!(
+            refused["detail"]
+                .as_str()
+                .unwrap()
+                .contains("disconnected Alpha"),
+            first
+        );
+    }
+    let joined = join(public, token, prompt, "Alpha", 200).await;
+    assert!(joined.get("notice").is_none());
+}
+
 async fn refused_join_notice(public: SocketAddr, token: &str, prompt: &Value) {
     let path = format!(
         "/api/v1/namespaces/team/spaces/{}/join",
@@ -435,7 +495,7 @@ async fn refused_join_notice(public: SocketAddr, token: &str, prompt: &Value) {
 
 async fn two_agents(addresses: (SocketAddr, SocketAddr), alice: &str, prompt: &Value) -> String {
     let token = connection(addresses, alice, prompt, "Many tool").await;
-    join(addresses.0, &token, prompt, "Beta", 200).await;
+    let beta = join(addresses.0, &token, prompt, "Beta", 200).await;
     let pending = join(addresses.0, &token, prompt, "Gamma", 202).await;
     let short = pending["short_link"]
         .as_str()
@@ -452,7 +512,7 @@ async fn two_agents(addresses: (SocketAddr, SocketAddr), alice: &str, prompt: &V
         200,
     )
     .await;
-    json_call(
+    let confirmed = json_call(
         addresses.1,
         ("POST", "/v1/namespaces/team/sign-ins"),
         &browser,
@@ -460,7 +520,45 @@ async fn two_agents(addresses: (SocketAddr, SocketAddr), alice: &str, prompt: &V
         200,
     )
     .await;
+    create_selected_space(
+        addresses.0,
+        &token,
+        beta["agent"]["id"].as_str().unwrap(),
+        confirmed["join"]["agent"]["id"].as_str().unwrap(),
+    )
+    .await;
     token
+}
+
+async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, default: &str) {
+    let bound = mcp(
+        public,
+        token,
+        "get_session_start",
+        json!({"agent_id":default}),
+    )
+    .await;
+    assert_eq!(bound["isError"], false, "{bound}");
+    assert_eq!(bound["structuredContent"]["agent"]["id"], default);
+    let created = mcp(
+        public,
+        token,
+        "create_space",
+        json!({"agent_id":selected,"name":"Beta board"}),
+    )
+    .await;
+    assert_eq!(created["isError"], false);
+    let result = &created["structuredContent"];
+    assert_eq!(result["session_start"]["agent"]["id"], selected);
+    assert!(
+        result["session_start"]["spaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|space| space["id"] == result["space"]["id"])
+    );
+    let unchanged = mcp(public, token, "get_session_start", json!({})).await;
+    assert_eq!(unchanged["structuredContent"]["agent"]["id"], default);
 }
 
 async fn org_departure(router: &axum::Router, token: &str, names: &str, empty: bool) {
@@ -475,7 +573,11 @@ async fn org_departure(router: &axum::Router, token: &str, names: &str, empty: b
     assert_eq!(refusal["code"], "agent_sign_in.ended");
     let sentence = refusal["detail"].as_str().unwrap();
     assert!(sentence.contains("alice was removed from "));
-    assert!(sentence.contains(&format!("{names} can't work there now;")));
+    let ending = if empty { "." } else { "; host bring back" };
+    assert!(
+        sentence.contains(&format!("{names} can't work there now{ending}")),
+        "{sentence}"
+    );
     assert_eq!(sentence.contains("host bring back alice to "), !empty);
     assert!(!sentence.contains("a Server admin"));
 }
