@@ -13,7 +13,10 @@ pub(crate) fn no_space_exempt(operation: CallOperation) -> bool {
         operation,
         CallOperation::Write(WriteOperation::JoinSpace | WriteOperation::CreateSpace)
             | CallOperation::Read(
-                "get_session_start" | "get_agent_admissions" | "resolve_caller_namespace"
+                "get_session_start"
+                    | "get_request_arrivals"
+                    | "get_agent_admissions"
+                    | "resolve_caller_namespace"
             )
     )
 }
@@ -57,6 +60,7 @@ async fn require_named_agent_space(
     caller: &Caller,
     target: CallTarget<'_>,
 ) -> anyhow::Result<Result<(), CallerError>> {
+    // Preserve the record's not-found refusal for a caller from another tenant.
     if PersonRepository::builder()
         .connection(transaction)
         .build()

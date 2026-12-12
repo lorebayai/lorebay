@@ -413,5 +413,11 @@ async fn assert_sponsor_departure_words(fixture: &Fixture) -> Result<()> {
         )
         .await?;
     }
+    let observer_person =
+        lorebay_core::person_by_id(&fixture.database, &observer.tenant_id, &observer.person_id)
+            .await?
+            .context("temporary space owner")?;
+    lorebay_core::remove_space_member(state, &fixture.person, SPACE, &observer_person.username)
+        .await?;
     Ok(())
 }
