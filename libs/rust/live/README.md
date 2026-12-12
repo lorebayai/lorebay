@@ -12,8 +12,8 @@ Run from the repository root:
 moon run libs/rust/live:format libs/rust/live:lint libs/rust/live:build
 moon run libs/rust/live:integration
 moon run libs/rust/live:integration-postgres
-moon run libs/rust/live:generate-entities
-moon run libs/rust/live:entities-check
+moon run root:generate-entities-live
+moon run root:entities-check-live
 ```
 
 The Postgres scenarios and entity generation use Docker. For direct use on
