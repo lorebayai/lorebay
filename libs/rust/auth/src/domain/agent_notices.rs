@@ -203,11 +203,7 @@ async fn connection_moment(
                 .ok_or_else(|| anyhow::anyhow!("invalid connection event time"))?,
         )
         .tenant_id(Some(connection.tenant_id))
-        .recipients(if ending.actor == Some(connection.sponsor_person_id) {
-            Vec::new()
-        } else {
-            vec![connection.sponsor_person_id]
-        })
+        .recipients(Vec::new())
         .actor(ending.actor.map(|person| {
             Actor::builder()
                 .kind(ActorKind::Person)

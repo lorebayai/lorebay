@@ -8,7 +8,7 @@ use lorebay_http::{
     IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
     IdempotencyKey, Page, PageQuery, RouteCall,
 };
-use lorebay_problem::{ErrorCode, Problem};
+use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -322,7 +322,7 @@ pub(crate) async fn join(
     Ok((status, Json(answer.into())))
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/ok",operation_id="ok_agent",params(("namespace"=String,Path),("agent"=String,Path)),request_body=JoinDecision,responses((status=200,body=AdmissionResponse)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/ok",operation_id="ok_agent",params(("namespace"=String,Path),("agent"=String,Path)),request_body=JoinDecision,responses((status=200,body=AdmissionResponse),(status=403,description="caller.browser_only",body=ProblemDocument)))]
 pub(crate) async fn approve(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -332,7 +332,7 @@ pub(crate) async fn approve(
     decide_join(&state, &caller, path, input, true).await
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/decline",operation_id="decline_agent",params(("namespace"=String,Path),("agent"=String,Path)),request_body=JoinDecision,responses((status=200,body=AdmissionResponse)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/decline",operation_id="decline_agent",params(("namespace"=String,Path),("agent"=String,Path)),request_body=JoinDecision,responses((status=200,body=AdmissionResponse),(status=403,description="caller.browser_only",body=ProblemDocument)))]
 pub(crate) async fn decline(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -349,6 +349,7 @@ async fn decide_join(
     input: JoinDecision,
     approve: bool,
 ) -> Result<Json<AdmissionResponse>, AuthProblem> {
+    caller.web_session(&state.bases.web)?;
     let caller = caller.library_caller();
     read_namespace(&state.library, &caller, &path.namespace).await?;
     caller.person()?;

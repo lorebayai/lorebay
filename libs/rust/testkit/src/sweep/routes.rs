@@ -571,7 +571,11 @@ async fn namespace_response(
         problem(response, status, code).await?;
         return Ok(());
     }
-    if *method == Method::POST && template.ends_with("/people") && kind != AuthKind::BrowserSession
+    if *method == Method::POST
+        && kind != AuthKind::BrowserSession
+        && (template.ends_with("/people")
+            || template.ends_with("/agents/{agent}/ok")
+            || template.ends_with("/agents/{agent}/decline"))
     {
         problem(response, StatusCode::FORBIDDEN, "caller.browser_only").await?;
         return Ok(());

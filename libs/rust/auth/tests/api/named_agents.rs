@@ -743,14 +743,32 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
             2
         );
         assert!(read_space(&auth.library, &approver, "team").await.is_err());
-        let approved = decide(&auth, token(&person)?, alpha, &prompt.space.id, "ok").await?;
+        for bearer in [token(&person)?, token(&tool)?] {
+            for decision in ["ok", "decline"] {
+                let refused = response_json(
+                    auth_request(
+                        &auth,
+                        Method::POST,
+                        &format!("/namespaces/org-a/agents/{alpha}/{decision}"),
+                        json!({"space":prompt.space.id}),
+                        Some(bearer),
+                    )
+                    .await?,
+                    StatusCode::FORBIDDEN,
+                )
+                .await?;
+                assert_eq!(refused["code"], "caller.browser_only");
+                assert_eq!(refused["exit_code"], 1);
+            }
+        }
+        let approved = decide(&auth, "alice", alpha, &prompt.space.id, "ok").await?;
         assert_eq!(approved["state"], "pending");
         assert_eq!(approved["waiting_on"], json!([approver.person_id]));
-        let approved = decide(&auth, token(&bob)?, alpha, &prompt.space.id, "ok").await?;
+        let approved = decide(&auth, "bob", alpha, &prompt.space.id, "ok").await?;
         assert_eq!(approved["state"], "active");
         let selected = start(&auth, token(&tool)?, "").await?;
         assert_eq!(selected["spaces"][0]["role"], "viewer");
-        let again = decide(&auth, token(&bob)?, alpha, &prompt.space.id, "ok").await?;
+        let again = decide(&auth, "bob", alpha, &prompt.space.id, "ok").await?;
         assert_eq!(again["state"], "active");
         approval_departures(&harness, &mut auth, (&person, &tool), &prompt)
             .await
@@ -762,18 +780,19 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
 
 async fn decide(
     auth: &lorebay_auth::AuthState,
-    bearer: &str,
+    username: &str,
     agent: &str,
     space: &str,
     decision: &str,
 ) -> Result<Value> {
+    let browser = create_browser_session(auth, username).await?;
     response_json(
         auth_request(
             auth,
             Method::POST,
             &format!("/namespaces/org-a/agents/{agent}/{decision}"),
             json!({"space":space}),
-            Some(bearer),
+            Some(token(&browser)?),
         )
         .await?,
         StatusCode::OK,
@@ -2121,7 +2140,7 @@ async fn approval_departures(
     );
 
     assert_eq!(
-        decide(auth, token(&carol)?, agent, &team.space.id, "ok").await?["state"],
+        decide(auth, "carol", agent, &team.space.id, "ok").await?["state"],
         "pending"
     );
     let mut accounts = auth.clone();
@@ -2147,7 +2166,7 @@ async fn approval_departures(
         lorebay_core::PersonRequestStatus::Pending
     );
     assert_eq!(
-        decide(auth, token(person)?, agent, &team.space.id, "ok").await?["state"],
+        decide(auth, "alice", agent, &team.space.id, "ok").await?["state"],
         "active"
     );
     pending_host_self_departure(harness, auth, person, team).await?;
@@ -2316,7 +2335,7 @@ async fn lead_approval_departure(
     assert_eq!(
         decide(
             auth,
-            token(person)?,
+            "alice",
             pending["agent"]["id"].as_str().context("agent")?,
             &team.space.id,
             "ok"

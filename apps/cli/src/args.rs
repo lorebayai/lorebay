@@ -5,13 +5,6 @@ use typed_builder::TypedBuilder;
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentCommand {
-    /// Decline a pending agent join.
-    Decline {
-        #[arg(help = "Stable named agent ID")]
-        agent: String,
-        #[arg(long, help = "Namespace and space, such as team/build")]
-        space: String,
-    },
     /// Disconnect an agent from this namespace and all its spaces.
     Disconnect {
         #[arg(help = "Stable named agent ID")]
@@ -28,13 +21,6 @@ pub(crate) enum AgentCommand {
     },
     /// List one page of your named agents and their retained connection metadata.
     List(Page),
-    /// Approve your part of a pending agent join.
-    Ok {
-        #[arg(help = "Stable named agent ID")]
-        agent: String,
-        #[arg(long, help = "Namespace and space, such as team/build")]
-        space: String,
-    },
     /// Remove an agent from one space.
     Remove {
         #[arg(help = "Stable named agent ID")]

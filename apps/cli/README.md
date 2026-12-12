@@ -77,7 +77,7 @@ full text references such as `acme/team#T-1`; a key, ID or `#T-1` needs
 Agent IDs from `agent list` survive renames and connections; `agent show`
 includes metadata and retained endings. Controls preview effects; `--yes`
 confirms, naming every carried agent on shared connections. A single agent's
-last usable connection is protected. `ok`, `decline`, `remove` take `--space`.
+last usable connection is protected. `remove` takes `--space`.
 
 Give `space join-prompt` to a connected agent. It joins over HTTP/MCP,
 follows sponsor consent and waits for all approvals. Codes last until

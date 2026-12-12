@@ -1,12 +1,11 @@
 use reqwest::Method;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::addressing::{self, Space};
 use crate::args::AgentCommand;
-use crate::constants::{AGENT_GROUP, CLI_CONNECTION, NAMESPACES};
+use crate::constants::{AGENT_GROUP, NAMESPACES};
 use crate::credentials::{Session, Store};
-use crate::error::{Failure, Result};
+use crate::error::Result;
 use crate::http::Http;
 use crate::output::{self, Field, Fields, Outcome};
 
@@ -14,7 +13,6 @@ use super::{Listing, api_path, list_page};
 
 pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome> {
     match command {
-        AgentCommand::Decline { agent, space } => decide(store, &agent, &space, false).await,
         AgentCommand::Disconnect { agent, yes } => disconnect(store, "agents", &agent, yes).await,
         AgentCommand::DisconnectSignIn { sign_in, yes } => {
             disconnect(store, "sign-ins", &sign_in, yes).await
@@ -40,7 +38,6 @@ pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome>
             )
             .await
         }
-        AgentCommand::Ok { agent, space } => decide(store, &agent, &space, true).await,
         AgentCommand::Remove { agent, space, yes } => remove(store, &agent, &space, yes).await,
         AgentCommand::Show { agent } => {
             let session = addressing::resolve_sign_in(store, AGENT_GROUP)?;
@@ -136,44 +133,6 @@ fn control_description(body: &Value) -> String {
         ));
     }
     description
-}
-
-async fn decide(store: &Store, agent: &str, space: &str, approve: bool) -> Result<Outcome> {
-    let space = Space::resolve(store, space, AGENT_GROUP)?;
-    let http = Http::new()?;
-    let id = if Uuid::parse_str(&space.slug).is_ok() {
-        space.slug.clone()
-    } else {
-        let body = http
-            .authorized(&space.session, Method::GET, &space.path(&[])?, None)
-            .await?;
-        body["id"]
-            .as_str()
-            .ok_or_else(|| Failure::local(CLI_CONNECTION, "The server returned no space ID."))?
-            .to_owned()
-    };
-    let path = api_path(&[
-        NAMESPACES,
-        &space.session.sign_in.namespace,
-        "agents",
-        agent,
-        if approve { "ok" } else { "decline" },
-    ])?;
-    let body = http
-        .authorized(
-            &space.session,
-            Method::POST,
-            &path,
-            Some(&json!({"space":id})),
-        )
-        .await?;
-    let fields = Fields::builder()
-        .values(vec![
-            Field::SingleLine("State", body["state"].as_str().unwrap_or_default().into()),
-            Field::Multiline("Waiting on", body["waiting_on"].to_string()),
-        ])
-        .build();
-    Ok(Outcome::new(body, fields))
 }
 
 fn agent_output(body: Value) -> Outcome {

@@ -7,7 +7,8 @@ use url::{Url, form_urlencoded};
 
 use super::{TestCallerPolicy, signed_in_server};
 use crate::auth_boundary::{
-    CREDENTIAL_CHALLENGE, CREDENTIAL_REDIRECT, CREDENTIAL_VERIFIER, mounted_body, mounted_request,
+    CREDENTIAL_CHALLENGE, CREDENTIAL_REDIRECT, CREDENTIAL_VERIFIER, SESSION_DEVICE, mounted_body,
+    mounted_request,
 };
 use crate::helpers::{Fixture, sign_in_config, users_file_builder};
 use crate::listeners::{configure, serve};
@@ -17,10 +18,6 @@ async fn named_agents_follow_host_policy_and_all_required_approvals() {
     let mut fixture = Fixture::new().await;
     drop(signed_in_server(&mut fixture).await);
     let alice = sign_in_config(fixture.config.clone(), "alice")
-        .await
-        .unwrap();
-    let bob = sign_in_config(fixture.config.clone(), "bob").await.unwrap();
-    let carol = sign_in_config(fixture.config.clone(), "carol")
         .await
         .unwrap();
     configure(&mut fixture.config);
@@ -43,7 +40,7 @@ async fn named_agents_follow_host_policy_and_all_required_approvals() {
     let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
     refused_continuations(addresses, &alice, &prompt, &policy).await;
     refused_second_agent(addresses, &alice, &prompt, &policy).await;
-    required_approvals(addresses, (&alice, &bob, &carol), &prompt, &policy).await;
+    required_approvals(addresses, &alice, &prompt, &policy).await;
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
@@ -187,11 +184,14 @@ async fn refused_second_agent(
 )]
 async fn required_approvals(
     addresses: (SocketAddr, SocketAddr),
-    (alice, bob, carol): (&str, &str, &str),
+    alice: &str,
     prompt: &Value,
     policy: &TestCallerPolicy,
 ) {
-    let (public, _) = addresses;
+    let (public, internal) = addresses;
+    let alice_browser = browser_session(internal, "alice").await;
+    let bob_browser = browser_session(internal, "bob").await;
+    let carol_browser = browser_session(internal, "carol").await;
     let people = json_call(
         public,
         ("GET", "/api/v1/namespaces/team/people"),
@@ -239,13 +239,14 @@ async fn required_approvals(
         .await;
         assert_eq!(waiting["code"], "agent.join_waiting");
     }
-    let decision = format!("/api/v1/namespaces/team/agents/{id}/ok");
+    let decision = format!("/v1/namespaces/team/agents/{id}/ok");
     for (person, status, code) in [
-        (carol, 404, "not_found.generic"),
-        (token.as_str(), 403, "caller.person_only"),
+        (carol_browser.as_str(), 404, "not_found.generic"),
+        (alice, 403, "caller.browser_only"),
+        (token.as_str(), 403, "caller.browser_only"),
     ] {
         let refused = json_call(
-            public,
+            internal,
             ("POST", &decision),
             person,
             json!({"space":prompt["space"]["id"]}),
@@ -255,9 +256,9 @@ async fn required_approvals(
         assert_eq!(refused["code"], code);
     }
     let first = json_call(
-        public,
+        internal,
         ("POST", &decision),
-        alice,
+        &alice_browser,
         json!({"space":prompt["space"]["id"]}),
         200,
     )
@@ -265,9 +266,9 @@ async fn required_approvals(
     assert_eq!(first["state"], "pending");
     assert_eq!(first["waiting_on"], json!([host]));
     let second = json_call(
-        public,
+        internal,
         ("POST", &decision),
-        bob,
+        &bob_browser,
         json!({"space":prompt["space"]["id"]}),
         200,
     )
@@ -284,13 +285,13 @@ async fn required_approvals(
     let other = connection(addresses, alice, prompt, "Declined tool").await;
     let pending = join(public, &other, prompt, "Declined worker", 202).await;
     let decline = format!(
-        "/api/v1/namespaces/team/agents/{}/decline",
+        "/v1/namespaces/team/agents/{}/decline",
         pending["agent"]["id"].as_str().unwrap()
     );
     let declined = json_call(
-        public,
+        internal,
         ("POST", &decline),
-        alice,
+        &alice_browser,
         json!({"space":prompt["space"]["id"]}),
         200,
     )
@@ -313,6 +314,22 @@ async fn required_approvals(
         200,
     )
     .await;
+}
+
+async fn browser_session(internal: SocketAddr, username: &str) -> String {
+    let headers = format!(
+        "Content-Type: application/json\r\nLorebay-Device: {SESSION_DEVICE}\r\nLorebay-Client-Address: 127.0.0.1\r\n"
+    );
+    let body = json!({"method":"password","login":username,"password":"test-password"});
+    let session = mounted_body(
+        &mounted_request(
+            internal,
+            ("POST", "/v1/me/sessions", None, &headers, &body.to_string()),
+        )
+        .await,
+        201,
+    );
+    session["access_token"].as_str().unwrap().to_owned()
 }
 
 async fn connection(

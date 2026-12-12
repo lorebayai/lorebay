@@ -442,10 +442,6 @@ async fn paging_team() -> (Server, Vec<String>) {
     (server, people)
 }
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario asserts successful named-agent output"
-)]
 async fn assert_join_controls(server: &Server, space: &str) {
     let prompt = server.run(&["space", "join-prompt", space, "--json"]).await;
     assert_success(&prompt);
@@ -466,28 +462,4 @@ async fn assert_join_controls(server: &Server, space: &str) {
         .run(&["space", "change", space, "--agent-ok", "true", "--json"])
         .await;
     assert_success(&changed);
-    for (name, decision, admitted) in [
-        ("Approved agent", "ok", true),
-        ("Declined agent", "decline", false),
-    ] {
-        server.agent(name).await;
-        let listed = server.run(&["agent", "list", "--json"]).await;
-        assert_success(&listed);
-        let agents = list_items(&listed);
-        let id = agents.iter().find(|row| row["name"] == name).unwrap()["id"]
-            .as_str()
-            .unwrap();
-        let decided = server
-            .run(&["agent", decision, id, "--space", space, "--json"])
-            .await;
-        assert_success(&decided);
-        let roster = server
-            .run(&["member", "list", "--space", space, "--json"])
-            .await;
-        assert_success(&roster);
-        assert_eq!(
-            list_items(&roster).iter().any(|row| row["agent_id"] == id),
-            admitted
-        );
-    }
 }

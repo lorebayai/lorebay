@@ -12,9 +12,10 @@ that depends on a crate under `libs/rust/` can observe.
   with sponsor consent for additional agents or connections and durable
   lead/Host approvals. Session start selects a carried identity and reads
   its currently supported work.
-- People can inspect retained connection history, approve or decline joins,
-  rotate join codes and preview agent, connection or space-only removal.
-  Unused and credential-reuse notices use recorded occurrence facts.
+- People can inspect retained connection history, rotate join codes and
+  preview agent, connection or space-only removal. Browser sessions can
+  approve or decline joins. Connection inactivity, security endings and
+  disconnection are audit-only moments.
 - `GET /v1/namespaces` lists the caller's active namespaces for people (CLI
   sign-ins on Public and browser sessions on Internal), returning Personal first
   and orgs by `(joined_at, tenant_id)` with roles, join timestamps and
@@ -659,6 +660,9 @@ that depends on a crate under `libs/rust/` can observe.
   agent approval and role settings. The obsolete name-derived
   `IdempotencyCaller::agent` conversion is removed; Hosts use `Agent(id)`
   or `SignIn(id)` for joins.
+- **Breaking:** Connection inactivity, credential reuse and disconnection
+  moments are audit-only and register no Inbox or email notification types.
+- **Breaking:** Agent join OK and decline operations require a web session.
 - **Breaking:** Auth replaces `consent_routes` with
   `consent_request_routes` and `consent_decision_route`, allowing Hosts to
   gate consent POST separately from connection GET on their shared path.

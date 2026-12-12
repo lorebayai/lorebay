@@ -83,10 +83,6 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
         .write()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(harness.account, "Europe/Berlin".into());
-    directory.current.insert(
-        (harness.account, event.id),
-        CurrentNotification::Ready(NotificationFacts::builder().names(names.clone()).build()),
-    );
     let agent = event
         .refs
         .outermost
@@ -98,24 +94,12 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
         .write()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(agent, "Renamed after the notice".into());
-    for notice in &events {
-        let mut facts = moment_facts(
-            db.database.connection(),
-            &FactsReader::Recipient {
-                account_id: harness.account,
-                person_ids: vec![harness.person],
-            },
-            &[notice.id],
-        )
-        .await?
-        .remove(&notice.id)
-        .context("kept Auth notice facts")?;
-        facts.insert(agent, "Renamed after the notice".into());
-        directory.current.insert(
-            (harness.account, notice.id),
-            CurrentNotification::Ready(NotificationFacts::builder().names(facts).build()),
-        );
-    }
+    let mut current = names;
+    current.insert(agent, "Renamed after the notice".into());
+    directory.current.insert(
+        (harness.account, event.id),
+        CurrentNotification::Ready(NotificationFacts::builder().names(current).build()),
+    );
     let consumer = Arc::new(email_consumer(
         core_types(),
         directory.clone(),
@@ -139,7 +123,8 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
         &inbox_query(harness.account, harness.tenant, 10),
     )
     .await?;
-    assert_eq!(rows.len(), events.len());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].type_key, "agents.new_sign_in");
     let created = rows
         .iter()
         .find(|row| row.event_id == event.id)
@@ -149,7 +134,7 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
         list_deliveries(db.database.connection(), harness.account)
             .await?
             .len(),
-        2
+        1
     );
     let words = super::render(&directory, created, Some((harness.account, harness.person))).await?;
     assert_eq!(words.subject, "New sign-in for Harbor");
@@ -161,22 +146,16 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     )
     .await?;
     let sent = delivery_when(db, harness.account, |row| {
-        row.state == DeliveryState::Sent && row.type_key == "agents.credential_reused"
+        row.state == DeliveryState::Sent && row.type_key == "agents.new_sign_in"
     })
     .await;
     jobs.stop().await;
     sent?;
     let mail = notifier.emails();
-    assert_eq!(mail.len(), 2);
+    assert_eq!(mail.len(), 1);
     assert_eq!(
         mail.iter()
             .filter(|mail| mail.text.contains("Harbor"))
-            .count(),
-        1
-    );
-    assert_eq!(
-        mail.iter()
-            .filter(|mail| mail.text.contains("Renamed after the notice"))
             .count(),
         1
     );
@@ -438,7 +417,7 @@ async fn produce_lifecycle(
         })
         .context("zero-agent connection end notice")?;
     assert_eq!(ended.metadata["agents"], json!([]));
-    assert_eq!(ended.recipients, [harness.person]);
+    assert!(ended.recipients.is_empty());
     assert!(ended.actor.is_none());
     Ok(events)
 }
