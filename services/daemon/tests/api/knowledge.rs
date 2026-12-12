@@ -1282,7 +1282,12 @@ async fn list_knowledge_matches_keyword_in_name_summary_and_content() {
     .await;
     assert_eq!(chinese["items"][0]["key"], knowledge_key(3));
     assert_eq!(chinese["items"].as_array().unwrap().len(), 1);
-    for keyword in ["".to_owned(), " ".to_owned(), "a".repeat(201)] {
+    for keyword in [
+        "Bad\0keyword".to_owned(),
+        "".to_owned(),
+        " ".to_owned(),
+        "a".repeat(201),
+    ] {
         assert_problem(
             list_response(&knowledge_path(), &server, &owner, &[("keyword", &keyword)]).await,
             StatusCode::UNPROCESSABLE_ENTITY,

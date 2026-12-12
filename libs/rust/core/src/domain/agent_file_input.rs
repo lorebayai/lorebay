@@ -15,6 +15,8 @@ pub enum AgentFileTextError {
     Empty,
     #[error("Must not start with a level shaped like a file key, such as F-3.")]
     KeyShapedName,
+    #[error("Must not contain NUL bytes.")]
+    NulByte,
     #[error("Must be at most {0} bytes.")]
     TooManyBytes(usize),
     #[error("Must be at most {0} characters.")]
@@ -31,13 +33,16 @@ pub struct AgentFileSummary {
     value: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentFileText(String);
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewAgentFile {
     #[builder(default = AgentFileRole::Requested)]
     pub role: AgentFileRole,
     #[builder(default = None)]
-    pub text: Option<String>,
+    pub text: Option<AgentFileText>,
     pub file_name: AgentFileName,
     pub summary: AgentFileSummary,
 }
@@ -54,6 +59,7 @@ impl TryFrom<String> for AgentFileName {
     type Error = AgentFileTextError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
+        super::reject_nul(&value, || AgentFileTextError::NulByte)?;
         if value.trim().is_empty() {
             return Err(AgentFileTextError::Empty);
         }
@@ -81,6 +87,7 @@ impl TryFrom<String> for AgentFileSummary {
     type Error = AgentFileTextError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
+        super::reject_nul(&value, || AgentFileTextError::NulByte)?;
         if value.trim().is_empty() {
             return Err(AgentFileTextError::Empty);
         }
@@ -96,6 +103,21 @@ impl TryFrom<String> for AgentFileSummary {
 impl From<AgentFileSummary> for String {
     fn from(value: AgentFileSummary) -> Self {
         value.value
+    }
+}
+
+impl TryFrom<String> for AgentFileText {
+    type Error = AgentFileTextError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        super::reject_nul(&value, || AgentFileTextError::NulByte)?;
+        Ok(Self(value))
+    }
+}
+
+impl From<AgentFileText> for String {
+    fn from(value: AgentFileText) -> Self {
+        value.0
     }
 }
 

@@ -143,7 +143,9 @@ pub enum PersonRequestError {
     Internal(#[from] anyhow::Error),
     #[error("Invalid cursor")]
     InvalidCursor,
-    #[error("Expected a valid status and a keyword of 1 to 200 characters.")]
+    #[error(
+        "Expected a valid status, a keyword of 1 to 200 characters without NUL bytes, and space and agent filters without NUL bytes."
+    )]
     InvalidFilter,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),

@@ -262,9 +262,9 @@ async fn part(
 }
 
 async fn assert_inline_files(server: &Server, agent: &Value, task: &Value) {
-    for (name, bytes, encoding) in [
-        ("report.txt", b"hello".to_vec(), "utf-8"),
-        ("image.png", vec![7; MIB], "base64"),
+    for (name, bytes, encoding, text) in [
+        ("report.txt", b"hello\0world".to_vec(), "utf-8", ""),
+        ("image.png", vec![7; MIB], "base64", "A rendition"),
     ] {
         let encoded = if encoding == "utf-8" {
             String::from_utf8(bytes.clone()).unwrap()
@@ -272,11 +272,11 @@ async fn assert_inline_files(server: &Server, agent: &Value, task: &Value) {
             BASE64_STANDARD.encode(&bytes)
         };
         let response = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(),
-            json!({"name":name,"size":bytes.len(),"description":"Inline","role":"supporting","text":"A rendition","content":encoded,"encoding":encoding})).await;
+            json!({"name":name,"size":bytes.len(),"description":"Inline","role":"supporting","text":text,"content":encoded,"encoding":encoding})).await;
         assert_eq!(response.status(), StatusCode::CREATED);
         let file = response.json::<Value>().await.unwrap();
         assert_eq!(file["role"], "supporting");
-        assert_eq!(file["text"], "A rendition");
+        assert_eq!(file["text"], text);
         let response = request(
             server,
             agent,
@@ -295,6 +295,9 @@ async fn assert_inline_files(server: &Server, agent: &Value, task: &Value) {
 
 async fn assert_inline_refusals(server: &Server, agent: &Value, task: &Value) {
     for (fields, field) in [
+        (json!({"name":"bad\0.txt"}), "name"),
+        (json!({"description":"Bad\0summary"}), "description"),
+        (json!({"text":"Bad\0text"}), "text"),
         (
             json!({"content":BASE64_STANDARD.encode(vec![0;MIB+1]),"encoding":"base64","size":MIB+1}),
             "content",

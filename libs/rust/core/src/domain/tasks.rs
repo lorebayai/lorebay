@@ -31,7 +31,7 @@ use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task, resolve_task};
 use super::task_results::{record_result, result_page};
-use super::task_state::change_state;
+use super::task_state::{change_state, validate_reason_characters};
 use super::time::now_millis;
 use super::{
     AgentFile, CallerError, CheckpointContent, TaskFilterError, TaskFilters, TaskKeyword,
@@ -60,7 +60,7 @@ pub enum TaskError {
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
     #[error(
-        "A one-line reason of 1 to 2000 characters is required for waiting, failed and canceled; other states take no reason."
+        "A one-line reason of 1 to 2000 characters without NUL bytes is required for waiting, failed and canceled; other states take no reason."
     )]
     InvalidReason,
     #[error(transparent)]
@@ -351,10 +351,11 @@ pub async fn change_task(
     target: TaskTarget<'_>,
     changes: TaskChanges,
 ) -> Result<TaskRead, TaskError> {
+    changes.validate()?;
+    validate_reason_characters(changes.state_reason.as_deref())?;
     write
         .begin_operation(caller, WriteOperation::ChangeTask, target.into())
         .await??;
-    changes.validate()?;
     let action = if changes.title.is_none()
         && changes.result.is_none()
         && changes.state == Some(TaskState::Canceled)

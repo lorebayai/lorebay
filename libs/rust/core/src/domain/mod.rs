@@ -108,6 +108,13 @@ pub fn format_cli_sign_in_ended(device: &str, reason: CliSignInEndReason, host: 
     )
 }
 
+pub(super) fn reject_nul<E>(value: &str, error: impl FnOnce() -> E) -> Result<(), E> {
+    if value.contains('\0') {
+        return Err(error());
+    }
+    Ok(())
+}
+
 mod agent_file_input;
 mod agent_file_stores;
 mod agent_files;

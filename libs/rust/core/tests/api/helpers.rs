@@ -250,6 +250,9 @@ impl Fixture {
 static DATABASE_SLOTS: Semaphore = Semaphore::const_new(4);
 
 pub async fn with_postgres(run: impl AsyncFnOnce(&Fixture)) {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("sqlite") {
+        return;
+    }
     let _database_slot = DATABASE_SLOTS.acquire().await.unwrap();
     let test_database = postgres().await.unwrap_or_else(|error| panic!("{error:#}"));
     let test = AssertUnwindSafe(async {
@@ -287,6 +290,9 @@ pub async fn with_postgres(run: impl AsyncFnOnce(&Fixture)) {
 }
 
 pub async fn with_sqlite(run: impl AsyncFnOnce(&Fixture, &Fixture)) {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return;
+    }
     let file = sqlite().unwrap();
     let mut options = ConnectOptions::new(format!("sqlite://{}?mode=rwc", file.path().display()));
     options

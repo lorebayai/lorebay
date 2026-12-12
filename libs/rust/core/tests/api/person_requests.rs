@@ -129,6 +129,11 @@ async fn approve_person_request_refuses_outdated_request_when_entry_changes_conc
 
 #[tokio::test]
 async fn submit_person_request_assigns_distinct_keys_when_submitted_concurrently() {
+    assert!(matches!(
+        PersonRequestFilters::new(None, Some("Bad\0keyword".to_owned())),
+        Err(PersonRequestError::InvalidFilter)
+    ));
+
     with_postgres(async |fixture| {
         fixture.space().await;
         let task = fixture.task("Concurrent requests").await;
@@ -318,6 +323,26 @@ async fn submit_many(
 async fn approve_person_request_keeps_real_changed_refs_for_repeated_deletion_sqlite() {
     with_sqlite(async |fixture, _| {
         fixture.space().await;
+        for field in ["space", "agent"] {
+            let mut filters = WaitingRequestFilters::default();
+            if field == "space" {
+                filters.space = Some("Bad\0space".to_owned());
+            } else {
+                filters.agent = Some("Bad\0agent".to_owned());
+            }
+            assert!(matches!(
+                list_waiting_requests(
+                    &fixture.state,
+                    &fixture.person,
+                    PageOptions::new(None, None).unwrap(),
+                    filters,
+                    None
+                )
+                .await,
+                Err(PersonRequestError::InvalidFilter)
+            ));
+        }
+
         let submitted = submit(&fixture.state, &fixture.person, "Guide")
             .await
             .unwrap();

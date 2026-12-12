@@ -10,6 +10,8 @@ pub const TITLE_MAX_CHARACTERS: usize = 200;
 pub enum TaskTextError {
     #[error("Must not be empty.")]
     Empty,
+    #[error("Must not contain NUL bytes.")]
+    NulByte,
     #[error("Must be at most {0} characters.")]
     TooLong(usize),
 }
@@ -53,6 +55,7 @@ impl TryFrom<String> for TaskResult {
     type Error = TaskTextError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
+        super::reject_nul(&value, || TaskTextError::NulByte)?;
         if value.chars().count() > RESULT_MAX_CHARACTERS {
             return Err(TaskTextError::TooLong(RESULT_MAX_CHARACTERS));
         }
@@ -97,6 +100,7 @@ impl TryFrom<String> for TaskKeyword {
 }
 
 fn validate_text(value: &str, maximum: usize) -> Result<(), TaskTextError> {
+    super::reject_nul(value, || TaskTextError::NulByte)?;
     if value.trim().is_empty() {
         return Err(TaskTextError::Empty);
     }

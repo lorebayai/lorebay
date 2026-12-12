@@ -157,6 +157,9 @@ pub async fn list_waiting_requests(
 ) -> Result<WaitingRequestsPage, PersonRequestError> {
     caller.person()?;
     options.validate()?;
+    for value in [&filters.space, &filters.agent].into_iter().flatten() {
+        super::reject_nul(value, || PersonRequestError::InvalidFilter)?;
+    }
     if filters
         .kind
         .as_deref()

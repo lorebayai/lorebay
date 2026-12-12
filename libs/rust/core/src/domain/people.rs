@@ -34,7 +34,9 @@ pub enum PersonError {
     InvalidCursor,
     #[error("Grants require an org person and takes_ownerless first, fallback or none.")]
     InvalidGrants,
-    #[error("Username and name must be nonempty without leading or trailing whitespace")]
+    #[error(
+        "Username and name must be nonempty without NUL bytes or leading or trailing whitespace"
+    )]
     InvalidName,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
@@ -114,7 +116,7 @@ impl PersonDetails {
     pub fn new(username: String, name: String) -> Result<Self, PersonError> {
         if [&username, &name]
             .into_iter()
-            .any(|value| value.is_empty() || value.trim() != value)
+            .any(|value| value.is_empty() || value.trim() != value || value.contains('\0'))
         {
             return Err(PersonError::InvalidName);
         }

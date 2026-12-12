@@ -6,9 +6,9 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
-    AgentFileCompleted, AgentFileName, AgentFileRole, AgentFileStore, AgentFileSummary, FileAt,
-    INLINE_STORE_LIMIT, NewAgentFile, NewAgentFileStore, StorePart, StoreReport, TaskTarget,
-    put_agent_file_part, report_agent_file, start_agent_file_store,
+    AgentFileCompleted, AgentFileName, AgentFileRole, AgentFileStore, AgentFileSummary,
+    AgentFileText, FileAt, INLINE_STORE_LIMIT, NewAgentFile, NewAgentFileStore, StorePart,
+    StoreReport, TaskTarget, put_agent_file_part, report_agent_file, start_agent_file_store,
 };
 use lorebay_http::{ApiTime, feature_unsupported};
 use lorebay_problem::ProblemDocument;
@@ -190,7 +190,12 @@ impl StartRequest {
                 })?,
             )
             .role(self.role)
-            .text(self.text)
+            .text(
+                self.text
+                    .map(AgentFileText::try_from)
+                    .transpose()
+                    .map_err(|error| ApiProblem::invalid("text", "invalid", error.to_string()))?,
+            )
             .build();
         Ok(NewAgentFileStore {
             file,

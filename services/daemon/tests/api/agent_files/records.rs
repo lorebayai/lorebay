@@ -120,6 +120,7 @@ async fn assert_file_groups(
 
 async fn assert_file_filter_refusals(server: &Server, alice: &Value, root: &str) {
     for (query, field) in [
+        ([("name", "T-1/report\0.txt")], "name"),
         ([("name", "invalid")], "name"),
         ([("name", "T-1/")], "name"),
         ([("task", "invalid")], "task"),
