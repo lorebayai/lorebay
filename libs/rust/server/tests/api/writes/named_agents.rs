@@ -443,6 +443,10 @@ async fn required_approvals(
     assert_eq!(approved["state"], "active");
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one approval/disconnect race with serial-state and dead-token readback"
+)]
 async fn approval_disconnect_race(
     addresses: (SocketAddr, SocketAddr),
     sponsor: &str,

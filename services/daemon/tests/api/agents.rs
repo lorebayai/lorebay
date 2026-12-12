@@ -481,12 +481,16 @@ async fn call_web_api_fails_when_agent_account_was_removed() {
     .await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
-    assert_problem(
+    let removed = assert_problem(
         list_response(&agents_path(), &server, &agent.tokens, &[]).await,
         StatusCode::UNAUTHORIZED,
         "agent_sign_in.ended",
     )
     .await;
+    assert_eq!(
+        removed["detail"],
+        "alice was removed from Team. Build agent can't work there now; a Server admin can add alice back."
+    );
     assert_invalid_refresh(&server, &agent).await;
     let directory = server.stop().await;
     let server = Server::restart(directory).await;

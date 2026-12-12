@@ -362,6 +362,7 @@ async fn assert_sponsor_departure_words(fixture: &Fixture) -> Result<()> {
     let observer = super::history_observer(fixture, state).await?;
     for (actor, verb) in [(&fixture.person, "left"), (&observer, "was removed from")] {
         let agent = fixture.agent_named(&fixture.person, verb).await;
+        fixture.join_agent(&fixture.agent, SPACE).await;
         lorebay_core::remove_space_member(state, actor, SPACE, "alice").await?;
         let error = lorebay_core::list_spaces(
             state,
