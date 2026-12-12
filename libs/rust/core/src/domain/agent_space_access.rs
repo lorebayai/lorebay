@@ -57,6 +57,15 @@ async fn require_named_agent_space(
     caller: &Caller,
     target: CallTarget<'_>,
 ) -> anyhow::Result<Result<(), CallerError>> {
+    if PersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(&caller.tenant_id, caller.person_id())
+        .await?
+        .is_none()
+    {
+        return Ok(Ok(()));
+    }
     let memberships = agent_memberships(transaction, caller).await?;
     if memberships.iter().any(|row| row.state == "active") {
         return Ok(Ok(()));

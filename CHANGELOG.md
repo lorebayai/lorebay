@@ -669,7 +669,8 @@ that depends on a crate under `libs/rust/` can observe.
 - Core adds a departure-notice table and nullable member departure fields.
   `consume_departure_notice` commits consumption before business work;
   Hosts surface its returned sentence. `read_agent_session_start_spaces`
-  serves session-start composition. `resolve_caller_namespace` serves
+  serves session-start composition. Request-arrival composition uses the
+  internal `get_request_arrivals` policy read. `resolve_caller_namespace` serves
   transport routing; client namespace reads retain their guard.
   `LibraryState::permissions` reuses a Host's permission hook in an existing
   transaction. `require_agent_space` serves Auth-owned operation boundaries.

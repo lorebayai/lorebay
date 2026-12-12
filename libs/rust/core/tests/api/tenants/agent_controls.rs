@@ -144,6 +144,7 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
     );
     assert_departure_once(fixture, &other.slug).await?;
     assert_sponsor_departure_words(fixture).await?;
+    fixture.join_agent(&peer, SPACE).await;
     pending_join_survives_demotion(fixture, &peer).await?;
     Ok(())
 }

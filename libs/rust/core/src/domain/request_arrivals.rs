@@ -32,50 +32,55 @@ pub async fn request_arrivals(
 ) -> Result<Vec<RequestArrival>, PersonRequestError> {
     let agent = caller.agent()?;
     state
-        .run_read(caller, "list_requests", CallTarget::None, async |handle| {
-            handle
-                .check_live_tenant(&caller.tenant_id)
-                .await
-                .map_err(super::SpaceAccessError::from)?;
-            let requests = PersonRequestRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .asked_by_agent(&caller.tenant_id, &caller.person_id, agent)
+        .run_read(
+            caller,
+            "get_request_arrivals",
+            CallTarget::None,
+            async |handle| {
+                handle
+                    .check_live_tenant(&caller.tenant_id)
+                    .await
+                    .map_err(super::SpaceAccessError::from)?;
+                let requests = PersonRequestRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .asked_by_agent(&caller.tenant_id, &caller.person_id, agent)
+                    .await?;
+                if requests.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let ids: Vec<_> = requests.iter().map(|request| request.id).collect();
+                let assignments = RequestAssignmentRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .for_requests(&ids)
+                    .await?;
+                let mut latest = HashMap::new();
+                for assignment in assignments {
+                    latest.insert(assignment.request_id, assignment);
+                }
+                let names = people_names(
+                    handle.transaction(),
+                    &caller.tenant_id,
+                    &latest
+                        .values()
+                        .flat_map(|assignment| [assignment.from_person_id, assignment.to_person_id])
+                        .flatten()
+                        .map(|id| id.to_string())
+                        .collect::<Vec<_>>(),
+                )
                 .await?;
-            if requests.is_empty() {
-                return Ok(Vec::new());
-            }
-            let ids: Vec<_> = requests.iter().map(|request| request.id).collect();
-            let assignments = RequestAssignmentRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .for_requests(&ids)
-                .await?;
-            let mut latest = HashMap::new();
-            for assignment in assignments {
-                latest.insert(assignment.request_id, assignment);
-            }
-            let names = people_names(
-                handle.transaction(),
-                &caller.tenant_id,
-                &latest
-                    .values()
-                    .flat_map(|assignment| [assignment.from_person_id, assignment.to_person_id])
-                    .flatten()
-                    .map(|id| id.to_string())
-                    .collect::<Vec<_>>(),
-            )
-            .await?;
-            let mut arrivals = Vec::new();
-            for request in requests {
-                let Some(assignment) = latest.remove(&request.id) else {
-                    continue;
-                };
-                arrivals.push(arrival(&request, &assignment, &names)?);
-            }
-            arrivals.sort_by(|left, right| (left.at, &left.id).cmp(&(right.at, &right.id)));
-            Ok(arrivals)
-        })
+                let mut arrivals = Vec::new();
+                for request in requests {
+                    let Some(assignment) = latest.remove(&request.id) else {
+                        continue;
+                    };
+                    arrivals.push(arrival(&request, &assignment, &names)?);
+                }
+                arrivals.sort_by(|left, right| (left.at, &left.id).cmp(&(right.at, &right.id)));
+                Ok(arrivals)
+            },
+        )
         .await
 }
 
