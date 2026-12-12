@@ -1,9 +1,9 @@
 language: "rust"
 layer: "application"
 
-fileGroups:
-  rust:
-    - "/libs/rust/types/src/**/*"
+dependsOn:
+  - "lorebay-testkit"
+  - "lorebay-types"
 
 tasks:
   deny:
@@ -14,19 +14,15 @@ tasks:
       runFromWorkspaceRoot: true
   build:
     outputs: ["/target/debug/lorebay"]
-  lint:
-    inputs: ["/libs/rust/testkit/src/**/*"]
   test:
-    inputs: ["/libs/rust/testkit/src/**/*"]
     command: "cargo test --bins --locked"
     options:
       mergeArgs: "replace"
   integration:
-    deps: ["services/daemon:build"]
+    deps: ["lorebay-daemon:build"]
     inputs:
       - "/services/daemon/**/*"
       - "/libs/**/*"
-      - "/libs/rust/testkit/src/**/*"
     env:
       LOREBAY_TEST_DATABASE: sqlite
       RUST_TEST_THREADS: "4"
@@ -34,10 +30,12 @@ tasks:
       cache: false
   integration-postgres:
     command: "cargo test --test api --locked"
-    deps: ["services/daemon:build"]
+    deps: ["lorebay-daemon:build"]
     inputs:
       - "@group(rust)"
       - "@group(rust-tests)"
+      - project: "^"
+        filter: ["src/**/*", "Cargo.toml"]
       - "/services/daemon/**/*"
       - "/libs/**/*"
     env:

@@ -1,25 +1,15 @@
 language: "typescript"
 layer: "application"
 
-dependsOn: ["libs/ts/ui", "libs/ts/web"]
-
-fileGroups:
-  typescript:
-    - "/libs/ts/ui/src/**/*"
-    - "/libs/ts/ui/package.json"
-    - "/libs/ts/ui/design/DESIGN.md"
-    - "/libs/ts/ui/scripts/tokens.ts"
-    - "/libs/ts/web/src/**/*"
-    - "/libs/ts/web/package.json"
-  brand:
-    - "/libs/ts/ui/design/brand/**/*"
+dependsOn: ["@lorebay/ui"]
 
 tasks:
   email-assets:
     toolchains: ["system"]
     script: "mkdir -p public/email && cp ../../libs/ts/ui/design/brand/logo/export/lorebay-lockup-light.png public/email/"
     inputs:
-      - "/libs/ts/ui/design/brand/logo/export/lorebay-lockup-light.png"
+      - project: "@lorebay/ui"
+        filter: ["design/brand/logo/export/lorebay-lockup-light.png"]
     outputs:
       - "public/email/lorebay-lockup-light.png"
   typegen:
@@ -27,32 +17,56 @@ tasks:
     command: "next typegen"
     env:
       NEXT_TELEMETRY_DISABLED: "1"
-    inputs: ["@group(typescript)"]
+    inputs:
+      - "@group(typescript)"
+      - project: "^"
+        filter: ["src/**/*", "package.json"]
+      - project: "@lorebay/ui"
+        filter: ["design/DESIGN.md", "scripts/tokens.ts"]
     outputs: [".next/types", "next-env.d.ts"]
+  format:
+    inputs:
+      - project: "@lorebay/ui"
+        filter: ["design/DESIGN.md", "scripts/tokens.ts"]
   lint:
     toolchains: ["javascript", "node", "typescript"]
-    deps: ["~:typegen", "libs/ts/ui:tokens"]
+    deps: ["~:typegen", "@lorebay/ui:tokens"]
+    inputs:
+      - project: "@lorebay/ui"
+        filter: ["design/DESIGN.md", "scripts/tokens.ts"]
   typecheck:
     toolchains: ["javascript", "node", "typescript"]
-    deps: ["~:typegen", "libs/ts/ui:tokens"]
+    deps: ["~:typegen", "@lorebay/ui:tokens"]
+    inputs:
+      - project: "@lorebay/ui"
+        filter: ["design/DESIGN.md", "scripts/tokens.ts"]
   build:
     toolchains: ["javascript", "node", "typescript"]
     command: "next build"
-    deps: ["~:email-assets", "~:typecheck", "libs/ts/ui:tokens"]
+    deps: ["~:email-assets", "~:typecheck", "@lorebay/ui:tokens"]
     env:
       NEXT_TELEMETRY_DISABLED: "1"
     inputs:
       - "@group(typescript)"
-      - "@group(brand)"
       - "public/**/*"
+      - project: "^"
+        filter: ["src/**/*", "package.json"]
+      - project: "@lorebay/ui"
+        filter: ["design/DESIGN.md", "scripts/tokens.ts", "design/brand/**/*"]
     outputs:
       - ".next/standalone"
       - ".next/static"
   dev:
     toolchains: ["javascript", "node", "typescript"]
     command: "next dev"
-    deps: ["~:email-assets", "libs/ts/ui:tokens"]
+    deps: ["~:email-assets", "@lorebay/ui:tokens"]
     preset: "server"
     env:
       NEXT_TELEMETRY_DISABLED: "1"
-    inputs: ["@group(typescript)", "@group(brand)", "public/**/*"]
+    inputs:
+      - "@group(typescript)"
+      - "public/**/*"
+      - project: "^"
+        filter: ["src/**/*", "package.json"]
+      - project: "@lorebay/ui"
+        filter: ["design/DESIGN.md", "scripts/tokens.ts", "design/brand/**/*"]

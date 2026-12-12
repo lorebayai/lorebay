@@ -28,5 +28,5 @@ same assignment identity; reading a response does not mark a request viewed.
 Only handoffs in spaces the asking agent can still read are included.
 
 Run `moon run libs/rust/mcp:format libs/rust/mcp:lint libs/rust/mcp:build` from
-the workspace root. [`@lorebay/mcp`](../../ts/mcp/README.md) checks the
-request card's HTML.
+the workspace root. `moon run root:request-card` checks the request card's
+HTML.

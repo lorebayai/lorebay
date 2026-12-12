@@ -2170,6 +2170,12 @@ Version 0.1.0, the first version, not yet tagged.
   Each write gets a new `idempotency_key`, and a write with no answer or a
   server error is repeated once with it before the server counts as
   unreachable, or again after `idempotency.in_progress`.
+- The moon projects under `libs/` and `tests/e2e` name other Lorebay
+  projects by package or crate name and reach their files through project
+  inputs, so a Host's moon workspace can list them from a vendored copy. The
+  Host's `.moon/tasks/` gives the inherited tasks the `{ project: "^" }`
+  input. The entity, crate-layer and request-card checks move to the root
+  project, which a Host doesn't list.
 
 ## 0.1.4
 

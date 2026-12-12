@@ -92,9 +92,14 @@ jobs:
           save-if: "false"
       # moon ci takes no --query; these flags reproduce it, and lint-root runs root:lint.
       - name: Run Lint Checks
+        run: moon exec :lint :check :plugin --query "project!=[root,lorebay]" --ci --affected --on-failure continue --summary detailed --downstream none
+      # moon exec's --query keeps or drops whole projects, so the root project's checks
+      # run in their own step, which runs even after a lint failure.
+      - name: Run Repo Checks
+        if: ${{ !cancelled() }}
         env:
           DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres
-        run: moon exec :lint :card :check :entities-check :plugin --query "project!=[root,lorebay]" --ci --affected --on-failure continue --summary detailed --downstream none
+        run: moon exec root:crate-layers root:request-card "root:entities-check-*" --ci --affected --on-failure continue --summary detailed --downstream none
 
   lint-root:
     runs-on: ubuntu-latest

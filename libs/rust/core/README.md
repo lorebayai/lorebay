@@ -95,6 +95,6 @@ Core exports the pinned vendor table (`VENDORS`, `VendorSpec`, `VendorMark`,
 clients as `verified`, `declared` or `self_described`.
 
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
-from the root; `lint` checks crate layers. For scenarios, run
-`moon run libs/rust/core:integration` (Postgres needs Docker),
-and `moon run libs/rust/core:generate-entities` to regenerate entities.
+from the root, and `moon run root:crate-layers` to check crate layers. For
+scenarios, run `moon run libs/rust/core:integration` (Postgres needs Docker),
+and `moon run root:generate-entities-core` to regenerate entities.

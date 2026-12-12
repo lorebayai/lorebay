@@ -1,25 +1,25 @@
 language: "rust"
 layer: "application"
 
-fileGroups:
-  rust:
-    - "/libs/rust/audit/src/**/*"
-    - "/libs/rust/auth/src/**/*"
-    - "/libs/rust/config/src/**/*"
-    - "/libs/rust/core/src/**/*"
-    - "/libs/rust/database/src/**/*"
-    - "/libs/rust/http/src/**/*"
-    - "/libs/rust/jobs/src/**/*"
-    - "/libs/rust/live/src/**/*"
-    - "/libs/rust/mcp/src/**/*"
-    - "/libs/rust/notifications/src/**/*"
-    - "/libs/rust/problem/src/**/*"
-    - "/libs/rust/renderer/src/**/*"
-    - "/libs/rust/server/src/**/*"
-    - "/libs/rust/storage/src/**/*"
-    - "/libs/rust/telemetry/src/**/*"
-    - "/libs/rust/types/src/**/*"
-    - "/libs/rust/web-api/src/**/*"
+dependsOn:
+  - "lorebay-audit"
+  - "lorebay-auth"
+  - "lorebay-config"
+  - "lorebay-core"
+  - "lorebay-database"
+  - "lorebay-http"
+  - "lorebay-jobs"
+  - "lorebay-live"
+  - "lorebay-mcp"
+  - "lorebay-notifications"
+  - "lorebay-problem"
+  - "lorebay-renderer"
+  - "lorebay-server"
+  - "lorebay-storage"
+  - "lorebay-telemetry"
+  - "lorebay-testkit"
+  - "lorebay-types"
+  - "lorebay-web-api"
 
 tasks:
   deny:
@@ -54,15 +54,7 @@ tasks:
       runFromWorkspaceRoot: true
   build:
     outputs: ["/target/debug/lorebayd"]
-  lint:
-    inputs:
-      - "/libs/rust/testkit/src/**/*"
-  test:
-    inputs:
-      - "/libs/rust/testkit/src/**/*"
   integration:
-    inputs:
-      - "/libs/rust/testkit/src/**/*"
     env:
       LOREBAY_TEST_DATABASE: sqlite
       RUST_TEST_THREADS: "4"
@@ -76,6 +68,7 @@ tasks:
     inputs:
       - "@group(rust)"
       - "@group(rust-tests)"
-      - "/libs/rust/testkit/src/**/*"
+      - project: "^"
+        filter: ["src/**/*", "Cargo.toml"]
     options:
       cache: false
