@@ -39,6 +39,22 @@ pub trait Entitlements: Send + Sync {
 
     fn capabilities(&self) -> EntitlementsCapabilities;
 
+    /// Reports each limit that binds a tenant or a space; for a space, a limit on its whole tenant, such as storage, gives the tenant's use.
+    /// Asked only while `limits_shown` is on; it reads rows only through `connection`, locks and writes nothing and makes no outside call.
+    fn limits<'a>(
+        &'a self,
+        connection: &'a DatabaseExecutor<'a>,
+        subject: LimitSubject<'a>,
+    ) -> BoxFuture<'a, Result<Vec<Limit>>>;
+
+    /// Gives an operation's preview step the host's own lines and the refusal its confirmed write would get (for `CreateSpace`, a refusal alone); the confirmed write asks `allow` again, which decides.
+    /// Asked after the caller policy allows the call and Core's own refusals pass, before any lock, whatever `capabilities().operations` lists; it matches every operation with no wildcard, reads rows only through `connection`, locks and writes nothing and makes no outside call.
+    fn preview<'a>(
+        &'a self,
+        connection: &'a DatabaseExecutor<'a>,
+        ask: &'a WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<Preview>>;
+
     /// Asked before Core's first lock as a store starts; a refusal refuses the store whole.
     fn check_store<'a>(
         &'a self,
@@ -78,8 +94,9 @@ pub enum AuditLog {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct EntitlementsCapabilities {
+    /// Whether clients show limit lines; Core asks `limits` only while it is on.
     pub limits_shown: bool,
-    /// The operations `allow` rules on; Core asks about no other.
+    /// The operations `allow` rules on; Core asks `allow` about no other.
     pub operations: &'static [WriteOperation],
 }
 
@@ -93,6 +110,41 @@ pub struct FreedBytes {
     pub person_id: String,
     #[builder(default = None)]
     pub agent_name: Option<String>,
+}
+
+/// A limit that binds a tenant or a space, as a limit line shows it.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Limit {
+    /// What the limit counts, a snake-case code such as `storage`.
+    pub kind: String,
+    /// How much of it is used, in the kind's unit: bytes for storage, a count otherwise.
+    pub used: u64,
+    /// What the limit includes, in the kind's unit.
+    pub included: u64,
+    /// Where the limit stops a write, in the kind's unit.
+    pub stop: u64,
+    /// Who set the limit, as a limit line names it after "set by".
+    pub set_by: String,
+}
+
+/// The tenant or space `limits` reports on, by its ID.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LimitSubject<'a> {
+    Space(&'a str),
+    Tenant(&'a str),
+}
+
+/// A preview step's host part, beside Core's own list.
+#[derive(Clone, Debug, Default, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Preview {
+    /// The host's own lines, in its own words.
+    #[builder(default = Vec::new())]
+    pub lines: Vec<String>,
+    /// The refusal the confirmed write would get.
+    #[builder(default = None)]
+    pub refusal: Option<Refusal>,
 }
 
 /// A refusal's problem code and its sentence, which says what the rule or limit is and who may change it.
@@ -127,19 +179,33 @@ pub enum TenantKind {
     Personal,
 }
 
-/// The OSS default: rules on `CreateSpace` by `server_setting`'s `space_creators` and `max_spaces`, allows every store, and keeps an org's audit log by `AuditLog`.
+/// The OSS default: rules on and previews `CreateSpace` by `server_setting`'s `space_creators` and `max_spaces`, allows every store, reports no limits, and keeps an org's audit log by `AuditLog`.
 pub struct Unlimited {
     audit: AuditLog,
 }
 
-/// A caller's write as Entitlements sees it. The caller carries the tenant and its kind.
+/// A write as Entitlements sees it. A tenant write's caller carries the tenant and its kind.
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct WriteAsk<'a> {
     pub operation: WriteOperation,
-    pub caller: &'a Caller,
+    /// `None` for an account write, which belongs to no tenant and names its account in `subject`.
+    pub caller: Option<&'a Caller>,
     /// The ID of the space the write acts in, when its caller is in that space.
     pub space_id: Option<&'a str>,
+    /// What the write acts on, for the operations `WriteSubject` names; `None` for every other.
+    pub subject: Option<WriteSubject<'a>>,
+}
+
+/// What a write acts on, the same for `allow` and `preview`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WriteSubject<'a> {
+    /// The account of an account write, such as the one `DeleteAccount` deletes.
+    Account(Uuid),
+    /// The person `RemovePerson` removes, by their person ID.
+    Person(&'a str),
+    /// The tenant `DeleteTenant` deletes, by its ID.
+    Tenant(&'a str),
 }
 
 impl From<bool> for AuditLog {
@@ -160,53 +226,13 @@ impl Entitlements for Unlimited {
         transaction: &'a DatabaseTransaction,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        match ask.operation {
-            WriteOperation::CreateSpace => space_allowance(transaction, ask.caller).boxed(),
-            WriteOperation::AddCheckpoint
-            | WriteOperation::AddMember
-            | WriteOperation::AddPerson
-            | WriteOperation::ApprovePersonRequest
-            | WriteOperation::ChangeKnowledgeEntry
-            | WriteOperation::ChangeMember
-            | WriteOperation::ChangePerson
-            | WriteOperation::ChangePersonGrants
-            | WriteOperation::ChangeProfile
-            | WriteOperation::ChangeSpace
-            | WriteOperation::ChangeTask
-            | WriteOperation::ChangeTenant
-            | WriteOperation::ClaimTask
-            | WriteOperation::CompleteAgentFile
-            | WriteOperation::CreateAccount
-            | WriteOperation::CreateCliSignIn
-            | WriteOperation::CreateKnowledgeEntry
-            | WriteOperation::CreateSession
-            | WriteOperation::CreateSetupLink
-            | WriteOperation::CreateTask
-            | WriteOperation::CreateTenant
-            | WriteOperation::DeleteAccount
-            | WriteOperation::DeleteAgentFile
-            | WriteOperation::DeleteCheckpoint
-            | WriteOperation::DeleteExpiredAuthorizationCodes
-            | WriteOperation::DeleteExpiredDeviceSignInRequests
-            | WriteOperation::DeleteExpiredSignIns
-            | WriteOperation::DeleteKnowledgeEntry
-            | WriteOperation::DeleteReplacedRefreshTokens
-            | WriteOperation::DeleteTask
-            | WriteOperation::DeleteTenant
-            | WriteOperation::DeleteUnusedClients
-            | WriteOperation::EndAbandonedStores
-            | WriteOperation::PassPersonRequest
-            | WriteOperation::RefuseAgentFile
-            | WriteOperation::RegisterAgentFile
-            | WriteOperation::RejectPersonRequest
-            | WriteOperation::ReleaseTask
-            | WriteOperation::RemoveMember
-            | WriteOperation::RemovePerson
-            | WriteOperation::RevisePersonRequest
-            | WriteOperation::RollBackKnowledgeEntry
-            | WriteOperation::StartTask
-            | WriteOperation::SubmitPersonRequest => ready(Ok(Allowance::Allowed)).boxed(),
+        if !creates_space(ask.operation) {
+            return ready(Ok(Allowance::Allowed)).boxed();
         }
+        Box::pin(async move {
+            let refusal = space_refusal(transaction, space_caller(ask)?, TenantLock::Take).await?;
+            Ok(refusal.map_or(Allowance::Allowed, Allowance::Refused))
+        })
     }
 
     fn audit_enabled<'a>(
@@ -225,6 +251,31 @@ impl Entitlements for Unlimited {
             limits_shown: false,
             operations: &[WriteOperation::CreateSpace],
         }
+    }
+
+    fn limits<'a>(
+        &'a self,
+        _connection: &'a DatabaseExecutor<'a>,
+        _subject: LimitSubject<'a>,
+    ) -> BoxFuture<'a, Result<Vec<Limit>>> {
+        ready(Ok(Vec::new())).boxed()
+    }
+
+    fn preview<'a>(
+        &'a self,
+        connection: &'a DatabaseExecutor<'a>,
+        ask: &'a WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<Preview>> {
+        if !creates_space(ask.operation) {
+            return ready(Ok(Preview::default())).boxed();
+        }
+        Box::pin(async move {
+            let refusal = space_refusal(connection, space_caller(ask)?, TenantLock::Skip).await?;
+            Ok(Preview {
+                lines: Vec::new(),
+                refusal,
+            })
+        })
     }
 
     fn check_store<'a>(
@@ -285,26 +336,92 @@ enum SpaceCreators {
     People { person_ids: Vec<String> },
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum TenantLock {
+    Skip,
+    Take,
+}
+
 impl SpaceSettings {
     fn creators(&self) -> Result<SpaceCreators> {
         Ok(serde_json::from_value(self.space_creators.clone())?)
     }
 }
 
-async fn space_allowance(transaction: &DatabaseTransaction, caller: &Caller) -> Result<Allowance> {
+// Every operation is named, so a new one fails to build until Unlimited decides it.
+fn creates_space(operation: WriteOperation) -> bool {
+    match operation {
+        WriteOperation::CreateSpace => true,
+        WriteOperation::AddCheckpoint
+        | WriteOperation::AddMember
+        | WriteOperation::AddPerson
+        | WriteOperation::ApprovePersonRequest
+        | WriteOperation::ChangeKnowledgeEntry
+        | WriteOperation::ChangeMember
+        | WriteOperation::ChangePerson
+        | WriteOperation::ChangePersonGrants
+        | WriteOperation::ChangeProfile
+        | WriteOperation::ChangeSpace
+        | WriteOperation::ChangeTask
+        | WriteOperation::ChangeTenant
+        | WriteOperation::ClaimTask
+        | WriteOperation::CompleteAgentFile
+        | WriteOperation::CreateAccount
+        | WriteOperation::CreateCliSignIn
+        | WriteOperation::CreateKnowledgeEntry
+        | WriteOperation::CreateSession
+        | WriteOperation::CreateSetupLink
+        | WriteOperation::CreateTask
+        | WriteOperation::CreateTenant
+        | WriteOperation::DeleteAccount
+        | WriteOperation::DeleteAgentFile
+        | WriteOperation::DeleteCheckpoint
+        | WriteOperation::DeleteExpiredAuthorizationCodes
+        | WriteOperation::DeleteExpiredDeviceSignInRequests
+        | WriteOperation::DeleteExpiredSignIns
+        | WriteOperation::DeleteKnowledgeEntry
+        | WriteOperation::DeleteReplacedRefreshTokens
+        | WriteOperation::DeleteTask
+        | WriteOperation::DeleteTenant
+        | WriteOperation::DeleteUnusedClients
+        | WriteOperation::EndAbandonedStores
+        | WriteOperation::PassPersonRequest
+        | WriteOperation::RefuseAgentFile
+        | WriteOperation::RegisterAgentFile
+        | WriteOperation::RejectPersonRequest
+        | WriteOperation::ReleaseTask
+        | WriteOperation::RemoveMember
+        | WriteOperation::RemovePerson
+        | WriteOperation::RevisePersonRequest
+        | WriteOperation::RollBackKnowledgeEntry
+        | WriteOperation::StartTask
+        | WriteOperation::SubmitPersonRequest => false,
+    }
+}
+
+fn space_caller<'a>(ask: &WriteAsk<'a>) -> Result<&'a Caller> {
+    ask.caller
+        .context("creating a space is a tenant write, which has a caller")
+}
+
+async fn space_refusal<C: ConnectionTrait>(
+    connection: &C,
+    caller: &Caller,
+    lock: TenantLock,
+) -> Result<Option<Refusal>> {
     if caller.tenant_kind == TenantKind::Personal {
-        return Ok(Allowance::Allowed);
+        return Ok(None);
     }
     // A missing or deleted tenant is Core's not found, which must not name the server's rules.
-    let tenants = TenantRepository::builder().connection(transaction).build();
+    let tenants = TenantRepository::builder().connection(connection).build();
     if tenants.by_id(&caller.tenant_id).await?.is_none() {
-        return Ok(Allowance::Allowed);
+        return Ok(None);
     }
-    let settings = space_settings(transaction).await?;
+    let settings = space_settings(connection).await?;
     if let SpaceCreators::People { person_ids } = settings.creators()?
         && !person_ids.iter().any(|id| id == caller.person_id())
     {
-        return Ok(Allowance::Refused(Refusal {
+        return Ok(Some(Refusal {
             kind: RefusalKind::Rule,
             code: "access.role_not_allowed",
             sentence: "Only the people a Server admin names may create spaces on this server."
@@ -312,23 +429,25 @@ async fn space_allowance(transaction: &DatabaseTransaction, caller: &Caller) -> 
         }));
     }
     let Some(max) = settings.max_spaces else {
-        return Ok(Allowance::Allowed);
+        return Ok(None);
     };
-    if tenants
-        .lock_for_person_change(&caller.tenant_id)
-        .await?
-        .is_none()
+    // A write holds the tenant row so two creates can't both pass at the limit; a preview locks nothing.
+    if lock == TenantLock::Take
+        && tenants
+            .lock_for_person_change(&caller.tenant_id)
+            .await?
+            .is_none()
     {
-        return Ok(Allowance::Allowed);
+        return Ok(None);
     }
     let count = space::Entity::find()
         .filter(space::Column::TenantId.eq(require_stored_id(&caller.tenant_id)?))
-        .count(transaction)
+        .count(connection)
         .await?;
     if count < u64::try_from(max)? {
-        return Ok(Allowance::Allowed);
+        return Ok(None);
     }
-    Ok(Allowance::Refused(Refusal {
+    Ok(Some(Refusal {
         kind: RefusalKind::Limit,
         code: "space.limit_reached",
         sentence: space_limit_sentence(max),
@@ -343,14 +462,14 @@ fn space_limit_sentence(max: i64) -> String {
 }
 
 // server_setting belongs to lorebay-server's schema; naming it here keeps Core off lorebay-server.
-async fn space_settings(transaction: &DatabaseTransaction) -> Result<SpaceSettings> {
+async fn space_settings<C: ConnectionTrait>(connection: &C) -> Result<SpaceSettings> {
     let query = Query::select()
         .columns([ServerSetting::MaxSpaces, ServerSetting::SpaceCreators])
         .from(ServerSetting::Table)
         .and_where(Expr::col(ServerSetting::Singleton).eq(true))
         .to_owned();
-    SpaceSettings::find_by_statement(transaction.get_database_backend().build(&query))
-        .one(transaction)
+    SpaceSettings::find_by_statement(connection.get_database_backend().build(&query))
+        .one(connection)
         .await?
         .context("server_setting has no row")
 }
