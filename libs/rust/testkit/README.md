@@ -42,8 +42,8 @@ adapter also uses `identity_fixture!`, whose expansion needs `axum`,
 `lorebay-http`, `lorebay-types`, `reqwest`, `serde_json`, `typed-builder`
 and `uuid`. A runnable host with an external provider can expand
 `hosted_account_store!` for just `FakeHostedStore`, without the test issuer
-or provider controls. Its `ensure_account` operation reuses a provider
-username when provisioning an org member. Testkit starts no executable or
+or provider controls. Its `provision_invitation` creates a fresh provider
+identity for Auth's org invitation flow. Testkit starts no executable or
 acceptance suite of its own.
 
 Run from the repository root:

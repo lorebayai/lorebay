@@ -50,10 +50,6 @@ macro_rules! __identity_provider {
                         .cloned()
                         .unwrap_or(json!({"subject": null})),
                     "create" => create_account(&mut state, body),
-                    "ensure" => state.accounts.values()
-                        .find(|value| value["username"] == body["username"])
-                        .cloned()
-                        .unwrap_or_else(|| create_account(&mut state, body)),
                     "delete" => {
                         state
                             .accounts

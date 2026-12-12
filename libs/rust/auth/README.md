@@ -30,7 +30,7 @@ outside bearer token. First use needs the earliest timed `amr` entry or
 root OAuth/metadata. Converted auth routes and `VerifiedCaller` answer contract
 problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
 
-`create_setup_link` renews 72h org links, records `CreateSetupLink` and returns a
+`create_setup_link` renews 72h org links, records `CreateSetupLink` and gives a
 code only for new links; `setup_link_address` builds their URL. `create_org`
 makes an org, admin and optional first space in one write. `add_org_person`
 adds or restores accounts as an admin. `invite_org_person` checks admin and

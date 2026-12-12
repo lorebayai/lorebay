@@ -59,17 +59,14 @@ macro_rules! __identity_store {
 
                 /// Provisions a fresh provider identity; Auth commits the account and org invitation.
                 pub async fn provision_invitation(&self, account: NewAccount) -> Result<OutsideAccount> {
-                    let value = self.request("create", json!({"username": account.username,
-                        "email": account.email,
-                        "password": account.password.as_ref().map(Secret::expose)})).await?;
+                    let value = self.create_provider_account(account).await?;
                     self.outside_account(&value)
                 }
 
-                async fn provision(&self, action: &str, account: NewAccount) -> Result<String> {
-                    let value = self.request(action, json!({"username": account.username,
+                async fn create_provider_account(&self, account: NewAccount) -> Result<Value> {
+                    self.request("create", json!({"username": account.username,
                         "email": account.email,
-                        "password": account.password.as_ref().map(Secret::expose)})).await?;
-                    self.account(&value).await
+                        "password": account.password.as_ref().map(Secret::expose)})).await
                 }
 
                 fn inbound(&self) -> Result<&AccountInbound> {
@@ -169,7 +166,10 @@ macro_rules! __identity_store {
                     _credential: Option<&'a Secret<String>>,
                     account: NewAccount,
                 ) -> BoxFuture<'a, Result<String>> {
-                    Box::pin(self.provision("create", account))
+                    Box::pin(async move {
+                        let value = self.create_provider_account(account).await?;
+                        self.account(&value).await
+                    })
                 }
 
                 fn delete<'a>(
