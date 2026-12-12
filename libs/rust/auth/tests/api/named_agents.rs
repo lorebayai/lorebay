@@ -1349,7 +1349,8 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         };
         let pending_space = read_space(&auth.library, &waiting_caller, "team")
             .await
-            .unwrap_err();
+            .err()
+            .context("pending-space work must be refused")?;
         assert_eq!(pending_space.code(), "agent.join_waiting");
         let ordinary = lorebay_core::list_spaces(
             &auth.library,
@@ -1357,7 +1358,8 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
             PageOptions::new(None, None)?,
         )
         .await
-        .unwrap_err();
+        .err()
+        .context("ordinary no-space work must be refused")?;
         assert_eq!(ordinary.code(), "agent.no_space");
 
         let inbox = list_waiting_requests(

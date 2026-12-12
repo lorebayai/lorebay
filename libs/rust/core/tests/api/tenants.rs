@@ -1881,7 +1881,8 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
 
     let read = list_spaces(state, &fixture.agent, page())
         .await
-        .unwrap_err();
+        .err()
+        .context("an agent read accepted a deleted tenant")?;
     assert_eq!(read.code(), "not_found.generic");
 
     let re_erasure = delete(TENANT_ID, TenantKind::Org).await?;
