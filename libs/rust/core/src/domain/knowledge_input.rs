@@ -27,6 +27,8 @@ pub enum KnowledgeInputError {
     Name,
     #[error("Provide path, name, summary or content.")]
     NoChanges,
+    #[error("Must not contain NUL bytes.")]
+    NulByte(&'static str),
     #[error("Move an entry to change its path.")]
     PathChange,
     #[error("Choose an existing content version to roll back to.")]
@@ -44,6 +46,7 @@ impl KnowledgeInputError {
         match self {
             Self::DisplayName => "name",
             Self::Empty(field)
+            | Self::NulByte(field)
             | Self::TooManyBytes(field, _)
             | Self::TooManyCharacters(field, _) => field,
             Self::InvalidTarget => "target",
@@ -224,8 +227,16 @@ fn validate_characters(
     Ok(())
 }
 
+fn reject_nul_byte(field: &'static str, value: &str) -> Result<(), KnowledgeInputError> {
+    if value.contains('\0') {
+        return Err(KnowledgeInputError::NulByte(field));
+    }
+    Ok(())
+}
+
 fn validate_summary(summary: &str) -> Result<(), KnowledgeInputError> {
-    validate_characters("summary", summary, KNOWLEDGE_SUMMARY_MAX_CHARACTERS)
+    validate_characters("summary", summary, KNOWLEDGE_SUMMARY_MAX_CHARACTERS)?;
+    reject_nul_byte("summary", summary)
 }
 
 fn validate_content(content: &str) -> Result<(), KnowledgeInputError> {
@@ -238,7 +249,7 @@ fn validate_content(content: &str) -> Result<(), KnowledgeInputError> {
             KNOWLEDGE_CONTENT_MAX_BYTES,
         ));
     }
-    Ok(())
+    reject_nul_byte("content", content)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

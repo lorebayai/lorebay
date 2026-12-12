@@ -4,9 +4,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::TenantError;
 use lorebay_database::Database;
 use lorebay_types::{Secret, now_millis, sha256_hex};
-use sea_orm::{
-    ActiveEnum as _, ConnectionTrait, DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait,
-};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -14,6 +12,7 @@ use uuid::Uuid;
 use super::access::{AccessError, account_has_active_person, linked_person, lock_account_link};
 use super::authorization::validate_agent_name;
 use super::device_sign_in::{DeviceError, exchange_device_code};
+use super::oauth_client::RegisteredClientMetadata;
 use super::person_sign_in::{
     LoginError, RefreshTransport, Tokens, issue_tokens, new_refresh_token, refresh_with_transport,
     sign_in_expiry, token_audiences,
@@ -24,10 +23,10 @@ use super::token::{TokenKind, TokenSubject};
 use crate::AuthState;
 use crate::domain::stored::{stored_time, wire_time};
 use crate::entity::agent_sign_in::ActiveModel;
-use crate::entity::oauth_code;
 use crate::entity::oauth_code::Model as Code;
+use crate::entity::{oauth_client, oauth_code};
 use crate::repository::OAuthClientRepository;
-use crate::repository::agent_sign_in::{AgentSignInRepository, PostsSetBy};
+use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
 
 #[derive(Clone, Debug)]
@@ -154,7 +153,7 @@ async fn exchange_code(
     let repository = OauthCodeRepository::builder()
         .connection(&transaction)
         .build();
-    let code = lock_code(&transaction, &input).await?;
+    let (code, client) = lock_code(&transaction, &input).await?;
     check_target_tenant(code.tenant_id, input.target_tenant.as_deref())?;
     let now = now_millis().map_err(anyhow::Error::from)?;
     if code.exchanged_at.is_some() {
@@ -163,7 +162,7 @@ async fn exchange_code(
         return Err(TokenError::InvalidGrant);
     }
     active_account(&transaction, code.account_id, code.tenant_id).await?;
-    let (id, tokens) = create_agent(state, &transaction, code.clone(), now).await?;
+    let (id, tokens) = create_agent(state, &transaction, &code, client, now).await?;
     let mut model: oauth_code::ActiveModel = code.into();
     model.exchanged_at = Set(Some(stored_time(now)?));
     model.agent_sign_in_id = Set(Some(id));
@@ -175,12 +174,12 @@ async fn exchange_code(
 async fn lock_code(
     transaction: &DatabaseTransaction,
     input: &CodeExchange,
-) -> Result<Code, TokenError> {
+) -> Result<(Code, oauth_client::Model), TokenError> {
     let repository = OauthCodeRepository::builder()
         .connection(transaction)
         .build();
     let hash = sha256_hex(input.code.expose());
-    let discovered = checked_code(
+    let (discovered, _) = checked_code(
         transaction,
         input,
         repository.read_by_hash(&hash).await?,
@@ -206,7 +205,7 @@ async fn lock_code(
     let expected_sign_in = match discovered.agent_sign_in_id {
         Some(sign_in_id) => Some(sign_in_id),
         None => match lock_savepoint_code(transaction, input, &hash, scope).await? {
-            SavepointCode::Locked(code) => return Ok(*code),
+            SavepointCode::Locked(locked) => return Ok(*locked),
             SavepointCode::AlreadyExchanged(sign_in_id) => sign_in_id,
         },
     };
@@ -222,7 +221,7 @@ async fn lock_code(
 
 enum SavepointCode {
     AlreadyExchanged(Option<Uuid>),
-    Locked(Box<Code>),
+    Locked(Box<(Code, oauth_client::Model)>),
 }
 
 async fn lock_savepoint_code(
@@ -232,8 +231,8 @@ async fn lock_savepoint_code(
     scope: (Uuid, Uuid),
 ) -> Result<SavepointCode, TokenError> {
     let attempt = transaction.begin().await?;
-    let code = match lock_checked_code(&attempt, input, hash, scope).await {
-        Ok(code) => code,
+    let (code, client) = match lock_checked_code(&attempt, input, hash, scope).await {
+        Ok(locked) => locked,
         Err(error) => {
             attempt.rollback().await?;
             return Err(error);
@@ -241,7 +240,7 @@ async fn lock_savepoint_code(
     };
     if code.exchanged_at.is_none() {
         attempt.commit().await?;
-        return Ok(SavepointCode::Locked(Box::new(code)));
+        return Ok(SavepointCode::Locked(Box::new((code, client))));
     }
     let sign_in_id = code.agent_sign_in_id;
     // Release the code lock before acquiring the newly discovered parent row.
@@ -254,7 +253,7 @@ async fn lock_checked_code<C: ConnectionTrait>(
     input: &CodeExchange,
     hash: &str,
     (account_id, tenant_id): (Uuid, Uuid),
-) -> Result<Code, TokenError> {
+) -> Result<(Code, oauth_client::Model), TokenError> {
     let repository = OauthCodeRepository::builder()
         .connection(connection)
         .build();
@@ -278,7 +277,8 @@ fn validate_code_agent_name(code: &Code) -> Result<(), TokenError> {
 async fn create_agent(
     state: &AuthState,
     transaction: &DatabaseTransaction,
-    code: Code,
+    code: &Code,
+    client: oauth_client::Model,
     now: i64,
 ) -> Result<(Uuid, Tokens), TokenError> {
     let id = primary_key();
@@ -295,14 +295,23 @@ async fn create_agent(
         refresh_token.clone(),
         now,
     )?;
+    let metadata =
+        RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
+    let vendor = metadata.vendor_mark(&client.client_name);
     let model = ActiveModel {
         id: Set(id),
         account_id: Set(code.account_id),
         tenant_id: Set(code.tenant_id),
         oauth_client_id: Set(code.oauth_client_id),
-        name: Set(code.agent_name),
+        name: Set(code.agent_name.clone()),
+        tool_name: Set(client.client_name),
+        tool_code: Set(metadata.software_id),
+        software_version: Set(metadata.software_version),
+        vendor_code: Set(vendor.code.map(str::to_owned)),
+        vendor_name: Set(vendor.name),
+        vendor_strength: Set(vendor.strength.as_str().to_owned()),
         posts: Set(code.posts.unwrap_or(false)),
-        posts_source: Set(code.posts.map(|_| PostsSetBy::Person.to_value())),
+        posts_source: Set(code.posts_source.clone()),
         refresh_token_hash: Set(sha256_hex(refresh_token.expose())),
         refresh_expires_at: Set(stored_time(sign_in_expiry(state, now))?),
         created_at: Set(stored_time(now)?),
@@ -373,12 +382,11 @@ async fn end_code_sign_in(
 async fn resolve_code_client<C: ConnectionTrait>(
     connection: &C,
     client_id: &str,
-) -> Result<Uuid, TokenError> {
-    let client = OAuthClientRepository::new(connection)
+) -> Result<oauth_client::Model, TokenError> {
+    OAuthClientRepository::new(connection)
         .by_client_id(client_id)
         .await?
-        .ok_or(TokenError::InvalidGrant)?;
-    Ok(client.id)
+        .ok_or(TokenError::InvalidGrant)
 }
 
 async fn checked_code<C: ConnectionTrait>(
@@ -386,13 +394,13 @@ async fn checked_code<C: ConnectionTrait>(
     input: &CodeExchange,
     code: Option<Code>,
     now: i64,
-) -> Result<Code, TokenError> {
+) -> Result<(Code, oauth_client::Model), TokenError> {
     let code = code.ok_or(TokenError::InvalidGrant)?;
     let challenge =
         URL_SAFE_NO_PAD.encode(digest(&SHA256, input.code_verifier.expose().as_bytes()).as_ref());
     let client = resolve_code_client(connection, &input.client_id).await?;
     if wire_time(code.expires_at) <= now
-        || code.oauth_client_id != client
+        || code.oauth_client_id != client.id
         || code.redirect_uri != input.redirect_uri
         || code.code_challenge != challenge
     {
@@ -401,5 +409,5 @@ async fn checked_code<C: ConnectionTrait>(
     if code.exchanged_at.is_none() {
         validate_code_agent_name(&code)?;
     }
-    Ok(code)
+    Ok((code, client))
 }

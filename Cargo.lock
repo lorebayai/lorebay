@@ -3012,6 +3012,7 @@ dependencies = [
  "tracing",
  "typed-builder",
  "unicode-normalization",
+ "url",
  "uuid",
 ]
 

@@ -19,6 +19,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub agent_name: String,
     pub posts: Option<bool>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub posts_source: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     pub expires_at: DateTimeWithTimeZone,
     pub exchanged_at: Option<DateTimeWithTimeZone>,

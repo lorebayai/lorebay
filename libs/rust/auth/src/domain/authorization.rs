@@ -2,10 +2,9 @@ use std::net::IpAddr;
 use std::slice;
 use uuid::Uuid;
 
-use lorebay_core::{Person, Tenant, TenantError, tenants_by_id};
+use lorebay_core::{Person, Tenant, TenantError, VendorMark, tenants_by_id};
 use lorebay_types::{Secret, now_millis, sha256_hex};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, Set, TransactionTrait};
-use serde::Deserialize;
+use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseTransaction, Set, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use url::Url;
@@ -14,13 +13,14 @@ use super::access::{
     AccessError, PersonCaller, active_linked_person, linked_person, lock_account_link,
 };
 use super::caller::{PersonCallerError, VerifiedCaller};
+use super::oauth_client::RegisteredClientMetadata;
 use super::resource::{ResourceError, resolve_resource};
 use super::{primary_key, random_id};
 use crate::AuthState;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::oauth_code::ActiveModel;
 use crate::repository::OAuthClientRepository;
-use crate::repository::agent_sign_in::AgentSignInRepository;
+use crate::repository::agent_sign_in::{AgentSignInRepository, PostsSetBy};
 use crate::repository::oauth_code::OauthCodeRepository;
 
 pub(crate) const CLI_CLIENT_ID: &str = "lorebay-cli";
@@ -51,6 +51,8 @@ pub(crate) enum AuthorizationError {
     InvalidTarget,
     #[error("Sign-in request was not found")]
     NotFound,
+    #[error("Choose whether this agent posts.")]
+    PostsRequired,
     #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error("Unauthorized")]
@@ -98,6 +100,10 @@ pub(crate) struct AuthorizationInput {
 pub(crate) struct AuthorizationDetails {
     pub client_name: String,
     pub oauth_client_id: Uuid,
+    pub software_id: Option<String>,
+    pub software_version: Option<String>,
+    pub vendor: VendorMark,
+    pub posts: Option<bool>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -165,12 +171,18 @@ pub(crate) async fn decide_authorization(
                 .await?
                 .ok_or(AuthorizationError::Unauthorized)?;
             let oauth_client_id = details.oauth_client_id;
+            let (posts, posts_source) = match (input.posts, details.posts) {
+                (Some(posts), _) => (posts, PostsSetBy::Person),
+                (None, Some(posts)) => (posts, PostsSetBy::Tool),
+                (None, None) => return Err(AuthorizationError::PostsRequired),
+            };
             let agent_name = chosen_agent_name(details)?;
             let target = TargetAgent::builder()
                 .client_id(oauth_client_id)
                 .name(agent_name)
                 .tenant_id(require_stored_id(&tenant_id)?)
-                .posts(input.posts)
+                .posts(posts)
+                .posts_source(posts_source)
                 .build();
             let code = issue_code(&transaction, &caller.account_id, &input, target).await?;
             ("code", code)
@@ -212,19 +224,14 @@ pub(crate) fn validate_agent_name(name: &str) -> Result<(), AuthorizationError> 
 const AGENT_NAME_MAX_CHARACTERS: usize = 100;
 const CODE_LIFETIME_MILLIS: i64 = 300_000;
 
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct RegisteredRedirects {
-    redirect_uris: Vec<String>,
-}
-
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct TargetAgent {
     client_id: Uuid,
     name: String,
     tenant_id: Uuid,
-    posts: Option<bool>,
+    posts: bool,
+    posts_source: PostsSetBy,
 }
 
 async fn issue_code<C: ConnectionTrait>(
@@ -252,7 +259,8 @@ async fn issue_code<C: ConnectionTrait>(
         redirect_uri: Set(input.redirect_uri.clone()),
         code_challenge: Set(input.code_challenge.clone()),
         agent_name: Set(target.name),
-        posts: Set(target.posts),
+        posts: Set(Some(target.posts)),
+        posts_source: Set(Some(target.posts_source.to_value())),
         created_at: Set(stored_time(now)?),
         expires_at: Set(stored_time(now + CODE_LIFETIME_MILLIS)?),
         exchanged_at: Set(None),
@@ -276,8 +284,8 @@ async fn client_details<C: ConnectionTrait>(
         .by_client_id(&input.client_id)
         .await?
         .ok_or(AuthorizationError::InvalidParameter("client_id"))?;
-    let metadata: RegisteredRedirects =
-        serde_json::from_str(&client.metadata).map_err(anyhow::Error::from)?;
+    let metadata =
+        RegisteredClientMetadata::parse(&client.metadata).map_err(anyhow::Error::from)?;
     if !metadata
         .redirect_uris
         .iter()
@@ -285,9 +293,14 @@ async fn client_details<C: ConnectionTrait>(
     {
         return Err(AuthorizationError::InvalidParameter("redirect_uri"));
     }
+    let vendor = metadata.vendor_mark(&client.client_name);
     Ok(AuthorizationDetails::builder()
         .client_name(client.client_name)
         .oauth_client_id(client.id)
+        .software_id(metadata.software_id)
+        .software_version(metadata.software_version)
+        .vendor(vendor)
+        .posts(metadata.posts)
         .build())
 }
 
