@@ -5,10 +5,10 @@ use std::fmt::{self, Debug, Formatter};
 
 use anyhow::Result;
 use futures_util::future::LocalBoxFuture;
-use reqwest::{Client, Method, RequestBuilder};
+use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use typed_builder::TypedBuilder;
 
-use crate::fixture::TwoTenants;
+use crate::TwoTenants;
 
 /// Additional host routes and tools, executed by the shared sweep.
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -42,6 +42,22 @@ pub enum NamespaceMode {
     PersonalOnly,
 }
 
+/// The host's account store determines the exact unknown setup-link refusal.
+#[derive(Clone, Copy, Debug)]
+pub enum SetupLinks {
+    Offered,
+    Unavailable,
+}
+
+impl SetupLinks {
+    pub fn refusal(self) -> (StatusCode, &'static str) {
+        match self {
+            Self::Offered => (StatusCode::NOT_FOUND, "not_found.generic"),
+            Self::Unavailable => (StatusCode::CONFLICT, "setup_link.not_offered"),
+        }
+    }
+}
+
 /// Host configuration shared by the fixture and isolation acceptance suite.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -63,6 +79,8 @@ impl TestConfig {
 
 /// Provisioning belongs to the host; shared scenarios only use HTTP and MCP.
 pub trait FixtureHost: Send + Sync {
+    fn setup_links(&self) -> SetupLinks;
+
     fn make_person(
         &self,
         name: &str,
@@ -105,6 +123,8 @@ pub struct PersonHandle {
 pub struct TokenHandle {
     pub kind: AuthKind,
     pub bearer: String,
+    #[builder(default = None)]
+    pub refresh: Option<String>,
 }
 
 impl Debug for TokenHandle {

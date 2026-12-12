@@ -3,9 +3,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use futures_util::future::LocalBoxFuture;
-use lorebay_testkit::start::{
-    AuthKind, FixtureHost, HostCases, OrgHandle, PersonHandle, RunningServer, TestConfig,
-    TokenHandle,
+use lorebay_testkit::{
+    AuthKind, FixtureHost, HostCases, OrgHandle, PersonHandle, RunningServer, SetupLinks,
+    TestConfig, TokenHandle,
 };
 use lorebay_types::Secret;
 use reqwest::Method;
@@ -72,12 +72,16 @@ struct DaemonHost {
 }
 
 impl FixtureHost for DaemonHost {
+    fn setup_links(&self) -> SetupLinks {
+        SetupLinks::Unavailable
+    }
+
     fn make_person(
         &self,
         name: &str,
         org_role: Option<&str>,
     ) -> LocalBoxFuture<'_, Result<PersonHandle>> {
-        let username = format!("{name}-{}", &Uuid::now_v7().simple().to_string()[..12]);
+        let username = format!("{name}-{}", &Uuid::now_v7().simple().to_string()[20..]);
         let role = org_role.map(str::to_owned);
         Box::pin(async move {
             let bearer = self.browser_token(&username)?;
@@ -182,6 +186,7 @@ impl FixtureHost for DaemonHost {
             Ok(TokenHandle::builder()
                 .kind(kind)
                 .bearer(tokens["access_token"].as_str().context("access token")?)
+                .refresh(tokens["refresh_token"].as_str().map(str::to_owned))
                 .build())
         })
     }

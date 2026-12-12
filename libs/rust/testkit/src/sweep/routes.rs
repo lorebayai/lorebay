@@ -3,7 +3,7 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 
-use crate::start::{AuthKind, OrgHandle, PersonHandle, RunningServer, TokenHandle};
+use crate::{AuthKind, OrgHandle, PersonHandle, RunningServer, SetupLinks, TokenHandle};
 
 use super::mcp::tool;
 use super::{Ledger, record, text};
@@ -171,6 +171,10 @@ impl Target {
 
     pub async fn snapshot(&self, server: &RunningServer) -> Result<Vec<Value>> {
         let mut values = Vec::new();
+        for suffix in ["spaces", "people", "agents"] {
+            let path = format!("/v1/namespaces/{}/{suffix}", self.namespace.slug);
+            values.push(read(server, &path, &self.owner.browser).await?);
+        }
         for suffix in [
             "",
             "/tasks",
@@ -200,15 +204,7 @@ pub async fn provision(
     owner: &PersonHandle,
     namespace: &OrgHandle,
 ) -> Result<Target> {
-    let path = format!("/v1/namespaces/{}/spaces", namespace.slug);
-    let space = created(
-        server
-            .request(Method::POST, &path, Some(&owner.browser))
-            .json(&json!({"name":"Private sweep space", "summary":"tenant-private-marker"}))
-            .send()
-            .await?,
-    )
-    .await?;
+    let space = provision_space(server, owner, namespace).await?;
     let agent = server
         .host
         .mint_token(owner, namespace, AuthKind::AgentSignIn)
@@ -277,16 +273,18 @@ pub async fn namespace_routes(
                     .body(Vec::new())
             } else if method == Method::POST && template.ends_with("/people") {
                 request.json(&json!({"setup_link":"019b0200-0000-7000-8000-000000000099", "revision":1, "code":"unknown"}))
-            } else {
+            } else if matches!(method, Method::POST | Method::PATCH | Method::PUT) {
                 request.json(&json!({}))
+            } else {
+                request
             };
             let response = request.send().await?;
             namespace_response(
                 response,
                 target,
-                (&method, template),
+                (&method, template, base == &server.public_api),
                 outsider.kind,
-                base == &server.public_api,
+                server.host.setup_links(),
             )
             .await
             .with_context(|| format!("{} {path} on {base}", method))?;
@@ -435,9 +433,9 @@ async fn provision_files(
 async fn namespace_response(
     response: Response,
     target: &Target,
-    (method, template): (&Method, &str),
+    (method, template, public): (&Method, &str, bool),
     kind: AuthKind,
-    public: bool,
+    setup_links: SetupLinks,
 ) -> Result<()> {
     if template.ends_with("/inbox/counts") && !public {
         problem(
@@ -458,12 +456,12 @@ async fn namespace_response(
     }
     if *method == Method::POST && template.ends_with("/people") && kind == AuthKind::BrowserSession
     {
-        let code = if target.namespace.id == target.owner.personal.id {
-            "tenant.personal_namespace"
+        let (status, code) = if target.namespace.id == target.owner.personal.id {
+            (StatusCode::CONFLICT, "tenant.personal_namespace")
         } else {
-            "setup_link.not_offered"
+            setup_links.refusal()
         };
-        problem(response, StatusCode::CONFLICT, code).await?;
+        problem(response, status, code).await?;
         return Ok(());
     }
     if *method == Method::POST && template.ends_with("/people") && kind != AuthKind::BrowserSession
@@ -473,4 +471,31 @@ async fn namespace_response(
     }
     denied(response, kind).await?;
     Ok(())
+}
+
+pub(super) async fn provision_space(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    namespace: &OrgHandle,
+) -> Result<Value> {
+    let path = format!("/v1/namespaces/{}/spaces", namespace.slug);
+    let space = created(
+        server
+            .request(Method::POST, &path, Some(&owner.browser))
+            .json(&json!({"name":"Private sweep space", "summary":"tenant-private-marker"}))
+            .send()
+            .await?,
+    )
+    .await?;
+    Ok(space)
+}
+
+pub(super) async fn discovery(server: &RunningServer) -> Result<Value> {
+    Ok(server
+        .request(Method::GET, "/v1/discovery", None)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?)
 }

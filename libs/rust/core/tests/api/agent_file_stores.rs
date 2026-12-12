@@ -386,34 +386,13 @@ async fn finish_other_tenant_store(store: &StoreFixture, caller: &Caller, file: 
             .unwrap(),
         StartedAgentFile::Open(_)
     ));
-    put_agent_file_part(
+    let completed = super::helpers::complete_registered_file(
         &store.fixture.state,
         &store.streams,
         caller,
-        StorePart {
-            at: FileAt {
-                space: SPACE,
-                file: &file.id,
-            },
-            store: &file.id,
-            offset: 0,
-        },
-        body(b"result".to_vec()),
+        file,
     )
-    .await
-    .unwrap();
-    let completed = report_agent_file(
-        &store.fixture.state,
-        &store.streams,
-        caller,
-        StoreReport {
-            at: None,
-            store: &file.id,
-            sent: 6,
-        },
-    )
-    .await
-    .unwrap();
+    .await;
     assert_eq!(completed.agent_file.id, file.id);
 }
 

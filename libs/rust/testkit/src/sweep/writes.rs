@@ -56,9 +56,9 @@ impl WriteDriver {
 #[macro_export]
 macro_rules! __isolation_write_cases {
     ($($operation:ident => $driver:expr),+ $(,)?) => {
-        fn write_operation_results(ledger: &$crate::sweep::Ledger)
-        -> ::anyhow::Result<::std::vec::Vec<$crate::sweep::WriteResult>> {
-            fn driver(operation: ::lorebay_core::WriteOperation) -> $crate::sweep::WriteDriver {
+        fn write_operation_results(ledger: &$crate::IsolationLedger)
+        -> ::anyhow::Result<::std::vec::Vec<$crate::IsolationWriteResult>> {
+            fn driver(operation: ::lorebay_core::WriteOperation) -> $crate::IsolationWriteDriver {
                 match operation {
                     $(::lorebay_core::WriteOperation::$operation => $driver),+
                 }

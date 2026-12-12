@@ -3,7 +3,7 @@
 use anyhow::Result;
 use typed_builder::TypedBuilder;
 
-use crate::start::{NamespaceMode, OrgHandle, PersonHandle, RunningServer};
+use crate::{NamespaceMode, OrgHandle, PersonHandle, RunningServer};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

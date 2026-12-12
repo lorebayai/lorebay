@@ -2,9 +2,9 @@ use anyhow::{Context, Result, ensure};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::start::{OrgHandle, RunningServer, TokenHandle};
+use crate::{OrgHandle, RunningServer, TokenHandle};
 
-use super::routes::{Target, successful_tool};
+use super::routes::{Target, problem, successful_tool};
 use super::{Ledger, text};
 
 pub const TOOLS: &[&str] = &[
@@ -84,7 +84,7 @@ pub async fn tool(
 pub async fn tools(
     server: &RunningServer,
     target: &Target,
-    namespace: &OrgHandle,
+    (namespace, space): (&OrgHandle, &str),
     outsider: &TokenHandle,
     ledger: &mut Ledger,
 ) -> Result<()> {
@@ -101,23 +101,7 @@ pub async fn tools(
         check_tool_result(name, target, &result)?;
         ledger.insert(format!("tool {name}"));
     }
-    for (case, sent) in [("complete_foreign_store", 6), ("refuse_foreign_store", 7)] {
-        let result = rpc(
-            server,
-            namespace,
-            outsider,
-            "tools/call",
-            json!({"name":"upload_file",
-            "arguments":{"store_id":target.store["id"], "sent":sent}}),
-        )
-        .await?;
-        ensure!(
-            result["isError"] == true
-                && result["structuredContent"]["code"] == "agent_file.not_found",
-            "foreign completion: {result}"
-        );
-        ledger.insert(format!("case {case}"));
-    }
+    foreign_stores(server, target, (namespace, space), outsider, ledger).await?;
     let path = format!(
         "/v1/namespaces/{}/spaces/{}/files/{}/upload?store={}&offset=0",
         target.namespace.slug,
@@ -216,5 +200,42 @@ fn check_tool_result(name: &str, target: &Target, result: &Value) -> Result<()> 
             "private tool content leaked"
         );
     }
+    Ok(())
+}
+
+async fn foreign_stores(
+    server: &RunningServer,
+    target: &Target,
+    (namespace, space): (&OrgHandle, &str),
+    outsider: &TokenHandle,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let result = rpc(
+        server,
+        namespace,
+        outsider,
+        "tools/call",
+        json!({"name":"upload_file",
+        "arguments":{"store_id":target.store["id"], "sent":6}}),
+    )
+    .await?;
+    ensure!(
+        result["isError"] == true && result["structuredContent"]["code"] == "agent_file.not_found",
+        "foreign completion: {result}"
+    );
+    ledger.insert("case complete_foreign_store".to_owned());
+    let id = text(&target.store, "id")?;
+    let path = format!(
+        "/v1/namespaces/{}/spaces/{space}/files/{id}/upload?store={id}&offset=0",
+        namespace.slug
+    );
+    let response = server
+        .request(Method::POST, &path, Some(outsider))
+        .header("content-type", "application/octet-stream")
+        .body(b"1234567".to_vec())
+        .send()
+        .await?;
+    problem(response, StatusCode::NOT_FOUND, "not_found.generic").await?;
+    ledger.insert("case refuse_foreign_store".to_owned());
     Ok(())
 }

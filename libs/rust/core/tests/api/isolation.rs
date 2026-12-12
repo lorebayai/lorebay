@@ -1,56 +1,69 @@
+use std::env;
+
 use lorebay_core::{
-    AgentFileStore, Caller, CheckpointContent, CreatedTask, FileAt, NewTenant, PersonDetails,
-    PersonGrantChanges, StorePart, StoreReport, TaskInclude, TaskRead, TenantDetails, TenantKind,
-    add_checkpoint, add_person, change_person_grants, create_tenant, delete_agent_file,
-    delete_checkpoint, delete_task, delete_tenant, person_by_id, put_agent_file_part, read_task,
-    report_agent_file, tenants_by_id,
+    Caller, CheckpointContent, CreatedTask, NewTenant, PersonDetails, PersonGrantChanges,
+    TaskInclude, TaskRead, TenantDetails, TenantKind, add_checkpoint, add_person,
+    change_person_grants, create_tenant, delete_agent_file, delete_checkpoint, delete_task,
+    delete_tenant, person_by_id, read_task, tenants_by_id,
 };
 use sea_orm::TransactionTrait;
 use uuid::Uuid;
 
-use super::helpers::{Fixture, SPACE, new_space, new_task, page, register, target, with_sqlite};
+use super::helpers::{
+    Fixture, SPACE, complete_registered_file, new_space, new_task, page, register, target,
+    with_postgres, with_sqlite,
+};
 
 // A separate scenario is needed for operations with no daemon route. It uses
 // the library's real caller boundary, never a service-side database assertion.
 #[tokio::test]
-async fn isolation_sweep_org_and_user_namespace_sqlite() {
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let other = other_tenant(fixture).await;
-        let mut agent = other.clone();
-        agent.agent_name = Some("other-agent".to_owned());
-        let task = new_task(&fixture.state, &agent, "Other tenant task").await;
-        let checkpoint = fixture
-            .state
-            .run_write(async |write| {
-                add_checkpoint(
-                    write,
-                    &agent,
-                    target(&task),
-                    CheckpointContent::try_from("Other checkpoint".to_owned()).unwrap(),
-                )
-                .await
-            })
+async fn isolation_sweep_org_and_user_namespace() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        with_postgres(isolation).await;
+    } else {
+        with_sqlite(async |fixture, _| isolation(fixture).await).await;
+    }
+}
+
+async fn isolation(fixture: &Fixture) {
+    fixture.space().await;
+    let other = other_tenant(fixture).await;
+    let mut agent = other.clone();
+    agent.agent_name = Some("other-agent".to_owned());
+    let task = new_task(&fixture.state, &agent, "Other tenant task").await;
+    let checkpoint = fixture
+        .state
+        .run_write(async |write| {
+            add_checkpoint(
+                write,
+                &agent,
+                target(&task),
+                CheckpointContent::try_from("Other checkpoint".to_owned()).unwrap(),
+            )
             .await
-            .unwrap();
-        let file = register(&fixture.state, &fixture.streams, &agent, &task).await;
-        complete_file(fixture, &agent, &file).await;
-        assert_foreign_deletes(fixture, &task, checkpoint.time, &file.key).await;
-        let before = read_task(
-            &fixture.state,
-            &other,
-            SPACE,
-            &task.key,
-            Some(TaskInclude::Outline(page())),
-        )
+        })
         .await
         .unwrap();
-        assert_eq!(before.outline.as_ref().unwrap().items.len(), 1);
-        assert_eq!(before.task.title, "Other tenant task");
-        assert_foreign_grants(fixture, &other).await;
-        assert_other_tenant_survives(fixture, other, &task, before).await;
-    })
-    .await;
+    let file = register(&fixture.state, &fixture.streams, &agent, &task).await;
+    let completed = complete_registered_file(&fixture.state, &fixture.streams, &agent, &file).await;
+    assert_eq!(completed.agent_file.id, file.id);
+    assert_foreign_deletes(fixture, &task, checkpoint.time, &file.key).await;
+    let before = read_task(
+        &fixture.state,
+        &other,
+        SPACE,
+        &task.key,
+        Some(TaskInclude::Outline(page())),
+    )
+    .await
+    .unwrap();
+    assert_eq!(before.outline.as_ref().unwrap().items.len(), 1);
+    assert_eq!(before.task.title, "Other tenant task");
+    assert_foreign_grants(fixture, &other).await;
+    super::person_requests::cross_tenant_pass(fixture, &other)
+        .await
+        .unwrap();
+    assert_other_tenant_survives(fixture, other, &task, before).await;
 }
 
 pub(super) async fn other_tenant(fixture: &Fixture) -> Caller {
@@ -160,7 +173,7 @@ async fn assert_other_tenant_survives(
     task: &CreatedTask,
     before: TaskRead,
 ) {
-    let before_delete = serde_json::json!({"task":before.task, "files":before.files});
+    let before_delete = task_snapshot(&before);
     fixture
         .state
         .run_write(async |write| {
@@ -184,43 +197,17 @@ async fn assert_other_tenant_survives(
     )
     .await
     .unwrap();
-    assert_eq!(
-        serde_json::json!({"task":after.task, "files":after.files}),
-        before_delete
-    );
+    assert_eq!(task_snapshot(&after), before_delete);
     let tx = fixture.database.begin().await.unwrap();
     assert!(tenants_by_id(&tx, &[other.tenant_id]).await.unwrap().len() == 1);
     tx.commit().await.unwrap();
 }
 
-async fn complete_file(fixture: &Fixture, caller: &Caller, file: &AgentFileStore) {
-    let body = super::agent_file_stores::support::body(b"result".to_vec());
-    put_agent_file_part(
-        &fixture.state,
-        &fixture.streams,
-        caller,
-        StorePart {
-            at: FileAt {
-                space: SPACE,
-                file: &file.id,
-            },
-            store: &file.id,
-            offset: 0,
-        },
-        body,
-    )
-    .await
-    .unwrap();
-    report_agent_file(
-        &fixture.state,
-        &fixture.streams,
-        caller,
-        StoreReport {
-            at: None,
-            store: &file.id,
-            sent: 6,
-        },
-    )
-    .await
-    .unwrap();
+fn task_snapshot(read: &TaskRead) -> serde_json::Value {
+    serde_json::json!({"task":read.task, "files":read.files,
+    "outline":read.outline.as_ref().map(|outline| serde_json::json!({
+        "items":outline.items.iter().map(|checkpoint| serde_json::json!({
+            "time":checkpoint.time, "agent_name":checkpoint.agent_name, "content":checkpoint.content
+        })).collect::<Vec<_>>(), "next_cursor":outline.next_cursor
+    }))})
 }

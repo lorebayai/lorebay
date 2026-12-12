@@ -576,6 +576,50 @@ async fn member_eligibility_changes_pass_requests_to_correct_lead() {
     with_sqlite(async |fixture, _| eligibility(fixture).await.unwrap()).await;
 }
 
+pub(crate) async fn cross_tenant_pass(fixture: &Fixture, other: &Caller) -> anyhow::Result<()> {
+    let protected = proposal(fixture, other, "Protected request").await?;
+    let key = &protected.person_request.details.key;
+    let before = read_person_request(&fixture.state, other, SPACE, key).await?;
+    pass_in_first_tenant(fixture).await?;
+    let after = read_person_request(&fixture.state, other, SPACE, key).await?;
+    assert_eq!(serde_json::to_value(after)?, serde_json::to_value(before)?);
+    Ok(())
+}
+
+async fn pass_in_first_tenant(fixture: &Fixture) -> anyhow::Result<()> {
+    let lead = person(fixture, "lead").await?;
+    member(fixture, "lead", SpaceRole::Admin).await?;
+    proposal(fixture, &fixture.person, "First request").await?;
+    let waiting = proposal(fixture, &fixture.person, "Second request").await?;
+    assert_eq!(
+        waiting.person_request.details.waits_on.as_ref().unwrap().id,
+        lead.person_id
+    );
+    let records = Records::default();
+    let state = fixture.recording_state(&records);
+    change_space_member_role(&state, &fixture.person, SPACE, "lead", SpaceRole::Viewer).await?;
+    let passed = read_person_request(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &waiting.person_request.details.key,
+    )
+    .await?;
+    assert_eq!(
+        passed.details.waits_on.as_ref().unwrap().id,
+        fixture.person.person_id
+    );
+    assert!(
+        records
+            .lock()
+            .unwrap()
+            .iter()
+            .flatten()
+            .any(|record| record.operation == WriteOperation::PassPersonRequest)
+    );
+    Ok(())
+}
+
 async fn eligibility(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let bob = person(fixture, "bob").await?;

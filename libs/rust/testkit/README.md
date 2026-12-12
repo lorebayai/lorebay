@@ -13,15 +13,17 @@ limiters, live buses, accounts, and tokens. See the rustdoc for
 [`conformance_token_verifier!`](src/conformance/token_verifier.rs) for
 fixture lifecycles, profiles, and the driver primitive contract.
 
-## Executable isolation suites
+## Usage
 
-`start` defines host-neutral configuration, runtime namespace and account
+### Executable isolation suites
+
+`TestConfig` and `RunningServer` define host-neutral configuration and account
 handles, bearer kinds and a `FixtureHost` provisioning interface. A host
 returns a `RunningServer` that owns its executable and identity issuer;
 call `finish` after the scenario to join both. Bearers are redacted from
 handle debug output.
 
-`fixture::two_tenants` provisions Alice and Bob with separate Personal
+`two_tenants` provisions Alice and Bob with separate Personal
 namespaces. In org mode they also share an org; Carol remains an outsider
 with her own Personal namespace. Personal-only mode gives none of these
 accounts org membership.
@@ -39,8 +41,6 @@ adapter also uses `identity_fixture!`, whose expansion needs `axum`,
 `jsonwebtoken`, `aws-lc-rs`, `chrono`, `futures-util`, `lorebay-auth`,
 `lorebay-http`, `lorebay-types`, `reqwest`, `serde_json`, `typed-builder`
 and `uuid`. Testkit starts no executable or acceptance suite of its own.
-
-## Usage
 
 Run from the repository root:
 

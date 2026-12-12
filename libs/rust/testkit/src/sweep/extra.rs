@@ -3,10 +3,10 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::fixture::TwoTenants;
-use crate::start::{OrgHandle, RunningServer, TokenHandle};
+use crate::TwoTenants;
+use crate::{OrgHandle, RunningServer, TokenHandle};
 
-use super::routes::{Target, problem};
+use super::routes::{Target, discovery, problem};
 use super::{Ledger, record, text};
 
 pub async fn consent(
@@ -89,17 +89,23 @@ pub async fn metadata(
         );
         record(ledger, "GET", path);
     }
-    let origin = Url::parse(&server.mcp)?.origin().ascii_serialization();
+    let advertised = discovery(server).await?;
+    let api = Url::parse(text(&advertised["bases"], "api")?)?;
+    let mcp = Url::parse(text(&advertised["bases"], "mcp")?)?;
+    let api_origin = api.origin().ascii_serialization();
+    let mcp_origin = mcp.origin().ascii_serialization();
+    let api_path = api.path().trim_end_matches('/');
+    let mcp_path = mcp.path().trim_end_matches('/');
     for (key, url) in [
-        ("/oauth/jwks", format!("{}/jwks", server.oauth)),
+        ("/oauth/jwks".to_owned(), format!("{}/jwks", server.oauth)),
         (
-            "/.well-known/oauth-authorization-server",
-            format!("{origin}/.well-known/oauth-authorization-server/api"),
+            format!("/.well-known/oauth-authorization-server{api_path}"),
+            format!("{api_origin}/.well-known/oauth-authorization-server{api_path}"),
         ),
         (
-            "/.well-known/oauth-protected-resource/mcp",
+            format!("/.well-known/oauth-protected-resource{mcp_path}/{{namespace}}"),
             format!(
-                "{origin}/.well-known/oauth-protected-resource/mcp/{}",
+                "{mcp_origin}/.well-known/oauth-protected-resource{mcp_path}/{}",
                 namespace.slug
             ),
         ),
@@ -110,7 +116,7 @@ pub async fn metadata(
             !response.text().await?.contains("tenant-private-marker"),
             "private metadata"
         );
-        record(ledger, "GET", key);
+        record(ledger, "GET", &key);
     }
     Ok(())
 }
