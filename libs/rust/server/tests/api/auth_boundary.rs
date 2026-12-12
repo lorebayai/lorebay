@@ -1834,6 +1834,10 @@ async fn credential_step(
         .context(operation)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ordered credential-lock fixture including the agent graph link mode"
+)]
 async fn credential_step_removing(
     auth: &AuthState,
     observer: &DatabaseConnection,
@@ -1865,6 +1869,11 @@ async fn credential_step_removing(
     let actor = auth.clone();
     let (method, path, body, token) = call;
     let is_oauth = path == "/oauth/token";
+    let link_mode = if path.ends_with("/disconnect") {
+        "FOR NO KEY UPDATE"
+    } else {
+        "FOR SHARE"
+    };
     let path = path.to_owned();
     let token = token.map(str::to_owned);
     let running = tokio::spawn(
@@ -1890,7 +1899,7 @@ async fn credential_step_removing(
         return credential_timeout(response, is_oauth).await;
     }
     if let Some(accounts) = accounts {
-        credential_link_waiter(auth, observer, accounts).await?;
+        credential_link_waiter(auth, observer, accounts, link_mode).await?;
     }
     for holder in [links, sqlite].into_iter().flatten() {
         holder.commit().await?;
@@ -1906,6 +1915,7 @@ async fn credential_link_waiter(
     auth: &AuthState,
     observer: &DatabaseConnection,
     accounts: DatabaseTransaction,
+    link_mode: &str,
 ) -> Result<()> {
     let tables = credential_tables(observer).await?;
     accounts.rollback().await?;
@@ -1915,7 +1925,7 @@ async fn credential_link_waiter(
     .await?;
     tables.commit().await?;
     wait_for_database_lock_waiters(auth.database.connection(), 1, |waiting| {
-        waiting[0].contains("\"account_person\"") && waiting[0].contains("FOR SHARE")
+        waiting[0].contains("\"account_person\"") && waiting[0].contains(link_mode)
     })
     .await?;
     assert_tenant_held(
