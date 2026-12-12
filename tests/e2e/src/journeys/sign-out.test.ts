@@ -45,17 +45,18 @@ test("web/account/accounts: Sign this browser out and keep my other sign-ins", a
     ? await connect(org, person, "Sign-out agent")
     : undefined;
   await new SignInPage(page, web).signIn(person.username, person.password);
-  const thisBrowserBefore = await openContext(
-    await page.context().storageState(),
-  );
+  const context = page.context();
+  const thisBrowserBefore = await openContext(await context.storageState());
+  // The start page can still redirect after sign-in, so open the Inbox in another tab.
+  const inboxTab = await context.newPage();
 
   const signOut = () =>
     test.step("signing out from the avatar menu ends this browser's sign-in", async () => {
-      await openInbox(page, web, org.slug, org.name);
-      await new Shell(page, web).signOut();
+      await openInbox(inboxTab, web, org.slug, org.name);
+      await new Shell(inboxTab, web).signOut();
       const inbox = inboxAddress(web, org.slug);
-      await page.goto(inbox.href);
-      await page.waitForURL((url) => isSignInFor(url, web, inbox));
+      await inboxTab.goto(inbox.href);
+      await inboxTab.waitForURL((url) => isSignInFor(url, web, inbox));
     });
 
   if (codePageNeeds) {

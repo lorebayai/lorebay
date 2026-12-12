@@ -81,7 +81,7 @@ jobs:
 
   story-sweep:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 180
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1

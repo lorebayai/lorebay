@@ -48,9 +48,10 @@ export function isSignInFor(url: URL, web: string, destination?: URL): boolean {
   if (url.origin !== signIn.origin || url.pathname !== signIn.pathname) {
     return false;
   }
-  const next = url.searchParams.get("next");
-  if (destination === undefined) return next === null;
-  if (next === null) return false;
+  const nextValues = url.searchParams.getAll("next");
+  if (destination === undefined) return nextValues.length === 0;
+  const [next] = nextValues;
+  if (nextValues.length !== 1 || next === undefined) return false;
   const target = returnTarget(next, web);
   return target !== undefined && sameAddress(target, destination);
 }
