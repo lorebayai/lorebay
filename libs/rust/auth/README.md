@@ -45,16 +45,14 @@ checks Web API tokens without a tenant. Tokens need the API base for
 `WEB_API_SURFACE` or MCP base for `MCP_SURFACE` (agents only). Browser tokens
 are Internal-only.
 
-`UsersFileAccounts` implements `AccountStore` for password verification only.
-`apply(&state, org_tenant_id)` syncs users via the Host's `UsersFileAccountMap`.
-A new username gets an account, map row and personal namespace (username as
-slug), person and link in one write before joining.
-First joins use the current profile as `member`. Rejoins keep person ID,
-name and first-added time, take the current username and restore no space
-roles. Removal keeps account, personal namespace and link. Joins and rejoins
-take `FOR SHARE` on the account, removal takes `FOR KEY SHARE`, and both hold
-that and the subsequent Core tenant lock through commit. Core's `finish_write`
-commits person, membership and credential effects with all operation records.
+`UsersFileAccounts` implements `AccountStore` for password checks only;
+`apply(&state, org_tenant_id)` syncs users via `UsersFileAccountMap`,
+creating account, map row, personal namespace (username slug), person and link
+in one write. First joins use the current profile as `member`; rejoins keep ID,
+name and first-added time, update username and restore no space roles; removal
+keeps account, personal namespace and link. Joins/rejoins take `FOR SHARE` on
+the account and removal takes `FOR KEY SHARE`, holding it and Core's tenant
+lock through `finish_write`.
 
 Callers carry their linked tenant person and a kind from account ownership.
 Account-bound calls take account and live-tenant key-share locks and a link
