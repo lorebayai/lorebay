@@ -16,7 +16,6 @@ import { SignInPage } from "../pages/sign-in";
 
 test("core/spaces/spaces: Give each person the right Space role", async ({
   target,
-  browser,
   discovery,
   page,
   signIn,
@@ -38,22 +37,14 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
   const member = personAt(org, 1);
 
   await test.step("a wrong password is refused on the sign-in page", async () => {
-    const context = await browser.newContext();
-    try {
-      const signInPage = new SignInPage(
-        await context.newPage(),
-        discovery.bases.web,
-      );
-      await signInPage.open();
-      await signInPage.submit(owner.username, `${owner.password}-wrong`);
-      await signInPage.expectWrongCredentials();
-    } finally {
-      await context.close();
-    }
+    const signInPage = new SignInPage(page, discovery.bases.web);
+    await signInPage.open();
+    await signInPage.submit(owner.username, `${owner.password}-wrong`);
+    await signInPage.expectWrongCredentials();
   });
 
   const owners = await signIn(org, owner);
-  const members = await test.step("the CLI signs in with a device code", () =>
+  const members = await test.step("the member signs in on the web", () =>
     signIn(org, member));
   const { space, reviewer } =
     await test.step("a viewer joins the Space and connects Reviewer", async () => {

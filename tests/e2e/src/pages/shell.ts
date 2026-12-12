@@ -1,0 +1,78 @@
+import { expect, type Locator, type Page } from "@playwright/test";
+
+import { isSignInFor } from "../address";
+
+const yourAccount = /: your account$/;
+
+/** The shell around a signed-in page: the area rail, the avatar menu and Help and shortcuts. */
+export class Shell {
+  constructor(
+    private readonly page: Page,
+    private readonly web: string,
+  ) {}
+
+  /** Expects the area rail to name the namespace the page is in. */
+  async expectNamespace(name: string): Promise<void> {
+    await expect(this.areas().getByText(name, { exact: true })).toBeVisible();
+  }
+
+  /** Expects the page to stand outside the shell. */
+  async expectNone(): Promise<void> {
+    await expect(this.areas()).toHaveCount(0);
+  }
+
+  async openAccountMenu(): Promise<Locator> {
+    const trigger = this.page.getByRole("button", { name: yourAccount });
+    await expect(trigger).toBeVisible();
+    // The shell keeps the account menu inert until it hydrates, and a click before then opens nothing.
+    await expect(
+      this.page.locator("[inert]").filter({ has: trigger }),
+    ).toHaveCount(0);
+    await trigger.click();
+    const menu = this.page.getByRole("menu", { name: yourAccount });
+    await expect(menu).toBeVisible();
+    return menu;
+  }
+
+  /** The Help and shortcuts item; where the `?` shortcut is on, its name ends with that key's spoken name. */
+  helpItem(menu: Locator): Locator {
+    return menu.getByRole("menuitem", { name: /^Help and shortcuts/ });
+  }
+
+  /** Signs this browser out from the avatar menu. */
+  async signOut(): Promise<void> {
+    const menu = await this.openAccountMenu();
+    await menu.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+    await this.page.waitForURL((url) => isSignInFor(url, this.web));
+  }
+
+  async openShortcuts(): Promise<Locator> {
+    const menu = await this.openAccountMenu();
+    await this.helpItem(menu).click();
+    const shortcuts = this.shortcuts();
+    await expect(shortcuts).toBeVisible();
+    return shortcuts;
+  }
+
+  shortcuts(): Locator {
+    return this.page.getByRole("dialog", {
+      name: "Help and shortcuts",
+      exact: true,
+    });
+  }
+
+  singleKeys(shortcuts: Locator): Locator {
+    return shortcuts.getByRole("switch", { name: "Single-key shortcuts" });
+  }
+
+  /** Turns Single-key shortcuts on or off in an open Help and shortcuts, and waits for the saved state. */
+  async setSingleKeys(shortcuts: Locator, on: boolean): Promise<void> {
+    const toggle = this.singleKeys(shortcuts);
+    if ((await toggle.isChecked()) !== on) await toggle.click();
+    await expect(toggle).toBeChecked({ checked: on });
+  }
+
+  private areas() {
+    return this.page.getByRole("navigation", { name: "Areas", exact: true });
+  }
+}

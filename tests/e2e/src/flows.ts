@@ -3,12 +3,14 @@ import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
 import type { Discovery } from "@lorebay/web/api";
 
-import { at } from "./address";
+import { at, sameAddress } from "./address";
 import type { Capability } from "./capabilities";
 import type { CliResult } from "./cli";
 import { needs, test, type Session } from "./fixtures";
 import type { Agent, ToolResult } from "./mcp";
 import { CliCodePage } from "./pages/cli-code";
+import { expectLinkNotice } from "./pages/notices";
+import { Shell } from "./pages/shell";
 import { SignInPage } from "./pages/sign-in";
 import type { Org, Person } from "./target";
 
@@ -58,13 +60,21 @@ export function toolWrite(
   return agent.call(tool, { ...args, idempotency_key: randomUUID() });
 }
 
-/** The capabilities `signIn` uses: the sign-in page with a password, and the CLI's device sign-in. */
-export const signInNeeds = [
+/** The capabilities a browser sign-in uses: the sign-in page with a password. */
+export const browserSignInNeeds = [
   "surface.sign_in",
   "sign_in_methods.password",
+] as const;
+
+/** The capabilities the CLI's device sign-in uses, confirmed on the CLI code page. */
+export const cliSignInNeeds = [
   "surface.cli_sign_in",
   "sign_in_methods.device_code",
+  "surface.oauth",
 ] as const;
+
+/** The capabilities `signIn` and the CLI it gives use. */
+export const signInNeeds = [...browserSignInNeeds, ...cliSignInNeeds] as const;
 
 /** The capabilities `connect` and an agent's tool calls use. */
 export const agentNeeds = ["surface.oauth", "surface.mcp"] as const;
@@ -273,4 +283,52 @@ export async function proposeEntryChange(
       content,
     }),
   );
+}
+
+/** A namespace's Inbox address under `web`. */
+export function inboxAddress(web: string, namespace: string): URL {
+  return at(web, `inbox?${new URLSearchParams({ namespace }).toString()}`);
+}
+
+/** Waits until `page` lands on the start page under `web`: `/`, or the page `/` opens by the release gates. */
+export async function waitForStartPage(page: Page, web: string): Promise<void> {
+  const root = at(web, "");
+  const start = at(
+    web,
+    needs("surface.home") ? "home" : needs("surface.inbox") ? "inbox" : "",
+  );
+  await page.waitForURL(
+    (url) =>
+      url.origin === root.origin &&
+      (url.pathname === root.pathname || url.pathname === start.pathname),
+  );
+}
+
+/** Expects the page to show a namespace's Inbox address in the shell of `namespaceName`: the Inbox where it is released, else the link notice. */
+export async function expectInboxOpens(
+  page: Page,
+  web: string,
+  namespaceName: string,
+): Promise<void> {
+  await new Shell(page, web).expectNamespace(namespaceName);
+  if (needs("surface.inbox")) {
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Inbox", exact: true }),
+    ).toBeVisible();
+  } else {
+    await expectLinkNotice(page);
+  }
+}
+
+/** Opens a namespace's Inbox address under `web`, expects it to stay there, and expects it to open in the shell of `namespaceName`. */
+export async function openInbox(
+  page: Page,
+  web: string,
+  namespace: string,
+  namespaceName: string,
+): Promise<void> {
+  const address = inboxAddress(web, namespace);
+  await page.goto(address.href);
+  await page.waitForURL((url) => sameAddress(url, address));
+  await expectInboxOpens(page, web, namespaceName);
 }

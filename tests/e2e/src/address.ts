@@ -2,3 +2,38 @@
 export function at(base: string, path: string): URL {
   return new URL(path, base.endsWith("/") ? base : `${base}/`);
 }
+
+function sortedQuery(url: URL): string {
+  const query = new URLSearchParams(url.search);
+  query.sort();
+  return query.toString();
+}
+
+/** Whether `actual` is `expected`: the same origin, path and query, in any order. */
+export function sameAddress(actual: URL, expected: URL): boolean {
+  return (
+    actual.origin === expected.origin &&
+    actual.pathname === expected.pathname &&
+    sortedQuery(actual) === sortedQuery(expected)
+  );
+}
+
+// A `next` value is a path on the web's origin, with or without the web base's own path.
+function returnTarget(next: string, web: string): URL {
+  const base = at(web, "");
+  const target = new URL(next, base.origin);
+  return target.pathname.startsWith(base.pathname)
+    ? target
+    : at(web, next.replace(/^\/+/u, ""));
+}
+
+/** Whether `url` is the sign-in page under `web`, returning to `destination`, or to no page when it is absent. */
+export function isSignInFor(url: URL, web: string, destination?: URL): boolean {
+  const signIn = at(web, "sign-in");
+  if (url.origin !== signIn.origin || url.pathname !== signIn.pathname) {
+    return false;
+  }
+  const next = url.searchParams.get("next");
+  if (destination === undefined) return next === null;
+  return next !== null && sameAddress(returnTarget(next, web), destination);
+}
