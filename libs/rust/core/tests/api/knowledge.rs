@@ -113,6 +113,8 @@ async fn change_knowledge_entry_numbers_versions_consecutively_when_changed_conc
 
 #[tokio::test]
 async fn list_knowledge_matches_keyword_when_ascii_case_differs() {
+    let invalid = KnowledgeFilters::new(None, Some("Bad\0keyword".to_owned()));
+    assert!(matches!(invalid, Err(KnowledgeError::InvalidFilter)));
     with_postgres(async |fixture| {
         fixture.space().await;
         create(

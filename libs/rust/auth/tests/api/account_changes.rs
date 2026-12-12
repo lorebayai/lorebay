@@ -841,18 +841,20 @@ async fn change_profile_refuses_invalid_name() -> Result<()> {
     with_database(async |db| {
         let (harness, org_a, bob) = setup_bob_in_org(db, &["bob"]).await?;
         harness.take_records();
-        let err = change_profile(
-            &harness.state,
-            bob.account,
-            ProfileChange::builder().name("b".repeat(101)).build(),
-        )
-        .await
-        .expect_err("overlong name must be refused");
-        assert!(
-            matches!(err, ProfileError::Person(PersonError::InvalidName)),
-            "{err:?}"
-        );
-        assert!(harness.take_records().is_empty());
+        for name in ["Bob\0Park".to_owned(), "b".repeat(101)] {
+            let err = change_profile(
+                &harness.state,
+                bob.account,
+                ProfileChange::builder().name(name).build(),
+            )
+            .await
+            .expect_err("invalid name must be refused");
+            assert!(
+                matches!(err, ProfileError::Person(PersonError::InvalidName)),
+                "{err:?}"
+            );
+            assert!(harness.take_records().is_empty());
+        }
         assert_bob_unchanged(&harness, &bob, org_a).await
     })
     .await

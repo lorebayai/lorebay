@@ -413,6 +413,7 @@ pub(crate) fn person_problem(error: PersonError) -> ProblemResponse {
         PersonError::Caller(CallerError::Refused(refusal)) => refused(refusal),
         PersonError::Tenant(TenantError::NotFound) => not_found(),
         PersonError::InvalidCursor => invalid_cursor(),
+        PersonError::InvalidName => field_problem("name", "invalid", error.to_string()).into(),
         PersonError::InvalidPageSize(_) => invalid_limit(),
         PersonError::UsernameTaken => Problem::builder()
             .code(PERSON_USERNAME_TAKEN)

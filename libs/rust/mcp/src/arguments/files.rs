@@ -2,8 +2,8 @@ use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 
 use lorebay_core::{
-    AgentFileName, AgentFileRole, AgentFileSummary, INLINE_STORE_LIMIT, NewAgentFile,
-    NewAgentFileStore,
+    AgentFileName, AgentFileRole, AgentFileSummary, AgentFileText, INLINE_STORE_LIMIT,
+    NewAgentFile, NewAgentFileStore,
 };
 
 use super::Arguments;
@@ -43,7 +43,12 @@ impl Arguments {
             .map_err(|error| ToolError::agent_file_text("description", error))?;
         let file = NewAgentFile::builder()
             .role(role)
-            .text(self.optional_string("text"))
+            .text(
+                self.optional_string("text")
+                    .map(AgentFileText::try_from)
+                    .transpose()
+                    .map_err(|error| ToolError::agent_file_text("text", error))?,
+            )
             .file_name(name)
             .summary(description)
             .build();

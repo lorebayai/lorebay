@@ -325,6 +325,17 @@ async fn assert_validation_and_not_found(
     ids: &BTreeMap<String, String>,
 ) {
     let bob_path = format!("/api/v1/namespaces/team/people/{}", ids["bob"]);
+    let problem = expect_problem(
+        router,
+        (Method::PATCH, &bob_path),
+        Some(json!({"name":"Bob\0Park"})),
+        (Some(callers.alice), None),
+        (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed"),
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["field"], "name");
+    let detail = problem["errors"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("NUL bytes"));
     for invalid_body in [
         json!({}),
         json!({"role":"owner"}),

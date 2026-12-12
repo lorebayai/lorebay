@@ -14,6 +14,9 @@ const FAILED: (StatusCode, &str) = (StatusCode::UNPROCESSABLE_ENTITY, "validatio
 #[tokio::test]
 async fn create_task_names_invalid_body_fields() {
     let (server, person, agent) = setup().await;
+    let target = ("create_task", Method::POST, tasks_path());
+    let body = json!({"space_id":server.space_id()});
+    assert_nul_task_body(&server, &agent, target, body, "title").await;
     for (body, field, code, message) in [
         (json!({}), "title", "required", "`title` is required."),
         (
@@ -183,32 +186,24 @@ async fn update_task_names_invalid_body_fields() {
     let task = tasks::create(&server, &agent, SPACE, "Original").await;
     let original = tasks::read(&server, &person, &task_key(1)).await;
     let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
-    for (changes, (status, code)) in [
-        (
-            json!({"title":"Must not apply", "result_version":0}),
-            FAILED,
-        ),
-        (
-            json!({"title":"Must not apply", "result_version":-1}),
-            FAILED,
-        ),
-        (
-            json!({"title":"Must not apply", "result_version":false}),
-            MALFORMED,
-        ),
-        (
-            json!({"title":"Must not apply", "result_version":"private-sentinel"}),
-            MALFORMED,
-        ),
-        (
-            json!({"title":"Must not apply", "result_version":1.5}),
-            MALFORMED,
-        ),
-        (
-            json!({"title":"Must not apply", "result_version":u64::MAX}),
-            MALFORMED,
-        ),
+    let body = json!({"task_id":task["task_id"]});
+    let update = ("update_task", Method::PATCH, path.clone());
+    assert_nul_task_body(&server, &agent, update, body.clone(), "result").await;
+    let checkpoint = (
+        "add_checkpoint",
+        Method::POST,
+        format!("{path}/checkpoints"),
+    );
+    assert_nul_task_body(&server, &agent, checkpoint, body, "content").await;
+    for (version, (status, code)) in [
+        (json!(0), FAILED),
+        (json!(-1), FAILED),
+        (json!(false), MALFORMED),
+        (json!("private-sentinel"), MALFORMED),
+        (json!(1.5), MALFORMED),
+        (json!(u64::MAX), MALFORMED),
     ] {
+        let changes = json!({"title":"Must not apply", "result_version":version});
         let mut arguments = changes.clone();
         arguments["task_id"] = task["task_id"].clone();
         let error = call_error(&server, &agent, "update_task", arguments).await;
@@ -340,6 +335,27 @@ fn assert_error(error: &Value, field: &str, code: &str, message: &str) {
         json!([{"field":field, "code":code, "message":message}])
     );
     assert!(!error.to_string().contains("private-sentinel"));
+}
+
+async fn assert_nul_task_body(
+    server: &Server,
+    agent: &Value,
+    (tool, method, path): (&str, Method, String),
+    mut arguments: Value,
+    field: &str,
+) {
+    arguments[field] = json!("Bad\0text");
+    let error = call_error(server, agent, tool, arguments.clone()).await;
+    assert_error(&error, field, "invalid", "Must not contain NUL bytes.");
+    arguments.as_object_mut().unwrap().remove("task_id");
+    arguments.as_object_mut().unwrap().remove("space_id");
+    let problem = assert_problem(
+        request(server, agent, method, &path, arguments).await,
+        FAILED.0,
+        FAILED.1,
+    )
+    .await;
+    assert_eq!(with_message(&problem["errors"]), error["errors"]);
 }
 
 async fn setup() -> (Server, Value, Value) {

@@ -242,6 +242,41 @@ fn reserved_list_pinned() {
 
 #[tokio::test]
 async fn tenant_name_takes_100_characters() {
+    let checks = [
+        (
+            "tenant",
+            TenantDetails::new(
+                "Bad\0tenant".to_owned(),
+                "acme".to_owned().try_into().unwrap(),
+            )
+            .is_err(),
+        ),
+        (
+            "username",
+            PersonDetails::new("Bad\0user".to_owned(), "Person".to_owned()).is_err(),
+        ),
+        (
+            "person name",
+            PersonDetails::new("person".to_owned(), "Bad\0name".to_owned()).is_err(),
+        ),
+        (
+            "space name",
+            NewSpace::new("Bad\0name".to_owned(), "Summary".to_owned(), None).is_err(),
+        ),
+        (
+            "space summary",
+            NewSpace::new("Name".to_owned(), "Bad\0summary".to_owned(), None).is_err(),
+        ),
+        (
+            "changed space name",
+            SpaceChanges::new(Some("Bad\0name".to_owned()), None, None).is_err(),
+        ),
+        (
+            "changed space summary",
+            SpaceChanges::new(None, Some("Bad\0summary".to_owned()), None).is_err(),
+        ),
+    ];
+    assert!(checks.iter().all(|(_, rejected)| *rejected), "{checks:?}");
     assert!(matches!(
         TenantDetails::new("界".repeat(101), "acme".to_owned().try_into().unwrap()),
         Err(TenantInputError::NameTooLong)

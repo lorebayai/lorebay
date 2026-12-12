@@ -73,6 +73,7 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
             None,
             Some(""),
             Some("  "),
+            Some("First\0Second"),
             Some("First\nSecond"),
             Some("First\rSecond"),
         ] {

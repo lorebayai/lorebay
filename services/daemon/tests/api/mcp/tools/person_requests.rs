@@ -367,6 +367,7 @@ async fn assert_invalid_person_requests(server: &Server, agent: &Value, task: &V
 
 async fn assert_invalid_filters(server: &Server, agent: &Value) {
     for (extra, field) in [
+        (json!({"keyword":"Bad\0keyword"}), Some("keyword")),
         (json!({"keyword":""}), Some("keyword")),
         (json!({"keyword":"x".repeat(201)}), Some("keyword")),
         (json!({"status":"invalid"}), Some("status")),

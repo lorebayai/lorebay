@@ -18,7 +18,9 @@ pub enum KnowledgeError {
     Internal(#[from] anyhow::Error),
     #[error("Invalid cursor")]
     InvalidCursor,
-    #[error("Provide either a valid prefix or a keyword of 1 to 200 characters, not both.")]
+    #[error(
+        "Provide either a valid prefix or a keyword of 1 to 200 characters without NUL bytes, not both."
+    )]
     InvalidFilter,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),

@@ -57,6 +57,15 @@ async fn waiting_requests_count_batches_and_keep_namespace_counts_when_filtered(
 
 async fn assert_waiting_filters(server: &Server, alice: &Value, bob: &Value, cursor: &str) {
     let path = namespace_path("/requests");
+    for field in ["space", "agent"] {
+        let problem = assert_problem(
+            list_response(&path, server, alice, &[(field, "Bad\0filter")]).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], field);
+    }
     for query in [
         vec![("cursor", "invalid")],
         vec![("space", "other"), ("cursor", cursor)],

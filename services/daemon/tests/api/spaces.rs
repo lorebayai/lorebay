@@ -97,6 +97,8 @@ async fn create_space_fails_when_name_is_empty() {
     let malformed = (StatusCode::BAD_REQUEST, "validation.malformed");
     let failed = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
     for (body, (status, code)) in [
+        (json!({"name":"Bad\0name","summary":"Summary"}), failed),
+        (json!({"name":"Name","summary":"Bad\0summary"}), failed),
         (json!({"name": "", "summary": "Summary"}), failed),
         (json!({"name": "   ", "summary": "Summary"}), failed),
         (json!({"name": "Name", "summary": ""}), failed),
@@ -115,10 +117,8 @@ async fn create_space_fails_when_name_is_empty() {
         )
         .await;
     }
-    assert_eq!(
-        list_page(&server, &person, &path, &[]).await["items"],
-        json!([])
-    );
+    let listed = list_page(&server, &person, &path, &[]).await;
+    assert_eq!(listed["items"], json!([]));
     let response = request(
         &server,
         &person,
@@ -133,6 +133,8 @@ async fn create_space_fails_when_name_is_empty() {
     let space = namespace_space_path("a".repeat(63));
     for (body, (status, code)) in [
         (json!({}), failed),
+        (json!({"name":"Bad\0name"}), failed),
+        (json!({"summary":"Bad\0summary"}), failed),
         (json!({"name": ""}), failed),
         (json!({"summary": ""}), failed),
         (json!({"name": null}), malformed),

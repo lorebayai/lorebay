@@ -133,18 +133,25 @@ pub(super) fn record_state_change(
     Ok(())
 }
 
+pub(super) fn validate_reason_characters(reason: Option<&str>) -> Result<(), TaskError> {
+    if reason.is_some_and(|value| {
+        value.trim().is_empty()
+            || value.chars().count() > TASK_REASON_MAX_CHARACTERS
+            || value.contains(['\r', '\n', '\0'])
+    }) {
+        return Err(TaskError::InvalidReason);
+    }
+    Ok(())
+}
+
 fn validate_reason(state: TaskState, reason: Option<&str>) -> Result<(), TaskError> {
+    validate_reason_characters(reason)?;
     let required = matches!(
         state,
         TaskState::Waiting | TaskState::Failed | TaskState::Canceled
     );
     let valid = match reason {
-        Some(value) => {
-            required
-                && !value.trim().is_empty()
-                && value.chars().count() <= TASK_REASON_MAX_CHARACTERS
-                && !value.contains(['\r', '\n'])
-        }
+        Some(_) => required,
         None => !required,
     };
     if valid {

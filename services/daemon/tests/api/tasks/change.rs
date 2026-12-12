@@ -18,6 +18,25 @@ async fn change_task_sets_end_time_and_persists_done() {
     let (server, person, agent) = setup().await;
     let created = create(&server, &agent, SPACE, "Original").await;
     let original = read(&server, &person, &task_key(1)).await;
+    for state in ["failed", "canceled"] {
+        let problem = assert_problem(
+            change_request(
+                &server,
+                &agent,
+                SPACE,
+                created["task_id"].as_str().unwrap(),
+                json!({"state":state,"state_reason":"Bad\0reason"}),
+            )
+            .await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], "reason");
+        let detail = problem["errors"][0]["detail"].as_str().unwrap();
+        assert!(detail.contains("NUL bytes") && detail.contains("2000"));
+        assert_eq!(read(&server, &person, &task_key(1)).await, original);
+    }
     change(&server, &agent, &created, json!({"title":"Revised #K-999"})).await;
     let done = change(&server, &agent, &created, json!({"state":"done"})).await;
     assert!(done["ended_at"].as_str().unwrap() >= original["started_at"].as_str().unwrap());

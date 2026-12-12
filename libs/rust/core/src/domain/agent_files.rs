@@ -270,7 +270,7 @@ pub(super) async fn insert_registration(
             file_name: Set(input.file_name.into()),
             summary: Set(input.summary.into()),
             role: Set(input.role.as_str().to_owned()),
-            text: Set(input.text),
+            text: Set(input.text.map(String::from)),
             storage_key: store.storage_key,
             size: Set(None),
             created_at: Set(stored_time(now_millis()?)?),

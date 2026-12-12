@@ -3,10 +3,10 @@ use std::collections::BTreeSet;
 use futures_util::future::join_all;
 use lorebay_core::{
     Caller, CheckpointContent, CreatedTask, FileContentRead, LibraryState, NewAgentFileStore,
-    Space, SpaceChanges, SpaceIdentity, TaskChanges, TaskInclude, TaskResult, TaskState,
-    WriteOperation, add_checkpoint, change_space, change_task, delete_task, list_tasks,
-    read_agent_file_content, read_space, read_task, read_task_by_id, resolve_space,
-    start_agent_file_store,
+    Space, SpaceChanges, SpaceIdentity, TaskChanges, TaskError, TaskInclude, TaskKeyword,
+    TaskResult, TaskState, TaskTitle, WriteOperation, add_checkpoint, change_space, change_task,
+    delete_task, list_tasks, read_agent_file_content, read_space, read_task, read_task_by_id,
+    resolve_space, start_agent_file_store,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use tokio::sync::{Barrier, mpsc};
@@ -49,6 +49,27 @@ mod vendors;
 
 #[tokio::test]
 async fn create_task_assigns_distinct_keys_when_created_concurrently() {
+    let checks = [
+        (
+            "title",
+            TaskTitle::try_from("Bad\0title".to_owned()).is_err(),
+        ),
+        (
+            "result",
+            TaskResult::try_from("Bad\0result".to_owned()).is_err(),
+        ),
+        (
+            "checkpoint",
+            CheckpointContent::try_from("Bad\0checkpoint".to_owned()).is_err(),
+        ),
+        (
+            "keyword",
+            TaskKeyword::try_from("Bad\0keyword".to_owned()).is_err(),
+        ),
+    ];
+    assert!(checks.iter().all(|(_, rejected)| *rejected), "{checks:?}");
+    assert!(TaskResult::try_from(String::new()).is_ok());
+
     with_postgres(async |fixture| {
         fixture.space().await;
         let barrier = Barrier::new(POSTGRES_CONNECTIONS);
@@ -286,6 +307,16 @@ async fn report_agent_file_keeps_last_activity_when_checkpoint_is_newer() {
 
 #[tokio::test]
 async fn list_tasks_matches_keyword_when_ascii_case_differs() {
+    for field in ["person", "agent"] {
+        let mut input = filters(None);
+        if field == "person" {
+            input.person = Some("Bad\0person".to_owned());
+        } else {
+            input.agent = Some("Bad\0agent".to_owned());
+        }
+        assert_eq!(input.validate().unwrap_err().field(), field);
+    }
+
     with_postgres(async |fixture| {
         fixture.space().await;
         let matched = fixture.task("Build A%_B\\ \u{00C4}").await;
@@ -724,6 +755,24 @@ async fn task_report_records(fixture: &helpers::Fixture) {
     let records = Records::default();
     let state = fixture.recording_state(&records);
     let before = serde_json::to_value(fixture.read(&task).await.task).unwrap();
+    let invalid = TaskChanges {
+        state: Some(TaskState::Waiting),
+        state_reason: Some("Bad\0reason".to_owned()),
+        ..report_changes(None, None)
+    };
+    assert!(matches!(
+        state
+            .run_write(
+                async |write| change_task(write, &fixture.agent, target(&task), invalid).await
+            )
+            .await,
+        Err(TaskError::InvalidReason)
+    ));
+    assert_eq!(
+        serde_json::to_value(fixture.read(&task).await.task).unwrap(),
+        before
+    );
+    assert!(records.lock().unwrap().is_empty());
     report_task(&state, &fixture.agent, &task, report_changes(None, None)).await;
     assert_eq!(
         serde_json::to_value(fixture.read(&task).await.task).unwrap(),

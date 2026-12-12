@@ -98,6 +98,15 @@ async fn call_upload_agent_file_starts_then_completes_and_lists_agent_file() {
 async fn call_upload_agent_file_fails_with_error_result_when_name_is_empty() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Validated file").await;
+    for field in ["name", "description", "text"] {
+        let mut arguments =
+            json!({"task_id":task["task_id"],"name":"report.txt","description":"Valid","size":0});
+        arguments[field] = json!("Bad\0text");
+        let error = call_error(&server, &agent, "upload_file", arguments).await;
+        assert_eq!(error["code"], "request.invalid_body");
+        assert_eq!(error["errors"][0]["field"], field);
+        assert_eq!(error["errors"][0]["code"], "invalid");
+    }
     for body in [
         json!({"name":"","description":"Valid"}),
         json!({"name":"   ","description":"Valid"}),

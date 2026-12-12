@@ -9,6 +9,8 @@ use super::{TaskKeyword, TaskState};
 pub enum TaskFilterError {
     #[error("Claimable tasks cannot be combined with person, agent, state or own_open.")]
     ClaimableConflict,
+    #[error("Must not contain NUL bytes.")]
+    NulByte(&'static str),
     #[error("Own open tasks cannot be combined with a person filter.")]
     PersonConflict,
     #[error("Own open tasks cannot be combined with a state filter.")]
@@ -31,6 +33,7 @@ impl TaskFilterError {
     pub fn field(&self) -> &'static str {
         match self {
             Self::ClaimableConflict => "claimable",
+            Self::NulByte(field) => field,
             Self::PersonConflict => "person",
             Self::StateConflict => "state",
         }
@@ -39,6 +42,11 @@ impl TaskFilterError {
 
 impl TaskFilters {
     pub fn validate(&self) -> Result<(), TaskFilterError> {
+        for (field, value) in [("person", &self.person), ("agent", &self.agent)] {
+            if let Some(value) = value {
+                super::reject_nul(value, || TaskFilterError::NulByte(field))?;
+            }
+        }
         if self.claimable
             && (self.own_open
                 || self.person.is_some()

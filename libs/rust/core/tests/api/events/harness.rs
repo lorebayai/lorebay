@@ -1,5 +1,6 @@
 use std::any::Any;
 use std::collections::BTreeMap;
+use std::env;
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::pin::pin;
 use std::sync::Arc;
@@ -415,8 +416,17 @@ impl CommitPause {
 }
 
 pub async fn on_both_backends(scenario: impl AsyncFn(&EventsDatabase)) {
-    let sqlite_failure = exercise(Backend::Sqlite, &scenario).await;
-    let postgres_failure = exercise(Backend::Postgres, &scenario).await;
+    let selected = env::var("LOREBAY_TEST_DATABASE");
+    let sqlite_failure = if selected.as_deref() == Ok("postgres") {
+        None
+    } else {
+        exercise(Backend::Sqlite, &scenario).await
+    };
+    let postgres_failure = if selected.as_deref() == Ok("sqlite") {
+        None
+    } else {
+        exercise(Backend::Postgres, &scenario).await
+    };
     if let Some(failure) = sqlite_failure.or(postgres_failure) {
         resume_unwind(failure);
     }
