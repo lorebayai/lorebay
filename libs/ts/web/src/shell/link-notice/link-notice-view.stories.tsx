@@ -5,17 +5,24 @@ import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { routePath } from "../../routes";
 import {
-  quoteCliArgument,
-  requestCommands,
-} from "../../tables/request-commands";
+  knowledgeBatch,
+  longKnowledgeChange,
+  namespaceNotice,
+  oneKnowledgeChange,
+  unassignedKnowledgeBatch,
+  type LinkNoticeSample,
+} from "../../sample/link-notice";
+import { requiredFixture } from "../../sample/required-fixture";
+import { sampleBases } from "../../sample/ways-in";
+import { quoteCliArgument } from "../../tables/request-commands";
 import { AppFrame } from "../app-frame";
-import { LinkNoticeView, type LinkNoticeViewProps } from "./link-notice-view";
+import { LinkNoticeView } from "./link-notice-view";
 
 const meta = {
   title: "Shell/Link notice",
   component: LinkNoticeView,
   parameters: { layout: "fullscreen" },
-  render: (args) => {
+  render: ({ appFrame, ...args }) => {
     const notice = <LinkNoticeView {...args} />;
     if (args.frame === "standalone") return notice;
     const activeSpace = storySpaces.find(
@@ -34,6 +41,7 @@ const meta = {
         counts={{ unread: 0, waiting: 0, spaces: {} }}
         spaces={storySpaces}
         spaceId={activeSpace?.id}
+        {...appFrame}
         section={args.object?.kind === "task" ? "tasks" : undefined}
         singleKeyShortcuts={false}
         hideDesktopHeader
@@ -44,21 +52,18 @@ const meta = {
       </AppFrame>
     );
   },
-} satisfies Meta<typeof LinkNoticeView>;
+} satisfies Meta<LinkNoticeSample>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-const [task, approvalTask] = world.tasks;
+const [task] = world.tasks;
 const [, ops, crew] = world.spaces;
-const [approval] = world.requests;
-if (!task || !approvalTask || !ops || !crew || !approval) {
-  throw new Error(
-    "Link notice stories require the task, request and space records.",
-  );
+if (!task || !ops || !crew) {
+  throw new Error("Link notice stories require the task and space records.");
 }
 const namespace = world.org.slug;
-const origin = "https://lorebay.example.com";
+const origin = sampleBases.web;
 const storySpaces = world.spaces.map(({ id, name, icon, tint, lead }) => ({
   id,
   name,
@@ -69,60 +74,11 @@ const storySpaces = world.spaces.map(({ id, name, icon, tint, lead }) => ({
   waiting: 0,
   changed: false,
 }));
-const requestKey = "R-20";
-const requestAddress =
-  origin + routePath("request", { namespace, space: ops.id, key: requestKey });
-const authorizedDecision = requestCommands(
-  {
-    kind: approval.kind.toLowerCase(),
-    target: { kind: "task" },
-    decisions: [
-      { operation: "approve_request" },
-      { operation: "decline_request" },
-    ],
-  },
-  requestKey,
-  `${namespace}/${ops.id}`,
-);
-if (!authorizedDecision)
-  throw new Error("Missing authorized Link Notice commands.");
-const decisionArgs = {
-  object: {
-    kind: "request",
-    key: requestKey,
-    title: approvalTask.title,
-    space: ops.name,
-  },
-  address: requestAddress,
-  decide: authorizedDecision,
-  frame: "shell",
-} satisfies LinkNoticeViewProps;
-
-const longNamespace = world.worstCase.org.slug;
-const longDecisionArgs = {
-  object: {
-    ...decisionArgs.object,
-    title: world.worstCase.spaceName,
-    space: world.worstCase.spaceName,
-  },
-  address:
-    origin +
-    routePath("request", {
-      namespace: longNamespace,
-      space: ops.id,
-      key: requestKey,
-    }),
-  decide: requestCommands(
-    {
-      kind: "blocked_goal",
-      target: { kind: "goal" },
-      decisions: [{ operation: "answer_goal" }, { operation: "ack_goal" }],
-    },
-    requestKey,
-    `${longNamespace}/${ops.id}`,
-  ),
-  frame: "shell",
-} satisfies LinkNoticeViewProps;
+const decisionArgs = oneKnowledgeChange;
+const decisionCommands = requiredFixture(
+  decisionArgs.decide,
+  "the review commands",
+).commands;
 
 export const Task: Story = {
   name: "Link notice for a task",
@@ -140,6 +96,16 @@ export const DecidableRequest: Story = {
   args: decisionArgs,
 };
 
+export const KnowledgeBatch: Story = {
+  name: "Link notice for a batch of Knowledge changes",
+  args: knowledgeBatch,
+};
+
+export const UnassignedKnowledgeBatch: Story = {
+  name: "Link notice for an unassigned batch",
+  args: unassignedKnowledgeBatch,
+};
+
 export const Space: Story = {
   name: "Link notice for a space",
   args: {
@@ -147,6 +113,11 @@ export const Space: Story = {
     address: origin + routePath("space", { namespace, space: crew.id }),
     frame: "standalone",
   },
+};
+
+export const Namespace: Story = {
+  name: "Link notice for a namespace",
+  args: namespaceNotice,
 };
 
 export const Phone: Story = {
@@ -189,10 +160,8 @@ export const DecisionCommandCopyRefused: Story = {
     const controls = await canvas.findAllByRole("button", {
       name: "Copy the command",
     });
-    await expect(controls).toHaveLength(
-      1 + decisionArgs.decide.commands.length,
-    );
-    for (const [index, command] of decisionArgs.decide.commands.entries()) {
+    await expect(controls).toHaveLength(1 + decisionCommands.length);
+    for (const [index, command] of decisionCommands.entries()) {
       const control = controls[index + 1];
       if (!control)
         throw new Error("Missing the decision command’s copy control.");
@@ -209,11 +178,11 @@ export const DecisionCommandCopyRefused: Story = {
 
 export const LongTitleAndAddress: Story = {
   name: "A long title and address",
-  args: longDecisionArgs,
+  args: longKnowledgeChange,
 };
 
 export const LongTitleAndAddressPhone: Story = {
   name: "A long title and address on a phone",
-  args: longDecisionArgs,
+  args: longKnowledgeChange,
   globals: { viewport: { value: "phone", isRotated: false } },
 };
