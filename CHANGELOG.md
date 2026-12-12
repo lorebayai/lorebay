@@ -567,6 +567,19 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `Entitlements` gains `preview` and `limits`, each reading
+  rows through a connection it is given. `preview` gives a write's preview
+  step the host's own lines and any refusal, as a `Preview`, whatever
+  `EntitlementsCapabilities::operations` lists; `Unlimited` refuses
+  `CreateSpace` there as its `allow` would, without locking, and
+  `AllowAll` gives nothing. `limits` reports each `Limit` (`kind`, `used`,
+  `included`, `stop`, `set_by`) that binds a tenant or a space
+  (`LimitSubject`), only while `limits_shown` is on; `Unlimited` and
+  `AllowAll` report none. Core calls neither.
+- **Breaking:** `WriteAsk.caller` is `None` for an account write, and
+  `WriteAsk.subject` names what a write acts on (`WriteSubject`): the
+  person `remove_person_as` removes, the tenant `delete_tenant` deletes,
+  or the account of an account write, such as `DeleteAccount`.
 - **Breaking:** `lorebay-core` exports `VENDORS`, `VendorSpec`, `VendorMark`,
   `VendorStrength` and `derive_vendor_mark`; Auth's unfrozen `agent_sign_in`
   and `oauth_code` create schemas add tool/vendor snapshot and `posts_source`
