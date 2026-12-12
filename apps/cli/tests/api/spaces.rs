@@ -464,11 +464,6 @@ async fn assert_join_controls(server: &Server, space: &str) {
             .is_some_and(|prompt| prompt.contains("join_space"))
     );
     assert_prompt_in_terminal(server, space).await;
-    let rotated = server
-        .run(&["space", "rotate-join-code", space, "--json"])
-        .await;
-    assert_success(&rotated);
-    assert_ne!(body(&rotated)["join_code"], body(&prompt)["join_code"]);
     let plain = server
         .run(&[
             "space",
@@ -485,6 +480,11 @@ async fn assert_join_controls(server: &Server, space: &str) {
         body(&prompt)["prompt"].as_str().unwrap()
     );
     assert!(plain.stdout.len() < 1000);
+    let rotated = server
+        .run(&["space", "rotate-join-code", space, "--json"])
+        .await;
+    assert_success(&rotated);
+    assert_ne!(body(&rotated)["join_code"], body(&prompt)["join_code"]);
     let current = server
         .run(&["space", "join-prompt", space, "--tool", "other", "--json"])
         .await;

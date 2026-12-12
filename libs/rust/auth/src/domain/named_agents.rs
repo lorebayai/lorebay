@@ -1,3 +1,4 @@
+use std::slice::from_ref;
 use std::time::SystemTime;
 
 use aws_lc_rs::rand;
@@ -510,7 +511,7 @@ struct JoinIntent {
 }
 
 enum JoinAttempt {
-    Answer(NamedJoin),
+    Answer(Box<NamedJoin>),
     NameTaken,
     Refused(lorebay_core::Refusal),
 }
@@ -518,7 +519,7 @@ enum JoinAttempt {
 impl JoinAttempt {
     fn into_result(self) -> Result<NamedJoin, NamedAgentError> {
         match self {
-            Self::Answer(answer) => Ok(answer),
+            Self::Answer(answer) => Ok(*answer),
             Self::NameTaken => Err(NamedAgentError::NameTaken),
             Self::Refused(refusal) => Err(CallerError::Refused(refusal).into()),
         }
@@ -686,7 +687,7 @@ async fn replay_join(
                         && wire_time(row.expires_at) > now
                 })
                 .ok_or(NamedAgentError::NotFound)?;
-            Ok(JoinAttempt::Answer(NamedJoin {
+            Ok(JoinAttempt::Answer(Box::new(NamedJoin {
                 outcome: "waiting".into(),
                 join: Some("waiting".into()),
                 agent: None,
@@ -694,7 +695,7 @@ async fn replay_join(
                 short_link: Some(row.token),
                 status: None,
                 notice: None,
-            }))
+            })))
         }
         200 => replay_admission(transaction, caller, &recorded.result_ids).await,
         _ => Err(anyhow::anyhow!("invalid recorded join outcome").into()),
@@ -730,7 +731,7 @@ async fn replay_admission(
         &space.to_string(),
     )
     .await?;
-    Ok(JoinAttempt::Answer(NamedJoin {
+    Ok(JoinAttempt::Answer(Box::new(NamedJoin {
         outcome: if admission.state == "pending" {
             "waiting"
         } else {
@@ -750,7 +751,7 @@ async fn replay_admission(
         admission: Some(admission),
         short_link: None,
         notice: None,
-    }))
+    })))
 }
 
 fn validate_session_key(session: Option<&str>) -> Result<(), NamedAgentError> {
@@ -836,7 +837,7 @@ async fn complete_hand_off(
         )
         .await?
     } else {
-        JoinAttempt::Answer(NamedJoin {
+        JoinAttempt::Answer(Box::new(NamedJoin {
             outcome: "canceled".into(),
             join: None,
             agent: None,
@@ -844,7 +845,7 @@ async fn complete_hand_off(
             short_link: None,
             status: None,
             notice: None,
-        })
+        }))
     };
     consume_hand_off(write.transaction(), row, connect, now).await?;
     if !connect {
@@ -1035,7 +1036,7 @@ async fn rename_join(
             .update(model)
             .await?;
     }
-    Ok(JoinAttempt::Answer(NamedJoin {
+    Ok(JoinAttempt::Answer(Box::new(NamedJoin {
         outcome: "done".into(),
         join: Some("joined".into()),
         agent: Some(identity(&renamed)),
@@ -1043,7 +1044,7 @@ async fn rename_join(
         admission: Some(admission),
         short_link: None,
         notice: None,
-    }))
+    })))
 }
 
 async fn continue_named_join(
@@ -1165,7 +1166,7 @@ async fn attach_and_admit(
     if first {
         super::agent_notices::new_connection(write, caller, &named, now).await?;
     }
-    Ok(JoinAttempt::Answer(NamedJoin {
+    Ok(JoinAttempt::Answer(Box::new(NamedJoin {
         outcome: if admission.state == "pending" {
             "waiting"
         } else {
@@ -1185,7 +1186,7 @@ async fn attach_and_admit(
         admission: Some(admission),
         short_link: None,
         notice: None,
-    }))
+    })))
 }
 
 async fn reactivate_named_agent(
@@ -1325,7 +1326,7 @@ async fn hand_off(
             Ok(_) => {
                 attempt.commit().await?;
                 write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
-                return Ok(JoinAttempt::Answer(NamedJoin {
+                return Ok(JoinAttempt::Answer(Box::new(NamedJoin {
                     outcome: "waiting".into(),
                     join: Some("waiting".into()),
                     agent: None,
@@ -1333,7 +1334,7 @@ async fn hand_off(
                     short_link: Some(token),
                     status: None,
                     notice: None,
-                }));
+                })));
             }
             Err(error) => {
                 attempt.rollback().await?;
@@ -1711,18 +1712,18 @@ async fn sponsored_control_owner(
     .await
     .map_err(anyhow::Error::from)?
     .ok_or(NamedAgentError::NotFound)?;
-    let tenant =
-        lorebay_core::tenants_by_id(write.transaction(), std::slice::from_ref(&caller.tenant_id))
-            .await
-            .map_err(anyhow::Error::from)?
-            .remove(&caller.tenant_id)
-            .ok_or(NamedAgentError::NotFound)?;
-    if !state
-        .library
-        .permissions(write.transaction(), caller)
-        .await?
-        .iter()
-        .any(|permission| permission == "manage_agents")
+    let tenant = lorebay_core::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
+        .await
+        .map_err(anyhow::Error::from)?
+        .remove(&caller.tenant_id)
+        .ok_or(NamedAgentError::NotFound)?;
+    if caller.person_id != person.id
+        && !state
+            .library
+            .permissions(write.transaction(), caller)
+            .await?
+            .iter()
+            .any(|permission| permission == "manage_agents")
     {
         let sentence = state.library.settings().server_words.render(
             lorebay_core::ServerWordPlace::SponsorOnlyAgentControl,
@@ -1802,14 +1803,8 @@ async fn end_exclusive_connections(
     )
     .await?;
     for connection in connections {
-        super::agent_notices::connection_ended(
-            write,
-            caller,
-            connection,
-            std::slice::from_ref(agent),
-            &ending,
-        )
-        .await?;
+        super::agent_notices::connection_ended(write, caller, connection, from_ref(agent), &ending)
+            .await?;
     }
     Ok(())
 }

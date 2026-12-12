@@ -2183,21 +2183,28 @@ async fn shared_only_and_no_space(
             .is_none()
     );
     let selected = verified(auth, token(second)?).await?.library_caller();
-    let selected = auth.library.select_agent(&selected, None, None).await?;
-    assert!(matches!(
-        lorebay_core::list_spaces(
-            &auth.library,
-            &selected,
-            PageOptions::builder()
-                .page_size(25_u64)
-                .cursor(None)
-                .build()
-        )
-        .await,
-        Err(lorebay_core::SpaceError::Caller(
-            lorebay_core::CallerError::AgentNoSpace(_)
-        ))
-    ));
+    let selected = Caller {
+        agent: Some(lorebay_core::AgentIdentity {
+            id: alpha.into(),
+            name: starting["agent"]["name"]
+                .as_str()
+                .context("selected agent name")?
+                .into(),
+        }),
+        ..selected
+    };
+    let refused = lorebay_core::list_spaces(
+        &auth.library,
+        &selected,
+        PageOptions::builder()
+            .page_size(25_u64)
+            .cursor(None)
+            .build(),
+    )
+    .await
+    .err()
+    .context("a named agent in no space must be refused")?;
+    assert_eq!(refused.code(), "agent.no_space", "{refused:?}");
     assert_eq!(starting["waiting_count"], 0);
     assert!(
         starting["next_step"]

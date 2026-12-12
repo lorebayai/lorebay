@@ -120,7 +120,7 @@ pub trait DatabaseTransactions: Send + Sync {
 #[builder(field_defaults(setter(into)))]
 #[non_exhaustive]
 pub struct LibrarySettings {
-    #[builder(default)]
+    #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
     #[builder(default = false)]
     pub personal_spaces_released: bool,

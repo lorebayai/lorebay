@@ -86,7 +86,15 @@ async fn agent_disconnect_keeps_agent_and_connection_history() {
     assert_eq!(body(&output)["agent"]["state"], "disconnected");
     assert!(body(&output)["agent"]["sign_ins"].is_array());
     let repeated = server
-        .run(&["agent", "disconnect", &id, "--yes", "--json"])
+        .run(&[
+            "agent",
+            "disconnect",
+            &id,
+            "--sponsor",
+            &server.username,
+            "--yes",
+            "--json",
+        ])
         .await;
     assert_success(&repeated);
     assert_eq!(body(&repeated)["agent"], body(&output)["agent"]);

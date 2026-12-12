@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::account_deletion::refuse_deleted_account;
 use super::token::{Claims, TokenKind};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use crate::entity::account_person;
+use crate::entity::{account_person, agent_sign_in};
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::{account::AccountRepository, account_person::AccountPersonRepository};
 
@@ -171,11 +171,7 @@ pub(crate) async fn verify_agent(
     timers: &crate::AgentSignInTimers,
     words: &lorebay_core::ServerWords,
 ) -> Result<AgentCaller, AccessError> {
-    if claims.kind != TokenKind::AgentSignIn {
-        return Err(AccessError::Unauthorized);
-    }
-    let account_id = stored_id(&claims.sub).ok_or(AccessError::Unauthorized)?;
-    let sign_in_id = stored_id(&claims.sid).ok_or(AccessError::Unauthorized)?;
+    let (account_id, sign_in_id) = agent_token_ids(&claims)?;
     let transaction = database.begin_write().await?;
     let discovered = AgentSignInRepository::builder()
         .connection(&transaction)
@@ -187,7 +183,7 @@ pub(crate) async fn verify_agent(
     if discovered.end_reason.is_none()
         && !account_has_active_person(&transaction, account_id, discovered.tenant_id).await?
     {
-        return Err(AccessError::Unauthorized);
+        return Err(departed_sponsor(&transaction, &discovered, "removed", words).await?);
     }
     let tenant_id = discovered.tenant_id.to_string();
     lock_account_link(&transaction, account_id, &tenant_id).await?;
@@ -231,6 +227,15 @@ pub(crate) async fn verify_agent(
         .agent_sign_in_id(sign_in.id.to_string())
         .agent(None)
         .build())
+}
+
+fn agent_token_ids(claims: &Claims) -> Result<(Uuid, Uuid), AccessError> {
+    if claims.kind != TokenKind::AgentSignIn {
+        return Err(AccessError::Unauthorized);
+    }
+    let account_id = stored_id(&claims.sub).ok_or(AccessError::Unauthorized)?;
+    let sign_in_id = stored_id(&claims.sid).ok_or(AccessError::Unauthorized)?;
+    Ok((account_id, sign_in_id))
 }
 
 pub(super) async fn lock_account_link(
@@ -375,7 +380,7 @@ pub(super) async fn account_has_active_person(
 
 async fn departed_sponsor(
     transaction: &DatabaseTransaction,
-    sign_in: &crate::entity::agent_sign_in::Model,
+    sign_in: &agent_sign_in::Model,
     reason: &str,
     words: &lorebay_core::ServerWords,
 ) -> Result<AccessError, AccessError> {

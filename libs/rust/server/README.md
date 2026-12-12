@@ -3,8 +3,8 @@
 `lorebay-server` builds a server from the OSS crates. A host calls
 `Server::builder(config)`, sets `users_file_accounts`, account store, caller
 policy, entitlements, server words and key provider, adds routes, MCP tools,
-jobs, change consumers, notifications, purges, migrations and surfaces, then calls `run()`
-to bind the role listeners until SIGINT or SIGTERM. It drains connections
+jobs, consumers, notifications, purges, migrations and surfaces, then calls
+`run()` to bind the role listeners until SIGINT or SIGTERM. It drains connections
 and jobs for at most ten seconds before closing the database. It also holds
 `OrgDirectory`, its default, Core's release table and create migration.
 `build().await?` opens stores, migrates, loads identity and constructs library,

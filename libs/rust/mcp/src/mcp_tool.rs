@@ -26,7 +26,7 @@ pub enum ToolOrigin {
 pub struct McpTool {
     /// Unique among the server's tools, with the host's prefix in front, such as `ref_list_reviews`.
     pub name: String,
-    #[builder(default)]
+    #[builder(default = ToolOrigin::HostExtension)]
     pub origin: ToolOrigin,
     pub description: String,
     /// The JSON Schema object of the tool's arguments.

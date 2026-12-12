@@ -414,7 +414,7 @@ pub(crate) async fn append_write_events(
         };
         event.metadata.extend(record.metadata.clone());
         complete(transaction, record, kind, &mut event).await?;
-        if agent_subject(&event).is_some() {
+        if agent_subject(&event).is_some() || kind.name == SPACE_JOIN_CODE_ROTATED.name {
             keep_names(transaction, &event).await?;
         }
         events.push(event.clone());
@@ -618,7 +618,10 @@ async fn tenant_moment(transaction: &DatabaseTransaction, event: &mut Event) -> 
 
 /// Keeps the tenant's, space's and actor's names, read whether or not they are deleted, so the moment still renders.
 async fn keep_names(transaction: &DatabaseTransaction, event: &Event) -> Result<()> {
-    if event.recipients.is_empty() && agent_subject(event).is_none() {
+    if event.recipients.is_empty()
+        && agent_subject(event).is_none()
+        && event.kind != SPACE_JOIN_CODE_ROTATED.name
+    {
         return Ok(());
     }
     let mut names = BTreeMap::new();

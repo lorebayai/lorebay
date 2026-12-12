@@ -1,6 +1,6 @@
 use anyhow::Result;
 use futures_util::FutureExt;
-use futures_util::future::BoxFuture;
+use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{
     AllowAll, Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject,
     Preview, Refusal, StoreAsk, WriteAsk,
@@ -24,7 +24,7 @@ impl Entitlements for ConfirmedCreate {
         if ask.operation == lorebay_core::WriteOperation::CreateSpace
             && let Some(refusal) = self.refusal.lock().unwrap().clone()
         {
-            return futures_util::future::ready(Ok(Allowance::Refused(refusal))).boxed();
+            return ready(Ok(Allowance::Refused(refusal))).boxed();
         }
         Entitlements::allow(&AllowAll, transaction, ask)
     }

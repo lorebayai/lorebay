@@ -43,6 +43,8 @@ async fn named_agents_follow_host_policy_and_all_required_approvals() {
     tool_timeouts(addresses, &alice, &prompt, &policy).await;
     refused_continuations(addresses, &alice, &prompt, &policy).await;
     refused_second_agent(addresses, &alice, &prompt, &policy).await;
+    *policy.join.lock().unwrap() = None;
+    approval_disconnect_race(addresses, &alice, &prompt).await;
     required_approvals(addresses, &alice, &prompt, &policy).await;
     serving.abort();
     let _ = serving.await;
@@ -439,6 +441,83 @@ async fn required_approvals(
     )
     .await;
     assert_eq!(approved["state"], "active");
+}
+
+async fn approval_disconnect_race(
+    addresses: (SocketAddr, SocketAddr),
+    sponsor: &str,
+    prompt: &Value,
+) {
+    json_call(
+        addresses.0,
+        (
+            "PATCH",
+            &format!(
+                "/api/v1/namespaces/team/spaces/{}",
+                prompt["space"]["id"].as_str().unwrap()
+            ),
+        ),
+        sponsor,
+        json!({"agent_ok":true}),
+        200,
+    )
+    .await;
+    let token = connection(addresses, sponsor, prompt, "Racing approval tool").await;
+    let pending = join(addresses.0, &token, prompt, "Racing worker", 202).await;
+    let agent = pending["agent"]["id"].as_str().unwrap();
+    let browser = browser_session(addresses.1, "alice").await;
+    let approve_path = format!("/v1/namespaces/team/agents/{agent}/ok");
+    let disconnect_path = format!("/v1/namespaces/team/agents/{agent}/disconnect");
+    let approve_body = json!({"space":prompt["space"]["id"]}).to_string();
+    let disconnect_body = json!({"confirm":true}).to_string();
+    let (approved, disconnected) = tokio::join!(
+        mounted_request(
+            addresses.1,
+            (
+                "POST",
+                &approve_path,
+                Some(&browser),
+                "Content-Type: application/json\r\n",
+                &approve_body
+            )
+        ),
+        mounted_request(
+            addresses.1,
+            (
+                "POST",
+                &disconnect_path,
+                Some(sponsor),
+                "Content-Type: application/json\r\n",
+                &disconnect_body
+            )
+        ),
+    );
+    assert!(
+        approved.starts_with("HTTP/1.1 200 ") || approved.starts_with("HTTP/1.1 404 "),
+        "{approved}"
+    );
+    assert_eq!(
+        mounted_body(&disconnected, 200)["agent"]["state"],
+        "disconnected"
+    );
+    let history = json_call(
+        addresses.0,
+        ("GET", &format!("/api/v1/namespaces/team/agents/{agent}")),
+        sponsor,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(history["state"], "disconnected");
+    let ended = json_call(
+        addresses.0,
+        ("GET", "/api/v1/namespaces/team/session-start"),
+        &token,
+        Value::Null,
+        401,
+    )
+    .await;
+    assert_eq!(ended["code"], "agent_sign_in.ended");
 }
 
 async fn browser_session(internal: SocketAddr, username: &str) -> String {

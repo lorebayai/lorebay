@@ -13,10 +13,7 @@ pub(crate) fn no_space_exempt(operation: CallOperation) -> bool {
         operation,
         CallOperation::Write(WriteOperation::JoinSpace | WriteOperation::CreateSpace)
             | CallOperation::Read(
-                "get_session_start"
-                    | "read_agent_admissions"
-                    | "count_agent_waiting_requests"
-                    | "resolve_caller_namespace"
+                "get_session_start" | "get_agent_admissions" | "resolve_caller_namespace"
             )
     )
 }

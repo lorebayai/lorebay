@@ -20,6 +20,7 @@ pub fn event_kinds() -> BTreeMap<String, Vec<i16>> {
     [
         "agent_sign_in.created",
         "agent_sign_in.unused",
+        "agent_sign_in.credential_reused",
         "agent_sign_in.disconnected",
         "agent.disconnected",
     ]
@@ -249,10 +250,7 @@ async fn connection_moment(
 ) -> Result<(Event, BTreeMap<Uuid, String>), NamedAgentError> {
     let kind = match ending.reason.as_str() {
         "unused_marked" => "agent_sign_in.unused",
-<<<<<<< HEAD
         "refresh_reused" | "code_replayed" => "agent_sign_in.credential_reused",
-=======
->>>>>>> 6044c421 (feat(agents): complete non-web agent workflows)
         _ => "agent_sign_in.disconnected",
     };
     let event = Event::builder()

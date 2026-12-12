@@ -29,7 +29,8 @@ use url::Url;
 
 use crate::delivery::{delivery_when, email_consumer};
 use crate::helpers::{
-    CapturingNotifier, InboxHarness, TestClock, TestDatabase, run_worker, until, worker_settings,
+    CapturingNotifier, InboxHarness, TestClock, TestDatabase, run_worker, until, with_database,
+    worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::pipeline::{Directory, commit_part};
@@ -169,7 +170,7 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     for mail in &mail {
         assert!(mail.text.contains("Workbench"));
     }
-    check_admission_events(db).await?;
+    with_database(async |db| check_admission_events(db).await).await?;
     Ok(())
 }
 
@@ -504,6 +505,10 @@ async fn request_as(
         .extension(ClientIp([127, 0, 0, 1].into()))
         .header("authorization", format!("Bearer {bearer}"))
         .header(
+            "Lorebay-Device",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        )
+        .header(
             "content-type",
             if form {
                 "application/x-www-form-urlencoded"
@@ -514,6 +519,7 @@ async fn request_as(
         .body(Body::from(body))?;
     let response = lorebay_auth::routes::<AuthState>()
         .merge(lorebay_auth::oauth_routes())
+        .merge(lorebay_auth::session_routes())
         .merge(lorebay_auth::consent_request_routes().route(
             "/namespaces/{namespace}/sign-ins",
             lorebay_auth::consent_decision_route(),
@@ -599,7 +605,6 @@ impl lorebay_core::CallerPolicy for ManageAgents {
         Box::pin(async move {
             let mut permissions = lorebay_core::AllowAll.permissions(tx, caller).await?;
             permissions.push("manage_agents".into());
-            permissions.push("manage_members".into());
             Ok(permissions)
         })
     }
@@ -634,7 +639,7 @@ async fn check_admission_events(db: &TestDatabase) -> Result<()> {
             &format!("/namespaces/team/people/{}", harness.person),
         ),
         (json!({}), StatusCode::OK),
-        "password:bob",
+        "password:alice",
     )
     .await?;
     let ended = read_events(db.database.connection(), Position::START, 1000)
@@ -647,12 +652,14 @@ async fn check_admission_events(db: &TestDatabase) -> Result<()> {
     assert_eq!(
         ended.len(),
         3,
-        "removing the sponsor also disconnects its remaining named agent"
+        "a departing sponsor also disconnects its remaining named agent"
     );
-    assert_eq!(
-        ended.last().context("removal ending")?.recipients,
-        [harness.person]
+    let leaving = ended.last().context("sponsor ending")?;
+    assert!(
+        leaving.recipients.is_empty(),
+        "the sponsor gets no receipt for leaving"
     );
+    assert_eq!(leaving.metadata["reason"], "left");
     Ok(())
 }
 
@@ -686,9 +693,24 @@ async fn join_for_events(
     Ok((caller, joined))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one actual join, rename, creation, approval and decline event flow"
+)]
 async fn admission_sources(harness: &InboxHarness, space: &str) -> Result<(String, String)> {
     let state = &harness.auth.library;
     let owner = notice_owner(harness);
+    let browser = request(
+        &harness.auth,
+        Method::POST,
+        "/me/sessions",
+        json!({"method":"password", "login":"alice", "password":"test-password"}),
+        StatusCode::CREATED,
+    )
+    .await?;
+    let browser = browser["access_token"]
+        .as_str()
+        .context("browser access token")?;
     let (caller, joined) = join_for_events(harness, space, "Vega").await?;
     let id = joined.agent.context("Vega identity")?.id;
     let prompt = get_space_join_prompt(state, &owner, space).await?;
@@ -743,24 +765,25 @@ async fn admission_sources(harness: &InboxHarness, space: &str) -> Result<(Strin
     let pending = pending.agent.context("pending worker")?.id;
     let ok = format!("/namespaces/team/agents/{pending}/ok");
     for _ in 0..2 {
-        let admitted = request(
+        let admitted = request_as(
             &harness.auth,
-            Method::POST,
-            &ok,
-            json!({"space":created.space.id}),
-            StatusCode::OK,
+            (Method::POST, &ok),
+            (json!({"space":created.space.id}), StatusCode::OK),
+            browser,
         )
         .await?;
         assert_eq!(admitted["state"], "active");
     }
     let (_, declined) = join_for_events(harness, &created.space.id, "Declined worker").await?;
     let declined = declined.agent.context("declined worker")?.id;
-    let declined = request(
+    let declined = request_as(
         &harness.auth,
-        Method::POST,
-        &format!("/namespaces/team/agents/{declined}/decline"),
-        json!({"space":created.space.id}),
-        StatusCode::OK,
+        (
+            Method::POST,
+            &format!("/namespaces/team/agents/{declined}/decline"),
+        ),
+        (json!({"space":created.space.id}), StatusCode::OK),
+        browser,
     )
     .await?;
     assert_eq!(declined["state"], "declined");
@@ -891,7 +914,27 @@ fn assert_emitter_counts(events: &[Event]) {
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one emitter readback checks point-in-time names and actual actors"
+)]
 async fn assert_event_names(harness: &InboxHarness, events: &[Event]) -> Result<()> {
+    let bob = lorebay_core::people_in_tenant(
+        harness.auth.database.connection(),
+        &harness.tenant.to_string(),
+    )
+    .await?
+    .into_iter()
+    .find(|person| person.username == "bob")
+    .context("disconnecting Bob")?
+    .id
+    .parse()?;
+    let controls = events
+        .iter()
+        .filter(|event| event.kind == "agent.disconnected")
+        .map(|event| event.actor.as_ref().map(|actor| actor.person_id))
+        .collect::<Vec<_>>();
+    assert_eq!(controls, [Some(harness.person), Some(bob)]);
     let ids = events.iter().map(|event| event.id).collect::<Vec<_>>();
     let names = moment_facts(
         harness.auth.database.connection(),
@@ -902,7 +945,9 @@ async fn assert_event_names(harness: &InboxHarness, events: &[Event]) -> Result<
     )
     .await?;
     for event in events {
-        let names = names.get(&event.id).context("emitter occurrence names")?;
+        let names = names
+            .get(&event.id)
+            .with_context(|| format!("{} occurrence names", event.kind))?;
         if event.kind != "agent.disconnected" {
             assert!(
                 names.contains_key(&harness.tenant),
@@ -924,6 +969,35 @@ async fn assert_event_names(harness: &InboxHarness, events: &[Event]) -> Result<
                 event.kind
             );
         }
+        if matches!(
+            event.kind.as_str(),
+            "member.joined"
+                | "agent.renamed"
+                | "space.created"
+                | "agent.ok_given"
+                | "member.changed"
+                | "agent.declined"
+                | "member.removed"
+                | "agent.removed_from_space"
+                | "space.join_code_rotated"
+        ) {
+            assert_eq!(
+                event.actor.as_ref().map(|actor| actor.person_id),
+                Some(harness.person)
+            );
+        }
+        if matches!(
+            event.kind.as_str(),
+            "member.joined" | "agent.renamed" | "space.created"
+        ) {
+            assert!(
+                event
+                    .actor
+                    .as_ref()
+                    .and_then(|actor| actor.agent_id)
+                    .is_some()
+            );
+        }
         if event.kind == "agent.renamed" {
             assert!(names.values().any(|name| name == "Vega renamed"));
         }
@@ -931,6 +1005,10 @@ async fn assert_event_names(harness: &InboxHarness, events: &[Event]) -> Result<
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one duplicate-consumption flow with inbox and email-intent readback"
+)]
 async fn agent_inbox(db: &TestDatabase, harness: &InboxHarness, events: &[Event]) -> Result<()> {
     let names = moment_facts(
         db.database.connection(),

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::slice::from_ref;
 
 use sea_orm::{DatabaseTransaction, Set};
 use serde::Serialize;
@@ -568,23 +569,17 @@ async fn locked_sponsored_removal(
     .await
     .map_err(anyhow::Error::from)?
     .ok_or(AgentMembershipError::NotFound)?;
-    if !write
-        .state()
-        .permissions(write.transaction(), caller)
-        .await?
-        .iter()
-        .any(|permission| permission == "manage_agents")
+    if caller.person_id != person.id
+        && !write
+            .state()
+            .permissions(write.transaction(), caller)
+            .await?
+            .iter()
+            .any(|permission| permission == "manage_agents")
     {
-        let sentence = write.state().settings().server_words.render(
-            crate::ServerWordPlace::SponsorOnlyAgentControl,
-            &crate::ServerWordsInput::builder()
-                .agent(member.agent_name.clone().unwrap_or_default())
-                .sponsor(person.name)
-                .tenant(&caller.tenant_id)
-                .space(Some(space.name.clone()))
-                .action("remove")
-                .build(),
-        );
+        let sentence =
+            sponsored_removal_words(write, caller, &member, person.name, space.name.clone())
+                .await?;
         return Err(crate::CallerError::Refused(
             crate::Refusal::builder()
                 .kind(crate::RefusalKind::Rule)
@@ -600,6 +595,29 @@ async fn locked_sponsored_removal(
     Ok((
         super::spaces::space_identity(write.transaction(), &space.id.to_string()).await?,
         member,
+    ))
+}
+
+async fn sponsored_removal_words(
+    write: &Write<'_>,
+    caller: &Caller,
+    member: &member::Model,
+    sponsor: String,
+    space: String,
+) -> anyhow::Result<String> {
+    let tenant = crate::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
+        .await?
+        .remove(&caller.tenant_id)
+        .ok_or_else(|| anyhow::anyhow!("Missing removal tenant"))?;
+    Ok(write.state().settings().server_words.render(
+        crate::ServerWordPlace::SponsorOnlyAgentControl,
+        &crate::ServerWordsInput::builder()
+            .agent(member.agent_name.clone().unwrap_or_default())
+            .sponsor(sponsor)
+            .tenant(tenant.name)
+            .space(Some(space))
+            .action("remove")
+            .build(),
     ))
 }
 
@@ -635,7 +653,7 @@ async fn end_memberships(
                 write.transaction(),
                 tenant,
                 input,
-                &members,
+                members,
             )
             .await?;
         }

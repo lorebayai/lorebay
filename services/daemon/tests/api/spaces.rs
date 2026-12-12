@@ -2,8 +2,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, assert_problem, create_space, list_page, list_response, login, namespace_path,
-    namespace_space_path, request, two_people, walk,
+    REDIRECT_URI, Server, assert_problem, authorize_for_client, create_space, list_page,
+    list_response, login, namespace_path, namespace_space_path, request, two_people, walk,
 };
 
 #[tokio::test]
@@ -378,51 +378,59 @@ async fn assert_invalid_pagination(server: &Server, alice: &Value, bob: &Value) 
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one stateless flow checks the eight connect templates and live-tool fallback"
+)]
 async fn assert_connect_steps(server: &Server, person: &Value, space: &str) {
     let path = format!("{}/join-prompt", namespace_space_path(space));
-    for _ in 0..2 {
-        let missing = assert_problem(
-            request(server, person, Method::GET, &path, Value::Null).await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-        let tools = [
-            "claude-app",
-            "chatgpt",
-            "claude-code",
-            "codex",
-            "cursor",
-            "copilot-cli",
-            "gemini-cli",
-            "other",
-        ];
-        for tool in tools {
-            assert!(missing["detail"].as_str().unwrap().contains(tool));
-            let answer = list_page(server, person, &path, &[("tool", tool)]).await;
-            let step = answer["connect_step"].as_str().unwrap();
-            assert!(answer["connected_tool"].is_null());
-            let address = answer["mcp_address"].as_str().unwrap();
-            assert!(step.contains(address));
-            if matches!(tool, "claude-app" | "chatgpt") {
-                assert!(step.contains("Lorebay · "));
-                assert!(step.contains("internet over HTTPS"));
-                assert!(!step.contains("skill"));
-            } else if matches!(tool, "claude-code" | "codex") {
-                assert!(step.contains(&format!("v{}", env!("CARGO_PKG_VERSION"))));
-                assert!(step.contains("plugin marketplace add"));
-                assert!(step.contains("lorebay@lorebay"));
-                if tool == "codex" {
-                    assert!(step.contains("[mcp_servers.lorebay]"));
-                    assert!(step.contains("network_access = true"));
-                }
-            } else {
-                assert!(step.contains("skill"));
-                assert!(step.contains("browser"));
-                assert!(step.contains("connected_tool"));
+    let missing = assert_problem(
+        request(server, person, Method::GET, &path, Value::Null).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let tools = [
+        "claude-app",
+        "chatgpt",
+        "claude-code",
+        "codex",
+        "cursor",
+        "copilot-cli",
+        "gemini-cli",
+        "other",
+    ];
+    for tool in tools {
+        assert!(missing["detail"].as_str().unwrap().contains(tool));
+        let answer = list_page(server, person, &path, &[("tool", tool)]).await;
+        let step = answer["connect_step"].as_str().unwrap();
+        assert!(answer["connected_tool"].is_null());
+        let address = answer["mcp_address"].as_str().unwrap();
+        assert!(step.contains(address));
+        if matches!(tool, "claude-app" | "chatgpt") {
+            assert!(step.contains("Lorebay · "));
+            assert!(step.contains("internet over HTTPS"));
+            assert!(!step.contains("skill"));
+        } else if matches!(tool, "claude-code" | "codex") {
+            assert!(step.contains(&format!("v{}", env!("CARGO_PKG_VERSION"))));
+            assert!(step.contains("plugin marketplace add"));
+            assert!(step.contains("lorebay@lorebay"));
+            if tool == "codex" {
+                assert!(step.contains("[mcp_servers.lorebay]"));
+                assert!(step.contains("network_access = true"));
             }
+        } else {
+            assert!(step.contains("skill"));
+            assert!(step.contains("browser"));
+            assert!(step.contains("connected_tool"));
         }
     }
+    assert_problem(
+        request(server, person, Method::GET, &path, Value::Null).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
     assert_live_tools(server, person, &path).await;
     assert_problem(
         request(
@@ -442,8 +450,8 @@ async fn assert_connect_steps(server: &Server, person: &Value, space: &str) {
 async fn assert_live_tools(server: &Server, person: &Value, path: &str) {
     let mut connections = Vec::new();
     for tool in ["claude-code", "codex"] {
-        let client = server.register_client_with(json!({"client_name":tool,"software_id":tool,"redirect_uris":[crate::helpers::REDIRECT_URI],"token_endpoint_auth_method":"none"})).await;
-        let agent = crate::helpers::authorize_for_client(server, &client, person).await;
+        let client = server.register_client_with(json!({"client_name":tool,"software_id":tool,"redirect_uris":[REDIRECT_URI],"token_endpoint_auth_method":"none"})).await;
+        let agent = authorize_for_client(server, &client, person).await;
         connections.push(agent.tokens);
         let connected = list_page(server, person, path, &[("tool", tool)]).await;
         assert_eq!(connected["connected_tool"], tool);

@@ -8,8 +8,8 @@ use url::Url;
 use crate::authorization::read_request;
 use crate::helpers::{
     AuthorizedAgent, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_TIMEOUT, agent_path,
-    agents_path, assert_problem, authorize_for_client, authorize_for_client_with, list_page,
-    list_response, login, namespace_path, two_people, walk,
+    agents_path, assert_problem, authorize_for, authorize_for_client, authorize_for_client_with,
+    list_page, list_response, login, named_agent_id, namespace_path, two_people, walk,
 };
 
 #[tokio::test]
@@ -659,9 +659,9 @@ async fn assert_retained_agent_order(server: &Server, person: &Value) {
     use sea_orm::ConnectionTrait;
     use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
     use uuid::Uuid;
-    crate::helpers::authorize_for(server, person, "Zulu live").await;
-    let aged = crate::helpers::authorize_for(server, person, "Ancient agent").await;
-    let id = crate::helpers::named_agent_id(server, &aged).await;
+    authorize_for(server, person, "Zulu live").await;
+    let aged = authorize_for(server, person, "Ancient agent").await;
+    let id = named_agent_id(server, &aged).await;
     for name in ["Alice only", "Ancient agent"] {
         let response = revoke(server, name, person["access_token"].as_str()).await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -702,15 +702,15 @@ async fn assert_retained_agent_order(server: &Server, person: &Value) {
 }
 
 async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value) {
-    let tokens = crate::helpers::authorize_for(server, bob, "Bob's worker").await;
-    let id = crate::helpers::named_agent_id(server, &tokens).await;
+    let tokens = authorize_for(server, alice, "Alice's worker").await;
+    let id = named_agent_id(server, &tokens).await;
     let path = namespace_path(&format!("/agents/{id}/disconnect"));
     let refused = assert_problem(
         server
             .json(
                 Method::POST,
                 &path,
-                json!({"confirm":true,"sponsor":"bob"}),
+                json!({"confirm":true,"sponsor":"alice"}),
                 bob["access_token"].as_str(),
             )
             .await,
@@ -720,8 +720,12 @@ async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value)
     .await;
     assert_eq!(
         refused["detail"],
-        "Only bob or a Server admin can disconnect Bob's worker."
+        "Only alice or a Server admin can disconnect Alice's worker."
     );
+    grant_org_admin(server, alice).await;
+    let tokens = authorize_for(server, bob, "Bob's worker").await;
+    let id = named_agent_id(server, &tokens).await;
+    let path = namespace_path(&format!("/agents/{id}/disconnect"));
     for _ in 0..2 {
         let answer = server
             .json(
@@ -737,4 +741,32 @@ async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value)
         assert_eq!(answer["agent"]["state"], "disconnected");
         assert_eq!(answer["agent"]["id"], id);
     }
+}
+
+async fn grant_org_admin(server: &Server, person: &Value) {
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+    use uuid::Uuid;
+    let people = list_page(server, person, &namespace_path("/people"), &[]).await;
+    let id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == "alice")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    // The Users file fixture provisions no org admin, so this role cannot be granted through its API.
+    let database = server.directory.open_database().await;
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("account_person"))
+                .value(Alias::new("role"), "admin")
+                .and_where(Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(id).unwrap()))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    database.close().await.unwrap();
 }

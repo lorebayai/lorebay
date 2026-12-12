@@ -1,3 +1,6 @@
+use std::cmp::Reverse;
+use std::time::SystemTime;
+
 use lorebay_core::{Page, PageOptions};
 use lorebay_http::ApiTime;
 use lorebay_types::{decode_cursor, encode_cursor, unix_millis};
@@ -157,7 +160,7 @@ pub async fn live_agent_tools(
     database: &lorebay_database::Database,
     tenant: &str,
     person: &str,
-    now: std::time::SystemTime,
+    now: SystemTime,
 ) -> anyhow::Result<Vec<String>> {
     let mut rows = AgentSignInRepository::builder()
         .connection(database.connection())
@@ -168,7 +171,7 @@ pub async fn live_agent_tools(
             unix_millis(now)?,
         )
         .await?;
-    rows.sort_by_key(|row| std::cmp::Reverse((row.last_used_at.unwrap_or(row.created_at), row.id)));
+    rows.sort_by_key(|row| Reverse((row.last_used_at.unwrap_or(row.created_at), row.id)));
     let mut tools = Vec::new();
     for row in rows {
         let code = row
@@ -234,13 +237,7 @@ pub(crate) async fn list(
         })
         .cloned()
         .collect::<Vec<_>>();
-    agents.sort_by(|a, b| {
-        (a.disconnected_at.is_some(), &a.name_key, a.id).cmp(&(
-            b.disconnected_at.is_some(),
-            &b.name_key,
-            b.id,
-        ))
-    });
+    agents.sort_by(|a, b| agent_sort_key(a).cmp(&agent_sort_key(b)));
     let more = agents.len() as u64 > options.page_size;
     agents.truncate(options.page_size as usize);
     let next_cursor = agents
@@ -258,6 +255,10 @@ pub(crate) async fn list(
         .collect::<Result<Vec<_>, DbErr>>()?;
     transaction.commit().await?;
     Ok(Page { items, next_cursor })
+}
+
+fn agent_sort_key(agent: &agent::Model) -> (bool, &str, Uuid) {
+    (agent.disconnected_at.is_some(), &agent.name_key, agent.id)
 }
 
 pub(crate) async fn read_agent(

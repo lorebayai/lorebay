@@ -1,6 +1,6 @@
 use anyhow::Error;
-use axum::extract::{FromRef, FromRequestParts};
-use axum::http::{HeaderMap, header, request::Parts};
+use axum::extract::{FromRef, FromRequestParts, MatchedPath};
+use axum::http::{HeaderMap, Method, header, request::Parts};
 use lorebay_core::{CallerError, TenantError};
 use lorebay_http::mark_target_namespace;
 use lorebay_types::Secret;
@@ -137,7 +137,7 @@ async fn agent_namespace_boundary(
     let VerifiedCaller::Agent(mut connection) = caller else {
         return Ok(caller);
     };
-    let Some(route) = parts.extensions.get::<axum::extract::MatchedPath>() else {
+    let Some(route) = parts.extensions.get::<MatchedPath>() else {
         return Ok(VerifiedCaller::Agent(connection));
     };
     let path = parts.uri.path();
@@ -161,7 +161,7 @@ async fn agent_namespace_boundary(
         .map_err(verification_problem)?;
     selected.agent()?;
     connection.agent = selected.agent.clone();
-    let own_status = parts.method == axum::http::Method::GET
+    let own_status = parts.method == Method::GET
         && selected
             .agent
             .as_ref()

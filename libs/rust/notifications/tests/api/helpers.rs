@@ -539,6 +539,7 @@ async fn inbox_auth(
     parts.insert(default_sign_up_policy(&config));
     parts.insert(org.clone());
     parts.insert(verifier.database.clone());
+    parts.insert(verifier.database.connection().clone());
     parts.insert(library);
     parts.insert(ErasureRegistry::new(
         lorebay_storage::purge_functions(),
@@ -555,7 +556,11 @@ async fn inbox_auth(
     parts.insert(Arc::new(
         Identity::new(&config, bases.api.as_str(), &parts, org).await?,
     ));
-    parts.insert(verifier as Arc<dyn TokenVerifier>);
+    let server = lorebay_auth::token_verifier(&parts)?;
+    parts.insert(Arc::new(InboxTokens {
+        host: verifier,
+        server,
+    }) as Arc<dyn TokenVerifier>);
     lorebay_auth::state(&parts)
 }
 
@@ -612,6 +617,25 @@ impl UsersFileAccountMap for InboxHost {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(name.to_owned(), account);
         Box::pin(ready(Ok(())))
+    }
+}
+
+struct InboxTokens {
+    host: Arc<InboxHost>,
+    server: Arc<dyn TokenVerifier>,
+}
+
+impl TokenVerifier for InboxTokens {
+    fn capabilities(&self) -> TokenVerifierCapabilities {
+        self.server.capabilities()
+    }
+
+    fn verify<'a>(&'a self, bearer: &'a Secret<String>) -> BoxFuture<'a, Result<Option<Verified>>> {
+        if bearer.expose().contains(':') {
+            self.host.verify(bearer)
+        } else {
+            self.server.verify(bearer)
+        }
     }
 }
 

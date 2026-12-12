@@ -1,4 +1,7 @@
 use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
+
+use axum::http::{Method, StatusCode};
 use std::sync::{Arc, OnceLock};
 
 use futures_util::FutureExt;
@@ -14,7 +17,7 @@ use super::{browser_session, connection, join, json_call};
 use crate::auth_boundary::{mounted_body, mounted_request};
 use crate::helpers::{Fixture, sign_in_config, users_file_builder, write_users_file};
 use crate::listeners::{configure, serve};
-use crate::writes::{TestCallerPolicy, signed_in_server};
+use crate::writes::{TestCallerPolicy, expect_json, signed_in_server};
 
 mod entitlements;
 use entitlements::ConfirmedCreate;
@@ -26,6 +29,10 @@ async fn server_words_replace_agent_instructions_and_can_suppress_them() {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one configured-host flow through all five word places"
+)]
 async fn word_case(empty: bool) {
     let mut fixture = Fixture::new().await;
     drop(signed_in_server(&mut fixture).await);
@@ -243,9 +250,7 @@ async fn confirmed_refusals(
     (policy, entitlements): (&TestCallerPolicy, &ConfirmedCreate),
     empty: bool,
 ) {
-    policy
-        .deny_create_spaces
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+    policy.deny_create_spaces.store(true, Ordering::SeqCst);
     let start = json_call(
         public,
         ("GET", "/api/v1/namespaces/team/session-start"),
@@ -257,9 +262,7 @@ async fn confirmed_refusals(
     assert_word(&start["next_step"], empty, "host first alice false");
     let refused = mcp(public, token, "create_space", json!({"name":"Refused"})).await;
     assert_eq!(refused["structuredContent"]["code"], "test.create_refused");
-    policy
-        .deny_create_spaces
-        .store(false, std::sync::atomic::Ordering::SeqCst);
+    policy.deny_create_spaces.store(false, Ordering::SeqCst);
     for kind in [RefusalKind::Limit, RefusalKind::Rule] {
         *entitlements.refusal.lock().unwrap() = Some(
             Refusal::builder()
@@ -312,6 +315,13 @@ async fn allowed_departures(
     assert!(host["structuredContent"]["notice"].is_string());
     let again = mcp(addresses.0, token, "ref_spaces", json!({})).await;
     assert!(again["structuredContent"].get("notice").is_none());
+    join(addresses.0, token, prompt, "Alpha", 200).await;
+    remove(addresses.0, person, prompt, id).await;
+    let status_path = format!("/api/v1/namespaces/team/agents/{id}");
+    let status = json_call(addresses.0, ("GET", &status_path), token, Value::Null, 200).await;
+    assert!(status["notice"].is_string());
+    let status = json_call(addresses.0, ("GET", &status_path), token, Value::Null, 200).await;
+    assert!(status.get("notice").is_none());
     let joined = join(addresses.0, token, prompt, "Alpha", 200).await;
     assert!(joined.get("notice").is_none());
     remove(addresses.0, person, prompt, id).await;
@@ -361,15 +371,12 @@ async fn two_agents(addresses: (SocketAddr, SocketAddr), alice: &str, prompt: &V
 }
 
 async fn org_departure(router: &axum::Router, token: &str, names: &str, empty: bool) {
-    let refusal = crate::writes::expect_json(
+    let refusal = expect_json(
         router,
-        (
-            axum::http::Method::GET,
-            "/api/v1/namespaces/team/session-start",
-        ),
+        (Method::GET, "/api/v1/namespaces/team/session-start"),
         None,
         (Some(token), None),
-        axum::http::StatusCode::UNAUTHORIZED,
+        StatusCode::UNAUTHORIZED,
     )
     .await;
     assert_eq!(refusal["code"], "agent_sign_in.ended");
