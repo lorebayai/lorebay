@@ -11,6 +11,7 @@ pub const TOOLS: &[&str] = &[
     "add_checkpoint",
     "claim_task",
     "create_request",
+    "create_space",
     "create_task",
     "get_file_url",
     "get_request",
@@ -148,6 +149,9 @@ pub async fn complete(
 fn arguments(name: &str, target: &Target) -> Value {
     match name {
         "list_spaces" => json!({}),
+        "create_space" => {
+            json!({"agent_id":target.agent_id, "name":"foreign space", "slug":"foreign-space"})
+        }
         "create_task" => json!({"space_id":target.space["id"], "title":"foreign write"}),
         "list_tasks" | "list_knowledge" | "list_requests" => json!({"space_id":target.space["id"]}),
         "update_task" => json!({"task_id":target.task["task_id"], "title":"foreign write"}),
@@ -179,8 +183,8 @@ fn check_tool_result(name: &str, target: &Target, result: &Value) -> Result<()> 
             rows.iter().all(|row| row["id"] != target.space["id"]),
             "foreign space listed"
         );
-    } else if matches!(name, "get_session_start" | "join_space") {
-        let expected = if name == "get_session_start" {
+    } else if matches!(name, "create_space" | "get_session_start" | "join_space") {
+        let expected = if matches!(name, "create_space" | "get_session_start") {
             "not_found.generic"
         } else {
             "space.join_code_invalid"

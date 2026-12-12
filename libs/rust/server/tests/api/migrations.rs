@@ -461,7 +461,7 @@ impl MigrationTrait for First {
             assert!(manager.has_table(table).await?);
         }
         let connection = manager.get_connection();
-        assert_eq!(versions_on_transaction(connection).await?.len(), 17);
+        assert_eq!(versions_on_transaction(connection).await?.len(), 18);
         manager
             .create_table(
                 Table::create()
