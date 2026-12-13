@@ -5295,14 +5295,16 @@ async fn verify_pg_concurrent_approvals_do_not_deadlock_pool(db: &TestDatabase) 
         clients.push(cid);
     }
     let tx = observer.begin().await?;
-    tx.query_all(
-        Query::select()
-            .column(Alias::new("id"))
-            .from(Alias::new("oauth_client"))
-            .and_where(Expr::col(Alias::new("client_name")).is_in(names))
-            .lock(LockType::Update),
-    )
-    .await?;
+    let rows = tx
+        .query_all(
+            Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new("oauth_client"))
+                .and_where(Expr::col(Alias::new("client_name")).is_in(names))
+                .lock(LockType::Update),
+        )
+        .await?;
+    assert_eq!(rows.len(), 10);
     let mut tasks = Vec::new();
     for cid in &clients {
         let (a, t, i) = (
@@ -5321,7 +5323,7 @@ async fn verify_pg_concurrent_approvals_do_not_deadlock_pool(db: &TestDatabase) 
             .await
         }));
     }
-    wait_for_database_lock_waiters(auth.database.connection(), 10, |w| {
+    wait_for_database_lock_waiters(observer, 10, |w| {
         w.iter().all(|q| q.contains("oauth_client"))
     })
     .await?;
@@ -5387,10 +5389,7 @@ async fn race_removal_before_cancel(
     let remove = tokio::spawn(async move {
         auth_request(&a1, Method::DELETE, &p_del, json!({}), Some(&b_cli)).await
     });
-    wait_for_database_lock_waiters(auth.database.connection(), 1, |w| {
-        w[0].contains("account_person")
-    })
-    .await?;
+    wait_for_database_lock_waiters(observer, 1, |w| w[0].contains("account_person")).await?;
     let k_race = Uuid::now_v7().to_string();
     let (a2, t2, i2, k2) = (auth.clone(), tok.to_owned(), input.clone(), k_race.clone());
     let cancel = tokio::spawn(async move {
@@ -5403,7 +5402,7 @@ async fn race_removal_before_cancel(
         )
         .await
     });
-    wait_for_database_lock_waiters(auth.database.connection(), 2, |w| {
+    wait_for_database_lock_waiters(observer, 2, |w| {
         w.iter().all(|q| q.contains("account_person"))
     })
     .await?;
