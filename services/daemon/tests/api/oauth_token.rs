@@ -1093,9 +1093,18 @@ async fn assert_ended(server: &Server, client: &str, tokens: &Value) {
             tokens["access_token"].as_str(),
         )
         .await;
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     if client == CLI_CLIENT {
         assert_cli_refresh_reused(response).await;
+    } else {
+        let body = assert_problem(response, StatusCode::UNAUTHORIZED, "agent_sign_in.ended").await;
+        assert_eq!(body["exit_code"], 3);
+        assert_eq!(
+            body["detail"],
+            format!(
+                "Lorebay disconnected this tool because its credentials were used again after being replaced. \
+                 Ask {TEST_USERNAME} to reconnect it; nothing you do is recorded in Lorebay until then."
+            )
+        );
     }
     assert_oauth_error(
         server

@@ -632,17 +632,7 @@ async fn assert_first_join_removal_race(fixture: &Fixture) -> Result<()> {
         removing_b.await??;
     }
 
-    let first = lorebay_core::list_spaces(state, &agent, page())
-        .await
-        .err()
-        .context("expected single departure refusal after race")?;
-    assert_eq!(first.code(), "agent.disconnected");
-    let second = lorebay_core::list_spaces(state, &agent, page())
-        .await
-        .err()
-        .context("expected no-space refusal after single notice")?;
-    assert_eq!(second.code(), "agent.no_space");
-    Ok(())
+    assert_single_departure_notice(state, &agent).await
 }
 
 async fn setup_reclaimed_slug_race(

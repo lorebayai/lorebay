@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
+use chrono::{DateTime, Utc};
 use std::sync::{Arc, OnceLock};
 
 use futures_util::FutureExt;
@@ -711,7 +712,12 @@ async fn assert_disconnect_creation_races(
         (public, alice, token, id, policy),
         json!({"name": "Should not exist"}),
         "agent_sign_in.ended",
-        "This tool connection ended: agent_disconnected. Connect the tool again.",
+        |time| {
+            format!(
+                "alice disconnected Racer renamed from Team at {time}. \
+                 To come back, alice reconnects Lorebay in this tool, then pastes a join prompt."
+            )
+        },
     )
     .await;
     assert_shared_disconnect_races(addresses, alice, prompt, policy).await;
@@ -721,6 +727,25 @@ async fn assert_disconnect_creation_races(
         &["Should not exist", "Shared should not exist"],
     )
     .await;
+}
+
+async fn disconnected_hhmm_utc(public: SocketAddr, alice: &str, agent_id: &str) -> String {
+    let agent = json_call(
+        public,
+        ("GET", &format!("/api/v1/namespaces/team/agents/{agent_id}")),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let at = agent["disconnected"]["at"]
+        .as_str()
+        .expect("agent disconnection time");
+    DateTime::parse_from_rfc3339(at)
+        .expect("valid rfc3339 disconnection time")
+        .with_timezone(&Utc)
+        .format("%H:%M UTC")
+        .to_string()
 }
 
 async fn assert_paused_disconnect_refusal(
@@ -733,8 +758,8 @@ async fn assert_paused_disconnect_refusal(
     ),
     args: Value,
     expected_code: &str,
-    expected_message: &str,
-) {
+    expected_message: impl FnOnce(&str) -> String,
+) -> String {
     let disconnect_path = format!("/api/v1/namespaces/team/agents/{agent_id}/disconnect");
     let refused = paused_create_space(public, policy, token, args, async || {
         json_call(
@@ -747,9 +772,12 @@ async fn assert_paused_disconnect_refusal(
         .await;
     })
     .await;
+    let time = disconnected_hhmm_utc(public, alice, agent_id).await;
+    let message = expected_message(&time);
     assert_eq!(refused["isError"], true, "{refused}");
     assert_eq!(refused["structuredContent"]["code"], expected_code);
-    assert_eq!(refused["structuredContent"]["message"], expected_message);
+    assert_eq!(refused["structuredContent"]["message"], message);
+    message
 }
 
 async fn assert_shared_disconnect_races(
@@ -776,11 +804,16 @@ async fn assert_shared_disconnect_races(
     )
     .await;
     assert_eq!(bound["isError"], false, "{bound}");
-    assert_paused_disconnect_refusal(
+    let expected_shared_message = assert_paused_disconnect_refusal(
         (public, alice, &shared, &shared_one, policy),
         json!({"agent_id": shared_one, "name": "Shared should not exist"}),
         "agent.disconnected",
-        "This agent is disconnected. Join again with a new tool connection.",
+        |time| {
+            format!(
+                "alice disconnected Shared one from Team at {time}. \
+                 To come back, alice pastes a join prompt into this chat."
+            )
+        },
     )
     .await;
     let bind_refused = mcp(
@@ -794,6 +827,10 @@ async fn assert_shared_disconnect_races(
     assert_eq!(
         bind_refused["structuredContent"]["code"],
         "agent.disconnected"
+    );
+    assert_eq!(
+        bind_refused["structuredContent"]["message"],
+        expected_shared_message
     );
     let kept_binding = mcp(public, &shared, "get_session_start", json!({})).await;
     assert_eq!(kept_binding["structuredContent"]["agent"]["id"], shared_two);

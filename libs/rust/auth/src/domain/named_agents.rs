@@ -492,8 +492,7 @@ pub async fn bind_agent_session(
                     lorebay_core::CallTarget::None,
                 )
                 .await??;
-            let agent =
-                verified_locked_agent(state, write.transaction(), caller, agent_id).await?;
+            let agent = verified_locked_agent(state, write.transaction(), caller, agent_id).await?;
             save_binding(
                 write.transaction(),
                 caller,
@@ -765,7 +764,8 @@ async fn run_join(
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     let (allowance, run, repeated) =
         prepare_join(write, &library_caller, space, &input.name, keyed).await?;
-    let (rows, _) = locked_graph(state, write.transaction(), caller, AgentTenantLock::Write).await?;
+    let (rows, _) =
+        locked_graph(state, write.transaction(), caller, AgentTenantLock::Write).await?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     if let Some(recorded) = repeated {
         write.finish_without_record();

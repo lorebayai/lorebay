@@ -1109,7 +1109,7 @@ pub(super) async fn resolve_agent(parts: &Parts, bearer: &str) -> Result<Option<
     }
 }
 
-pub(super) async fn assert_agent_ended(parts: &Parts, bearer: &str) -> Result<()> {
+pub(super) async fn assert_agent_ended_detail(parts: &Parts, bearer: &str) -> Result<String> {
     let error = resolve_agent(parts, bearer)
         .await
         .err()
@@ -1118,6 +1118,11 @@ pub(super) async fn assert_agent_ended(parts: &Parts, bearer: &str) -> Result<()
         .downcast_ref::<lorebay_core::CallerError>()
         .context("expected typed caller error")?;
     assert_eq!(error.code(), "agent_sign_in.ended");
+    Ok(error.to_string())
+}
+
+pub(super) async fn assert_agent_ended(parts: &Parts, bearer: &str) -> Result<()> {
+    assert_agent_ended_detail(parts, bearer).await?;
     Ok(())
 }
 

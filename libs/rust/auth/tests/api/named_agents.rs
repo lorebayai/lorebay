@@ -1925,6 +1925,7 @@ async fn assert_create_and_bind_connection_classification(
     lorebay_auth::bind_agent_session(auth, &shared_caller, &shared_b_id, None).await?;
     let bob_verified = verified(auth, token(bob)?).await?;
     lorebay_auth::disconnect_agent(auth, &bob_verified, &shared_a_id, true).await?;
+    let shared_time = disconnected_hhmm_utc(auth, token(bob)?, &shared_a_id).await?;
 
     let before_shared = space_creation_record_count(harness);
     let shared_create = lorebay_auth::create_space_for_agent(
@@ -1944,6 +1945,13 @@ async fn assert_create_and_bind_connection_classification(
         ),
         ("agent.disconnected", 403, 3)
     );
+    assert_eq!(
+        problem.detail,
+        format!(
+            "bob disconnected Shared A from org-a at {shared_time}. \
+             To come back, bob pastes a join prompt into this chat."
+        )
+    );
     let shared_bind = lorebay_auth::bind_agent_session(auth, &shared_caller, &shared_a_id, None)
         .await
         .err()
@@ -1956,6 +1964,13 @@ async fn assert_create_and_bind_connection_classification(
             problem.code.exit_code
         ),
         ("agent.disconnected", 403, 3)
+    );
+    assert_eq!(
+        problem.detail,
+        format!(
+            "bob disconnected Shared A from org-a at {shared_time}. \
+             To come back, bob pastes a join prompt into this chat."
+        )
     );
     assert_eq!(space_creation_record_count(harness), before_shared);
     assert_eq!(
@@ -1982,6 +1997,7 @@ async fn assert_create_and_bind_connection_classification(
         )
         .await?;
     lorebay_auth::disconnect_agent(auth, &bob_verified, &excl_id, true).await?;
+    let excl_time = disconnected_hhmm_utc(auth, token(bob)?, &excl_id).await?;
     let before_excl = space_creation_record_count(harness);
     let excl_create = lorebay_auth::create_space_for_agent(
         auth,
@@ -2002,7 +2018,10 @@ async fn assert_create_and_bind_connection_classification(
     );
     assert_eq!(
         problem.detail,
-        "This tool connection ended: agent_disconnected. Connect the tool again."
+        format!(
+            "bob disconnected Exclusive A from org-a at {excl_time}. \
+             To come back, bob reconnects Lorebay in this tool, then pastes a join prompt."
+        )
     );
     let excl_bind = lorebay_auth::bind_agent_session(auth, &excl_caller, &excl_id, None)
         .await
@@ -2019,7 +2038,10 @@ async fn assert_create_and_bind_connection_classification(
     );
     assert_eq!(
         problem.detail,
-        "This tool connection ended: agent_disconnected. Connect the tool again."
+        format!(
+            "bob disconnected Exclusive A from org-a at {excl_time}. \
+             To come back, bob reconnects Lorebay in this tool, then pastes a join prompt."
+        )
     );
     assert_eq!(space_creation_record_count(harness), before_excl);
 
@@ -2107,8 +2129,9 @@ async fn assert_ended_sign_in_lock_order(
     let Some(observer) = &db.observer else {
         return Ok(());
     };
-    let (sid_a, sid_b, stale_a_selected) =
+    let (sid_a, sid_b, stale_a_selected, agent_a_id) =
         seed_ordered_ended_and_live_sign_in(auth, resolver, prompt, alice).await?;
+    let ended_time = disconnected_hhmm_utc(auth, token(alice)?, &agent_a_id).await?;
     let held_a =
         super::helpers::hold_row(observer, "agent_sign_in", ("id", sid_a), LockType::Update)
             .await?;
@@ -2143,10 +2166,37 @@ async fn assert_ended_sign_in_lock_order(
     );
     assert_eq!(
         problem.detail,
-        "This tool connection ended: agent_disconnected. Connect the tool again."
+        format!(
+            "alice disconnected Ordered A from org-a at {ended_time}. \
+             To come back, alice reconnects Lorebay in this tool, then pastes a join prompt."
+        )
     );
     assert_eq!(space_creation_record_count(harness), before);
     Ok(())
+}
+
+async fn disconnected_hhmm_utc(
+    auth: &lorebay_auth::AuthState,
+    person_token: &str,
+    agent_id: &str,
+) -> Result<String> {
+    let agent = response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            &format!("/namespaces/org-a/agents/{agent_id}"),
+            Value::Null,
+            Some(person_token),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let at = agent["disconnected"]["at"]
+        .as_str()
+        .context("agent disconnection time")?;
+    let at = DateTime::parse_from_rfc3339(at)?.with_timezone(&Utc);
+    Ok(at.format("%H:%M UTC").to_string())
 }
 
 async fn seed_ordered_ended_and_live_sign_in(
@@ -2154,7 +2204,7 @@ async fn seed_ordered_ended_and_live_sign_in(
     resolver: &Arc<dyn lorebay_core::CallerResolver>,
     prompt: &SpaceJoinPrompt,
     alice: &Value,
-) -> Result<(uuid::Uuid, uuid::Uuid, Caller)> {
+) -> Result<(uuid::Uuid, uuid::Uuid, Caller, String)> {
     let conn_1 = connection(auth, token(alice)?, "Ordered A").await?;
     let conn_2 = connection(auth, token(alice)?, "Ordered B").await?;
     let (conn_a, conn_b) =
@@ -2197,7 +2247,7 @@ async fn seed_ordered_ended_and_live_sign_in(
         .await?;
     let alice_verified = verified(auth, token(alice)?).await?;
     lorebay_auth::disconnect_agent(auth, &alice_verified, &agent_a_id, true).await?;
-    Ok((sid_a, sid_b, stale_a_selected))
+    Ok((sid_a, sid_b, stale_a_selected, agent_a_id))
 }
 
 #[expect(
@@ -2241,7 +2291,7 @@ async fn assert_connection_controls(
         .await?;
         assert_eq!(ended["outcome"], "done");
     }
-    response_json(
+    let refused = response_json(
         auth_request(
             auth,
             Method::GET,
@@ -2253,6 +2303,21 @@ async fn assert_connection_controls(
         StatusCode::UNAUTHORIZED,
     )
     .await?;
+    let ended_at = connection_history(auth, person, sid).await?["ending"]["at"]
+        .as_str()
+        .context("ended sign-in time")?
+        .to_owned();
+    let ended_at = DateTime::parse_from_rfc3339(&ended_at)?.with_timezone(&Utc);
+    let ended_time = ended_at.format("%H:%M UTC");
+    assert_eq!(refused["code"], "agent_sign_in.ended");
+    assert_eq!(refused["exit_code"], 3);
+    assert_eq!(
+        refused["detail"],
+        format!(
+            "alice disconnected this tool at {ended_time}. Ask alice to reconnect it; \
+             nothing you do is recorded in Lorebay until then."
+        )
+    );
     assert_eq!(start(auth, token(second)?, "").await?["agent"]["id"], alpha);
     let history = response_json(
         auth_request(
@@ -3750,7 +3815,7 @@ async fn unused_connections_return_to_use_and_end_once_after_a_later_cycle() -> 
         let harness = AuthHarness::new(db).await?;
         let org = past_org_id(1);
         harness.create_org(org, "org-a").await?;
-        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
         let mut person = cli_sign_in(&auth, "alice").await?;
         let (client, code) = register_and_authorize(&auth, token(&person)?, "Workbench").await?;
         let mut tool = response_json(
@@ -3831,6 +3896,9 @@ async fn unused_connections_return_to_use_and_end_once_after_a_later_cycle() -> 
         )
         .await?;
         let agent_id = joined["agent"]["id"].as_str().context("lifecycle agent")?;
+        let tool_caller = super::helpers::resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("lifecycle agent caller")?;
         harness.take_records();
         advance_person(
             &harness,
@@ -3849,6 +3917,24 @@ async fn unused_connections_return_to_use_and_end_once_after_a_later_cycle() -> 
         )
         .await?;
         assert_eq!(super::tokens::run_cleanup(&auth).await?.agent_sign_ins, 1);
+        let start_refused = lorebay_auth::get_session_start(&auth, &tool_caller, None, None)
+            .await
+            .err()
+            .context("unused sign-in must fail session-start")?;
+        let problem = lorebay_problem::Problem::from(start_refused);
+        assert_eq!(
+            (
+                problem.code.code,
+                problem.code.status,
+                problem.code.exit_code
+            ),
+            ("agent_sign_in.ended", 401, 3)
+        );
+        assert_eq!(
+            problem.detail,
+            "This tool went unused for 90 days, so Lorebay disconnected it. \
+             Ask alice to reconnect it; nothing you do is recorded in Lorebay until then."
+        );
         let ended = connection_history(&auth, &person, sid).await?;
         assert_eq!(ended["ending"]["reason"], "unused");
         assert_eq!(ended["ending"]["actor"], Value::Null);
