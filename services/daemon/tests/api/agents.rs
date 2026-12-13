@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
@@ -11,8 +11,8 @@ use crate::authorization::read_request;
 use crate::helpers::{
     AuthorizedAgent, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME,
     agent_path, agents_path, assert_problem, authorize_for, authorize_for_client,
-    authorize_for_client_with, create_space, list_page, list_response, login, named_agent_id,
-    namespace_path, two_people, walk,
+    authorize_for_client_with, create_space, decode_claims, list_page, list_response, login,
+    named_agent_id, namespace_path, two_people, walk,
 };
 
 #[tokio::test]
@@ -176,6 +176,12 @@ async fn list_agents_returns_next_page_when_cursor_is_given() {
     assert_eq!(names(&after_deleted), json!(&expected[25..50]));
     let bob = login(&server, "bob").await;
     assert_invalid_page(&server, &bob, &[("cursor", cursor)], "cursor").await;
+    assert_invalid_agent_cursors(&server, &person).await;
+    assert_sign_in_cursors(&server, &person, &bob).await;
+    server.stop().await;
+}
+
+async fn assert_invalid_agent_cursors(server: &Server, person: &Value) {
     for size in [
         "0",
         "101",
@@ -184,14 +190,8 @@ async fn list_agents_returns_next_page_when_cursor_is_given() {
         "-1",
         "18446744073709551616",
     ] {
-        assert_invalid_page(&server, &person, &[("limit", size)], "limit").await;
+        assert_invalid_page(server, person, &[("limit", size)], "limit").await;
     }
-    assert_invalid_agent_cursors(&server, &person).await;
-    assert_sign_in_cursors(&server, &person, &bob).await;
-    server.stop().await;
-}
-
-async fn assert_invalid_agent_cursors(server: &Server, person: &Value) {
     for cursor in ["", "not-a-cursor", "YWdlbnRzLXYx"] {
         assert_invalid_page(server, person, &[("cursor", cursor)], "cursor").await;
     }
@@ -861,4 +861,206 @@ async fn grant_org_admin(server: &Server, person: &Value) {
         .await
         .unwrap();
     database.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn sign_in_retention_hides_expires_replays_disconnect_and_sweeps_via_restart() {
+    let server = Server::configured(|config| {
+        config["timers"]["sign_in_retention"] = json!("1h");
+        config["identity"]["access_token_lifetime_seconds"] = json!(7_200);
+    })
+    .await;
+    let person = server.tokens().await;
+    let (alpha_id, s_exp, s_yng, replay_key) =
+        seed_daemon_retention_sign_ins(&server, &person).await;
+    assert_pre_sweep_retention_api(
+        &server,
+        &person,
+        (&alpha_id, &s_exp.0, &s_yng),
+        &replay_key,
+        &s_exp.1,
+    )
+    .await;
+    let dir = server.stop().await;
+    let server = Server::restart_configured(dir, |config| {
+        config["timers"]["sign_in_retention"] = json!("1h");
+        config["identity"]["access_token_lifetime_seconds"] = json!(7_200);
+    })
+    .await;
+    sleep(Duration::from_millis(500)).await;
+    let dir = server.stop().await;
+    let server = Server::restart_configured(dir, |config| {
+        config["timers"]["sign_in_retention"] = json!("3650d");
+    })
+    .await;
+    assert_post_sweep_retention_api(&server, &person, (&alpha_id, &s_exp.0, &s_yng), &replay_key)
+        .await;
+    server.stop().await;
+}
+
+async fn seed_daemon_retention_sign_ins(
+    server: &Server,
+    person: &Value,
+) -> (String, (String, Value), String, String) {
+    let shared = server.register_client("RetShared").await;
+    let s_exp_tok = authorize_for_client(server, &shared, person).await.tokens;
+    let alpha_id = named_agent_id(server, &s_exp_tok).await;
+    let _live_tok = authorize_for_client(server, &shared, person).await.tokens;
+    let younger_tok = authorize_for(server, person, "RetYounger").await;
+    let sid_exp = decode_claims(s_exp_tok["access_token"].as_str().unwrap())["sid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let sid_yng = decode_claims(younger_tok["access_token"].as_str().unwrap())["sid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let replay_key = Uuid::now_v7().to_string();
+    let dc_exp = disconnect_with_key(server, person, &sid_exp, &replay_key).await;
+    assert_eq!(dc_exp.status(), StatusCode::OK);
+    let dc_yng = revoke(server, "RetYounger", person["access_token"].as_str()).await;
+    assert_eq!(dc_yng.status(), StatusCode::OK);
+    server
+        .set_timestamp_by_id(
+            ("agent_sign_in", "ended_at"),
+            Uuid::parse_str(&sid_exp).unwrap(),
+            (Utc::now() - TimeDelta::hours(2)).fixed_offset(),
+        )
+        .await;
+    server
+        .set_timestamp_by_id(
+            ("agent_sign_in", "ended_at"),
+            Uuid::parse_str(&sid_yng).unwrap(),
+            (Utc::now() - TimeDelta::minutes(10)).fixed_offset(),
+        )
+        .await;
+    (alpha_id, (sid_exp, s_exp_tok), sid_yng, replay_key)
+}
+
+async fn disconnect_with_key(server: &Server, person: &Value, sid: &str, key: &str) -> Response {
+    server
+        .client
+        .post(format!(
+            "{}{}",
+            server.api_base(),
+            namespace_path(&format!("/sign-ins/{sid}/disconnect"))
+        ))
+        .bearer_auth(person["access_token"].as_str().unwrap())
+        .header("idempotency-key", key)
+        .json(&json!({"confirm": true}))
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn assert_pre_sweep_retention_api(
+    server: &Server,
+    person: &Value,
+    (alpha_id, sid_exp, sid_yng): (&str, &str, &str),
+    replay_key: &str,
+    exp_tok: &Value,
+) {
+    let all = walk(server, person, &namespace_path("/sign-ins"), "1", 50).await;
+    let ids: Vec<_> = all.iter().map(|i| i["id"].as_str().unwrap()).collect();
+    assert!(!ids.contains(&sid_exp));
+    assert!(ids.contains(&sid_yng));
+    assert_problem(
+        server
+            .json(
+                Method::GET,
+                &namespace_path(&format!("/sign-ins/{sid_exp}")),
+                Value::Null,
+                person["access_token"].as_str(),
+            )
+            .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_problem(
+        server
+            .json(
+                Method::GET,
+                &namespace_path("/session-start"),
+                Value::Null,
+                exp_tok["access_token"].as_str(),
+            )
+            .await,
+        StatusCode::UNAUTHORIZED,
+        "auth.unauthorized",
+    )
+    .await;
+    assert_problem(
+        disconnect_with_key(server, person, sid_exp, &Uuid::now_v7().to_string()).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    let replayed = disconnect_with_key(server, person, sid_exp, replay_key).await;
+    assert_eq!(replayed.status(), StatusCode::OK);
+    let agent = server
+        .json(
+            Method::GET,
+            &namespace_path(&format!("/agents/{alpha_id}")),
+            Value::Null,
+            person["access_token"].as_str(),
+        )
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(
+        !agent["sign_ins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == sid_exp)
+    );
+}
+
+async fn assert_post_sweep_retention_api(
+    server: &Server,
+    person: &Value,
+    (alpha_id, sid_exp, sid_yng): (&str, &str, &str),
+    replay_key: &str,
+) {
+    assert_problem(
+        server
+            .json(
+                Method::GET,
+                &namespace_path(&format!("/sign-ins/{sid_exp}")),
+                Value::Null,
+                person["access_token"].as_str(),
+            )
+            .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_eq!(
+        server
+            .json(
+                Method::GET,
+                &namespace_path(&format!("/sign-ins/{sid_yng}")),
+                Value::Null,
+                person["access_token"].as_str()
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        server
+            .json(
+                Method::GET,
+                &namespace_path(&format!("/agents/{alpha_id}")),
+                Value::Null,
+                person["access_token"].as_str()
+            )
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let replayed = disconnect_with_key(server, person, sid_exp, replay_key).await;
+    assert_eq!(replayed.status(), StatusCode::OK);
 }

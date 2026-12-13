@@ -23,12 +23,12 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, FixedOffset};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AccountFlow, AccountStore, AccountStoreCapabilities, AuthState, Config, FlowMode, Identity,
-    MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, SecondStep, TokenVerifier,
-    UsersFileAccountMap, UsersFileAccounts, Verified, caller_resolver, cli_sign_in_routes,
-    consent_decision_route, consent_request_routes, default_account_store, default_sign_up_policy,
-    hash_password, jobs, oauth_routes, profile_routes, routes, session_routes, state as auth_state,
-    token_verifier,
+    AccountFlow, AccountStore, AccountStoreCapabilities, AgentSignInTimers, AuthState, Config,
+    FlowMode, Identity, MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, SecondStep,
+    TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, caller_resolver,
+    cli_sign_in_routes, consent_decision_route, consent_request_routes, default_account_store,
+    default_sign_up_policy, hash_password, jobs, oauth_routes, profile_routes, routes,
+    session_routes, state as auth_state, token_verifier,
 };
 use lorebay_core::{
     Caller, CallerError, CallerPolicy, CallerResolver, ChangeConsumer, CliSignInEndReason,
@@ -411,11 +411,15 @@ fn rate_limit_store(db: &TestDatabase, clock: Arc<dyn Clock>) -> Arc<dyn RateLim
     }
 }
 
-fn agent_timers() -> lorebay_auth::AgentSignInTimers {
-    lorebay_auth::AgentSignInTimers {
+pub(super) fn agent_timers() -> AgentSignInTimers {
+    timers_with_retention(Duration::from_secs(30 * 86_400))
+}
+
+pub(super) fn timers_with_retention(retention: Duration) -> AgentSignInTimers {
+    AgentSignInTimers {
         unused: Duration::from_secs(45 * 86400),
         disconnect: Duration::from_secs(90 * 86400),
-        retention: Duration::from_secs(30 * 86400),
+        retention,
     }
 }
 
@@ -533,6 +537,17 @@ impl AuthHarness {
         store: Arc<dyn AccountStore>,
         consumers: Vec<Arc<dyn ChangeConsumer>>,
     ) -> Result<()> {
+        self.configure_with_timers(config, agent_timers(), store, consumers)
+            .await
+    }
+
+    pub async fn configure_with_timers(
+        &mut self,
+        config: Config,
+        timers: AgentSignInTimers,
+        store: Arc<dyn AccountStore>,
+        consumers: Vec<Arc<dyn ChangeConsumer>>,
+    ) -> Result<()> {
         let parts = Arc::get_mut(&mut self.parts).context("harness parts already shared")?;
         let library = build_library_state_with_consumers(
             self.state.database.clone(),
@@ -542,7 +557,7 @@ impl AuthHarness {
         )?;
         parts.insert(library);
         parts.insert(config.clone());
-        parts.insert(agent_timers());
+        parts.insert(timers);
         parts.insert(store);
         parts.insert(default_sign_up_policy(&config));
         parts.insert(Arc::new(
@@ -1168,12 +1183,39 @@ pub(super) async fn auth_request(
     auth_request_on_listener(state, ListenerKind::Internal, (method, path), body, token).await
 }
 
+pub(super) async fn auth_request_with_headers(
+    state: &AuthState,
+    (method, path): (Method, &str),
+    body: Value,
+    token: Option<&str>,
+    headers: &[(&str, &str)],
+) -> Result<Response> {
+    auth_request_inner(
+        state,
+        ListenerKind::Internal,
+        (method, path),
+        body,
+        (token, headers),
+    )
+    .await
+}
+
 pub(super) async fn auth_request_on_listener(
     state: &AuthState,
     listener: ListenerKind,
     (method, path): (Method, &str),
     body: Value,
     token: Option<&str>,
+) -> Result<Response> {
+    auth_request_inner(state, listener, (method, path), body, (token, &[])).await
+}
+
+async fn auth_request_inner(
+    state: &AuthState,
+    listener: ListenerKind,
+    (method, path): (Method, &str),
+    body: Value,
+    (token, headers): (Option<&str>, &[(&str, &str)]),
 ) -> Result<Response> {
     let (content_type, body) = if matches!(path, "/oauth/token" | "/oauth/device") {
         let mut encoded = form_urlencoded::Serializer::new(String::new());
@@ -1196,6 +1238,9 @@ pub(super) async fn auth_request_on_listener(
     }
     if let Some(token) = token {
         request = request.header("authorization", format!("Bearer {token}"));
+    }
+    for (name, value) in headers {
+        request = request.header(*name, *value);
     }
     Ok(auth_router(state)
         .oneshot(request.body(Body::from(body))?)
@@ -1669,6 +1714,7 @@ struct NoIdentity;
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         let mut list: Vec<_> = [
+            lorebay_http::migrations(),
             lorebay_core::migrations(),
             lorebay_storage::migrations(),
             lorebay_auth::migrations(),
@@ -1890,7 +1936,11 @@ fn test_password_hash() -> Result<&'static Secret<String>> {
     HASH.get().context("password hash not initialized")
 }
 
-async fn count_where(connection: &DatabaseConnection, table: &str, condition: Cond) -> Result<i64> {
+pub(super) async fn count_where(
+    connection: &DatabaseConnection,
+    table: &str,
+    condition: Cond,
+) -> Result<i64> {
     let query = Query::select()
         .expr(Func::count(Expr::col(Asterisk)))
         .from(Alias::new(table))

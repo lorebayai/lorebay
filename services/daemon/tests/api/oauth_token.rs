@@ -1162,3 +1162,42 @@ async fn assert_live(server: &Server, client: &str, tokens: &Value) {
     )
     .await;
 }
+
+#[tokio::test]
+async fn exchange_code_spends_code_terminally_when_live_cap_reached() {
+    let server = Server::configured(|config| {
+        config["identity"]["agent_sign_in_limit"] = json!(1);
+        config["identity"]["agent_sign_in_rate_limit"] = json!(10);
+    })
+    .await;
+    let ca = server.register_client("CapTokA").await;
+    let cb = server.register_client("CapTokB").await;
+    let code_a = server.approve_code(&ca).await;
+    let code_b = server.approve_code(&cb).await;
+    let tok_a = assert_tokens(server.exchange_code(&ca, &code_a).await).await;
+    let cap_err = server.exchange_code(&cb, &code_b).await;
+    assert_eq!(cap_err.status(), StatusCode::BAD_REQUEST);
+    let cap_body = cap_err.json::<Value>().await.unwrap();
+    assert_eq!(cap_body["error"], "invalid_grant");
+    let cap_desc = cap_body["error_description"].as_str().unwrap().to_owned();
+    assert!(cap_desc.contains("1 connected tool in Team"), "{cap_body}");
+    let cli = server.tokens().await;
+    let sid_a = claims(&tok_a)["sid"].as_str().unwrap().to_owned();
+    let dc = server
+        .json(
+            Method::POST,
+            &namespace_path(&format!("/sign-ins/{sid_a}/disconnect")),
+            json!({"confirm": true}),
+            cli["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(dc.status(), StatusCode::OK);
+    let retry_spent = server.exchange_code(&cb, &code_b).await;
+    assert_eq!(retry_spent.status(), StatusCode::BAD_REQUEST);
+    let retry_body = retry_spent.json::<Value>().await.unwrap();
+    assert_eq!(retry_body["error"], "invalid_grant");
+    assert_ne!(retry_body["error_description"].as_str().unwrap(), cap_desc);
+    let fresh = server.approve_code(&cb).await;
+    assert_tokens(server.exchange_code(&cb, &fresh).await).await;
+    server.stop().await;
+}

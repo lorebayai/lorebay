@@ -10,12 +10,9 @@ use crate::helpers::{
 
 #[tokio::test]
 async fn agent_list_returns_next_page_when_cursor_is_given() {
-    let server = Server::configured(json!({
-        "identity": {
-            "agent_sign_in_limit": 50,
-            "agent_sign_in_rate_limit": 50,
-        }
-    }))
+    let server = Server::configured(
+        json!({"identity": {"agent_sign_in_limit": 50, "agent_sign_in_rate_limit": 50}}),
+    )
     .await;
     server.login().await;
     for number in 0..26 {

@@ -11,12 +11,13 @@ pub fn record_worker_event(line: &str, events: &mpsc::UnboundedSender<WorkerEven
             target.starts_with("lorebay_daemon::worker::")
                 || target == "lorebay_auth::jobs"
                 || target == "lorebay_server::org_directory"
+                || target == "lorebay_server::builder"
                 || target == "lorebay_server::listeners"
                     && entry["fields"]["message"] == "listening"
         })
         && let Some(fields) = entry["fields"].as_object()
     {
-        let fields = fields
+        let mut collected: HashMap<String, String> = fields
             .iter()
             .map(|(key, value)| {
                 let value = value
@@ -25,7 +26,12 @@ pub fn record_worker_event(line: &str, events: &mpsc::UnboundedSender<WorkerEven
                 (key.clone(), value)
             })
             .collect();
-        let _ = events.send(fields);
+        if !collected.contains_key("level")
+            && let Some(level) = entry["level"].as_str()
+        {
+            collected.insert("level".to_owned(), level.to_owned());
+        }
+        let _ = events.send(collected);
         return true;
     }
     false
