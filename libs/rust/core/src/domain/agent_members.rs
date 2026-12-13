@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::from_ref;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -521,6 +521,9 @@ pub async fn read_agent_admissions(
                     .build()
                     .for_members(&rows.iter().map(|row| row.id).collect::<Vec<_>>())
                     .await?;
+                let names =
+                    host_names_for_approvals(handle.transaction(), &caller.tenant_id, &approvals)
+                        .await?;
                 let roles = MemberRepository::builder()
                     .connection(handle.transaction())
                     .build()
@@ -540,7 +543,7 @@ pub async fn read_agent_admissions(
                         .iter()
                         .find(|space| space.id == row.space_id)
                         .ok_or(AgentMembershipError::NotFound)?;
-                    let admission = admission_from_rows(&row, &approvals, &space.name)?;
+                    let admission = admission_from_rows(&row, &approvals, &space.name, &names)?;
                     if can_read_admission(caller, &row, &admission, (&approvals, &roles)) {
                         results.push(admission);
                     }
@@ -784,6 +787,24 @@ fn join_approval(
     })
 }
 
+pub(crate) async fn pending_waiters_phrase(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    space_name: &str,
+    member_id: Uuid,
+) -> Result<String, AgentMembershipError> {
+    let rows = AgentApprovalRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_members(&[member_id])
+        .await?;
+    let request = rows.first().map(|row| row.request_id);
+    let names = host_names_for_approvals(transaction, tenant_id, &rows).await?;
+    Ok(waiters_phrase(
+        &rows, &names, space_name, request, member_id,
+    ))
+}
+
 async fn admission_for_member(
     transaction: &DatabaseTransaction,
     membership: &member::Model,
@@ -799,13 +820,78 @@ async fn admission_for_member(
         .by_id(&membership.space_id.to_string())
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
-    admission_from_rows(membership, &rows, &space.name)
+    let names = if membership.state == "pending" {
+        host_names_for_approvals(transaction, &space.tenant_id.to_string(), &rows).await?
+    } else {
+        HashMap::new()
+    };
+    admission_from_rows(membership, &rows, &space.name, &names)
+}
+
+async fn host_names_for_approvals(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    rows: &[space_agent_approval::Model],
+) -> Result<HashMap<String, String>, AgentMembershipError> {
+    let ids = rows
+        .iter()
+        .filter(|row| row.state == "pending" && row.origin == "host")
+        .map(|row| row.person_id.to_string())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    super::people::people_names(transaction, tenant_id, &ids)
+        .await
+        .map_err(Into::into)
+}
+
+fn waiters_phrase(
+    rows: &[space_agent_approval::Model],
+    names: &HashMap<String, String>,
+    space_name: &str,
+    request: Option<Uuid>,
+    member_id: Uuid,
+) -> String {
+    let mut has_lead = false;
+    let mut host_ids = Vec::new();
+    for row in rows {
+        if row.member_id != member_id || Some(row.request_id) != request || row.state != "pending" {
+            continue;
+        }
+        if row.origin == "host" {
+            let id = row.person_id.to_string();
+            if !host_ids.contains(&id) {
+                host_ids.push(id);
+            }
+        } else {
+            has_lead = true;
+        }
+    }
+    let mut parts = Vec::new();
+    if has_lead {
+        parts.push(format!("an owner or admin of {space_name}"));
+    }
+    for id in host_ids {
+        if let Some(name) = names.get(&id) {
+            parts.push(name.clone());
+        }
+    }
+    match parts.as_slice() {
+        [] => format!("an owner or admin of {space_name}"),
+        [only] => only.clone(),
+        [first, second] => format!("{first} and {second}"),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
 }
 
 fn admission_from_rows(
     membership: &member::Model,
     rows: &[space_agent_approval::Model],
     space_name: &str,
+    names: &HashMap<String, String>,
 ) -> Result<AgentAdmission, AgentMembershipError> {
     let request = rows
         .iter()
@@ -814,8 +900,9 @@ fn admission_from_rows(
     Ok(AgentAdmission {
         status: (membership.state == "pending").then(|| {
             format!(
-                "{} waits for an owner or admin of {space_name} to OK it.",
-                membership.agent_name.as_deref().unwrap_or_default()
+                "{} waits for {} to OK it.",
+                membership.agent_name.as_deref().unwrap_or_default(),
+                waiters_phrase(rows, names, space_name, request, membership.id)
             )
         }),
         agent_id: membership
@@ -829,6 +916,7 @@ fn admission_from_rows(
             .iter()
             .filter(|row| {
                 membership.state == "pending"
+                    && row.member_id == membership.id
                     && Some(row.request_id) == request
                     && row.state == "pending"
             })

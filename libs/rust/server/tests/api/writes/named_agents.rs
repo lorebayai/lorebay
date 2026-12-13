@@ -444,6 +444,7 @@ async fn required_approvals(
     .await;
     assert_eq!(first["state"], "pending");
     assert_eq!(first["waiting_on"], json!([host]));
+    assert_host_waiter_wording(public, &path, &token, "bob").await;
     let second = json_call(
         internal,
         ("POST", &decision),
@@ -493,6 +494,7 @@ async fn required_approvals(
         200,
     )
     .await;
+    assert_host_only_waiter_case(addresses, (alice, &bob_browser, &other), host).await;
     *policy.join.lock().unwrap() = None;
     json_call(
         public,
@@ -540,6 +542,82 @@ async fn required_approvals(
         ("POST", &decision),
         &bob_browser,
         json!({"space":prompt["space"]["id"]}),
+        200,
+    )
+    .await;
+    assert_eq!(approved["state"], "active");
+}
+
+async fn assert_host_waiter_wording(public: SocketAddr, path: &str, token: &str, name: &str) {
+    let refused = json_call(
+        public,
+        ("GET", &format!("{path}/tasks")),
+        token,
+        Value::Null,
+        403,
+    )
+    .await;
+    assert_eq!(refused["code"], "agent.join_waiting", "{refused}");
+    assert_eq!(refused["exit_code"], 5, "{refused}");
+    let detail = refused["detail"].as_str().unwrap();
+    assert!(detail.contains(name), "{detail}");
+    assert!(!detail.contains("owner or admin"), "{detail}");
+    let start = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team/session-start"),
+        token,
+        Value::Null,
+        200,
+    )
+    .await;
+    let status = start["status"].as_str().unwrap();
+    assert!(status.contains(name), "{status}");
+    assert!(!status.contains("owner or admin"), "{status}");
+}
+
+async fn assert_host_only_waiter_case(
+    addresses: (SocketAddr, SocketAddr),
+    (alice, bob_browser, tok): (&str, &str, &str),
+    host: &str,
+) {
+    let (public, internal) = addresses;
+    let space = json_call(
+        public,
+        ("POST", "/api/v1/namespaces/team/spaces"),
+        alice,
+        json!({"name":"HostOnly","summary":"Host waiter only"}),
+        201,
+    )
+    .await;
+    let space_id = space["id"].as_str().unwrap();
+    let slug = space["slug"].as_str().unwrap();
+    let host_prompt = json_call(
+        internal,
+        (
+            "GET",
+            &format!("/v1/namespaces/team/spaces/{slug}/join-prompt?tool=claude-app"),
+        ),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let host_path = format!("/api/v1/namespaces/team/spaces/{space_id}");
+    let pending = join(public, tok, &host_prompt, "Declined worker", 202).await;
+    assert_eq!(pending["admission"]["waiting_on"], json!([host]));
+    let status = pending["status"].as_str().unwrap();
+    assert!(status.contains("bob"), "{status}");
+    assert!(!status.contains("owner or admin"), "{status}");
+    assert_host_waiter_wording(public, &host_path, tok, "bob").await;
+    let ok = format!(
+        "/v1/namespaces/team/agents/{}/ok",
+        pending["agent"]["id"].as_str().unwrap()
+    );
+    let approved = json_call(
+        internal,
+        ("POST", &ok),
+        bob_browser,
+        json!({"space":space_id}),
         200,
     )
     .await;
