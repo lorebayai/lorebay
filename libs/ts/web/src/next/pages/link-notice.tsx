@@ -16,8 +16,13 @@ import { requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
-import { endSessionOnRefusal, requireViewer } from "../../server/session";
+import {
+  AccountStoreUnreachable,
+  endSessionOnRefusal,
+  requireViewer,
+} from "../../server/session";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
+import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { requestCommands } from "../../tables/request-commands";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { readCheckFile, readFilePath } from "./notice-files";
@@ -294,15 +299,27 @@ async function resolveNotice(
   }
 }
 
+function isOutage(error: unknown): boolean {
+  return (
+    error instanceof AccountStoreUnreachable ||
+    (error instanceof WebApiError &&
+      (error.kind !== "problem" || error.status >= 500 || error.status === 429))
+  );
+}
+
 export default async function LinkNoticePage() {
   const address = await requestAddress();
-  await requireViewer(address);
   const parsed = new URL(address, host.bases.web);
   const match = matchRoute(relativePath(parsed.pathname));
   if (!match) notFound();
 
   const { frame, audience } = routes[match.id];
+  const full = new URL(
+    parsed.pathname + parsed.search,
+    new URL(host.bases.web).origin,
+  );
   const page = await (async () => {
+    await requireViewer(address);
     const access = await gate(match.id);
     const namespace = frame === "shell" ? await pageNamespace() : undefined;
     const notice = await resolveNotice(
@@ -310,20 +327,30 @@ export default async function LinkNoticePage() {
       parsed.searchParams,
       access.kind === "open" && audience === "space_lead",
     );
-    return { namespace, notice };
+    return { kind: "ready" as const, namespace, notice };
   })().catch((error: unknown) => {
     endSessionOnRefusal(error, address);
     if (
       error instanceof WebApiError &&
+      error.kind === "problem" &&
       (error.code === "not_found.generic" || error.status === 403)
     )
       notFound();
-    throw error;
+    if (!isOutage(error)) throw error;
+    return {
+      kind: "failed" as const,
+      detail: error instanceof WebApiError ? error.detail : undefined,
+    };
   });
-  const full = new URL(
-    parsed.pathname + parsed.search,
-    new URL(host.bases.web).origin,
-  );
+  if (page.kind === "failed")
+    return (
+      <AddressStateView
+        state="error"
+        outside={frame === "standalone" ? "standalone" : undefined}
+        detail={page.detail}
+        retryHref={full.href}
+      />
+    );
   return (
     <>
       {page.namespace && (
