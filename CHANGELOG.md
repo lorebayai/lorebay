@@ -666,17 +666,17 @@ that depends on a crate under `libs/rust/` can observe.
 
 - **Breaking:** `lorebay-http` removes `Envelope` and `Meta`. `lorebay-problem`
   removes `ProblemDetails`, `FieldError`, `BodyRejection`, and `invalid_json`.
-  `lorebay-mcp`'s `transport_routes()`, `metadata_routes()`, and `verify_call`
-  return `lorebay_http::ProblemResponse` extensions instead of rendered JSON
-  bodies or `Retry-After`; Hosts mounting those routers or returning
-  `verify_call` refusals must wrap them with `lorebay_http::apply_problems`
-  using `ProblemSettings` with the Host name and `ExitCodes::Include`.
-  `lorebay-types` removes `encode_cursor` and `decode_cursor`, and
-  `lorebay-core` and `lorebay-auth` unify all list cursors on
-  `encode_keyset_cursor` / `decode_keyset_cursor` (rejecting older cursor
-  tokens) with caller-principal binding (`agent`, `agent_sign_in`, or
-  `person`) for Core lists. `lorebay-storage` renames
-  `StorageError::JournalMarkTooOld` to `StorageError::JournalMarkExpired`.
+  For MCP 404, 500, and 503 refusals, `lorebay-mcp`'s `transport_routes()`,
+  `metadata_routes()`, and `verify_call` leave problem rendering to the Host;
+  Hosts mounting those routers or returning `verify_call` refusals must wrap
+  them with `lorebay_http::apply_problems` using `ProblemSettings` with the
+  Host name and `ExitCodes::Include`. `lorebay-types` removes `encode_cursor`
+  and `decode_cursor`, and `lorebay-core` and `lorebay-auth` unify all list
+  cursors on `encode_keyset_cursor` / `decode_keyset_cursor` (lists migrated
+  from `encode_cursor` reject tokens in that format) with caller-principal
+  binding (`agent`, `agent_sign_in`, or `person`) for Core lists.
+  `lorebay-storage` renames `StorageError::JournalMarkTooOld` to
+  `StorageError::JournalMarkExpired`.
 - **Breaking:** `CallerError::AgentDisconnected` carries its sentence, and
   `CallerError::AgentSignInEnded` gains `sentence`.
 - **Breaking:** `caller_resolver` requires `AgentSignInTimers` in `Parts`.
