@@ -96,6 +96,5 @@ Each group's limits apply independently, including `body_whole: None`.
 Closed surfaces answer 501 `server.feature_unsupported` (`exit_code: 7`)
 before method/media checks. Signed routes first read within body limits,
 then check the signature, returning its 401 as is. Unsigned 501 precedes
-body checks, after bearer verification where a verifier exists.
-`internal_only` requires `apply_problems`; surfaced groups cannot use it.
-Internal-only groups select `Listener::Internal`. Health stays ungated.
+body checks after bearer verification. `internal_only` requires `apply_problems`
+and `Listener::Internal`, and cannot be surfaced. Health stays ungated.

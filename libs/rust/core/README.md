@@ -83,8 +83,7 @@ live stream on `TooMany`. `jobs()` includes `EventRetentionJob` (key 8), keeping
 names with `keep_moment_facts` before append (`moment_facts` serves recipients
 and audit readers) until the event is purged and unreferenced by audit.
 
-Core exports `VENDORS` and `derive_vendor_mark` to classify OAuth clients as
-`verified`, `declared` or `self_described`.
+Core exports `VENDORS` and `derive_vendor_mark` for client vendor marks.
 `Caller` carries stable `AgentIdentity` independently of its connection.
 An agent's active space membership is capped by its sponsor's current role.
 Names and attribution need no Auth tables; pending joins retain approvals.
@@ -97,7 +96,5 @@ Host approvals remain independent, and one person cannot give two OKs.
 `LibraryState::permissions` reads the Host's hook in an existing transaction.
 
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
-from the root, and `moon run root:crate-layers` to check crate layers. Use
-`moon run libs/rust/core:integration` (SQLite) and
-`moon run libs/rust/core:integration-postgres` (PostgreSQL); both need Docker.
-Run `moon run root:generate-entities-core` to regenerate entities.
+and `moon run root:crate-layers`, `libs/rust/core:integration` or
+`:integration-postgres` (Docker), and `moon run root:generate-entities-core`.
