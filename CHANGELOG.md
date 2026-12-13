@@ -664,11 +664,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 - **Breaking:** `lorebay-http` removes `Envelope` and `Meta`. `lorebay-problem`
   removes `ProblemDetails`, `FieldError`, `BodyRejection`, and `invalid_json`.
-  `lorebay-types` removes `encode_cursor` and `decode_cursor`, and `lorebay-core`
-  and `lorebay-auth` unify all list cursors on `encode_keyset_cursor` /
-  `decode_keyset_cursor` with caller-principal binding for Core lists.
-  `lorebay-storage` renames `StorageError::JournalMarkTooOld` to
-  `StorageError::JournalMarkExpired`.
+  `lorebay-types` removes `encode_cursor` and `decode_cursor`, and
+  `lorebay-core` and `lorebay-auth` unify all list cursors on
+  `encode_keyset_cursor` / `decode_keyset_cursor` with caller-principal
+  binding for Core lists. `lorebay-storage` renames
+  `StorageError::JournalMarkTooOld` to `StorageError::JournalMarkExpired`.
 - **Breaking:** `CallerError::AgentDisconnected` carries its sentence, and
   `CallerError::AgentSignInEnded` gains `sentence`.
 - **Breaking:** `caller_resolver` requires `AgentSignInTimers` in `Parts`.

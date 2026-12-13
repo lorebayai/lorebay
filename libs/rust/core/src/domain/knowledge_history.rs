@@ -1,4 +1,3 @@
-use super::people::people_names;
 use std::collections::HashMap;
 
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
@@ -14,6 +13,7 @@ use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 use super::key::{KeyKind, format_key};
 use super::knowledge::named_entry;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use super::people::people_names;
 use super::space_access::{READ_ROLES, check_space};
 use super::{
     KnowledgeEntry, KnowledgeError, KnowledgeTarget, KnowledgeVersionKind, Page, PageOptions,
