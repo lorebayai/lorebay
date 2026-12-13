@@ -22,15 +22,20 @@ use lorebay_problem::{ErrorCode, Problem};
 use lorebay_server::{HostRoute, Listener, Server, ServerConfig, SignatureCheck};
 use lorebay_types::{Released, Surface};
 use serde_json::{Value, json};
+use tokio::sync::Mutex;
 use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
 
-use crate::auth_boundary::{SESSION_DEVICE, mounted_body, mounted_request, mounted_request_at};
+use crate::auth_boundary::{
+    SESSION_DEVICE, mounted_body, mounted_request, mounted_request_at, with_auth,
+};
 use crate::helpers::{
-    Fixture, TEST_HASH_KEY, network_cli_credentials, sign_in, users_file_builder, write_users_file,
+    Fixture, TEST_HASH_KEY, network_cli_credentials, sign_in, sign_in_config, users_file_builder,
+    write_users_file,
 };
 use crate::listeners::{configure, serve};
+use crate::sign_in_cleanup::{approve_code, exchange_code, register_client, sign_in_session};
 
 #[tokio::test]
 async fn default_release_set_holds_released_surfaces() {
@@ -703,12 +708,31 @@ async fn callback_signature_is_checked_before_the_release_gate() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+async fn departed_agent_token(fixture: &mut Fixture) -> String {
+    let token = Arc::new(Mutex::new(String::new()));
+    let out = token.clone();
+    with_auth(fixture, async |auth, _| {
+        let sess = sign_in_session(&auth).await?;
+        let cid = register_client(&auth, "Rel").await?;
+        let code = approve_code(&auth, &cid, sess["access_token"].as_str().unwrap()).await?;
+        let tok = exchange_code(&auth, &cid, &code).await?;
+        *out.lock().await = tok["access_token"].as_str().unwrap().to_owned();
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let users = write_users_file(fixture.directory.path(), "release-users.json", &["bob"]);
+    fixture.config.users_file = Some(users);
+    token.lock().await.clone()
+}
+
 #[tokio::test]
 async fn unreleased_surface_verifies_a_sent_credential_first() {
     let mut fixture = Fixture::new().await;
-    let token = sign_in(&mut fixture).await;
-    let ended_token = sign_in(&mut fixture).await;
-    let open = Server::builder(fixture.config.clone())
+    let dep = departed_agent_token(&mut fixture).await;
+    let token = sign_in_config(fixture.config.clone(), "bob").await.unwrap();
+    let ended_token = sign_in_config(fixture.config.clone(), "bob").await.unwrap();
+    let open = users_file_builder(fixture.config.clone())
         .build()
         .await
         .unwrap();
@@ -717,8 +741,10 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
     drop(open);
     fixture.config.release.insert("web_api".into(), false);
     fixture.config.release.insert("mcp".into(), false);
-    let builder = Server::builder(fixture.config.clone());
-    let router = builder.build().await.unwrap();
+    let router = users_file_builder(fixture.config.clone())
+        .build()
+        .await
+        .unwrap();
     for (method, path) in [
         ("POST", "/api/v1/namespaces/team/spaces"),
         ("POST", "/api/v1/sign-in"),
@@ -729,6 +755,7 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
         for (cred, expected_code, expected_detail) in [
             ("bad", "auth.unauthorized", "Sign in to continue."),
             (ended_token.as_str(), "cli_sign_in.ended", "was signed out"),
+            (dep.as_str(), "agent_sign_in.ended", "was removed from Team"),
         ] {
             let response = call(&router, method, path, Some(cred)).await;
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);

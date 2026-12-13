@@ -245,6 +245,23 @@ async fn assert_openapi(address: SocketAddr) {
     assert_problem_openapi(&document);
     assert_list_openapi(&document);
     assert_device_openapi(&document);
+    assert_join_prompt_openapi(&document);
+}
+
+fn assert_join_prompt_openapi(document: &Value) {
+    let operation =
+        &document["paths"]["/v1/namespaces/{namespace}/spaces/{space}/join-prompt"]["get"];
+    assert!(
+        operation["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|parameter| parameter["name"] == "tool" && parameter["in"] == "query")
+    );
+    assert_eq!(
+        operation["responses"]["422"]["description"],
+        "validation.failed"
+    );
 }
 
 fn assert_device_openapi(document: &Value) {

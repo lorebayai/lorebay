@@ -281,6 +281,7 @@ async fn change_task_fails_when_task_belongs_to_another_party() {
     let (server, person, owner_agent) = setup().await;
     let bob = login(&server, "bob").await;
     space_member(&server, &person, Method::POST, "contributor").await;
+    create_space(&server, &bob, "Bob only", "Bob work").await;
     let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
     let alice_task = create(&server, &owner_agent, SPACE, "Alice task").await;
     let bob_task = create(&server, &bob_agent, SPACE, "Bob task").await;
@@ -300,7 +301,6 @@ async fn change_task_fails_when_task_belongs_to_another_party() {
     }
     assert_change_denied(&server, &owner_agent, &bob_task, json!({"state":"done"})).await;
     space_member(&server, &person, Method::DELETE, "").await;
-    create_space(&server, &bob, "Bob only", "Bob work").await;
     for tokens in [&bob, &bob_agent] {
         for task in [&alice_task, &bob_task] {
             assert_task_hidden(&server, tokens, task).await;
@@ -611,7 +611,7 @@ async fn assert_task_hidden(server: &Server, tokens: &Value, task: &Value) {
         let removed_agent = path_space == SPACE
             && decode_claims(tokens["access_token"].as_str().unwrap())["kind"] == "agent_sign_in";
         let (status, code) = if removed_agent {
-            (StatusCode::FORBIDDEN, "agent.disconnected")
+            (StatusCode::FORBIDDEN, "space.sponsor_removed")
         } else {
             (StatusCode::NOT_FOUND, code)
         };

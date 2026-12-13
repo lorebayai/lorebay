@@ -149,6 +149,7 @@ fn owner_membership(space: Uuid, person: Uuid) -> anyhow::Result<member::ActiveM
         role: Set("owner".to_owned()),
         created_at: Set(now),
         updated_at: Set(now),
+        ..Default::default()
     })
 }
 

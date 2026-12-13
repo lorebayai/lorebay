@@ -189,6 +189,7 @@ async fn verify_agent_token(parts: &VerifierParts, claims: Claims) -> Result<Opt
         claims,
         parts.clock.as_ref(),
         &parts.agent_timers,
+        &parts.server_words,
     )
     .await
     {

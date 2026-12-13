@@ -8,6 +8,18 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- MCP `create_space` creates a space for the named agent's sponsor, makes
+  that person Owner and admits the agent at the space's agent role. The
+  response includes session start and a canonical address; `short_link`
+  remains null until general short links are available.
+- Space join prompts offer connect steps for Claude app, ChatGPT, Claude
+  Code, Codex, Cursor, Copilot CLI, Gemini CLI and other tools. A named live
+  tool needs no step; omission selects the most recently used live tool,
+  or returns 422 listing the tools. Nothing is stored or remembered.
+  CLI `space join-prompt` adds `--tool`, `--prompt-only` and a terminal picker.
+- `agent disconnect` and `agent remove` accept `--sponsor` for callers with
+  `manage_agents`. Hosts can replace or suppress all five agent instruction
+  places through `ServerBuilder::server_words`.
 - Named agents join spaces through HTTP or MCP using a current space code,
   with sponsor consent for additional agents or connections and durable
   lead/Host approvals. Session start selects a carried identity and reads
@@ -153,6 +165,24 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** Agents with no active space receive 403 `agent.no_space`
+  for ordinary work. Session start, own status, joins, MCP space creation
+  and Host tools remain available. The first call after the last space's
+  departure consumes its sentence once, including a notice on allowed calls.
+  Space sponsor departures distinguish leaving from removal; org departures
+  name every carried agent and use the Host's bring-back sentence.
+- **Breaking:** Agent lists put live agents before those disconnected within
+  30 days, omit older disconnections and use a new cursor version. Agent
+  disconnect responses contain `outcome` and a full `agent`, disconnected,
+  including on a repeat. Another actor's disconnect notifies the sponsor;
+  the sponsor receives no receipt for their own action.
+- **Breaking:** Pending joins return their waiting sentence. Admission events
+  are `agent.ok_given` with `member.changed`, and declines are
+  `agent.declined` with `member.removed`. Joins record `member.joined`,
+  renames record `agent.renamed`, and agent membership events generate no
+  people-only space removal or role-change notices. Replayed authorization
+  codes end connections with `code_replayed`; connection endings and unused
+  moments remain audit only.
 - **Breaking:** CLI device approval returns all active namespaces,
   Personal first, then orgs by join time and tenant ID. Confirmation accepts
   a namespace slug and requires it when several namespaces are available.
@@ -558,6 +588,7 @@ that depends on a crate under `libs/rust/` can observe.
   including `access.role_not_allowed` for a refused role.
 - Session-start reads supported task details in bulk per space page while
   preserving task policy decisions, membership checks and outline cursors.
+  The built-in agent-space guard runs once in each page's read snapshot.
 - Pending agent joins remain decidable when their sponsor becomes a Viewer;
   departure still withdraws taskless knowledge requests. Oversized session
   keys on all MCP tools return a validation refusal, and concurrent
@@ -616,12 +647,44 @@ that depends on a crate under `libs/rust/` can observe.
   Hosts outside the HTTP router: `Something went wrong on <host>. Try again.`
   for `server.internal` and `<host> is busy. Try again in a moment.` for
   `server.timeout`, leaving other problem codes unchanged.
+- **Breaking:** Core permits any active space Owner or Admin to give or
+  decline the space's pending agent-join approval. Lead rotation still
+  routes the wait, and named Host approvals remain independent. Repeating
+  a person's OK cannot satisfy a second approval. Both HTTP decisions
+  continue to require a browser session.
 - **Breaking:** Core resolves namespace request keys across readable spaces
   before asking the Host caller policy once with the resolved request as target,
   as for an
   ID read. Missing or ambiguous keys answer not found or validation errors
   before that policy ask. Space file lists and reads and waiting-request lists
   and counts use the catalog names `list_files`, `get_file` and `list_requests`.
+- **Breaking:** `WebApiState` requires `live_agent_tools`. `SpaceJoinPrompt`
+  adds `connect_step` and `connected_tool`; `AgentAdmission` adds `status`.
+  `McpTool` adds an `origin`, and `Problem` and `ProblemDocument` add an
+  optional `suggestion`. HTTP and MCP slug conflicts preserve that suggestion.
+- **Breaking:** Core adds `CallerError::AgentNoSpace` and
+  `CallerError::AgentSponsorDeparted`, `SpaceAccessError::SponsorRemoved`,
+  `SpaceError::FeatureUnsupported` and `AgentMembershipError::InvalidTool`.
+  Auth adds `NamedAgentError::Departure` so an allowed call's refusal keeps
+  its once-only departure sentence and its original status, code and fields.
+  Emitted agent event kinds change as described above; consumers must update
+  their kind registrations.
+- **Breaking:** `CallerPolicy` sees `resolve_caller_namespace` for transport
+  routing and `get_request_arrivals` for internal arrival composition,
+  replacing the former `get_namespace` and `list_requests` read names there.
+  Client namespace and request reads retain their original names and guards.
+- Core adds `ServerWords`, `ServerWordPlace`, `ServerWordsInput`,
+  `LibrarySettings::server_words` and `personal_spaces_released`,
+  `NewSpace::from_mcp`, `create_space_for_agent`, `CreatedAgentSpace`,
+  `get_space_join_prompt_for_tool`, `remove_agent_for_sponsor` and its input.
+  Existing HTTP/CLI space creation still requires a summary.
+- Core adds a departure-notice table and nullable member departure fields.
+  `consume_departure_notice` commits consumption before business work;
+  Hosts surface its returned sentence. `read_agent_session_start_spaces`
+  serves session-start composition.
+  `LibraryState::permissions` reuses a Host's permission hook in an existing
+  transaction. `require_agent_space` serves Auth-owned operation boundaries.
+  `ServerBuilder::server_words` registers the same words for Core and Auth.
 - **Breaking:** Core rejects NUL bytes in `TaskTitle`, `TaskResult`,
   `CheckpointContent`, `TaskKeyword`, `TaskFilters`, `KnowledgeFilters`,
   `PersonRequestFilters`, `TaskChanges.state_reason` through `change_task`,

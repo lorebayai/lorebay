@@ -74,6 +74,12 @@ impl Outcome {
         outcome
     }
 
+    pub fn plain(text: String) -> Self {
+        let mut outcome = Self::new(json!(text), PlainText(text));
+        outcome.shape = JsonShape::Plain;
+        outcome
+    }
+
     pub fn completion(message: &'static str) -> Self {
         Self::new(
             json!({(DETAIL): message}),
@@ -104,6 +110,10 @@ impl Render for Table {
 
 pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<()> {
     let mut stdout = io::stdout().lock();
+    if matches!(outcome.shape, JsonShape::Plain) {
+        writeln!(stdout, "{}", outcome.human.human())?;
+        return Ok(());
+    }
     match mode {
         OutputMode::Human => {
             writeln!(stdout, "{}", outcome.human.human())?;
@@ -185,7 +195,17 @@ pub(crate) fn shell_word(text: &str) -> String {
 #[derive(Clone, Debug)]
 enum JsonShape {
     List,
+    Plain,
     Record,
+}
+
+#[derive(Clone, Debug)]
+struct PlainText(String);
+
+impl Render for PlainText {
+    fn human(&self) -> String {
+        multiline(&self.0)
+    }
 }
 
 const COLUMN_SEPARATOR: &str = "\t";

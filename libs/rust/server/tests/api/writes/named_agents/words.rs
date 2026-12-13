@@ -1,0 +1,662 @@
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use axum::http::{Method, StatusCode};
+use std::sync::{Arc, OnceLock};
+
+use futures_util::FutureExt;
+use lorebay_core::{
+    Caller, LibraryState, PageOptions, Refusal, RefusalKind, ServerWordPlace, ServerWords,
+    list_spaces,
+};
+use lorebay_mcp::{McpTool, McpToolFailure};
+use lorebay_web_api::WebApiState;
+use serde_json::{Value, json};
+
+use super::{browser_session, connection, join, json_call};
+use crate::auth_boundary::{mounted_body, mounted_request};
+use crate::helpers::{Fixture, sign_in_config, users_file_builder, write_users_file};
+use crate::listeners::{configure, serve};
+use crate::writes::{TestCallerPolicy, expect_json, signed_in_server};
+
+mod entitlements;
+use entitlements::ConfirmedCreate;
+
+#[tokio::test]
+async fn server_words_replace_agent_instructions_and_can_suppress_them() {
+    for empty in [false, true] {
+        word_case(empty).await;
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one configured-host flow through all five word places"
+)]
+async fn word_case(empty: bool) {
+    let mut fixture = Fixture::new().await;
+    drop(signed_in_server(&mut fixture).await);
+    let alice = sign_in_config(fixture.config.clone(), "alice")
+        .await
+        .unwrap();
+    let bob = sign_in_config(fixture.config.clone(), "bob").await.unwrap();
+    configure(&mut fixture.config);
+    let library = Arc::new(OnceLock::new());
+    let startup_library = library.clone();
+    let policy = Arc::new(TestCallerPolicy::default());
+    let entitlements = Arc::new(ConfirmedCreate::default());
+    let fail_extension_timeout = Arc::new(AtomicBool::new(false));
+    let (serving, (public, internal, _)) = serve(
+        users_file_builder(fixture.config.clone())
+            .server_words(words(empty))
+            .caller_policy(policy.clone())
+            .entitlements(entitlements.clone())
+            .mcp_tools(vec![spaces_tool(library, fail_extension_timeout.clone())])
+            .initialize(move |state| {
+                startup_library
+                    .set(state.library().clone())
+                    .map_err(|_| anyhow::anyhow!("library already set"))
+            }),
+    )
+    .await;
+    let addresses = (public.unwrap(), internal);
+    let space = json_call(
+        addresses.0,
+        ("POST", "/api/v1/namespaces/team/spaces"),
+        &alice,
+        json!({"name":"Words", "summary":"Host words"}),
+        201,
+    )
+    .await;
+    let path = format!(
+        "/v1/namespaces/team/spaces/{}/join-prompt?tool=claude-app",
+        space["slug"].as_str().unwrap()
+    );
+    let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
+    let step = prompt["connect_step"].as_str().unwrap();
+    assert_eq!(step.contains("host connect"), !empty);
+    assert!(!step.contains("internet over HTTPS"));
+    assert_eq!(step, step.trim_end());
+    let zero = connection(addresses, &alice, &prompt, "Empty tool").await;
+    let token = connection(addresses, &alice, &prompt, "One tool").await;
+    let first = json_call(
+        addresses.0,
+        ("GET", "/api/v1/namespaces/team/session-start"),
+        &token,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_word(&first["next_step"], empty, "host first alice true");
+    let joined = join(addresses.0, &token, &prompt, "Alpha", 200).await;
+    let id = joined["agent"]["id"].as_str().unwrap();
+    assert_ext_timeout(addresses.0, &token, &fail_extension_timeout, None).await;
+    control_refusals(addresses, (&alice, &bob), (&prompt, id), empty).await;
+    no_space_calls(addresses, (&alice, &token), (&prompt, id), empty).await;
+    confirmed_refusals(
+        addresses.0,
+        (&alice, &token),
+        (&policy, &entitlements),
+        empty,
+    )
+    .await;
+    join(addresses.0, &token, &prompt, "Alpha", 200).await;
+    remove(addresses.0, &alice, &prompt, id).await;
+    let notice = "alice disconnected Alpha from Words. To come back, paste its join prompt again.";
+    assert_ext_timeout(addresses.0, &token, &fail_extension_timeout, Some(notice)).await;
+    allowed_departures(addresses, (&alice, &token), (&prompt, id)).await;
+    let multi = two_agents(addresses, &alice, &prompt).await;
+    serving.abort();
+    let _ = serving.await;
+    fixture.config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "departed-users.json",
+        &["bob", "carol"],
+    ));
+    let router = users_file_builder(fixture.config.clone())
+        .server_words(words(empty))
+        .build()
+        .await
+        .unwrap();
+    for (token, names) in [
+        (&zero, "This tool"),
+        (&token, "Alpha"),
+        (&multi, "Beta and Gamma"),
+    ] {
+        org_departure(&router, token, names, empty).await;
+    }
+    fixture.close().await;
+}
+
+fn words(empty: bool) -> ServerWords {
+    ServerWords::default()
+        .entry(ServerWordPlace::FirstSpaceNextStep, move |input| {
+            (!empty).then(|| {
+                format!(
+                    "host first {} {}",
+                    input.sponsor, input.sponsor_can_create_spaces
+                )
+            })
+        })
+        .entry(ServerWordPlace::AgentNoSpace, move |input| {
+            (!empty).then(|| format!("host no space {} {}", input.agent, input.sponsor))
+        })
+        .entry(ServerWordPlace::JoinPromptConnectLine, move |input| {
+            (!empty).then(|| format!("host connect {} {}", input.tool, input.host))
+        })
+        .entry(ServerWordPlace::SponsorOnlyAgentControl, move |input| {
+            (!empty).then(|| format!("host control {} {}", input.action, input.sponsor))
+        })
+        .entry(ServerWordPlace::DepartedSponsorBringBack, move |input| {
+            (!empty).then(|| format!("host bring back {} to {}", input.sponsor, input.tenant))
+        })
+}
+
+fn assert_word(value: &Value, empty: bool, expected: &str) {
+    assert_eq!(value.as_str().unwrap(), if empty { "" } else { expected });
+}
+
+async fn control_refusals(
+    addresses: (SocketAddr, SocketAddr),
+    (alice, bob): (&str, &str),
+    (prompt, id): (&Value, &str),
+    empty: bool,
+) {
+    assert_hidden_sponsor(addresses.0, bob, prompt, id).await;
+    let path = format!("/api/v1/namespaces/team/agents/{id}/disconnect");
+    for bearer in [bob, alice] {
+        let refusal = json_call(
+            addresses.0,
+            ("POST", &path),
+            bearer,
+            json!({"confirm":true, "sponsor":"alice"}),
+            403,
+        )
+        .await;
+        assert_eq!(refusal["code"], "access.role_not_allowed");
+        assert_word(&refusal["detail"], empty, "host control disconnect alice");
+    }
+    let path = format!(
+        "/api/v1/namespaces/team/spaces/{}/agents/{id}",
+        prompt["space"]["id"].as_str().unwrap()
+    );
+    let refusal = json_call(
+        addresses.0,
+        ("DELETE", &path),
+        bob,
+        json!({"confirm":true, "sponsor":"alice"}),
+        403,
+    )
+    .await;
+    assert_eq!(refusal["code"], "access.role_not_allowed");
+    assert_word(&refusal["detail"], empty, "host control remove alice");
+    let preview = json_call(
+        addresses.0,
+        ("DELETE", &path),
+        alice,
+        json!({"sponsor":"alice"}),
+        403,
+    )
+    .await;
+    assert_eq!(preview["code"], "access.role_not_allowed");
+    assert_word(&preview["detail"], empty, "host control remove alice");
+}
+
+async fn assert_hidden_sponsor(public: SocketAddr, token: &str, prompt: &Value, id: &str) {
+    for (method, path) in [
+        (
+            "POST",
+            format!("/api/v1/namespaces/team/agents/{id}/disconnect"),
+        ),
+        (
+            "DELETE",
+            format!(
+                "/api/v1/namespaces/team/spaces/{}/agents/{id}",
+                prompt["space"]["id"].as_str().unwrap()
+            ),
+        ),
+    ] {
+        let error = json_call(
+            public,
+            (method, &path),
+            token,
+            json!({"confirm":true, "sponsor":"carol"}),
+            404,
+        )
+        .await;
+        assert_eq!(error["code"], "not_found.generic");
+        let detail = error["detail"].as_str().unwrap();
+        for private in ["alice", "Alpha", prompt["space"]["name"].as_str().unwrap()] {
+            assert!(!detail.contains(private), "{error}");
+        }
+    }
+}
+
+async fn remove(public: SocketAddr, person: &str, prompt: &Value, id: &str) {
+    json_call(
+        public,
+        (
+            "DELETE",
+            &format!(
+                "/api/v1/namespaces/team/spaces/{}/agents/{id}",
+                prompt["space"]["id"].as_str().unwrap()
+            ),
+        ),
+        person,
+        json!({"confirm":true}),
+        200,
+    )
+    .await;
+}
+
+async fn no_space_calls(
+    addresses: (SocketAddr, SocketAddr),
+    (person, token): (&str, &str),
+    (prompt, id): (&Value, &str),
+    empty: bool,
+) {
+    remove(addresses.0, person, prompt, id).await;
+    for route in ["spaces", "agents"] {
+        let foreign = json_call(
+            addresses.0,
+            ("GET", &format!("/api/v1/namespaces/other-org/{route}")),
+            token,
+            Value::Null,
+            404,
+        )
+        .await;
+        assert_eq!(foreign["code"], "not_found.generic");
+    }
+    let start = json_call(
+        addresses.0,
+        ("GET", "/api/v1/namespaces/team/session-start"),
+        token,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert!(
+        start["notice"]
+            .as_str()
+            .unwrap()
+            .contains("disconnected Alpha")
+    );
+    assert_word(&start["next_step"], empty, "host first alice true");
+    for _ in 0..2 {
+        let refused = json_call(
+            addresses.0,
+            ("GET", "/api/v1/namespaces/team/spaces"),
+            token,
+            Value::Null,
+            403,
+        )
+        .await;
+        assert_eq!(refused["code"], "agent.no_space");
+        assert_word(&refused["detail"], empty, "host no space Alpha alice");
+    }
+}
+
+async fn confirmed_refusals(
+    public: SocketAddr,
+    (person, token): (&str, &str),
+    (policy, entitlements): (&TestCallerPolicy, &ConfirmedCreate),
+    empty: bool,
+) {
+    policy.deny_create_spaces.store(true, Ordering::SeqCst);
+    let start = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team/session-start"),
+        token,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_word(&start["next_step"], empty, "host first alice false");
+    let refused = mcp(public, token, "create_space", json!({"name":"Refused"})).await;
+    assert_eq!(refused["structuredContent"]["code"], "test.create_refused");
+    policy.deny_create_spaces.store(false, Ordering::SeqCst);
+    assert_preview_refusal(public, token, entitlements, empty).await;
+    for kind in [RefusalKind::Limit, RefusalKind::Rule] {
+        *entitlements.refusal.lock().unwrap() = Some(
+            Refusal::builder()
+                .kind(kind)
+                .code("test.confirmed_refused")
+                .sentence("Confirmed creation is refused.")
+                .build(),
+        );
+        let start = json_call(
+            public,
+            ("GET", "/api/v1/namespaces/team/session-start"),
+            token,
+            Value::Null,
+            200,
+        )
+        .await;
+        assert_word(&start["next_step"], empty, "host first alice true");
+        let refused = mcp(public, token, "create_space", json!({"name":"Refused"})).await;
+        assert_eq!(refused["isError"], true);
+        assert_eq!(
+            refused["structuredContent"]["code"],
+            "test.confirmed_refused"
+        );
+        assert_eq!(
+            refused["structuredContent"]["message"],
+            "Confirmed creation is refused."
+        );
+    }
+    *entitlements.refusal.lock().unwrap() = None;
+    let spaces = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team/spaces"),
+        person,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(spaces["items"].as_array().unwrap().len(), 1);
+}
+
+async fn assert_preview_refusal(
+    public: SocketAddr,
+    token: &str,
+    entitlements: &ConfirmedCreate,
+    empty: bool,
+) {
+    *entitlements.preview_refusal.lock().unwrap() = Some(
+        Refusal::builder()
+            .kind(RefusalKind::Rule)
+            .code("test.preview_refused")
+            .sentence("Creation is unavailable.")
+            .build(),
+    );
+    let start = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team/session-start"),
+        token,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_word(&start["next_step"], empty, "host first alice false");
+    *entitlements.preview_refusal.lock().unwrap() = None;
+}
+
+async fn allowed_departures(
+    addresses: (SocketAddr, SocketAddr),
+    (person, token): (&str, &str),
+    (prompt, id): (&Value, &str),
+) {
+    join(addresses.0, token, prompt, "Alpha", 200).await;
+    remove(addresses.0, person, prompt, id).await;
+    renamed_departure(addresses.0, token, prompt, id).await;
+    join(addresses.0, token, prompt, "Alpha", 200).await;
+    remove(addresses.0, person, prompt, id).await;
+    for exit_code in [3, 1] {
+        let refused = json_call(
+            addresses.0,
+            ("GET", "/api/v1/namespaces/team/agents"),
+            token,
+            Value::Null,
+            403,
+        )
+        .await;
+        let expected = if exit_code == 3 {
+            "agent.disconnected"
+        } else {
+            "agent.no_space"
+        };
+        assert_eq!(refused["code"], expected);
+        assert_eq!(refused["exit_code"], exit_code);
+    }
+    join(addresses.0, token, prompt, "Alpha", 200).await;
+    remove(addresses.0, person, prompt, id).await;
+    refused_join_notice(addresses.0, token, prompt).await;
+    join(addresses.0, token, prompt, "Alpha", 200).await;
+    remove(addresses.0, person, prompt, id).await;
+    let host = mcp(addresses.0, token, "ref_spaces", json!({})).await;
+    assert_eq!(host["structuredContent"]["code"], "agent.no_space");
+    assert!(host["structuredContent"]["notice"].is_string());
+    let again = mcp(addresses.0, token, "ref_spaces", json!({})).await;
+    assert!(again["structuredContent"].get("notice").is_none());
+    join(addresses.0, token, prompt, "Alpha", 200).await;
+    remove(addresses.0, person, prompt, id).await;
+    let status_path = format!("/api/v1/namespaces/team/agents/{id}");
+    let status = json_call(addresses.0, ("GET", &status_path), token, Value::Null, 200).await;
+    assert!(status["notice"].is_string());
+    let status = json_call(addresses.0, ("GET", &status_path), token, Value::Null, 200).await;
+    assert!(status.get("notice").is_none());
+    let joined = join(addresses.0, token, prompt, "Alpha", 200).await;
+    assert!(joined.get("notice").is_none());
+    remove(addresses.0, person, prompt, id).await;
+    let joined = join(addresses.0, token, prompt, "Alpha", 200).await;
+    assert!(joined["notice"].is_string());
+    remove(addresses.0, person, prompt, id).await;
+    let created = mcp(
+        addresses.0,
+        token,
+        "create_space",
+        json!({"name":"Agent's home"}),
+    )
+    .await;
+    assert_eq!(created["isError"], false);
+    assert!(created["structuredContent"]["notice"].is_string());
+    assert_eq!(created["structuredContent"]["space"]["role"], "contributor");
+}
+
+async fn assert_ext_timeout(
+    public: SocketAddr,
+    token: &str,
+    flag: &AtomicBool,
+    notice: Option<&str>,
+) {
+    flag.store(true, Ordering::SeqCst);
+    let res = super::mcp_tool_call(public, token, "ref_spaces", json!({})).await;
+    flag.store(false, Ordering::SeqCst);
+    assert!(!res.contains("HOST_EXTENSION_TIMEOUT_MARKER"), "{res}");
+    super::assert_timeout_response(&res, notice);
+}
+
+async fn renamed_departure(public: SocketAddr, token: &str, prompt: &Value, id: &str) {
+    let path = format!(
+        "/api/v1/namespaces/team/spaces/{}/join",
+        prompt["space"]["id"].as_str().unwrap()
+    );
+    for first in [true, false] {
+        let refused = json_call(
+            public,
+            ("POST", &path),
+            token,
+            json!({"name":"Alpha renamed", "code":prompt["join_code"], "rename_of":id}),
+            422,
+        )
+        .await;
+        assert_eq!(refused["code"], "validation.failed");
+        assert_eq!(refused["exit_code"], 2);
+        assert_eq!(refused["errors"][0]["field"], "code");
+        assert_eq!(refused["errors"][0]["code"], "invalid");
+        assert_eq!(
+            refused["detail"]
+                .as_str()
+                .unwrap()
+                .contains("disconnected Alpha"),
+            first
+        );
+    }
+    let joined = join(public, token, prompt, "Alpha", 200).await;
+    assert!(joined.get("notice").is_none());
+}
+
+async fn refused_join_notice(public: SocketAddr, token: &str, prompt: &Value) {
+    let path = format!(
+        "/api/v1/namespaces/team/spaces/{}/join",
+        prompt["space"]["id"].as_str().unwrap()
+    );
+    for first in [true, false] {
+        let refused = json_call(
+            public,
+            ("POST", &path),
+            token,
+            json!({"name":"Alpha", "code":"invalid-code"}),
+            409,
+        )
+        .await;
+        assert_eq!(refused["code"], "space.join_code_invalid");
+        assert_eq!(refused["exit_code"], 1);
+        assert_eq!(
+            refused["detail"]
+                .as_str()
+                .unwrap()
+                .contains("disconnected Alpha"),
+            first
+        );
+    }
+}
+
+async fn two_agents(addresses: (SocketAddr, SocketAddr), alice: &str, prompt: &Value) -> String {
+    let token = connection(addresses, alice, prompt, "Many tool").await;
+    let beta = join(addresses.0, &token, prompt, "Beta", 200).await;
+    let pending = join(addresses.0, &token, prompt, "Gamma", 202).await;
+    let short = pending["short_link"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let browser = browser_session(addresses.1, "alice").await;
+    let request = json_call(
+        addresses.1,
+        ("GET", &format!("/v1/namespaces/team/links/{short}")),
+        &browser,
+        Value::Null,
+        200,
+    )
+    .await;
+    let confirmed = json_call(
+        addresses.1,
+        ("POST", "/v1/namespaces/team/sign-ins"),
+        &browser,
+        json!({"request":request["request"],"decision":"connect","name":"Gamma","posts":false}),
+        200,
+    )
+    .await;
+    create_selected_space(
+        addresses.0,
+        &token,
+        beta["agent"]["id"].as_str().unwrap(),
+        confirmed["join"]["agent"]["id"].as_str().unwrap(),
+    )
+    .await;
+    token
+}
+
+async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, default: &str) {
+    let bound = mcp(
+        public,
+        token,
+        "get_session_start",
+        json!({"agent_id":default}),
+    )
+    .await;
+    assert_eq!(bound["isError"], false, "{bound}");
+    assert_eq!(bound["structuredContent"]["agent"]["id"], default);
+    let created = mcp(
+        public,
+        token,
+        "create_space",
+        json!({"agent_id":selected,"name":"Beta board"}),
+    )
+    .await;
+    assert_eq!(created["isError"], false);
+    let result = &created["structuredContent"];
+    assert_eq!(result["session_start"]["agent"]["id"], selected);
+    assert!(
+        result["session_start"]["spaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|space| space["id"] == result["space"]["id"])
+    );
+    let unchanged = mcp(public, token, "get_session_start", json!({})).await;
+    assert_eq!(unchanged["structuredContent"]["agent"]["id"], default);
+}
+
+async fn org_departure(router: &axum::Router, token: &str, names: &str, empty: bool) {
+    let refusal = expect_json(
+        router,
+        (Method::GET, "/api/v1/namespaces/team/session-start"),
+        None,
+        (Some(token), None),
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+    assert_eq!(refusal["code"], "agent_sign_in.ended");
+    let sentence = refusal["detail"].as_str().unwrap();
+    assert!(sentence.contains("alice was removed from "));
+    let ending = if empty { "." } else { "; host bring back" };
+    assert!(
+        sentence.contains(&format!("{names} can't work there now{ending}")),
+        "{sentence}"
+    );
+    assert_eq!(sentence.contains("host bring back alice to "), !empty);
+    assert!(!sentence.contains("a Server admin"));
+}
+
+fn spaces_tool(library: Arc<OnceLock<LibraryState>>, fail_timeout: Arc<AtomicBool>) -> McpTool {
+    McpTool::builder()
+        .name("ref_spaces")
+        .description("Read the caller's Core spaces.")
+        .input_schema(
+            json!({"type":"object","properties":{},"additionalProperties":false})
+                .as_object()
+                .cloned()
+                .unwrap(),
+        )
+        .handler(Arc::new(move |caller: Caller, _: Value| {
+            let library = library.clone();
+            let fail_timeout = fail_timeout.clone();
+            async move {
+                if fail_timeout.load(Ordering::SeqCst) {
+                    return Err(McpToolFailure::builder()
+                        .code("server.timeout")
+                        .detail("HOST_EXTENSION_TIMEOUT_MARKER")
+                        .build()
+                        .into());
+                }
+                let page = list_spaces(
+                    library.get().unwrap(),
+                    &caller,
+                    PageOptions::builder()
+                        .page_size(25_u64)
+                        .cursor(None)
+                        .build(),
+                )
+                .await?;
+                Ok(json!({"items":page.items,"next_cursor":page.next_cursor}))
+            }
+            .boxed()
+        }))
+        .build()
+}
+
+pub(super) async fn mcp(public: SocketAddr, token: &str, name: &str, arguments: Value) -> Value {
+    let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments,"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"Host scenario","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}});
+    let headers = format!(
+        "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: {name}\r\n"
+    );
+    let response = mounted_body(
+        &mounted_request(
+            public,
+            (
+                "POST",
+                "/mcp/team",
+                Some(token),
+                &headers,
+                &body.to_string(),
+            ),
+        )
+        .await,
+        200,
+    );
+    assert!(response.get("error").is_none(), "{response}");
+    response["result"].clone()
+}

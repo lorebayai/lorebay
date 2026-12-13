@@ -1,6 +1,7 @@
+mod words;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lorebay_core::{Allowance, Refusal, RefusalKind};
 use serde_json::{Value, json};
@@ -35,13 +36,15 @@ async fn named_agents_follow_host_policy_and_all_required_approvals() {
     )
     .await;
     let path = format!(
-        "/v1/namespaces/team/spaces/{}/join-prompt",
+        "/v1/namespaces/team/spaces/{}/join-prompt?tool=other",
         space["slug"].as_str().unwrap()
     );
     let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
     tool_timeouts(addresses, &alice, &prompt, &policy).await;
     refused_continuations(addresses, &alice, &prompt, &policy).await;
     refused_second_agent(addresses, &alice, &prompt, &policy).await;
+    *policy.join.lock().unwrap() = None;
+    approval_disconnect_race(addresses, &alice, &prompt).await;
     required_approvals(addresses, &alice, &prompt, &policy).await;
     serving.abort();
     let _ = serving.await;
@@ -67,6 +70,7 @@ async fn tool_timeouts(
             "get_session_start",
             json!({"agent_id":joined["agent"]["id"],"session_id":"timeout-session"}),
         ),
+        ("create_space", json!({"name":"Timeout space"})),
     ] {
         let response = mcp_tool_call(addresses.0, &token, name, arguments).await;
         responses.push((name, response));
@@ -75,31 +79,30 @@ async fn tool_timeouts(
     assert!(
         responses
             .iter()
-            .all(|(_, response)| response.starts_with("HTTP/1.1 503 ")),
-        "{responses:?}"
+            .all(|(_, r)| r.starts_with("HTTP/1.1 503 "))
     );
     for (_, response) in responses {
         assert_eq!(mounted_body(&response, 503)["code"], "server.timeout");
     }
-    policy.fail_session_spaces.store(true, Ordering::SeqCst);
-    let failed = mcp_tool_call(
+    assert_internal_mcp_failure(
         addresses.0,
         &token,
-        "get_session_start",
-        json!({"agent_id": joined["agent"]["id"]}),
+        &policy.fail_session_spaces,
+        (
+            "get_session_start",
+            json!({"agent_id": joined["agent"]["id"]}),
+        ),
+        "Something went wrong on Lorebay. Try again.",
     )
     .await;
-    policy.fail_session_spaces.store(false, Ordering::SeqCst);
-    let body = mounted_body(&failed, 200);
-    assert_eq!(body["result"]["isError"], true, "{body}");
-    let structured = &body["result"]["structuredContent"];
-    assert_eq!(structured["code"], "server.internal", "{body}");
-    assert_eq!(
-        structured["message"], "Something went wrong on Lorebay. Try again.",
-        "{body}"
-    );
-    assert_eq!(structured["errors"], json!([]), "{body}");
-    assert!(!failed.contains(PRIVATE_SESSION_POLICY_CAUSE), "{failed}");
+    assert_internal_mcp_failure(
+        addresses.0,
+        &token,
+        &policy.fail_create_space,
+        ("create_space", json!({"name":"Failed space"})),
+        "Internal Server Error",
+    )
+    .await;
     policy.deny_session_work.store(true, Ordering::SeqCst);
     let refused = json_call(
         addresses.0,
@@ -111,6 +114,109 @@ async fn tool_timeouts(
     .await;
     assert_eq!(refused["code"], "test.policy_refused");
     policy.deny_session_work.store(false, Ordering::SeqCst);
+    assert_noticed_timeout((addresses.0, person, &token), (prompt, &joined), policy).await;
+}
+
+async fn assert_noticed_timeout(
+    (public, person, tok): (SocketAddr, &str, &str),
+    (prompt, joined): (&Value, &Value),
+    policy: &TestCallerPolicy,
+) {
+    let sp = prompt["space"]["id"].as_str().unwrap();
+    let wk = joined["agent"]["id"].as_str().unwrap();
+    let rm = format!("/api/v1/namespaces/team/spaces/{sp}/agents/{wk}");
+    let ss = "/api/v1/namespaces/team/session-start";
+    let jpath = format!("/api/v1/namespaces/team/spaces/{sp}/join");
+    let jbody = json!({"name": "Timeout worker", "code": prompt["join_code"]});
+    let ok = json!({"confirm": true});
+    let space = prompt["space"]["name"].as_str().unwrap();
+    let expected = format!(
+        "alice disconnected Timeout worker from {space}. To come back, paste its join prompt again."
+    );
+    for (rejoin, kind) in [(false, 0), (true, 1), (true, 2)] {
+        if rejoin {
+            join(public, tok, prompt, "Timeout worker", 200).await;
+        }
+        json_call(public, ("DELETE", &rm), person, ok.clone(), 200).await;
+        policy.slow_agent_write.store(true, Ordering::SeqCst);
+        let res = match kind {
+            0 => mcp_tool_call(public, tok, "create_space", json!({"name": "Slow"})).await,
+            1 => mcp_tool_call(public, tok, "join_space", jbody.clone()).await,
+            _ => {
+                let (hdr, body) = ("Content-Type: application/json\r\n", jbody.to_string());
+                mounted_request(public, ("POST", &jpath, Some(tok), hdr, &body)).await
+            }
+        };
+        policy.slow_agent_write.store(false, Ordering::SeqCst);
+        assert_timeout_response(&res, Some(&expected));
+        assert!(json_call(public, ("GET", ss), tok, Value::Null, 200).await["notice"].is_null());
+    }
+    let msg = "Something went wrong on Lorebay. Try again.";
+    for mcp_call in [false, true] {
+        join(public, tok, prompt, "Timeout worker", 200).await;
+        json_call(public, ("DELETE", &rm), person, ok.clone(), 200).await;
+        policy.fail_session_spaces.store(true, Ordering::SeqCst);
+        let res = if mcp_call {
+            mcp_tool_call(public, tok, "get_session_start", json!({"agent_id": wk})).await
+        } else {
+            mounted_request(public, ("GET", ss, Some(tok), "", "")).await
+        };
+        policy.fail_session_spaces.store(false, Ordering::SeqCst);
+        assert!(!res.contains(PRIVATE_SESSION_POLICY_CAUSE), "{res}");
+        if mcp_call {
+            let c = &mounted_body(&res, 200)["result"]["structuredContent"];
+            assert_eq!(
+                (&c["code"], &c["message"]),
+                (&json!("server.internal"), &json!(msg))
+            );
+            assert_eq!(c["notice"], expected);
+        } else {
+            let b = mounted_body(&res, 500);
+            assert_eq!(
+                (&b["code"], &b["exit_code"]),
+                (&json!("server.internal"), &json!(8))
+            );
+            assert_eq!(b["detail"], format!("{expected} {msg}"));
+        }
+        assert!(json_call(public, ("GET", ss), tok, Value::Null, 200).await["notice"].is_null());
+    }
+}
+
+fn assert_timeout_response(res: &str, notice: Option<&str>) {
+    assert!(res.starts_with("HTTP/1.1 503 "), "{res}");
+    assert!(res.to_ascii_lowercase().contains("\r\nretry-after: 1\r\n"));
+    assert!(!res.contains("sqlite") && !res.contains(PRIVATE_SESSION_POLICY_CAUSE));
+    let b = mounted_body(res, 503);
+    assert_eq!(b["code"], "server.timeout", "{b}");
+    match notice {
+        Some(s) => {
+            let detail = format!("{s} Lorebay is busy. Try again in a moment.");
+            assert_eq!((&b["exit_code"], &b["detail"]), (&json!(8), &json!(detail)));
+        }
+        None => assert!(b.get("detail").is_none() && b.get("exit_code").is_none()),
+    }
+}
+
+async fn assert_internal_mcp_failure(
+    public: SocketAddr,
+    token: &str,
+    flag: &AtomicBool,
+    (name, arguments): (&str, Value),
+    message: &str,
+) {
+    flag.store(true, Ordering::SeqCst);
+    let response = mcp_tool_call(public, token, name, arguments).await;
+    flag.store(false, Ordering::SeqCst);
+    let body = mounted_body(&response, 200);
+    assert_eq!(body["result"]["isError"], true, "{body}");
+    let structured = &body["result"]["structuredContent"];
+    assert_eq!(structured["code"], "server.internal", "{body}");
+    assert_eq!(structured["message"], message, "{body}");
+    assert_eq!(structured["errors"], json!([]), "{body}");
+    assert!(
+        !response.contains(PRIVATE_SESSION_POLICY_CAUSE),
+        "{response}"
+    );
 }
 
 async fn mcp_tool_call(public: SocketAddr, token: &str, name: &str, arguments: Value) -> String {
@@ -438,6 +544,87 @@ async fn required_approvals(
     )
     .await;
     assert_eq!(approved["state"], "active");
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one approval/disconnect race with serial-state and dead-token readback"
+)]
+async fn approval_disconnect_race(
+    addresses: (SocketAddr, SocketAddr),
+    sponsor: &str,
+    prompt: &Value,
+) {
+    json_call(
+        addresses.0,
+        (
+            "PATCH",
+            &format!(
+                "/api/v1/namespaces/team/spaces/{}",
+                prompt["space"]["id"].as_str().unwrap()
+            ),
+        ),
+        sponsor,
+        json!({"agent_ok":true}),
+        200,
+    )
+    .await;
+    let token = connection(addresses, sponsor, prompt, "Racing approval tool").await;
+    let pending = join(addresses.0, &token, prompt, "Racing worker", 202).await;
+    let agent = pending["agent"]["id"].as_str().unwrap();
+    let browser = browser_session(addresses.1, "alice").await;
+    let approve_path = format!("/v1/namespaces/team/agents/{agent}/ok");
+    let disconnect_path = format!("/v1/namespaces/team/agents/{agent}/disconnect");
+    let approve_body = json!({"space":prompt["space"]["id"]}).to_string();
+    let disconnect_body = json!({"confirm":true}).to_string();
+    let (approved, disconnected) = tokio::join!(
+        mounted_request(
+            addresses.1,
+            (
+                "POST",
+                &approve_path,
+                Some(&browser),
+                "Content-Type: application/json\r\n",
+                &approve_body
+            )
+        ),
+        mounted_request(
+            addresses.1,
+            (
+                "POST",
+                &disconnect_path,
+                Some(sponsor),
+                "Content-Type: application/json\r\n",
+                &disconnect_body
+            )
+        ),
+    );
+    assert!(
+        approved.starts_with("HTTP/1.1 200 ") || approved.starts_with("HTTP/1.1 404 "),
+        "{approved}"
+    );
+    assert_eq!(
+        mounted_body(&disconnected, 200)["agent"]["state"],
+        "disconnected"
+    );
+    let history = json_call(
+        addresses.0,
+        ("GET", &format!("/api/v1/namespaces/team/agents/{agent}")),
+        sponsor,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(history["state"], "disconnected");
+    let ended = json_call(
+        addresses.0,
+        ("GET", "/api/v1/namespaces/team/session-start"),
+        &token,
+        Value::Null,
+        401,
+    )
+    .await;
+    assert_eq!(ended["code"], "agent_sign_in.ended");
 }
 
 async fn browser_session(internal: SocketAddr, username: &str) -> String {

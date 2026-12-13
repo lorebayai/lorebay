@@ -104,6 +104,13 @@ pub(super) struct InboxHarness {
 
 impl InboxHarness {
     pub async fn new(db: &TestDatabase) -> Result<Self> {
+        Self::with_policy(db, Arc::new(lorebay_core::AllowAll)).await
+    }
+
+    pub async fn with_policy(
+        db: &TestDatabase,
+        policy: Arc<dyn lorebay_core::CallerPolicy>,
+    ) -> Result<Self> {
         let directory = Arc::new(tempfile::tempdir()?);
         let tenant = Uuid::now_v7();
         let host = Arc::new(InboxHost {
@@ -111,7 +118,7 @@ impl InboxHarness {
             database: db.database.clone(),
             accounts: Arc::default(),
         });
-        let library = inbox_library(host.clone())?;
+        let library = inbox_library(host.clone(), policy)?;
         let details = TenantDetails::new("Team".into(), TenantSlug::try_from("team".to_owned())?)?;
         library
             .run_write(async |write| {
@@ -532,6 +539,7 @@ async fn inbox_auth(
     parts.insert(default_sign_up_policy(&config));
     parts.insert(org.clone());
     parts.insert(verifier.database.clone());
+    parts.insert(verifier.database.connection().clone());
     parts.insert(library);
     parts.insert(ErasureRegistry::new(
         lorebay_storage::purge_functions(),
@@ -548,11 +556,18 @@ async fn inbox_auth(
     parts.insert(Arc::new(
         Identity::new(&config, bases.api.as_str(), &parts, org).await?,
     ));
-    parts.insert(verifier as Arc<dyn TokenVerifier>);
+    let server = lorebay_auth::token_verifier(&parts)?;
+    parts.insert(Arc::new(InboxTokens {
+        host: verifier,
+        server,
+    }) as Arc<dyn TokenVerifier>);
     lorebay_auth::state(&parts)
 }
 
-fn inbox_library(host: Arc<InboxHost>) -> Result<LibraryState> {
+fn inbox_library(
+    host: Arc<InboxHost>,
+    policy: Arc<dyn lorebay_core::CallerPolicy>,
+) -> Result<LibraryState> {
     Ok(LibraryState::new(
         LibrarySettings::builder()
             .web_base("http://localhost")
@@ -564,6 +579,7 @@ fn inbox_library(host: Arc<InboxHost>) -> Result<LibraryState> {
             .build(),
         LibraryInterfaces::builder()
             .caller(Arc::new(UnusedInboxPort))
+            .caller_policy(policy)
             .database(host)
             .build(),
     ))
@@ -601,6 +617,25 @@ impl UsersFileAccountMap for InboxHost {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(name.to_owned(), account);
         Box::pin(ready(Ok(())))
+    }
+}
+
+struct InboxTokens {
+    host: Arc<InboxHost>,
+    server: Arc<dyn TokenVerifier>,
+}
+
+impl TokenVerifier for InboxTokens {
+    fn capabilities(&self) -> TokenVerifierCapabilities {
+        self.server.capabilities()
+    }
+
+    fn verify<'a>(&'a self, bearer: &'a Secret<String>) -> BoxFuture<'a, Result<Option<Verified>>> {
+        if bearer.expose().contains(':') {
+            self.host.verify(bearer)
+        } else {
+            self.server.verify(bearer)
+        }
     }
 }
 

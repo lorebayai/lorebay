@@ -48,6 +48,8 @@ pub enum SpaceError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("Personal spaces are not released on this server.")]
+    FeatureUnsupported,
     #[error(transparent)]
     Input(#[from] SpaceInputError),
     #[error(transparent)]
@@ -68,6 +70,7 @@ impl SpaceError {
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
+            Self::FeatureUnsupported => "server.feature_unsupported",
             Self::Input(_) => "request.invalid_body",
             Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
             Self::SlugTaken { .. } => "space.slug_taken",
@@ -126,6 +129,19 @@ pub struct NewSpace {
 }
 
 impl NewSpace {
+    /// MCP creation needs only a name and optional slug; HTTP and CLI creation still require a summary.
+    pub fn from_mcp(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
+        validate_field("name", &name, SPACE_NAME_MAX_BYTES)?;
+        let slug = slug.map_or_else(|| slug_from_name(&name), checked_slug)?;
+        Ok(Self {
+            name,
+            summary: String::new(),
+            slug,
+            agent_ok: false,
+            agent_role: SpaceRole::Contributor,
+        })
+    }
+
     pub fn new(
         name: String,
         summary: String,
@@ -320,10 +336,28 @@ pub async fn list_spaces(
     caller: &Caller,
     options: PageOptions,
 ) -> Result<Page<Space>, SpaceError> {
+    space_page(state, caller, options, "list_spaces").await
+}
+
+/// Reads spaces while composing the agent's allowed session-start response.
+pub async fn read_agent_session_start_spaces(
+    state: &LibraryState,
+    caller: &Caller,
+    options: PageOptions,
+) -> Result<Page<Space>, SpaceError> {
+    space_page(state, caller, options, "get_session_start").await
+}
+
+async fn space_page(
+    state: &LibraryState,
+    caller: &Caller,
+    options: PageOptions,
+    operation: &'static str,
+) -> Result<Page<Space>, SpaceError> {
     options.validate()?;
     let position = space_position(caller, &options)?;
     state
-        .run_read(caller, "list_spaces", CallTarget::None, async |handle| {
+        .run_read(caller, operation, CallTarget::None, async |handle| {
             handle.check_live_tenant(&caller.tenant_id).await?;
             let caller_person = name_for(handle, caller).await?;
             let request = MembershipPage {
@@ -599,6 +633,7 @@ async fn insert_owner(
             role: Set(SpaceRole::Owner.as_str().to_owned()),
             created_at: Set(stored_time(now)?),
             updated_at: Set(stored_time(now)?),
+            ..Default::default()
         })
         .await?;
     Ok(())
@@ -689,4 +724,56 @@ fn validate_field(
         return Err(SpaceInputError::TooLong(field, max_bytes));
     }
     Ok(())
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct CreatedAgentSpace {
+    #[serde(flatten)]
+    pub space: Space,
+    pub address: String,
+    pub short_link: Option<String>,
+}
+
+/// Creates a space for the sponsor and immediately admits the named agent at its agent role.
+pub async fn create_space_for_agent(
+    state: &LibraryState,
+    caller: &Caller,
+    input: NewSpace,
+) -> Result<CreatedAgentSpace, SpaceError> {
+    caller.agent()?;
+    if caller.tenant_kind == crate::TenantKind::Personal
+        && !state.settings().personal_spaces_released
+    {
+        return Err(SpaceError::FeatureUnsupported);
+    }
+    state
+        .run_write(async |write| {
+            write.begin_space_for_agent(caller).await??;
+            let (space, _) = create_begun_space(write, caller, input).await?;
+            let stored = SpaceRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .by_id(&space.id)
+                .await?
+                .ok_or(SpaceAccessError::NotFound)?;
+            super::agent_members::admit_created_agent(write, caller, stored)
+                .await
+                .map_err(anyhow::Error::from)?;
+            let tenant = crate::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
+                .await?
+                .remove(&caller.tenant_id)
+                .ok_or(TenantError::NotFound)?;
+            Ok(CreatedAgentSpace {
+                address: format!(
+                    "{}/{}/spaces/{}",
+                    state.settings().web_base.trim_end_matches('/'),
+                    tenant.slug,
+                    space.slug
+                ),
+                short_link: None,
+                space,
+            })
+        })
+        .await
 }

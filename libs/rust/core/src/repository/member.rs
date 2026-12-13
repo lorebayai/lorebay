@@ -153,6 +153,26 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn end_agents_with_cause(
+        &self,
+        ids: &[Uuid],
+        cause: &str,
+        actor: Option<String>,
+        now: i64,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::State, Expr::value("removed"))
+            .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
+            .col_expr(Column::RemovedCause, Expr::value(cause))
+            .col_expr(Column::RemovedActorName, Expr::value(actor))
+            .col_expr(Column::RemovedAt, Expr::value(stored_time(now)?))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(Column::AgentId.is_not_null())
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn end_agents(&self, ids: &[Uuid], now: i64) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(Column::State, Expr::value("removed"))

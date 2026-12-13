@@ -227,7 +227,7 @@ async fn agent_disconnect_sends_confirmed_control_body() {
         .run(&["agent", "disconnect", &id, "--yes", "--json"])
         .await;
     assert_success(&output);
-    assert_eq!(body(&output)["agents"][0]["id"], id);
+    assert_eq!(body(&output)["agent"]["id"], id);
     let requests = proxy.requests.lock().await;
     assert_eq!(requests.len(), 1);
     assert_eq!(

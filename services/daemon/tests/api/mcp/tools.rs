@@ -92,6 +92,7 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
     assert_eq!(rows.len(), 3);
     rows.sort_by_key(Value::to_string);
     assert_eq!(rows, vec![json!("second"), json!("team"), json!("third")]);
+    assert_agent_creation(&server, &person, &agent).await;
     for arguments in [
         json!({"page_size":0}),
         json!({"page_size":101}),
@@ -125,6 +126,10 @@ async fn call_create_task_returns_task_id_and_key() {
     let empty = call(&server, &agent, "get_session_start", json!({})).await;
     assert!(empty["connection"].is_string());
     assert!(empty.get("agent").is_none());
+    assert_eq!(
+        call_error(&server, &agent, "create_space", json!({"name":"Unjoined"})).await["code"],
+        "agent.not_named"
+    );
     let refused = call_error(
         &server,
         &agent,
@@ -136,7 +141,7 @@ async fn call_create_task_returns_task_id_and_key() {
     let prompt = list_page(
         &server,
         &person,
-        &format!("{}/join-prompt", namespace_space_path(SPACE)),
+        &format!("{}/join-prompt?tool=other", namespace_space_path(SPACE)),
         &[],
     )
     .await;
@@ -308,6 +313,101 @@ async fn assert_multi_agent_selection(
     )
     .await;
     assert_eq!(selected["agent"]["id"], joined["agent"]["id"]);
+
+    let disconnected = request(
+        server,
+        person,
+        Method::POST,
+        &format!(
+            "{}/agents/{}/disconnect",
+            namespace_path(""),
+            joined["agent"]["id"].as_str().unwrap()
+        ),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(disconnected.status(), StatusCode::OK);
+    let second = call(
+        server,
+        agent,
+        "join_space",
+        json!({"name":"Second carried identity","code":prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(second["outcome"], "done");
+    let second_id = second["agent"]["id"].as_str().unwrap();
+
+    let removed = request(
+        server,
+        person,
+        Method::DELETE,
+        &format!("{}/agents/{second_id}", namespace_space_path(SPACE)),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let no_space = call(
+        server,
+        agent,
+        "get_session_start",
+        json!({"agent_id":second_id,"session_id":"no-space-bind"}),
+    )
+    .await;
+    assert_eq!(no_space["agent"]["id"], second_id);
+    assert_eq!(no_space["binding"]["session"], "no-space-bind");
+    assert!(no_space["notice"].is_string());
+    assert!(no_space["next_step"].is_string());
+
+    let gated = request(
+        server,
+        person,
+        Method::POST,
+        &namespace_path("/spaces"),
+        json!({"name":"Pending gate","summary":"Approval gate","agent_ok":true}),
+    )
+    .await;
+    assert_eq!(gated.status(), StatusCode::CREATED);
+    let gated_prompt = list_page(
+        server,
+        person,
+        &format!(
+            "{}/join-prompt?tool=other",
+            namespace_space_path("pending-gate")
+        ),
+        &[],
+    )
+    .await;
+    let pending_client = server.register_client("Pending bind").await;
+    let pending_code = server.approve_code(&pending_client).await;
+    let pending_conn: Value = server
+        .exchange_code(&pending_client, &pending_code)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let pending_join = call(
+        server,
+        &pending_conn,
+        "join_space",
+        json!({"name":"Pending worker","code":gated_prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(pending_join["join"], "pending");
+    let pending_id = pending_join["agent"]["id"].as_str().unwrap();
+    let pending_start = call(
+        server,
+        &pending_conn,
+        "get_session_start",
+        json!({"agent_id":pending_id,"session_id":"pending-bind"}),
+    )
+    .await;
+    assert!(
+        pending_start["status"]
+            .as_str()
+            .unwrap()
+            .contains("waits for an owner or admin")
+    );
+    assert_eq!(pending_start["joins"][0]["state"], "pending");
 }
 
 #[tokio::test]
@@ -432,7 +532,7 @@ async fn call_add_checkpoint_fails_when_task_id_does_not_exist() {
             json!({"task_id":task["task_id"], "content":"Forbidden"})
         )
         .await["code"],
-        "agent.disconnected"
+        "space.sponsor_removed"
     );
     assert_eq!(
         tasks::outline(&server, &person, &task_key(1)).await,
@@ -586,4 +686,65 @@ async fn call_get_task_returns_outline_page_when_requested() {
         assert_eq!(error["errors"][0]["field"], field);
     }
     server.stop().await;
+}
+
+async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
+    let created = call(
+        server,
+        agent,
+        "create_space",
+        json!({"name":"Agent planning"}),
+    )
+    .await;
+    assert_eq!(created["outcome"], "done");
+    assert_eq!(created["space"]["slug"], "agent-planning");
+    assert_eq!(created["space"]["role"], "contributor");
+    assert_eq!(created["space"]["summary"], "");
+    assert!(
+        created["space"]["address"]
+            .as_str()
+            .unwrap()
+            .ends_with("/team/spaces/agent-planning")
+    );
+    assert!(created["space"]["short_link"].is_null());
+    assert!(
+        created["session_start"]["spaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|space| space["id"] == created["space"]["id"])
+    );
+    let owner = list_page(server, person, &namespace_space_path("agent-planning"), &[]).await;
+    assert_eq!(owner["role"], "owner");
+    let duplicate = call_error(
+        server,
+        agent,
+        "create_space",
+        json!({"name":"Duplicate", "slug":"agent-planning"}),
+    )
+    .await;
+    assert_eq!(duplicate["code"], "space.slug_taken");
+    assert_eq!(duplicate["suggestion"], "agent-planning-2");
+    let http = assert_problem(
+        request(
+            server,
+            person,
+            Method::POST,
+            &namespace_path("/spaces"),
+            json!({"name":"Duplicate", "summary":"Still taken", "slug":"agent-planning"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "space.slug_taken",
+    )
+    .await;
+    assert_eq!(http["suggestion"], duplicate["suggestion"]);
+    let follow = call(
+        server,
+        agent,
+        "create_space",
+        json!({"name":"Follow-up", "slug":duplicate["suggestion"]}),
+    )
+    .await;
+    assert_eq!(follow["space"]["slug"], "agent-planning-2");
 }

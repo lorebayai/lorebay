@@ -1,10 +1,13 @@
 pub(crate) mod agent_approval_departure;
 pub use agent_departure::*;
+pub use agent_departure_notice::*;
 pub use agent_file_input::*;
 pub use agent_file_stores::*;
 pub use agent_files::*;
 pub use agent_members::*;
+pub use agent_space_access::*;
 pub use id::{decode_task_id, encode_task_id};
+pub use join_prompt_connect::JOIN_PROMPT_TOOLS;
 pub use knowledge::*;
 pub use knowledge_error::*;
 pub use knowledge_history::*;
@@ -21,7 +24,7 @@ pub use person_requests::*;
 pub use request_arrivals::*;
 pub use space_access::{
     Namespace, SpaceAccessError, SpaceReference, SpaceRole, SpaceRoleError, read_namespace,
-    resolve_space,
+    resolve_caller_namespace, resolve_space,
 };
 pub(crate) use space_access::{role_in_space, tenant_space};
 pub use space_files::*;
@@ -61,6 +64,8 @@ pub enum CallerError {
     AccountDeleted,
     #[error("This agent is disconnected. Join again with a new tool connection.")]
     AgentDisconnected,
+    #[error("{0}")]
+    AgentNoSpace(String),
     #[error("Not found")]
     AgentNotFound,
     #[error("Choose an agent with get_session_start before calling this operation.")]
@@ -69,6 +74,8 @@ pub enum CallerError {
     AgentRequired,
     #[error("This tool connection ended: {reason}. Connect the tool again.")]
     AgentSignInEnded { reason: String },
+    #[error("{0}")]
+    AgentSponsorDeparted(String),
     #[error("{}", format_cli_sign_in_ended(device, *reason, host))]
     CliSignInEnded {
         device: String,
@@ -106,8 +113,10 @@ impl CallerError {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED_CODE,
             Self::AgentRequired => "task.agent_only",
             Self::AgentDisconnected => "agent.disconnected",
+            Self::AgentNoSpace(_) => "agent.no_space",
             Self::AgentNotNamed => "agent.not_named",
             Self::AgentNotFound => "not_found.generic",
+            Self::AgentSponsorDeparted(_) => "agent_sign_in.ended",
             Self::AgentSignInEnded { .. } => "agent_sign_in.ended",
             Self::CliSignInEnded { .. } => CLI_SIGN_IN_ENDED_CODE,
             Self::PersonRequired => "caller.person_only",
@@ -171,8 +180,11 @@ mod time;
 mod waiting_requests;
 
 mod agent_members;
+mod join_prompt_connect;
 
 mod agent_departure;
+pub(crate) mod agent_departure_notice;
+pub(crate) mod agent_space_access;
 
 mod agent_names;
 

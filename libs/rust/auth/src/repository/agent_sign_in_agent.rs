@@ -62,9 +62,25 @@ impl<C: ConnectionTrait> AgentSignInAgentRepository<'_, C> {
     }
 
     pub async fn for_agents(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        self.for_column(tenant, Column::AgentId, ids).await
+    }
+
+    pub async fn for_connections(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        self.for_column(tenant, Column::AgentSignInId, ids).await
+    }
+
+    async fn for_column(
+        &self,
+        tenant: Uuid,
+        column: Column,
+        ids: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
         Entity::find()
             .filter(Column::TenantId.eq(tenant))
-            .filter(Column::AgentId.is_in(ids.iter().copied()))
+            .filter(column.is_in(ids.iter().copied()))
             .order_by_asc(Column::AgentSignInId)
             .order_by_asc(Column::AgentId)
             .all(self.connection)

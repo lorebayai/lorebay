@@ -3,12 +3,25 @@ use std::path::PathBuf;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use typed_builder::TypedBuilder;
 
+pub(crate) const JOIN_PROMPT_TOOLS: [&str; 8] = [
+    "claude-app",
+    "chatgpt",
+    "claude-code",
+    "codex",
+    "cursor",
+    "copilot-cli",
+    "gemini-cli",
+    "other",
+];
+
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentCommand {
     /// Disconnect an agent from this namespace and all its spaces.
     Disconnect {
         #[arg(help = "Stable named agent ID")]
         agent: String,
+        #[arg(long, help = "Sponsor username or person ID; requires manage_agents")]
+        sponsor: Option<String>,
         #[arg(long, help = "Confirm without prompting")]
         yes: bool,
     },
@@ -25,6 +38,8 @@ pub(crate) enum AgentCommand {
     Remove {
         #[arg(help = "Stable named agent ID")]
         agent: String,
+        #[arg(long, help = "Sponsor username or person ID; requires manage_agents")]
+        sponsor: Option<String>,
         #[arg(long, help = "Namespace and space, such as team/build")]
         space: String,
         #[arg(long, help = "Confirm without prompting")]
@@ -378,7 +393,13 @@ pub(crate) enum SpaceCommand {
         agent_role: Option<AddedRole>,
     },
     /// Read the current prompt for bringing an agent into a space.
-    JoinPrompt { space: String },
+    JoinPrompt {
+        space: String,
+        #[arg(long, value_parser = JOIN_PROMPT_TOOLS)]
+        tool: Option<String>,
+        #[arg(long, help = "Print only the text to paste to your agent")]
+        prompt_only: bool,
+    },
     /// List one page of your spaces.
     List(Page),
     /// Rotate the space join code; existing members stay in.

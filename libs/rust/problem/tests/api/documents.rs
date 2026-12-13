@@ -48,4 +48,18 @@ fn problem_document_carries_contract_members() {
         to_value(invalid.document(ExitCodes::Omit)).unwrap()["errors"],
         json!([{"field": "profile.name", "code": "required", "detail": "Name a profile."}])
     );
+    let taken = Problem::builder()
+        .code(ErrorCode {
+            code: "space.slug_taken",
+            status: 409,
+            title: "Slug taken",
+            exit_code: 1,
+        })
+        .detail("team is taken in this namespace. Try team-2.")
+        .suggestion(Some("team-2".into()))
+        .build();
+    assert_eq!(
+        to_value(taken.document(ExitCodes::Include)).unwrap()["suggestion"],
+        "team-2"
+    );
 }

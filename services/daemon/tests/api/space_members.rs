@@ -317,10 +317,26 @@ async fn remove_space_member_blocks_person_and_their_agent() {
     assert_eq!(response.text().await.unwrap(), "");
     for tokens in [&bob, &agent] {
         assert_hidden_space(&server, tokens).await;
-        assert_eq!(
-            list(&server, tokens, &namespace_path("/spaces")).await,
-            json!([])
-        );
+        if tokens == &agent {
+            assert_problem(
+                request(
+                    &server,
+                    tokens,
+                    Method::GET,
+                    &namespace_path("/spaces"),
+                    Value::Null,
+                )
+                .await,
+                StatusCode::FORBIDDEN,
+                "agent.no_space",
+            )
+            .await;
+        } else {
+            assert_eq!(
+                list(&server, tokens, &namespace_path("/spaces")).await,
+                json!([])
+            );
+        }
     }
     assert_eq!(
         list(&server, &owner, &members_path()).await,
@@ -537,11 +553,15 @@ async fn assert_hidden_space(server: &Server, tokens: &Value) {
     for key in ["team", "missing"] {
         for suffix in ["", "/members"] {
             let path = format!("{}{suffix}", namespace_space_path(key));
-            let removed_agent = key == "team"
-                && decode_claims(tokens["access_token"].as_str().unwrap())["kind"]
-                    == "agent_sign_in";
+            let removed_agent =
+                decode_claims(tokens["access_token"].as_str().unwrap())["kind"] == "agent_sign_in";
             let (status, code) = if removed_agent {
-                (StatusCode::FORBIDDEN, "agent.disconnected")
+                let code = if key == "team" && suffix.is_empty() {
+                    "space.sponsor_removed"
+                } else {
+                    "agent.no_space"
+                };
+                (StatusCode::FORBIDDEN, code)
             } else {
                 (StatusCode::NOT_FOUND, "not_found.generic")
             };
@@ -551,7 +571,7 @@ async fn assert_hidden_space(server: &Server, tokens: &Value) {
                 code,
             )
             .await;
-            if removed_agent {
+            if code == "space.sponsor_removed" {
                 assert!(problem["detail"].as_str().unwrap().contains("Team"));
                 continue;
             }

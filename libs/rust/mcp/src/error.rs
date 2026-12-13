@@ -1,6 +1,7 @@
 use std::error::Error;
 
-use axum::http::{HeaderValue, header};
+use axum::Json;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AgentFileError, AgentFileTextError, KnowledgeError, KnowledgeInputError, PageSizeError,
@@ -11,7 +12,7 @@ use lorebay_http::{
     IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
     SERVER_TIMEOUT, VALIDATION_FAILED,
 };
-use lorebay_problem::{ABOUT_BLANK, ProblemDetails};
+use lorebay_problem::{ABOUT_BLANK, ExitCodes, PROBLEM_JSON, ProblemDetails};
 use lorebay_types::Surface;
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
@@ -21,11 +22,26 @@ pub(super) struct ToolError {
     code: String,
     message: String,
     errors: Vec<Value>,
+    suggestion: Option<String>,
+    notice: Option<String>,
 }
 
 impl ToolError {
     pub fn is_timeout(&self) -> bool {
         self.code == SERVER_TIMEOUT.code
+    }
+
+    pub fn with_notice(mut self, notice: String) -> Self {
+        self.notice = Some(notice);
+        self
+    }
+
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
+
+    pub fn timeout_notice(&self) -> Option<&str> {
+        self.notice.as_deref()
     }
 
     pub fn internal() -> Self {
@@ -43,15 +59,18 @@ impl ToolError {
                 code: error.code.clone(),
                 message: error.detail.clone(),
                 errors: problem_fields(&error.errors),
+                suggestion: None,
+                notice: error.notice.clone(),
             };
         }
+        if let Some(error) = error.downcast_ref::<SpaceError>() {
+            return Self::from_space(error);
+        }
+        if let Some(error) = error.downcast_ref::<lorebay_core::SpaceInputError>() {
+            return Self::body_field(error.field(), error.field_code(), &error.to_string());
+        }
         if let Some(error) = error.downcast_ref::<lorebay_core::CallerError>() {
-            let problem = error.problem();
-            return Self {
-                code: problem.code.code.into(),
-                message: problem.detail,
-                errors: problem_fields(&problem.errors),
-            };
+            return Self::from_caller(error);
         }
         if is_database_timeout(error.as_ref()) {
             tracing::warn!(tool, %error, "MCP host tool failed");
@@ -73,6 +92,8 @@ impl ToolError {
         Self {
             code: VALIDATION_FAILED.code.into(),
             message: VALIDATION_FAILED.title.to_owned(),
+            suggestion: None,
+            notice: None,
             errors: vec![
                 json!({"field":field, "code":"invalid", "message":format!("`{field}` must be a UUID.")}),
             ],
@@ -88,6 +109,8 @@ impl ToolError {
             code: "request.invalid_body".into(),
             message: "Bad Request".to_owned(),
             errors,
+            suggestion: None,
+            notice: None,
         }
     }
 
@@ -120,15 +143,19 @@ impl ToolError {
     }
 
     pub fn into_result(self) -> CallToolResult {
-        CallToolResult::structured_error(json!({
-            "code": self.code, "message": self.message, "errors": self.errors,
-        }))
+        let mut value = json!({"code": self.code, "message": self.message, "errors": self.errors});
+        if let Some(suggestion) = self.suggestion {
+            value["suggestion"] = json!(suggestion);
+        }
+        CallToolResult::structured_error(value)
     }
 
     fn field(problem: &'static str, field: &str, code: &str, message: &str) -> Self {
         Self {
             code: problem.into(),
             message: "Bad Request".to_owned(),
+            suggestion: None,
+            notice: None,
             errors: vec![json!({"field": field, "code": code, "message": message})],
         }
     }
@@ -138,12 +165,46 @@ impl ToolError {
             code: code.into(),
             message,
             errors: Vec::new(),
+            suggestion: None,
+            notice: None,
         }
     }
 
-    fn from_operation(code: &'static str, error: impl Error + 'static) -> Self {
+    fn from_caller(error: &lorebay_core::CallerError) -> Self {
+        let problem = error.problem();
+        Self {
+            code: problem.code.code.into(),
+            message: problem.detail,
+            errors: problem_fields(&problem.errors),
+            suggestion: None,
+            notice: None,
+        }
+    }
+
+    fn from_space(error: &SpaceError) -> Self {
+        match error {
+            SpaceError::Caller(error)
+            | SpaceError::Access(lorebay_core::SpaceAccessError::Caller(error))
+            | SpaceError::Tenant(lorebay_core::TenantError::Caller(error)) => {
+                Self::from_caller(error)
+            }
+            SpaceError::Input(error) => {
+                Self::body_field(error.field(), error.field_code(), &error.to_string())
+            }
+            SpaceError::SlugTaken { suggestion, .. } => {
+                let mut problem = Self::operation(error.code(), error.to_string());
+                problem.suggestion = Some(suggestion.clone());
+                problem
+            }
+            SpaceError::InvalidCursor => invalid_query("cursor"),
+            SpaceError::InvalidPageSize(_) => invalid_query(PageSizeError::FIELD),
+            error => Self::from_operation(error.code(), error),
+        }
+    }
+
+    fn from_operation(code: &'static str, error: &(dyn Error + 'static)) -> Self {
         if code == "server.internal" {
-            return Self::unexpected(&error);
+            return Self::unexpected(error);
         }
         Self::operation(code, error.to_string())
     }
@@ -200,7 +261,7 @@ impl From<AgentFileError> for ToolError {
                 "invalid",
                 &format!("{error}. The server holds {received} bytes."),
             ),
-            error => Self::from_operation(error.code(), error),
+            error => Self::from_operation(error.code(), &error),
         }
     }
 }
@@ -217,7 +278,7 @@ impl From<KnowledgeError> for ToolError {
             KnowledgeError::Input(error) => error.into(),
             KnowledgeError::InvalidCursor => invalid_query("cursor"),
             KnowledgeError::InvalidPageSize(_) => invalid_query(PageSizeError::FIELD),
-            error => Self::from_operation(error.code(), error),
+            error => Self::from_operation(error.code(), &error),
         }
     }
 }
@@ -230,18 +291,14 @@ impl From<PersonRequestError> for ToolError {
             PersonRequestError::InvalidCursor => invalid_query("cursor"),
             PersonRequestError::InvalidFilter => invalid_query("keyword"),
             PersonRequestError::InvalidPageSize(_) => invalid_query(PageSizeError::FIELD),
-            error => Self::from_operation(error.code(), error),
+            error => Self::from_operation(error.code(), &error),
         }
     }
 }
 
 impl From<SpaceError> for ToolError {
     fn from(error: SpaceError) -> Self {
-        match error {
-            SpaceError::InvalidCursor => invalid_query("cursor"),
-            SpaceError::InvalidPageSize(_) => invalid_query(PageSizeError::FIELD),
-            error => Self::from_operation(error.code(), error),
-        }
+        Self::from_space(&error)
     }
 }
 
@@ -254,7 +311,7 @@ impl From<TaskError> for ToolError {
             TaskError::InvalidCursor => invalid_query("cursor"),
             TaskError::InvalidPageSize(_) => invalid_query(PageSizeError::FIELD),
             TaskError::NoChanges(error) => error.into(),
-            error => Self::from_operation(error.code(), error),
+            error => Self::from_operation(error.code(), &error),
         }
     }
 }
@@ -271,6 +328,18 @@ impl From<TaskChangeError> for ToolError {
 
 pub(super) fn not_found_response() -> Response {
     problem_response(404, "Not found", "not_found.generic")
+}
+
+pub(super) fn timeout_notice_response(host: &str, notice: String) -> Response {
+    let mut problem = lorebay_http::server_timeout();
+    lorebay_http::fill_server_problem_detail(&mut problem, host);
+    lorebay_http::prepend_problem_notice(&mut problem, &notice);
+    let body = problem.document(ExitCodes::Include);
+    let headers = [
+        (header::CONTENT_TYPE, PROBLEM_JSON),
+        (header::RETRY_AFTER, "1"),
+    ];
+    (StatusCode::SERVICE_UNAVAILABLE, headers, Json(body)).into_response()
 }
 
 pub(super) fn timeout_response() -> Response {

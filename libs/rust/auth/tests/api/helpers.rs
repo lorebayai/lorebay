@@ -806,6 +806,12 @@ impl AuthHarness {
         .await?;
         total += count_where(
             conn,
+            "agent_departure_notice",
+            Cond::all().add(Expr::col(Alias::new("tenant_id")).eq(personal_tenant_id)),
+        )
+        .await?;
+        total += count_where(
+            conn,
             "account_deletion",
             Cond::all()
                 .add(Expr::col(Alias::new("issuer")).eq(issuer))

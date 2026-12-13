@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, Query, State, rejection::PathRejection},
     http::StatusCode,
 };
-use lorebay_core::{PageOptions, read_namespace};
+use lorebay_core::{PageOptions, resolve_caller_namespace as read_namespace};
 use lorebay_http::{
     IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
     IdempotencyKey, Page, PageQuery, RouteCall,
@@ -79,6 +79,10 @@ pub(crate) struct AdmissionResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct JoinResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<String>,
     outcome: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     join: Option<String>,
@@ -136,6 +140,8 @@ impl From<AgentControl> for AgentControlResponse {
 pub(crate) enum SessionStartResponse {
     Named(Box<NamedStartResponse>),
     Pending {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notice: Option<String>,
         status: String,
         joins: Vec<AdmissionResponse>,
     },
@@ -152,6 +158,8 @@ pub(crate) enum SessionStartResponse {
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct NamedStartResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    notice: Option<String>,
     agent: NamedAgentResponse,
     sponsor: NamedAgentResponse,
     binding: SessionBindingResponse,
@@ -184,6 +192,8 @@ impl From<NamedJoin> for JoinResponse {
     fn from(value: NamedJoin) -> Self {
         Self {
             outcome: value.outcome,
+            status: value.status,
+            notice: value.notice,
             join: value.join,
             agent: value.agent.map(|agent| NamedAgentResponse {
                 id: agent.id,
@@ -226,21 +236,52 @@ pub(crate) async fn list(
     ))
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/disconnect",operation_id="disconnect_agent",params(("namespace"=String,Path),("agent"=String,Path)),request_body=ControlRequest,responses((status=200,body=AgentControlResponse)))]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AgentControlRequest {
+    #[serde(default)]
+    confirm: bool,
+    sponsor: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct DisconnectedAgentResponse {
+    outcome: String,
+    agent: Agent,
+    connections: Vec<String>,
+    effects: Option<AgentEffectsResponse>,
+}
+
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/disconnect",operation_id="disconnect_agent",params(("namespace"=String,Path),("agent"=String,Path)),request_body=AgentControlRequest,responses((status=200,body=DisconnectedAgentResponse)))]
 pub(crate) async fn disconnect(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     path: Result<Path<AgentPath>, PathRejection>,
-    Json(input): Json<ControlRequest>,
-) -> Result<Json<AgentControlResponse>, AuthProblem> {
+    Json(input): Json<AgentControlRequest>,
+) -> Result<Json<DisconnectedAgentResponse>, AuthProblem> {
     let Path(path) = path.map_err(|_| not_found_problem())?;
     read_namespace(&state.library, &caller.library_caller(), &path.namespace).await?;
-    Ok(Json(
-        named_agents::disconnect_agent(&state, &caller, &path.agent, input.confirm)
-            .await
-            .map_err(named_problem)?
-            .into(),
-    ))
+    let result = named_agents::disconnect_agent_for_sponsor(
+        &state,
+        &caller,
+        &path.agent,
+        input.confirm,
+        input.sponsor.as_deref(),
+    )
+    .await
+    .map_err(named_problem)?;
+    let agent = agents::read_agent(&state, &caller, &path.agent, input.sponsor.is_some())
+        .await
+        .map_err(agent_problem)?;
+    let effects = AgentControlResponse::from(result.clone()).effects;
+    Ok(Json(DisconnectedAgentResponse {
+        outcome: result.outcome,
+        agent,
+        connections: result.connections,
+        effects,
+    }))
 }
 
 #[utoipa::path(post,path="/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect",operation_id="disconnect_sign_in",params(("namespace"=String,Path),("sign_in"=String,Path)),request_body=ControlRequest,responses((status=200,body=AgentControlResponse)))]
@@ -322,7 +363,7 @@ pub(crate) async fn join(
     Ok((status, Json(answer.into())))
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/ok",operation_id="ok_agent",params(("namespace"=String,Path),("agent"=String,Path)),request_body=JoinDecision,responses((status=200,body=AdmissionResponse),(status=403,description="caller.browser_only",body=ProblemDocument)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/ok",operation_id="ok_agent",extensions(("x-internal" = json!(true))),params(("namespace"=String,Path),("agent"=String,Path)),request_body=JoinDecision,responses((status=200,body=AdmissionResponse),(status=403,description="caller.browser_only",body=ProblemDocument)))]
 pub(crate) async fn approve(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -332,7 +373,7 @@ pub(crate) async fn approve(
     decide_join(&state, &caller, path, input, true).await
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/decline",operation_id="decline_agent",params(("namespace"=String,Path),("agent"=String,Path)),request_body=JoinDecision,responses((status=200,body=AdmissionResponse),(status=403,description="caller.browser_only",body=ProblemDocument)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/decline",operation_id="decline_agent",extensions(("x-internal" = json!(true))),params(("namespace"=String,Path),("agent"=String,Path)),request_body=JoinDecision,responses((status=200,body=AdmissionResponse),(status=403,description="caller.browser_only",body=ProblemDocument)))]
 pub(crate) async fn decline(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -352,7 +393,6 @@ async fn decide_join(
     caller.web_session(&state.bases.web)?;
     let caller = caller.library_caller();
     read_namespace(&state.library, &caller, &path.namespace).await?;
-    caller.person()?;
     let pending = lorebay_core::read_agent_admissions(&state.library, &caller, &path.agent)
         .await
         .map_err(|error| named_problem(error.into()))?
@@ -368,6 +408,9 @@ async fn decide_join(
 
 pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
     let error = match error {
+        NamedAgentError::Departure { sentence, source } => {
+            return named_problem(*source).with_departure(&sentence);
+        }
         NamedAgentError::Caller(error) => return error.into(),
         NamedAgentError::Membership(error) => return membership_problem(error),
         NamedAgentError::Space(error) => return space_problem(error),
@@ -491,19 +534,25 @@ pub(crate) async fn read(
 ) -> Result<Json<Agent>, AuthProblem> {
     let namespace =
         read_namespace(&state.library, &caller.library_caller(), &path.namespace).await?;
-    Ok(Json(
-        agents::read_agent(
-            &state,
-            &caller,
-            &path.agent,
-            namespace
-                .permissions
-                .iter()
-                .any(|permission| permission == "manage_agents"),
-        )
-        .await
-        .map_err(agent_problem)?,
-    ))
+    let mut agent = agents::read_agent(
+        &state,
+        &caller,
+        &path.agent,
+        namespace
+            .permissions
+            .iter()
+            .any(|permission| permission == "manage_agents"),
+    )
+    .await
+    .map_err(agent_problem)?;
+    if matches!(caller, VerifiedCaller::Agent(_)) {
+        agent.notice =
+            lorebay_core::consume_departure_notice(&state.library, &caller.library_caller())
+                .await
+                .map_err(|error| internal_problem(error.as_ref(), "departure notice"))?
+                .map(|notice| notice.sentence);
+    }
+    Ok(Json(agent))
 }
 
 #[utoipa::path(get,path="/v1/namespaces/{namespace}/sign-ins",operation_id="list_agent_sign_ins",params(("namespace"=String,Path),PageQuery),responses((status=200,body=Page<agents::AgentSignIn>)))]

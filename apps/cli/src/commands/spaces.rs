@@ -1,11 +1,13 @@
+use std::io::{self, IsTerminal, Write};
+
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::addressing::{self, Space};
-use crate::args::{AddedRole, SpaceCommand};
+use crate::args::{AddedRole, JOIN_PROMPT_TOOLS, SpaceCommand};
 use crate::constants::{NAMESPACES, SPACE_GROUP, SPACES};
 use crate::credentials::Store;
-use crate::error::Result;
+use crate::error::{Failure, Result};
 use crate::http::Http;
 use crate::output::{Field, Fields, Outcome, shell_word};
 
@@ -39,7 +41,11 @@ pub(super) async fn run(command: SpaceCommand, store: &Store) -> Result<Outcome>
             )
             .await
         }
-        SpaceCommand::JoinPrompt { space } => prompt(store, &space, false).await,
+        SpaceCommand::JoinPrompt {
+            space,
+            tool,
+            prompt_only,
+        } => join_prompt(store, &space, tool, prompt_only).await,
         SpaceCommand::List(page) => {
             let session = addressing::resolve_sign_in(store, SPACE_GROUP)?;
             let namespace = &session.sign_in.namespace;
@@ -55,7 +61,7 @@ pub(super) async fn run(command: SpaceCommand, store: &Store) -> Result<Outcome>
             )
             .await
         }
-        SpaceCommand::RotateJoinCode { space } => prompt(store, &space, true).await,
+        SpaceCommand::RotateJoinCode { space } => rotate_prompt(store, &space).await,
         SpaceCommand::Show { space } => show(store, &space).await,
     }
 }
@@ -109,13 +115,10 @@ fn space_request(
     request
 }
 
-async fn prompt(store: &Store, space: &str, rotate: bool) -> Result<Outcome> {
+async fn rotate_prompt(store: &Store, space: &str) -> Result<Outcome> {
     let space = Space::resolve(store, space, SPACE_GROUP)?;
-    let (method, path) = if rotate {
-        (Method::POST, space.path(&["rotate-join-code"])?)
-    } else {
-        (Method::GET, space.path(&["join-prompt"])?)
-    };
+    let method = Method::POST;
+    let path = space.path(&["rotate-join-code"])?;
     let body = Http::new()?
         .authorized(&space.session, method, &path, None)
         .await?;
@@ -160,4 +163,75 @@ fn space_output(body: Value) -> Outcome {
         )
         .build();
     Outcome::new(body, fields)
+}
+
+async fn join_prompt(
+    store: &Store,
+    space: &str,
+    tool: Option<String>,
+    prompt_only: bool,
+) -> Result<Outcome> {
+    let space = Space::resolve(store, space, SPACE_GROUP)?;
+    let http = Http::new()?;
+    let base = space.path(&["join-prompt"])?;
+    let path = tool
+        .as_ref()
+        .map_or_else(|| base.clone(), |tool| format!("{base}?tool={tool}"));
+    let body = match http
+        .authorized(&space.session, Method::GET, &path, None)
+        .await
+    {
+        Err(Failure::Server { ref body, .. })
+            if tool.is_none()
+                && body["code"] == "validation.failed"
+                && io::stdin().is_terminal() =>
+        {
+            let tool = choose_tool()?;
+            http.authorized(
+                &space.session,
+                Method::GET,
+                &format!("{base}?tool={tool}"),
+                None,
+            )
+            .await?
+        }
+        result => result?,
+    };
+    let prompt = body["prompt"].as_str().unwrap_or_default().to_owned();
+    if prompt_only {
+        return Ok(Outcome::plain(prompt));
+    }
+    let mut values = Vec::new();
+    if let Some(steps) = body["connect_step"].as_str() {
+        values.push(Field::Multiline("Connect", steps.into()));
+    }
+    if let Some(tool) = body["connected_tool"].as_str() {
+        values.push(Field::SingleLine("Connected", tool.into()));
+    }
+    values.push(Field::Multiline("Prompt", prompt));
+    Ok(Outcome::new(body, Fields::builder().values(values).build()))
+}
+
+fn choose_tool() -> Result<&'static str> {
+    let mut stderr = io::stderr().lock();
+    for (index, tool) in JOIN_PROMPT_TOOLS.iter().enumerate() {
+        writeln!(stderr, "{}: {tool}", index + 1)?;
+    }
+    write!(stderr, "Which tool? ")?;
+    stderr.flush()?;
+    let mut selection = String::new();
+    io::stdin().read_line(&mut selection)?;
+    let selected = selection.trim();
+    JOIN_PROMPT_TOOLS
+        .iter()
+        .copied()
+        .find(|tool| *tool == selected)
+        .or_else(|| {
+            selected
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| index.checked_sub(1))
+                .and_then(|index| JOIN_PROMPT_TOOLS.get(index).copied())
+        })
+        .ok_or_else(|| Failure::Usage("Choose one of the listed tools.".into()))
 }

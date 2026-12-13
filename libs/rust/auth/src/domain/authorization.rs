@@ -68,6 +68,9 @@ impl From<ResourceError> for AuthorizationError {
 impl From<AccessError> for AuthorizationError {
     fn from(error: AccessError) -> Self {
         match error {
+            AccessError::AgentSponsorDeparted(sentence) => {
+                Self::Internal(anyhow::anyhow!(sentence))
+            }
             AccessError::AgentEnded(reason) => {
                 Self::Internal(anyhow::anyhow!("This tool connection ended: {reason}"))
             }

@@ -13,9 +13,13 @@ use super::{Listing, api_path, list_page};
 
 pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome> {
     match command {
-        AgentCommand::Disconnect { agent, yes } => disconnect(store, "agents", &agent, yes).await,
+        AgentCommand::Disconnect {
+            agent,
+            sponsor,
+            yes,
+        } => disconnect(store, "agents", &agent, sponsor, yes).await,
         AgentCommand::DisconnectSignIn { sign_in, yes } => {
-            disconnect(store, "sign-ins", &sign_in, yes).await
+            disconnect(store, "sign-ins", &sign_in, None, yes).await
         }
         AgentCommand::List(page) => {
             let session = addressing::resolve_sign_in(store, AGENT_GROUP)?;
@@ -38,7 +42,12 @@ pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome>
             )
             .await
         }
-        AgentCommand::Remove { agent, space, yes } => remove(store, &agent, &space, yes).await,
+        AgentCommand::Remove {
+            agent,
+            sponsor,
+            space,
+            yes,
+        } => remove(store, &agent, &space, sponsor, yes).await,
         AgentCommand::Show { agent } => {
             let session = addressing::resolve_sign_in(store, AGENT_GROUP)?;
             let body = Http::new()?
@@ -54,7 +63,13 @@ pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome>
     }
 }
 
-async fn disconnect(store: &Store, collection: &str, id: &str, yes: bool) -> Result<Outcome> {
+async fn disconnect(
+    store: &Store,
+    collection: &str,
+    id: &str,
+    sponsor: Option<String>,
+    yes: bool,
+) -> Result<Outcome> {
     let session = addressing::resolve_sign_in(store, AGENT_GROUP)?;
     let path = api_path(&[
         NAMESPACES,
@@ -63,35 +78,48 @@ async fn disconnect(store: &Store, collection: &str, id: &str, yes: bool) -> Res
         id,
         "disconnect",
     ])?;
-    control(&session, Method::POST, &path, yes).await
+    control(&session, Method::POST, &path, sponsor, yes).await
 }
 
-async fn remove(store: &Store, agent: &str, space: &str, yes: bool) -> Result<Outcome> {
+async fn remove(
+    store: &Store,
+    agent: &str,
+    space: &str,
+    sponsor: Option<String>,
+    yes: bool,
+) -> Result<Outcome> {
     let space = Space::resolve(store, space, AGENT_GROUP)?;
     control(
         &space.session,
         Method::DELETE,
         &space.path(&["agents", agent])?,
+        sponsor,
         yes,
     )
     .await
 }
 
-async fn control(session: &Session, method: Method, path: &str, yes: bool) -> Result<Outcome> {
+async fn control(
+    session: &Session,
+    method: Method,
+    path: &str,
+    sponsor: Option<String>,
+    yes: bool,
+) -> Result<Outcome> {
     let http = Http::new()?;
+    let mut request = json!({"confirm":false});
+    if let Some(sponsor) = sponsor {
+        request["sponsor"] = json!(sponsor);
+    }
     if !yes {
         let preview = http
-            .authorized(
-                session,
-                method.clone(),
-                path,
-                Some(&json!({"confirm":false})),
-            )
+            .authorized(session, method.clone(), path, Some(&request))
             .await?;
         output::confirm("Confirm agent control", &control_description(&preview))?;
     }
+    request["confirm"] = json!(true);
     let body = http
-        .authorized(session, method, path, Some(&json!({"confirm":true})))
+        .authorized(session, method, path, Some(&request))
         .await?;
     let text = control_description(&body);
     Ok(Outcome::new(
@@ -119,6 +147,12 @@ fn control_description(body: &Value) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     let mut description = format!("Agents: {names}");
+    if let Some(outcome) = body["outcome"].as_str() {
+        description.push_str(&format!("\nOutcome: {outcome}"));
+    }
+    if let Some(state) = body["agent"]["state"].as_str() {
+        description.push_str(&format!("\nState: {state}"));
+    }
     if let Some(effects) = body.get("effects").filter(|value| value.is_object()) {
         description.push_str(&format!("\nWorking tasks canceled: {}\nPlanned assignments released: {}\nRequests withdrawn: {}",effects["working_tasks"],effects["planned_assignments"],effects["requests"]));
     }

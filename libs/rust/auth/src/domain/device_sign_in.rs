@@ -79,6 +79,9 @@ pub(crate) enum DeviceError {
 impl From<AccessError> for DeviceError {
     fn from(error: AccessError) -> Self {
         match error {
+            AccessError::AgentSponsorDeparted(sentence) => {
+                Self::Internal(anyhow::anyhow!(sentence))
+            }
             AccessError::AgentEnded(reason) => {
                 Self::Internal(anyhow::anyhow!("This tool connection ended: {reason}"))
             }

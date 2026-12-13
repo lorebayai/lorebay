@@ -142,6 +142,9 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
         serde_json::to_value(again.effects)?,
         serde_json::json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0})
     );
+    assert_departure_once(fixture, &other.slug).await?;
+    assert_sponsor_departure_words(fixture).await?;
+    fixture.join_agent(&peer, SPACE).await;
     pending_join_survives_demotion(fixture, &peer).await?;
     Ok(())
 }
@@ -277,6 +280,148 @@ async fn pending_join_survives_demotion(fixture: &Fixture, peer: &Caller) -> Res
             )
             .await
         })
+        .await?;
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    clippy::unwrap_used,
+    reason = "one last-space removal race and recovery scenario with expected refusals"
+)]
+async fn assert_departure_once(fixture: &Fixture, last_space: &str) -> Result<()> {
+    let page = || {
+        lorebay_core::PageOptions::builder()
+            .page_size(25_u64)
+            .cursor(None)
+            .build()
+    };
+    let state = &fixture.state;
+    assert!(matches!(
+        lorebay_core::read_space(state, &fixture.agent, SPACE).await,
+        Err(lorebay_core::SpaceError::Access(
+            lorebay_core::SpaceAccessError::AgentDisconnected { .. }
+        ))
+    ));
+    remove_agent(
+        state,
+        &fixture.person,
+        last_space,
+        fixture.agent.agent()?,
+        true,
+    )
+    .await?;
+    let (a, b) = tokio::join!(
+        lorebay_core::list_spaces(state, &fixture.agent, page()),
+        lorebay_core::list_spaces(state, &fixture.agent, page())
+    );
+    let mut codes = [a.unwrap_err().code(), b.unwrap_err().code()];
+    codes.sort();
+    assert_eq!(codes, ["agent.disconnected", "agent.no_space"]);
+    let empty =
+        lorebay_core::read_agent_session_start_spaces(state, &fixture.agent, page()).await?;
+    assert!(empty.items.is_empty());
+    let personal = Caller {
+        tenant_kind: lorebay_core::TenantKind::Personal,
+        ..fixture.agent.clone()
+    };
+    assert!(matches!(
+        lorebay_core::create_space_for_agent(
+            state,
+            &personal,
+            NewSpace::from_mcp("Unavailable".into(), None)?
+        )
+        .await,
+        Err(lorebay_core::SpaceError::FeatureUnsupported)
+    ));
+    let created = lorebay_core::create_space_for_agent(
+        state,
+        &fixture.agent,
+        NewSpace::from_mcp("Agent-owned work".into(), None)?,
+    )
+    .await?;
+    assert_eq!(created.space.role, lorebay_core::SpaceRole::Contributor);
+    assert!(created.short_link.is_none());
+    assert_eq!(
+        lorebay_core::read_space(state, &fixture.person, &created.space.id)
+            .await?
+            .role,
+        lorebay_core::SpaceRole::Owner
+    );
+    assert_eq!(
+        lorebay_core::list_spaces(state, &fixture.agent, page())
+            .await?
+            .items
+            .len(),
+        1
+    );
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one leaving/removal comparison restores the shared owner fixture"
+)]
+async fn assert_sponsor_departure_words(fixture: &Fixture) -> Result<()> {
+    let state = &fixture.state;
+    let observer = super::history_observer(fixture, state).await?;
+    for (actor, verb) in [(&fixture.person, "left"), (&observer, "was removed from")] {
+        let agent = fixture.agent_named(&fixture.person, verb).await;
+        fixture.join_agent(&fixture.agent, SPACE).await;
+        lorebay_core::remove_space_member(state, actor, SPACE, "alice").await?;
+        let error = lorebay_core::list_spaces(
+            state,
+            &agent,
+            lorebay_core::PageOptions::builder()
+                .page_size(25_u64)
+                .cursor(None)
+                .build(),
+        )
+        .await
+        .err()
+        .ok_or_else(|| anyhow::anyhow!("last-space sponsor departure must refuse work"))?;
+        assert_eq!(error.code(), "space.sponsor_removed");
+        let sentence = error.to_string();
+        assert!(
+            sentence.contains(&format!("alice {verb} Team.")),
+            "{sentence}"
+        );
+        assert!(sentence.contains("an owner or admin of Team can add alice back."));
+        assert!(!sentence.contains("Server admin"));
+        let targeted = lorebay_core::read_space(state, &fixture.agent, SPACE)
+            .await
+            .err()
+            .ok_or_else(|| {
+                anyhow::anyhow!("non-last-space sponsor departure must refuse access")
+            })?;
+        assert_eq!(targeted.code(), "space.sponsor_removed");
+        assert!(
+            targeted
+                .to_string()
+                .contains(&format!("alice {verb} Team."))
+        );
+        lorebay_core::add_space_member(
+            state,
+            &observer,
+            SPACE,
+            "alice",
+            lorebay_core::SpaceRole::Contributor,
+        )
+        .await?;
+        lorebay_core::change_space_member_role(
+            state,
+            &observer,
+            SPACE,
+            "alice",
+            lorebay_core::SpaceRole::Owner,
+        )
+        .await?;
+    }
+    let observer_person =
+        lorebay_core::person_by_id(&fixture.database, &observer.tenant_id, &observer.person_id)
+            .await?
+            .context("temporary space owner")?;
+    lorebay_core::remove_space_member(state, &fixture.person, SPACE, &observer_person.username)
         .await?;
     Ok(())
 }

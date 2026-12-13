@@ -2908,7 +2908,13 @@ async fn join_mounted_agent(
     let prompt = mounted_body(
         &mounted_request(
             internal,
-            ("GET", &format!("{path}/join-prompt"), Some(person), "", ""),
+            (
+                "GET",
+                &format!("{path}/join-prompt?tool=other"),
+                Some(person),
+                "",
+                "",
+            ),
         )
         .await,
         200,

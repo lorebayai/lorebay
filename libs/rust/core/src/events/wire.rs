@@ -414,7 +414,7 @@ pub(crate) async fn append_write_events(
         };
         event.metadata.extend(record.metadata.clone());
         complete(transaction, record, kind, &mut event).await?;
-        if agent_subject(&event).is_some() {
+        if agent_subject(&event).is_some() || kind.name == SPACE_JOIN_CODE_ROTATED.name {
             keep_names(transaction, &event).await?;
         }
         events.push(event.clone());
@@ -500,13 +500,15 @@ async fn complete(
 ) -> Result<()> {
     match kind {
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
-        AGENT_DECLINED => {
+        AGENT_DECLINED | AGENT_REMOVED => {
             if let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
                 && let Some(member) = MemberRepository::builder()
                     .connection(transaction)
                     .build()
                     .by_agent(space, agent)
                     .await?
+                && (kind == AGENT_DECLINED
+                    || event.actor.as_ref().map(|actor| actor.person_id) != Some(member.account_id))
             {
                 event.recipients = vec![member.account_id];
             }
@@ -618,7 +620,10 @@ async fn tenant_moment(transaction: &DatabaseTransaction, event: &mut Event) -> 
 
 /// Keeps the tenant's, space's and actor's names, read whether or not they are deleted, so the moment still renders.
 async fn keep_names(transaction: &DatabaseTransaction, event: &Event) -> Result<()> {
-    if event.recipients.is_empty() && agent_subject(event).is_none() {
+    if event.recipients.is_empty()
+        && agent_subject(event).is_none()
+        && event.kind != SPACE_JOIN_CODE_ROTATED.name
+    {
         return Ok(());
     }
     let mut names = BTreeMap::new();

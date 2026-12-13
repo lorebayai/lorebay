@@ -1,7 +1,7 @@
 use rmcp::model::JsonObject;
 use std::borrow::Cow;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result};
 use axum::Json;
@@ -30,7 +30,7 @@ use lorebay_core::{
 use lorebay_types::Released;
 
 use arguments::Arguments;
-use error::{ToolError, timeout_response};
+use error::{ToolError, timeout_notice_response, timeout_response};
 use registry::{RegisteredTool, ToolHandler, ToolRegistry};
 
 pub use address::verify_call;
@@ -133,6 +133,10 @@ impl ServerHandler for McpServer {
                         .get::<Parts>()
                         .and_then(|parts| parts.extensions.get::<PoolTimeout>())
                 {
+                    if let Some(n) = error.timeout_notice() {
+                        *timeout.1.lock().unwrap_or_else(PoisonError::into_inner) =
+                            Some(n.to_owned());
+                    }
                     timeout.0.store(true, Ordering::Relaxed);
                 }
                 if timed_out {
@@ -219,21 +223,7 @@ impl McpServer {
             .collect::<Vec<_>>()
             .join("\n");
         let arrived = serde_json::json!({"items":arrivals});
-        if let Some(content) = result
-            .structured_content
-            .as_mut()
-            .and_then(Value::as_object_mut)
-        {
-            content.insert("arrived".to_owned(), arrived.clone());
-        }
-        if let Some(ContentBlock::Text(text)) = result.content.first_mut()
-            && let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&text.text)
-        {
-            object.insert("arrived".to_owned(), arrived);
-            text.text = serde_json::to_string(&object).map_err(|_| {
-                ErrorData::internal_error("Cannot serialize request arrivals", None)
-            })?;
-        }
+        attach_field(&mut result, "arrived", arrived);
         result
             .content
             .push(ContentBlock::text(format!("Arrived\n{words}")));
@@ -250,17 +240,62 @@ impl McpServer {
         let session = selector(request.arguments.as_ref(), "session_id")?;
         lorebay_core::validate_agent_session_key(session)
             .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
-        if !matches!(request.name.as_ref(), "join_space" | "get_session_start") {
+        if caller.is_agent() && request.name.as_ref() != "join_space" {
             let selected = self
                 .state
                 .select_agent(caller, agent, session)
                 .await
                 .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
-            selected
-                .agent()
-                .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
+            if request.name.as_ref() != "get_session_start" {
+                selected
+                    .agent()
+                    .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
+            }
             *caller = selected;
         }
+        let notice = lorebay_core::consume_departure_notice(&self.state, caller)
+            .await
+            .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
+        let origin = match &tool.handler {
+            ToolHandler::Core(_) => crate::ToolOrigin::Core,
+            ToolHandler::Host(tool) => tool.origin,
+        };
+        if origin == crate::ToolOrigin::Core
+            && let Some(ref notice) = notice
+        {
+            return Err(ToolError::from_host(
+                request.name.as_ref(),
+                &lorebay_core::CallerError::Refused(
+                    lorebay_core::Refusal::builder()
+                        .kind(lorebay_core::RefusalKind::Rule)
+                        .code(notice.code)
+                        .sentence(notice.sentence.clone())
+                        .build(),
+                )
+                .into(),
+            ));
+        }
+        let result = self.run_selected(tool, caller, request).await;
+        let notice = notice.map(|notice| notice.sentence);
+        match result {
+            Ok(result) => match notice {
+                Some(notice) => Ok(with_departure_notice(result, notice)),
+                None => Ok(result),
+            },
+            Err(mut error) => match notice.or_else(|| error.take_notice()) {
+                Some(notice) if error.is_timeout() => Err(error.with_notice(notice)),
+                Some(notice) => Ok(with_departure_notice(error.into_result(), notice)),
+                None => Err(error),
+            },
+        }
+    }
+
+    async fn run_selected(
+        &self,
+        tool: &RegisteredTool,
+        caller: &Caller,
+        request: CallToolRequestParams,
+    ) -> Result<CallToolResult, ToolError> {
         match &tool.handler {
             ToolHandler::Core(name) => {
                 if request.arguments.is_none()
@@ -286,6 +321,31 @@ impl McpServer {
                     .map(CallToolResult::structured)
                     .map_err(|error| ToolError::from_host(&host.name, &error))
             }
+        }
+    }
+}
+
+fn with_departure_notice(mut result: CallToolResult, notice: String) -> CallToolResult {
+    attach_field(&mut result, "notice", serde_json::json!(notice));
+    result.content.insert(0, ContentBlock::text(notice));
+    result
+}
+
+fn attach_field(result: &mut CallToolResult, key: &str, value: Value) {
+    if let Some(content) = result
+        .structured_content
+        .as_mut()
+        .and_then(Value::as_object_mut)
+    {
+        content.insert(key.into(), value.clone());
+    }
+    for block in &mut result.content {
+        if let ContentBlock::Text(text) = block
+            && let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&text.text)
+        {
+            object.insert(key.into(), value.clone());
+            text.text = Value::Object(object).to_string();
+            break;
         }
     }
 }
@@ -354,18 +414,26 @@ async fn serve(state: &McpState, mut request: Request) -> Response {
     {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let timeout = PoolTimeout(Arc::new(AtomicBool::new(false)));
+    let timeout = PoolTimeout::default();
     request.extensions_mut().insert(timeout.clone());
     let response = state.transport.handle(request).await.into_response();
     if timeout.0.load(Ordering::Relaxed) {
-        timeout_response()
+        let notice = timeout
+            .1
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let host = &state.library.settings().server_name;
+        notice.map_or_else(timeout_response, |notice| {
+            timeout_notice_response(host, notice)
+        })
     } else {
         response
     }
 }
 
-#[derive(Clone)]
-struct PoolTimeout(Arc<AtomicBool>);
+#[derive(Clone, Default)]
+struct PoolTimeout(Arc<AtomicBool>, Arc<Mutex<Option<String>>>);
 
 mod address;
 mod arguments;

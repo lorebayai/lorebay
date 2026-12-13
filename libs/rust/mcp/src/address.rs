@@ -87,7 +87,9 @@ fn refusal(library: &LibraryState, slug: &str, error: &anyhow::Error) -> Respons
         let detail = CallerError::AccountDeleted.to_string();
         return challenged(library, slug, problem(CALLER_ACCOUNT_DELETED, detail));
     }
-    if let Some(ended @ CallerError::AgentSignInEnded { .. }) = error.downcast_ref::<CallerError>()
+    if let Some(
+        ended @ (CallerError::AgentSignInEnded { .. } | CallerError::AgentSponsorDeparted(_)),
+    ) = error.downcast_ref::<CallerError>()
     {
         return challenged(
             library,

@@ -20,6 +20,11 @@ pub struct Model {
     pub role: String,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub removed_cause: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub removed_actor_name: Option<String>,
+    pub removed_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

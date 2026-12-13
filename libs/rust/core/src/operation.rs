@@ -1,3 +1,8 @@
+use crate::ServerWords;
+use crate::domain::agent_departure_notice::take_departure;
+use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
+use crate::domain::stored::require_stored_id;
+use crate::repository::AgentDepartureNoticeRepository;
 use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::fmt;
@@ -117,6 +122,10 @@ pub trait DatabaseTransactions: Send + Sync {
 #[builder(field_defaults(setter(into)))]
 #[non_exhaustive]
 pub struct LibrarySettings {
+    #[builder(default = ServerWords::default())]
+    pub server_words: ServerWords,
+    #[builder(default = false)]
+    pub personal_spaces_released: bool,
     pub public_url: String,
     pub web_base: String,
     pub mcp_path: String,
@@ -135,6 +144,18 @@ pub struct LibraryState {
     events: EventLog,
 }
 
+enum ReadFailure<E> {
+    Caller(CallerError),
+    Internal(anyhow::Error),
+    Operation(E),
+}
+
+impl<E> From<anyhow::Error> for ReadFailure<E> {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Internal(error)
+    }
+}
+
 impl LibraryState {
     pub fn new(settings: LibrarySettings, interfaces: LibraryInterfaces) -> Self {
         Self {
@@ -151,7 +172,8 @@ impl LibraryState {
         &self.settings
     }
 
-    pub(crate) async fn permissions(
+    /// Reads the Host's namespace permissions in an existing transaction, without opening another one.
+    pub async fn permissions(
         &self,
         transaction: &DatabaseTransaction,
         caller: &Caller,
@@ -268,11 +290,32 @@ impl LibraryState {
             operation: operation.into(),
             target,
         };
-        self.run_server_read(async |handle| {
-            self.allow_call(handle.transaction(), &call).await??;
-            read(handle).await
-        })
-        .await
+        let result = self
+            .run_server_read(async |handle| {
+                self.allow_call(handle.transaction(), &call)
+                    .await?
+                    .map_err(ReadFailure::Caller)?;
+                read(handle).await.map_err(ReadFailure::Operation)
+            })
+            .await;
+        if caller.agent.is_some()
+            && !no_space_exempt(call.operation)
+            && matches!(
+                &result,
+                Ok(_)
+                    | Err(ReadFailure::Operation(_))
+                    | Err(ReadFailure::Caller(CallerError::AgentNoSpace(_)))
+            )
+            && let Some(notice) = self.take_agent_departure(caller).await?
+        {
+            return Err(notice.into_refusal().into());
+        }
+        match result {
+            Ok(value) => Ok(value),
+            Err(ReadFailure::Operation(error)) => Err(error),
+            Err(ReadFailure::Caller(error)) => Err(error.into()),
+            Err(ReadFailure::Internal(error)) => Err(error.into()),
+        }
     }
 
     /// A read with no caller, such as a signed address's check or a server layer's look at its own records.
@@ -292,7 +335,92 @@ impl LibraryState {
         }
     }
 
+    pub(crate) async fn take_agent_departure(
+        &self,
+        caller: &Caller,
+    ) -> InterfaceResult<Option<crate::ConsumedDeparture>> {
+        let agent = require_stored_id(caller.agent()?)?;
+        let tenant = require_stored_id(&caller.tenant_id)?;
+        let exists = self
+            .run_server_read(async |handle| {
+                AgentDepartureNoticeRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_agent(agent, tenant)
+                    .await
+                    .map_err(anyhow::Error::from)
+            })
+            .await?
+            .is_some();
+        if !exists {
+            return Ok(None);
+        }
+        let transaction = self.database.begin_write().await?;
+        let result = take_departure(&transaction, caller).await;
+        match result {
+            Ok(Some(notice)) => {
+                self.database.commit_write(transaction, &[]).await?;
+                Ok(Some(notice))
+            }
+            Ok(None) => {
+                self.database.abandon_write(transaction).await?;
+                Ok(None)
+            }
+            Err(error) => {
+                self.database.abandon_write(transaction).await?;
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) async fn sponsor_can_create_spaces(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+    ) -> InterfaceResult<bool> {
+        if caller.tenant_kind == TenantKind::Personal && !self.settings.personal_spaces_released {
+            return Ok(false);
+        }
+        let sponsor = Caller {
+            agent: None,
+            agent_sign_in_id: None,
+            ..caller.clone()
+        };
+        let call = CallContext {
+            caller: &sponsor,
+            operation: CallOperation::Write(WriteOperation::CreateSpace),
+            target: CallTarget::None,
+        };
+        if allowed(self.caller_policy.allow(transaction, &call).await?).is_err() {
+            return Ok(false);
+        }
+        let ask = WriteAsk {
+            operation: WriteOperation::CreateSpace,
+            caller: Some(&sponsor),
+            space_id: None,
+            subject: None,
+        };
+        Ok(self
+            .entitlements
+            .preview(&transaction.into(), &ask)
+            .await?
+            .refusal
+            .is_none())
+    }
+
     pub(crate) async fn allow_call(
+        &self,
+        transaction: &DatabaseTransaction,
+        call: &CallContext<'_>,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        if let Err(error) = self.allow_caller_policy(transaction, call).await? {
+            return Ok(Err(error));
+        }
+        check_agent_in_space(self, transaction, call).await
+    }
+
+    /// Repeats Host policy within a read that already checked this caller's agent-space access.
+    pub(crate) async fn allow_caller_policy(
         &self,
         transaction: &DatabaseTransaction,
         call: &CallContext<'_>,
@@ -484,6 +612,22 @@ impl Write<'_> {
             self.first_authorized_caller = Some(caller.clone());
         }
         Ok(entitled)
+    }
+
+    pub(crate) async fn begin_space_for_agent(
+        &mut self,
+        caller: &Caller,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        let sponsor = Caller {
+            agent: None,
+            agent_sign_in_id: None,
+            ..caller.clone()
+        };
+        let result = self
+            .begin_operation(&sponsor, WriteOperation::CreateSpace, CallTarget::None)
+            .await?;
+        self.caller = Some(caller.clone());
+        Ok(result)
     }
 
     async fn allow_write(

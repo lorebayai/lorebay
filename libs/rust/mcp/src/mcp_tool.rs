@@ -12,12 +12,22 @@ use typed_builder::TypedBuilder;
 pub type McpToolHandler =
     Arc<dyn Fn(Caller, Value) -> BoxFuture<'static, Result<Value>> + Send + Sync>;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ToolOrigin {
+    Core,
+    #[default]
+    HostExtension,
+    ServerBuiltIn,
+}
+
 /// A host's own MCP tool, listed and called beside Core's.
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct McpTool {
     /// Unique among the server's tools, with the host's prefix in front, such as `ref_list_reviews`.
     pub name: String,
+    #[builder(default = ToolOrigin::HostExtension)]
+    pub origin: ToolOrigin,
     pub description: String,
     /// The JSON Schema object of the tool's arguments.
     pub input_schema: Map<String, Value>,
@@ -48,6 +58,8 @@ pub struct McpToolFailure {
     pub detail: String,
     #[builder(default = Vec::new())]
     pub errors: Vec<lorebay_problem::InvalidField>,
+    #[builder(default = None)]
+    pub notice: Option<String>,
 }
 
 impl From<lorebay_problem::Problem> for McpToolFailure {
@@ -56,6 +68,7 @@ impl From<lorebay_problem::Problem> for McpToolFailure {
             code: problem.code.code.into(),
             detail: problem.detail,
             errors: problem.errors,
+            notice: None,
         }
     }
 }

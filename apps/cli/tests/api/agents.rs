@@ -1,4 +1,4 @@
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
@@ -74,6 +74,7 @@ async fn agent_disconnect_keeps_agent_and_connection_history() {
     server.login().await;
     let name = "Claude Code / home? #+%";
     server.agent(name).await;
+    server.agent("Zulu live").await;
     let before = server.run(&["agent", "list", "--json"]).await;
     assert_success(&before);
     assert_eq!(list_items(&before)[0]["name"], name);
@@ -82,8 +83,24 @@ async fn agent_disconnect_keeps_agent_and_connection_history() {
         .run(&["agent", "disconnect", &id, "--yes", "--json"])
         .await;
     assert_success(&output);
-    assert_eq!(body(&output)["agents"][0]["id"], id);
-    assert_eq!(body(&output)["outcome"], "done");
+    assert_eq!(body(&output)["agent"]["id"], id);
+    assert_eq!(body(&output)["agent"]["state"], "disconnected");
+    assert!(body(&output)["agent"]["sign_ins"].is_array());
+    let repeated = server
+        .run(&[
+            "agent",
+            "disconnect",
+            &id,
+            "--sponsor",
+            &server.username,
+            "--yes",
+            "--json",
+        ])
+        .await;
+    assert_eq!(repeated.status.code(), Some(1));
+    let error: Value = serde_json::from_slice(&repeated.stderr).unwrap();
+    assert_eq!(error["code"], "access.role_not_allowed");
+    assert_human_and_repeated_disconnect(&server, &id, &output).await;
     assert!(
         server.credentials()["pending"]
             .as_array()
@@ -92,12 +109,33 @@ async fn agent_disconnect_keeps_agent_and_connection_history() {
     );
     let after = server.run(&["agent", "list", "--json"]).await;
     assert_success(&after);
-    assert_eq!(list_items(&after)[0]["id"], id);
-    assert_eq!(list_items(&after)[0]["state"], "disconnected");
+    let items = list_items(&after);
+    assert_eq!(
+        items
+            .iter()
+            .map(|agent| agent["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["Zulu live", name]
+    );
+    assert_eq!(items[1]["id"], id);
+    assert_eq!(items[1]["state"], "disconnected");
     let shown = server.run(&["agent", "show", &id, "--json"]).await;
     assert_success(&shown);
     assert_eq!(body(&shown)["sign_ins"][0]["state"], "disconnected");
     assert_write_retries(&server).await;
+}
+
+async fn assert_human_and_repeated_disconnect(server: &Server, id: &str, first: &Output) {
+    let human = server.run(&["agent", "disconnect", id, "--yes"]).await;
+    assert_success(&human);
+    let out = String::from_utf8_lossy(&human.stdout);
+    assert!(out.contains("Outcome: done") && out.contains("State: disconnected"));
+    let repeated = server
+        .run(&["agent", "disconnect", id, "--yes", "--json"])
+        .await;
+    assert_success(&repeated);
+    assert_eq!(body(&repeated)["agent"], body(first)["agent"]);
+    assert_eq!(body(first)["outcome"], "done");
 }
 
 #[tokio::test]
@@ -136,6 +174,13 @@ async fn agent_disconnect_fails_with_server_error_when_agent_is_unknown() {
                 .unwrap()
                 .is_empty()
         );
+    }
+    for id in ["not-a-uuid", "00000000000000000000000000000001"] {
+        for sub in ["disconnect", "disconnect-sign-in"] {
+            let out = server.run(&["agent", sub, id, "--yes", "--json"]).await;
+            assert_eq!(out.status.code(), Some(4), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("not_found.generic"));
+        }
     }
     let list = server.run(&["agent", "list", "--json"]).await;
     assert_success(&list);

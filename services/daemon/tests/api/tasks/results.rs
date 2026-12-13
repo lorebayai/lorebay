@@ -166,7 +166,7 @@ async fn read_task_results_checks_membership_and_history_queries() {
     assert_problem(
         request(&server, &viewer, Method::GET, &results, Value::Null).await,
         StatusCode::FORBIDDEN,
-        "agent.disconnected",
+        "space.sponsor_removed",
     )
     .await;
     server.stop().await;

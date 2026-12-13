@@ -394,14 +394,14 @@ async fn add_checkpoint_fails_when_task_belongs_to_another_party() {
     let missing = assert_problem(
         checkpoint_request(&server, &bob_agent, SPACE, "unknown", "Forbidden").await,
         StatusCode::FORBIDDEN,
-        "agent.disconnected",
+        "space.sponsor_removed",
     )
     .await;
     assert_eq!(
         assert_problem(
             checkpoint_request(&server, &bob_agent, SPACE, id, "Forbidden").await,
             StatusCode::FORBIDDEN,
-            "agent.disconnected"
+            "space.sponsor_removed"
         )
         .await,
         missing
@@ -453,10 +453,16 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
     let agent = authorize_for(&server, &bob, "Bob agent").await;
     let task = create(&server, &agent, SPACE, "Bob task").await;
     space_member(&server, &person, Method::DELETE, "").await;
+    assert_problem(
+        checkpoint_request(&server, &agent, SPACE, "unknown", "Forbidden").await,
+        StatusCode::FORBIDDEN,
+        "space.sponsor_removed",
+    )
+    .await;
     let missing = assert_problem(
         checkpoint_request(&server, &agent, SPACE, "unknown", "Forbidden").await,
         StatusCode::FORBIDDEN,
-        "agent.disconnected",
+        "agent.no_space",
     )
     .await;
     assert_eq!(
@@ -470,14 +476,14 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
             )
             .await,
             StatusCode::FORBIDDEN,
-            "agent.disconnected"
+            "agent.no_space"
         )
         .await,
         missing
     );
     for (caller, status, code) in [
         (&bob, StatusCode::NOT_FOUND, "not_found.generic"),
-        (&agent, StatusCode::FORBIDDEN, "agent.disconnected"),
+        (&agent, StatusCode::FORBIDDEN, "agent.no_space"),
     ] {
         let refusal = assert_problem(
             request(

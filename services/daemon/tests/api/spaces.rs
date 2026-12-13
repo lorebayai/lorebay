@@ -1,9 +1,11 @@
+use chrono::{TimeDelta, Utc};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::helpers::{
-    Server, assert_problem, create_space, list_page, list_response, login, namespace_path,
-    namespace_space_path, request, two_people, walk,
+    REDIRECT_URI, Server, assert_problem, authorize_for_client, create_space, list_page,
+    list_response, login, namespace_path, namespace_space_path, request, two_people, walk,
 };
 
 #[tokio::test]
@@ -15,6 +17,9 @@ async fn create_space_makes_creator_owner() {
         let expected = json!({"id": space["id"], "slug": slug, "name": name,
             "summary": "Shared research", "role": "owner", "caller_person": "alice", "agent_ok":false,"agent_role":"contributor"});
         assert_eq!(space, expected);
+        if slug == "research" {
+            assert_connect_steps(&server, &person, slug).await;
+        }
         assert_eq!(
             read(&server, &person, space["slug"].as_str().unwrap()).await,
             expected
@@ -373,4 +378,142 @@ async fn assert_invalid_pagination(server: &Server, alice: &Value, bob: &Value) 
         )
         .await;
     }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one stateless flow checks the eight connect templates and live-tool fallback"
+)]
+async fn assert_connect_steps(server: &Server, person: &Value, space: &str) {
+    let path = format!("{}/join-prompt", namespace_space_path(space));
+    let missing = assert_problem(
+        request(server, person, Method::GET, &path, Value::Null).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let tools = [
+        "claude-app",
+        "chatgpt",
+        "claude-code",
+        "codex",
+        "cursor",
+        "copilot-cli",
+        "gemini-cli",
+        "other",
+    ];
+    for tool in tools {
+        assert!(missing["detail"].as_str().unwrap().contains(tool));
+        let answer = list_page(server, person, &path, &[("tool", tool)]).await;
+        let step = answer["connect_step"].as_str().unwrap();
+        assert!(answer["connected_tool"].is_null());
+        let address = answer["mcp_address"].as_str().unwrap();
+        assert!(step.contains(address));
+        if matches!(tool, "claude-app" | "chatgpt") {
+            assert!(step.contains("Lorebay · "));
+            assert!(step.contains("internet over HTTPS"));
+            assert!(!step.contains("skill"));
+        } else if matches!(tool, "claude-code" | "codex") {
+            assert!(step.contains(&format!("v{}", env!("CARGO_PKG_VERSION"))));
+            assert!(step.contains("plugin marketplace add"));
+            assert!(step.contains("lorebay@lorebay"));
+            if tool == "codex" {
+                assert!(step.contains("[mcp_servers.lorebay]"));
+                assert!(step.contains("network_access = true"));
+            }
+        } else {
+            assert!(step.contains("skill"));
+            assert!(step.contains("browser"));
+            assert!(step.contains("connected_tool"));
+        }
+    }
+    assert_problem(
+        request(server, person, Method::GET, &path, Value::Null).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_live_tools(server, person, &path).await;
+    assert_problem(
+        request(
+            server,
+            person,
+            Method::GET,
+            &format!("{path}?tool=unknown"),
+            Value::Null,
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+}
+
+async fn assert_live_tools(server: &Server, person: &Value, path: &str) {
+    let mut connections = Vec::new();
+    for tool in ["claude-code", "codex"] {
+        let client = server.register_client_with(json!({"client_name":tool,"software_id":tool,"redirect_uris":[REDIRECT_URI],"token_endpoint_auth_method":"none"})).await;
+        let agent = authorize_for_client(server, &client, person).await;
+        connections.push(agent.tokens);
+        let connected = list_page(server, person, path, &[("tool", tool)]).await;
+        assert_eq!(connected["connected_tool"], tool);
+        assert!(connected["connect_step"].is_null());
+        if tool == "claude-code" {
+            let named_other = list_page(server, person, path, &[("tool", "codex")]).await;
+            assert!(named_other["connected_tool"].is_null());
+            assert!(
+                named_other["connect_step"]
+                    .as_str()
+                    .unwrap()
+                    .contains("codex plugin")
+            );
+        }
+    }
+    assert_eq!(
+        list_page(server, person, path, &[]).await["connected_tool"],
+        "codex"
+    );
+    list_page(
+        server,
+        &connections[0],
+        &namespace_path("/session-start"),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        list_page(server, person, path, &[]).await["connected_tool"],
+        "claude-code"
+    );
+    assert_stale_live_tools(server, person, path, &connections[0]).await;
+}
+
+async fn assert_stale_live_tools(server: &Server, person: &Value, path: &str, claude: &Value) {
+    let sign_ins = list_page(server, person, &namespace_path("/sign-ins"), &[]).await;
+    let stale = (Utc::now() - TimeDelta::days(45) - TimeDelta::seconds(5)).fixed_offset();
+    for item in sign_ins["items"].as_array().unwrap() {
+        let id = Uuid::parse_str(item["id"].as_str().unwrap()).unwrap();
+        server
+            .set_timestamp_by_id(("agent_sign_in", "created_at"), id, stale)
+            .await;
+        server
+            .set_timestamp_by_id(("agent_sign_in", "last_used_at"), id, stale)
+            .await;
+    }
+    let res = request(server, person, Method::GET, path, Value::Null).await;
+    let err = assert_problem(res, StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").await;
+    assert!(
+        err["detail"].as_str().unwrap().contains("claude-code"),
+        "{err}"
+    );
+    let named = list_page(server, person, path, &[("tool", "claude-code")]).await;
+    assert!(named["connected_tool"].is_null(), "{named}");
+    assert!(
+        named["connect_step"].as_str().unwrap().contains("claude"),
+        "{named}"
+    );
+    list_page(server, claude, &namespace_path("/session-start"), &[]).await;
+    assert_eq!(
+        list_page(server, person, path, &[]).await["connected_tool"],
+        "claude-code"
+    );
 }

@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use lorebay_core::{Caller, read_namespace};
+use lorebay_core::{Caller, resolve_caller_namespace as read_namespace};
 use lorebay_http::{DEFAULT_BODY_LIMIT, malformed, payload_too_large, unsupported_media_type};
 use serde::de::DeserializeOwned;
 
@@ -48,6 +48,12 @@ impl<S: WebApiState> FromRequestParts<S> for NamespaceCaller {
         read_namespace(state.library(), &caller, slug)
             .await
             .map_err(|error| ApiProblem::from(error).into_response())?;
+        if let Some(notice) = lorebay_core::consume_departure_notice(state.library(), &caller)
+            .await
+            .map_err(|error| ApiProblem::internal(error.as_ref()).into_response())?
+        {
+            return Err(ApiProblem::from(notice.into_refusal()).into_response());
+        }
         Ok(Self(caller))
     }
 }

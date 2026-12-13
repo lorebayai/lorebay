@@ -8,8 +8,9 @@ use url::Url;
 use crate::authorization::read_request;
 use crate::helpers::{
     AuthorizedAgent, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_TIMEOUT, agent_path,
-    agents_path, assert_problem, authorize_for_client, authorize_for_client_with, list_page,
-    list_response, login, two_people, walk,
+    agents_path, assert_problem, authorize_for, authorize_for_client, authorize_for_client_with,
+    create_space, list_page, list_response, login, named_agent_id, namespace_path, two_people,
+    walk,
 };
 
 #[tokio::test]
@@ -40,6 +41,7 @@ async fn list_agents_returns_own_agents_only() {
             assert_listed_agent_metadata(agent, (&shared, &alice_only, &bob_only));
         }
     }
+    assert_retained_agent_order(&server, &alice).await;
     assert_problem(
         server
             .json(Method::GET, &agents_path(), Value::Null, None)
@@ -206,7 +208,10 @@ async fn disconnect_agent_ends_agent_sign_in() {
     );
     let response = revoke(&server, name, person["access_token"].as_str()).await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.json::<Value>().await.unwrap()["outcome"], "done");
+    let body = response.json::<Value>().await.unwrap();
+    assert_eq!(body["outcome"], "done");
+    assert_eq!(body["agent"]["state"], "disconnected");
+    assert!(body["agent"]["sign_ins"].is_array());
     assert_problem(
         server
             .json(Method::GET, &agents_path(), Value::Null, access)
@@ -246,6 +251,24 @@ async fn disconnect_agent_fails_when_name_is_not_utf8() {
         )
         .await;
     assert_agent_not_found(response).await;
+    let sp = create_space(&server, &person, "S", "S").await;
+    let sid = sp["id"].as_str().unwrap();
+    let tok = person["access_token"].as_str();
+    for id in ["not-a-uuid", "00000000000000000000000000000001"] {
+        let rm = namespace_path(&format!("/spaces/{sid}/agents/{id}"));
+        let si = namespace_path(&format!("/sign-ins/{id}/disconnect"));
+        let ad = format!("{}/disconnect", agent_path(id));
+        for c in [false, true] {
+            let (b, sb) = (
+                json!({"confirm": c}),
+                json!({"confirm": c, "sponsor": "alice"}),
+            );
+            assert_agent_not_found(server.json(Method::POST, &ad, sb.clone(), tok).await).await;
+            assert_agent_not_found(server.json(Method::POST, &si, b.clone(), tok).await).await;
+            assert_agent_not_found(server.json(Method::DELETE, &rm, b, tok).await).await;
+            assert_agent_not_found(server.json(Method::DELETE, &rm, sb, tok).await).await;
+        }
+    }
     assert_eq!(
         names(&list_page(&server, &person, &agents_path(), &[]).await),
         json!(["Build agent"])
@@ -301,6 +324,7 @@ async fn disconnect_agent_fails_when_agent_belongs_to_another_person() {
         assert_agent_not_found(revoke(&server, "Alice only", bob["access_token"].as_str()).await)
             .await;
     assert_eq!(other_body, unknown_body);
+    assert_admin_agent_control(&server, &alice, &bob).await;
     server.stop().await;
 }
 
@@ -476,12 +500,16 @@ async fn call_web_api_fails_when_agent_account_was_removed() {
     .await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
-    assert_problem(
+    let removed = assert_problem(
         list_response(&agents_path(), &server, &agent.tokens, &[]).await,
         StatusCode::UNAUTHORIZED,
         "agent_sign_in.ended",
     )
     .await;
+    assert_eq!(
+        removed["detail"],
+        "alice was removed from Team. Build agent can't work there now; a Server admin can add alice back."
+    );
     assert_invalid_refresh(&server, &agent).await;
     let directory = server.stop().await;
     let server = Server::restart(directory).await;
@@ -647,4 +675,121 @@ async fn assert_reauthorized_agent(
     )
     .await;
     assert_invalid_refresh(server, revoked).await;
+}
+
+async fn assert_retained_agent_order(server: &Server, person: &Value) {
+    use chrono::{TimeDelta, Utc};
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+    use uuid::Uuid;
+    authorize_for(server, person, "Zulu live").await;
+    let aged = authorize_for(server, person, "Ancient agent").await;
+    let id = named_agent_id(server, &aged).await;
+    for name in ["Alice only", "Ancient agent"] {
+        let response = revoke(server, name, person["access_token"].as_str()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["agent"]["state"],
+            "disconnected"
+        );
+    }
+    let database = server.directory.open_database().await;
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("agent"))
+                .value(
+                    Alias::new("disconnected_at"),
+                    Utc::now() - TimeDelta::days(31),
+                )
+                .and_where(Expr::col(Alias::new("id")).eq(Uuid::parse_str(&id).unwrap()))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    database.close().await.unwrap();
+    let first = list_page(server, person, &agents_path(), &[("limit", "2")]).await;
+    assert_eq!(names(&first), json!(["Shared name", "Zulu live"]));
+    let next = list_page(
+        server,
+        person,
+        &agents_path(),
+        &[
+            ("limit", "2"),
+            ("cursor", first["next_cursor"].as_str().unwrap()),
+        ],
+    )
+    .await;
+    assert_eq!(names(&next), json!(["Alice only"]));
+    assert_eq!(next["next_cursor"], Value::Null);
+}
+
+async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value) {
+    let tokens = authorize_for(server, alice, "Alice's worker").await;
+    let id = named_agent_id(server, &tokens).await;
+    let path = namespace_path(&format!("/agents/{id}/disconnect"));
+    let refused = assert_problem(
+        server
+            .json(
+                Method::POST,
+                &path,
+                json!({"confirm":true,"sponsor":"alice"}),
+                bob["access_token"].as_str(),
+            )
+            .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    assert_eq!(
+        refused["detail"],
+        "Only alice or a Server admin can disconnect Alice's worker."
+    );
+    grant_org_admin(server, alice).await;
+    let tokens = authorize_for(server, bob, "Bob's worker").await;
+    let id = named_agent_id(server, &tokens).await;
+    let path = namespace_path(&format!("/agents/{id}/disconnect"));
+    for _ in 0..2 {
+        let answer = server
+            .json(
+                Method::POST,
+                &path,
+                json!({"confirm":true,"sponsor":"bob"}),
+                alice["access_token"].as_str(),
+            )
+            .await;
+        assert_eq!(answer.status(), StatusCode::OK);
+        let answer = answer.json::<Value>().await.unwrap();
+        assert_eq!(answer["outcome"], "done");
+        assert_eq!(answer["agent"]["state"], "disconnected");
+        assert_eq!(answer["agent"]["id"], id);
+    }
+}
+
+async fn grant_org_admin(server: &Server, person: &Value) {
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+    use uuid::Uuid;
+    let people = list_page(server, person, &namespace_path("/people"), &[]).await;
+    let id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == "alice")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    // The Users file fixture provisions no org admin, so this role cannot be granted through its API.
+    let database = server.directory.open_database().await;
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("account_person"))
+                .value(Alias::new("role"), "admin")
+                .and_where(Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(id).unwrap()))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    database.close().await.unwrap();
 }

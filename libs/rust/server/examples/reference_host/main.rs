@@ -17,6 +17,7 @@ use routes::{FakeHostedStore, ref_routes};
 
 mod policy;
 mod routes;
+mod words;
 
 const CONFIG_ENV_PREFIX: &str = "LOREBAY_REF";
 
@@ -77,6 +78,7 @@ async fn main() -> Result<()> {
     Server::builder(config)
         .command(command)
         .mcp_server_name("reference_host")
+        .server_words(words::words())
         .account_store(store.clone())
         .initialize(move |state| {
             startup_store.bind(AccountInbound::new(AuthState::from_ref(state)))

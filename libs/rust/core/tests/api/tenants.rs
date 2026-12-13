@@ -545,6 +545,7 @@ async fn tenant_operations_keep_explicit_ids_and_actor_attribution() {
 #[expect(clippy::too_many_lines, reason = "one shared agent-refusal scenario")]
 async fn tenant_operations_refuse_agent_callers_without_changing_tenants() {
     let scenario = async |fixture: &Fixture| {
+        fixture.space().await;
         let original = create(fixture, FIRST_TENANT_ID, "Acme", "acme")
             .await
             .unwrap();
@@ -1878,6 +1879,12 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
         assert_writer_refuses_deleted_tenant(&error);
     }
 
+    let read = list_spaces(state, &fixture.agent, page())
+        .await
+        .err()
+        .context("an agent read accepted a deleted tenant")?;
+    assert_eq!(read.code(), "not_found.generic");
+
     let re_erasure = delete(TENANT_ID, TenantKind::Org).await?;
     let committed = records.lock().map_err(|e| anyhow::anyhow!("{e}"))?.clone();
     assert_eq!(committed.len(), 2);
@@ -2367,6 +2374,7 @@ async fn namespace_read_returns_role_permissions_and_hides_other_tenants() {
 }
 
 async fn namespace_defaults(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
     for (role, expected) in [
         (
             OrgRole::Admin,

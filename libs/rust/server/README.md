@@ -2,13 +2,14 @@
 
 `lorebay-server` builds a server from the OSS crates. A host calls
 `Server::builder(config)`, sets `users_file_accounts`, account store, caller
-policy, entitlements and key provider, adds routes, MCP tools, jobs, change
-consumers, notifications, purges, migrations and surfaces, then calls `run()`
-to bind the role listeners until SIGINT or SIGTERM. It drains connections
-and jobs for at most ten seconds before closing the database. It also holds
-`OrgDirectory`, its default, Core's release table and create migration.
-`build().await?` opens stores, migrates, loads
-identity and constructs the library, auth and Web API states, returning the
+policy, entitlements, server words and key provider, adds routes, MCP tools,
+jobs, consumers, notifications, purges, migrations and surfaces, then calls
+`run()` to bind the role listeners until SIGINT or SIGTERM. It drains
+connections and jobs for at most ten seconds before closing the database.
+It also holds `OrgDirectory`, its default, Core's release table and create
+migration.
+`build().await?` opens stores, migrates, loads identity and constructs library,
+auth and Web API states, returning the
 Public router without binding listeners. Both entry points insert absent
 `server_setting` defaults: unlimited quotas, everyone as creators and admins
 as ownerless takers; existing values and timestamps survive restarts. It adds
@@ -17,14 +18,15 @@ on, it creates or renames the org at start, with or without a users file.
 Org changes commit through Core's `finish_write` with their full records; an
 unchanged org forwards an empty batch. A `users_file` requires
 `users_file_accounts` (and no custom `account_store`) to provision and sync.
-Shared `FileStreams` seal content.
-`jobs` uses configured leases and opened parts; `initialize` binds host adapters
+`FileStreams` seal content; `jobs` uses configured leases and opened parts.
+`initialize` binds host adapters
 before serving. `mcp_server_name` sets the MCP name (default `Lorebay`).
 
-`run()` parses process arguments (`serve` by default, or `allowlist add|remove <address>`).
-Hosts flatten `ServerCommand` and pass `.command(command)` to bypass parsing.
-`ServerCommand::try_parse_from` accepts argument sources and returns clap
-errors. `build()` never parses arguments.
+`run()` parses `serve` or `allowlist add|remove <address>`; `build()` does not.
+Hosts pass `.command(ServerCommand)`; `try_parse_from` returns clap errors.
+`.server_words(ServerWords)` overrides or suppresses five places: first-space
+next steps, no-space refusals, chat connect lines, sponsor-only controls and
+who can bring an org-departed sponsor back. Missing entries use Core's words.
 
 Register a host migrator with `.migrations(HostMigrations::of::<M>())`, using
 `HostMigrations` from `lorebay-database`. The unit value `OssMigrator`
@@ -33,8 +35,7 @@ migrator uses its own prefixed history table. One lock and transaction
 cover both sets. `OSS_TABLES` names the tables protected from Host column
 changes, drops and incoming foreign keys; refusals use `ServerError`.
 Old history tables, earlier schemas and unknown OSS versions refuse startup.
-Refusals remain `MigrationRefusal` errors in the returned error chain, so a
-Host can supply its own recovery instructions.
+`MigrationRefusal` stays in the error chain for Host recovery instructions.
 
 ## Usage
 
@@ -81,8 +82,8 @@ warnings. Public preview paths answer 501 without `exit_code`.
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.
 Builder entry points refuse non-HTTPS bases outside loopback, unreserved first
 segments and overlaps (except root web) before directory or database effects.
-`release.<surface>` accepts `true` or `false`, quoted or not, from JSON,
-dotenv or the environment; other merged values refuse loading with the full key.
+`release.<surface>` takes `true` or `false`, quoted or not, from JSON, dotenv
+or the environment; other values refuse loading with the full key.
 
 `.release(&[Surface("host_surface")])` adds host surfaces, on by default.
 Core defaults remain fixed; config overrides apply to both tables.
@@ -95,6 +96,5 @@ Each group's limits apply independently, including `body_whole: None`.
 Closed surfaces answer 501 `server.feature_unsupported` (`exit_code: 7`)
 before method/media checks. Signed routes first read within body limits,
 then check the signature, returning its 401 as is. Unsigned 501 precedes
-body checks, after bearer verification where a verifier exists.
-`internal_only` requires `apply_problems`; surfaced groups cannot use it.
-Internal-only groups select `Listener::Internal`. Health stays ungated.
+body checks after bearer verification. `internal_only` requires `apply_problems`
+and `Listener::Internal`, and cannot be surfaced. Health stays ungated.

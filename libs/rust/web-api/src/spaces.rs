@@ -16,7 +16,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
 use crate::WebApiState;
-use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::pagination::page_options;
 use crate::problems::ApiProblem;
 
@@ -132,6 +132,8 @@ pub(crate) struct JoinPromptResponse {
     join_code: String,
     mcp_address: String,
     prompt: String,
+    connect_step: Option<String>,
+    connected_tool: Option<String>,
 }
 
 impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
@@ -141,20 +143,40 @@ impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
             join_code: prompt.join_code,
             mcp_address: prompt.mcp_address,
             prompt: prompt.prompt,
+            connect_step: prompt.connect_step,
+            connected_tool: prompt.connected_tool,
         }
     }
 }
 
-#[utoipa::path(get,path="/v1/namespaces/{namespace}/spaces/{space}/join-prompt",operation_id="get_join_prompt",params(("namespace"=String,Path),("space"=String,Path)),responses((status=200,body=JoinPromptResponse)))]
+#[derive(Clone, Debug, serde::Deserialize, utoipa::IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct JoinPromptQuery {
+    tool: Option<String>,
+}
+
+#[utoipa::path(get,path="/v1/namespaces/{namespace}/spaces/{space}/join-prompt",operation_id="get_join_prompt",params(JoinPromptQuery,("namespace"=String,Path),("space"=String,Path)),responses((status=200,body=JoinPromptResponse),(status=422,description="validation.failed",body=ProblemDocument)))]
 pub(crate) async fn join_prompt<S: WebApiState>(
     State(state): State<S>,
+    ApiQuery(query): ApiQuery<JoinPromptQuery>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
 ) -> Result<Json<JoinPromptResponse>, ApiProblem> {
+    let live_tools = state
+        .live_agent_tools(&caller.tenant_id, caller.person_id())
+        .await
+        .map_err(|error| ApiProblem::internal(error.as_ref()))?;
     Ok(Json(
-        lorebay_core::get_space_join_prompt(state.library(), &caller, &path.space)
-            .await?
-            .into(),
+        lorebay_core::get_space_join_prompt_for_tool(
+            state.library(),
+            &caller,
+            &path.space,
+            query.tool.as_deref(),
+            &live_tools,
+        )
+        .await?
+        .into(),
     ))
 }
 
@@ -358,6 +380,7 @@ pub(crate) struct AgentSpacePath {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemoveAgentRequest {
+    sponsor: Option<String>,
     #[serde(default)]
     confirm: bool,
 }
@@ -394,12 +417,15 @@ pub(crate) async fn remove_agent<S: WebApiState>(
     ApiPath(path): ApiPath<AgentSpacePath>,
     ApiJson(request): ApiJson<RemoveAgentRequest>,
 ) -> Result<Json<RemoveAgentResponse>, ApiProblem> {
-    let result = lorebay_core::remove_agent(
+    let result = lorebay_core::remove_agent_for_sponsor(
         state.library(),
         &caller,
         &path.space,
-        &path.agent,
-        request.confirm,
+        lorebay_core::RemoveAgentInput::builder()
+            .agent(path.agent)
+            .sponsor(request.sponsor)
+            .confirm(request.confirm)
+            .build(),
     )
     .await?;
     Ok(Json(RemoveAgentResponse {

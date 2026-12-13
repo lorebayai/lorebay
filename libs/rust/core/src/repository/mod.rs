@@ -16,6 +16,8 @@ pub(crate) use tenant::TenantRepository;
 pub(crate) use tenant_slug::TenantSlugRepository;
 
 mod agent_approval;
+mod agent_departure_notice;
+pub(crate) use agent_departure_notice::AgentDepartureNoticeRepository;
 mod agent_file;
 mod checkpoint;
 mod knowledge;

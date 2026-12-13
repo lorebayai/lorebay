@@ -29,7 +29,8 @@ use url::Url;
 
 use crate::delivery::{delivery_when, email_consumer};
 use crate::helpers::{
-    CapturingNotifier, InboxHarness, TestClock, TestDatabase, run_worker, until, worker_settings,
+    CapturingNotifier, InboxHarness, TestClock, TestDatabase, run_worker, until, with_database,
+    worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::pipeline::{Directory, commit_part};
@@ -169,6 +170,7 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     for mail in &mail {
         assert!(mail.text.contains("Workbench"));
     }
+    with_database(async |db| check_admission_events(db).await).await?;
     Ok(())
 }
 
@@ -179,7 +181,7 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
 async fn produced_sign_in(db: &TestDatabase) -> Result<(InboxHarness, Event, Value, String)> {
     let harness = InboxHarness::new(db).await?;
     let space = harness.space("alice").await?;
-    let (connection, tokens, client) = create_connection(&harness.auth).await?;
+    let (connection, tokens, client, _) = create_connection(&harness.auth).await?;
     let person = notice_owner(&harness);
     let prompt = get_space_join_prompt(&harness.auth.library, &person, &space.to_string()).await?;
     let caller = AgentCaller::builder()
@@ -327,7 +329,7 @@ async fn produced_removal(harness: &InboxHarness, first: &Event) -> Result<(Even
     Ok((event, retained))
 }
 
-async fn create_connection(auth: &AuthState) -> Result<(String, Value, String)> {
+async fn create_connection(auth: &AuthState) -> Result<(String, Value, String, String)> {
     let registered = request(auth, Method::POST, "/oauth/register", json!({"client_name":"Workbench","redirect_uris":["http://127.0.0.1:49152/callback"],"token_endpoint_auth_method":"none"}), StatusCode::CREATED).await?;
     let authorized = request(auth, Method::POST, "/namespaces/team/sign-ins", json!({"request":{"client_id":registered["client_id"],"redirect_uri":"http://127.0.0.1:49152/callback","response_type":"code","code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM","code_challenge_method":"S256","resource":"http://localhost:8080/mcp/team"},"decision":"connect","posts":false}), StatusCode::CREATED).await?;
     let redirect = Url::parse(
@@ -365,6 +367,7 @@ async fn create_connection(auth: &AuthState) -> Result<(String, Value, String)> 
             .as_str()
             .context("client ID")?
             .into(),
+        code,
     ))
 }
 
@@ -383,7 +386,7 @@ async fn produce_lifecycle(
         unused: Duration::from_secs(1),
         disconnect: Duration::from_secs(20),
     };
-    let (zero, _, _) = create_connection(&harness.auth).await?;
+    let (zero, _, _, _) = create_connection(&harness.auth).await?;
     let clean = async || {
         remove_expired_credentials(
             &harness.auth.database,
@@ -476,6 +479,15 @@ async fn request(
     body: Value,
     expected: StatusCode,
 ) -> Result<Value> {
+    request_as(auth, (method, path), (body, expected), "password:alice").await
+}
+
+async fn request_as(
+    auth: &AuthState,
+    (method, path): (Method, &str),
+    (body, expected): (Value, StatusCode),
+    bearer: &str,
+) -> Result<Value> {
     let form = path == "/oauth/token";
     let body = if form {
         let values: BTreeMap<String, String> = serde_json::from_value(body)?;
@@ -491,7 +503,11 @@ async fn request(
         .extension(ListenerKind::Internal)
         .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
         .extension(ClientIp([127, 0, 0, 1].into()))
-        .header("authorization", "Bearer password:alice")
+        .header("authorization", format!("Bearer {bearer}"))
+        .header(
+            "Lorebay-Device",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        )
         .header(
             "content-type",
             if form {
@@ -503,6 +519,7 @@ async fn request(
         .body(Body::from(body))?;
     let response = lorebay_auth::routes::<AuthState>()
         .merge(lorebay_auth::oauth_routes())
+        .merge(lorebay_auth::session_routes())
         .merge(lorebay_auth::consent_request_routes().route(
             "/namespaces/{namespace}/sign-ins",
             lorebay_auth::consent_decision_route(),
@@ -574,5 +591,594 @@ async fn audit_notices(db: &TestDatabase, events: &[Event]) -> Result<()> {
         assert!(!entry.codes.contains_key("tool"));
         assert!(!entry.codes.contains_key("agent_name"));
     }
+    Ok(())
+}
+
+struct ManageAgents;
+
+impl lorebay_core::CallerPolicy for ManageAgents {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a sea_orm::DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        Box::pin(async move {
+            let mut permissions = lorebay_core::AllowAll.permissions(tx, caller).await?;
+            permissions.push("manage_agents".into());
+            Ok(permissions)
+        })
+    }
+    fn allow<'a>(
+        &'a self,
+        tx: &'a sea_orm::DatabaseTransaction,
+        call: &'a lorebay_core::CallContext<'a>,
+    ) -> BoxFuture<'a, Result<lorebay_core::Allowance>> {
+        lorebay_core::AllowAll.allow(tx, call)
+    }
+}
+
+async fn check_admission_events(db: &TestDatabase) -> Result<()> {
+    let mut harness = InboxHarness::with_policy(db, Arc::new(ManageAgents)).await?;
+    let space = harness.space("alice").await?.to_string();
+    let (own, other) = admission_sources(&harness, &space).await?;
+    let terminal = disconnect_sources(&harness, &own, &other).await?;
+    let events = until(async || {
+        let events = read_events(db.database.connection(), Position::START, 1000)
+            .await?
+            .into_iter()
+            .filter(|event| event.tenant_id == Some(harness.tenant) && agent_event(event))
+            .collect::<Vec<_>>();
+        let visible = events.iter().any(|event| {
+            event.kind == "agent_sign_in.credential_reused"
+                && event
+                    .refs
+                    .record
+                    .as_ref()
+                    .is_some_and(|record| record.id.to_string() == terminal)
+        });
+        Ok(visible.then_some(events))
+    })
+    .await?;
+    assert_emitter_counts(&events);
+    for event in events
+        .iter()
+        .filter(|event| event.kind == "agent.removed_from_space")
+    {
+        let own = event.actor.as_ref().map(|actor| actor.person_id) == Some(harness.person);
+        assert_eq!(
+            event.recipients,
+            if own { vec![] } else { vec![harness.person] }
+        );
+    }
+    audit_notices(db, &events).await?;
+    assert_event_names(&harness, &events).await?;
+    agent_inbox(db, &harness, &events).await?;
+    sponsor_self_departure(db, &mut harness).await
+}
+
+async fn sponsor_self_departure(db: &TestDatabase, harness: &mut InboxHarness) -> Result<()> {
+    let (_, zero, _, _) = create_connection(&harness.auth).await?;
+    harness.auth.people_source = lorebay_auth::PeopleSource::Accounts;
+    request_as(
+        &harness.auth,
+        (
+            Method::DELETE,
+            &format!("/namespaces/team/people/{}", harness.person),
+        ),
+        (json!({}), StatusCode::OK),
+        "password:alice",
+    )
+    .await?;
+    let refused = request_as(
+        &harness.auth,
+        (Method::GET, "/namespaces/team/session-start"),
+        (Value::Null, StatusCode::UNAUTHORIZED),
+        zero["access_token"]
+            .as_str()
+            .context("zero-agent access token")?,
+    )
+    .await?;
+    assert_eq!(refused["code"], "agent_sign_in.ended");
+    assert_eq!(
+        refused["detail"],
+        "alice left Team. This tool can't work there now; a Server admin can add alice back."
+    );
+    let ended = until(async || {
+        let events = read_events(db.database.connection(), Position::START, 1000)
+            .await?
+            .into_iter()
+            .filter(|event| {
+                event.tenant_id == Some(harness.tenant) && event.kind == "agent.disconnected"
+            })
+            .collect::<Vec<_>>();
+        let visible = events
+            .iter()
+            .any(|event| event.metadata["reason"] == "left");
+        Ok(visible.then_some(events))
+    })
+    .await?;
+    assert_eq!(
+        ended.len(),
+        3,
+        "a departing sponsor also disconnects its remaining named agent"
+    );
+    let leaving = ended.last().context("sponsor ending")?;
+    assert!(
+        leaving.recipients.is_empty(),
+        "the sponsor gets no receipt for leaving"
+    );
+    assert_eq!(leaving.metadata["reason"], "left");
+    Ok(())
+}
+
+async fn join_for_events(
+    harness: &InboxHarness,
+    space: &str,
+    name: &str,
+) -> Result<(AgentCaller, lorebay_auth::NamedJoin)> {
+    let (connection, _, _, _) = create_connection(&harness.auth).await?;
+    let prompt =
+        get_space_join_prompt(&harness.auth.library, &notice_owner(harness), space).await?;
+    let caller = AgentCaller::builder()
+        .tenant_id(harness.tenant.to_string())
+        .account_id(harness.account.to_string())
+        .person_id(harness.person.to_string())
+        .tenant_kind(TenantKind::Org)
+        .org_role(Some(OrgRole::Member))
+        .agent_sign_in_id(connection)
+        .agent(None)
+        .build();
+    let joined = join_space(
+        &harness.auth,
+        &caller,
+        JoinSpaceInput::builder()
+            .name(name)
+            .join_code(prompt.join_code)
+            .build(),
+        None,
+    )
+    .await?;
+    Ok((caller, joined))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one actual join, rename, creation, approval and decline event flow"
+)]
+async fn admission_sources(harness: &InboxHarness, space: &str) -> Result<(String, String)> {
+    let state = &harness.auth.library;
+    let owner = notice_owner(harness);
+    let browser = request(
+        &harness.auth,
+        Method::POST,
+        "/me/sessions",
+        json!({"method":"password", "login":"alice", "password":"test-password"}),
+        StatusCode::CREATED,
+    )
+    .await?;
+    let browser = browser["access_token"]
+        .as_str()
+        .context("browser access token")?;
+    let (caller, joined) = join_for_events(harness, space, "Vega").await?;
+    let id = joined.agent.context("Vega identity")?.id;
+    let prompt = get_space_join_prompt(state, &owner, space).await?;
+    join_space(
+        &harness.auth,
+        &caller,
+        JoinSpaceInput::builder()
+            .name("Vega renamed")
+            .join_code(prompt.join_code)
+            .rename_of(Some(id.clone()))
+            .build(),
+        None,
+    )
+    .await?;
+    let named = Caller {
+        agent: Some(lorebay_core::AgentIdentity {
+            id: id.clone(),
+            name: "Vega renamed".into(),
+        }),
+        agent_sign_in_id: Some(caller.agent_sign_in_id.clone()),
+        ..owner.clone()
+    };
+    let created = lorebay_core::create_space_for_agent(
+        state,
+        &named,
+        lorebay_core::NewSpace::from_mcp("Agent board".into(), None)?,
+    )
+    .await?;
+    state
+        .run_write(async |write| {
+            lorebay_core::change_space(
+                write,
+                &owner,
+                &created.space.id,
+                lorebay_core::SpaceChanges::new(
+                    None,
+                    None,
+                    None,
+                    Some(true),
+                    Some(lorebay_core::SpaceRole::Viewer),
+                )?,
+            )
+            .await
+        })
+        .await?;
+    let (_, pending) = join_for_events(harness, &created.space.id, "Pending worker").await?;
+    assert_eq!(pending.outcome, "waiting");
+    assert_eq!(
+        pending.status.as_deref(),
+        Some("Pending worker waits for an owner or admin of Agent board to OK it.")
+    );
+    let pending = pending.agent.context("pending worker")?.id;
+    let ok = format!("/namespaces/team/agents/{pending}/ok");
+    for _ in 0..2 {
+        let admitted = request_as(
+            &harness.auth,
+            (Method::POST, &ok),
+            (json!({"space":created.space.id}), StatusCode::OK),
+            browser,
+        )
+        .await?;
+        assert_eq!(admitted["state"], "active");
+    }
+    let (_, declined) = join_for_events(harness, &created.space.id, "Declined worker").await?;
+    let declined = declined.agent.context("declined worker")?.id;
+    let declined = request_as(
+        &harness.auth,
+        (
+            Method::POST,
+            &format!("/namespaces/team/agents/{declined}/decline"),
+        ),
+        (json!({"space":created.space.id}), StatusCode::OK),
+        browser,
+    )
+    .await?;
+    assert_eq!(declined["state"], "declined");
+    removal_sources(harness, &caller, space, &id).await?;
+    lorebay_core::rotate_space_join_code(state, &owner, &created.space.id).await?;
+    Ok((id, pending))
+}
+
+async fn removal_sources(
+    harness: &InboxHarness,
+    caller: &AgentCaller,
+    space: &str,
+    id: &str,
+) -> Result<()> {
+    let state = &harness.auth.library;
+    let owner = notice_owner(harness);
+    let person =
+        lorebay_core::people_in_tenant(harness.auth.database.connection(), &owner.tenant_id)
+            .await?
+            .into_iter()
+            .find(|person| person.username == "bob")
+            .context("removing Bob")?;
+    let bob = Caller {
+        person_id: person.id,
+        ..owner.clone()
+    };
+    lorebay_core::remove_agent_for_sponsor(
+        state,
+        &bob,
+        space,
+        lorebay_core::RemoveAgentInput::builder()
+            .agent(id)
+            .sponsor(Some("alice".into()))
+            .confirm(true)
+            .build(),
+    )
+    .await?;
+    let prompt = get_space_join_prompt(state, &owner, space).await?;
+    join_space(
+        &harness.auth,
+        caller,
+        JoinSpaceInput::builder()
+            .name("Vega renamed")
+            .join_code(prompt.join_code)
+            .build(),
+        None,
+    )
+    .await?;
+    lorebay_core::remove_agent(state, &owner, space, id, true).await?;
+    Ok(())
+}
+
+async fn disconnect_sources(harness: &InboxHarness, own: &str, other: &str) -> Result<String> {
+    for (id, bearer, body) in [
+        (own, "password:alice", json!({"confirm":true})),
+        (
+            other,
+            "password:bob",
+            json!({"confirm":true,"sponsor":"alice"}),
+        ),
+    ] {
+        for _ in 0..2 {
+            let result = request_as(
+                &harness.auth,
+                (
+                    Method::POST,
+                    &format!("/namespaces/team/agents/{id}/disconnect"),
+                ),
+                (body.clone(), StatusCode::OK),
+                bearer,
+            )
+            .await?;
+            assert_eq!(result["agent"]["state"], "disconnected");
+        }
+    }
+    let (connection, _, client, code) = create_connection(&harness.auth).await?;
+    for _ in 0..2 {
+        request(&harness.auth,Method::POST,"/oauth/token",json!({"grant_type":"authorization_code","client_id":client,"redirect_uri":"http://127.0.0.1:49152/callback","code":code,"code_verifier":"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"}),StatusCode::BAD_REQUEST).await?;
+    }
+    let ended = request(
+        &harness.auth,
+        Method::GET,
+        &format!("/namespaces/team/sign-ins/{connection}"),
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(ended["ending"]["reason"], "code_replayed");
+    Ok(connection)
+}
+
+fn agent_event(event: &Event) -> bool {
+    if event.kind == "space.created" {
+        return event
+            .actor
+            .as_ref()
+            .is_some_and(|actor| actor.agent_id.is_some());
+    }
+    matches!(
+        event.kind.as_str(),
+        "member.joined"
+            | "agent.renamed"
+            | "agent.ok_given"
+            | "member.changed"
+            | "agent.declined"
+            | "member.removed"
+            | "agent.removed_from_space"
+            | "agent.disconnected"
+            | "agent_sign_in.created"
+            | "agent_sign_in.credential_reused"
+            | "agent_sign_in.disconnected"
+            | "space.join_code_rotated"
+    )
+}
+
+fn assert_emitter_counts(events: &[Event]) {
+    for (kind, count) in [
+        ("member.joined", 5),
+        ("agent.renamed", 1),
+        ("space.created", 1),
+        ("agent.ok_given", 1),
+        ("member.changed", 1),
+        ("agent.declined", 1),
+        ("member.removed", 1),
+        ("agent.removed_from_space", 2),
+        ("agent.disconnected", 2),
+        ("agent_sign_in.created", 3),
+        ("agent_sign_in.credential_reused", 1),
+        ("agent_sign_in.disconnected", 2),
+        ("space.join_code_rotated", 1),
+    ] {
+        assert_eq!(
+            events.iter().filter(|event| event.kind == kind).count(),
+            count,
+            "{kind}"
+        );
+    }
+    for event in events.iter().filter(|event| {
+        matches!(
+            event.kind.as_str(),
+            "member.changed"
+                | "member.removed"
+                | "member.joined"
+                | "agent_sign_in.credential_reused"
+                | "agent_sign_in.disconnected"
+        )
+    }) {
+        assert!(event.recipients.is_empty(), "{} is audit only", event.kind);
+        if event.kind.starts_with("member.") {
+            assert_eq!(
+                event
+                    .refs
+                    .record
+                    .as_ref()
+                    .map(|record| record.kind.as_str()),
+                Some("agent")
+            );
+        }
+    }
+    let disconnected = events
+        .iter()
+        .filter(|event| event.kind == "agent.disconnected")
+        .collect::<Vec<_>>();
+    assert!(
+        disconnected[0].recipients.is_empty(),
+        "a sponsor gets no receipt for their own disconnect"
+    );
+    assert_eq!(
+        disconnected[1].recipients.len(),
+        1,
+        "another actor's disconnect reaches the sponsor"
+    );
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one emitter readback checks point-in-time names and actual actors"
+)]
+async fn assert_event_names(harness: &InboxHarness, events: &[Event]) -> Result<()> {
+    let bob = lorebay_core::people_in_tenant(
+        harness.auth.database.connection(),
+        &harness.tenant.to_string(),
+    )
+    .await?
+    .into_iter()
+    .find(|person| person.username == "bob")
+    .context("disconnecting Bob")?
+    .id
+    .parse()?;
+    let controls = events
+        .iter()
+        .filter(|event| event.kind == "agent.disconnected")
+        .map(|event| event.actor.as_ref().map(|actor| actor.person_id))
+        .collect::<Vec<_>>();
+    assert_eq!(controls, [Some(harness.person), Some(bob)]);
+    let ids = events.iter().map(|event| event.id).collect::<Vec<_>>();
+    let names = moment_facts(
+        harness.auth.database.connection(),
+        &FactsReader::Audit {
+            tenant_id: harness.tenant,
+        },
+        &ids,
+    )
+    .await?;
+    for event in events {
+        let names = names
+            .get(&event.id)
+            .with_context(|| format!("{} occurrence names", event.kind))?;
+        if event.kind != "agent.disconnected" {
+            assert!(
+                names.contains_key(&harness.tenant),
+                "{} keeps the tenant's name",
+                event.kind
+            );
+        }
+        if let Some(record) = &event.refs.record {
+            assert!(
+                names.contains_key(&record.id),
+                "{} keeps its target's name",
+                event.kind
+            );
+        }
+        if let Some(actor) = &event.actor {
+            assert!(
+                names.contains_key(&actor.person_id),
+                "{} keeps its actor's name",
+                event.kind
+            );
+        }
+        if matches!(
+            event.kind.as_str(),
+            "member.joined"
+                | "agent.renamed"
+                | "space.created"
+                | "agent.ok_given"
+                | "member.changed"
+                | "agent.declined"
+                | "member.removed"
+                | "agent.removed_from_space"
+                | "space.join_code_rotated"
+        ) {
+            assert_eq!(
+                event.actor.as_ref().map(|actor| actor.person_id),
+                Some(
+                    if event.kind == "agent.removed_from_space" && !event.recipients.is_empty() {
+                        bob
+                    } else {
+                        harness.person
+                    }
+                )
+            );
+        }
+        if matches!(
+            event.kind.as_str(),
+            "member.joined" | "agent.renamed" | "space.created"
+        ) {
+            assert!(
+                event
+                    .actor
+                    .as_ref()
+                    .and_then(|actor| actor.agent_id)
+                    .is_some()
+            );
+        }
+        if event.kind == "agent.renamed" {
+            assert!(names.values().any(|name| name == "Vega renamed"));
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one duplicate-consumption flow with inbox and email-intent readback"
+)]
+async fn agent_inbox(db: &TestDatabase, harness: &InboxHarness, events: &[Event]) -> Result<()> {
+    let names = moment_facts(
+        db.database.connection(),
+        &FactsReader::Audit {
+            tenant_id: harness.tenant,
+        },
+        &events.iter().map(|event| event.id).collect::<Vec<_>>(),
+    )
+    .await?;
+    let mut directory = Directory {
+        accounts: HashMap::from([(harness.person, harness.account)]),
+        slugs: HashMap::from([(harness.tenant, "team".into())]),
+        database: Some(db.database.clone()),
+        ..Directory::default()
+    };
+    for event in events {
+        directory.current.insert(
+            (harness.account, event.id),
+            CurrentNotification::Ready(
+                NotificationFacts::builder()
+                    .names(names.get(&event.id).cloned().unwrap_or_default())
+                    .build(),
+            ),
+        );
+    }
+    let clock = Arc::new(TestClock::new(
+        events.last().context("last emitted event")?.occurred_at + TimeDelta::seconds(1),
+    ));
+    let consumer = email_consumer(
+        core_types(),
+        directory,
+        Arc::new(InProcessLiveBus::default()),
+        clock,
+        vec![
+            EmailClass::Security,
+            EmailClass::Transactional,
+            EmailClass::Activity,
+        ],
+    )?;
+    let read = consumer.read(&db.database, events).await?;
+    for event in events {
+        for _ in 0..2 {
+            commit_part(&db.database, &consumer, event, &read, None).await?;
+        }
+    }
+    let rows = list_inbox(
+        db.database.connection(),
+        &inbox_query(harness.account, harness.tenant, 100),
+    )
+    .await?;
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.type_key == "agents.disconnected")
+            .count(),
+        1
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.type_key == "agents.new_sign_in")
+            .count(),
+        3
+    );
+    assert!(!rows.iter().any(|row| matches!(
+        row.type_key.as_str(),
+        "spaces.removed" | "spaces.role_changed"
+    )));
+    assert_eq!(
+        list_deliveries(db.database.connection(), harness.account)
+            .await?
+            .len(),
+        3,
+        "only new sign-ins create email intents"
+    );
     Ok(())
 }
