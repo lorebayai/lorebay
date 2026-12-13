@@ -45,16 +45,29 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
             .await
     }
     pub async fn by_ids(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        self.query_by_ids(tenant, ids, false).await
+    }
+
+    pub async fn by_ids_by_name(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        self.query_by_ids(tenant, ids, true).await
+    }
+
+    async fn query_by_ids(
+        &self,
+        tenant: Uuid,
+        ids: &[Uuid],
+        by_name: bool,
+    ) -> Result<Vec<Model>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        Entity::find()
+        let mut query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .order_by_asc(Column::NameKey)
-            .order_by_asc(Column::Id)
-            .all(self.connection)
-            .await
+            .filter(Column::Id.is_in(ids.iter().copied()));
+        if by_name {
+            query = query.order_by_asc(Column::NameKey);
+        }
+        query.order_by_asc(Column::Id).all(self.connection).await
     }
     pub async fn disconnect_in_tenant(
         &self,

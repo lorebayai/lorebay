@@ -700,16 +700,15 @@ async fn start(auth: &lorebay_auth::AuthState, bearer: &str, agent_path: &str) -
     .await
 }
 
-async fn confirm(
+async fn read_hand_off(
     auth: &lorebay_auth::AuthState,
     browser: &str,
     waiting: &Value,
-    decision: &str,
-) -> Result<Value> {
+) -> Result<(String, String, Value)> {
     let link = waiting["short_link"]
         .as_str()
         .context("consent short link")?;
-    let token = link.rsplit('/').next().context("consent token")?;
+    let token = link.rsplit('/').next().context("consent token")?.to_owned();
     let resolved = response_json(
         auth_request(
             auth,
@@ -724,7 +723,10 @@ async fn confirm(
     .await?;
     assert_eq!(resolved["kind"], "consent_hand_off");
     assert_eq!(resolved.as_object().context("resolved link")?.len(), 2);
-    let request = resolved["request"].as_str().context("consent request")?;
+    let request = resolved["request"]
+        .as_str()
+        .context("consent request")?
+        .to_owned();
     let details = response_json(
         auth_request(
             auth,
@@ -741,6 +743,16 @@ async fn confirm(
         details["kind"].as_str(),
         Some("second_agent" | "second_sign_in")
     ));
+    Ok((token, request, details))
+}
+
+async fn confirm(
+    auth: &lorebay_auth::AuthState,
+    browser: &str,
+    waiting: &Value,
+    decision: &str,
+) -> Result<Value> {
+    let (token, request, details) = read_hand_off(auth, browser, waiting).await?;
     let answer = response_json(auth_request(auth, Method::POST, "/namespaces/org-a/sign-ins", json!({"request":request,"decision":decision,"agent":details["agent"]["id"],"name":details["name"],"posts":false}), Some(browser)).await?, StatusCode::OK).await?;
     assert!(answer.get("redirect").is_none());
     response_json(
@@ -1189,6 +1201,15 @@ async fn assert_nested_agent_db_order(
         exp.reverse();
     }
     assert_eq!(got, exp);
+    let consent = connection(auth, token(person)?, "Consent order").await?;
+    let zulu = join(auth, token(&consent)?, space, "Zulu", StatusCode::OK).await?;
+    let zulu_id = zulu["agent"]["id"].as_str().context("zulu ID")?;
+    let wait = join(auth, token(&consent)?, space, "Alpha", StatusCode::ACCEPTED).await?;
+    confirm(auth, token(browser)?, &wait, "connect").await?;
+    let next = join(auth, token(&consent)?, space, "Gamma", StatusCode::ACCEPTED).await?;
+    let (_, _, hand_off) = read_hand_off(auth, token(browser)?, &next).await?;
+    assert_eq!(hand_off["agent"]["id"], zulu_id);
+    assert_eq!(hand_off["agent"]["name"], "Zulu");
     Ok(())
 }
 

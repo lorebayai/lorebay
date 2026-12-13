@@ -134,7 +134,7 @@ async fn facts_for_connections(
     let agents = AgentRepository::builder()
         .connection(transaction)
         .build()
-        .by_ids(tenant, &agent_ids)
+        .by_ids_by_name(tenant, &agent_ids)
         .await?;
     Ok(AgentFacts {
         agents,
