@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use futures_util::future::BoxFuture;
+use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
 
 use crate::{Config, MemoryRateLimitStore};
@@ -23,6 +24,17 @@ pub trait RateLimitStore: Send + Sync {
         window: Duration,
         limit: &'a AttemptLimit,
     ) -> BoxFuture<'a, Result<Decision>>;
+
+    /// Counts one attempt inside an existing write transaction when supported by this store.
+    fn hit_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _key: &'a str,
+        _window: Duration,
+        _limit: &'a AttemptLimit,
+    ) -> Option<BoxFuture<'a, Result<Decision>>> {
+        None
+    }
 
     /// Clears `key`'s count and wait.
     fn reset<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>>;

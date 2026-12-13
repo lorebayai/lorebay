@@ -223,18 +223,17 @@ async fn run_authorization_write(
         AuthorizationClaim::Fresh(run) => run,
     };
     let link = lock_account_link(transaction, account_id, tenant_id).await?;
+    active_linked_person(transaction, tenant_id, link)
+        .await?
+        .ok_or(AuthorizationError::Unauthorized)?;
     OAuthClientRepository::new(transaction)
         .lock_client_id(&input.client_id)
         .await?;
     let details = client_details(transaction, input).await?;
     let (status, response) = match decision {
         AuthorizationDecision::Approve => {
-            active_linked_person(transaction, tenant_id, link)
-                .await?
-                .ok_or(AuthorizationError::Unauthorized)?;
             let target =
                 approve_target(state, transaction, (account_id, tenant_id), input, details).await?;
-            charge_sign_in_start(state, account).await?;
             let code = issue_code(
                 transaction,
                 account,
@@ -259,6 +258,9 @@ async fn run_authorization_write(
             },
         )
         .await?;
+    }
+    if decision == AuthorizationDecision::Approve {
+        charge_sign_in_start(state, transaction, account).await?;
     }
     Ok(AuthorizationOutcome::builder()
         .decision(decision)
@@ -334,7 +336,11 @@ async fn approve_target(
 
 const SIGN_IN_RATE_WINDOW: Duration = Duration::from_secs(3600);
 
-async fn charge_sign_in_start(state: &AuthState, account: &str) -> Result<(), AuthorizationError> {
+async fn charge_sign_in_start(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account: &str,
+) -> Result<(), AuthorizationError> {
     let attempts = NonZeroU32::new(state.config.agent_sign_in_rate_limit)
         .ok_or_else(|| anyhow::anyhow!("identity.agent_sign_in_rate_limit must be positive"))?;
     let key = state
@@ -342,12 +348,22 @@ async fn charge_sign_in_start(state: &AuthState, account: &str) -> Result<(), Au
         .hash_key
         .limiter_key(AGENT_SIGN_IN_START_PREFIX, account);
     let limit = AttemptLimit::builder().attempts(attempts).build();
-    if let Decision::Limited { retry_after } = state
-        .identity
-        .rate_limits
-        .hit(key.as_str(), SIGN_IN_RATE_WINDOW, &limit)
-        .await?
-    {
+    let decision = match state.identity.rate_limits.hit_in_transaction(
+        transaction,
+        key.as_str(),
+        SIGN_IN_RATE_WINDOW,
+        &limit,
+    ) {
+        Some(future) => future.await?,
+        None => {
+            state
+                .identity
+                .rate_limits
+                .hit(key.as_str(), SIGN_IN_RATE_WINDOW, &limit)
+                .await?
+        }
+    };
+    if let Decision::Limited { retry_after } = decision {
         let retry_at = ApiTime(DateTime::<Utc>::from(state.clock.now() + retry_after));
         return Err(AuthorizationError::TooManyConnects {
             limit: state.config.agent_sign_in_rate_limit,

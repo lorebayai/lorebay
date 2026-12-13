@@ -108,6 +108,20 @@ impl RateLimitStore for DatabaseRateLimitStore {
         })
     }
 
+    fn hit_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        key: &'a str,
+        window: Duration,
+        limit: &'a AttemptLimit,
+    ) -> Option<BoxFuture<'a, Result<Decision>>> {
+        Some(Box::pin(async move {
+            self.count(transaction, key, window, limit)
+                .await
+                .map_err(Into::into)
+        }))
+    }
+
     fn reset<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.database
