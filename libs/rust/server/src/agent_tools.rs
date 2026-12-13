@@ -1,9 +1,7 @@
 use std::sync::Arc;
 
 use futures_util::FutureExt;
-use lorebay_auth::{
-    AuthState, JoinSpaceInput, NamedAgentError, create_space_key, join_space_key,
-};
+use lorebay_auth::{AuthState, JoinSpaceInput, NamedAgentError, create_space_key, join_space_key};
 use lorebay_core::{Caller, TenantKind};
 use lorebay_http::{IdempotencyKey, RouteCall};
 use lorebay_mcp::{McpTool, McpToolFailure};

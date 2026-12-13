@@ -864,13 +864,17 @@ async fn assert_create_validation_and_unicode(server: &Server, person: &Value, a
             "idempotency_key",
             "invalid",
         ),
-        (json!({"name": "Bad vis", "visibility": 123}), "visibility", "invalid"),
+        (
+            json!({"name": "Bad vis", "visibility": 123}),
+            "visibility",
+            "invalid",
+        ),
         (
             json!({"name": "a".repeat(101), "slug": "ascii-over-limit"}),
             "name",
             "too_long",
         ),
-        (json!({"name": "あ".repeat(101)}), "name", "too_long"),
+        (json!({"name": "é".repeat(101)}), "name", "too_long"),
     ] {
         let rejected = call_error(server, agent, "create_space", arguments).await;
         assert_eq!(rejected["code"], "validation.failed", "{rejected}");
@@ -882,7 +886,7 @@ async fn assert_create_validation_and_unicode(server: &Server, person: &Value, a
         server,
         agent,
         "create_space",
-        json!({"name": "あ".repeat(90), "slug": "unicode-ninety"}),
+        json!({"name": "🚀".repeat(90), "slug": "unicode-ninety"}),
     )
     .await;
     assert_eq!(unicode["outcome"], "done");
@@ -939,7 +943,10 @@ async fn assert_create_idempotency_and_org_visibility(
     )
     .await;
     assert_eq!(replayed["space"], first["space"]);
-    assert_eq!(replayed["session_start"]["binding"]["session"], "retry-session");
+    assert_eq!(
+        replayed["session_start"]["binding"]["session"],
+        "retry-session"
+    );
     let reused = call_error(
         server,
         agent,

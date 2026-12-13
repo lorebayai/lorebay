@@ -4501,7 +4501,11 @@ async fn lead_approval_departure(
         assert_eq!(refused["code"], "space.sponsor_removed");
         assert_eq!(refused["exit_code"], 1);
         let detail = refused["detail"].as_str().context("sponsor recovery")?;
-        assert_eq!(detail.matches("eve was removed from Team.").count(), 1, "{detail}");
+        assert_eq!(
+            detail.matches("eve was removed from Team.").count(),
+            1,
+            "{detail}"
+        );
         assert!(detail.contains("can add eve back."), "{detail}");
     }
     assert_eq!(start(auth, token(&tool)?, "").await?["agent"]["id"], id);

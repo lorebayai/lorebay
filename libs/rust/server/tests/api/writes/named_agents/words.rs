@@ -55,7 +55,10 @@ async fn word_case(empty: bool) {
             .server_words(words(empty))
             .caller_policy(policy.clone())
             .entitlements(entitlements.clone())
-            .mcp_tools(vec![spaces_tool(spaces_library, fail_extension_timeout.clone())])
+            .mcp_tools(vec![spaces_tool(
+                spaces_library,
+                fail_extension_timeout.clone(),
+            )])
             .initialize(move |state| {
                 startup_library
                     .set(state.library().clone())
@@ -702,16 +705,25 @@ async fn assert_sponsor_removal_on_rejoin(
     )
     .await;
     assert_eq!(before["isError"], true, "{before}");
-    assert_eq!(before["structuredContent"]["code"], "space.sponsor_not_member");
+    assert_eq!(
+        before["structuredContent"]["code"],
+        "space.sponsor_not_member"
+    );
     json_call(
         addresses.0,
-        ("POST", &format!("/api/v1/namespaces/team/spaces/{slug}/members")),
+        (
+            "POST",
+            &format!("/api/v1/namespaces/team/spaces/{slug}/members"),
+        ),
         bob,
         json!({"person":"alice","role":"contributor"}),
         201,
     )
     .await;
-    assert_eq!(join(addresses.0, &tok, &bob_prompt, "Solo", 200).await["join"], "joined");
+    assert_eq!(
+        join(addresses.0, &tok, &bob_prompt, "Solo", 200).await["join"],
+        "joined"
+    );
     let del = super::mounted_request(
         addresses.0,
         (
@@ -742,9 +754,16 @@ async fn assert_sponsor_removal_repeats(
         )
         .await;
         assert_eq!(refused["isError"], true, "{refused}");
-        assert_eq!(refused["structuredContent"]["code"], "space.sponsor_removed", "{refused}");
+        assert_eq!(
+            refused["structuredContent"]["code"], "space.sponsor_removed",
+            "{refused}"
+        );
         let msg = refused["structuredContent"]["message"].as_str().unwrap();
-        assert_eq!(msg.matches("alice was removed from Bob room.").count(), 1, "{msg}");
+        assert_eq!(
+            msg.matches("alice was removed from Bob room.").count(),
+            1,
+            "{msg}"
+        );
     }
     let http_path = format!("/api/v1/namespaces/team/spaces/{slug}/join");
     for _ in 0..2 {
@@ -758,7 +777,11 @@ async fn assert_sponsor_removal_repeats(
         .await;
         assert_eq!(refused["code"], "space.sponsor_removed", "{refused}");
         let detail = refused["detail"].as_str().unwrap();
-        assert_eq!(detail.matches("alice was removed from Bob room.").count(), 1, "{detail}");
+        assert_eq!(
+            detail.matches("alice was removed from Bob room.").count(),
+            1,
+            "{detail}"
+        );
     }
 }
 
@@ -918,7 +941,10 @@ async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, 
     )
     .await;
     assert_eq!(custom["isError"], false, "{custom}");
-    assert_eq!(custom["structuredContent"]["binding"]["session"], "custom-session");
+    assert_eq!(
+        custom["structuredContent"]["binding"]["session"],
+        "custom-session"
+    );
     let created = mcp(
         public,
         token,
