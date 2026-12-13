@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL("../../../../", import.meta.url));
 
 /** Four loopback ports for server `block`, counted from `LOREBAY_E2E_PORT`: public, internal, render and the web process. */
 export function addresses(block = 0) {
-  const first = Number(process.env.LOREBAY_E2E_PORT ?? "47180");
+  const first = Number(process.env.LOREBAY_E2E_PORT ?? "27180");
   if (!Number.isInteger(first) || first < 1024 || first > 65528) {
     throw new Error("LOREBAY_E2E_PORT must be a port from 1024 to 65528");
   }
