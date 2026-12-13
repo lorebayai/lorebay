@@ -220,7 +220,7 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         tenant_id: Uuid,
         account_id: Option<Uuid>,
     ) -> Result<Vec<Model>, DbErr> {
-        self.lock_tenant_connections(tenant_id, account_id, false)
+        self.lock_tenant_connections(tenant_id, account_id, false, None)
             .await
     }
 
@@ -229,7 +229,17 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         tenant_id: Uuid,
         account_id: Uuid,
     ) -> Result<Vec<Model>, DbErr> {
-        self.lock_tenant_connections(tenant_id, Some(account_id), true)
+        self.lock_tenant_connections(tenant_id, Some(account_id), true, None)
+            .await
+    }
+
+    pub async fn lock_live_or_id_in_tenant_for_update(
+        &self,
+        tenant_id: Uuid,
+        account_id: Uuid,
+        sign_in_id: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        self.lock_tenant_connections(tenant_id, Some(account_id), true, Some(sign_in_id))
             .await
     }
 
@@ -238,6 +248,7 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         tenant_id: Uuid,
         account_id: Option<Uuid>,
         live_only: bool,
+        include_id: Option<Uuid>,
     ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
@@ -246,7 +257,12 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             query = query.filter(Column::AccountId.eq(account_id));
         }
         if live_only {
-            query = query.filter(Column::EndedAt.is_null());
+            query = query.filter(match include_id {
+                Some(id) => Condition::any()
+                    .add(Column::EndedAt.is_null())
+                    .add(Column::Id.eq(id)),
+                None => Condition::all().add(Column::EndedAt.is_null()),
+            });
         }
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query.lock_exclusive()

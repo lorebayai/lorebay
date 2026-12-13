@@ -49,11 +49,11 @@ use crate::conformance::keys::CapturingKeys;
 use super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT,
     PKCE_VERIFIER, TestDatabase, agent_sign_in, approved_device_code, assert_agent_ended,
-    assert_cli_ended, assert_cli_ended_http, auth_request, auth_request_on_listener, cli_sign_in,
-    create_browser_session, decode_claims_payload, default_bases, future_org_id, hold_row,
-    load_users_into, past_org_id, person_id_in, register_and_authorize, resolve_agent,
-    response_json, token, token_sid, token_sub, until, verify_token,
-    wait_for_database_lock_waiters, with_database,
+    assert_agent_ended_detail, assert_cli_ended, assert_cli_ended_http, auth_request,
+    auth_request_on_listener, cli_sign_in, create_browser_session, decode_claims_payload,
+    default_bases, future_org_id, hold_row, load_users_into, past_org_id, person_id_in,
+    register_and_authorize, resolve_agent, response_json, token, token_sid, token_sub, until,
+    verify_token, wait_for_database_lock_waiters, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -1526,7 +1526,12 @@ async fn late_refresh_reuse_and_creating_code_replay_serialize_without_deadlock(
         assert_oauth_invalid_grant(reuse_res).await?;
         assert_oauth_invalid_grant(replay_res).await?;
         assert_agent_listed(&auth, &cli_token, &["s7-other"]).await?;
-        assert_agent_ended(&parts, token(&current)?).await?;
+        let detail = assert_agent_ended_detail(&parts, token(&current)?).await?;
+        assert_eq!(
+            detail,
+            "Lorebay disconnected this tool because its credentials were used again after being replaced. \
+             Ask alice to reconnect it; nothing you do is recorded in Lorebay until then."
+        );
         let curr_rt = current["refresh_token"].as_str().context("missing curr")?;
         assert_oauth_invalid_grant(refresh_oauth_response(&auth, &client, curr_rt).await?).await?;
         assert!(resolve_agent(&parts, token(&other_agent)?).await?.is_some());
@@ -1625,7 +1630,12 @@ async fn concurrent_creating_code_exchanges_revalidate_after_stale_discovery() -
         let tokens = response_json(accepted, StatusCode::OK).await?;
         assert_oauth_invalid_grant(refused).await?;
         assert_agent_listed(&auth, &cli_token, &[]).await?;
-        assert_agent_ended(&parts, token(&tokens)?).await?;
+        let detail = assert_agent_ended_detail(&parts, token(&tokens)?).await?;
+        assert_eq!(
+            detail,
+            "Lorebay disconnected this tool because its credentials were used again after being replaced. \
+             Ask alice to reconnect it; nothing you do is recorded in Lorebay until then."
+        );
         assert_oauth_invalid_grant(
             refresh_oauth_response(&auth, &client, tokens["refresh_token"].as_str().unwrap())
                 .await?,
@@ -2737,7 +2747,26 @@ async fn assert_access_invalid(
     match client_id {
         Some("lorebay-cli") => assert_cli_ended(parts, bearer, expected_cli_reason).await?,
         None => assert!(verify_token(parts, bearer).await.is_err()),
-        Some(_) => assert_agent_ended(parts, bearer).await?,
+        Some(_) => {
+            let detail = assert_agent_ended_detail(parts, bearer).await?;
+            match expected_cli_reason {
+                CliSignInEndReason::RefreshReused => assert_eq!(
+                    detail,
+                    "Lorebay disconnected this tool because its credentials were used again after being replaced. \
+                     Ask alice to reconnect it; nothing you do is recorded in Lorebay until then."
+                ),
+                CliSignInEndReason::SignedOut => {
+                    assert!(detail.contains("alice disconnected "), "{detail}");
+                    assert!(
+                        detail.contains(
+                            "alice reconnects Lorebay in this tool, then pastes a join prompt."
+                        ),
+                        "{detail}"
+                    );
+                }
+                _ => {}
+            }
+        }
     }
     Ok(())
 }

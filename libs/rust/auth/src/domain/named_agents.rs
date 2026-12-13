@@ -4,8 +4,8 @@ use std::time::SystemTime;
 use aws_lc_rs::rand;
 use lorebay_core::{
     AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller, CallerError,
-    TenantError, Write, WriteOperation, admit_named_agent, rename_agent_memberships,
-    space_for_join,
+    CreatedAgentSpace, NewSpace, SpaceError, TenantError, Write, WriteOperation, admit_named_agent,
+    create_begun_space_for_agent, rename_agent_memberships, space_for_join,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -21,9 +21,11 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::access::{
-    AccessError, AgentCaller, active_linked_person, ended_sign_in_error, lock_agent_graph,
+    AccessError, AgentCaller, AgentTenantLock, active_linked_person, ended_sign_in_error,
+    link_org_role, lock_agent_graph,
 };
 use super::agent_ending::{AgentEnding, agent_disconnected_sentence};
+use super::agent_session_start::discover_agent_caller;
 use super::authorization::validate_agent_name;
 use super::caller::VerifiedCaller;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
@@ -69,6 +71,8 @@ pub enum NamedAgentError {
     OnlyOne,
     #[error(transparent)]
     Space(#[from] lorebay_core::SpaceAccessError),
+    #[error(transparent)]
+    SpaceFailure(SpaceError),
     #[error("This operation needs the agent's sponsor.")]
     SponsorRequired,
     #[error("The tool's vendor does not match this agent's vendor.")]
@@ -78,8 +82,17 @@ pub enum NamedAgentError {
 impl From<AccessError> for NamedAgentError {
     fn from(error: AccessError) -> Self {
         match error {
-            AccessError::Tenant(lorebay_core::TenantError::NotFound) => Self::NotFound,
+            AccessError::Tenant(TenantError::NotFound) | AccessError::Unauthorized => {
+                Self::NotFound
+            }
             AccessError::AccountDeleted => Self::Caller(CallerError::AccountDeleted),
+            AccessError::AgentSponsorDeparted(sentence) => {
+                Self::Caller(CallerError::AgentSponsorDeparted(sentence))
+            }
+            AccessError::AgentEnded { reason, sentence } => {
+                Self::Caller(CallerError::AgentSignInEnded { reason, sentence })
+            }
+            AccessError::Database(error) => Self::Database(error),
             other => Self::Internal(other.into()),
         }
     }
@@ -95,13 +108,14 @@ impl From<lorebay_core::TenantError> for NamedAgentError {
     }
 }
 
-impl From<lorebay_core::SpaceError> for NamedAgentError {
-    fn from(error: lorebay_core::SpaceError) -> Self {
+impl From<SpaceError> for NamedAgentError {
+    fn from(error: SpaceError) -> Self {
         match error {
-            lorebay_core::SpaceError::Caller(error) => Self::Caller(error),
-            lorebay_core::SpaceError::Access(error) => Self::Space(error),
-            lorebay_core::SpaceError::Tenant(error) => error.into(),
-            error => Self::Internal(error.into()),
+            SpaceError::Caller(error) => Self::Caller(error),
+            SpaceError::Access(error) => Self::Space(error),
+            SpaceError::Database(error) => Self::Database(error),
+            SpaceError::Tenant(error) => error.into(),
+            other => Self::SpaceFailure(other),
         }
     }
 }
@@ -265,25 +279,6 @@ pub(super) fn departure_error(
     }
 }
 
-pub(super) fn ended_connection_refusal(
-    result: Result<AccessError, AccessError>,
-) -> NamedAgentError {
-    let (Ok(error) | Err(error)) = result;
-    match error {
-        AccessError::AgentEnded { reason, sentence } => {
-            CallerError::AgentSignInEnded { reason, sentence }.into()
-        }
-        AccessError::AgentSponsorDeparted(sentence) => {
-            CallerError::AgentSponsorDeparted(sentence).into()
-        }
-        AccessError::Unauthorized | AccessError::Tenant(TenantError::NotFound) => {
-            NamedAgentError::NotFound
-        }
-        AccessError::Database(error) => NamedAgentError::Database(error),
-        error => NamedAgentError::Internal(error.into()),
-    }
-}
-
 async fn join_with_code(
     state: &AuthState,
     caller: &AgentCaller,
@@ -334,6 +329,150 @@ pub fn join_space_key(
         .build())
 }
 
+enum RoleRefreshStep {
+    Failed(NamedAgentError),
+    RefreshRole(Option<lorebay_core::OrgRole>),
+}
+
+impl From<anyhow::Error> for RoleRefreshStep {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+impl From<DbErr> for RoleRefreshStep {
+    fn from(error: DbErr) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+impl From<CallerError> for RoleRefreshStep {
+    fn from(error: CallerError) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+impl From<SpaceError> for RoleRefreshStep {
+    fn from(error: SpaceError) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+impl From<NamedAgentError> for RoleRefreshStep {
+    fn from(error: NamedAgentError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+async fn finish_role_refresh_attempt<T>(
+    state: &AuthState,
+    transaction: DatabaseTransaction,
+    attempt: Result<lorebay_core::WriteOutcome<T>, RoleRefreshStep>,
+    rollback_context: &str,
+) -> Result<Result<T, Option<lorebay_core::OrgRole>>, NamedAgentError> {
+    match attempt {
+        Ok(outcome) => {
+            state
+                .library
+                .finish_write(transaction, &outcome.records)
+                .await?;
+            Ok(Ok(outcome.value))
+        }
+        Err(RoleRefreshStep::RefreshRole(role)) => {
+            transaction.rollback().await?;
+            Ok(Err(role))
+        }
+        Err(RoleRefreshStep::Failed(error)) => {
+            if let Err(cause) = transaction.rollback().await {
+                tracing::error!(%cause, "{rollback_context}");
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Creates a space and admits the named agent after locking and re-verifying the agent connection.
+pub async fn create_space_for_agent(
+    state: &AuthState,
+    caller: &Caller,
+    input: NewSpace,
+) -> Result<(CreatedAgentSpace, Caller), NamedAgentError> {
+    let agent_id = caller.agent()?.to_owned();
+    if caller.tenant_kind == lorebay_core::TenantKind::Personal
+        && !state.library.settings().personal_spaces_released
+    {
+        return Err(SpaceError::FeatureUnsupported.into());
+    }
+    let (_, mut agent_caller) = discover_agent_caller(state, caller).await?;
+    let mut current_caller = caller.clone();
+    loop {
+        match try_create_space_for_agent(
+            state,
+            &current_caller,
+            &agent_caller,
+            &agent_id,
+            input.clone(),
+        )
+        .await?
+        {
+            Ok(created) => return Ok(created),
+            Err(role) => {
+                current_caller.org_role = role;
+                agent_caller.org_role = role;
+            }
+        }
+    }
+}
+
+async fn try_create_space_for_agent(
+    state: &AuthState,
+    current_caller: &Caller,
+    agent_caller: &AgentCaller,
+    agent_id: &str,
+    input: NewSpace,
+) -> Result<Result<(CreatedAgentSpace, Caller), Option<lorebay_core::OrgRole>>, NamedAgentError> {
+    let transaction = state.database.begin_write().await?;
+    let attempt = state
+        .library
+        .run_write_in_transaction(&transaction, async |write| {
+            let sponsor = Caller {
+                agent: None,
+                agent_sign_in_id: None,
+                ..current_caller.clone()
+            };
+            write
+                .ask_caller_policy(&sponsor, WriteOperation::CreateSpace)
+                .await??;
+            let (_, fresh_role) = locked_graph(
+                state,
+                write.transaction(),
+                agent_caller,
+                AgentTenantLock::PersonChange,
+            )
+            .await?;
+            if fresh_role != current_caller.org_role {
+                return Err(RoleRefreshStep::RefreshRole(fresh_role));
+            }
+            let refreshed = locked_live_agent(write.transaction(), agent_caller, agent_id).await?;
+            let fresh_caller = Caller {
+                agent: Some(identity(&refreshed)),
+                org_role: fresh_role,
+                ..current_caller.clone()
+            };
+            write.begin_space_for_agent(&fresh_caller).await??;
+            let space = create_begun_space_for_agent(write, &fresh_caller, input).await?;
+            Ok::<_, RoleRefreshStep>((space, fresh_caller))
+        })
+        .await;
+    finish_role_refresh_attempt(
+        state,
+        transaction,
+        attempt,
+        "could not roll back space creation",
+    )
+    .await
+}
+
 pub async fn bind_agent_session(
     state: &AuthState,
     caller: &AgentCaller,
@@ -353,33 +492,15 @@ pub async fn bind_agent_session(
                     lorebay_core::CallTarget::None,
                 )
                 .await??;
-            let transaction = write.transaction();
-            locked_agent_graph(state, transaction, caller).await?;
-            let tenant = require_stored_id(&caller.tenant_id)?;
-            let connection = require_stored_id(&caller.agent_sign_in_id)?;
-            let link = AgentSignInAgentRepository::builder()
-                .connection(transaction)
-                .build()
-                .history_in_connection(tenant, connection)
-                .await?
-                .into_iter()
-                .find(|link| link.agent_id.to_string() == agent_id)
-                .ok_or(NamedAgentError::NotFound)?;
-            let agent = AgentRepository::builder()
-                .connection(transaction)
-                .build()
-                .by_ids(tenant, &[link.agent_id])
-                .await?
-                .into_iter()
-                .next()
-                .ok_or(NamedAgentError::NotFound)?;
-            if link.ended_at.is_some() || agent.disconnected_at.is_some() {
-                let refusal =
-                    disconnected_refusal(transaction, tenant, connection, agent.id).await?;
-                return Err(refusal.into());
-            }
-            let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-            save_binding(transaction, caller, &agent, session, now).await?;
+            let agent = verified_locked_agent(state, write.transaction(), caller, agent_id).await?;
+            save_binding(
+                write.transaction(),
+                caller,
+                &agent,
+                session,
+                unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
+            )
+            .await?;
             write.record(
                 WriteOperation::BindAgentSession,
                 &caller.tenant_id,
@@ -393,6 +514,46 @@ pub async fn bind_agent_session(
         .finish_write(transaction, &outcome.records)
         .await?;
     Ok(outcome.value)
+}
+
+async fn verified_locked_agent(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    caller: &AgentCaller,
+    agent_id: &str,
+) -> Result<agent::Model, NamedAgentError> {
+    locked_graph(state, transaction, caller, AgentTenantLock::Write).await?;
+    locked_live_agent(transaction, caller, agent_id).await
+}
+
+async fn locked_live_agent(
+    transaction: &DatabaseTransaction,
+    caller: &AgentCaller,
+    agent_id: &str,
+) -> Result<agent::Model, NamedAgentError> {
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let connection = require_stored_id(&caller.agent_sign_in_id)?;
+    let link = AgentSignInAgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .history_in_connection(tenant, connection)
+        .await?
+        .into_iter()
+        .find(|link| link.agent_id.to_string() == agent_id)
+        .ok_or(NamedAgentError::NotFound)?;
+    let agent = AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(tenant, &[link.agent_id])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(NamedAgentError::NotFound)?;
+    if link.ended_at.is_some() || agent.disconnected_at.is_some() {
+        let refusal = disconnected_refusal(transaction, tenant, connection, agent.id).await?;
+        return Err(refusal.into());
+    }
+    Ok(agent)
 }
 
 pub(crate) fn valid_hand_off_token(value: &str) -> bool {
@@ -465,7 +626,13 @@ pub async fn decide_hand_off(
                     &input.name,
                 )
                 .await?;
-            locked_graph(write.transaction(), &agent_caller).await?;
+            locked_graph(
+                state,
+                write.transaction(),
+                &agent_caller,
+                AgentTenantLock::Write,
+            )
+            .await?;
             ConsentHandOffRepository::builder()
                 .connection(write.transaction())
                 .build()
@@ -597,7 +764,8 @@ async fn run_join(
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     let (allowance, run, repeated) =
         prepare_join(write, &library_caller, space, &input.name, keyed).await?;
-    let rows = locked_agent_graph(state, write.transaction(), caller).await?;
+    let (rows, _) =
+        locked_graph(state, write.transaction(), caller, AgentTenantLock::Write).await?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     if let Some(recorded) = repeated {
         write.finish_without_record();
@@ -989,66 +1157,51 @@ async fn disconnected_refusal(
     Ok(CallerError::AgentDisconnected(sentence))
 }
 
-async fn locked_agent_graph(
+async fn locked_graph(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     caller: &AgentCaller,
-) -> Result<Vec<agent_sign_in::Model>, NamedAgentError> {
-    match locked_graph(transaction, caller).await {
-        Err(NamedAgentError::Ended) => {
-            let sign_in = AgentSignInRepository::builder()
-                .connection(transaction)
-                .build()
-                .read_by_id(require_stored_id(&caller.agent_sign_in_id)?)
-                .await?
-                .ok_or(NamedAgentError::NotFound)?;
-            Err(ended_connection_refusal(
-                ended_sign_in_error(
-                    transaction,
-                    &sign_in,
-                    &state.agent_timers,
-                    &state.library.settings().server_words,
-                )
-                .await,
-            ))
-        }
-        result => result,
-    }
-}
-
-async fn locked_graph(
-    transaction: &DatabaseTransaction,
-    caller: &AgentCaller,
-) -> Result<Vec<agent_sign_in::Model>, NamedAgentError> {
+    tenant_lock: AgentTenantLock,
+) -> Result<(Vec<agent_sign_in::Model>, Option<lorebay_core::OrgRole>), NamedAgentError> {
     let account = require_stored_id(&caller.account_id)?;
     let tenant = require_stored_id(&caller.tenant_id)?;
-    let link = lock_agent_graph(transaction, account, &caller.tenant_id).await?;
-    active_linked_person(transaction, &caller.tenant_id, link)
+    let link = lock_agent_graph(transaction, account, &caller.tenant_id, tenant_lock).await?;
+    let active_person = active_linked_person(transaction, &caller.tenant_id, link.clone())
         .await
         .map_err(anyhow::Error::from)?
-        .filter(|person| person.id == caller.person_id)
-        .ok_or(NamedAgentError::SponsorRequired)?;
-    let repo = AgentSignInRepository::builder()
+        .filter(|person| person.id == caller.person_id);
+    let sign_in_id = require_stored_id(&caller.agent_sign_in_id)?;
+    let rows = AgentSignInRepository::builder()
         .connection(transaction)
-        .build();
-    let rows = repo.lock_live_in_tenant_for_update(tenant, account).await?;
-    if rows
-        .iter()
-        .any(|row| row.id.to_string() == caller.agent_sign_in_id)
-    {
-        return Ok(rows);
+        .build()
+        .lock_live_or_id_in_tenant_for_update(tenant, account, sign_in_id)
+        .await?;
+    if let Some(requested) = rows.iter().find(|row| row.id == sign_in_id) {
+        if requested.ended_at.is_some() || requested.end_reason.is_some() {
+            return Err(ended_sign_in_error(
+                transaction,
+                requested,
+                &state.agent_timers,
+                &state.library.settings().server_words,
+            )
+            .await?
+            .into());
+        }
+        if active_person.is_none() {
+            return Err(NamedAgentError::SponsorRequired);
+        }
+        let link = link.ok_or(NamedAgentError::SponsorRequired)?;
+        let role = link_org_role(&link, caller.tenant_kind)?;
+        let live = rows
+            .into_iter()
+            .filter(|row| row.ended_at.is_none())
+            .collect();
+        return Ok((live, role));
     }
-    let ended = repo
-        .read_by_id(require_stored_id(&caller.agent_sign_in_id)?)
-        .await?
-        .filter(|row| {
-            row.tenant_id == tenant && row.account_id == account && row.ended_at.is_some()
-        });
-    Err(if ended.is_some() {
-        NamedAgentError::Ended
-    } else {
-        NamedAgentError::NotFound
-    })
+    if active_person.is_none() {
+        return Err(NamedAgentError::SponsorRequired);
+    }
+    Err(NamedAgentError::NotFound)
 }
 
 fn identity(agent: &agent::Model) -> AgentIdentity {
@@ -1551,30 +1704,38 @@ async fn run_control(
     confirm: bool,
     subject: ControlSubject<'_>,
 ) -> Result<AgentControl, NamedAgentError> {
-    let person = caller
+    caller
         .person()
         .map_err(|_| NamedAgentError::SponsorRequired)?;
+    let mut current_caller = caller.library_caller();
+    loop {
+        match try_run_control(state, (caller, &current_caller), id, confirm, subject).await? {
+            Ok(control) => return Ok(control),
+            Err(role) => current_caller.org_role = role,
+        }
+    }
+}
+
+async fn try_run_control(
+    state: &AuthState,
+    (caller, current_caller): (&VerifiedCaller, &Caller),
+    id: &str,
+    confirm: bool,
+    subject: ControlSubject<'_>,
+) -> Result<Result<AgentControl, Option<lorebay_core::OrgRole>>, NamedAgentError> {
     let transaction = state.database.begin_write().await?;
-    let library_caller = caller.library_caller();
     let operation = match subject {
         ControlSubject::Agent(_) => WriteOperation::DisconnectAgent,
         ControlSubject::SignIn => WriteOperation::DisconnectSignIn,
     };
-    let outcome = state
+    let attempt = state
         .library
         .run_write_in_transaction(&transaction, async |write| {
             write
-                .begin_operation(&library_caller, operation, lorebay_core::CallTarget::None)
+                .begin_operation(current_caller, operation, lorebay_core::CallTarget::None)
                 .await??;
-            let (account, sponsor) = match subject {
-                ControlSubject::Agent(Some(sponsor)) => {
-                    sponsored_control_owner(state, write, &library_caller, id, sponsor).await?
-                }
-                _ => (person.account_id.clone(), person.person_id.clone()),
-            };
-            let rows =
-                locked_sponsor_graph(write.transaction(), &account, &person.tenant_id, &sponsor)
-                    .await?;
+            let (account, sponsor, rows) =
+                locked_control_rows(state, write, (caller, current_caller), id, subject).await?;
             let target = ControlTarget {
                 id,
                 account: &account,
@@ -1584,19 +1745,22 @@ async fn run_control(
             };
             match subject {
                 ControlSubject::Agent(_) => {
-                    control_agent(write, &library_caller, &rows, target).await
+                    control_agent(write, current_caller, &rows, target).await
                 }
                 ControlSubject::SignIn => {
-                    control_connection(write, &library_caller, &rows, target).await
+                    control_connection(write, current_caller, &rows, target).await
                 }
             }
+            .map_err(RoleRefreshStep::Failed)
         })
-        .await?;
-    state
-        .library
-        .finish_write(transaction, &outcome.records)
-        .await?;
-    Ok(outcome.value)
+        .await;
+    finish_role_refresh_attempt(
+        state,
+        transaction,
+        attempt,
+        "could not roll back agent control",
+    )
+    .await
 }
 
 async fn control_connection(
@@ -1803,14 +1967,50 @@ async fn apply_agent_disconnect(
     Ok(effects)
 }
 
-async fn locked_sponsor_graph(
+async fn locked_control_rows(
+    state: &AuthState,
+    write: &Write<'_>,
+    (caller, current_caller): (&VerifiedCaller, &Caller),
+    id: &str,
+    subject: ControlSubject<'_>,
+) -> Result<(String, String, Vec<agent_sign_in::Model>), RoleRefreshStep> {
+    if let ControlSubject::Agent(Some(sponsor)) = subject {
+        let (account, sponsor) =
+            sponsored_control_owner(state, write, (caller, current_caller), id, sponsor).await?;
+        let rows = locked_live_connections(
+            write.transaction(),
+            &account,
+            &current_caller.tenant_id,
+            &sponsor,
+        )
+        .await?;
+        return Ok((account, sponsor, rows));
+    }
+    let person = caller
+        .person()
+        .map_err(|_| NamedAgentError::SponsorRequired)?;
+    let rows = locked_sponsor_graph(
+        write.transaction(),
+        current_caller,
+        &person.account_id,
+        &person.person_id,
+    )
+    .await?;
+    Ok((person.account_id.clone(), person.person_id.clone(), rows))
+}
+
+async fn locked_live_connections(
     transaction: &DatabaseTransaction,
     account: &str,
     tenant: &str,
     person: &str,
 ) -> Result<Vec<agent_sign_in::Model>, NamedAgentError> {
     let account = require_stored_id(account)?;
-    let link = lock_agent_graph(transaction, account, tenant).await?;
+    let link = crate::repository::account_person::AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_account_and_tenant(account, require_stored_id(tenant)?)
+        .await?;
     active_linked_person(transaction, tenant, link)
         .await
         .map_err(anyhow::Error::from)?
@@ -1823,43 +2023,124 @@ async fn locked_sponsor_graph(
         .await?)
 }
 
+async fn locked_sponsor_graph(
+    transaction: &DatabaseTransaction,
+    current_caller: &Caller,
+    account: &str,
+    person: &str,
+) -> Result<Vec<agent_sign_in::Model>, RoleRefreshStep> {
+    let account = require_stored_id(account)?;
+    let link = lock_agent_graph(
+        transaction,
+        account,
+        &current_caller.tenant_id,
+        AgentTenantLock::Write,
+    )
+    .await
+    .map_err(NamedAgentError::from)?;
+    if active_linked_person(transaction, &current_caller.tenant_id, link.clone())
+        .await
+        .map_err(anyhow::Error::from)?
+        .is_none_or(|found| found.id != person)
+    {
+        return Err(NamedAgentError::SponsorRequired.into());
+    }
+    let link = link.ok_or(NamedAgentError::SponsorRequired)?;
+    let fresh_role =
+        link_org_role(&link, current_caller.tenant_kind).map_err(NamedAgentError::from)?;
+    if fresh_role != current_caller.org_role {
+        return Err(RoleRefreshStep::RefreshRole(fresh_role));
+    }
+    Ok(AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_live_in_tenant_for_update(require_stored_id(&current_caller.tenant_id)?, account)
+        .await?)
+}
+
 async fn sponsored_control_owner(
     state: &AuthState,
     write: &Write<'_>,
-    caller: &Caller,
+    (actor, current_caller): (&VerifiedCaller, &Caller),
     id: &str,
     sponsor: &str,
-) -> Result<(String, String), NamedAgentError> {
+) -> Result<(String, String), RoleRefreshStep> {
+    let actor_person = actor
+        .person()
+        .map_err(|_| NamedAgentError::SponsorRequired)?;
     let target = AgentRepository::builder()
         .connection(write.transaction())
         .build()
         .by_ids(
-            require_stored_id(&caller.tenant_id)?,
+            require_stored_id(&current_caller.tenant_id)?,
             &[stored_id(id).ok_or(NamedAgentError::NotFound)?],
         )
         .await?
         .into_iter()
         .next()
         .ok_or(NamedAgentError::NotFound)?;
-    let person = lorebay_core::person_by_id(
+    let (actor_link, _target_link) = super::access::lock_sponsored_control_links(
         write.transaction(),
-        &caller.tenant_id,
+        require_stored_id(&current_caller.tenant_id)?,
+        (
+            require_stored_id(&actor_person.account_id)?,
+            require_stored_id(&actor_person.person_id)?,
+        ),
+        (target.account_id, target.sponsor_person_id),
+    )
+    .await
+    .map_err(NamedAgentError::from)?;
+    let actor_link = actor_link.ok_or(NamedAgentError::SponsorRequired)?;
+    let fresh_role = super::access::link_org_role(&actor_link, current_caller.tenant_kind)
+        .map_err(NamedAgentError::from)?;
+    if active_linked_person(
+        write.transaction(),
+        &current_caller.tenant_id,
+        Some(actor_link),
+    )
+    .await
+    .map_err(anyhow::Error::from)?
+    .is_none_or(|found| found.id != current_caller.person_id)
+    {
+        return Err(NamedAgentError::SponsorRequired.into());
+    }
+    if fresh_role != current_caller.org_role {
+        return Err(RoleRefreshStep::RefreshRole(fresh_role));
+    }
+    require_sponsored_manage_agents(state, write.transaction(), current_caller, &target, sponsor)
+        .await?;
+    Ok((
+        target.account_id.to_string(),
+        target.sponsor_person_id.to_string(),
+    ))
+}
+
+async fn require_sponsored_manage_agents(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    fresh_caller: &Caller,
+    target: &agent::Model,
+    sponsor: &str,
+) -> Result<(), NamedAgentError> {
+    let person = lorebay_core::person_by_id(
+        transaction,
+        &fresh_caller.tenant_id,
         &target.sponsor_person_id.to_string(),
     )
     .await
     .map_err(anyhow::Error::from)?
     .ok_or(NamedAgentError::NotFound)?;
-    let tenant = lorebay_core::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
+    let tenant = lorebay_core::tenants_by_id(transaction, from_ref(&fresh_caller.tenant_id))
         .await
         .map_err(anyhow::Error::from)?
-        .remove(&caller.tenant_id)
+        .remove(&fresh_caller.tenant_id)
         .ok_or(NamedAgentError::NotFound)?;
     if sponsor != person.id && sponsor != person.username {
         return Err(NamedAgentError::NotFound);
     }
     if !state
         .library
-        .permissions(write.transaction(), caller)
+        .permissions(transaction, fresh_caller)
         .await?
         .iter()
         .any(|permission| permission == "manage_agents")
@@ -1867,7 +2148,7 @@ async fn sponsored_control_owner(
         let sentence = state.library.settings().server_words.render(
             lorebay_core::ServerWordPlace::SponsorOnlyAgentControl,
             &lorebay_core::ServerWordsInput::builder()
-                .agent(target.name)
+                .agent(target.name.clone())
                 .sponsor(person.name)
                 .tenant(tenant.name)
                 .action("disconnect")
@@ -1882,10 +2163,7 @@ async fn sponsored_control_owner(
         )
         .into());
     }
-    Ok((
-        target.account_id.to_string(),
-        target.sponsor_person_id.to_string(),
-    ))
+    Ok(())
 }
 
 async fn departure_for_join(

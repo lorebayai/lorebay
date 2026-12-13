@@ -7,13 +7,15 @@ use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
 
 use super::access::{AgentCaller, ended_sign_in_error};
+use super::account_deletion::refuse_deleted_account;
 use super::caller::VerifiedCaller;
 use super::named_agents::{
     JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session, carried_agents,
-    departure_error, ended_connection_refusal, join_space, selected_agent,
+    departure_error, join_space, selected_agent,
 };
 use super::stored::require_stored_id;
 use crate::AuthState;
+use crate::entity::agent_sign_in;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 
 pub async fn join_space_as_caller(
@@ -78,18 +80,23 @@ pub async fn get_session_start(
     )
 }
 
-async fn connection_caller(
+pub(super) async fn discover_agent_caller(
     state: &AuthState,
     caller: &Caller,
-) -> Result<AgentCaller, NamedAgentError> {
+) -> Result<(agent_sign_in::Model, AgentCaller), NamedAgentError> {
+    discover_agent_caller_in(state.database.connection(), caller).await
+}
+
+async fn discover_agent_caller_in(
+    connection: &impl sea_orm::ConnectionTrait,
+    caller: &Caller,
+) -> Result<(agent_sign_in::Model, AgentCaller), NamedAgentError> {
     let id = caller
         .agent_sign_in_id
         .as_deref()
         .ok_or(lorebay_core::CallerError::AgentRequired)?;
-    // A concurrent tenant purge can make ending and departure reads disagree across snapshots.
-    let transaction = lorebay_database::begin_read(state.database.connection()).await?;
     let row = AgentSignInRepository::builder()
-        .connection(&transaction)
+        .connection(connection)
         .build()
         .read_by_id(require_stored_id(id)?)
         .await?
@@ -98,19 +105,7 @@ async fn connection_caller(
                 && row.sponsor_person_id.to_string() == caller.person_id
         })
         .ok_or(NamedAgentError::NotFound)?;
-    if row.ended_at.is_some() {
-        return Err(ended_connection_refusal(
-            ended_sign_in_error(
-                &transaction,
-                &row,
-                &state.agent_timers,
-                &state.library.settings().server_words,
-            )
-            .await,
-        ));
-    }
-    transaction.commit().await?;
-    Ok(AgentCaller::builder()
+    let agent_caller = AgentCaller::builder()
         .tenant_id(caller.tenant_id.clone())
         .account_id(row.account_id.to_string())
         .person_id(caller.person_id.clone())
@@ -118,7 +113,33 @@ async fn connection_caller(
         .org_role(caller.org_role)
         .agent_sign_in_id(id)
         .agent(caller.agent.clone())
-        .build())
+        .build();
+    Ok((row, agent_caller))
+}
+
+async fn connection_caller(
+    state: &AuthState,
+    caller: &Caller,
+) -> Result<AgentCaller, NamedAgentError> {
+    // A concurrent tenant purge can make ending and departure reads disagree across snapshots.
+    let transaction = lorebay_database::begin_read(state.database.connection()).await?;
+    let (row, agent_caller) = discover_agent_caller_in(&transaction, caller).await?;
+    if row.ended_at.is_some() {
+        refuse_deleted_account(&transaction, row.account_id)
+            .await
+            .map_err(NamedAgentError::from)?;
+        let classified = ended_sign_in_error(
+            &transaction,
+            &row,
+            &state.agent_timers,
+            &state.library.settings().server_words,
+        )
+        .await;
+        transaction.commit().await?;
+        return Err(classified.map_or_else(NamedAgentError::from, NamedAgentError::from));
+    }
+    transaction.commit().await?;
+    Ok(agent_caller)
 }
 
 async fn named_start(

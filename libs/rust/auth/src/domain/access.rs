@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     AgentIdentity, OrgRole, Person, ServerWords, Tenant, TenantError, TenantKind,
@@ -197,7 +199,7 @@ pub(crate) async fn verify_agent(
         .await?
         .ok_or(AccessError::Unauthorized)?;
     let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
-    if sign_in.ended_at.is_some() {
+    if sign_in.ended_at.is_some() || sign_in.end_reason.is_some() {
         return Err(ended_sign_in_error(&transaction, &sign_in, timers, words).await?);
     }
     if wire_time(sign_in.refresh_expires_at) <= now {
@@ -261,10 +263,116 @@ pub(super) async fn lock_account_link(
         .await?)
 }
 
+/// Locks actor and target account/tenant/account_person rows in `people_admin` order.
+pub(super) async fn lock_sponsored_control_links(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    actor: (Uuid, Uuid),
+    target: (Uuid, Uuid),
+) -> Result<(Option<account_person::Model>, Option<account_person::Model>), AccessError> {
+    let accounts = AccountRepository::builder().connection(transaction).build();
+    match target.0.cmp(&actor.0) {
+        Ordering::Less => {
+            accounts.lock_key_share(target.0).await?;
+            accounts.lock_key_share(actor.0).await?;
+        }
+        Ordering::Greater => {
+            accounts.lock_key_share(actor.0).await?;
+            accounts.lock_key_share(target.0).await?;
+        }
+        Ordering::Equal => {
+            accounts.lock_key_share(actor.0).await?;
+        }
+    }
+    refuse_deleted_account(transaction, actor.0).await?;
+    if target.0 != actor.0
+        && let Err(error) = refuse_deleted_account(transaction, target.0).await
+    {
+        return Err(match error {
+            AccessError::AccountDeleted => AccessError::Tenant(TenantError::NotFound),
+            other => other,
+        });
+    }
+    lock_tenant_for_write(transaction, &tenant_id.to_string()).await?;
+    let links = AccountPersonRepository::builder()
+        .connection(transaction)
+        .build();
+    Ok(if target.0 == actor.0 {
+        let row = links.lock_no_key_update(target.0, tenant_id).await?;
+        (row.clone(), row)
+    } else if actor.1 < target.1 {
+        let actor_link = links.lock_share(actor.0, tenant_id).await?;
+        let target_link = links.lock_no_key_update(target.0, tenant_id).await?;
+        (actor_link, target_link)
+    } else {
+        let target_link = links.lock_no_key_update(target.0, tenant_id).await?;
+        let actor_link = links.lock_share(actor.0, tenant_id).await?;
+        (actor_link, target_link)
+    })
+}
+
+/// Locks the caller's org link inside a write transaction and returns an updated `Caller` with the current `org_role`.
+pub(crate) async fn refresh_caller_in_transaction(
+    transaction: &DatabaseTransaction,
+    caller: &lorebay_core::Caller,
+) -> Result<Option<lorebay_core::Caller>, AccessError> {
+    let (Some(tenant_id), Some(person_id)) =
+        (stored_id(&caller.tenant_id), stored_id(&caller.person_id))
+    else {
+        return Ok(None);
+    };
+    let Some(initial) = AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_person(tenant_id, person_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let link = lock_account_link(transaction, initial.account_id, &caller.tenant_id).await?;
+    let Some(link) = link else {
+        return Ok(None);
+    };
+    let role = link_org_role(&link, caller.tenant_kind)?;
+    if active_linked_person(transaction, &caller.tenant_id, Some(link))
+        .await?
+        .is_none_or(|person| person.id != caller.person_id)
+    {
+        return Ok(None);
+    }
+    Ok(Some(lorebay_core::Caller {
+        org_role: role,
+        ..caller.clone()
+    }))
+}
+
+pub(super) fn link_org_role(
+    link: &account_person::Model,
+    kind: TenantKind,
+) -> Result<Option<OrgRole>, AccessError> {
+    if kind == TenantKind::Org {
+        Ok(Some(
+            link.role
+                .as_deref()
+                .and_then(OrgRole::parse)
+                .ok_or_else(|| anyhow::anyhow!("missing or invalid org role"))?,
+        ))
+    } else {
+        Ok(None)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum AgentTenantLock {
+    PersonChange,
+    Write,
+}
+
 pub(super) async fn lock_agent_graph(
     transaction: &DatabaseTransaction,
     account: Uuid,
     tenant: &str,
+    tenant_lock: AgentTenantLock,
 ) -> Result<Option<account_person::Model>, AccessError> {
     if AccountRepository::builder()
         .connection(transaction)
@@ -276,7 +384,12 @@ pub(super) async fn lock_agent_graph(
         return Ok(None);
     }
     refuse_deleted_account(transaction, account).await?;
-    lock_tenant_for_write(transaction, tenant).await?;
+    match tenant_lock {
+        AgentTenantLock::Write => lock_tenant_for_write(transaction, tenant).await?,
+        AgentTenantLock::PersonChange => {
+            lorebay_core::lock_tenant_for_person_change(transaction, tenant).await?;
+        }
+    }
     Ok(AccountPersonRepository::builder()
         .connection(transaction)
         .build()
@@ -315,16 +428,7 @@ pub(super) async fn linked_caller_person(
     let Some(link) = person_link(connection, account, tenant).await? else {
         return Ok(None);
     };
-    let role = if kind == TenantKind::Org {
-        Some(
-            link.role
-                .as_deref()
-                .and_then(OrgRole::parse)
-                .ok_or_else(|| anyhow::anyhow!("missing or invalid org role"))?,
-        )
-    } else {
-        None
-    };
+    let role = link_org_role(&link, kind)?;
     Ok(active_linked_person(connection, tenant, Some(link))
         .await?
         .map(|person| (person, role)))
@@ -420,32 +524,7 @@ async fn departed_sponsor(
     )
     .await?
     .ok_or(AccessError::Unauthorized)?;
-    let links = crate::repository::agent_sign_in_agent::AgentSignInAgentRepository::builder()
-        .connection(transaction)
-        .build()
-        .history_in_connection(sign_in.tenant_id, sign_in.id)
-        .await?;
-    let agents = crate::repository::agent::AgentRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_ids(
-            sign_in.tenant_id,
-            &links
-                .into_iter()
-                .map(|link| link.agent_id)
-                .collect::<Vec<_>>(),
-        )
-        .await?;
-    let mut names = agents
-        .into_iter()
-        .map(|agent| agent.name)
-        .collect::<Vec<_>>();
-    names.sort();
-    let subject = match names.as_slice() {
-        [] => "This tool".into(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    };
+    let subject = carried_agent_subject(transaction, sign_in).await?;
     let action = if reason == "left" || sponsor.left {
         "left"
     } else {
@@ -467,4 +546,38 @@ async fn departed_sponsor(
         "{} {action} {}. {subject} can't work there now{tail}",
         sponsor.name, tenant.name
     )))
+}
+
+async fn carried_agent_subject(
+    transaction: &DatabaseTransaction,
+    sign_in: &agent_sign_in::Model,
+) -> Result<String, DbErr> {
+    let links = crate::repository::agent_sign_in_agent::AgentSignInAgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .history_in_connection(sign_in.tenant_id, sign_in.id)
+        .await?;
+    let carried_ids = links
+        .into_iter()
+        .filter(|link| {
+            link.ended_at
+                .is_none_or(|at| sign_in.ended_at.is_some_and(|ended| at >= ended))
+        })
+        .map(|link| link.agent_id)
+        .collect::<Vec<_>>();
+    let agents = crate::repository::agent::AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(sign_in.tenant_id, &carried_ids)
+        .await?;
+    let mut names = agents
+        .into_iter()
+        .map(|agent| agent.name)
+        .collect::<Vec<_>>();
+    names.sort();
+    Ok(match names.as_slice() {
+        [] => "This tool".into(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    })
 }

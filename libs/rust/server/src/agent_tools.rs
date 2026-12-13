@@ -113,6 +113,15 @@ struct CreateArguments {
     slug: Option<String>,
 }
 
+fn create_failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
+    match error {
+        NamedAgentError::SpaceFailure(error) => error.into(),
+        NamedAgentError::Database(error) => lorebay_core::SpaceError::Database(error).into(),
+        NamedAgentError::Internal(error) => lorebay_core::SpaceError::Internal(error).into(),
+        other => failure(state, other),
+    }
+}
+
 fn create_tool(state: AuthState) -> McpTool {
     McpTool::builder().origin(lorebay_mcp::ToolOrigin::ServerBuiltIn).name("create_space")
         .description("Create a space for your sponsor and join it immediately.")
@@ -120,8 +129,10 @@ fn create_tool(state: AuthState) -> McpTool {
         .handler(Arc::new(move |caller: Caller, value: Value| { let state = state.clone(); async move {
             let args: CreateArguments = serde_json::from_value(value).map_err(invalid_input)?;
             let input = lorebay_core::NewSpace::from_mcp(args.name, args.slug)?;
-            let space = lorebay_core::create_space_for_agent(&state.library, &caller, input).await?;
-            let session_start = lorebay_auth::get_session_start(&state, &caller, None, None)
+            let (space, fresh_caller) = lorebay_auth::create_space_for_agent(&state, &caller, input)
+                .await
+                .map_err(|error| create_failure(&state, error))?;
+            let session_start = lorebay_auth::get_session_start(&state, &fresh_caller, None, None)
                 .await
                 .map_err(|error| failure(&state, error))?;
             Ok(json!({"outcome":"done", "space":space, "session_start":session_start}))

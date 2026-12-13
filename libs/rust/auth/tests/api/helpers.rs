@@ -696,6 +696,26 @@ impl AuthHarness {
         Ok(state)
     }
 
+    pub fn state_with_policy_and_resolver(
+        &self,
+        policy: Arc<dyn CallerPolicy>,
+        caller: Arc<dyn CallerResolver>,
+    ) -> Result<AuthState> {
+        let mut state = self.state.clone();
+        state.library = build_library_state_with(
+            self.state.database.clone(),
+            self.records.clone(),
+            self.hold.clone(),
+            Vec::new(),
+            LibraryOverrides {
+                policy: Some(policy),
+                caller: Some(caller),
+                ..Default::default()
+            },
+        )?;
+        Ok(state)
+    }
+
     pub async fn start_job(&self, db: &TestDatabase) -> Result<RunningJobs> {
         let job = jobs(Duration::from_secs(60), Duration::from_secs(60))
             .into_iter()
@@ -1089,7 +1109,7 @@ pub(super) async fn resolve_agent(parts: &Parts, bearer: &str) -> Result<Option<
     }
 }
 
-pub(super) async fn assert_agent_ended(parts: &Parts, bearer: &str) -> Result<()> {
+pub(super) async fn assert_agent_ended_detail(parts: &Parts, bearer: &str) -> Result<String> {
     let error = resolve_agent(parts, bearer)
         .await
         .err()
@@ -1098,6 +1118,11 @@ pub(super) async fn assert_agent_ended(parts: &Parts, bearer: &str) -> Result<()
         .downcast_ref::<lorebay_core::CallerError>()
         .context("expected typed caller error")?;
     assert_eq!(error.code(), "agent_sign_in.ended");
+    Ok(error.to_string())
+}
+
+pub(super) async fn assert_agent_ended(parts: &Parts, bearer: &str) -> Result<()> {
+    assert_agent_ended_detail(parts, bearer).await?;
     Ok(())
 }
 
@@ -1772,6 +1797,7 @@ struct LibraryOverrides {
     read_queries: Option<Arc<AtomicUsize>>,
     entitlements: Option<Arc<dyn Entitlements>>,
     policy: Option<Arc<dyn CallerPolicy>>,
+    caller: Option<Arc<dyn CallerResolver>>,
 }
 
 impl Debug for LibraryOverrides {
@@ -1810,12 +1836,13 @@ fn build_library_state_with(
     LibraryOverrides {
         entitlements,
         policy,
+        caller,
         read_queries,
     }: LibraryOverrides,
 ) -> Result<LibraryState> {
     let mut interfaces = LibraryInterfaces::builder()
         .events(EventLog::new(consumers, EventWake::default()))
-        .caller(Arc::new(NoIdentity))
+        .caller(caller.unwrap_or_else(|| Arc::new(NoIdentity)))
         .database(Arc::new(
             RecordingTransactions::builder()
                 .read_queries(read_queries)

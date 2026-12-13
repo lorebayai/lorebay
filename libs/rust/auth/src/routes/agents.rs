@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, Query, State, rejection::PathRejection},
     http::StatusCode,
 };
-use lorebay_core::{PageOptions, resolve_caller_namespace as read_namespace};
+use lorebay_core::{PageOptions, SpaceError, resolve_caller_namespace as read_namespace};
 use lorebay_http::{
     IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
     IdempotencyKey, Page, PageQuery, RouteCall,
@@ -18,8 +18,9 @@ use crate::AuthState;
 use crate::domain::agents::{self, Agent, AgentError};
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::named_agents::{self, AgentControl, JoinSpaceInput, NamedAgentError, NamedJoin};
-use crate::problem::field_problem;
-use crate::problem::{AuthProblem, internal_problem, not_found_problem};
+use crate::problem::{
+    AuthProblem, SPACE_SLUG_TAKEN, field_problem, internal_problem, not_found_problem,
+};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -414,6 +415,7 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
         NamedAgentError::Caller(error) => return error.into(),
         NamedAgentError::Membership(error) => return membership_problem(error),
         NamedAgentError::Space(error) => return space_problem(error),
+        NamedAgentError::SpaceFailure(error) => return space_failure_problem(error),
         NamedAgentError::Idempotency(error) => return idempotency_problem(error),
         error => error,
     };
@@ -463,6 +465,33 @@ fn space_problem(error: lorebay_core::SpaceAccessError) -> AuthProblem {
     match error {
         lorebay_core::SpaceAccessError::Tenant(error) => error.into(),
         error => internal_problem(&error, "space check failed").into(),
+    }
+}
+
+fn space_failure_problem(error: SpaceError) -> AuthProblem {
+    match error {
+        SpaceError::Access(error) => space_problem(error),
+        SpaceError::Caller(error) => error.into(),
+        SpaceError::Tenant(error) => error.into(),
+        SpaceError::Input(error) => {
+            field_problem(error.field(), error.field_code(), error.to_string()).into()
+        }
+        SpaceError::InvalidCursor => {
+            field_problem("cursor", "invalid", "Send a cursor this list returned.").into()
+        }
+        SpaceError::InvalidPageSize(_) => {
+            field_problem("limit", "out_of_range", "Send a limit from 1 to 100.").into()
+        }
+        SpaceError::FeatureUnsupported => {
+            lorebay_http::feature_unsupported("personal_spaces").into()
+        }
+        SpaceError::SlugTaken { ref suggestion, .. } => Problem::builder()
+            .code(SPACE_SLUG_TAKEN)
+            .detail(error.to_string())
+            .suggestion(Some(suggestion.clone().into_boxed_str()))
+            .build()
+            .into(),
+        error => internal_problem(&error, "space operation failed").into(),
     }
 }
 

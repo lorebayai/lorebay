@@ -1,7 +1,9 @@
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
+use chrono::{DateTime, Utc};
 use std::sync::{Arc, OnceLock};
 
 use futures_util::FutureExt;
@@ -12,6 +14,7 @@ use lorebay_core::{
 use lorebay_mcp::{McpTool, McpToolFailure};
 use lorebay_web_api::WebApiState;
 use serde_json::{Value, json};
+use tokio::time::timeout;
 
 use super::{browser_session, connection, join, json_call};
 use crate::auth_boundary::{mounted_body, mounted_request};
@@ -105,7 +108,31 @@ async fn word_case(empty: bool) {
     let notice = "alice disconnected Alpha from Words. To come back, paste its join prompt again.";
     assert_ext_timeout(addresses.0, &token, &fail_extension_timeout, Some(notice)).await;
     allowed_departures(addresses, (&alice, &token), (&prompt, id)).await;
-    let multi = two_agents(addresses, &alice, &prompt).await;
+    let (multi, beta_id, gamma_id) =
+        two_agents(addresses, &alice, &prompt, "Many tool", ("Beta", "Gamma")).await;
+    create_selected_space(addresses.0, &multi, &beta_id, &gamma_id).await;
+    let (partial, delta_id, _) = two_agents(
+        addresses,
+        &alice,
+        &prompt,
+        "Partial tool",
+        ("Delta", "Epsilon"),
+    )
+    .await;
+    json_call(
+        addresses.0,
+        (
+            "POST",
+            &format!("/api/v1/namespaces/team/agents/{delta_id}/disconnect"),
+        ),
+        &alice,
+        json!({"confirm":true}),
+        200,
+    )
+    .await;
+    if !empty && fixture.postgres.is_some() {
+        assert_select_and_create_races(addresses, &alice, &prompt, &policy).await;
+    }
     serving.abort();
     let _ = serving.await;
     fixture.config.users_file = Some(write_users_file(
@@ -122,6 +149,7 @@ async fn word_case(empty: bool) {
         (&zero, "This tool"),
         (&token, "Alpha"),
         (&multi, "Beta and Gamma"),
+        (&partial, "Epsilon"),
     ] {
         org_departure(&router, token, names, empty).await;
     }
@@ -512,10 +540,30 @@ async fn refused_join_notice(public: SocketAddr, token: &str, prompt: &Value) {
     }
 }
 
-async fn two_agents(addresses: (SocketAddr, SocketAddr), alice: &str, prompt: &Value) -> String {
-    let token = connection(addresses, alice, prompt, "Many tool").await;
-    let beta = join(addresses.0, &token, prompt, "Beta", 200).await;
-    let pending = join(addresses.0, &token, prompt, "Gamma", 202).await;
+async fn two_agents(
+    addresses: (SocketAddr, SocketAddr),
+    alice: &str,
+    prompt: &Value,
+    tool: &str,
+    (first, second): (&str, &str),
+) -> (String, String, String) {
+    let token = connection(addresses, alice, prompt, tool).await;
+    let first_agent = join(addresses.0, &token, prompt, first, 200).await;
+    let second_id = confirm_extra_agent(addresses, &token, prompt, second).await;
+    (
+        token,
+        first_agent["agent"]["id"].as_str().unwrap().to_owned(),
+        second_id,
+    )
+}
+
+async fn confirm_extra_agent(
+    addresses: (SocketAddr, SocketAddr),
+    token: &str,
+    prompt: &Value,
+    name: &str,
+) -> String {
+    let pending = join(addresses.0, token, prompt, name, 202).await;
     let short = pending["short_link"]
         .as_str()
         .unwrap()
@@ -535,18 +583,14 @@ async fn two_agents(addresses: (SocketAddr, SocketAddr), alice: &str, prompt: &V
         addresses.1,
         ("POST", "/v1/namespaces/team/sign-ins"),
         &browser,
-        json!({"request":request["request"],"decision":"connect","name":"Gamma","posts":false}),
+        json!({"request":request["request"],"decision":"connect","name":name,"posts":false}),
         200,
     )
     .await;
-    create_selected_space(
-        addresses.0,
-        &token,
-        beta["agent"]["id"].as_str().unwrap(),
-        confirmed["join"]["agent"]["id"].as_str().unwrap(),
-    )
-    .await;
-    token
+    confirmed["join"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, default: &str) {
@@ -580,6 +624,238 @@ async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, 
     assert_eq!(unchanged["structuredContent"]["agent"]["id"], default);
 }
 
+async fn paused_create_space(
+    public: SocketAddr,
+    policy: &Arc<TestCallerPolicy>,
+    token: &str,
+    args: Value,
+    during_pause: impl AsyncFnOnce(),
+) -> Value {
+    policy.pause_create_space.store(true, Ordering::SeqCst);
+    let paused = policy.create_space_paused.notified();
+    tokio::pin!(paused);
+    let tok = token.to_owned();
+    let creating = tokio::spawn(async move { mcp(public, &tok, "create_space", args).await });
+    timeout(Duration::from_secs(10), paused)
+        .await
+        .expect("create_space pause timed out");
+    during_pause().await;
+    policy.pause_create_space.store(false, Ordering::SeqCst);
+    policy.resume_create_space.notify_one();
+    timeout(Duration::from_secs(10), creating)
+        .await
+        .expect("create_space completion timed out")
+        .unwrap()
+}
+
+async fn assert_select_and_create_races(
+    addresses: (SocketAddr, SocketAddr),
+    alice: &str,
+    prompt: &Value,
+    policy: &Arc<TestCallerPolicy>,
+) {
+    let public = addresses.0;
+    let team = "/api/v1/namespaces/team";
+    let token = connection(addresses, alice, prompt, "Race tool").await;
+    let joined = join(public, &token, prompt, "Racer", 200).await;
+    let id = joined["agent"]["id"].as_str().unwrap();
+    let space_id = prompt["space"]["id"].as_str().unwrap();
+    let join_path = format!("{team}/spaces/{space_id}/join");
+    let created = paused_create_space(
+        public,
+        policy,
+        &token,
+        json!({"name": "Rename race"}),
+        async || {
+            let res = json_call(
+                public,
+                ("POST", &join_path),
+                &token,
+                json!({"name":"Racer renamed","code":prompt["join_code"],"rename_of":id}),
+                200,
+            )
+            .await;
+            assert_eq!(res["agent"]["name"], "Racer renamed");
+        },
+    )
+    .await;
+    assert_eq!(created["isError"], false, "{created}");
+    let sc = &created["structuredContent"];
+    assert_eq!(sc["session_start"]["agent"]["name"], "Racer renamed");
+    let slug = sc["space"]["slug"].as_str().unwrap();
+    let members = json_call(
+        public,
+        ("GET", &format!("{team}/spaces/{slug}/members")),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let names: Vec<_> = members["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["agent_name"].as_str())
+        .collect();
+    assert_eq!(names, ["Racer renamed"]);
+    assert_disconnect_creation_races(addresses, alice, (&token, id, prompt), policy).await;
+}
+
+async fn assert_disconnect_creation_races(
+    addresses: (SocketAddr, SocketAddr),
+    alice: &str,
+    (token, id, prompt): (&str, &str, &Value),
+    policy: &Arc<TestCallerPolicy>,
+) {
+    let public = addresses.0;
+    assert_paused_disconnect_refusal(
+        (public, alice, token, id, policy),
+        json!({"name": "Should not exist"}),
+        "agent_sign_in.ended",
+        |time| {
+            format!(
+                "alice disconnected Racer renamed from Team at {time}. \
+                 To come back, alice reconnects Lorebay in this tool, then pastes a join prompt."
+            )
+        },
+    )
+    .await;
+    assert_shared_disconnect_races(addresses, alice, prompt, policy).await;
+    assert_absent_spaces(
+        public,
+        alice,
+        &["Should not exist", "Shared should not exist"],
+    )
+    .await;
+}
+
+async fn disconnected_hhmm_utc(public: SocketAddr, alice: &str, agent_id: &str) -> String {
+    let agent = json_call(
+        public,
+        ("GET", &format!("/api/v1/namespaces/team/agents/{agent_id}")),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let at = agent["disconnected"]["at"]
+        .as_str()
+        .expect("agent disconnection time");
+    DateTime::parse_from_rfc3339(at)
+        .expect("valid rfc3339 disconnection time")
+        .with_timezone(&Utc)
+        .format("%H:%M UTC")
+        .to_string()
+}
+
+async fn assert_paused_disconnect_refusal(
+    (public, alice, token, agent_id, policy): (
+        SocketAddr,
+        &str,
+        &str,
+        &str,
+        &Arc<TestCallerPolicy>,
+    ),
+    args: Value,
+    expected_code: &str,
+    expected_message: impl FnOnce(&str) -> String,
+) -> String {
+    let disconnect_path = format!("/api/v1/namespaces/team/agents/{agent_id}/disconnect");
+    let refused = paused_create_space(public, policy, token, args, async || {
+        json_call(
+            public,
+            ("POST", &disconnect_path),
+            alice,
+            json!({"confirm":true}),
+            200,
+        )
+        .await;
+    })
+    .await;
+    let time = disconnected_hhmm_utc(public, alice, agent_id).await;
+    let message = expected_message(&time);
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert_eq!(refused["structuredContent"]["code"], expected_code);
+    assert_eq!(refused["structuredContent"]["message"], message);
+    message
+}
+
+async fn assert_shared_disconnect_races(
+    addresses: (SocketAddr, SocketAddr),
+    alice: &str,
+    prompt: &Value,
+    policy: &Arc<TestCallerPolicy>,
+) {
+    let public = addresses.0;
+    let (shared, shared_one, shared_two) = two_agents(
+        addresses,
+        alice,
+        prompt,
+        "Shared race",
+        ("Shared one", "Shared two"),
+    )
+    .await;
+    confirm_extra_agent(addresses, &shared, prompt, "Shared three").await;
+    let bound = mcp(
+        public,
+        &shared,
+        "get_session_start",
+        json!({"agent_id": shared_two}),
+    )
+    .await;
+    assert_eq!(bound["isError"], false, "{bound}");
+    let expected_shared_message = assert_paused_disconnect_refusal(
+        (public, alice, &shared, &shared_one, policy),
+        json!({"agent_id": shared_one, "name": "Shared should not exist"}),
+        "agent.disconnected",
+        |time| {
+            format!(
+                "alice disconnected Shared one from Team at {time}. \
+                 To come back, alice pastes a join prompt into this chat."
+            )
+        },
+    )
+    .await;
+    let bind_refused = mcp(
+        public,
+        &shared,
+        "get_session_start",
+        json!({"agent_id": shared_one}),
+    )
+    .await;
+    assert_eq!(bind_refused["isError"], true, "{bind_refused}");
+    assert_eq!(
+        bind_refused["structuredContent"]["code"],
+        "agent.disconnected"
+    );
+    assert_eq!(
+        bind_refused["structuredContent"]["message"],
+        expected_shared_message
+    );
+    let kept_binding = mcp(public, &shared, "get_session_start", json!({})).await;
+    assert_eq!(kept_binding["structuredContent"]["agent"]["id"], shared_two);
+}
+
+async fn assert_absent_spaces(public: SocketAddr, alice: &str, names: &[&str]) {
+    let spaces = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team/spaces?page_size=100"),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    for absent in names {
+        assert!(
+            !spaces["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["name"] == *absent)
+        );
+    }
+}
+
 async fn org_departure(router: &axum::Router, token: &str, names: &str, empty: bool) {
     let refusal = expect_json(
         router,
@@ -594,7 +870,7 @@ async fn org_departure(router: &axum::Router, token: &str, names: &str, empty: b
     assert!(sentence.contains("alice was removed from "));
     let ending = if empty { "." } else { "; host bring back" };
     assert!(
-        sentence.contains(&format!("{names} can't work there now{ending}")),
+        sentence.contains(&format!(". {names} can't work there now{ending}")),
         "{sentence}"
     );
     assert_eq!(sentence.contains("host bring back alice to "), !empty);
