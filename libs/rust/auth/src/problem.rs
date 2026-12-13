@@ -70,6 +70,32 @@ impl AuthProblem {
             .into()
     }
 
+    pub(crate) fn too_many_connects(limit: u32, retry_after: Duration, retry_at: ApiTime) -> Self {
+        let formatted_retry_at = retry_at.0.to_rfc3339_opts(SecondsFormat::Millis, true);
+        let connections = if limit == 1 {
+            "1 tool connection".to_owned()
+        } else {
+            format!("{limit} tool connections")
+        };
+        Self::builder()
+            .inner(
+                AuthProblemInner::builder()
+                    .problem(
+                        Problem::builder()
+                            .code(AGENT_SIGN_IN_TOO_MANY_CONNECTS)
+                            .detail(format!(
+                                "You've started {connections} this hour. \
+                                 Try again at {formatted_retry_at}."
+                            ))
+                            .retry_after(Some(retry_after))
+                            .build(),
+                    )
+                    .retry_at(Some(retry_at))
+                    .build(),
+            )
+            .build()
+    }
+
     pub(crate) fn browser_only(state: &AuthState) -> Self {
         let host = &state.bases.web[Position::BeforeHost..Position::AfterPort];
         Problem::builder()
@@ -273,6 +299,11 @@ impl From<AuthorizationError> for AuthProblem {
                 "The resource must name a namespace MCP address.",
             )
             .into(),
+            AuthorizationError::TooManyConnects {
+                limit,
+                retry_after,
+                retry_at,
+            } => Self::too_many_connects(limit, retry_after, retry_at),
             AuthorizationError::TooManySignIns { limit, namespace } => {
                 Self::too_many_sign_ins(limit, &namespace)
             }
@@ -518,6 +549,13 @@ const AGENT_SIGN_IN_TOO_MANY: ErrorCode = ErrorCode {
     code: "agent_sign_in.too_many",
     status: 402,
     title: "Too many connected tools",
+    exit_code: 1,
+};
+
+const AGENT_SIGN_IN_TOO_MANY_CONNECTS: ErrorCode = ErrorCode {
+    code: "agent_sign_in.too_many_connects",
+    status: 429,
+    title: "Too many tool connection starts",
     exit_code: 1,
 };
 

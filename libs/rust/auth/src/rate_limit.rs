@@ -9,6 +9,7 @@ use typed_builder::TypedBuilder;
 
 use crate::Config;
 
+pub(crate) const AGENT_SIGN_IN_START_PREFIX: &str = "agent-sign-in-start";
 pub(crate) const DEVICE_SIGN_IN_PREFIX: &str = "device-sign-in";
 pub(crate) const DEVICE_VERIFICATION_PREFIX: &str = "device-verification";
 pub(crate) const REGISTRATION_PREFIX: &str = "registration";
@@ -61,6 +62,12 @@ pub(crate) struct HashKey(hmac::Key);
 
 #[derive(Clone, Debug)]
 pub(crate) struct LimiterKey(String);
+
+impl LimiterKey {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 impl HashKey {
     pub(crate) fn new(config: &Config) -> anyhow::Result<Self> {

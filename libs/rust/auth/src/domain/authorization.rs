@@ -1,10 +1,16 @@
 use axum::http::StatusCode;
+use chrono::{DateTime, Utc};
 use std::net::IpAddr;
+use std::num::NonZeroU32;
 use std::slice;
+use std::time::Duration;
 use uuid::Uuid;
 
 use lorebay_core::{Person, Tenant, TenantError, VendorMark, tenants_by_id};
-use lorebay_http::{Claim, FreshRun, IdempotencyError, KeyedWrite, RecordedOutcome, claim_write};
+use lorebay_http::{
+    ApiTime, AttemptLimit, Claim, Decision, FreshRun, IdempotencyError, KeyedWrite,
+    RecordedOutcome, claim_write,
+};
 use lorebay_types::{Secret, sha256_hex, unix_millis};
 use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseTransaction, Set, TransactionTrait};
 use thiserror::Error;
@@ -19,6 +25,7 @@ use super::{primary_key, random_id};
 use crate::AuthState;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::oauth_code::ActiveModel;
+use crate::rate_limit::AGENT_SIGN_IN_START_PREFIX;
 use crate::repository::OAuthClientRepository;
 use crate::repository::agent_sign_in::{AgentSignInRepository, PostsSetBy};
 use crate::repository::oauth_code::OauthCodeRepository;
@@ -55,6 +62,12 @@ pub(crate) enum AuthorizationError {
     PostsRequired,
     #[error(transparent)]
     Tenant(#[from] TenantError),
+    #[error("Too many tool connection starts")]
+    TooManyConnects {
+        limit: u32,
+        retry_after: Duration,
+        retry_at: ApiTime,
+    },
     #[error("Too many connected tools")]
     TooManySignIns { limit: u32, namespace: String },
     #[error("Unauthorized")]
@@ -223,6 +236,7 @@ async fn run_authorization_write(
                 .ok_or(AuthorizationError::Unauthorized)?;
             let target =
                 approve_target(state, transaction, (account_id, tenant_id), input, details).await?;
+            charge_sign_in_start(state, account).await?;
             let code = issue_code(
                 transaction,
                 account,
@@ -311,6 +325,32 @@ async fn approve_target(
         .posts(posts)
         .posts_source(posts_source)
         .build())
+}
+
+const SIGN_IN_RATE_WINDOW: Duration = Duration::from_secs(3600);
+
+async fn charge_sign_in_start(state: &AuthState, account: &str) -> Result<(), AuthorizationError> {
+    let attempts = NonZeroU32::new(state.config.agent_sign_in_rate_limit)
+        .ok_or_else(|| anyhow::anyhow!("identity.agent_sign_in_rate_limit must be positive"))?;
+    let key = state
+        .identity
+        .hash_key
+        .limiter_key(AGENT_SIGN_IN_START_PREFIX, account);
+    let limit = AttemptLimit::builder().attempts(attempts).build();
+    if let Decision::Limited { retry_after } = state
+        .identity
+        .rate_limits
+        .hit(key.as_str(), SIGN_IN_RATE_WINDOW, &limit)
+        .await?
+    {
+        let retry_at = ApiTime(DateTime::<Utc>::from(state.clock.now() + retry_after));
+        return Err(AuthorizationError::TooManyConnects {
+            limit: state.config.agent_sign_in_rate_limit,
+            retry_after,
+            retry_at,
+        });
+    }
+    Ok(())
 }
 
 async fn resolve_authorized_tenant(
