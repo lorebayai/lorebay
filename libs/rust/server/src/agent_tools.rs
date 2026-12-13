@@ -106,7 +106,8 @@ fn invalid_input(error: serde_json::Error) -> anyhow::Error {
         .into()
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 struct CreateArguments {
     name: String,

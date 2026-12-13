@@ -700,10 +700,11 @@ that depends on a crate under `libs/rust/` can observe.
   rules before create key claim or space write, refuses Org `open`/`private`
   `visibility` (`501 server.feature_unsupported`), preserves `session_id` and
   supports `idempotency_key` replay.
-- **Breaking:** `lorebay_http::prepend_problem_notice`, `auth` departure
-  problem rendering and `mcp` error handling omit a duplicate departure notice
-  block (`notice` field and leading text block) when the problem or tool error
-  detail already begins with that notice sentence, while preserving separate
+- **Breaking:** `lorebay_http::prepend_problem_notice` and `auth` departure
+  problem rendering omit prepending the notice sentence to HTTP `problem.detail`
+  when `detail` already begins with it; `mcp` error handling omits the
+  structured `notice` field and leading text block when the tool error
+  message already begins with that notice sentence, while preserving separate
   once-only notice consumption on valid-conversion MCP calls.
 - `lorebay-config` adds `process_environment(prefix)`, which collects process
   variables whose names start with `<prefix>__` in any ASCII case for

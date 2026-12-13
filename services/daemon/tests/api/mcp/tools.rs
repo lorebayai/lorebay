@@ -1010,6 +1010,10 @@ async fn assert_create_multi_error(server: &Server, agent: &Value) {
                 ("slug", "invalid"),
             ],
         ),
+        (
+            json!({"name":"Org","session_id":7,"visibility":"public"}),
+            vec![("session_id", "invalid"), ("visibility", "invalid")],
+        ),
     ] {
         let multi = call_error(server, agent, "create_space", arguments).await;
         assert_eq!(multi["code"], "validation.failed", "{multi}");
