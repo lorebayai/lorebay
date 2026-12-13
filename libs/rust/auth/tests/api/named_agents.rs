@@ -42,7 +42,9 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
         let harness = AuthHarness::new(db).await?;
         let org = past_org_id(1);
         harness.create_org(org, "org-a").await?;
-        let (auth, parts) = harness.apply_org(org, "org-a", &["alice", "bob"]).await?;
+        let (auth, parts) = harness
+            .apply_org(org, "org-a", &["alice", "bob", "carol"])
+            .await?;
         let person = cli_sign_in(&auth, "alice").await?;
         let browser = create_browser_session(&auth, "alice").await?;
         let owner = token_caller(&auth, token(&person)?, "org-a").await?;
@@ -265,6 +267,10 @@ struct TaskReadPolicy {
     hold_list_spaces: Arc<AtomicBool>,
     entered_list_spaces: Arc<Notify>,
     resume_list_spaces: Arc<Notify>,
+    admin_only_create_space: Arc<AtomicBool>,
+    hold_create_space: Arc<AtomicBool>,
+    entered_create_space: Arc<Notify>,
+    resume_create_space: Arc<Notify>,
 }
 
 impl CallerPolicy for TaskReadPolicy {
@@ -292,6 +298,24 @@ impl CallerPolicy for TaskReadPolicy {
             {
                 self.entered_list_spaces.notify_one();
                 self.resume_list_spaces.notified().await;
+            }
+            if call.operation == CallOperation::Write(WriteOperation::CreateSpace)
+                && self.hold_create_space.swap(false, Ordering::SeqCst)
+            {
+                self.entered_create_space.notify_one();
+                self.resume_create_space.notified().await;
+            }
+            if call.operation == CallOperation::Write(WriteOperation::CreateSpace)
+                && self.admin_only_create_space.load(Ordering::SeqCst)
+                && call.caller.org_role != Some(lorebay_core::OrgRole::Admin)
+            {
+                return Ok(Allowance::Refused(
+                    lorebay_core::Refusal::builder()
+                        .kind(lorebay_core::RefusalKind::Rule)
+                        .code("access.role_not_allowed")
+                        .sentence("Only admins may create spaces.")
+                        .build(),
+                ));
             }
             if let CallTarget::Object(lorebay_core::TargetKind::Task, id) = call.target {
                 self.calls
@@ -1332,6 +1356,22 @@ fn control_record_count(harness: &AuthHarness) -> usize {
         .count()
 }
 
+fn space_creation_record_count(harness: &AuthHarness) -> usize {
+    harness
+        .snapshot_records()
+        .into_iter()
+        .flatten()
+        .filter(|r| {
+            matches!(
+                r.operation,
+                WriteOperation::CreateSpace
+                    | WriteOperation::JoinSpace
+                    | WriteOperation::BindAgentSession
+            )
+        })
+        .count()
+}
+
 async fn seed_demoted_admin_bob(
     harness: &AuthHarness,
     auth: &lorebay_auth::AuthState,
@@ -1474,6 +1514,496 @@ async fn assert_demoted_admin_sponsored_controls(
     .await?;
     assert_eq!(shown["state"], "connected");
     read_space(&resolved_auth.library, &selected_target, &prompt.space.id).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_space_and_bind_agent_enforce_locks_roles_and_endings() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, parts) = harness
+            .apply_org(org, "org-a", &["alice", "bob", "carol"])
+            .await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let tx = harness.state.database.begin_write().await?;
+        tx.execute(
+            &Query::update()
+                .table(Alias::new("account_person"))
+                .value(Alias::new("role"), "admin")
+                .and_where(
+                    Expr::col(Alias::new("person_id")).eq(uuid::Uuid::parse_str(&owner.person_id)?),
+                )
+                .to_owned(),
+        )
+        .await?;
+        harness.state.database.commit_write(tx).await?;
+        create_space_as_owner(
+            &auth.library,
+            &owner,
+            NewSpace::new("Team".into(), "Named space creation".into(), None)?,
+        )
+        .await?;
+        for username in ["bob", "carol"] {
+            lorebay_core::add_space_member(
+                &auth.library,
+                &owner,
+                "team",
+                username,
+                SpaceRole::Contributor,
+            )
+            .await?;
+        }
+        let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
+        assert_agent_space_creation_and_locks(
+            db,
+            &harness,
+            (&auth, &parts, &prompt),
+            (&alice, &browser),
+        )
+        .await
+    })
+    .await
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one agent space-creation lock, stale-role, ending-classification and problem-mapping scenario"
+)]
+async fn assert_agent_space_creation_and_locks(
+    db: &super::helpers::TestDatabase,
+    harness: &AuthHarness,
+    (auth, parts, prompt): (&lorebay_auth::AuthState, &Parts, &SpaceJoinPrompt),
+    (alice, browser): (&Value, &Value),
+) -> Result<()> {
+    let mut accounts = auth.clone();
+    accounts.people_source = lorebay_auth::PeopleSource::Accounts;
+    let alice_caller = token_caller(auth, token(alice)?, "org-a").await?;
+    let bob = cli_sign_in(auth, "bob").await?;
+    let bob_browser = create_browser_session(auth, "bob").await?;
+    let bob_caller = token_caller(auth, token(&bob)?, "org-a").await?;
+    let people_path = format!("/namespaces/org-a/people/{}", bob_caller.person_id);
+    set_org_person_role(&accounts, token(alice)?, &people_path, "admin").await?;
+
+    let resolver = lorebay_auth::caller_resolver(parts, lorebay_auth::WEB_API_SURFACE)?;
+    let bob_conn = connection(auth, token(&bob)?, "Bob creator").await?;
+    let bob_joined = join(
+        auth,
+        token(&bob_conn)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Bob creator",
+        StatusCode::OK,
+    )
+    .await?;
+    let bob_agent_id = bob_joined["agent"]["id"]
+        .as_str()
+        .context("bob agent id")?
+        .to_owned();
+    let bob_admin_agent = resolver
+        .select_agent(
+            &VerifiedCaller::Agent(agent_caller(auth, token(&bob_conn)?).await?).library_caller(),
+            Some(&bob_agent_id),
+            None,
+        )
+        .await?;
+    assert_eq!(bob_admin_agent.org_role, Some(lorebay_core::OrgRole::Admin));
+
+    // Finding 1 on PostgreSQL: tenant NO KEY UPDATE before account_person.
+    if let Some(observer) = &db.observer {
+        let org_uuid = uuid::Uuid::parse_str(&bob_admin_agent.tenant_id)?;
+        let held = super::helpers::hold_row(
+            observer,
+            "space_tenant",
+            ("id", org_uuid),
+            LockType::NoKeyUpdate,
+        )
+        .await?;
+        let auth_clone = auth.clone();
+        let member_caller = bob_admin_agent.clone();
+        let ordered_input = NewSpace::from_mcp("Tenant lock order".into(), None)?;
+        let creating = tokio::spawn(async move {
+            lorebay_auth::create_space_for_agent(&auth_clone, &member_caller, ordered_input).await
+        });
+        super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
+            q[0].contains("space_tenant") && q[0].contains("FOR NO KEY UPDATE")
+        })
+        .await?;
+        assert!(
+            super::helpers::probe_nowait(
+                observer,
+                "account_person",
+                (
+                    "person_id",
+                    uuid::Uuid::parse_str(&bob_admin_agent.person_id)?
+                ),
+                LockType::NoKeyUpdate,
+            )
+            .await?,
+            "create_space_for_agent must wait on space_tenant NO KEY UPDATE before locking account_person"
+        );
+        held.rollback().await?;
+        let (ordered, _) = timeout(Duration::from_secs(10), creating).await???;
+        assert_eq!(ordered.space.name, "Tenant lock order");
+    }
+
+    // Finding 2: stale Admin caller demoted to Member is refused by admin-only policy and refreshes Entitlements.
+    set_org_person_role(&accounts, token(alice)?, &people_path, "member").await?;
+    let policy = Arc::new(TaskReadPolicy::default());
+    policy.admin_only_create_space.store(true, Ordering::SeqCst);
+    let policy_auth = harness.state_with_policy(policy.clone())?;
+    let before_records = space_creation_record_count(harness);
+    let refused = lorebay_auth::create_space_for_agent(
+        &policy_auth,
+        &bob_admin_agent,
+        NewSpace::from_mcp("Stale admin space".into(), None)?,
+    )
+    .await
+    .err()
+    .context("demoted sponsor must be refused by admin-only policy")?;
+    let problem = lorebay_problem::Problem::from(refused);
+    assert_eq!(
+        (
+            problem.code.code,
+            problem.code.status,
+            problem.code.exit_code
+        ),
+        ("access.role_not_allowed", 403, 1)
+    );
+    assert_eq!(space_creation_record_count(harness), before_records);
+    let spaces =
+        lorebay_core::list_spaces(&auth.library, &alice_caller, PageOptions::new(None, None)?)
+            .await?;
+    assert!(spaces.items.iter().all(|s| s.name != "Stale admin space"));
+
+    let observed_role = Arc::new(Mutex::new(None));
+    let entitled_auth =
+        harness.with_entitlements(auth, Arc::new(CreateRoleObserver(observed_role.clone())))?;
+    let (created, fresh_caller) = lorebay_auth::create_space_for_agent(
+        &entitled_auth,
+        &bob_admin_agent,
+        NewSpace::from_mcp("Refreshed role space".into(), None)?,
+    )
+    .await?;
+    assert_eq!(created.space.name, "Refreshed role space");
+    assert_eq!(fresh_caller.org_role, Some(lorebay_core::OrgRole::Member));
+    assert_eq!(
+        *observed_role.lock().unwrap_or_else(PoisonError::into_inner),
+        Some(Some(lorebay_core::OrgRole::Member))
+    );
+
+    if db.observer.is_some() {
+        set_org_person_role(&accounts, token(alice)?, &people_path, "admin").await?;
+        let fresh_admin = resolver
+            .select_agent(
+                &VerifiedCaller::Agent(agent_caller(auth, token(&bob_conn)?).await?)
+                    .library_caller(),
+                Some(&bob_agent_id),
+                None,
+            )
+            .await?;
+        policy.hold_create_space.store(true, Ordering::SeqCst);
+        let entered = policy.entered_create_space.notified();
+        tokio::pin!(entered);
+        let paused_auth = policy_auth.clone();
+        let before_pause = space_creation_record_count(harness);
+        let paused_input = NewSpace::from_mcp("Paused stale space".into(), None)?;
+        let raced = tokio::spawn(async move {
+            lorebay_auth::create_space_for_agent(&paused_auth, &fresh_admin, paused_input).await
+        });
+        timeout(Duration::from_secs(10), entered).await?;
+        set_org_person_role(&accounts, token(alice)?, &people_path, "member").await?;
+        let renamed_caller = agent_caller(auth, token(&bob_conn)?).await?;
+        lorebay_auth::join_space(
+            auth,
+            &renamed_caller,
+            JoinSpaceInput {
+                name: "Bob renamed".into(),
+                join_code: prompt.join_code.clone(),
+                target_space: Some(prompt.space.id.clone()),
+                rename_of: Some(bob_agent_id.clone()),
+            },
+            None,
+        )
+        .await?;
+        policy.resume_create_space.notify_one();
+        let refused = timeout(Duration::from_secs(10), raced)
+            .await??
+            .err()
+            .context("paused demoted+renamed create_space must be refused")?;
+        let problem = lorebay_problem::Problem::from(refused);
+        assert_eq!(
+            (
+                problem.code.code,
+                problem.code.status,
+                problem.code.exit_code
+            ),
+            ("access.role_not_allowed", 403, 1)
+        );
+        assert_eq!(space_creation_record_count(harness), before_pause + 1);
+    }
+
+    // Finding 12: Auth Problem::from maps SpaceFailure (feature unsupported and slug taken).
+    let personal_caller = Caller {
+        tenant_kind: lorebay_core::TenantKind::Personal,
+        ..bob_admin_agent.clone()
+    };
+    let disabled = lorebay_auth::create_space_for_agent(
+        auth,
+        &personal_caller,
+        NewSpace::from_mcp("Personal off".into(), None)?,
+    )
+    .await
+    .err()
+    .context("disabled personal spaces must fail")?;
+    let disabled_problem = lorebay_problem::Problem::from(disabled);
+    assert_eq!(
+        (
+            disabled_problem.code.code,
+            disabled_problem.code.status,
+            disabled_problem.code.exit_code
+        ),
+        ("server.feature_unsupported", 501, 7)
+    );
+    let taken = lorebay_auth::create_space_for_agent(
+        auth,
+        &bob_admin_agent,
+        NewSpace::from_mcp("Team".into(), Some("team".into()))?,
+    )
+    .await
+    .err()
+    .context("taken slug must fail")?;
+    let taken_problem = lorebay_problem::Problem::from(taken);
+    assert_eq!(
+        (
+            taken_problem.code.code,
+            taken_problem.code.status,
+            taken_problem.code.exit_code
+        ),
+        ("space.slug_taken", 409, 1)
+    );
+    assert_eq!(taken_problem.suggestion.as_deref(), Some("team-2"));
+
+    // Finding 5: ended connection vs disconnected agent on shared live connection vs departed sponsor.
+    assert_create_and_bind_connection_classification(
+        harness,
+        (auth, &accounts, parts, prompt),
+        (alice, &bob, &bob_browser, browser),
+    )
+    .await?;
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ended-connection vs shared-disconnected vs departed-sponsor classification matrix"
+)]
+async fn assert_create_and_bind_connection_classification(
+    harness: &AuthHarness,
+    (auth, accounts, parts, prompt): (
+        &lorebay_auth::AuthState,
+        &lorebay_auth::AuthState,
+        &Parts,
+        &SpaceJoinPrompt,
+    ),
+    (alice, bob, bob_browser, _alice_browser): (&Value, &Value, &Value, &Value),
+) -> Result<()> {
+    let resolver = lorebay_auth::caller_resolver(parts, lorebay_auth::WEB_API_SURFACE)?;
+    let shared_conn = connection(auth, token(bob)?, "Shared create/bind").await?;
+    let shared_a = join(
+        auth,
+        token(&shared_conn)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Shared A",
+        StatusCode::OK,
+    )
+    .await?;
+    let shared_a_id = shared_a["agent"]["id"]
+        .as_str()
+        .context("shared_a")?
+        .to_owned();
+    let shared_waiting = join(
+        auth,
+        token(&shared_conn)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Shared B",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let shared_b = confirm(auth, token(bob_browser)?, &shared_waiting, "connect").await?;
+    let shared_b_id = shared_b["join"]["agent"]["id"]
+        .as_str()
+        .context("shared_b")?
+        .to_owned();
+    let shared_caller = agent_caller(auth, token(&shared_conn)?).await?;
+    let shared_a_selected = resolver
+        .select_agent(
+            &VerifiedCaller::Agent(shared_caller.clone()).library_caller(),
+            Some(&shared_a_id),
+            None,
+        )
+        .await?;
+    lorebay_auth::bind_agent_session(auth, &shared_caller, &shared_b_id, None).await?;
+    let bob_verified = verified(auth, token(bob)?).await?;
+    lorebay_auth::disconnect_agent(auth, &bob_verified, &shared_a_id, true).await?;
+
+    let before_shared = space_creation_record_count(harness);
+    let shared_create = lorebay_auth::create_space_for_agent(
+        auth,
+        &shared_a_selected,
+        NewSpace::from_mcp("Disconnected shared space".into(), None)?,
+    )
+    .await
+    .err()
+    .context("disconnected agent on shared live connection must fail create")?;
+    let problem = lorebay_problem::Problem::from(shared_create);
+    assert_eq!(
+        (
+            problem.code.code,
+            problem.code.status,
+            problem.code.exit_code
+        ),
+        ("agent.disconnected", 403, 3)
+    );
+    let shared_bind = lorebay_auth::bind_agent_session(auth, &shared_caller, &shared_a_id, None)
+        .await
+        .err()
+        .context("disconnected agent on shared live connection must fail bind")?;
+    let problem = lorebay_problem::Problem::from(shared_bind);
+    assert_eq!(
+        (
+            problem.code.code,
+            problem.code.status,
+            problem.code.exit_code
+        ),
+        ("agent.disconnected", 403, 3)
+    );
+    assert_eq!(space_creation_record_count(harness), before_shared);
+    assert_eq!(
+        start(auth, token(&shared_conn)?, "").await?["agent"]["id"],
+        shared_b_id
+    );
+
+    let excl_conn = connection(auth, token(bob)?, "Exclusive create/bind").await?;
+    let excl = join(
+        auth,
+        token(&excl_conn)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Exclusive A",
+        StatusCode::OK,
+    )
+    .await?;
+    let excl_id = excl["agent"]["id"].as_str().context("excl_id")?.to_owned();
+    let excl_caller = agent_caller(auth, token(&excl_conn)?).await?;
+    let excl_selected = resolver
+        .select_agent(
+            &VerifiedCaller::Agent(excl_caller.clone()).library_caller(),
+            Some(&excl_id),
+            None,
+        )
+        .await?;
+    lorebay_auth::disconnect_agent(auth, &bob_verified, &excl_id, true).await?;
+    let before_excl = space_creation_record_count(harness);
+    let excl_create = lorebay_auth::create_space_for_agent(
+        auth,
+        &excl_selected,
+        NewSpace::from_mcp("Ended excl space".into(), None)?,
+    )
+    .await
+    .err()
+    .context("ended connection must fail create with agent_sign_in.ended")?;
+    let problem = lorebay_problem::Problem::from(excl_create);
+    assert_eq!(
+        (
+            problem.code.code,
+            problem.code.status,
+            problem.code.exit_code
+        ),
+        ("agent_sign_in.ended", 401, 3)
+    );
+    let excl_bind = lorebay_auth::bind_agent_session(auth, &excl_caller, &excl_id, None)
+        .await
+        .err()
+        .context("ended connection must fail bind with agent_sign_in.ended")?;
+    let problem = lorebay_problem::Problem::from(excl_bind);
+    assert_eq!(
+        (
+            problem.code.code,
+            problem.code.status,
+            problem.code.exit_code
+        ),
+        ("agent_sign_in.ended", 401, 3)
+    );
+    assert_eq!(space_creation_record_count(harness), before_excl);
+
+    let carol = cli_sign_in(auth, "carol").await?;
+    let carol_person = token_caller(auth, token(&carol)?, "org-a").await?;
+    let carol_conn = connection(auth, token(&carol)?, "Carol departed").await?;
+    let carol_joined = join(
+        auth,
+        token(&carol_conn)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Carol agent",
+        StatusCode::OK,
+    )
+    .await?;
+    let carol_agent_id = carol_joined["agent"]["id"]
+        .as_str()
+        .context("carol agent")?
+        .to_owned();
+    let carol_raw = agent_caller(auth, token(&carol_conn)?).await?;
+    let carol_selected = resolver
+        .select_agent(
+            &VerifiedCaller::Agent(carol_raw.clone()).library_caller(),
+            Some(&carol_agent_id),
+            None,
+        )
+        .await?;
+    response_json(
+        auth_request(
+            accounts,
+            Method::DELETE,
+            &format!("/namespaces/org-a/people/{}", carol_person.person_id),
+            json!({}),
+            Some(token(alice)?),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    for problem in [
+        lorebay_problem::Problem::from(
+            lorebay_auth::create_space_for_agent(
+                auth,
+                &carol_selected,
+                NewSpace::from_mcp("Departed space".into(), None)?,
+            )
+            .await
+            .err()
+            .context("departed sponsor must fail create")?,
+        ),
+        lorebay_problem::Problem::from(
+            lorebay_auth::bind_agent_session(auth, &carol_raw, &carol_agent_id, None)
+                .await
+                .err()
+                .context("departed sponsor must fail bind")?,
+        ),
+    ] {
+        assert_eq!(
+            (
+                problem.code.code,
+                problem.code.status,
+                problem.code.exit_code
+            ),
+            ("agent_sign_in.ended", 401, 3)
+        );
+        assert!(
+            problem.detail.contains("carol was removed from"),
+            "{problem:?}"
+        );
+    }
     Ok(())
 }
 
@@ -2540,6 +3070,16 @@ async fn named_and_connection_departure(
         .context("race agent")?
         .to_owned();
     let sid = super::helpers::token_sid(&shared)?.to_string();
+    let ended_shared_agent_caller = agent_caller(auth, token(&shared)?).await?;
+    let ended_shared_caller =
+        VerifiedCaller::Agent(ended_shared_agent_caller.clone()).library_caller();
+    let ended_shared_caller = Caller {
+        agent: Some(lorebay_core::AgentIdentity {
+            id: id.clone(),
+            name: "Race one".into(),
+        }),
+        ..ended_shared_caller
+    };
     let caller = verified(auth, token(person)?).await?;
     let (a, b) = (auth.clone(), auth.clone());
     let other = caller.clone();
@@ -2586,6 +3126,21 @@ async fn named_and_connection_departure(
         .err()
         .context("deleted account must refuse graph control")?;
     assert_eq!(problem_code(refused), "caller.account_deleted");
+    let deleted_create = lorebay_auth::create_space_for_agent(
+        auth,
+        &ended_shared_caller,
+        NewSpace::from_mcp("Deleted account space".into(), None)?,
+    )
+    .await
+    .err()
+    .context("deleted account with ended connection must refuse create_space_for_agent")?;
+    assert_eq!(problem_code(deleted_create), "caller.account_deleted");
+    let deleted_bind =
+        lorebay_auth::bind_agent_session(auth, &ended_shared_agent_caller, &id, None)
+            .await
+            .err()
+            .context("deleted account with ended connection must refuse bind_agent_session")?;
+    assert_eq!(problem_code(deleted_bind), "caller.account_deleted");
     Ok(())
 }
 
@@ -3857,6 +4412,85 @@ async fn activity_cleanup_races(
         ending
     );
     Ok(())
+}
+
+#[derive(Clone, Debug, Default)]
+struct CreateRoleObserver(Arc<Mutex<Option<Option<lorebay_core::OrgRole>>>>);
+
+impl lorebay_core::Entitlements for CreateRoleObserver {
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        ask: &'a lorebay_core::WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        if ask.operation == WriteOperation::CreateSpace {
+            *self.0.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(ask.caller.and_then(|caller| caller.org_role));
+        }
+        Box::pin(async { Ok(Allowance::Allowed) })
+    }
+
+    fn audit_enabled<'a>(
+        &'a self,
+        _connection: &'a sea_orm::DatabaseExecutor<'a>,
+        _tenant_id: uuid::Uuid,
+        _at: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn capabilities(&self) -> lorebay_core::EntitlementsCapabilities {
+        lorebay_core::EntitlementsCapabilities::builder()
+            .limits_shown(false)
+            .operations(&[WriteOperation::CreateSpace][..])
+            .build()
+    }
+
+    fn limits<'a>(
+        &'a self,
+        _connection: &'a sea_orm::DatabaseExecutor<'a>,
+        _subject: lorebay_core::LimitSubject<'a>,
+    ) -> BoxFuture<'a, Result<Vec<lorebay_core::Limit>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn preview<'a>(
+        &'a self,
+        _connection: &'a sea_orm::DatabaseExecutor<'a>,
+        _ask: &'a lorebay_core::WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<lorebay_core::Preview>> {
+        Box::pin(async {
+            Ok(lorebay_core::Preview {
+                lines: Vec::new(),
+                refusal: None,
+            })
+        })
+    }
+
+    fn check_store<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        _store: &'a lorebay_core::StoreAsk<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        Box::pin(async { Ok(Allowance::Allowed) })
+    }
+
+    fn settle_store<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        _store_id: uuid::Uuid,
+        _size: Option<u64>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn free_bytes<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        _freed: &'a [lorebay_core::FreedBytes],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

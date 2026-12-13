@@ -615,17 +615,14 @@ async fn paused_create_space(
     public: SocketAddr,
     policy: &Arc<TestCallerPolicy>,
     token: &str,
-    name: &str,
+    args: Value,
     during_pause: impl AsyncFnOnce(),
 ) -> Value {
     policy.pause_create_space.store(true, Ordering::SeqCst);
     let paused = policy.create_space_paused.notified();
     tokio::pin!(paused);
     let tok = token.to_owned();
-    let space_name = name.to_owned();
-    let creating = tokio::spawn(async move {
-        mcp(public, &tok, "create_space", json!({"name": space_name})).await
-    });
+    let creating = tokio::spawn(async move { mcp(public, &tok, "create_space", args).await });
     paused.await;
     during_pause().await;
     policy.pause_create_space.store(false, Ordering::SeqCst);
@@ -646,17 +643,23 @@ async fn assert_select_and_create_races(
     let id = joined["agent"]["id"].as_str().unwrap();
     let space_id = prompt["space"]["id"].as_str().unwrap();
     let join_path = format!("{team}/spaces/{space_id}/join");
-    let created = paused_create_space(public, policy, &token, "Rename race", async || {
-        let res = json_call(
-            public,
-            ("POST", &join_path),
-            &token,
-            json!({"name":"Racer renamed","code":prompt["join_code"],"rename_of":id}),
-            200,
-        )
-        .await;
-        assert_eq!(res["agent"]["name"], "Racer renamed");
-    })
+    let created = paused_create_space(
+        public,
+        policy,
+        &token,
+        json!({"name": "Rename race"}),
+        async || {
+            let res = json_call(
+                public,
+                ("POST", &join_path),
+                &token,
+                json!({"name":"Racer renamed","code":prompt["join_code"],"rename_of":id}),
+                200,
+            )
+            .await;
+            assert_eq!(res["agent"]["name"], "Racer renamed");
+        },
+    )
     .await;
     assert_eq!(created["isError"], false, "{created}");
     let sc = &created["structuredContent"];
@@ -677,24 +680,111 @@ async fn assert_select_and_create_races(
         .filter_map(|m| m["agent_name"].as_str())
         .collect();
     assert_eq!(names, ["Racer renamed"]);
+    assert_paused_disconnect_refusal(
+        (public, alice, &token, id, policy),
+        json!({"name": "Should not exist"}),
+        "agent_sign_in.ended",
+    )
+    .await;
+    assert_shared_disconnect_races(addresses, alice, prompt, policy).await;
+    assert_absent_spaces(
+        public,
+        alice,
+        &["Should not exist", "Shared should not exist"],
+    )
+    .await;
+}
 
-    let disconnect_path = format!("{team}/agents/{id}/disconnect");
-    let refused = paused_create_space(public, policy, &token, "Should not exist", async || {
-        let b = json!({"confirm":true});
-        json_call(public, ("POST", &disconnect_path), alice, b, 200).await;
+async fn assert_paused_disconnect_refusal(
+    (public, alice, token, agent_id, policy): (
+        SocketAddr,
+        &str,
+        &str,
+        &str,
+        &Arc<TestCallerPolicy>,
+    ),
+    args: Value,
+    expected_code: &str,
+) {
+    let disconnect_path = format!("/api/v1/namespaces/team/agents/{agent_id}/disconnect");
+    let refused = paused_create_space(public, policy, token, args, async || {
+        json_call(
+            public,
+            ("POST", &disconnect_path),
+            alice,
+            json!({"confirm":true}),
+            200,
+        )
+        .await;
     })
     .await;
     assert_eq!(refused["isError"], true, "{refused}");
-    assert_eq!(refused["structuredContent"]["code"], "agent.disconnected");
-    let spaces_path = format!("{team}/spaces?page_size=100");
-    let spaces = json_call(public, ("GET", &spaces_path), alice, Value::Null, 200).await;
-    assert!(
-        !spaces["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|s| s["name"] == "Should not exist")
+    assert_eq!(refused["structuredContent"]["code"], expected_code);
+}
+
+async fn assert_shared_disconnect_races(
+    addresses: (SocketAddr, SocketAddr),
+    alice: &str,
+    prompt: &Value,
+    policy: &Arc<TestCallerPolicy>,
+) {
+    let public = addresses.0;
+    let (shared, shared_one, shared_two) = two_agents(
+        addresses,
+        alice,
+        prompt,
+        "Shared race",
+        ("Shared one", "Shared two"),
+    )
+    .await;
+    let bound = mcp(
+        public,
+        &shared,
+        "get_session_start",
+        json!({"agent_id": shared_two}),
+    )
+    .await;
+    assert_eq!(bound["isError"], false, "{bound}");
+    assert_paused_disconnect_refusal(
+        (public, alice, &shared, &shared_one, policy),
+        json!({"agent_id": shared_one, "name": "Shared should not exist"}),
+        "agent.disconnected",
+    )
+    .await;
+    let bind_refused = mcp(
+        public,
+        &shared,
+        "get_session_start",
+        json!({"agent_id": shared_one}),
+    )
+    .await;
+    assert_eq!(bind_refused["isError"], true, "{bind_refused}");
+    assert_eq!(
+        bind_refused["structuredContent"]["code"],
+        "agent.disconnected"
     );
+    let kept_binding = mcp(public, &shared, "get_session_start", json!({})).await;
+    assert_eq!(kept_binding["structuredContent"]["agent"]["id"], shared_two);
+}
+
+async fn assert_absent_spaces(public: SocketAddr, alice: &str, names: &[&str]) {
+    let spaces = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team/spaces?page_size=100"),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    for absent in names {
+        assert!(
+            !spaces["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["name"] == *absent)
+        );
+    }
 }
 
 async fn org_departure(router: &axum::Router, token: &str, names: &str, empty: bool) {

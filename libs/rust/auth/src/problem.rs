@@ -535,6 +535,12 @@ pub(crate) const SIGN_UP_PROVIDER_EMAIL_UNVERIFIED: ErrorCode = ErrorCode {
     title: "Provider email unverified",
     exit_code: 1,
 };
+pub(crate) const SPACE_SLUG_TAKEN: ErrorCode = ErrorCode {
+    code: "space.slug_taken",
+    status: 409,
+    title: "Slug taken",
+    exit_code: 1,
+};
 const TENANT_SLUG_TAKEN: ErrorCode = ErrorCode {
     code: "tenant.slug_taken",
     status: 409,

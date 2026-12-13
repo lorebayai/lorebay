@@ -199,7 +199,7 @@ pub(crate) async fn verify_agent(
         .await?
         .ok_or(AccessError::Unauthorized)?;
     let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
-    if sign_in.ended_at.is_some() {
+    if sign_in.ended_at.is_some() || sign_in.end_reason.is_some() {
         return Err(ended_sign_in_error(&transaction, &sign_in, timers, words).await?);
     }
     if wire_time(sign_in.refresh_expires_at) <= now {
@@ -357,10 +357,17 @@ pub(super) fn link_org_role(
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum AgentTenantLock {
+    PersonChange,
+    Write,
+}
+
 pub(super) async fn lock_agent_graph(
     transaction: &DatabaseTransaction,
     account: Uuid,
     tenant: &str,
+    tenant_lock: AgentTenantLock,
 ) -> Result<Option<account_person::Model>, AccessError> {
     if AccountRepository::builder()
         .connection(transaction)
@@ -372,7 +379,12 @@ pub(super) async fn lock_agent_graph(
         return Ok(None);
     }
     refuse_deleted_account(transaction, account).await?;
-    lock_tenant_for_write(transaction, tenant).await?;
+    match tenant_lock {
+        AgentTenantLock::Write => lock_tenant_for_write(transaction, tenant).await?,
+        AgentTenantLock::PersonChange => {
+            lorebay_core::lock_tenant_for_person_change(transaction, tenant).await?;
+        }
+    }
     Ok(AccountPersonRepository::builder()
         .connection(transaction)
         .build()
