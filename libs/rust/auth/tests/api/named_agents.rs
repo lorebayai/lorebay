@@ -25,7 +25,7 @@ use typed_builder::TypedBuilder;
 
 use super::helpers::{
     AuthHarness, auth_request, cli_sign_in, create_browser_session, past_org_id,
-    register_and_authorize, response_json, token, with_database,
+    register_and_authorize, response_json, token, wait_for_events, with_database,
 };
 use super::tokens::{exchange_code_response, token_caller};
 
@@ -59,6 +59,16 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
                 .context("zero-agent next step")?
                 .contains("join_space")
         );
+        let limited = harness.with_entitlements(&auth, Arc::new(JoinLimit))?;
+        let refused = join(
+            &limited,
+            token(&first)?,
+            (&prompt.space.id, &prompt.join_code),
+            "Alpha",
+            StatusCode::PAYMENT_REQUIRED,
+        )
+        .await?;
+        assert_eq!(refused["code"], "test.join_limit");
         let joined = join(
             &auth,
             token(&first)?,
@@ -67,6 +77,17 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
             StatusCode::OK,
         )
         .await?;
+        let join_events = wait_for_events(auth.database.connection(), 1, |event| {
+            event.operation == "JoinSpace"
+        })
+        .await?;
+        assert_eq!(
+            join_events
+                .iter()
+                .map(|event| event.kind.as_str())
+                .collect::<Vec<_>>(),
+            ["member.joined"]
+        );
         assert_eq!(joined["join"], "joined");
         let alpha = joined["agent"]["id"].as_str().context("alpha ID")?;
         let again = join(
@@ -96,6 +117,7 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
         let renamed_record =
             rename_preserves_work(&auth, (&harness, &second, &parts), &first, &prompt, alpha)
                 .await?;
+        assert_join_event_facts(&auth, org, alpha).await?;
         assert_eq!(
             [confirmed_record, renamed_record],
             [true, true],
@@ -384,6 +406,105 @@ async fn session_task_with_checkpoints(
     Ok(())
 }
 
+async fn assert_join_event_facts(
+    auth: &lorebay_auth::AuthState,
+    tenant: uuid::Uuid,
+    agent: &str,
+) -> Result<()> {
+    let joins = wait_for_events(auth.database.connection(), 4, |event| {
+        event.operation == "JoinSpace"
+    })
+    .await?;
+    assert_eq!(
+        joins
+            .iter()
+            .map(|event| event.kind.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "member.joined",
+            "member.joined",
+            "member.joined",
+            "agent.renamed"
+        ]
+    );
+    let renamed = joins.last().context("rename occurrence")?;
+    assert_eq!(
+        renamed
+            .refs
+            .record
+            .as_ref()
+            .context("rename agent")?
+            .id
+            .to_string(),
+        agent
+    );
+    let facts = lorebay_core::moment_facts(
+        auth.database.connection(),
+        &lorebay_core::FactsReader::Audit { tenant_id: tenant },
+        &[joins[0].id, renamed.id],
+    )
+    .await?;
+    let agent = uuid::Uuid::parse_str(agent)?;
+    assert_eq!(
+        facts
+            .get(&joins[0].id)
+            .and_then(|names| names.get(&agent))
+            .map(String::as_str),
+        Some("Alpha")
+    );
+    assert_eq!(
+        facts
+            .get(&renamed.id)
+            .and_then(|names| names.get(&agent))
+            .map(String::as_str),
+        Some("Alpha renamed")
+    );
+    Ok(())
+}
+
+async fn decline_event_flow(
+    auth: &lorebay_auth::AuthState,
+    owner: &Caller,
+    token: &str,
+    agent: &str,
+) -> Result<()> {
+    let space = create_space_as_owner(
+        &auth.library,
+        owner,
+        NewSpace::new("Decline audit".into(), "Decline moments".into(), None)?,
+    )
+    .await?;
+    let prompt = get_space_join_prompt(&auth.library, owner, &space.id).await?;
+    join(
+        auth,
+        token,
+        (&space.id, &prompt.join_code),
+        "Alpha",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let declined = decide(auth, "bob", agent, &space.id, "decline").await?;
+    assert_eq!(declined["state"], "declined");
+    let space = uuid::Uuid::parse_str(&space.id)?;
+    let events = wait_for_events(auth.database.connection(), 3, |event| {
+        event.refs.space_id == Some(space)
+            && matches!(event.operation.as_str(), "JoinSpace" | "DeclineAgent")
+    })
+    .await?;
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.kind.as_str())
+            .collect::<Vec<_>>(),
+        ["member.joined", "agent.declined", "member.removed"]
+    );
+    assert_eq!(
+        events[1].recipients,
+        [uuid::Uuid::parse_str(owner.person_id())?]
+    );
+    Ok(())
+}
+
 async fn connection(auth: &lorebay_auth::AuthState, bearer: &str, tool: &str) -> Result<Value> {
     let (client, code) = register_and_authorize(auth, bearer, tool).await?;
     response_json(
@@ -508,6 +629,7 @@ async fn assert_collision_and_confirmation(
     )
     .await?;
     assert_eq!(refused["code"], "agent.name_taken");
+
     let waiting = join(
         auth,
         token(second)?,
@@ -588,6 +710,7 @@ async fn assert_multiple_agents(
     )
     .await?;
     confirm(auth, token(browser)?, &waiting, "cancel").await?;
+
     let waiting = join(
         auth,
         token(first)?,
@@ -1089,6 +1212,33 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
                 assert_eq!(refused["exit_code"], 1);
             }
         }
+        let active = create_space_as_owner(
+            &harness.state.library,
+            &owner,
+            NewSpace::new(
+                "Mixed active".into(),
+                "Pending alongside active".into(),
+                None,
+            )?,
+        )
+        .await?;
+        let active_prompt =
+            get_space_join_prompt(&harness.state.library, &owner, &active.id).await?;
+        let mut unrestricted = auth.clone();
+        unrestricted.library = harness.state.library.clone();
+        join(
+            &unrestricted,
+            token(&tool)?,
+            (&active.id, &active_prompt.join_code),
+            "Alpha",
+            StatusCode::OK,
+        )
+        .await?;
+        let mixed = start(&auth, token(&tool)?, "").await?;
+        assert_eq!(mixed["pending"], json!([pending["admission"]]));
+        assert_eq!(mixed["spaces"][0]["id"], active.id);
+        assert_eq!(mixed["work"].as_array().context("active work")?.len(), 1);
+        lorebay_core::remove_agent(&unrestricted.library, &owner, &active.id, alpha, true).await?;
         let approved = decide(&auth, "alice", alpha, &prompt.space.id, "ok").await?;
         assert_eq!(approved["state"], "pending");
         assert_eq!(approved["waiting_on"], json!([approver.person_id]));
@@ -1098,6 +1248,21 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         assert_eq!(selected["spaces"][0]["role"], "viewer");
         let again = decide(&auth, "bob", alpha, &prompt.space.id, "ok").await?;
         assert_eq!(again["state"], "active");
+        // A later decline occurrence makes the prefix include the repeated OK too.
+        decline_event_flow(&auth, &owner, token(&tool)?, alpha).await?;
+        let team_space = uuid::Uuid::parse_str(&prompt.space.id)?;
+        let events = wait_for_events(auth.database.connection(), 3, |event| {
+            event.refs.space_id == Some(team_space) && event.operation == "OkAgent"
+        })
+        .await?;
+        let kinds = events
+            .iter()
+            .map(|event| event.kind.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            kinds,
+            ["agent.ok_given", "agent.ok_given", "member.changed"]
+        );
         approval_departures(&harness, &mut auth, (&person, &tool), &prompt)
             .await
             .context("approval departures")?;
@@ -1632,7 +1797,7 @@ async fn host_departure_serializes_join(
             .err()
             .context("removed Host must refuse the join")?
             .code(),
-        "space.permission_required"
+        "access.role_not_allowed"
     );
     assert!(start(auth, token(&tool)?, "").await?.get("agent").is_none());
     Ok(())
@@ -2890,4 +3055,93 @@ async fn activity_cleanup_races(
         ending
     );
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug)]
+struct JoinLimit;
+
+impl lorebay_core::Entitlements for JoinLimit {
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        ask: &'a lorebay_core::WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        let refusal = (ask.operation == WriteOperation::JoinSpace).then(|| {
+            lorebay_core::Refusal::builder()
+                .kind(lorebay_core::RefusalKind::Limit)
+                .code("test.join_limit")
+                .sentence("This Host limits joining.")
+                .build()
+        });
+        Box::pin(async move { Ok(refusal.map_or(Allowance::Allowed, Allowance::Refused)) })
+    }
+
+    fn audit_enabled<'a>(
+        &'a self,
+        _connection: &'a sea_orm::DatabaseExecutor<'a>,
+        _tenant_id: uuid::Uuid,
+        _at: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn capabilities(&self) -> lorebay_core::EntitlementsCapabilities {
+        lorebay_core::EntitlementsCapabilities::builder()
+            .limits_shown(false)
+            .operations(&[WriteOperation::JoinSpace][..])
+            .build()
+    }
+
+    fn limits<'a>(
+        &'a self,
+        _connection: &'a sea_orm::DatabaseExecutor<'a>,
+        _subject: lorebay_core::LimitSubject<'a>,
+    ) -> BoxFuture<'a, Result<Vec<lorebay_core::Limit>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn preview<'a>(
+        &'a self,
+        _connection: &'a sea_orm::DatabaseExecutor<'a>,
+        ask: &'a lorebay_core::WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<lorebay_core::Preview>> {
+        let refusal = (ask.operation == WriteOperation::JoinSpace).then(|| {
+            lorebay_core::Refusal::builder()
+                .kind(lorebay_core::RefusalKind::Limit)
+                .code("test.join_limit")
+                .sentence("This Host limits joining.")
+                .build()
+        });
+        Box::pin(async move {
+            Ok(lorebay_core::Preview {
+                lines: Vec::new(),
+                refusal,
+            })
+        })
+    }
+
+    fn check_store<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        _store: &'a lorebay_core::StoreAsk<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        Box::pin(async { Ok(Allowance::Allowed) })
+    }
+
+    fn settle_store<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        _store_id: uuid::Uuid,
+        _size: Option<u64>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn free_bytes<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        _freed: &'a [lorebay_core::FreedBytes],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
 }

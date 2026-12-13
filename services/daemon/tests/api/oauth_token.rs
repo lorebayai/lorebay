@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::helpers::{
     PKCE_VERIFIER, REDIRECT_URI, Server, Settings, agents_path, api, create_space, decode_claims,
-    list_page, namespace_space_path, oauth,
+    list_page, namespace_path, namespace_space_path, oauth,
 };
 
 mod postgres;
@@ -982,6 +982,21 @@ async fn exchange_code_ends_agent_sign_in_when_code_was_already_exchanged() {
     assert_oauth_error(server.exchange_code(&client, &code).await, "invalid_grant").await;
     assert_ended(&server, &client, &original).await;
     assert_ended(&server, &client, &newest).await;
+    let person = server.tokens().await;
+    let sid = claims(&original)["sid"].as_str().unwrap().to_owned();
+    let history = server
+        .json(
+            Method::GET,
+            &namespace_path(&format!("/sign-ins/{sid}")),
+            Value::Null,
+            person["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(history.status(), StatusCode::OK);
+    assert_eq!(
+        history.json::<Value>().await.unwrap()["ending"]["reason"],
+        "code_replayed"
+    );
     let fresh_code = server.approve_code(&client).await;
     let fresh = assert_tokens(server.exchange_code(&client, &fresh_code).await).await;
     assert_oauth_error(server.exchange_code(&client, &code).await, "invalid_grant").await;

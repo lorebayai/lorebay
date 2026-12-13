@@ -147,7 +147,7 @@ async fn write_tools_answer_repeat_only_to_agent_that_may_still_write() {
     tasks::space_member(&server, &person, Method::PATCH, "viewer").await;
     assert_eq!(
         call_error(&server, &renewed, "create_task", arguments).await["code"],
-        "space.permission_required"
+        "access.role_not_allowed"
     );
     server.stop().await;
 }

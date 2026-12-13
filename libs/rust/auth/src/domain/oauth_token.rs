@@ -387,7 +387,7 @@ async fn end_code_sign_in(
             .build()
             .read_by_id(id)
             .await?;
-        let ending = super::agent_ending::AgentEnding::new(now, "code_reused", None);
+        let ending = super::agent_ending::AgentEnding::new(now, "code_replayed", None);
         if end_agent_sign_ins(transaction, &[id], ending.clone()).await? > 0
             && let Some(row) = row
         {

@@ -104,7 +104,7 @@ impl CallerError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED_CODE,
-            Self::AgentRequired => "auth.agent_required",
+            Self::AgentRequired => "task.agent_only",
             Self::AgentDisconnected => "agent.disconnected",
             Self::AgentNotNamed => "agent.not_named",
             Self::AgentNotFound => "not_found.generic",
@@ -175,3 +175,11 @@ mod agent_members;
 mod agent_departure;
 
 mod agent_names;
+
+/// Validates the optional opaque session key before a transport selects or drops it.
+pub fn validate_agent_session_key(session: Option<&str>) -> Result<(), CallerError> {
+    if session.is_some_and(|key| key.len() > 256) {
+        return Err(CallerError::InvalidSession);
+    }
+    Ok(())
+}

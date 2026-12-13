@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -223,7 +223,7 @@ pub async fn admit_named_agent(
         let answer = admission_for_member(write.transaction(), existing).await?;
         if input.graph_changed {
             write.record_agent(
-                WriteOperation::JoinSpace,
+                None,
                 &caller.tenant_id,
                 vec![object_refs("agent", agent, Some(space.id))],
                 input.agent,
@@ -283,7 +283,7 @@ pub async fn rename_agent_memberships(
             .rename_agent(&spaces, agent, &input.agent.name, input.now)
             .await?;
         write.record_agent(
-            WriteOperation::JoinSpace,
+            Some(crate::AGENT_RENAMED),
             &caller.tenant_id,
             vec![object_refs("agent", agent, Some(space.id))],
             input.agent,
@@ -315,12 +315,11 @@ pub async fn decide_agent_join(
                 )
                 .await??;
             caller.person()?;
-            let request_id = require_stored_id(request)?;
             let parent = locked_join_request(write, caller, request).await?;
             let rows = AgentApprovalRepository::builder()
                 .connection(write.transaction())
                 .build()
-                .in_request(request_id)
+                .in_request(require_stored_id(request)?)
                 .await?;
             let target = rows
                 .iter()
@@ -337,18 +336,26 @@ pub async fn decide_agent_join(
                 return admission_for_member(write.transaction(), &membership).await;
             }
             apply_join_decision(write, caller, &parent, (&rows, target), approve).await?;
-            let membership = MemberRepository::builder()
+            let updated = MemberRepository::builder()
                 .connection(write.transaction())
                 .build()
                 .by_id(target.member_id)
                 .await?
                 .ok_or(AgentMembershipError::NotFound)?;
-            write.record(
+            let agent = updated.agent_id.ok_or(AgentMembershipError::NotFound)?;
+            write.record_metadata(
                 operation,
                 &caller.tenant_id,
-                vec![object_refs("request", request_id, Some(parent.space_id))],
+                vec![object_refs("agent", agent, Some(parent.space_id))],
+                BTreeMap::from([
+                    ("member_state".into(), serde_json::json!(updated.state)),
+                    (
+                        "membership_changed".into(),
+                        serde_json::json!(updated.state != membership.state),
+                    ),
+                ]),
             );
-            admission_for_member(write.transaction(), &membership).await
+            admission_for_member(write.transaction(), &updated).await
         })
         .await
 }
@@ -529,7 +536,7 @@ async fn admit_membership(
         .await?;
     }
     write.record_agent(
-        WriteOperation::JoinSpace,
+        Some(crate::MEMBER_JOINED),
         &caller.tenant_id,
         vec![object_refs("agent", agent, Some(space.id))],
         identity,

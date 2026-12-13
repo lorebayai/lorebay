@@ -259,6 +259,14 @@ async fn assert_multi_agent_selection(
         refused["message"],
         "A session key must be at most 256 UTF-8 bytes."
     );
+    let refused = call_error(
+        server,
+        agent,
+        "join_space",
+        json!({"name":"Ignored key","code":prompt["join_code"],"session_id":"x".repeat(257)}),
+    )
+    .await;
+    assert_eq!(refused["code"], "validation.failed");
     let response = request(
         server,
         agent,

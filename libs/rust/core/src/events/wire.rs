@@ -16,19 +16,24 @@ use crate::{
     Caller, LibraryState, OperationWriteRecord, SpaceRole, WriteOperation, WriteScope, read_role,
 };
 
-/// `DeclineAgent`.
-pub const AGENT_JOIN_DECLINED: EventKind = EventKind {
-    name: "agent.join_declined",
+/// A lead's decline of a pending agent join.
+pub const AGENT_DECLINED: EventKind = EventKind {
+    name: "agent.declined",
     version: 1,
 };
-/// `JoinSpace`.
-pub const AGENT_JOIN_REQUESTED: EventKind = EventKind {
-    name: "agent.join_requested",
+/// One required OK for an agent join.
+pub const AGENT_OK_GIVEN: EventKind = EventKind {
+    name: "agent.ok_given",
     version: 1,
 };
-/// `OkAgent`.
-pub const AGENT_JOIN_APPROVED: EventKind = EventKind {
-    name: "agent.join_approved",
+/// A stable agent identity renamed.
+pub const AGENT_RENAMED: EventKind = EventKind {
+    name: "agent.renamed",
+    version: 1,
+};
+/// An agent membership newly active or pending.
+pub const MEMBER_JOINED: EventKind = EventKind {
+    name: "member.joined",
     version: 1,
 };
 /// `RemoveAgent`.
@@ -221,9 +226,10 @@ pub fn event_kinds() -> BTreeMap<String, Vec<i16>> {
 }
 
 const CORE_KINDS: &[EventKind] = &[
-    AGENT_JOIN_DECLINED,
-    AGENT_JOIN_REQUESTED,
-    AGENT_JOIN_APPROVED,
+    AGENT_DECLINED,
+    AGENT_OK_GIVEN,
+    AGENT_RENAMED,
+    MEMBER_JOINED,
     AGENT_REMOVED,
     SPACE_JOIN_CODE_ROTATED,
     FILE_STORE_ENDED,
@@ -355,7 +361,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::CreateSpace => Some(SPACE_CREATED),
         WriteOperation::CreateTask => Some(TASK_PLANNED),
         WriteOperation::CreateTenant => Some(TENANT_CREATED),
-        WriteOperation::DeclineAgent => Some(AGENT_JOIN_DECLINED),
+        WriteOperation::DeclineAgent => Some(AGENT_DECLINED),
         WriteOperation::DeleteAccount => None,
         WriteOperation::DeleteAgentFile => Some(FILE_VERSION_DELETED),
         WriteOperation::DeleteCheckpoint => None,
@@ -371,9 +377,9 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DisconnectAgent => None,
         WriteOperation::DisconnectSignIn => None,
         WriteOperation::EndAbandonedStores => Some(FILE_STORE_ENDED),
-        WriteOperation::JoinSpace => Some(AGENT_JOIN_REQUESTED),
+        WriteOperation::JoinSpace => None,
         WriteOperation::MarkUnusedAgentSignIn => None,
-        WriteOperation::OkAgent => Some(AGENT_JOIN_APPROVED),
+        WriteOperation::OkAgent => Some(AGENT_OK_GIVEN),
         WriteOperation::WithdrawPersonRequest => Some(REQUEST_WITHDRAWN),
         WriteOperation::PassPersonRequest => Some(REQUEST_PASSED_ON),
         WriteOperation::RefuseAgentFile => Some(FILE_STORE_ENDED),
@@ -399,10 +405,10 @@ pub(crate) async fn append_write_events(
 ) -> Result<()> {
     let mut events = Vec::with_capacity(records.len());
     for record in records {
-        let (operation, Some(default_kind)) = wire(record.operation) else {
+        let (operation, default_kind) = wire(record.operation);
+        let Some(kind) = record.event_kind.or(default_kind) else {
             continue;
         };
-        let kind = record.event_kind.unwrap_or(default_kind);
         let Some(mut event) = write_event(record, operation, kind)? else {
             continue;
         };
@@ -411,10 +417,32 @@ pub(crate) async fn append_write_events(
         if agent_subject(&event).is_some() {
             keep_names(transaction, &event).await?;
         }
-        events.push(event);
+        events.push(event.clone());
+        if let Some(kind) = membership_transition(record) {
+            event.id = Uuid::now_v7();
+            event.kind = kind.name.into();
+            event.schema_version = kind.version;
+            event.recipients.clear();
+            event.metadata = serde_json::from_value(serde_json::json!({
+                "before":{"state":"pending"}, "after":{"state":record.metadata["member_state"]}
+            }))?;
+            keep_names(transaction, &event).await?;
+            events.push(event);
+        }
     }
     state.events().append(transaction, &events).await?;
     Ok(())
+}
+
+fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
+    if record.metadata.get("membership_changed") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    match record.operation {
+        WriteOperation::OkAgent => Some(MEMBER_CHANGED),
+        WriteOperation::DeclineAgent => Some(MEMBER_REMOVED),
+        _ => None,
+    }
 }
 
 fn write_event(
@@ -472,6 +500,18 @@ async fn complete(
 ) -> Result<()> {
     match kind {
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
+        AGENT_DECLINED => {
+            if let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
+                && let Some(member) = MemberRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .by_agent(space, agent)
+                    .await?
+            {
+                event.recipients = vec![member.account_id];
+            }
+            Ok(())
+        }
         MEMBER_ADDED | MEMBER_REMOVED => member_moment(transaction, event).await,
         MEMBER_CHANGED => {
             if made_owner_or_viewer(transaction, event).await? {

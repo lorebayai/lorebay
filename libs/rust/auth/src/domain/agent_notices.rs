@@ -124,25 +124,76 @@ pub(super) async fn agent_disconnected(
     agent: &agent::Model,
     now: i64,
 ) -> Result<(), NamedAgentError> {
-    let person = require_stored_id(caller.person_id())?;
-    let event = Event::builder()
+    let ending = super::agent_ending::AgentEnding::new(
+        now,
+        "disconnected",
+        Some(require_stored_id(caller.person_id())?),
+    );
+    let event = disconnected_moment(agent, &ending)?;
+    let names = ending_names(write.transaction(), from_ref(agent), &ending).await?;
+    write.append_event(&event, &names).await?;
+    Ok(())
+}
+
+pub(super) async fn append_agent_notices(
+    library: &lorebay_core::LibraryState,
+    transaction: &sea_orm::DatabaseTransaction,
+    agents: &[agent::Model],
+    ending: &super::agent_ending::AgentEnding,
+) -> Result<(), NamedAgentError> {
+    if agents.is_empty() {
+        return Ok(());
+    }
+    let names = ending_names(transaction, agents, ending).await?;
+    let mut events = Vec::new();
+    for agent in agents {
+        let event = disconnected_moment(agent, ending)?;
+        // Core owns facts storage; its public API retains one occurrence at a time.
+        let own_names = names
+            .iter()
+            .filter(|(id, _)| {
+                **id == agent.id || **id == agent.sponsor_person_id || Some(**id) == ending.actor
+            })
+            .map(|(id, name)| (*id, name.clone()))
+            .collect::<BTreeMap<_, _>>();
+        lorebay_core::keep_moment_facts(transaction, &event, &own_names).await?;
+        events.push(event);
+    }
+    library
+        .events()
+        .append(transaction, &events)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+fn disconnected_moment(
+    agent: &agent::Model,
+    ending: &super::agent_ending::AgentEnding,
+) -> Result<Event, NamedAgentError> {
+    Ok(Event::builder()
         .id(Uuid::now_v7())
         .kind("agent.disconnected")
         .schema_version(1_i16)
         .operation("DisconnectAgent")
         .occurred_at(
-            DateTime::from_timestamp_millis(now)
+            DateTime::from_timestamp_millis(ending.at)
                 .ok_or_else(|| anyhow::anyhow!("invalid ending time"))?,
         )
         .tenant_id(Some(agent.tenant_id))
-        .recipients(Vec::new())
-        .actor(Some(
+        .recipients(
+            (ending.actor != Some(agent.sponsor_person_id))
+                .then_some(agent.sponsor_person_id)
+                .into_iter()
+                .collect::<Vec<_>>(),
+        )
+        .actor(ending.actor.map(|person| {
             Actor::builder()
                 .kind(ActorKind::Person)
                 .channel(ActorChannel::WebApi)
                 .person_id(person)
-                .build(),
-        ))
+                .build()
+        }))
         .refs(
             Refs::builder()
                 .record(Some(
@@ -152,18 +203,33 @@ pub(super) async fn agent_disconnected(
         )
         .metadata(serde_json::Map::from_iter([(
             "reason".into(),
-            json!("disconnected"),
+            json!(ending.reason),
         )]))
-        .build();
-    let mut names = BTreeMap::from([(agent.id, agent.name.clone())]);
-    if let Some(person) = person_by_id(write.transaction(), &caller.tenant_id, caller.person_id())
-        .await
-        .map_err(anyhow::Error::from)?
-    {
-        names.insert(require_stored_id(&person.id)?, person.name);
-    }
-    write.append_event(&event, &names).await?;
-    Ok(())
+        .build())
+}
+
+async fn ending_names(
+    transaction: &sea_orm::DatabaseTransaction,
+    agents: &[agent::Model],
+    ending: &super::agent_ending::AgentEnding,
+) -> Result<BTreeMap<Uuid, String>, NamedAgentError> {
+    let Some(first) = agents.first() else {
+        return Ok(BTreeMap::new());
+    };
+    let mut ids = agents
+        .iter()
+        .map(|agent| agent.sponsor_person_id.to_string())
+        .chain(ending.actor.map(|id| id.to_string()))
+        .collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut names = lorebay_core::people_names(transaction, &first.tenant_id.to_string(), &ids)
+        .await?
+        .into_iter()
+        .map(|(id, name)| Ok((require_stored_id(&id)?, name)))
+        .collect::<Result<BTreeMap<_, _>, NamedAgentError>>()?;
+    names.extend(agents.iter().map(|agent| (agent.id, agent.name.clone())));
+    Ok(names)
 }
 
 fn connection_refs(connection: Uuid, agent: Option<Uuid>) -> Refs {
@@ -186,7 +252,7 @@ async fn connection_moment(
 ) -> Result<(Event, BTreeMap<Uuid, String>), NamedAgentError> {
     let kind = match ending.reason.as_str() {
         "unused_marked" => "agent_sign_in.unused",
-        "refresh_reused" | "code_reused" => "agent_sign_in.credential_reused",
+        "refresh_reused" | "code_replayed" => "agent_sign_in.credential_reused",
         _ => "agent_sign_in.disconnected",
     };
     let event = Event::builder()

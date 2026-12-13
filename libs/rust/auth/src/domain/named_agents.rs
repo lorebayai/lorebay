@@ -58,6 +58,8 @@ pub enum NamedAgentError {
     NotFound,
     #[error("An agent's last non-shared usable connection cannot be disconnected.")]
     OnlyOne,
+    #[error(transparent)]
+    Space(#[from] lorebay_core::SpaceAccessError),
     #[error("This operation needs the agent's sponsor.")]
     SponsorRequired,
     #[error("The tool's vendor does not match this agent's vendor.")]
@@ -70,6 +72,51 @@ impl From<AccessError> for NamedAgentError {
             AccessError::Tenant(lorebay_core::TenantError::NotFound) => Self::NotFound,
             AccessError::AccountDeleted => Self::Caller(CallerError::AccountDeleted),
             other => Self::Internal(other.into()),
+        }
+    }
+}
+
+impl From<lorebay_core::TenantError> for NamedAgentError {
+    fn from(error: lorebay_core::TenantError) -> Self {
+        match error {
+            lorebay_core::TenantError::Caller(error) => Self::Caller(error),
+            lorebay_core::TenantError::NotFound => Self::NotFound,
+            error => Self::Internal(error.into()),
+        }
+    }
+}
+
+impl From<lorebay_core::SpaceError> for NamedAgentError {
+    fn from(error: lorebay_core::SpaceError) -> Self {
+        match error {
+            lorebay_core::SpaceError::Caller(error) => Self::Caller(error),
+            lorebay_core::SpaceError::Access(error) => Self::Space(error),
+            lorebay_core::SpaceError::Tenant(lorebay_core::TenantError::Caller(error)) => {
+                Self::Caller(error)
+            }
+            error => Self::Internal(error.into()),
+        }
+    }
+}
+
+impl From<lorebay_core::TaskError> for NamedAgentError {
+    fn from(error: lorebay_core::TaskError) -> Self {
+        match error {
+            lorebay_core::TaskError::Caller(error) => Self::Caller(error),
+            lorebay_core::TaskError::Access(lorebay_core::TaskAccessError::Space(error)) => {
+                Self::Space(error)
+            }
+            error => Self::Internal(error.into()),
+        }
+    }
+}
+
+impl From<lorebay_core::PersonRequestError> for NamedAgentError {
+    fn from(error: lorebay_core::PersonRequestError) -> Self {
+        match error {
+            lorebay_core::PersonRequestError::Caller(error) => Self::Caller(error),
+            lorebay_core::PersonRequestError::Access(error) => Self::Space(error),
+            error => Self::Internal(error.into()),
         }
     }
 }
@@ -123,20 +170,16 @@ impl NamedAgentError {
                 _ => "server.internal",
             },
             Self::InvalidName(_) | Self::InvalidSession => "validation.failed",
-            Self::Membership(error) => match error {
-                lorebay_core::AgentMembershipError::Caller(error) => error.code(),
-                lorebay_core::AgentMembershipError::InvalidCode => "space.join_code_invalid",
-                lorebay_core::AgentMembershipError::NotFound => "not_found.generic",
-                lorebay_core::AgentMembershipError::PermissionRequired => {
-                    "space.permission_required"
-                }
-                lorebay_core::AgentMembershipError::Space(error) => error.code(),
-                _ => "server.internal",
-            },
+            Self::Membership(error) => error
+                .problem()
+                .map_or("server.internal", |problem| problem.code.code),
             Self::NameTaken => "agent.name_taken",
             Self::NotFound => "not_found.generic",
             Self::OnlyOne => "agent_sign_in.only_one",
             Self::SponsorRequired => "caller.person_only",
+            Self::Space(error) => error
+                .problem()
+                .map_or_else(|| error.code(), |problem| problem.code.code),
             Self::VendorMismatch => "agent.name_other_vendor",
         }
     }
@@ -717,10 +760,7 @@ async fn replay_admission(
 }
 
 fn validate_session_key(session: Option<&str>) -> Result<(), NamedAgentError> {
-    if session.is_some_and(|key| key.len() > 256) {
-        return Err(NamedAgentError::InvalidSession);
-    }
-    Ok(())
+    lorebay_core::validate_agent_session_key(session).map_err(|_| NamedAgentError::InvalidSession)
 }
 
 async fn save_binding(

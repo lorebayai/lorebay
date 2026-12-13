@@ -57,16 +57,16 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         tenant: Uuid,
         account: Option<Uuid>,
         at: i64,
-    ) -> Result<(), DbErr> {
+    ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::update_many()
+            .col_expr(Column::UpdatedAt, Expr::value(stored_time(at)?))
             .col_expr(Column::DisconnectedAt, Expr::value(stored_time(at)?))
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::DisconnectedAt.is_null());
         if let Some(account) = account {
             query = query.filter(Column::AccountId.eq(account));
         }
-        query.exec(self.connection).await?;
-        Ok(())
+        query.exec_with_returning(self.connection).await
     }
 
     pub async fn delete_tenant(&self, tenant: Uuid) -> Result<(), DbErr> {

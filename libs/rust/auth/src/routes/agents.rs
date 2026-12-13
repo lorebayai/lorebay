@@ -161,8 +161,8 @@ pub(crate) struct NamedStartResponse {
     next_step: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     spaces: Option<Vec<serde_json::Value>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    spaces_next_cursor: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pending: Vec<AdmissionResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
     work: Option<Vec<serde_json::Value>>,
 }
@@ -370,6 +370,7 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
     let error = match error {
         NamedAgentError::Caller(error) => return error.into(),
         NamedAgentError::Membership(error) => return membership_problem(error),
+        NamedAgentError::Space(error) => return space_problem(error),
         NamedAgentError::Idempotency(error) => return idempotency_problem(error),
         error => error,
     };
@@ -378,7 +379,7 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
             return field_problem("name", "invalid", error.to_string()).into();
         }
         NamedAgentError::InvalidSession => {
-            return field_problem("session_id", "too_long", error.to_string()).into();
+            return lorebay_core::CallerError::InvalidSession.into();
         }
         NamedAgentError::NameTaken => ("agent.name_taken", 409, 1),
         NamedAgentError::NotFound => return not_found_problem().into(),
@@ -403,53 +404,23 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
 }
 
 fn membership_problem(error: lorebay_core::AgentMembershipError) -> AuthProblem {
-    use lorebay_core::AgentMembershipError;
-    let code = match error {
-        AgentMembershipError::Caller(error) => return error.into(),
-        AgentMembershipError::Space(error) => return space_problem(error),
-        AgentMembershipError::NotFound => return not_found_problem().into(),
-        AgentMembershipError::InvalidCode => ErrorCode {
-            code: "space.join_code_invalid",
-            status: 422,
-            title: "Invalid join code",
-            exit_code: 2,
-        },
-        AgentMembershipError::PermissionRequired => ErrorCode {
-            code: "space.permission_required",
-            status: 403,
-            title: "Permission required",
-            exit_code: 1,
-        },
-        error => return internal_problem(&error, "agent membership failed").into(),
-    };
-    Problem::builder()
-        .code(code)
-        .detail(error.to_string())
-        .build()
-        .into()
+    if let Some(problem) = error.problem() {
+        return problem.into();
+    }
+    match error {
+        lorebay_core::AgentMembershipError::Space(error) => space_problem(error),
+        error => internal_problem(&error, "agent membership failed").into(),
+    }
 }
 
 fn space_problem(error: lorebay_core::SpaceAccessError) -> AuthProblem {
-    use lorebay_core::SpaceAccessError;
-    let exit_code = match error {
-        SpaceAccessError::Caller(error) => return error.into(),
-        SpaceAccessError::NotFound => return not_found_problem().into(),
-        SpaceAccessError::Tenant(error) => return error.into(),
-        SpaceAccessError::AgentDisconnected { .. } => 3,
-        SpaceAccessError::AgentJoinWaiting { .. } => 5,
-        SpaceAccessError::AgentDeclined { .. } | SpaceAccessError::PermissionRequired => 1,
-        error => return internal_problem(&error, "space check failed").into(),
-    };
-    Problem::builder()
-        .code(ErrorCode {
-            code: error.code(),
-            status: 403,
-            title: "Agent membership refused",
-            exit_code,
-        })
-        .detail(error.to_string())
-        .build()
-        .into()
+    if let Some(problem) = error.problem() {
+        return problem.into();
+    }
+    match error {
+        lorebay_core::SpaceAccessError::Tenant(error) => error.into(),
+        error => internal_problem(&error, "space check failed").into(),
+    }
 }
 
 fn idempotency_problem(error: IdempotencyError) -> AuthProblem {

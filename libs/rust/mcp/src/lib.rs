@@ -248,6 +248,8 @@ impl McpServer {
     ) -> Result<CallToolResult, ToolError> {
         let agent = selector(request.arguments.as_ref(), "agent_id")?;
         let session = selector(request.arguments.as_ref(), "session_id")?;
+        lorebay_core::validate_agent_session_key(session)
+            .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
         if !matches!(request.name.as_ref(), "join_space" | "get_session_start") {
             let selected = self
                 .state

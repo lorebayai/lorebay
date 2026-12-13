@@ -115,19 +115,14 @@ async fn named_start(
         .collect::<Vec<_>>();
     let transaction = state.database.connection().begin().await?;
     let sponsor = person_by_id(&transaction, &caller.tenant_id, caller.person_id())
-        .await
-        .map_err(anyhow::Error::from)?
+        .await?
         .ok_or(NamedAgentError::NotFound)?;
     transaction.commit().await?;
-    let spaces = list_spaces(&state.library, &caller, page())
-        .await
-        .map_err(anyhow::Error::from)?;
+    let spaces = list_spaces(&state.library, &caller, page()).await?;
     if spaces.items.is_empty() && !pending.is_empty() {
         return Ok(json!({"status":"pending","joins":pending}));
     }
-    let waiting_count = lorebay_core::count_agent_waiting_requests(&state.library, &caller)
-        .await
-        .map_err(anyhow::Error::from)?;
+    let waiting_count = lorebay_core::count_agent_waiting_requests(&state.library, &caller).await?;
     if spaces.items.is_empty() {
         return Ok(
             json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"waiting_count":waiting_count,"next_step":"Join a space with its current join code."}),
@@ -145,8 +140,7 @@ async fn named_start(
             PersonRequestFilters::new(Some(PersonRequestStatus::Pending), None)
                 .map_err(anyhow::Error::from)?,
         )
-        .await
-        .map_err(anyhow::Error::from)?;
+        .await?;
         supported["requests"] = json!({
             "items":pending.items.into_iter().filter(|request| request.requester_agent_id.as_deref() == Some(agent.id.as_str())).collect::<Vec<_>>(),
             "next_cursor":pending.next_cursor,
@@ -154,7 +148,7 @@ async fn named_start(
         work.push(supported);
     }
     Ok(
-        json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"spaces":spaces.items,"spaces_next_cursor":spaces.next_cursor,"work":work}),
+        json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"spaces":spaces.items,"pending":pending,"work":work}),
     )
 }
 
@@ -176,8 +170,7 @@ async fn supported_work(
             .keyword(None)
             .build(),
     )
-    .await
-    .map_err(anyhow::Error::from)?;
+    .await?;
     let next_cursor = own.next_cursor;
     let ids = own
         .items
@@ -185,7 +178,7 @@ async fn supported_work(
         .map(|task| task.task_id.expose().as_str())
         .collect::<Vec<_>>();
     let tasks = read_tasks_by_id(&state.library, caller, space, &ids, page().page_size)
-        .await.map_err(anyhow::Error::from)?
+        .await?
         .into_iter().map(|read| json!({"space":read.space,"task":read.task,"checkpoints":read.outline.map(|page|json!({"items":page.items,"next_cursor":page.next_cursor})),"files":read.files})).collect::<Vec<_>>();
     let available = list_tasks(
         &state.library,
@@ -210,7 +203,7 @@ async fn supported_work(
         Err(lorebay_core::TaskError::Access(lorebay_core::TaskAccessError::Space(
             lorebay_core::SpaceAccessError::PermissionRequired,
         ))) => {}
-        Err(error) => return Err(anyhow::Error::from(error).into()),
+        Err(error) => return Err(error.into()),
     }
     Ok(supported)
 }

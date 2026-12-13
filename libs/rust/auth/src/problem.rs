@@ -8,12 +8,12 @@ use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::SecondsFormat;
-use lorebay_core::{CallerError, PersonError, Refusal, RefusalKind, TenantError};
+use lorebay_core::{CallerError, PersonError, Refusal, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    AUTH_UNAUTHORIZED, ApiTime, CALLER_ACCOUNT_DELETED, CLI_SIGN_IN_ENDED, DEFAULT_BODY_LIMIT,
-    NOT_FOUND_GENERIC, ProblemResponse, SESSION_ENDED, invalid_cursor, invalid_limit, malformed,
-    payload_too_large, server_internal, server_timeout, unsupported_media_type, validation_failed,
+    AUTH_UNAUTHORIZED, ApiTime, CLI_SIGN_IN_ENDED, DEFAULT_BODY_LIMIT, NOT_FOUND_GENERIC,
+    ProblemResponse, SESSION_ENDED, invalid_cursor, invalid_limit, malformed, payload_too_large,
+    server_internal, server_timeout, unsupported_media_type, validation_failed,
 };
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemDocument};
 use serde::Serialize;
@@ -257,49 +257,7 @@ impl From<TenantError> for AuthProblem {
 
 impl From<CallerError> for AuthProblem {
     fn from(error: CallerError) -> Self {
-        match error {
-            CallerError::AgentNotFound => not_found_problem().into(),
-            CallerError::AgentDisconnected
-            | CallerError::AgentNotNamed
-            | CallerError::AgentSignInEnded { .. } => {
-                let status = match error {
-                    CallerError::AgentSignInEnded { .. } => 401,
-                    CallerError::AgentNotNamed => 422,
-                    _ => 403,
-                };
-                Problem::builder()
-                    .code(ErrorCode {
-                        code: error.code(),
-                        status,
-                        title: "Agent connection refused",
-                        exit_code: if matches!(error, CallerError::AgentNotNamed) {
-                            2
-                        } else {
-                            3
-                        },
-                    })
-                    .detail(error.to_string())
-                    .build()
-                    .into()
-            }
-            CallerError::InvalidSession => {
-                field_problem("session_id", "too_long", error.to_string()).into()
-            }
-            CallerError::AccountDeleted => account_deleted().into(),
-            CallerError::CliSignInEnded { .. } => Problem::builder()
-                .code(CLI_SIGN_IN_ENDED)
-                .detail(error.to_string())
-                .build()
-                .into(),
-            CallerError::PersonRequired => person_only_problem().into(),
-            CallerError::Refused(refusal) => refused_problem(refusal).into(),
-            CallerError::SessionEnded => Problem::builder()
-                .code(SESSION_ENDED)
-                .detail(error.to_string())
-                .build()
-                .into(),
-            error => internal_problem(&error, "caller verification failed").into(),
-        }
+        error.problem().into()
     }
 }
 
@@ -496,12 +454,7 @@ const CALLER_BROWSER_ONLY: ErrorCode = ErrorCode {
     title: "Browser only",
     exit_code: 1,
 };
-const CALLER_PERSON_ONLY: ErrorCode = ErrorCode {
-    code: "caller.person_only",
-    status: 403,
-    title: "People only",
-    exit_code: 1,
-};
+
 pub(crate) const PERSON_SETUP_LINK_CHANGED: ErrorCode = ErrorCode {
     code: "person.setup_link_changed",
     status: 409,
@@ -587,39 +540,21 @@ pub(crate) struct AuthProblemBody {
 }
 
 fn account_deleted() -> Problem {
-    Problem::builder()
-        .code(CALLER_ACCOUNT_DELETED)
-        .detail(CallerError::AccountDeleted.to_string())
-        .build()
+    CallerError::AccountDeleted.problem()
 }
 
 fn person_only_problem() -> Problem {
-    Problem::builder()
-        .code(CALLER_PERSON_ONLY)
-        .detail(CallerError::PersonRequired.to_string())
-        .build()
+    CallerError::PersonRequired.problem()
 }
 
 fn tenant_problem_inner(error: TenantError, operation: &'static str) -> Problem {
     match error {
         TenantError::NotFound => not_found_problem(),
-        TenantError::Caller(CallerError::Refused(refusal)) => refused_problem(refusal),
+        TenantError::Caller(error) => error.problem(),
         error => internal_problem(&error, operation),
     }
 }
 
 fn refused_problem(refusal: Refusal) -> Problem {
-    let (status, title) = match refusal.kind {
-        RefusalKind::Limit => (402, "Limit reached"),
-        RefusalKind::Rule => (403, "Not allowed"),
-    };
-    Problem::builder()
-        .code(ErrorCode {
-            code: refusal.code,
-            status,
-            title,
-            exit_code: 1,
-        })
-        .detail(refusal.sentence)
-        .build()
+    CallerError::Refused(refusal).problem()
 }

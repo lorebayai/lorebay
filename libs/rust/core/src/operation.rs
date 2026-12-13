@@ -558,14 +558,21 @@ impl Write<'_> {
             .caller_policy
             .allow(self.transaction, &call)
             .await?;
-        if !repeat && !matches!(allowance, Allowance::Refused(_)) {
-            self.allow_write(
-                caller,
-                WriteOperation::JoinSpace,
-                CallTarget::Space(space),
-                None,
-            )
-            .await??;
+        if !repeat
+            && !matches!(allowance, Allowance::Refused(_))
+            && let Err(error) = self
+                .allow_write(
+                    caller,
+                    WriteOperation::JoinSpace,
+                    CallTarget::Space(space),
+                    None,
+                )
+                .await?
+        {
+            return match error {
+                CallerError::Refused(refusal) => Ok(Allowance::Refused(refusal)),
+                error => Err(error.into()),
+            };
         }
         Ok(allowance)
     }
@@ -589,16 +596,17 @@ impl Write<'_> {
 
     pub(crate) fn record_agent(
         &mut self,
-        operation: WriteOperation,
+        kind: Option<EventKind>,
         tenant: &str,
         refs: Vec<Refs>,
         agent: crate::AgentIdentity,
     ) {
-        self.record(operation, tenant, refs);
-        if let Some(record) = self.records.last_mut()
-            && let Some(caller) = record.caller.as_mut()
-        {
-            caller.agent = Some(agent);
+        self.record(WriteOperation::JoinSpace, tenant, refs);
+        if let Some(record) = self.records.last_mut() {
+            record.event_kind = kind;
+            if let Some(caller) = record.caller.as_mut() {
+                caller.agent = Some(agent);
+            }
         }
     }
 

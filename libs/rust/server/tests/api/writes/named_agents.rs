@@ -83,6 +83,17 @@ async fn tool_timeouts(
     for (_, response) in responses {
         assert_eq!(mounted_body(&response, 503)["code"], "server.timeout");
     }
+    policy.deny_session_work.store(true, Ordering::SeqCst);
+    let refused = json_call(
+        addresses.0,
+        ("GET", "/api/v1/namespaces/team/session-start"),
+        &token,
+        Value::Null,
+        403,
+    )
+    .await;
+    assert_eq!(refused["code"], "test.policy_refused");
+    policy.deny_session_work.store(false, Ordering::SeqCst);
 }
 
 async fn refused_continuations(

@@ -548,11 +548,19 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
+- Named-agent joins, renames and lead decisions emit their specified audit
+  events; failed and consent-only attempts are not recorded as joins.
+- Removal endings notify sponsors of agent disconnections, keep link
+  ending timestamps, and name authorization-code replay `code_replayed`.
+- Session-start returns pending admissions beside readable spaces, preserves
+  caller and Host refusals, and omits the unsupported spaces cursor.
+- Auth and Web API share caller and agent membership problem mappings,
+  including `access.role_not_allowed` for a refused role.
 - Session-start reads supported task details in bulk per space page while
   preserving task policy decisions, membership checks and outline cursors.
 - Pending agent joins remain decidable when their sponsor becomes a Viewer;
   departure still withdraws taskless knowledge requests. Oversized session
-  keys on ordinary MCP tools return a validation refusal, and concurrent
+  keys on all MCP tools return a validation refusal, and concurrent
   agent controls preserve the deleted-account refusal.
 - Task titles, results, checkpoints, keywords and state reasons; task,
   Knowledge, request, waiting-request and space-file filters; space names

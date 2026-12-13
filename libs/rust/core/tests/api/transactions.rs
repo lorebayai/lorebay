@@ -113,7 +113,7 @@ async fn run_write_in_transaction_rejects_caught_registration_error() {
                 )
                 .await
                 .unwrap_err();
-                assert_eq!(error.code(), "auth.agent_required");
+                assert_eq!(error.code(), "task.agent_only");
                 Ok::<_, anyhow::Error>(())
             })
             .await;

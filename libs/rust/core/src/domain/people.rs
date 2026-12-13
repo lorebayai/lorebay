@@ -372,7 +372,8 @@ pub async fn list_people(
         .await
 }
 
-pub(super) async fn people_names<C: ConnectionTrait>(
+/// Reads retained display names for IDs in one tenant, for a Host's event facts.
+pub async fn people_names<C: ConnectionTrait>(
     connection: &C,
     tenant: &str,
     ids: &[String],

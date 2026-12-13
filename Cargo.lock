@@ -3000,6 +3000,7 @@ dependencies = [
  "lorebay-core",
  "lorebay-database",
  "lorebay-jobs",
+ "lorebay-problem",
  "lorebay-storage",
  "lorebay-testkit",
  "lorebay-types",

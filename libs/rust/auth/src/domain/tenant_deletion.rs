@@ -179,7 +179,7 @@ pub(super) async fn end_tenant_credentials(
     if let AgentTenantEnding::Retain(ending) = &agent_ending {
         end_scoped_agent_connections(library, transaction, &agent_rows, ending).await?;
     }
-    finish_agent_scope(transaction, tenant_id, account_id, &agent_ids, agent_ending).await?;
+    finish_agent_scope(library, transaction, scope, &agent_ids, agent_ending).await?;
     OauthCodeRepository::builder()
         .connection(transaction)
         .build()
@@ -225,9 +225,9 @@ async fn end_scoped_agent_connections(
 }
 
 async fn finish_agent_scope(
+    library: &lorebay_core::LibraryState,
     transaction: &DatabaseTransaction,
-    tenant_id: Uuid,
-    account_id: Option<Uuid>,
+    (tenant_id, account_id): (Uuid, Option<Uuid>),
     agent_ids: &[Uuid],
     agent_ending: AgentTenantEnding,
 ) -> Result<(), DbErr> {
@@ -270,14 +270,33 @@ async fn finish_agent_scope(
                 .await?;
         }
         AgentTenantEnding::Retain(ending) => {
-            crate::repository::agent::AgentRepository::builder()
-                .connection(transaction)
-                .build()
-                .disconnect_in_tenant(tenant_id, account_id, ending.at)
-                .await?;
+            retain_agents(library, transaction, (tenant_id, account_id), &ending).await?;
         }
     }
     Ok(())
+}
+
+async fn retain_agents(
+    library: &lorebay_core::LibraryState,
+    transaction: &DatabaseTransaction,
+    (tenant, account): (Uuid, Option<Uuid>),
+    ending: &super::agent_ending::AgentEnding,
+) -> Result<(), DbErr> {
+    let mut agents = crate::repository::agent::AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .disconnect_in_tenant(tenant, account, ending.at)
+        .await?;
+    agents.sort_by_key(|agent| agent.id);
+    let ids = agents.iter().map(|agent| agent.id).collect::<Vec<_>>();
+    crate::repository::agent_sign_in_agent::AgentSignInAgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .end_agents(tenant, &ids, ending.at)
+        .await?;
+    super::agent_notices::append_agent_notices(library, transaction, &agents, ending)
+        .await
+        .map_err(|error| DbErr::Custom(error.to_string()))
 }
 
 async fn prepare_org_deletion(

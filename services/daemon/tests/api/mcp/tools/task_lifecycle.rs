@@ -527,6 +527,7 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
     let requests =
         with_millis(list_page(server, agent, &requests_path(), &[("status", "pending")]).await);
     let start = call(server, agent, "get_session_start", json!({})).await;
+    assert!(start.get("spaces_next_cursor").is_none());
     assert_eq!(start["agent"]["id"], held["holder_id"]);
     assert_eq!(start["binding"]["agent"], held["holder_id"]);
     let work = start["work"]

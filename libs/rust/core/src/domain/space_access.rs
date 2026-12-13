@@ -53,7 +53,7 @@ impl SpaceAccessError {
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::NotFound => "space.not_found",
-            Self::PermissionRequired => "space.permission_required",
+            Self::PermissionRequired => "access.role_not_allowed",
             Self::Tenant(error) => error.code(),
         }
     }

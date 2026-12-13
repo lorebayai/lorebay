@@ -54,6 +54,7 @@ struct TestCallerPolicy {
     change_person_asks: AtomicUsize,
     join: Mutex<Option<Allowance>>,
     slow_agent_write: AtomicBool,
+    deny_session_work: AtomicBool,
 }
 
 impl CallerPolicy for TestCallerPolicy {
@@ -92,8 +93,10 @@ impl CallerPolicy for TestCallerPolicy {
         if call.operation == CallOperation::Write(WriteOperation::ChangePerson) {
             self.change_person_asks.fetch_add(1, Ordering::SeqCst);
         }
-        if self.deny_get_knowledge.load(Ordering::SeqCst)
-            && call.operation == CallOperation::Read("get_knowledge")
+        if (self.deny_get_knowledge.load(Ordering::SeqCst)
+            && call.operation == CallOperation::Read("get_knowledge"))
+            || (self.deny_session_work.load(Ordering::SeqCst)
+                && call.operation == CallOperation::Read("list_tasks"))
         {
             return ready(Ok(Allowance::Refused(
                 Refusal::builder()

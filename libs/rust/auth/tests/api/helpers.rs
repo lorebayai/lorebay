@@ -936,6 +936,23 @@ pub(super) fn future_org_id(index: u64) -> Uuid {
     Uuid::new_v7(Timestamp::from_unix(NoContext, 2_000_000_000 + index, 0))
 }
 
+// PostgreSQL exposes events only after older transactions leave the committed prefix.
+pub(super) async fn wait_for_events(
+    database: &DatabaseConnection,
+    minimum: usize,
+    matches: impl Fn(&lorebay_core::Event) -> bool,
+) -> Result<Vec<lorebay_core::Event>> {
+    until(Duration::from_secs(10), async || {
+        let events = lorebay_core::read_events(database, lorebay_core::Position::default(), 1000)
+            .await?
+            .into_iter()
+            .filter(&matches)
+            .collect::<Vec<_>>();
+        Ok((events.len() >= minimum).then_some(events))
+    })
+    .await
+}
+
 pub(super) async fn until<T, Fut>(wait: Duration, mut observe: impl FnMut() -> Fut) -> Result<T>
 where
     Fut: Future<Output = Result<Option<T>>>,

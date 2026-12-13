@@ -36,7 +36,8 @@ use super::helpers::{
     assert_commits, auth_request, cli_sign_in, create_browser_session, delete_account_record,
     delete_tenant_record, future_org_id, hold_row, join_agent_setup, past_org_id, person_id_in,
     probe_nowait, register_and_authorize, remove_person_record, resolve_agent, response_json,
-    token, token_sid, until, verify_token, wait_for_database_lock_waiters, with_database,
+    token, token_sid, until, verify_token, wait_for_database_lock_waiters, wait_for_events,
+    with_database,
 };
 
 const LONG_WAIT: Duration = Duration::from_secs(10);
@@ -169,7 +170,10 @@ async fn remove_member_ends_sign_ins_only_in_that_org() -> Result<()> {
         let bob_a = cli_sign_in(&auth_a, "bob").await?;
         let bob_b = cli_sign_in(&auth_b, "bob").await?;
 
+        let named = setup_ended_worker(&auth_a, &parts_a, token(&bob_a)?).await?;
         harness.apply_users(org_a, "org-a", &["alice"]).await?;
+
+        assert_removal_moment(&auth_a, org_a, &named).await?;
 
         assert_cli_ended_http(
             &auth_a,
@@ -210,6 +214,64 @@ async fn remove_member_ends_sign_ins_only_in_that_org() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+async fn setup_ended_worker(auth: &AuthState, parts: &Parts, person: &str) -> Result<Caller> {
+    let (client, code) = register_and_authorize(auth, person, "Removed worker").await?;
+    let agent = exchange_auth_code(auth, &client, &code).await?;
+    join_agent_setup(auth, person, (&agent, "Removed worker")).await?;
+    let named = resolve_agent(parts, token(&agent)?)
+        .await?
+        .context("named worker")?;
+    response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            "/oauth/token",
+            json!({
+                "grant_type":"authorization_code", "client_id":client, "code":code,
+                "redirect_uri":OAUTH_REDIRECT, "code_verifier":PKCE_VERIFIER
+            }),
+            None,
+        )
+        .await?,
+        StatusCode::BAD_REQUEST,
+    )
+    .await?;
+    assert_agent_ended(parts, token(&agent)?).await?;
+    Ok(named)
+}
+
+async fn assert_removal_moment(auth: &AuthState, tenant: Uuid, named: &Caller) -> Result<()> {
+    let endings = wait_for_events(auth.database.connection(), 1, |event| {
+        event.kind == "agent.disconnected" && event.tenant_id == Some(tenant)
+    })
+    .await?;
+    assert_eq!(
+        endings.len(),
+        1,
+        "removal must record the named agent ending"
+    );
+    let event = &endings[0];
+    assert_eq!(event.recipients, [Uuid::parse_str(&named.person_id)?]);
+    let agent = Uuid::parse_str(named.agent()?)?;
+    assert_eq!(event.refs.record.as_ref().context("agent ref")?.id, agent);
+    assert_eq!(event.metadata["reason"], "removed");
+    assert!(event.actor.is_none());
+    let names = lorebay_core::moment_facts(
+        auth.database.connection(),
+        &lorebay_core::FactsReader::Audit { tenant_id: tenant },
+        &[event.id],
+    )
+    .await?;
+    assert_eq!(
+        names
+            .get(&event.id)
+            .and_then(|names| names.get(&agent))
+            .map(String::as_str),
+        Some("Removed worker")
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -1857,27 +1919,18 @@ where
     Ok(())
 }
 
-async fn assert_account_deletion_done(
-    state: &AuthState,
-    personal_id: &String,
-    account_id: Uuid,
-) -> Result<()> {
+async fn assert_account_deletion_done(parts: &Parts, bearer: &str) -> Result<()> {
     until(LONG_WAIT, || async {
-        let tx = state.database.connection().begin().await?;
-        let mut gone = tenants_by_id(&tx, from_ref(personal_id)).await?.is_empty();
-        for (table, column) in [("account", "id"), ("account_change", "account_id")] {
-            let mut query = Query::select()
-                .column(Alias::new("id"))
-                .from(Alias::new(table))
-                .and_where(Expr::col(Alias::new(column)).eq(account_id))
-                .to_owned();
-            if table == "account_change" {
-                query.and_where(Expr::col(Alias::new("kind")).eq("deletion"));
-            }
-            gone &= tx.query_one(&query).await?.is_none();
+        match resolve_agent(parts, bearer).await {
+            Err(error) => match error.downcast_ref::<CallerError>() {
+                Some(CallerError::AgentSignInEnded { reason }) if reason == "account_deleted" => {
+                    Ok(Some(()))
+                }
+                Some(CallerError::AccountDeleted) => Ok(None),
+                _ => Err(error),
+            },
+            Ok(_) => Ok(None),
         }
-        tx.commit().await?;
-        Ok(gone.then_some(()))
     })
     .await
 }
@@ -2000,7 +2053,8 @@ async fn account_deletion_locks_auth_credentials_before_core_removal() -> Result
         let db_bg = db.clone();
         let harness_bg = harness.clone();
         let s2 = state.clone();
-        let personal_id = alice_personal.id.clone();
+        let parts_bg = parts.clone();
+        let agent_bearer = token(&alice.agent)?.to_owned();
         assert_core_and_cleanup_run_while_waiting_on_auth(
             db,
             &state,
@@ -2009,7 +2063,7 @@ async fn account_deletion_locks_auth_credentials_before_core_removal() -> Result
             move || async move {
                 delete_account(&s2, alice_account).await?;
                 let runner = harness_bg.start_job(&db_bg).await?;
-                let done = assert_account_deletion_done(&s2, &personal_id, alice_account).await;
+                let done = assert_account_deletion_done(&parts_bg, &agent_bearer).await;
                 runner.stop().await;
                 done
             },
