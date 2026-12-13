@@ -936,12 +936,13 @@ async fn prepare_hand_off_claim(
 
 async fn finish_hand_off_claim(
     claim: HandOffClaim,
+    decision: AuthorizationDecision,
     allowance: &Allowance,
 ) -> Result<Option<FreshRun>, HandOffDecisionError> {
     let Some(save) = claim.save else {
         return Ok(None);
     };
-    if matches!(allowance, Allowance::Refused(_)) {
+    if decision == AuthorizationDecision::Approve && matches!(allowance, Allowance::Refused(_)) {
         save.rollback().await?;
         Ok(None)
     } else {
@@ -967,16 +968,15 @@ async fn execute_hand_off(
     validate_hand_off_request(write.transaction(), &discovered, input).await?;
     let (agent_caller, join_input) =
         prepare_hand_off(write.transaction(), person, &discovered).await?;
-    let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
-    let allowance = write
-        .begin_agent_join(
-            &library_caller,
-            &discovered.space_id.to_string(),
-            &join_input.name,
-        )
-        .await
-        .map_err(NamedAgentError::from)?;
-    let run = finish_hand_off_claim(claim, &allowance).await?;
+    let allowance = hand_off_allowance(
+        write,
+        &agent_caller,
+        &discovered,
+        &join_input,
+        input.decision,
+    )
+    .await?;
+    let run = finish_hand_off_claim(claim, input.decision, &allowance).await?;
     locked_graph(
         state,
         write.transaction(),
@@ -999,18 +999,57 @@ async fn execute_hand_off(
         input.decision,
     )
     .await?;
-    if let (Some(run), JoinAttempt::Answer(_)) = (run, &attempt) {
+    if let (Some(run), JoinAttempt::Answer(answer)) = (run, &attempt) {
+        let result_ids = hand_off_result_ids(discovered.agent_sign_in_id, answer, input.decision)?;
         run.record(
             write.transaction(),
             &RecordedOutcome {
                 status: 200,
-                result_ids: vec![discovered.id],
+                result_ids,
             },
         )
         .await
         .map_err(NamedAgentError::from)?;
     }
     Ok((discovered.agent_sign_in_id, attempt))
+}
+
+async fn hand_off_allowance(
+    write: &mut Write<'_>,
+    agent_caller: &AgentCaller,
+    discovered: &consent_hand_off::Model,
+    join_input: &JoinSpaceInput,
+    decision: AuthorizationDecision,
+) -> Result<Allowance, HandOffDecisionError> {
+    if decision == AuthorizationDecision::Decline {
+        return Ok(Allowance::Allowed);
+    }
+    let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
+    write
+        .begin_agent_join(
+            &library_caller,
+            &discovered.space_id.to_string(),
+            &join_input.name,
+        )
+        .await
+        .map_err(|error| NamedAgentError::from(error).into())
+}
+
+fn hand_off_result_ids(
+    sign_in_id: Uuid,
+    answer: &NamedJoin,
+    decision: AuthorizationDecision,
+) -> Result<Vec<Uuid>, HandOffDecisionError> {
+    if decision == AuthorizationDecision::Decline {
+        return Ok(vec![sign_in_id]);
+    }
+    let agent = answer.agent.as_ref().ok_or(NamedAgentError::NotFound)?;
+    let admission = answer.admission.as_ref().ok_or(NamedAgentError::NotFound)?;
+    Ok(vec![
+        sign_in_id,
+        require_stored_id(&agent.id)?,
+        require_stored_id(&admission.space_id)?,
+    ])
 }
 
 async fn lock_pending_hand_off(
@@ -1075,65 +1114,75 @@ async fn replay_hand_off(
     let link = super::access::lock_account_link(write.transaction(), account, &person.tenant_id)
         .await
         .map_err(NamedAgentError::from)?;
-    active_linked_person(write.transaction(), &person.tenant_id, link)
+    active_linked_person(write.transaction(), &person.tenant_id, link.clone())
         .await
         .map_err(anyhow::Error::from)?
         .filter(|found| found.id == person.person_id)
         .ok_or(NamedAgentError::SponsorRequired)?;
-    let id = recorded
-        .result_ids
-        .first()
-        .copied()
-        .ok_or(NamedAgentError::NotFound)?;
-    let row = ConsentHandOffRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_id(id)
-        .await?
-        .filter(|row| row.account_id == account && row.tenant_id.to_string() == person.tenant_id)
-        .ok_or(NamedAgentError::NotFound)?;
-    write.finish_without_record();
+    let link = link.ok_or(NamedAgentError::SponsorRequired)?;
+    let fresh_role = link_org_role(&link, person.tenant_kind).map_err(NamedAgentError::from)?;
     if decision == AuthorizationDecision::Decline {
-        return Ok((
-            row.agent_sign_in_id,
-            JoinAttempt::Answer(Box::new(NamedJoin {
-                outcome: "canceled".into(),
-                join: None,
-                agent: None,
-                admission: None,
-                short_link: None,
-                status: None,
-                notice: None,
-            })),
-        ));
+        let sign_in_id = recorded
+            .result_ids
+            .first()
+            .copied()
+            .ok_or(NamedAgentError::NotFound)?;
+        write.finish_without_record();
+        return Ok((sign_in_id, JoinAttempt::Answer(Box::new(canceled_join()))));
     }
-    let join = replay_hand_off_connect(write.transaction(), person, &row).await?;
-    Ok((row.agent_sign_in_id, JoinAttempt::Answer(Box::new(join))))
+    let [sign_in_id, agent_id, space_id] = recorded.result_ids.as_slice() else {
+        return Err(NamedAgentError::NotFound.into());
+    };
+    let attempt = replay_hand_off_connect(
+        write,
+        person,
+        fresh_role,
+        (*sign_in_id, *agent_id, *space_id),
+    )
+    .await?;
+    Ok((*sign_in_id, attempt))
+}
+
+fn canceled_join() -> NamedJoin {
+    NamedJoin {
+        outcome: "canceled".into(),
+        join: None,
+        agent: None,
+        admission: None,
+        short_link: None,
+        status: None,
+        notice: None,
+    }
 }
 
 async fn replay_hand_off_connect(
-    transaction: &DatabaseTransaction,
+    write: &mut Write<'_>,
     person: &PersonCaller,
-    row: &consent_hand_off::Model,
-) -> Result<NamedJoin, HandOffDecisionError> {
-    let agents = AgentRepository::builder().connection(transaction).build();
-    let named = if let Some(agent_id) = row.agent_id {
-        agents
-            .by_ids(row.tenant_id, &[agent_id])
-            .await?
-            .into_iter()
-            .next()
-    } else {
-        agents
-            .by_name(
-                row.tenant_id,
-                require_stored_id(&person.person_id).map_err(NamedAgentError::from)?,
-                &row.name.to_lowercase(),
-            )
-            .await?
+    fresh_role: Option<lorebay_core::OrgRole>,
+    (sign_in_id, agent_id, space_id): (Uuid, Uuid, Uuid),
+) -> Result<JoinAttempt, HandOffDecisionError> {
+    let tenant = require_stored_id(&person.tenant_id).map_err(NamedAgentError::from)?;
+    let named = AgentRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(tenant, &[agent_id])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(NamedAgentError::NotFound)?;
+    let library_caller =
+        VerifiedCaller::Agent(hand_off_agent_caller(person, sign_in_id, fresh_role))
+            .library_caller();
+    let allowance = write
+        .begin_agent_join_repeat(&library_caller, &space_id.to_string(), &named.name)
+        .await
+        .map_err(NamedAgentError::from)?;
+    write.finish_without_record();
+    if let Allowance::Refused(refusal) = allowance {
+        return Ok(JoinAttempt::Refused(refusal));
     }
-    .ok_or(NamedAgentError::NotFound)?;
-    Ok(read_admitted_join(transaction, &person.tenant_id, &named, row.space_id).await?)
+    let join = read_admitted_join(write.transaction(), &person.tenant_id, &named, space_id).await?;
+    Ok(JoinAttempt::Answer(Box::new(join)))
 }
 
 pub(crate) async fn carried_agents(
@@ -1553,15 +1602,7 @@ async fn complete_hand_off(
             )
             .await?
         }
-        AuthorizationDecision::Decline => JoinAttempt::Answer(Box::new(NamedJoin {
-            outcome: "canceled".into(),
-            join: None,
-            agent: None,
-            admission: None,
-            short_link: None,
-            status: None,
-            notice: None,
-        })),
+        AuthorizationDecision::Decline => JoinAttempt::Answer(Box::new(canceled_join())),
     };
     consume_hand_off(write.transaction(), row, decision, now).await?;
     if decision == AuthorizationDecision::Decline {
@@ -1596,6 +1637,27 @@ async fn consume_hand_off(
     Ok(())
 }
 
+fn hand_off_agent_caller(
+    person: &PersonCaller,
+    sign_in_id: Uuid,
+    org_role: Option<lorebay_core::OrgRole>,
+) -> AgentCaller {
+    let channel = person.channel.unwrap_or(match person.sign_in {
+        PersonSignIn::Session(_) => ActorChannel::Web,
+        PersonSignIn::Cli(_) => ActorChannel::Cli,
+    });
+    AgentCaller::builder()
+        .tenant_id(person.tenant_id.clone())
+        .account_id(person.account_id.clone())
+        .person_id(person.person_id.clone())
+        .tenant_kind(person.tenant_kind)
+        .org_role(org_role)
+        .agent_sign_in_id(sign_in_id.to_string())
+        .agent(None)
+        .channel(Some(channel))
+        .build()
+}
+
 async fn prepare_hand_off(
     transaction: &DatabaseTransaction,
     person: &PersonCaller,
@@ -1607,20 +1669,7 @@ async fn prepare_hand_off(
         .read_by_id(discovered.agent_sign_in_id)
         .await?
         .ok_or(NamedAgentError::NotFound)?;
-    let channel = person.channel.unwrap_or(match person.sign_in {
-        PersonSignIn::Session(_) => ActorChannel::Web,
-        PersonSignIn::Cli(_) => ActorChannel::Cli,
-    });
-    let agent_caller = AgentCaller::builder()
-        .tenant_id(person.tenant_id.clone())
-        .account_id(person.account_id.clone())
-        .person_id(person.person_id.clone())
-        .tenant_kind(person.tenant_kind)
-        .org_role(person.org_role)
-        .agent_sign_in_id(connection.id.to_string())
-        .agent(None)
-        .channel(Some(channel))
-        .build();
+    let agent_caller = hand_off_agent_caller(person, connection.id, person.org_role);
     let code = lorebay_core::agent_join_code(
         transaction,
         &person.tenant_id,
