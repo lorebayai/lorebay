@@ -22,6 +22,8 @@ pub(crate) struct NamespaceResponse {
     #[schema(required = true)]
     role: Option<NamespaceRole>,
     permissions: Vec<String>,
+    /// ID of the caller's person in this namespace (the person an agent works for).
+    person_id: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -71,6 +73,7 @@ pub(crate) async fn read<S: WebApiState>(
             .address(namespace.address)
             .role(namespace.role.map(Into::into))
             .permissions(namespace.permissions)
+            .person_id(caller.person_id())
             .id(namespace.id)
             .slug(namespace.slug)
             .name(namespace.name)

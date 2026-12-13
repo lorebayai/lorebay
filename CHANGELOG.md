@@ -58,6 +58,8 @@ that depends on a crate under `libs/rust/` can observe.
   name, including reads with outline or results and task write answers.
 - Namespace reads return the canonical web address, the caller's org role
   (null for Personal), and permissions supplied by the caller policy.
+- Namespace reads return `person_id`, the caller's person in that
+  namespace (an agent's person for an agent).
 - With the `serve` role, `GET /openapi.json` on Internal serves the full
   OpenAPI document merged from the Web API and auth documents. While
   `api_reference` is released, `GET <api base>/v1/openapi.json` on Public
