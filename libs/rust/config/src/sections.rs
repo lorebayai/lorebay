@@ -32,6 +32,21 @@ pub struct SectionSources {
     pub environment: BTreeMap<String, String>,
 }
 
+/// Severity level of a configuration fallback diagnostic.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DiagnosticLevel {
+    Info,
+    Warn,
+}
+
+/// A structured startup diagnostic produced when a configuration key is defaulted.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ConfigDiagnostic {
+    pub level: DiagnosticLevel,
+    pub key: &'static str,
+    pub message: String,
+}
+
 /// Names the file or key that prevents configuration from loading.
 #[derive(Clone, Debug, Error)]
 pub enum SectionsError {

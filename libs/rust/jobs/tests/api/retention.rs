@@ -6,6 +6,7 @@ use anyhow::Result;
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_database::{Backend, RetentionChild, RetentionRule};
 use lorebay_jobs::{InProcessLeases, JobRunner, jobs};
+use lorebay_types::SystemClock;
 use sea_orm::sea_query::{
     Alias, Asterisk, Expr, ForeignKey, ForeignKeyAction, Func, Index, IntoTableRef, Query, Table,
 };
@@ -35,7 +36,7 @@ async fn retention_deletes_rows_past_window_children_first() -> Result<()> {
         .build();
     let runner = JobRunner::start(
         fixture.settings(Arc::new(InProcessLeases::default())),
-        jobs(vec![rule]),
+        jobs(vec![rule], Arc::new(SystemClock)),
     )
     .await?;
 
@@ -126,7 +127,7 @@ async fn retain_children_and_check(fixture: &TestDatabase, expected: &[&str]) ->
         .build();
     let runner = JobRunner::start(
         fixture.settings(Arc::new(InProcessLeases::default())),
-        jobs(vec![rule]),
+        jobs(vec![rule], Arc::new(SystemClock)),
     )
     .await?;
     let connection = fixture.database.connection();
@@ -325,7 +326,7 @@ async fn retain_and_check(
         .build();
     let runner = JobRunner::start(
         fixture.settings(Arc::new(InProcessLeases::default())),
-        jobs(vec![rule]),
+        jobs(vec![rule], Arc::new(SystemClock)),
     )
     .await?;
     let connection = fixture.database.connection();

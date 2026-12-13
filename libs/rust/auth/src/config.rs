@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-use lorebay_config::SectionsError;
+use lorebay_config::{ConfigDiagnostic, DiagnosticLevel, SectionsError};
 use lorebay_types::Secret;
 use serde::Deserialize;
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
 
@@ -12,7 +13,7 @@ use crate::SignUpMode;
 /// The server config's `identity` section.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-#[serde(default)]
+#[serde(from = "RawConfig")]
 pub struct Config {
     /// Required shared HMAC key: 64 lowercase hexadecimal characters.
     #[builder(default = None)]
@@ -65,6 +66,16 @@ pub struct Config {
     /// Outside issuers whose tokens the server takes beside its own.
     #[builder(default = Vec::new())]
     pub issuers: Vec<IssuerConfig>,
+    /// Maximum live agent sign-ins per account per tenant; must be positive.
+    #[builder(default = DEFAULT_AGENT_SIGN_IN_LIMIT)]
+    pub agent_sign_in_limit: u32,
+    /// Maximum new agent sign-in starts per account per fixed hour; must be positive.
+    #[builder(default = DEFAULT_AGENT_SIGN_IN_RATE_LIMIT)]
+    pub agent_sign_in_rate_limit: u32,
+    #[builder(default = Vec::new(), setter(skip))]
+    diagnostics: Vec<ConfigDiagnostic>,
+    #[builder(default = false, setter(skip))]
+    loaded_from_serde: bool,
 }
 
 /// Configures trust in one outside token issuer.
@@ -137,7 +148,39 @@ impl Config {
                 return Err(invalid("issuer", "must be unique among outside issuers"));
             }
         }
+        if self.agent_sign_in_limit == 0 {
+            return Err(SectionsError::Invalid {
+                key: "identity.agent_sign_in_limit".into(),
+                reason: "must be positive".into(),
+            });
+        }
+        if self.agent_sign_in_rate_limit == 0 {
+            return Err(SectionsError::Invalid {
+                key: "identity.agent_sign_in_rate_limit".into(),
+                reason: "must be positive".into(),
+            });
+        }
         Ok(())
+    }
+
+    /// Startup diagnostics recorded when leniently defaulting omitted or invalid settings.
+    pub fn diagnostics(&self) -> &[ConfigDiagnostic] {
+        &self.diagnostics
+    }
+
+    /// Records omitted-key defaults when the entire `identity` section was absent from loaded sources.
+    pub fn record_omitted_defaults(&mut self) {
+        if !self.loaded_from_serde {
+            self.loaded_from_serde = true;
+            self.diagnostics.push(omitted_diagnostic(
+                "identity.agent_sign_in_limit",
+                DEFAULT_AGENT_SIGN_IN_LIMIT,
+            ));
+            self.diagnostics.push(omitted_diagnostic(
+                "identity.agent_sign_in_rate_limit",
+                DEFAULT_AGENT_SIGN_IN_RATE_LIMIT,
+            ));
+        }
     }
 }
 
@@ -154,6 +197,8 @@ impl Default for Config {
 }
 
 const DEFAULT_ACCESS_TOKEN_LIFETIME_SECONDS: u64 = 900;
+const DEFAULT_AGENT_SIGN_IN_LIMIT: u32 = 25;
+const DEFAULT_AGENT_SIGN_IN_RATE_LIMIT: u32 = 20;
 const DEFAULT_REFRESH_TOKEN_LIFETIME_SECONDS: u64 = 2_592_000;
 const DEFAULT_REGISTRATION_RATE_LIMIT: u32 = 10;
 const DEFAULT_REGISTRATION_RATE_WINDOW_SECONDS: u64 = 3600;
@@ -167,6 +212,167 @@ const DEFAULT_DEVICE_RATE_LIMIT: u32 = 10;
 const DEFAULT_DEVICE_RATE_WINDOW_SECONDS: u64 = 60;
 const DEFAULT_DEVICE_VERIFICATION_RATE_LIMIT: u32 = 10;
 const DEFAULT_DEVICE_VERIFICATION_RATE_WINDOW_SECONDS: u64 = 60;
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct RawConfig {
+    hash_key: Option<Secret<String>>,
+    registration_rate_limit: u32,
+    registration_rate_window_seconds: u64,
+    access_token_lifetime_seconds: u64,
+    refresh_token_lifetime_seconds: u64,
+    registration_client_name_max_bytes: usize,
+    registration_redirect_uri_limit: usize,
+    registration_redirect_uri_max_bytes: usize,
+    registration_body_limit_bytes: usize,
+    device_request_lifetime_seconds: u64,
+    device_poll_interval_seconds: u64,
+    device_rate_limit: u32,
+    device_rate_window_seconds: u64,
+    device_verification_rate_limit: u32,
+    device_verification_rate_window_seconds: u64,
+    sign_up: SignUpMode,
+    issuers: Vec<IssuerConfig>,
+    agent_sign_in_limit: Option<Value>,
+    agent_sign_in_rate_limit: Option<Value>,
+}
+
+impl Default for RawConfig {
+    fn default() -> Self {
+        let base = Config::default();
+        Self {
+            hash_key: base.hash_key,
+            registration_rate_limit: base.registration_rate_limit,
+            registration_rate_window_seconds: base.registration_rate_window_seconds,
+            access_token_lifetime_seconds: base.access_token_lifetime_seconds,
+            refresh_token_lifetime_seconds: base.refresh_token_lifetime_seconds,
+            registration_client_name_max_bytes: base.registration_client_name_max_bytes,
+            registration_redirect_uri_limit: base.registration_redirect_uri_limit,
+            registration_redirect_uri_max_bytes: base.registration_redirect_uri_max_bytes,
+            registration_body_limit_bytes: base.registration_body_limit_bytes,
+            device_request_lifetime_seconds: base.device_request_lifetime_seconds,
+            device_poll_interval_seconds: base.device_poll_interval_seconds,
+            device_rate_limit: base.device_rate_limit,
+            device_rate_window_seconds: base.device_rate_window_seconds,
+            device_verification_rate_limit: base.device_verification_rate_limit,
+            device_verification_rate_window_seconds: base.device_verification_rate_window_seconds,
+            sign_up: base.sign_up,
+            issuers: base.issuers,
+            agent_sign_in_limit: None,
+            agent_sign_in_rate_limit: None,
+        }
+    }
+}
+
+impl From<RawConfig> for Config {
+    fn from(raw: RawConfig) -> Self {
+        let mut diagnostics = Vec::new();
+        let agent_sign_in_limit = parse_positive_u32(
+            "identity.agent_sign_in_limit",
+            raw.agent_sign_in_limit,
+            DEFAULT_AGENT_SIGN_IN_LIMIT,
+            &mut diagnostics,
+        );
+        let agent_sign_in_rate_limit = parse_positive_u32(
+            "identity.agent_sign_in_rate_limit",
+            raw.agent_sign_in_rate_limit,
+            DEFAULT_AGENT_SIGN_IN_RATE_LIMIT,
+            &mut diagnostics,
+        );
+        Self {
+            hash_key: raw.hash_key,
+            registration_rate_limit: raw.registration_rate_limit,
+            registration_rate_window_seconds: raw.registration_rate_window_seconds,
+            access_token_lifetime_seconds: raw.access_token_lifetime_seconds,
+            refresh_token_lifetime_seconds: raw.refresh_token_lifetime_seconds,
+            registration_client_name_max_bytes: raw.registration_client_name_max_bytes,
+            registration_redirect_uri_limit: raw.registration_redirect_uri_limit,
+            registration_redirect_uri_max_bytes: raw.registration_redirect_uri_max_bytes,
+            registration_body_limit_bytes: raw.registration_body_limit_bytes,
+            device_request_lifetime_seconds: raw.device_request_lifetime_seconds,
+            device_poll_interval_seconds: raw.device_poll_interval_seconds,
+            device_rate_limit: raw.device_rate_limit,
+            device_rate_window_seconds: raw.device_rate_window_seconds,
+            device_verification_rate_limit: raw.device_verification_rate_limit,
+            device_verification_rate_window_seconds: raw.device_verification_rate_window_seconds,
+            sign_up: raw.sign_up,
+            issuers: raw.issuers,
+            agent_sign_in_limit,
+            agent_sign_in_rate_limit,
+            diagnostics,
+            loaded_from_serde: true,
+        }
+    }
+}
+
+fn omitted_diagnostic(key: &'static str, default: u32) -> ConfigDiagnostic {
+    ConfigDiagnostic {
+        level: DiagnosticLevel::Info,
+        key,
+        message: format!("{key} is not set; using the default {default}"),
+    }
+}
+
+fn parse_positive_u32(
+    key: &'static str,
+    raw: Option<Value>,
+    default: u32,
+    diagnostics: &mut Vec<ConfigDiagnostic>,
+) -> u32 {
+    let Some(value) = raw else {
+        diagnostics.push(omitted_diagnostic(key, default));
+        return default;
+    };
+    match parse_u32_value(&value) {
+        Ok(parsed) => parsed,
+        Err(reason) => {
+            diagnostics.push(ConfigDiagnostic {
+                level: DiagnosticLevel::Warn,
+                key,
+                message: format!("{key} is invalid ({reason}); using the default {default}"),
+            });
+            default
+        }
+    }
+}
+
+fn parse_u32_value(value: &Value) -> Result<u32, &'static str> {
+    match value {
+        Value::Number(number) => {
+            if let Some(unsigned) = number.as_u64() {
+                if unsigned == 0 {
+                    Err("must be >= 1")
+                } else {
+                    u32::try_from(unsigned).map_err(|_| "exceeds maximum 32-bit integer")
+                }
+            } else if number.as_i64().is_some_and(|signed| signed <= 0) {
+                Err("must be >= 1")
+            } else {
+                Err("expected a positive integer")
+            }
+        }
+        Value::String(text) => {
+            if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) {
+                let parsed = text
+                    .parse::<u32>()
+                    .map_err(|_| "exceeds maximum 32-bit integer")?;
+                if parsed == 0 {
+                    Err("must be >= 1")
+                } else {
+                    Ok(parsed)
+                }
+            } else if text
+                .strip_prefix('-')
+                .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+            {
+                Err("must be >= 1")
+            } else {
+                Err("expected a positive integer")
+            }
+        }
+        _ => Err("expected a positive integer"),
+    }
+}
 
 fn validate_issuer_url(value: &str) -> Result<Url, &'static str> {
     let url = Url::parse(value).map_err(|_| "must be a valid URL")?;

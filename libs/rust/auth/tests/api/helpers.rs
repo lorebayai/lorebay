@@ -37,10 +37,10 @@ use lorebay_core::{
     TenantKind, TenantSlug, WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant,
     people_in_tenant, resolve_tenant_slug, tenants_by_id,
 };
-use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
+use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
-    ClientIp, ListenerKind, ProblemSettings, RateLimitStore, apply_problems,
-    default_rate_limit_store,
+    ClientIp, DatabaseRateLimitStore, ListenerKind, MemoryRateLimitStore, ProblemSettings,
+    RateLimitStore, apply_problems,
 };
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
@@ -403,10 +403,19 @@ impl Debug for KeySource {
     }
 }
 
+fn rate_limit_store(db: &TestDatabase, clock: Arc<dyn Clock>) -> Arc<dyn RateLimitStore> {
+    if db.database.backend() == Backend::Postgres {
+        Arc::new(DatabaseRateLimitStore::new(db.database.clone(), clock))
+    } else {
+        Arc::new(MemoryRateLimitStore::new(clock))
+    }
+}
+
 fn agent_timers() -> lorebay_auth::AgentSignInTimers {
     lorebay_auth::AgentSignInTimers {
         unused: Duration::from_secs(45 * 86400),
         disconnect: Duration::from_secs(90 * 86400),
+        retention: Duration::from_secs(30 * 86400),
     }
 }
 
@@ -478,7 +487,7 @@ impl AuthHarness {
         parts.insert(key_source.provider.unwrap_or(keys));
         parts.insert(bases.clone());
         parts.insert(store.clone() as Arc<dyn AccountStore>);
-        parts.insert(default_rate_limit_store(&lorebay_http::Config::default()));
+        parts.insert(rate_limit_store(db, clock.clone()));
         let identity =
             Arc::new(Identity::new(&config, bases.api.as_str(), &parts, org_tenant).await?);
         parts.insert(identity);

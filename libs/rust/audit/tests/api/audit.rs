@@ -17,7 +17,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, WriteError, is_database_timeout};
 use lorebay_jobs::{JobRunner, jobs};
-use lorebay_types::Parts;
+use lorebay_types::{Parts, SystemClock};
 use sea_orm::{ConnAcquireErr, DatabaseExecutor, DatabaseTransaction, DbErr};
 use serde_json::json;
 use uuid::Uuid;
@@ -388,7 +388,11 @@ async fn audit_retention_deletes_entries_past_occurrence_window() -> Result<()> 
     );
 
     let survivors = &expected[..expected.len() - 1];
-    let runner = JobRunner::start(fixture.runner_settings(), jobs(retention_rules())).await?;
+    let runner = JobRunner::start(
+        fixture.runner_settings(),
+        jobs(retention_rules(), Arc::new(SystemClock)),
+    )
+    .await?;
     let swept = eventually(WAIT, async || {
         list_audit_entries(connection, tenant, u64::MAX)
             .await

@@ -39,11 +39,15 @@ pub enum PeopleSource {
     UsersFile,
 }
 
+const DEFAULT_SIGN_IN_RETENTION: Duration = Duration::from_secs(30 * 86_400);
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentSignInTimers {
     pub unused: Duration,
     pub disconnect: Duration,
+    #[builder(default = DEFAULT_SIGN_IN_RETENTION)]
+    pub retention: Duration,
 }
 
 impl AgentSignInTimers {

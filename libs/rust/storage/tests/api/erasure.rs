@@ -14,7 +14,7 @@ use lorebay_storage::{
     retention_rules, seal, take_bytes, write,
 };
 use lorebay_testkit::object_store::object_store;
-use lorebay_types::Clock;
+use lorebay_types::{Clock, SystemClock};
 use opentelemetry::metrics::{Meter, MeterProvider};
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
@@ -485,7 +485,7 @@ async fn done_purge_rows_leave_with_retention() {
     );
     let runner = fixture
         .start(vec![
-            Arc::new(RetentionJob::new(rules)),
+            Arc::new(RetentionJob::new(rules, Arc::new(SystemClock))),
             Arc::new(scan),
             Arc::new(fixture.job(observed.clone())),
         ])
@@ -998,9 +998,10 @@ async fn retain_done_child(fixture: &Fixture, scope: Scope) {
     assert!(done_children(fixture).await > 0);
     sleep(Duration::from_secs(1)).await;
     let runner = fixture
-        .start(vec![Arc::new(RetentionJob::new(retention_rules(
-            &Config::default(),
-        )))])
+        .start(vec![Arc::new(RetentionJob::new(
+            retention_rules(&Config::default()),
+            Arc::new(SystemClock),
+        ))])
         .await;
     until(async || done_children(fixture).await == 0).await;
     runner.stop().await;

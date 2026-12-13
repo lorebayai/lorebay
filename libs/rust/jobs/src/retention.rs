@@ -1,3 +1,4 @@
+use std::fmt::{self, Debug, Formatter};
 use std::iter::once;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -6,6 +7,7 @@ use anyhow::{Context, Error, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::{Backend, RetentionChild, RetentionRule, WRITE_BOUND, WriteError};
+use lorebay_types::Clock;
 use sea_orm::sea_query::{
     Alias, Asterisk, Condition, Expr, ExprTrait, Func, JoinType, LockBehavior, LockType, Order,
     Query, SelectStatement,
@@ -23,14 +25,24 @@ pub const RETENTION_INTERVAL: Duration = Duration::from_secs(3_600);
 pub const RETENTION_BATCH: u64 = 1_000;
 
 /// Deletes rows past each rule's window, children first, in batches of at most `RETENTION_BATCH` claimed rows.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RetentionJob {
     rules: Vec<RetentionRule>,
+    clock: Arc<dyn Clock>,
+}
+
+impl Debug for RetentionJob {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RetentionJob")
+            .field("rules", &self.rules)
+            .finish_non_exhaustive()
+    }
 }
 
 impl RetentionJob {
-    pub fn new(rules: Vec<RetentionRule>) -> Self {
-        Self { rules }
+    pub fn new(rules: Vec<RetentionRule>, clock: Arc<dyn Clock>) -> Self {
+        Self { rules, clock }
     }
 }
 
@@ -48,16 +60,15 @@ impl Job for RetentionJob {
     }
 
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            let tick_context = context.clone();
-            let rules: Arc<[RetentionRule]> = Arc::from(self.rules.as_slice());
-            every(context, RETENTION_INTERVAL, async move || {
-                let tick_context = tick_context.clone();
-                let rules = rules.clone();
-                sweep(&tick_context, &rules).await
-            })
-            .await
-        })
+        let tick_context = context.clone();
+        let rules: Arc<[RetentionRule]> = Arc::from(self.rules.as_slice());
+        let clock = self.clock.clone();
+        Box::pin(every(context, RETENTION_INTERVAL, async move || {
+            let tick_context = tick_context.clone();
+            let rules = rules.clone();
+            let clock = clock.clone();
+            sweep(&tick_context, &rules, &*clock).await
+        }))
     }
 }
 
@@ -65,13 +76,13 @@ const SQLITE_ROWID_ALIASES: [&str; 3] = ["rowid", "_rowid_", "oid"];
 /// A shrunken SQLite batch doubles once its work takes less than `WRITE_BOUND` divided by this.
 const BATCH_GROWTH_DIVISOR: u32 = 4;
 
-async fn sweep(context: &JobContext, rules: &[RetentionRule]) -> Result<()> {
+async fn sweep(context: &JobContext, rules: &[RetentionRule], clock: &dyn Clock) -> Result<()> {
     let mut first_error = None;
     for rule in rules {
         if context.is_stopping() {
             break;
         }
-        if let Err(error) = sweep_rule(context, rule).await {
+        if let Err(error) = sweep_rule(context, rule, clock).await {
             error!(table = rule.table, %error, "retention rule failed");
             first_error.get_or_insert(error);
         }
@@ -79,8 +90,8 @@ async fn sweep(context: &JobContext, rules: &[RetentionRule]) -> Result<()> {
     first_error.map_or(Ok(()), Err)
 }
 
-async fn sweep_rule(context: &JobContext, rule: &RetentionRule) -> Result<()> {
-    let cutoff = Utc::now()
+async fn sweep_rule(context: &JobContext, rule: &RetentionRule, clock: &dyn Clock) -> Result<()> {
+    let cutoff = DateTime::<Utc>::from(clock.now())
         .checked_sub_signed(TimeDelta::from_std(rule.window)?)
         .context("retention cutoff is outside the timestamp range")?;
     for target in validate_targets(context, rule, cutoff).await? {

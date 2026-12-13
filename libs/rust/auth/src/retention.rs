@@ -11,7 +11,7 @@ const SESSION_HISTORY: &[RetentionChild] = &[RetentionChild {
     parent_key: "id",
 }];
 
-pub fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
+pub fn retention_rules(_config: &Config, _sign_in_retention: Duration) -> Vec<RetentionRule> {
     // TODO(#434): retain the previous addresses of email changes.
     vec![
         RetentionRule::builder()

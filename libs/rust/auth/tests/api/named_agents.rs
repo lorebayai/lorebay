@@ -4620,6 +4620,7 @@ async fn activity_cleanup_races(
     auth.agent_timers = lorebay_auth::AgentSignInTimers {
         unused: Duration::from_secs(1),
         disconnect: Duration::from_secs(20),
+        retention: Duration::from_secs(30 * 86_400),
     };
     let (client, code) = register_and_authorize(&auth, token(person)?, "Racing workbench").await?;
     let mut tool = response_json(
