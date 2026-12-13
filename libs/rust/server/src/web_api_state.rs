@@ -18,6 +18,7 @@ pub(crate) struct WebApiParts {
     streams: FileStreams,
     slots: Arc<UploadSlots>,
     clock: Arc<dyn lorebay_types::Clock>,
+    agent_timers: lorebay_auth::AgentSignInTimers,
 }
 
 impl WebApiParts {
@@ -35,6 +36,9 @@ impl WebApiParts {
             clock: parts
                 .get::<Arc<dyn lorebay_types::Clock>>()
                 .context("missing Clock")?,
+            agent_timers: parts
+                .get::<lorebay_auth::AgentSignInTimers>()
+                .context("missing AgentSignInTimers")?,
         })
     }
 }
@@ -65,6 +69,7 @@ impl WebApiState for AppState {
                 &tenant_id,
                 &person_id,
                 self.web_api.clock.now(),
+                self.web_api.agent_timers.unused,
             )
             .await
         })

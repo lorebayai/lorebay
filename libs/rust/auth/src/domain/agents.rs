@@ -1,6 +1,6 @@
 use std::cmp::Reverse;
 use std::slice::from_ref;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use lorebay_core::{Page, PageOptions};
 use lorebay_http::ApiTime;
@@ -183,16 +183,23 @@ pub async fn live_agent_tools(
     tenant: &str,
     person: &str,
     now: SystemTime,
+    unused: Duration,
 ) -> anyhow::Result<Vec<String>> {
+    let now_ms = unix_millis(now)?;
+    let unused_ms = i64::try_from(unused.as_millis())?;
     let mut rows = AgentSignInRepository::builder()
         .connection(database.connection())
         .build()
         .live_for_person(
             require_stored_id(tenant)?,
             require_stored_id(person)?,
-            unix_millis(now)?,
+            now_ms,
         )
         .await?;
+    rows.retain(|row| {
+        let last_used = wire_time(row.last_used_at.unwrap_or(row.created_at));
+        now_ms.saturating_sub(last_used) < unused_ms
+    });
     rows.sort_by_key(|row| Reverse((row.last_used_at.unwrap_or(row.created_at), row.id)));
     let mut tools = Vec::new();
     for row in rows {

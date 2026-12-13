@@ -1,5 +1,7 @@
+use chrono::{TimeDelta, Utc};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::helpers::{
     REDIRECT_URI, Server, assert_problem, authorize_for_client, create_space, list_page,
@@ -478,6 +480,38 @@ async fn assert_live_tools(server: &Server, person: &Value, path: &str) {
         &[],
     )
     .await;
+    assert_eq!(
+        list_page(server, person, path, &[]).await["connected_tool"],
+        "claude-code"
+    );
+    assert_stale_live_tools(server, person, path, &connections[0]).await;
+}
+
+async fn assert_stale_live_tools(server: &Server, person: &Value, path: &str, claude: &Value) {
+    let sign_ins = list_page(server, person, &namespace_path("/sign-ins"), &[]).await;
+    let stale = (Utc::now() - TimeDelta::days(45) - TimeDelta::seconds(5)).fixed_offset();
+    for item in sign_ins["items"].as_array().unwrap() {
+        let id = Uuid::parse_str(item["id"].as_str().unwrap()).unwrap();
+        server
+            .set_timestamp_by_id(("agent_sign_in", "created_at"), id, stale)
+            .await;
+        server
+            .set_timestamp_by_id(("agent_sign_in", "last_used_at"), id, stale)
+            .await;
+    }
+    let res = request(server, person, Method::GET, path, Value::Null).await;
+    let err = assert_problem(res, StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").await;
+    assert!(
+        err["detail"].as_str().unwrap().contains("claude-code"),
+        "{err}"
+    );
+    let named = list_page(server, person, path, &[("tool", "claude-code")]).await;
+    assert!(named["connected_tool"].is_null(), "{named}");
+    assert!(
+        named["connect_step"].as_str().unwrap().contains("claude"),
+        "{named}"
+    );
+    list_page(server, claude, &namespace_path("/session-start"), &[]).await;
     assert_eq!(
         list_page(server, person, path, &[]).await["connected_tool"],
         "claude-code"

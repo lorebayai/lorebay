@@ -2703,6 +2703,15 @@ async fn unused_connections_return_to_use_and_end_once_after_a_later_cycle() -> 
             connection_history(&auth, &person, sid).await?["state"],
             "unused"
         );
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        let (org_s, pid) = (org.to_string(), owner.person_id.as_str());
+        let unused = auth.agent_timers.unused;
+        assert!(
+            lorebay_auth::live_agent_tools(&auth.database, &org_s, pid, auth.clock.now(), unused)
+                .await?
+                .is_empty(),
+            "unused sign-in must not be treated as live"
+        );
         assert_unused_record(&harness, 1);
         super::tokens::run_cleanup(&auth).await?;
         assert_unused_record(&harness, 0);
@@ -2719,13 +2728,17 @@ async fn unused_connections_return_to_use_and_end_once_after_a_later_cycle() -> 
         )
         .await?;
         let active = connection_history(&auth, &person, sid).await?;
+        assert_eq!(
+            lorebay_auth::live_agent_tools(&auth.database, &org_s, pid, auth.clock.now(), unused)
+                .await?,
+            ["other"]
+        );
         let expected = serde_json::to_value(lorebay_http::ApiTime(
             chrono::DateTime::<chrono::Utc>::from(first_use),
         ))?;
         assert_eq!(active["first_used_at"], expected);
         assert_eq!(active["last_used_at"], expected);
         assert_eq!(active["state"], "live");
-        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
         let space = create_space_as_owner(
             &auth.library,
             &owner,
