@@ -5238,7 +5238,10 @@ async fn sign_in_rate_limit_concurrency_abort_and_cancel_membership_race() -> Re
     reason = "sea-query has no deferred-FK trigger DDL for testing commit-time failures"
 )]
 async fn set_oauth_code_commit_failure(db: &TestDatabase, install: bool) -> Result<()> {
-    let conn = db.database.connection();
+    let conn = db
+        .observer
+        .as_ref()
+        .unwrap_or_else(|| db.database.connection());
     let backend = conn.get_database_backend();
     let stmts: Vec<&str> = match (install, backend) {
         (true, DbBackend::Sqlite) => vec![
