@@ -690,9 +690,18 @@ that depends on a crate under `libs/rust/` can observe.
   `CallerError::AgentSponsorDeparted`, `SpaceAccessError::SponsorRemoved`,
   `SpaceError::FeatureUnsupported` and `AgentMembershipError::InvalidTool`.
   Auth adds `NamedAgentError::Departure` so an allowed call's refusal keeps
-  its once-only departure sentence and its original status, code and fields.
+  its once-only departure sentence and its original status, code and fields,
+  and adds `NamedAgentError::SpaceFailure(SpaceError)` so `Problem::from`
+  maps `SpaceError` refusals with their status codes and slug suggestions.
   Emitted agent event kinds change as described above; consumers must update
   their kind registrations.
+- Auth exports `create_space_for_agent` to lock and re-verify the agent
+  connection, refresh the sponsor's org role and run space creation in one
+  write. Core adds `CallerResolver::refresh_caller_in_transaction`,
+  `LibraryState::refresh_caller`, `Write::begin_space_for_agent` and
+  `create_begun_space_for_agent`; the default `CallerResolver` simply clones
+  the caller, so standalone Hosts must implement
+  `refresh_caller_in_transaction` to refresh roles under lock.
 - **Breaking:** `CallerPolicy` sees `resolve_caller_namespace` for transport
   routing and `get_request_arrivals` for internal arrival composition,
   replacing the former `get_namespace` and `list_requests` read names there.

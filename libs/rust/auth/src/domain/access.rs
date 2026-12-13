@@ -285,8 +285,13 @@ pub(super) async fn lock_sponsored_control_links(
         }
     }
     refuse_deleted_account(transaction, actor.0).await?;
-    if target.0 != actor.0 {
-        refuse_deleted_account(transaction, target.0).await?;
+    if target.0 != actor.0
+        && let Err(error) = refuse_deleted_account(transaction, target.0).await
+    {
+        return Err(match error {
+            AccessError::AccountDeleted => AccessError::Tenant(TenantError::NotFound),
+            other => other,
+        });
     }
     lock_tenant_for_write(transaction, &tenant_id.to_string()).await?;
     let links = AccountPersonRepository::builder()
