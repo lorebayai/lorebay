@@ -58,7 +58,9 @@ async fn retention_deletes_rows_past_window_children_first() -> Result<()> {
         .build();
     let clock = Arc::new(TestClock::new(SystemTime::from(base_now)));
     run_sweep_until(&fixture, &rule, clock.clone(), 5).await?;
-    clock.advance(Duration::from_millis(1));
+    clock.advance(Duration::from_micros(500));
+    run_sweep_until(&fixture, &rule, clock.clone(), 5).await?;
+    clock.advance(Duration::from_micros(500));
     run_sweep_until(&fixture, &rule, clock, 4).await?;
 
     let connection = fixture.database.connection();

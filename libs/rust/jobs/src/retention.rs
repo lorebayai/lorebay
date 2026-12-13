@@ -13,7 +13,7 @@ use sea_orm::sea_query::{
     Query, SelectStatement,
 };
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, QueryResult, SqlErr};
-use tracing::error;
+use tracing::{error, info};
 
 use crate::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 
@@ -87,6 +87,7 @@ async fn sweep(context: &JobContext, rules: &[RetentionRule], clock: &dyn Clock)
             first_error.get_or_insert(error);
         }
     }
+    info!(rules = rules.len(), "retention sweep finished");
     first_error.map_or(Ok(()), Err)
 }
 
