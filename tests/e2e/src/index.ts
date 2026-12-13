@@ -13,12 +13,16 @@ export {
 export {
   agentNeeds,
   browserSignInNeeds,
+  changeProfile,
   cliItems,
   cliRecord,
   cliRefusal,
   cliSignInNeeds,
   createEntry,
   expectInboxOpens,
+  expectProfileUnreleased,
+  expectSignInRequired,
+  httpRefusal,
   inboxAddress,
   needsAll,
   needsWithRefusals,
@@ -26,8 +30,11 @@ export {
   openInbox,
   personAt,
   proposeEntryChange,
+  readNamespace,
+  readProfile,
   showEntry,
   signInNeeds,
+  signUpOffered,
   spaceWith,
   toolRecord,
   toolRefusal,
@@ -35,16 +42,32 @@ export {
   waitForStartPage,
   type AddedRole,
   type EntryRecord,
+  type NamespaceRecord,
+  type ProfileRecord,
   type ProposalRecord,
   type RequestRecord,
   type Space,
   type TaskRecord,
 } from "./flows";
 export { McpAuthenticationChallenge, type Agent, type ToolResult } from "./mcp";
+export {
+  EmailLinkPage,
+  ForgotPasswordPage,
+  SignUpPage,
+} from "./pages/account-entry";
 export { CliCodePage } from "./pages/cli-code";
 export { ConsentPage } from "./pages/consent";
 export { expectGenericPage, expectLinkNotice } from "./pages/notices";
+export { ProfileSettingsPage } from "./pages/profile-settings";
 export { Shell } from "./pages/shell";
 export { SignInPage } from "./pages/sign-in";
 export { UnsubscribePage } from "./pages/unsubscribe";
-export type { Authority, Facts, Mailbox, Org, Person, Target } from "./target";
+export type {
+  Authority,
+  Facts,
+  Mailbox,
+  Org,
+  OrgOptions,
+  Person,
+  Target,
+} from "./target";

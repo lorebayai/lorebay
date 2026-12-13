@@ -366,3 +366,102 @@ export async function expectSignInRequired(
   await page.goto(address.href);
   await page.waitForURL((url) => isSignInFor(url, web, address));
 }
+
+/** Expects an HTTP answer to be a refusal: a 4xx status. */
+export function httpRefusal(status: number): void {
+  expect(status).toBeGreaterThanOrEqual(400);
+  expect(status).toBeLessThan(500);
+}
+
+/** A person's profile as the Web API reads it, with an email change that waits for its link. */
+export interface ProfileRecord {
+  readonly name: string;
+  readonly username: string;
+  readonly email: string | null;
+  readonly email_change: {
+    readonly new_address: string;
+    readonly confirmed: readonly string[];
+  } | null;
+}
+
+/** A namespace as the Web API reads it. */
+export interface NamespaceRecord {
+  readonly slug: string;
+  readonly name: string;
+  readonly kind: "org" | "personal";
+}
+
+async function asPerson(
+  discovery: Discovery,
+  session: Session,
+  path: string,
+  init: {
+    readonly method?: string;
+    readonly headers?: Record<string, string>;
+    readonly body?: string;
+  } = {},
+): Promise<Response> {
+  return fetch(at(discovery.bases.api, path), {
+    ...init,
+    headers: {
+      ...init.headers,
+      authorization: `Bearer ${await session.cli.accessToken()}`,
+    },
+  });
+}
+
+/** Reads the person's profile, as their CLI sign-in. */
+export async function readProfile(
+  discovery: Discovery,
+  session: Session,
+): Promise<ProfileRecord> {
+  const response = await asPerson(discovery, session, "v1/me/profile");
+  expect(response.status).toBe(200);
+  const { name, username, email, email_change } =
+    (await response.json()) as ProfileRecord;
+  return { name, username, email, email_change };
+}
+
+/** Expects the profile route of a server that hasn't released `profile` to answer 501. */
+export async function expectProfileUnreleased(
+  discovery: Discovery,
+  session: Session,
+): Promise<void> {
+  const response = await asPerson(discovery, session, "v1/me/profile");
+  await response.body?.cancel();
+  expect(response.status).toBe(501);
+}
+
+/** Sends a profile change as the person's CLI sign-in, and gives the answer's status. */
+export async function changeProfile(
+  discovery: Discovery,
+  session: Session,
+  change: { readonly username: string } | { readonly email: string },
+): Promise<number> {
+  const response = await asPerson(discovery, session, "v1/me/profile", {
+    method: "PATCH",
+    headers: {
+      "content-type": "application/json",
+      "idempotency-key": randomUUID(),
+    },
+    body: JSON.stringify(change),
+  });
+  await response.body?.cancel();
+  return response.status;
+}
+
+/** Reads a namespace by its slug, as the person's CLI sign-in. */
+export async function readNamespace(
+  discovery: Discovery,
+  session: Session,
+  slug: string,
+): Promise<NamespaceRecord> {
+  const response = await asPerson(
+    discovery,
+    session,
+    `v1/namespaces/${encodeURIComponent(slug)}`,
+  );
+  expect(response.status).toBe(200);
+  const record = (await response.json()) as NamespaceRecord;
+  return { slug: record.slug, name: record.name, kind: record.kind };
+}

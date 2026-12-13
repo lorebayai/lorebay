@@ -30,8 +30,10 @@ jobs:
         include:
           - database: sqlite
             database-url: ""
+            own-database-url: ""
           - database: postgres
             database-url: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres
+            own-database-url: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/own
     services:
       postgres:
         # An empty image starts no service, so the SQLite leg waits on no database.
@@ -67,9 +69,13 @@ jobs:
           save-if: "false"
       - name: Install Chromium
         run: moon run tests/e2e:install-chromium -- --with-deps
+      - name: Create Own Database
+        if: matrix.database == 'postgres'
+        run: docker exec ${{ job.services.postgres.id }} createdb -U lorebay_test own
       - name: Run Journeys
         env:
           DATABASE_URL: ${{ matrix.database-url }}
+          LOREBAY_E2E_OWN_DATABASE_URL: ${{ matrix.own-database-url }}
         run: moon run tests/e2e:journeys
       - name: Upload Test Results
         if: failure()
