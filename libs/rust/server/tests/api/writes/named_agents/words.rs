@@ -105,7 +105,28 @@ async fn word_case(empty: bool) {
     let notice = "alice disconnected Alpha from Words. To come back, paste its join prompt again.";
     assert_ext_timeout(addresses.0, &token, &fail_extension_timeout, Some(notice)).await;
     allowed_departures(addresses, (&alice, &token), (&prompt, id)).await;
-    let multi = two_agents(addresses, &alice, &prompt).await;
+    let (multi, beta_id, gamma_id) =
+        two_agents(addresses, &alice, &prompt, "Many tool", ("Beta", "Gamma")).await;
+    create_selected_space(addresses.0, &multi, &beta_id, &gamma_id).await;
+    let (partial, delta_id, _) = two_agents(
+        addresses,
+        &alice,
+        &prompt,
+        "Partial tool",
+        ("Delta", "Epsilon"),
+    )
+    .await;
+    json_call(
+        addresses.0,
+        (
+            "POST",
+            &format!("/api/v1/namespaces/team/agents/{delta_id}/disconnect"),
+        ),
+        &alice,
+        json!({"confirm":true}),
+        200,
+    )
+    .await;
     serving.abort();
     let _ = serving.await;
     fixture.config.users_file = Some(write_users_file(
@@ -122,6 +143,7 @@ async fn word_case(empty: bool) {
         (&zero, "This tool"),
         (&token, "Alpha"),
         (&multi, "Beta and Gamma"),
+        (&partial, "Epsilon"),
     ] {
         org_departure(&router, token, names, empty).await;
     }
@@ -512,10 +534,16 @@ async fn refused_join_notice(public: SocketAddr, token: &str, prompt: &Value) {
     }
 }
 
-async fn two_agents(addresses: (SocketAddr, SocketAddr), alice: &str, prompt: &Value) -> String {
-    let token = connection(addresses, alice, prompt, "Many tool").await;
-    let beta = join(addresses.0, &token, prompt, "Beta", 200).await;
-    let pending = join(addresses.0, &token, prompt, "Gamma", 202).await;
+async fn two_agents(
+    addresses: (SocketAddr, SocketAddr),
+    alice: &str,
+    prompt: &Value,
+    tool: &str,
+    (first, second): (&str, &str),
+) -> (String, String, String) {
+    let token = connection(addresses, alice, prompt, tool).await;
+    let first_agent = join(addresses.0, &token, prompt, first, 200).await;
+    let pending = join(addresses.0, &token, prompt, second, 202).await;
     let short = pending["short_link"]
         .as_str()
         .unwrap()
@@ -535,18 +563,18 @@ async fn two_agents(addresses: (SocketAddr, SocketAddr), alice: &str, prompt: &V
         addresses.1,
         ("POST", "/v1/namespaces/team/sign-ins"),
         &browser,
-        json!({"request":request["request"],"decision":"connect","name":"Gamma","posts":false}),
+        json!({"request":request["request"],"decision":"connect","name":second,"posts":false}),
         200,
     )
     .await;
-    create_selected_space(
-        addresses.0,
-        &token,
-        beta["agent"]["id"].as_str().unwrap(),
-        confirmed["join"]["agent"]["id"].as_str().unwrap(),
+    (
+        token,
+        first_agent["agent"]["id"].as_str().unwrap().to_owned(),
+        confirmed["join"]["agent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
     )
-    .await;
-    token
 }
 
 async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, default: &str) {
@@ -594,7 +622,7 @@ async fn org_departure(router: &axum::Router, token: &str, names: &str, empty: b
     assert!(sentence.contains("alice was removed from "));
     let ending = if empty { "." } else { "; host bring back" };
     assert!(
-        sentence.contains(&format!("{names} can't work there now{ending}")),
+        sentence.contains(&format!(". {names} can't work there now{ending}")),
         "{sentence}"
     );
     assert_eq!(sentence.contains("host bring back alice to "), !empty);

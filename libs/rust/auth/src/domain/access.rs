@@ -420,32 +420,7 @@ async fn departed_sponsor(
     )
     .await?
     .ok_or(AccessError::Unauthorized)?;
-    let links = crate::repository::agent_sign_in_agent::AgentSignInAgentRepository::builder()
-        .connection(transaction)
-        .build()
-        .history_in_connection(sign_in.tenant_id, sign_in.id)
-        .await?;
-    let agents = crate::repository::agent::AgentRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_ids(
-            sign_in.tenant_id,
-            &links
-                .into_iter()
-                .map(|link| link.agent_id)
-                .collect::<Vec<_>>(),
-        )
-        .await?;
-    let mut names = agents
-        .into_iter()
-        .map(|agent| agent.name)
-        .collect::<Vec<_>>();
-    names.sort();
-    let subject = match names.as_slice() {
-        [] => "This tool".into(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    };
+    let subject = carried_agent_subject(transaction, sign_in).await?;
     let action = if reason == "left" || sponsor.left {
         "left"
     } else {
@@ -467,4 +442,38 @@ async fn departed_sponsor(
         "{} {action} {}. {subject} can't work there now{tail}",
         sponsor.name, tenant.name
     )))
+}
+
+async fn carried_agent_subject(
+    transaction: &DatabaseTransaction,
+    sign_in: &agent_sign_in::Model,
+) -> Result<String, DbErr> {
+    let links = crate::repository::agent_sign_in_agent::AgentSignInAgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .history_in_connection(sign_in.tenant_id, sign_in.id)
+        .await?;
+    let carried_ids = links
+        .into_iter()
+        .filter(|link| {
+            link.ended_at
+                .is_none_or(|at| sign_in.ended_at.is_some_and(|ended| at >= ended))
+        })
+        .map(|link| link.agent_id)
+        .collect::<Vec<_>>();
+    let agents = crate::repository::agent::AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(sign_in.tenant_id, &carried_ids)
+        .await?;
+    let mut names = agents
+        .into_iter()
+        .map(|agent| agent.name)
+        .collect::<Vec<_>>();
+    names.sort();
+    Ok(match names.as_slice() {
+        [] => "This tool".into(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    })
 }
