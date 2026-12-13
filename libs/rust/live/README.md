@@ -35,8 +35,8 @@ Call `publish` inside the write transaction and `drain` with `Duration::ZERO`
 after commit. Each call to `drain` waits for delivery to the bus through its
 original cutoff. Cancelling the call allows a claim already in progress to
 finish and leaves later claims for another drain. Register `LiveOutboxJob`
-on work processes to drain rows past one second once per second.
-`announce` and `wake` deliver presence and wake messages directly.
+on work processes to drain rows created at least one second ago, once per
+second. `announce` and `wake` deliver presence and wake messages directly.
 
 Start one `Hub` per serving process with the bus and local `EventWake`.
 Startup waits for the subscription and returns an error if stopped first.

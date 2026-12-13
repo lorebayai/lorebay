@@ -247,7 +247,7 @@ impl ConsumerRun<'_> {
         Ok(())
     }
 
-    /// Waits for more events; returns `false` when the job stops or the consumer releases its position.
+    /// Waits for more events; returns `false` when the job stops or the consumer loses its position.
     async fn idle(&self, taken: &Taken, wake: &EventWake) -> Result<bool> {
         if self.context.is_stopping() {
             return Ok(false);
