@@ -43,7 +43,9 @@ impl SpaceAccessError {
             Self::AgentDeclined { .. } => (self.code(), 403, "Agent membership refused", 1),
             Self::AgentDisconnected { .. } => (self.code(), 403, "Agent membership refused", 3),
             Self::AgentJoinWaiting { .. } => (self.code(), 403, "Agent membership refused", 5),
-            Self::NotFound => ("not_found.generic", 404, "Not found", 4),
+            Self::NotFound | Self::Tenant(crate::TenantError::NotFound) => {
+                ("not_found.generic", 404, "Not found", 4)
+            }
             Self::PermissionRequired => (self.code(), 403, "Role not allowed", 1),
             _ => return None,
         };
@@ -72,11 +74,25 @@ impl AgentMembershipError {
                         problem
                     })
             }
+            Self::NotJoined => Some(refusal(
+                "validation.failed",
+                422,
+                "Validation failed",
+                2,
+                self.to_string(),
+            )),
+            Self::SponsorRemoved => Some(refusal(
+                "space.sponsor_removed",
+                403,
+                "Sponsor removed",
+                1,
+                self.to_string(),
+            )),
             Self::InvalidCode => Some(refusal(
                 "space.join_code_invalid",
-                422,
+                409,
                 "Invalid join code",
-                2,
+                1,
                 self.to_string(),
             )),
             _ => None,

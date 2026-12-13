@@ -98,6 +98,7 @@ pub(super) struct InboxHarness {
     pub tenant: Uuid,
     pub account: Uuid,
     pub person: Uuid,
+    host: Arc<InboxHost>,
     _directory: Arc<tempfile::TempDir>,
 }
 
@@ -157,8 +158,21 @@ impl InboxHarness {
             tenant,
             account,
             person,
+            host,
             _directory: directory,
         })
+    }
+
+    pub async fn remove_sponsor(&self) -> Result<()> {
+        let path = self._directory.path().join("removed-users.json");
+        let mut users: Vec<Value> =
+            serde_json::from_slice(&fs::read(self._directory.path().join("users.json"))?)?;
+        users.retain(|user| user["username"] == "bob");
+        fs::write(&path, serde_json::to_string(&users)?)?;
+        UsersFileAccounts::load(&path, "team", self.host.clone())
+            .await?
+            .apply(&self.auth, &self.tenant.to_string())
+            .await
     }
 
     pub async fn space(&self, username: &str) -> Result<Uuid> {

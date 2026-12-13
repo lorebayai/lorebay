@@ -40,10 +40,10 @@ use crate::pipeline::{Directory, commit_part};
 )]
 pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     let (mut harness, first, tokens, client) = produced_sign_in(db).await?;
-    let events = produce_lifecycle(&mut harness, (&first, tokens, client)).await?;
-    let removed = produced_removal(&harness, &first).await?;
+    let mut events = produce_lifecycle(&mut harness, (&first, tokens, client)).await?;
+    let (space_removed, removed) = produced_removal(&harness, &first).await?;
     let mut audited = events.clone();
-    audited.push(removed);
+    audited.extend([space_removed, removed.clone()]);
     let text_emitters = audited
         .iter()
         .filter(|event| {
@@ -112,6 +112,7 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
         ],
     )?);
     db.register(consumer.clone()).await?;
+    events.push(removed.clone());
     let read = consumer.read(&db.database, &events).await?;
     for notice in &events {
         for _ in 0..2 {
@@ -123,8 +124,14 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
         &inbox_query(harness.account, harness.tenant, 10),
     )
     .await?;
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].type_key, "agents.new_sign_in");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows.iter()
+            .find(|row| row.event_id == removed.id)
+            .context("retained removal Inbox")?
+            .type_key,
+        "agents.disconnected"
+    );
     let created = rows
         .iter()
         .find(|row| row.event_id == event.id)
@@ -243,7 +250,11 @@ fn notice_owner(harness: &InboxHarness) -> Caller {
         .build()
 }
 
-async fn produced_removal(harness: &InboxHarness, first: &Event) -> Result<Event> {
+#[expect(
+    clippy::too_many_lines,
+    reason = "one space removal and retained org ending with public event readback"
+)]
+async fn produced_removal(harness: &InboxHarness, first: &Event) -> Result<(Event, Event)> {
     let person = notice_owner(harness);
     let spaces = lorebay_core::list_spaces(
         &harness.auth.library,
@@ -299,7 +310,21 @@ async fn produced_removal(harness: &InboxHarness, first: &Event) -> Result<Event
             .map(String::as_str),
         Some("Renamed after the notice")
     );
-    Ok(event)
+    harness.remove_sponsor().await?;
+    let retained = until(async || {
+        Ok(read_events(
+            harness.auth.database.connection(),
+            Position::default(),
+            1000,
+        )
+        .await?
+        .into_iter()
+        .find(|event| {
+            event.tenant_id == Some(harness.tenant) && event.kind == "agent.disconnected"
+        }))
+    })
+    .await?;
+    Ok((event, retained))
 }
 
 async fn create_connection(auth: &AuthState) -> Result<(String, Value, String)> {

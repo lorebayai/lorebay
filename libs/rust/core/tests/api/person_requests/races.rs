@@ -47,7 +47,7 @@ async fn proposal_mutations_share_membership_order_with_role_loss() {
                 losing.await.unwrap().unwrap();
                 assert_eq!(
                     deciding.await.unwrap().unwrap_err().code(),
-                    "space.permission_required"
+                    "access.role_not_allowed"
                 );
             } else {
                 let deciding = mutate(first, bob.clone(), submitted.clone(), mutation);
@@ -87,7 +87,7 @@ async fn task_submission_rechecks_membership_and_new_parent_passes_in_role_write
                 held.release();
                 losing.await.unwrap().unwrap();
                 let error = submitting.await.unwrap().unwrap_err();
-                assert_eq!(error.code(), "space.permission_required");
+                assert_eq!(error.code(), "access.role_not_allowed");
                 None
             } else {
                 let submitting = submit_task(first, agent.clone(), task.clone());

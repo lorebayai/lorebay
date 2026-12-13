@@ -564,3 +564,9 @@ fn agent_problem(error: AgentError) -> AuthProblem {
         error => internal_problem(&error, "agent read failed").into(),
     }
 }
+
+impl From<NamedAgentError> for Problem {
+    fn from(error: NamedAgentError) -> Self {
+        named_problem(error).into_problem()
+    }
+}

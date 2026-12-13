@@ -85,11 +85,7 @@ fn failure(error: NamedAgentError) -> anyhow::Error {
     if is_database_timeout(&error) {
         return error.into();
     }
-    McpToolFailure::builder()
-        .code(error.code())
-        .detail(error.to_string())
-        .build()
-        .into()
+    McpToolFailure::from(lorebay_problem::Problem::from(error)).into()
 }
 
 fn invalid_input(error: serde_json::Error) -> anyhow::Error {

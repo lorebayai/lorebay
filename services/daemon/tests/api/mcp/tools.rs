@@ -190,18 +190,29 @@ async fn assert_multi_agent_selection(
     prompt: &Value,
     joined: &Value,
 ) {
+    let invalid = call_error(
+        server,
+        agent,
+        "join_space",
+        json!({"name":"", "code":prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(invalid["code"], "validation.failed");
+    assert_eq!(
+        invalid["errors"],
+        json!([{"field":"name","code":"invalid","detail":"Invalid authorization parameter"}])
+    );
     let foreign = authorize_for(server, person, "Uncarried identity").await;
     let foreign_id = named_agent_id(server, &foreign).await;
-    assert_eq!(
-        call_error(
-            server,
-            agent,
-            "get_session_start",
-            json!({"agent_id":foreign_id})
-        )
-        .await["code"],
-        "not_found.generic"
-    );
+    for tool in ["get_session_start", "list_spaces"] {
+        let refused = call_error(server, agent, tool, json!({"agent_id":foreign_id})).await;
+        assert_eq!(refused["code"], "not_found.generic");
+        assert_eq!(
+            refused["message"],
+            "It doesn't exist or you don't have access."
+        );
+        assert_eq!(refused["errors"], json!([]));
+    }
     let waiting = call(
         server,
         agent,
@@ -256,6 +267,10 @@ async fn assert_multi_agent_selection(
     .await;
     assert_eq!(refused["code"], "validation.failed");
     assert_eq!(
+        refused["errors"],
+        json!([{"field":"session_id","code":"too_long","detail":"A session key must be at most 256 UTF-8 bytes."}])
+    );
+    assert_eq!(
         refused["message"],
         "A session key must be at most 256 UTF-8 bytes."
     );
@@ -267,6 +282,10 @@ async fn assert_multi_agent_selection(
     )
     .await;
     assert_eq!(refused["code"], "validation.failed");
+    assert_eq!(
+        refused["errors"],
+        json!([{"field":"session_id","code":"too_long","detail":"A session key must be at most 256 UTF-8 bytes."}])
+    );
     let response = request(
         server,
         agent,

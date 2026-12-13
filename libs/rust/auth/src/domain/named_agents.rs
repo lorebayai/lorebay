@@ -91,9 +91,7 @@ impl From<lorebay_core::SpaceError> for NamedAgentError {
         match error {
             lorebay_core::SpaceError::Caller(error) => Self::Caller(error),
             lorebay_core::SpaceError::Access(error) => Self::Space(error),
-            lorebay_core::SpaceError::Tenant(lorebay_core::TenantError::Caller(error)) => {
-                Self::Caller(error)
-            }
+            lorebay_core::SpaceError::Tenant(error) => error.into(),
             error => Self::Internal(error.into()),
         }
     }

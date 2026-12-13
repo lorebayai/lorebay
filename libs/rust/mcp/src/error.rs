@@ -39,10 +39,19 @@ impl ToolError {
 
     pub fn from_host(tool: &str, error: &anyhow::Error) -> Self {
         if let Some(error) = error.downcast_ref::<crate::McpToolFailure>() {
-            return Self::operation(error.code.clone(), error.detail.clone());
+            return Self {
+                code: error.code.clone(),
+                message: error.detail.clone(),
+                errors: problem_fields(&error.errors),
+            };
         }
         if let Some(error) = error.downcast_ref::<lorebay_core::CallerError>() {
-            return Self::operation(error.code(), error.to_string());
+            let problem = error.problem();
+            return Self {
+                code: problem.code.code.into(),
+                message: problem.detail,
+                errors: problem_fields(&problem.errors),
+            };
         }
         if is_database_timeout(error.as_ref()) {
             tracing::warn!(tool, %error, "MCP host tool failed");
@@ -297,4 +306,11 @@ fn task_text_code(error: &TaskTextError) -> &'static str {
         TaskTextError::TooLong(_) => "too_long",
         _ => "invalid",
     }
+}
+
+fn problem_fields(errors: &[lorebay_problem::InvalidField]) -> Vec<Value> {
+    errors
+        .iter()
+        .map(|error| json!({"field":error.field,"code":error.code,"detail":error.detail}))
+        .collect()
 }

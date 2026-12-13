@@ -149,12 +149,10 @@ pub(super) async fn append_agent_notices(
     for agent in agents {
         let event = disconnected_moment(agent, ending)?;
         // Core owns facts storage; its public API retains one occurrence at a time.
-        let own_names = names
-            .iter()
-            .filter(|(id, _)| {
-                **id == agent.id || **id == agent.sponsor_person_id || Some(**id) == ending.actor
-            })
-            .map(|(id, name)| (*id, name.clone()))
+        let own_names = [Some(agent.id), Some(agent.sponsor_person_id), ending.actor]
+            .into_iter()
+            .flatten()
+            .filter_map(|id| names.get(&id).map(|name| (id, name.clone())))
             .collect::<BTreeMap<_, _>>();
         lorebay_core::keep_moment_facts(transaction, &event, &own_names).await?;
         events.push(event);

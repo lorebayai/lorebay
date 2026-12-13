@@ -29,14 +29,18 @@ pub enum AgentMembershipError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("The join code is invalid or has been rotated.")]
+    #[error("This join code isn't valid. Copy the join prompt again from the space.")]
     InvalidCode,
     #[error("The agent or request was not found.")]
     NotFound,
+    #[error("This agent has not joined that space. Use the code of a space it has joined.")]
+    NotJoined,
     #[error("A space lead must approve this join.")]
     PermissionRequired,
     #[error(transparent)]
     Space(#[from] SpaceAccessError),
+    #[error("Your sponsor was removed from this space. An owner or admin can add them back.")]
+    SponsorRemoved,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -86,7 +90,7 @@ pub async fn space_for_join(
         .ok_or(AgentMembershipError::InvalidCode)?;
     read_role(transaction, caller.person_id(), &found.id.to_string())
         .await?
-        .ok_or(AgentMembershipError::PermissionRequired)?;
+        .ok_or(AgentMembershipError::SponsorRemoved)?;
     Ok(found.id.to_string())
 }
 
@@ -203,7 +207,7 @@ pub async fn admit_named_agent(
         .await?;
     read_role(write.transaction(), caller.person_id(), &found)
         .await?
-        .ok_or(AgentMembershipError::PermissionRequired)?;
+        .ok_or(AgentMembershipError::SponsorRemoved)?;
     let role = SpaceRole::try_from(space.agent_role.as_str()).map_err(anyhow::Error::from)?;
     let agent = require_stored_id(&input.agent.id)?;
     let existing = MemberRepository::builder()
@@ -223,7 +227,7 @@ pub async fn admit_named_agent(
         let answer = admission_for_member(write.transaction(), existing).await?;
         if input.graph_changed {
             write.record_agent(
-                None,
+                (None, None),
                 &caller.tenant_id,
                 vec![object_refs("agent", agent, Some(space.id))],
                 input.agent,
@@ -270,20 +274,20 @@ pub async fn rename_agent_memberships(
         .ok_or(AgentMembershipError::InvalidCode)?;
     read_role(transaction, caller.person_id(), &found)
         .await?
-        .ok_or(AgentMembershipError::PermissionRequired)?;
+        .ok_or(AgentMembershipError::SponsorRemoved)?;
     let agent = require_stored_id(&input.agent.id)?;
     let member = members
         .by_agent(space.id, agent)
         .await?
         .filter(|row| row.state == "active" && row.account_id.to_string() == caller.person_id())
-        .ok_or(AgentMembershipError::NotFound)?;
+        .ok_or(AgentMembershipError::NotJoined)?;
     let answer = admission_for_member(transaction, &member).await?;
     if input.graph_changed {
         members
             .rename_agent(&spaces, agent, &input.agent.name, input.now)
             .await?;
         write.record_agent(
-            Some(crate::AGENT_RENAMED),
+            (Some(crate::AGENT_RENAMED), None),
             &caller.tenant_id,
             vec![object_refs("agent", agent, Some(space.id))],
             input.agent,
@@ -536,7 +540,7 @@ async fn admit_membership(
         .await?;
     }
     write.record_agent(
-        Some(crate::MEMBER_JOINED),
+        (Some(crate::MEMBER_JOINED), Some(state)),
         &caller.tenant_id,
         vec![object_refs("agent", agent, Some(space.id))],
         identity,

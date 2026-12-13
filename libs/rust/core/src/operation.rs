@@ -596,7 +596,7 @@ impl Write<'_> {
 
     pub(crate) fn record_agent(
         &mut self,
-        kind: Option<EventKind>,
+        (kind, member_state): (Option<EventKind>, Option<&str>),
         tenant: &str,
         refs: Vec<Refs>,
         agent: crate::AgentIdentity,
@@ -604,6 +604,11 @@ impl Write<'_> {
         self.record(WriteOperation::JoinSpace, tenant, refs);
         if let Some(record) = self.records.last_mut() {
             record.event_kind = kind;
+            if let Some(state) = member_state {
+                record
+                    .metadata
+                    .insert("member_state".into(), serde_json::json!(state));
+            }
             if let Some(caller) = record.caller.as_mut() {
                 caller.agent = Some(agent);
             }

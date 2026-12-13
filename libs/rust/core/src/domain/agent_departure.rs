@@ -507,7 +507,7 @@ async fn locked_removal_target(
             super::SpaceRole::Admin | super::SpaceRole::Owner
         )
     {
-        return Err(AgentMembershipError::PermissionRequired);
+        return Err(crate::SpaceAccessError::PermissionRequired.into());
     }
     Ok((authorized, member))
 }

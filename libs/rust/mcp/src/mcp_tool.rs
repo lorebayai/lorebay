@@ -46,4 +46,16 @@ impl Debug for McpTool {
 pub struct McpToolFailure {
     pub code: String,
     pub detail: String,
+    #[builder(default = Vec::new())]
+    pub errors: Vec<lorebay_problem::InvalidField>,
+}
+
+impl From<lorebay_problem::Problem> for McpToolFailure {
+    fn from(problem: lorebay_problem::Problem) -> Self {
+        Self {
+            code: problem.code.code.into(),
+            detail: problem.detail,
+            errors: problem.errors,
+        }
+    }
 }

@@ -88,6 +88,18 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
                 .collect::<Vec<_>>(),
             ["member.joined"]
         );
+        assert_eq!(join_events[0].metadata["member_state"], "active");
+        assert_eq!(join_events[0].refs.space_id, Some(prompt.space.id.parse()?));
+        assert_eq!(
+            join_events[0]
+                .refs
+                .record
+                .as_ref()
+                .context("agent ref")?
+                .id
+                .to_string(),
+            joined["agent"]["id"]
+        );
         assert_eq!(joined["join"], "joined");
         let alpha = joined["agent"]["id"].as_str().context("alpha ID")?;
         let again = join(
@@ -127,6 +139,47 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
         shared_only_and_no_space(&auth, (&person, &browser), (&second, alpha), &prompt).await?;
         vendor_continuations(&auth, (&person, &browser), &prompt).await?;
         session_work_pages(&harness, &auth, &person, &parts).await?;
+        let caller = agent_caller(&auth, token(&second)?).await?;
+        lorebay_auth::delete_org_tenant(&auth, None, &org.to_string()).await?;
+        let refused = lorebay_auth::join_space(
+            &auth,
+            &caller,
+            JoinSpaceInput {
+                name: "Alpha renamed".into(),
+                join_code: prompt.join_code,
+                target_space: Some(prompt.space.id),
+                rename_of: None,
+            },
+            None,
+        )
+        .await
+        .err()
+        .context("deleted tenant join")?;
+        let problem = lorebay_problem::Problem::from(refused);
+        assert_eq!(
+            (
+                problem.code.code,
+                problem.code.status,
+                problem.code.exit_code
+            ),
+            ("not_found.generic", 404, 4)
+        );
+        assert_eq!(problem.detail, "It doesn't exist or you don't have access.");
+        let refused =
+            lorebay_core::list_spaces(&auth.library, &owner, PageOptions::new(None, None)?)
+                .await
+                .err()
+                .context("deleted tenant read")?;
+        let problem = lorebay_problem::Problem::from(lorebay_auth::NamedAgentError::from(refused));
+        assert_eq!(
+            (
+                problem.code.code,
+                problem.code.status,
+                problem.code.exit_code
+            ),
+            ("not_found.generic", 404, 4)
+        );
+        assert_eq!(problem.detail, "It doesn't exist or you don't have access.");
         Ok(())
     })
     .await
@@ -256,7 +309,7 @@ async fn session_work_pages(
             expected_calls
         );
         assert_eq!(starting["spaces"].as_array().context("spaces")?.len(), 2);
-        assert_eq!(starting["spaces_next_cursor"], Value::Null);
+        assert!(starting.get("spaces_next_cursor").is_none());
         for (space, work) in starting["spaces"]
             .as_array()
             .context("spaces")?
@@ -427,6 +480,11 @@ async fn assert_join_event_facts(
             "agent.renamed"
         ]
     );
+    for event in &joins[..3] {
+        assert_eq!(event.metadata["member_state"], "active");
+        assert!(event.refs.space_id.is_some());
+        assert!(event.refs.record.is_some());
+    }
     let renamed = joins.last().context("rename occurrence")?;
     assert_eq!(
         renamed
@@ -498,6 +556,22 @@ async fn decline_event_flow(
             .collect::<Vec<_>>(),
         ["member.joined", "agent.declined", "member.removed"]
     );
+    assert_eq!(events[0].metadata["member_state"], "pending");
+    assert_eq!(events[2].metadata["before"], json!({"state":"pending"}));
+    assert_eq!(events[2].metadata["after"], json!({"state":"declined"}));
+    for event in &events {
+        assert_eq!(event.refs.space_id, Some(space));
+        assert_eq!(
+            event
+                .refs
+                .record
+                .as_ref()
+                .context("agent ref")?
+                .id
+                .to_string(),
+            agent
+        );
+    }
     assert_eq!(
         events[1].recipients,
         [uuid::Uuid::parse_str(owner.person_id())?]
@@ -929,7 +1003,7 @@ async fn rename_preserves_work(
     )
     .await?;
     let other = get_space_join_prompt(&auth.library, &owner, &other.id).await?;
-    response_json(
+    let refused = response_json(
         auth_request(
             auth,
             Method::POST,
@@ -938,9 +1012,11 @@ async fn rename_preserves_work(
             Some(token(first)?),
         )
         .await?,
-        StatusCode::NOT_FOUND,
+        StatusCode::UNPROCESSABLE_ENTITY,
     )
     .await?;
+    assert_eq!(refused["code"], "validation.failed");
+    assert_eq!(refused["exit_code"], 2);
     harness.take_records();
     response_json(
         auth_request(
@@ -1251,8 +1327,9 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         // A later decline occurrence makes the prefix include the repeated OK too.
         decline_event_flow(&auth, &owner, token(&tool)?, alpha).await?;
         let team_space = uuid::Uuid::parse_str(&prompt.space.id)?;
-        let events = wait_for_events(auth.database.connection(), 3, |event| {
-            event.refs.space_id == Some(team_space) && event.operation == "OkAgent"
+        let events = wait_for_events(auth.database.connection(), 4, |event| {
+            event.refs.space_id == Some(team_space)
+                && matches!(event.operation.as_str(), "JoinSpace" | "OkAgent")
         })
         .await?;
         let kinds = events
@@ -1261,8 +1338,28 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
             .collect::<Vec<_>>();
         assert_eq!(
             kinds,
-            ["agent.ok_given", "agent.ok_given", "member.changed"]
+            [
+                "member.joined",
+                "agent.ok_given",
+                "agent.ok_given",
+                "member.changed"
+            ]
         );
+        assert_eq!(events[0].metadata["member_state"], "pending");
+        assert_eq!(events[3].metadata["before"], json!({"state":"pending"}));
+        assert_eq!(events[3].metadata["after"], json!({"state":"active"}));
+        for event in &events {
+            assert_eq!(
+                event
+                    .refs
+                    .record
+                    .as_ref()
+                    .context("agent ref")?
+                    .id
+                    .to_string(),
+                alpha
+            );
+        }
         approval_departures(&harness, &mut auth, (&person, &tool), &prompt)
             .await
             .context("approval departures")?;
@@ -1409,18 +1506,21 @@ async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()
         let rotated = rotate_space_join_code(&auth.library, &owner, "team").await?;
         let rename = response_json(auth_request(&auth, Method::POST,
             &format!("/namespaces/org-a/spaces/{}/join",prompt.space.id),
-            json!({"name":"Rotated rename","code":prompt.join_code,"rename_of":first["agent"]["id"]}),Some(token(&tool)?)).await?, StatusCode::UNPROCESSABLE_ENTITY).await?;
+            json!({"name":"Rotated rename","code":prompt.join_code,"rename_of":first["agent"]["id"]}),Some(token(&tool)?)).await?, StatusCode::CONFLICT).await?;
         assert_eq!(rename["code"], "space.join_code_invalid");
+        assert_eq!(rename["exit_code"], 1);
+        assert!(rename["detail"].as_str().context("recovery")?.contains("Copy the join prompt again"));
 
         let bad = join(
             &auth,
             token(&tool)?,
             (&prompt.space.id, &prompt.join_code),
             "Alpha",
-            StatusCode::UNPROCESSABLE_ENTITY,
+            StatusCode::CONFLICT,
         )
         .await?;
         assert_eq!(bad["code"], "space.join_code_invalid");
+        assert_eq!(bad["exit_code"], 1);
         let repeat = join(
             &auth,
             token(&tool)?,
@@ -1707,7 +1807,7 @@ async fn removed_membership_refuses_rename(
             .err()
             .context("removed agent must not be re-admitted by rename")?
             .code(),
-        "not_found.generic"
+        "validation.failed"
     );
     let roster = lorebay_core::list_space_members(
         &auth.library,
@@ -2808,8 +2908,8 @@ async fn lead_approval_departure(
         passed.details.status,
         lorebay_core::PersonRequestStatus::Pending
     );
-    let join = passed.details.agent_join.context("pending join")?;
-    assert_eq!(join.waiting_on.as_slice(), from_ref(&owner.person_id));
+    let admission = passed.details.agent_join.context("pending join")?;
+    assert_eq!(admission.waiting_on.as_slice(), from_ref(&owner.person_id));
     assert_eq!(
         passed
             .details
@@ -2842,6 +2942,62 @@ async fn lead_approval_departure(
         .await?["state"],
         "active"
     );
+    let id = pending["agent"]["id"].as_str().context("agent")?;
+    let refused = lorebay_core::remove_agent(
+        &auth.library,
+        &sponsor,
+        &team.space.id,
+        &lorebay_core::list_space_members(
+            &auth.library,
+            &owner,
+            &team.space.id,
+            PageOptions::new(None, None)?,
+        )
+        .await?
+        .items
+        .iter()
+        .find(|row| row.username == "alice" && row.agent_id.is_some())
+        .and_then(|row| row.agent_id.clone())
+        .context("owner agent")?,
+        true,
+    )
+    .await;
+    assert!(refused.is_err());
+    let problem = refused
+        .err()
+        .context("non-sponsor removal")?
+        .problem()
+        .context("public refusal")?;
+    assert_eq!(
+        (
+            problem.code.code,
+            problem.code.status,
+            problem.code.exit_code
+        ),
+        ("access.role_not_allowed", 403, 1)
+    );
+    assert_eq!(
+        problem.detail,
+        "The space role does not allow this operation"
+    );
+    lorebay_core::remove_space_member(&auth.library, &owner, &team.space.id, "eve").await?;
+    let refused = join(
+        auth,
+        token(&tool)?,
+        (&team.space.id, &team.join_code),
+        "Lead-checked agent",
+        StatusCode::FORBIDDEN,
+    )
+    .await?;
+    assert_eq!(refused["code"], "space.sponsor_removed");
+    assert_eq!(refused["exit_code"], 1);
+    assert!(
+        refused["detail"]
+            .as_str()
+            .context("sponsor recovery")?
+            .contains("add them back")
+    );
+    assert_eq!(start(auth, token(&tool)?, "").await?["agent"]["id"], id);
     assert!(sponsor.person_id != owner.person_id);
     Ok(())
 }
