@@ -88,7 +88,8 @@ async fn web_api_refusal(
             caller_error @ (CallerError::AccountDeleted
             | CallerError::CliSignInEnded { .. }
             | CallerError::SessionEnded
-            | CallerError::AgentSignInEnded { .. }),
+            | CallerError::AgentSignInEnded { .. }
+            | CallerError::AgentSponsorDeparted(_)),
         ) => return Some(WebApiError::from(caller_error).into_response()),
         Ok(other) => anyhow::Error::from(other),
         Err(error) => error,

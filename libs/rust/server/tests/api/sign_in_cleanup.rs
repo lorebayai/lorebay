@@ -1165,7 +1165,7 @@ async fn approve_input(auth: &AuthState, input: Value, bearer: &str) -> Result<S
         .into_owned())
 }
 
-async fn exchange_code(auth: &AuthState, client: &str, code: &str) -> Result<Value> {
+pub(super) async fn exchange_code(auth: &AuthState, client: &str, code: &str) -> Result<Value> {
     credential_body(
         credential_request(
             auth,
@@ -1188,7 +1188,7 @@ async fn exchange_code(auth: &AuthState, client: &str, code: &str) -> Result<Val
     .await
 }
 
-async fn sign_in_session(auth: &AuthState) -> Result<Value> {
+pub(super) async fn sign_in_session(auth: &AuthState) -> Result<Value> {
     credential_body(
         credential_request_with_device(
             auth,
