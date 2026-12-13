@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::error::Error as StdError;
 
 use axum::Json;
@@ -50,6 +51,8 @@ pub(super) enum OAuthError {
     RateLimited(u64),
     #[error("{}", SERVER_TIMEOUT.title)]
     Timeout,
+    #[error("{0}")]
+    TooManySignIns(String),
     #[error("unsupported grant type")]
     UnsupportedGrantType,
 }
@@ -99,6 +102,7 @@ impl From<TokenError> for OAuthError {
             TokenError::Device(error) => error.into(),
             TokenError::InvalidGrant => Self::InvalidGrant,
             TokenError::InvalidTarget => Self::InvalidTarget,
+            TokenError::TooManySignIns(detail) => Self::TooManySignIns(detail),
             error => Self::internal(&error, "OAuth token operation failed"),
         }
     }
@@ -155,60 +159,69 @@ impl OAuthError {
         }
     }
 
-    fn details(&self) -> (StatusCode, &'static str, &'static str) {
-        match *self {
-            Self::AccountDeleted => (
+    fn details(&self) -> (StatusCode, &'static str, Cow<'_, str>) {
+        match self {
+            Self::AccountDeleted => static_details(
                 StatusCode::BAD_REQUEST,
                 "invalid_grant",
                 "This account was deleted.",
             ),
             Self::DeviceRateLimited(_) => device_rate_limit_details(),
-            Self::Device(code, description) => (StatusCode::BAD_REQUEST, code, description),
-            Self::InvalidDeviceRequest(status) => (
-                status,
+            Self::Device(code, description) => {
+                static_details(StatusCode::BAD_REQUEST, code, description)
+            }
+            Self::InvalidDeviceRequest(status) => static_details(
+                *status,
                 "invalid_request",
                 "Expected a form-encoded device authorization request with client_id.",
             ),
-            Self::Internal => (
+            Self::Internal => static_details(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "server_error",
                 "An internal error occurred.",
             ),
-            Self::InvalidClientMetadata => (
+            Self::InvalidClientMetadata => static_details(
                 StatusCode::BAD_REQUEST,
                 "invalid_client_metadata",
                 "Unsupported or invalid client metadata.",
             ),
             Self::InvalidRedirectUri => invalid_redirect_uri_details(),
             Self::InvalidGrant => invalid_grant_details(),
-            Self::InvalidRequest(status) => (
-                status,
+            Self::InvalidRequest(status) => static_details(
+                *status,
                 "invalid_client_metadata",
                 "Expected a JSON client registration object.",
             ),
-            Self::InvalidTarget => (
+            Self::InvalidTarget => static_details(
                 StatusCode::BAD_REQUEST,
                 "invalid_target",
                 "The resource must be a namespace MCP URL or the API base URL.",
             ),
-            Self::InvalidTokenRequest(status) => (
-                status,
+            Self::InvalidTokenRequest(status) => static_details(
+                *status,
                 "invalid_request",
                 "Expected a form-encoded token request with the required parameters.",
             ),
-            Self::MethodNotAllowed => (
+            Self::MethodNotAllowed => static_details(
                 StatusCode::METHOD_NOT_ALLOWED,
                 "invalid_request",
                 "The request method is not supported.",
             ),
-            Self::NotFound => (StatusCode::NOT_FOUND, "not_found.generic", "Not found"),
+            Self::NotFound => {
+                static_details(StatusCode::NOT_FOUND, "not_found.generic", "Not found")
+            }
             Self::RateLimited(_) => registration_rate_limit_details(),
-            Self::UnsupportedGrantType => (
+            Self::Timeout => timeout_details(),
+            Self::TooManySignIns(detail) => (
+                StatusCode::BAD_REQUEST,
+                "invalid_grant",
+                Cow::Borrowed(detail.as_str()),
+            ),
+            Self::UnsupportedGrantType => static_details(
                 StatusCode::BAD_REQUEST,
                 "unsupported_grant_type",
                 "The grant type is not supported.",
             ),
-            Self::Timeout => timeout_details(),
         }
     }
 }
@@ -249,24 +262,32 @@ pub fn no_store_headers() -> [(header::HeaderName, &'static str); 2] {
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct ErrorResponse {
+struct ErrorResponse<'a> {
     error: &'static str,
-    error_description: &'static str,
+    error_description: Cow<'a, str>,
 }
 
-fn timeout_details() -> (StatusCode, &'static str, &'static str) {
+fn static_details(
+    status: StatusCode,
+    code: &'static str,
+    description: &'static str,
+) -> (StatusCode, &'static str, Cow<'static, str>) {
+    (status, code, Cow::Borrowed(description))
+}
+
+fn timeout_details() -> (StatusCode, &'static str, Cow<'static, str>) {
     (
         StatusCode::from_u16(SERVER_TIMEOUT.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
         SERVER_TIMEOUT.code,
-        SERVER_TIMEOUT.title,
+        Cow::Borrowed(SERVER_TIMEOUT.title),
     )
 }
 
-fn device_rate_limit_details() -> (StatusCode, &'static str, &'static str) {
+fn device_rate_limit_details() -> (StatusCode, &'static str, Cow<'static, str>) {
     (
         StatusCode::TOO_MANY_REQUESTS,
         "slow_down",
-        "Too many device sign-in attempts; retry after the indicated wait.",
+        Cow::Borrowed("Too many device sign-in attempts; retry after the indicated wait."),
     )
 }
 
@@ -280,26 +301,28 @@ impl From<TenantError> for OAuthError {
     }
 }
 
-fn registration_rate_limit_details() -> (StatusCode, &'static str, &'static str) {
+fn registration_rate_limit_details() -> (StatusCode, &'static str, Cow<'static, str>) {
     (
         StatusCode::TOO_MANY_REQUESTS,
         "slow_down",
-        "Too many registration attempts; retry after the indicated wait.",
+        Cow::Borrowed("Too many registration attempts; retry after the indicated wait."),
     )
 }
 
-fn invalid_redirect_uri_details() -> (StatusCode, &'static str, &'static str) {
+fn invalid_redirect_uri_details() -> (StatusCode, &'static str, Cow<'static, str>) {
     (
         StatusCode::BAD_REQUEST,
         "invalid_redirect_uri",
-        "Redirect URIs must use HTTPS or HTTP on loopback, without credentials or fragments.",
+        Cow::Borrowed(
+            "Redirect URIs must use HTTPS or HTTP on loopback, without credentials or fragments.",
+        ),
     )
 }
 
-fn invalid_grant_details() -> (StatusCode, &'static str, &'static str) {
+fn invalid_grant_details() -> (StatusCode, &'static str, Cow<'static, str>) {
     (
         StatusCode::BAD_REQUEST,
         "invalid_grant",
-        "The authorization grant is invalid, expired or belongs to another client.",
+        Cow::Borrowed("The authorization grant is invalid, expired or belongs to another client."),
     )
 }

@@ -1,8 +1,10 @@
+use axum::http::StatusCode;
 use std::net::IpAddr;
 use std::slice;
 use uuid::Uuid;
 
 use lorebay_core::{Person, Tenant, TenantError, VendorMark, tenants_by_id};
+use lorebay_http::{Claim, FreshRun, IdempotencyError, KeyedWrite, RecordedOutcome, claim_write};
 use lorebay_types::{Secret, sha256_hex, unix_millis};
 use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseTransaction, Set, TransactionTrait};
 use thiserror::Error;
@@ -18,7 +20,7 @@ use crate::AuthState;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::oauth_code::ActiveModel;
 use crate::repository::OAuthClientRepository;
-use crate::repository::agent_sign_in::PostsSetBy;
+use crate::repository::agent_sign_in::{AgentSignInRepository, PostsSetBy};
 use crate::repository::oauth_code::OauthCodeRepository;
 
 pub(crate) const CLI_CLIENT_ID: &str = "lorebay-cli";
@@ -40,6 +42,8 @@ pub(crate) enum AuthorizationError {
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
     #[error(transparent)]
+    Idempotency(#[from] IdempotencyError),
+    #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("Invalid authorization parameter")]
     InvalidParameter(&'static str),
@@ -51,6 +55,8 @@ pub(crate) enum AuthorizationError {
     PostsRequired,
     #[error(transparent)]
     Tenant(#[from] TenantError),
+    #[error("Too many connected tools")]
+    TooManySignIns { limit: u32, namespace: String },
     #[error("Unauthorized")]
     Unauthorized,
 }
@@ -138,12 +144,19 @@ pub(crate) async fn read_sign_in_request(
         .build())
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct AuthorizationOutcome {
+    pub status: StatusCode,
+    pub redirect: Option<Secret<String>>,
+}
+
 pub(crate) async fn decide_authorization(
     state: &AuthState,
     caller: &VerifiedCaller,
     input: AuthorizationInput,
     decision: AuthorizationDecision,
-) -> Result<Secret<String>, AuthorizationError> {
+    keyed: Option<&KeyedWrite>,
+) -> Result<AuthorizationOutcome, AuthorizationError> {
     let caller = caller.person()?;
     let account_id = require_stored_id(&caller.account_id)?;
     let read = state.database.connection().begin().await?;
@@ -158,43 +171,146 @@ pub(crate) async fn decide_authorization(
         return Err(AuthorizationError::NotFound);
     }
     let transaction = state.database.begin_write().await?;
-    let link = lock_account_link(&transaction, account_id, &tenant_id).await?;
-    OAuthClientRepository::new(&transaction)
-        .lock_client_id(&input.client_id)
-        .await?;
-    let details = client_details(&transaction, &input).await?;
-    let response = match decision {
-        AuthorizationDecision::Approve => {
-            active_linked_person(&transaction, &tenant_id, link)
+    let outcome = run_authorization_write(
+        state,
+        &transaction,
+        (&caller.account_id, account_id, &tenant_id),
+        &input,
+        (decision, keyed),
+    )
+    .await;
+    match outcome {
+        Ok(result) => {
+            state.database.commit_write(transaction).await?;
+            Ok(result)
+        }
+        Err(error) => {
+            let _ = transaction.rollback().await;
+            Err(error)
+        }
+    }
+}
+
+async fn run_authorization_write(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    (account, account_id, tenant_id): (&str, Uuid, &str),
+    input: &AuthorizationInput,
+    (decision, keyed): (AuthorizationDecision, Option<&KeyedWrite>),
+) -> Result<AuthorizationOutcome, AuthorizationError> {
+    let run = match claim_authorization_write(transaction, keyed).await? {
+        AuthorizationClaim::Recorded(status) => {
+            let link = lock_account_link(transaction, account_id, tenant_id).await?;
+            active_linked_person(transaction, tenant_id, link)
                 .await?
                 .ok_or(AuthorizationError::Unauthorized)?;
-            let oauth_client_id = details.oauth_client_id;
-            let (posts, posts_source) = match (input.posts, details.posts) {
-                (Some(posts), _) => (posts, PostsSetBy::Person),
-                (None, Some(posts)) => (posts, PostsSetBy::Tool),
-                (None, None) => return Err(AuthorizationError::PostsRequired),
-            };
-            let target = TargetAgent::builder()
-                .client_id(oauth_client_id)
-                .tenant_id(require_stored_id(&tenant_id)?)
-                .posts(posts)
-                .posts_source(posts_source)
-                .build();
+            return Ok(AuthorizationOutcome {
+                status,
+                redirect: None,
+            });
+        }
+        AuthorizationClaim::Fresh(run) => run,
+    };
+    let link = lock_account_link(transaction, account_id, tenant_id).await?;
+    OAuthClientRepository::new(transaction)
+        .lock_client_id(&input.client_id)
+        .await?;
+    let details = client_details(transaction, input).await?;
+    let (status, response) = match decision {
+        AuthorizationDecision::Approve => {
+            active_linked_person(transaction, tenant_id, link)
+                .await?
+                .ok_or(AuthorizationError::Unauthorized)?;
+            let target =
+                approve_target(state, transaction, (account_id, tenant_id), input, details).await?;
             let code = issue_code(
-                &transaction,
-                &caller.account_id,
-                &input,
+                transaction,
+                account,
+                input,
                 target,
                 unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
             )
             .await?;
-            ("code", code)
+            (StatusCode::CREATED, ("code", code))
         }
-        AuthorizationDecision::Decline => ("error", Secret::from("access_denied".to_owned())),
+        AuthorizationDecision::Decline => (
+            StatusCode::OK,
+            ("error", Secret::from("access_denied".to_owned())),
+        ),
     };
-    let redirect = redirect_url(&input, state.bases.api.as_str(), response)?;
-    state.database.commit_write(transaction).await?;
-    Ok(redirect)
+    let redirect = redirect_url(input, state.bases.api.as_str(), response)?;
+    if let Some(run) = run {
+        run.record(
+            transaction,
+            &RecordedOutcome {
+                status: status.as_u16(),
+                result_ids: Vec::new(),
+            },
+        )
+        .await?;
+    }
+    Ok(AuthorizationOutcome {
+        status,
+        redirect: Some(redirect),
+    })
+}
+
+enum AuthorizationClaim {
+    Fresh(Option<FreshRun>),
+    Recorded(StatusCode),
+}
+
+async fn claim_authorization_write(
+    transaction: &DatabaseTransaction,
+    keyed: Option<&KeyedWrite>,
+) -> Result<AuthorizationClaim, AuthorizationError> {
+    let Some(write) = keyed else {
+        return Ok(AuthorizationClaim::Fresh(None));
+    };
+    match claim_write(transaction, write).await? {
+        Claim::Fresh(run) => Ok(AuthorizationClaim::Fresh(Some(run))),
+        Claim::Recorded(outcome) => Ok(AuthorizationClaim::Recorded(
+            StatusCode::from_u16(outcome.status)
+                .map_err(|error| AuthorizationError::Internal(error.into()))?,
+        )),
+    }
+}
+
+async fn approve_target(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    (account_id, tenant_id): (Uuid, &str),
+    input: &AuthorizationInput,
+    details: AuthorizationDetails,
+) -> Result<TargetAgent, AuthorizationError> {
+    let (posts, posts_source) = match (input.posts, details.posts) {
+        (Some(posts), _) => (posts, PostsSetBy::Person),
+        (None, Some(posts)) => (posts, PostsSetBy::Tool),
+        (None, None) => return Err(AuthorizationError::PostsRequired),
+    };
+    let tenant_uuid = require_stored_id(tenant_id)?;
+    let live_count = AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .count_non_ended_for_account_tenant(account_id, tenant_uuid)
+        .await?;
+    if live_count >= u64::from(state.config.agent_sign_in_limit) {
+        let namespace = tenants_by_id(transaction, slice::from_ref(&tenant_id.to_owned()))
+            .await?
+            .remove(tenant_id)
+            .ok_or(AuthorizationError::InvalidTarget)?
+            .name;
+        return Err(AuthorizationError::TooManySignIns {
+            limit: state.config.agent_sign_in_limit,
+            namespace,
+        });
+    }
+    Ok(TargetAgent::builder()
+        .client_id(details.oauth_client_id)
+        .tenant_id(tenant_uuid)
+        .posts(posts)
+        .posts_source(posts_source)
+        .build())
 }
 
 async fn resolve_authorized_tenant(

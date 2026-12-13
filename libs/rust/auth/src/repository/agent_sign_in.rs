@@ -1,7 +1,7 @@
 use sea_orm::sea_query::LockType;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveActiveEnum,
-    EntityTrait, EnumIter, QueryFilter, QueryOrder, QuerySelect,
+    EntityTrait, EnumIter, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -50,6 +50,19 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .limit(limit)
             .find_also_related(oauth_client::Entity)
             .all(self.connection)
+            .await
+    }
+
+    pub async fn count_non_ended_for_account_tenant(
+        &self,
+        account_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<u64, DbErr> {
+        Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::EndedAt.is_null())
+            .count(self.connection)
             .await
     }
 

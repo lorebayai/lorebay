@@ -4,10 +4,7 @@ use axum::{
     http::StatusCode,
 };
 use lorebay_core::{PageOptions, SpaceError, resolve_caller_namespace as read_namespace};
-use lorebay_http::{
-    IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
-    IdempotencyKey, Page, PageQuery, RouteCall,
-};
+use lorebay_http::{IdempotencyKey, Page, PageQuery, RouteCall};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
@@ -19,7 +16,8 @@ use crate::domain::agents::{self, Agent, AgentError};
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::named_agents::{self, AgentControl, JoinSpaceInput, NamedAgentError, NamedJoin};
 use crate::problem::{
-    AuthProblem, SPACE_SLUG_TAKEN, field_problem, internal_problem, not_found_problem,
+    AuthProblem, SPACE_SLUG_TAKEN, field_problem, idempotency_problem, internal_problem,
+    not_found_problem,
 };
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -524,17 +522,6 @@ fn space_failure_problem(error: SpaceError) -> AuthProblem {
             .into(),
         error => internal_problem(&error, "space operation failed").into(),
     }
-}
-
-fn idempotency_problem(error: IdempotencyError) -> AuthProblem {
-    let detail = error.to_string();
-    let code = match error {
-        IdempotencyError::InProgress => IDEMPOTENCY_IN_PROGRESS,
-        IdempotencyError::KeyExpired => IDEMPOTENCY_KEY_EXPIRED,
-        IdempotencyError::KeyReused => IDEMPOTENCY_KEY_REUSED,
-        error => return internal_problem(&error, "join idempotency failed").into(),
-    };
-    Problem::builder().code(code).detail(detail).build().into()
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
