@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { expect, type Page } from "@playwright/test";
-import type { Discovery } from "@lorebay/web/api";
+import { listNamespaces, type Discovery } from "@lorebay/web/api";
 
 import { at, sameAddress } from "./address";
 import { listedCapabilities, type Capability } from "./capabilities";
@@ -9,7 +9,7 @@ import type { CliResult } from "./cli";
 import { needs, test, type Session } from "./fixtures";
 import type { Agent, ToolResult } from "./mcp";
 import { CliCodePage } from "./pages/cli-code";
-import { expectLinkNotice } from "./pages/notices";
+import { expectGenericPage, expectLinkNotice } from "./pages/notices";
 import { Shell } from "./pages/shell";
 import { SignInPage } from "./pages/sign-in";
 import type { Org, Person } from "./target";
@@ -344,4 +344,138 @@ export async function openInbox(
   await page.goto(address.href);
   await page.waitForURL((url) => sameAddress(url, address));
   await expectInboxOpens(page, web, namespaceName);
+}
+
+/** Opens a namespace's Inbox address and expects the generic page at that address. */
+export async function openUnavailableInbox(
+  page: Page,
+  web: string,
+  namespace: string,
+): Promise<void> {
+  const address = inboxAddress(web, namespace);
+  await page.goto(address.href);
+  await page.waitForURL((url) => sameAddress(url, address));
+  await expectGenericPage(page);
+}
+
+/** Whether the sign-in page links to Sign up for people without a setup link. */
+export function signUpOffered(discovery: Discovery): boolean {
+  if (!needsAll("surface.sign_up", "sign_up")) return false;
+  const policy = discovery.capabilities.sign_up;
+  return policy === "open" || policy === "allowlist";
+}
+
+/** Expects a signed-out browser at the Inbox, a page that needs a sign-in, to land on sign-in returning to it. */
+export async function expectSignInRequired(
+  page: Page,
+  web: string,
+): Promise<void> {
+  await new SignInPage(page, web).expectRedirectFrom(at(web, "inbox"));
+}
+
+/** Expects an HTTP answer to be a refusal: a 4xx status. */
+export function httpRefusal(status: number): void {
+  expect(status).toBeGreaterThanOrEqual(400);
+  expect(status).toBeLessThan(500);
+}
+
+/** A person's profile as the Web API reads it, with an email change that waits for its link. */
+export interface ProfileRecord {
+  readonly name: string;
+  readonly username: string;
+  readonly email: string | null;
+  readonly email_change: {
+    readonly new_address: string;
+    readonly confirmed: readonly string[];
+  } | null;
+}
+
+/** A namespace as the Web API reads it. */
+export interface NamespaceRecord {
+  readonly slug: string;
+  readonly name: string;
+  readonly kind: "org" | "personal";
+}
+
+async function asPerson(
+  discovery: Discovery,
+  session: Session,
+  path: string,
+  init: {
+    readonly method?: string;
+    readonly headers?: Record<string, string>;
+    readonly body?: string;
+  } = {},
+): Promise<Response> {
+  return fetch(at(discovery.bases.api, path), {
+    ...init,
+    redirect: "manual",
+    headers: {
+      ...init.headers,
+      authorization: `Bearer ${await session.cli.accessToken()}`,
+    },
+  });
+}
+
+/** Reads the person's profile, as their CLI sign-in. */
+export async function readProfile(
+  discovery: Discovery,
+  session: Session,
+): Promise<ProfileRecord> {
+  const response = await asPerson(discovery, session, "v1/me/profile");
+  expect(response.status).toBe(200);
+  return (await response.json()) as ProfileRecord;
+}
+
+/** Expects the profile route of a server that hasn't released `profile` to answer 501. */
+export async function expectProfileUnreleased(
+  discovery: Discovery,
+  session: Session,
+): Promise<void> {
+  const response = await asPerson(discovery, session, "v1/me/profile");
+  await response.body?.cancel();
+  expect(response.status).toBe(501);
+}
+
+/** Sends a profile change as the person's CLI sign-in, and gives the answer's status. */
+export async function changeProfile(
+  discovery: Discovery,
+  session: Session,
+  change: { readonly username: string } | { readonly email: string },
+): Promise<number> {
+  const response = await asPerson(discovery, session, "v1/me/profile", {
+    method: "PATCH",
+    headers: {
+      "content-type": "application/json",
+      "idempotency-key": randomUUID(),
+    },
+    body: JSON.stringify(change),
+  });
+  await response.body?.cancel();
+  return response.status;
+}
+
+/** Finds a namespace in the account's list, which spans the CLI sign-in's selected namespace and the account's other memberships. */
+export async function readNamespace(
+  discovery: Discovery,
+  session: Session,
+  slug: string,
+): Promise<NamespaceRecord> {
+  const listPath = listNamespaces.path.slice(1);
+  let cursor: string | null = null;
+  do {
+    const path =
+      cursor === null
+        ? listPath
+        : `${listPath}?${new URLSearchParams({ cursor })}`;
+    const response = await asPerson(discovery, session, path);
+    expect(response.status).toBe(200);
+    const page = listNamespaces.answer.parse(await response.json());
+    const record = page.items.find((item) => item.slug === slug);
+    if (record) {
+      return { slug: record.slug, name: record.name, kind: record.kind };
+    }
+    cursor = page.next_cursor;
+  } while (cursor !== null);
+  throw new Error(`The account's namespace list has no entry for "${slug}"`);
 }

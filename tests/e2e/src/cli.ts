@@ -1,4 +1,6 @@
 import { execFile, spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 
@@ -25,6 +27,8 @@ export interface CliResult {
 export interface Cli {
   /** Runs `lorebay <args> --json`. */
   run(...args: string[]): Promise<CliResult>;
+  /** The access token of the CLI's newest sign-in. */
+  accessToken(): Promise<string>;
 }
 
 /** The executable, its home folder and the authority it trusts. */
@@ -83,6 +87,15 @@ function readExit(
 
 export function cliFor(setup: CliSetup): Cli {
   return {
+    // The CLI prints no token, so this reads the file `lorebay login` writes.
+    async accessToken() {
+      const credentials = JSON.parse(
+        await readFile(join(setup.home, "credentials.json"), "utf8"),
+      ) as { readonly sign_ins: readonly { readonly access_token: string }[] };
+      const newest = credentials.sign_ins.at(-1);
+      if (!newest) throw new Error("The CLI holds no sign-in; run logIn first");
+      return newest.access_token;
+    },
     async run(...args) {
       try {
         const { stdout } = await run(setup.executable, [...args, "--json"], {

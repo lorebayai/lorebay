@@ -13,7 +13,11 @@ export class Shell {
 
   /** Expects the area rail to name the namespace the page is in. */
   async expectNamespace(name: string): Promise<void> {
-    await expect(this.areas().getByText(name, { exact: true })).toBeVisible();
+    const areas = this.areas();
+    const header = areas.getByTitle(name, { exact: true });
+    await expect(
+      header.and(areas.getByText(name, { exact: true })),
+    ).toBeVisible();
   }
 
   /** Expects the page to stand outside the shell. */

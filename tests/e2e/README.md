@@ -3,12 +3,14 @@
 The end-to-end suite, on Playwright Test. Journeys reach a Lorebay server
 only through a `Target`, which holds what discovery can't say: the surface
 bases, the CLI under test, the trusted authority, the mailbox, the
-capabilities the server must publish, its timers, and a way to make an org.
+capabilities the server must publish, its timers, and ways to make an org
+and to rename one.
 A host's own suite builds its config with `coreConfig` and writes its
 journeys with this package's `test`. The `lorebayd` target starts this
 checkout's `lorebayd` and `@lorebay/app` for a run, with people from a
-generated users file. The package also holds the story sweep, which opens
-every story of both Storybooks in Chromium.
+generated users file, and another pair for each org a journey asks to have
+on a server of its own. The package also holds the story sweep, which
+opens every story of both Storybooks in Chromium.
 
 ## Usage
 
@@ -46,6 +48,7 @@ Run on a disposable Postgres 18 container with Bash.
 
   timeout 60 sh -c 'until docker exec "$1" pg_isready -q -h 127.0.0.1; do sleep 1; done' \
     sh "$cid" || exit $?
+  docker exec "$cid" createdb -U postgres own || exit $?
   binding=$(docker port "$cid" 5432/tcp) || exit $?
   port=${binding#127.0.0.1:}
   if [[ $binding != 127.0.0.1:* || ! $port =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
@@ -53,9 +56,12 @@ Run on a disposable Postgres 18 container with Bash.
     exit 1
   fi
 
-  DATABASE_URL="postgres://postgres:journeys@127.0.0.1:$port/postgres" moon run tests/e2e:journeys
+  url="postgres://postgres:journeys@127.0.0.1:$port"
+  DATABASE_URL="$url/postgres" LOREBAY_E2E_OWN_DATABASE_URL="$url/own" moon run tests/e2e:journeys
 )
 ```
+
+If a worker is killed outright, use `lsof -nP -iTCP -sTCP:LISTEN` to find its leftover daemon and app on the run's own-org ports starting at `LOREBAY_E2E_PORT + 4`, then stop each with `kill -TERM <pid>`.
 
 The story sweep builds both Storybooks, then opens every story:
 
@@ -73,8 +79,9 @@ pnpm exec playwright test --config stories.config.ts --last-failed
 
 | Variable | Default | Values |
 | --- | --- | --- |
-| `LOREBAY_E2E_PORT` | `47180` | The first of four consecutive loopback ports the journeys' server and app take |
+| `LOREBAY_E2E_PORT` | `47180` | The first of eight consecutive loopback ports, up to 65528 (four for the journeys' server and app, four for an org of its own) |
 | `DATABASE_URL` | SQLite in the run's folder | A disposable, empty Postgres 18 database. The journeys' server writes to it at startup. |
+| `LOREBAY_E2E_OWN_DATABASE_URL` | none | A second empty database on `DATABASE_URL`'s server, for an org of its own. Required with `DATABASE_URL`. Without `DATABASE_URL`, that org runs on SQLite. |
 
 ## Invariants
 
