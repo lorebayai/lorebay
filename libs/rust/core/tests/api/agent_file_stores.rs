@@ -7,11 +7,12 @@ use futures_util::TryStreamExt;
 use lorebay_core::{
     AgentFileError, AgentFileName, AgentFileStore, AgentFileSummary, AgentFileText,
     AgentFileTextError, ByteRange, CallTarget, Caller, CreatedTask, FileAt, FileStreams,
-    LibraryState, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions, STORE_SIZE_LIMIT,
+    LibraryState, NewSpace, PART_MIN_SIZE, PART_SIZE_LIMIT, PageOptions, STORE_SIZE_LIMIT, Space,
     SpaceFileFilters, StartedAgentFile, StorePart, StoreReport, TargetKind, TenantDetails,
-    TenantKind, WriteOperation, authorize_repeat, change_tenant, create_space, create_task,
-    delete_agent_file, delete_task, delete_tenant, list_space_files, put_agent_file_part,
-    read_space_file, read_started_agent_file, read_task, report_agent_file, tenants_by_id,
+    TenantKind, WriteOperation, authorize_repeat, change_tenant, create_space,
+    create_space_as_owner, create_task, delete_agent_file, delete_task, delete_tenant,
+    list_space_files, put_agent_file_part, read_space_file, read_started_agent_file, read_task,
+    report_agent_file, tenants_by_id,
 };
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{
@@ -23,8 +24,8 @@ use sea_orm::TransactionTrait;
 use tokio::time::{sleep, timeout};
 
 use super::helpers::{
-    Fixture, Gates, Records, SPACE, TENANT_ID, new_task, target, with_blob_stores, with_postgres,
-    with_sqlite,
+    Fixture, Gates, Records, RefuseRead, SPACE, TENANT_ID, assert_read_refusal, new_task, target,
+    with_blob_stores, with_postgres, with_sqlite,
 };
 use support::{
     FixedClock, LostPart, StoreFixture, StoresRecorded, body, bytes, data, download, erase_scope,
@@ -1152,7 +1153,7 @@ async fn assert_space_file_record(
     fixture: &Fixture,
     task: &CreatedTask,
     store: &AgentFileStore,
-) -> Result<(), AgentFileError> {
+) -> anyhow::Result<()> {
     assert!(matches!(
         list_space_files(
             &fixture.state,
@@ -1185,5 +1186,74 @@ async fn assert_space_file_record(
     assert_eq!(page.items[0].files.len(), 1);
     assert_eq!(page.items[0].files[0].file.id, store.id);
     assert_eq!(page.items[0].task.key, task.key);
+    let other = assert_file_read_policy(fixture, &store.id, &detail.space.id).await?;
+    let state = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "list_files",
+            space_id: Some(other.id),
+        })),
+        ..Gates::default()
+    });
+    let error = list_space_files(
+        &state,
+        &fixture.person,
+        &other.slug,
+        PageOptions::new(None, None)?,
+        SpaceFileFilters::default(),
+    )
+    .await
+    .err();
+    let Some(AgentFileError::Caller(error)) = error else {
+        anyhow::bail!("Expected the Host read refusal");
+    };
+    assert_read_refusal(error);
     Ok(())
+}
+
+async fn assert_file_read_policy(
+    fixture: &Fixture,
+    file_id: &str,
+    space_id: &str,
+) -> anyhow::Result<Space> {
+    let other = create_space_as_owner(
+        &fixture.state,
+        &fixture.person,
+        NewSpace::new("Other".into(), "Another readable space".into(), None)?,
+    )
+    .await?;
+    for operation in ["list_files", "get_file"] {
+        for refused_space in [space_id, &other.id] {
+            let state = fixture.state_with(Gates {
+                caller_policy: Some(Arc::new(RefuseRead {
+                    operation,
+                    space_id: Some(refused_space.to_owned()),
+                })),
+                ..Gates::default()
+            });
+            let result = if operation == "list_files" {
+                list_space_files(
+                    &state,
+                    &fixture.person,
+                    SPACE,
+                    PageOptions::new(None, None)?,
+                    SpaceFileFilters::default(),
+                )
+                .await
+                .map(|page| page.items[0].files[0].file.id.clone())
+            } else {
+                read_space_file(&state, &fixture.person, SPACE, file_id)
+                    .await
+                    .map(|detail| detail.file.file.id)
+            };
+            if refused_space == space_id {
+                let Some(AgentFileError::Caller(error)) = result.err() else {
+                    anyhow::bail!("Expected the Host read refusal");
+                };
+                assert_read_refusal(error);
+            } else {
+                assert_eq!(result?, file_id);
+            }
+        }
+    }
+    Ok(other)
 }

@@ -1,20 +1,25 @@
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 
-use futures_util::future::try_join_all;
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, try_join_all};
 use lorebay_core::{
-    Caller, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeInputError, KnowledgeTarget,
-    LibraryState, NewKnowledgeEntry, PageOptions, PersonRequest, PersonRequestContent,
+    Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, KnowledgeChanges,
+    KnowledgeEntry, KnowledgeError, KnowledgeInputError, KnowledgeTarget, LibraryState,
+    NewKnowledgeEntry, NewSpace, PageOptions, PersonRequest, PersonRequestContent,
     PersonRequestError, PersonRequestFilters, PersonRequestRevision, PersonRequestSource,
-    SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters,
-    WriteOperation, approve_person_request, change_knowledge_entry, count_waiting_requests,
-    create_knowledge_entry, list_person_requests, list_waiting_requests, read_knowledge_entry,
-    read_person_request, revise_person_request, submit_person_request,
+    SubmittedPersonRequest, TargetKind, TaskTarget, VersionedKnowledgeTarget,
+    WaitingRequestFilters, WriteOperation, approve_person_request, change_knowledge_entry,
+    count_waiting_requests, create_knowledge_entry, create_space_as_owner, list_person_requests,
+    list_waiting_requests, read_knowledge_entry, read_person_request,
+    read_person_request_by_proposal_id, read_person_request_in_namespace, revise_person_request,
+    submit_person_request,
 };
 use tokio::sync::{Barrier, mpsc};
 
 use super::helpers::{
-    Fixture, Gates, Pause, Records, SPACE, assert_record_refs, next_pid, target as task_target,
-    with_postgres, with_sqlite,
+    Fixture, Gates, Pause, Records, RefuseRead, SPACE, assert_read_refusal, assert_record_refs,
+    next_pid, target as task_target, with_postgres, with_sqlite,
 };
 
 pub(super) use writes::cross_tenant_pass;
@@ -370,6 +375,9 @@ async fn repeated_deletion(fixture: &Fixture) {
     .await
     .unwrap();
     assert_waiting_counts(fixture).await.unwrap();
+    assert_other_space_policy(fixture, &first).await.unwrap();
+    assert_read_policy(fixture, &first).await.unwrap();
+    assert_namespace_key_policy(fixture, &first).await.unwrap();
     let reported = Records::default();
     super::report_task(
         &fixture.recording_state(&reported),
@@ -563,5 +571,182 @@ async fn assert_waiting_counts(fixture: &Fixture) -> Result<(), PersonRequestErr
             .map(|error| error.code()),
         Some("caller.person_only")
     );
+    Ok(())
+}
+
+async fn assert_read_policy(fixture: &Fixture, request: &str) -> anyhow::Result<()> {
+    let (request, space) =
+        read_person_request_by_proposal_id(&fixture.state, &fixture.person, request).await?;
+    let state = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_request",
+            space_id: Some(space.id),
+        })),
+        ..Gates::default()
+    });
+    let caller = &fixture.person;
+    let key = &request.details.key;
+    let id = &request.details.id;
+    let key_read = read_person_request_in_namespace(&state, caller, key).await;
+    let id_read = read_person_request_in_namespace(&state, caller, id).await;
+    let space_read = read_person_request(&state, caller, SPACE, key).await;
+    assert!(matches!(
+        read_person_request_in_namespace(&state, caller, "R-1").await,
+        Err(PersonRequestError::AmbiguousKey)
+    ));
+    let state = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "list_requests",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    let counts = count_waiting_requests(&state, caller).await;
+    let waiting = list_waiting_requests(
+        &state,
+        caller,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await;
+    for error in [
+        key_read.err(),
+        id_read.err(),
+        space_read.err(),
+        counts.err(),
+        waiting.err(),
+    ] {
+        let Some(PersonRequestError::Caller(error)) = error else {
+            anyhow::bail!("Expected the Host read refusal");
+        };
+        assert_read_refusal(error);
+    }
+    Ok(())
+}
+
+struct RequestReadPolicy {
+    calls: Mutex<Vec<(CallOperation, Option<String>)>>,
+    rule: RefuseRead,
+}
+
+impl CallerPolicy for RequestReadPolicy {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a sea_orm::DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        self.rule.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        transaction: &'a sea_orm::DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        async move {
+            let request = match call.target {
+                CallTarget::Object(TargetKind::Request, id) => Some(id.to_owned()),
+                _ => None,
+            };
+            self.calls
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Poisoned policy calls"))?
+                .push((call.operation, request));
+            self.rule.allow(transaction, call).await
+        }
+        .boxed()
+    }
+}
+
+async fn assert_namespace_key_policy(fixture: &Fixture, proposal: &str) -> anyhow::Result<()> {
+    let (request, _) =
+        read_person_request_by_proposal_id(&fixture.state, &fixture.person, proposal).await?;
+    let policy = Arc::new(RequestReadPolicy {
+        calls: Mutex::default(),
+        rule: RefuseRead {
+            operation: "get_request",
+            space_id: None,
+        },
+    });
+    let state = fixture.state_with(Gates {
+        caller_policy: Some(policy.clone()),
+        ..Gates::default()
+    });
+    let ambiguous = read_person_request_in_namespace(&state, &fixture.person, "R-1").await;
+    assert!(
+        matches!(ambiguous, Err(PersonRequestError::AmbiguousKey)),
+        "{ambiguous:?}"
+    );
+    let matched =
+        read_person_request_in_namespace(&state, &fixture.person, &request.details.key).await;
+    let missing = read_person_request_in_namespace(&state, &fixture.person, "R-999999").await;
+    let Some(PersonRequestError::Caller(error)) = matched.err() else {
+        anyhow::bail!("Expected the Host read refusal");
+    };
+    assert_read_refusal(error);
+    let calls = policy
+        .calls
+        .lock()
+        .map_err(|_| anyhow::anyhow!("Poisoned policy calls"))?
+        .clone();
+    assert_eq!(
+        (missing.err().map(|error| error.code()), calls,),
+        (
+            Some("person_request.not_found"),
+            vec![(CallOperation::Read("get_request"), Some(request.details.id))],
+        ),
+        "resolved keys ask once about the request; missing keys answer not found before policy"
+    );
+    Ok(())
+}
+
+async fn assert_other_space_policy(fixture: &Fixture, proposal: &str) -> anyhow::Result<()> {
+    let other = create_space_as_owner(
+        &fixture.state,
+        &fixture.person,
+        NewSpace::new("Other".into(), "Another readable space".into(), None)?,
+    )
+    .await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.person,
+                PersonRequestSource::Space(&other.slug),
+                PersonRequestContent::Create(NewKnowledgeEntry::new(
+                    "Other entry".into(),
+                    None,
+                    "Summary".into(),
+                    "Content".into(),
+                )?),
+            )
+            .await
+        })
+        .await?;
+    let (request, _) =
+        read_person_request_by_proposal_id(&fixture.state, &fixture.person, proposal).await?;
+    let caller = &fixture.person;
+    let key = &request.details.key;
+    let id = &request.details.id;
+    let allowed = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_request",
+            space_id: Some(other.id.clone()),
+        })),
+        ..Gates::default()
+    });
+    assert_eq!(
+        read_person_request_in_namespace(&allowed, caller, key)
+            .await?
+            .details
+            .id,
+        *id
+    );
+    assert!(matches!(
+        read_person_request_in_namespace(&allowed, caller, "R-1").await,
+        Err(PersonRequestError::AmbiguousKey)
+    ));
     Ok(())
 }

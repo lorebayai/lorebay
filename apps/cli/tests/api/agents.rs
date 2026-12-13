@@ -159,13 +159,11 @@ async fn agent_disconnect_cancels_when_input_is_not_terminal() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
-    let error: Value = serde_json::from_str(
-        String::from_utf8_lossy(&output.stderr)
-            .lines()
-            .last()
-            .unwrap(),
-    )
-    .unwrap();
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(
+        error["detail"],
+        "This needs confirming. Run it again with --yes."
+    );
     assert_eq!(error["code"], "cli.cancelled");
     assert_eq!(error["exit_code"], 2);
     let list = server.run(&["agent", "list", "--json"]).await;
@@ -195,7 +193,8 @@ async fn agent_list_escapes_control_characters_in_server_text() {
     assert_eq!(cancelled.status.code(), Some(2));
     let stderr = String::from_utf8(cancelled.stderr).unwrap();
     assert!(!stderr.contains('\u{1b}'));
-    assert_eq!(stderr.lines().count(), 2);
+    assert_eq!(stderr.lines().count(), 1);
+    assert!(stderr.contains("This needs confirming. Run it again with --yes."));
 }
 
 #[tokio::test]

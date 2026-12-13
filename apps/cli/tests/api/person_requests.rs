@@ -151,7 +151,7 @@ async fn person_request_change_proposes_old_version_as_rollback() {
             "# Old\n\tcontent",
         )
         .await;
-        let current = knowledge_json(
+        knowledge_json(
             &server,
             &[
                 "change",
@@ -160,6 +160,16 @@ async fn person_request_change_proposes_old_version_as_rollback() {
                 &space,
                 "--path",
                 name,
+            ],
+        )
+        .await;
+        let current = knowledge_json(
+            &server,
+            &[
+                "change",
+                &knowledge_key(1),
+                "--space",
+                &space,
                 "--summary",
                 "New",
                 "--content",

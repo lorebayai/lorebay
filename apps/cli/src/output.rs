@@ -151,15 +151,18 @@ pub(crate) fn hint(text: &str) -> Result<()> {
 }
 
 pub(crate) fn confirm(action: &str, target: &str) -> Result<()> {
-    hint(&format!("{action} {target}? [y/N]"))?;
     let mut answer = String::new();
     if io::stdin().is_terminal() {
+        hint(&format!("{action} {target}? [y/N]"))?;
         io::stdin().read_line(&mut answer)?;
     }
     if matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
         Ok(())
     } else {
-        Err(Failure::local(CLI_CANCELLED, "Operation cancelled."))
+        Err(Failure::local(
+            CLI_CANCELLED,
+            "This needs confirming. Run it again with --yes.",
+        ))
     }
 }
 

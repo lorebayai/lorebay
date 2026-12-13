@@ -1,24 +1,23 @@
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
-use httpdate::parse_http_date;
 use lorebay_types::Secret;
-use reqwest::header::RETRY_AFTER;
-use reqwest::{Response, StatusCode};
+use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::signal::ctrl_c;
 use tokio::time::{Instant, sleep, timeout_at};
 use typed_builder::TypedBuilder;
+use url::Url;
 
 use crate::constants::{
-    CLI_CANCELLED, CLI_CONNECTION, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE, EXIT_CODE,
-    FAILURE_EXIT, GRANT_TYPE, RESOURCE,
+    CLI_CANCELLED, CLI_CONNECTION, CLI_SIGN_IN_SURFACE, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE,
+    EXIT_CODE, FAILURE_EXIT, FEATURE_UNSUPPORTED, GRANT_TYPE, OAUTH_SURFACE, RESOURCE,
 };
-use crate::credentials::Store;
+use crate::credentials::{Bases, Store};
 use crate::error::{Failure, Result};
 use crate::http::{
-    CLIENT_ID, Http, Metadata, Tokens, decode, decode_body, on_bases, sign_in_from_tokens,
-    tokens_from_value,
+    CLIENT_ID, Http, Metadata, Tokens, decode, decode_body, on_bases, retry_after,
+    sign_in_from_tokens, tokens_from_value,
 };
 use crate::login::open_browser;
 use crate::output;
@@ -26,6 +25,15 @@ use crate::output;
 pub(crate) async fn login(store: &Store, address: &str, no_browser: bool) -> Result<()> {
     let http = Http::new()?;
     let (bases, surfaces) = http.discover(address).await?;
+    if [CLI_SIGN_IN_SURFACE, OAUTH_SURFACE]
+        .iter()
+        .any(|required| !surfaces.iter().any(|surface| surface == required))
+    {
+        return Err(Failure::local(
+            FEATURE_UNSUPPORTED,
+            "This Lorebay server doesn't support `login`.",
+        ));
+    }
     let metadata = http.metadata(&bases).await?;
     let started = Instant::now();
     let request = start(&http, &metadata).await?;
@@ -51,8 +59,8 @@ pub(crate) async fn login(store: &Store, address: &str, no_browser: bool) -> Res
         open_browser(request.verification_uri_complete.expose().clone());
     }
     let tokens = tokio::select! {
-        result = timeout_at(deadline, poll(&http, &metadata, &request, &bases.api)) =>
-            result.map_err(|_| expired())??,
+        result = timeout_at(deadline, poll(&http, &metadata, &request, &bases)) =>
+            result.map_err(|_| expired(&bases.web))??,
         _ = ctrl_c() => return Err(Failure::local(CLI_CANCELLED, "Sign-in cancelled.")),
     };
     let sign_in = sign_in_from_tokens(bases, surfaces, metadata.token_endpoint, tokens)?;
@@ -110,7 +118,7 @@ async fn poll(
     http: &Http,
     metadata: &Metadata,
     request: &DeviceRequest,
-    resource: &str,
+    bases: &Bases,
 ) -> Result<Tokens> {
     let mut interval = Duration::from_secs(request.interval);
     let mut delay = interval;
@@ -120,7 +128,7 @@ async fn poll(
             .client
             .post(&metadata.token_endpoint)
             .form(&[
-                (RESOURCE, resource),
+                (RESOURCE, bases.api.as_str()),
                 (GRANT_TYPE, DEVICE_GRANT),
                 (CLIENT_ID_FIELD, CLIENT_ID),
                 (DEVICE_CODE, request.device_code.expose().as_str()),
@@ -136,7 +144,7 @@ async fn poll(
             delay = delay.saturating_mul(2);
             continue;
         }
-        let retry_after = retry_after(&response);
+        let retry_after = retry_after(&response).unwrap_or_default();
         let bytes = match response.bytes().await {
             Ok(bytes) => bytes,
             Err(_) => {
@@ -163,7 +171,7 @@ async fn poll(
                         (CODE): ACCESS_DENIED, (EXIT_CODE): FAILURE_EXIT, (DETAIL): "Sign-in was declined."
                     })));
                 }
-                Some(EXPIRED_TOKEN) => return Err(expired()),
+                Some(EXPIRED_TOKEN) => return Err(expired(&bases.web)),
                 _ => return Err(error),
             },
         }
@@ -171,33 +179,15 @@ async fn poll(
     }
 }
 
-fn retry_after(response: &Response) -> Duration {
-    response
-        .headers()
-        .get(RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| {
-            value
-                .parse::<u64>()
-                .ok()
-                .map(Duration::from_secs)
-                .or_else(|| {
-                    parse_http_date(value)
-                        .ok()?
-                        .duration_since(SystemTime::now())
-                        .ok()
-                })
-        })
-        .unwrap_or_default()
-}
-
 fn default_interval() -> u64 {
     DEFAULT_INTERVAL_SECONDS
 }
 
-fn expired() -> Failure {
+fn expired(server: &str) -> Failure {
+    let url = Url::parse(server).ok();
+    let host = url.as_ref().and_then(Url::host_str).unwrap_or("<server>");
     Failure::server(
-        json!({(CODE): EXPIRED_TOKEN, (EXIT_CODE): FAILURE_EXIT, (DETAIL): "Device sign-in expired; run `lorebay login` again."}),
+        json!({(CODE): EXPIRED_TOKEN, (EXIT_CODE): FAILURE_EXIT, (DETAIL): format!("Device sign-in expired; run `lorebay login --server {host}` again.")}),
     )
 }
 

@@ -5,7 +5,7 @@ use crate::addressing::Space;
 use crate::args::{ContentOptions, KnowledgeChanges, KnowledgeCommand, Page};
 use crate::constants::KNOWLEDGE_GROUP;
 use crate::credentials::Store;
-use crate::error::Result;
+use crate::error::{Failure, Result};
 use crate::http::Http;
 use crate::output::{self, Field, Fields, Outcome};
 
@@ -67,22 +67,26 @@ async fn change(
     changes: KnowledgeChanges,
     version: i64,
 ) -> Result<Outcome> {
-    let (space, mut entry) = Space::knowledge(store, supplied, entry, KNOWLEDGE_GROUP)?;
+    if changes.path.is_some()
+        && (changes.name.is_some()
+            || changes.summary.is_some()
+            || changes.content.content.is_some()
+            || changes.content.content_file.is_some())
+    {
+        return Err(Failure::Usage(
+            "--path cannot be combined with field edits. Use two separate commands: `lorebay knowledge change <entry> --path <path> ...` to move, then `lorebay knowledge change <entry> ...` with the field edits and the moved version.".to_owned(),
+        ));
+    }
+    let (space, entry) = Space::knowledge(store, supplied, entry, KNOWLEDGE_GROUP)?;
     let (text, digest) = content::read(changes.content)?;
-    let mut version = version;
     if let Some(to) = changes.path {
-        let moved = request(
+        return request(
             &space,
             (Method::POST, space.knowledge_path(&entry, Some("move"))?),
             Some(&json!({"version":version,"to":to})),
             None,
         )
-        .await?;
-        if changes.name.is_none() && changes.summary.is_none() && text.is_none() {
-            return Ok(moved);
-        }
-        entry = moved.body["id"].as_str().unwrap_or(&entry).to_owned();
-        version = moved.body["version"].as_i64().unwrap_or(version);
+        .await;
     }
     let mut body = json!({"version":version});
     for (name, value) in [

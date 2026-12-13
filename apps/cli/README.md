@@ -42,12 +42,11 @@ cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' 
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- file download 'acme/team#F-1' --replace
 cargo run -p lorebay-cli -- knowledge list --space acme/team --prefix deploy/
-cargo run -p lorebay-cli -- knowledge list --space acme/team --keyword staging --json
 cargo run -p lorebay-cli -- knowledge show K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- knowledge history 'acme/team#K-1'
 cargo run -p lorebay-cli -- knowledge create deploy/staging.md --space acme/team --summary 'Staging steps' --content '# Staging'
-cargo run -p lorebay-cli -- knowledge create deploy/production.md --space acme/team --summary 'Production steps' --content-file guide.md
-cargo run -p lorebay-cli -- knowledge change K-1 --space acme/team --path deploy/test.md --content-file - --version 1 < guide.md
+cargo run -p lorebay-cli -- knowledge change K-1 --space acme/team --path deploy/test.md --version 1
+cargo run -p lorebay-cli -- knowledge change K-1 --space acme/team --content-file - --version 2 < guide.md
 cargo run -p lorebay-cli -- knowledge delete K-1 --space acme/team --yes --version 1
 cargo run -p lorebay-cli -- knowledge rollback K-1 1 --space acme/team --version 2
 cargo run -p lorebay-cli -- request list --space acme/team --status pending --keyword staging
@@ -88,6 +87,7 @@ Downloads use the current version and a safe response filename in the existing
 `--to` directory (the current directory by default). Only `--replace` permits
 replacing a file. Knowledge targets take paths, keys, IDs or text references;
 `--name` sets the display name, and `knowledge change --path` moves the path.
+Move and field edits use separate commands, each with its current `--version`.
 File uploads, deletions and deleted Knowledge listings have no CLI commands.
 
 ## Configuration

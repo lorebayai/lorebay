@@ -93,8 +93,8 @@ pub async fn read_person_request_in_namespace(
             .await
             .map(|(request, _)| request);
     };
-    state
-        .run_read(caller, "get_request", CallTarget::None, async |handle| {
+    let request_id = state
+        .run_server_read(async |handle| {
             super::waiting_requests::check_waiting_person(handle, caller).await?;
             let rows = PersonRequestRepository::builder()
                 .connection(handle.transaction())
@@ -102,19 +102,15 @@ pub async fn read_person_request_in_namespace(
                 .namespace_key(&caller.tenant_id, caller.person_id(), number)
                 .await?;
             match rows.as_slice() {
-                [row] => request_in_space(
-                    handle,
-                    caller,
-                    &row.space_id.to_string(),
-                    ItemRef::Id(&row.id.to_string()),
-                )
-                .await
-                .map(|(request, _)| request),
+                [row] => Ok(row.id.to_string()),
                 [] => Err(PersonRequestError::NotFound),
                 _ => Err(PersonRequestError::AmbiguousKey),
             }
         })
+        .await?;
+    read_person_request_by_id(state, caller, &request_id)
         .await
+        .map(|(request, _)| request)
 }
 
 pub async fn read_person_request(

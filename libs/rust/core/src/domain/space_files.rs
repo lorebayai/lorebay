@@ -117,7 +117,7 @@ pub async fn list_space_files(
     state
         .run_read(
             caller,
-            "list_space_files",
+            "list_files",
             CallTarget::Space(space),
             async |handle| {
                 list_file_page(
@@ -146,7 +146,7 @@ pub async fn read_space_file(
     state
         .run_read(
             caller,
-            "read_space_file",
+            "get_file",
             CallTarget::Space(space),
             async |handle| {
                 let file = super::agent_files::completed_file(
