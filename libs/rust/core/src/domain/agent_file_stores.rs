@@ -288,7 +288,9 @@ pub async fn read_started_agent_file(
                 .map_err(|error| unknown_file(error.into()))?;
                 check_scopes(handle.transaction(), caller, &row).await?;
                 if row.completed_at.is_some() {
-                    return Ok(StartedAgentFile::Completed(completed(row, task.title)?));
+                    return Ok(StartedAgentFile::Completed(
+                        completed(handle.transaction(), row, task.title).await?,
+                    ));
                 }
                 part_open(&row, row.received as u64)?;
                 let store = store_answer(
@@ -412,7 +414,7 @@ pub async fn complete_agent_file(
     check_scopes(write.transaction(), caller, &row).await?;
     if row.completed_at.is_some() {
         write.finish_without_record();
-        return completed(row, task.title);
+        return completed(write.transaction(), row, task.title).await;
     }
     let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
     lock_scope_for_publish(write.transaction(), &scope_chain(caller, &row)?).await?;
@@ -439,7 +441,7 @@ pub async fn complete_agent_file(
         &caller.tenant_id,
         vec![refs],
     );
-    completed(row, title)
+    completed(write.transaction(), row, title).await
 }
 
 /// Checks the caller and covering tombstones on every whole or range read.

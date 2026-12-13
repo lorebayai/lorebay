@@ -405,14 +405,65 @@ impl Server {
                 person["access_token"].as_str().unwrap(),
             )
             .await;
-        self.token(&[
-            ("grant_type", "authorization_code"),
-            ("client_id", client["client_id"].as_str().unwrap()),
-            ("redirect_uri", REDIRECT),
-            ("code", &code),
-            ("code_verifier", VERIFIER),
-        ])
-        .await
+        let tokens = self
+            .token(&[
+                ("grant_type", "authorization_code"),
+                ("client_id", client["client_id"].as_str().unwrap()),
+                ("redirect_uri", REDIRECT),
+                ("code", &code),
+                ("code_verifier", VERIFIER),
+            ])
+            .await;
+        self.join_agent(&person, &tokens, (name, username)).await;
+        tokens
+    }
+
+    async fn join_agent(&self, person: &Value, agent: &Value, (name, username): (&str, &str)) {
+        let root = "/v1/namespaces/team/spaces";
+        let bearer = person["access_token"].as_str();
+        let spaces = self
+            .internal_json(
+                Method::GET,
+                &format!("{root}?limit=100"),
+                Value::Null,
+                bearer,
+            )
+            .await;
+        let mut spaces = spaces["items"].as_array().unwrap().clone();
+        if spaces.is_empty() {
+            spaces.push(
+                self.internal_json(
+                    Method::POST,
+                    root,
+                    json!({"name":format!("Agent setup {username}"),"summary":"Credential setup"}),
+                    bearer,
+                )
+                .await,
+            );
+        }
+        for space in spaces {
+            let path = format!("{root}/{}", space["id"].as_str().unwrap());
+            let prompt = self
+                .internal_json(
+                    Method::GET,
+                    &format!("{path}/join-prompt"),
+                    Value::Null,
+                    bearer,
+                )
+                .await;
+            let joined = self
+                .json(
+                    Method::POST,
+                    &format!("{path}/join"),
+                    json!({"name":name,"code":prompt["join_code"]}),
+                    agent["access_token"].as_str(),
+                )
+                .await;
+            assert!(matches!(
+                joined["outcome"].as_str(),
+                Some("done" | "waiting")
+            ));
+        }
     }
 
     async fn approve_agent(&self, client: &str, resource: &str, bearer: &str) -> String {

@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::env;
 use std::time::Duration;
 
 use lorebay_auth::Config as IdentityConfig;
@@ -26,6 +27,9 @@ const WAIT: Duration = Duration::from_secs(10);
 
 #[tokio::test]
 async fn postgres_schema_uses_uuid_and_timestamptz() {
+    if env::var("LOREBAY_TEST_DATABASE").is_ok_and(|backend| backend != "postgres") {
+        return;
+    }
     let fixture = Fixture::open(DbBackend::Postgres).await;
     migrate(&fixture.database, OssMigrator, HostMigrations::default())
         .await
@@ -70,7 +74,7 @@ async fn postgres_schema_uses_uuid_and_timestamptz() {
 
 #[tokio::test]
 async fn one_migration_lock_one_ordered_run() {
-    for backend in [DbBackend::Sqlite, DbBackend::Postgres] {
+    for backend in selected_backends() {
         let fixture = Fixture::open(backend).await;
         let first = fixture.connect().await;
         let second = fixture.connect().await;
@@ -134,7 +138,7 @@ async fn one_migration_lock_one_ordered_run() {
 
 #[tokio::test]
 async fn one_migration_lock_one_ordered_run_rolls_back_host_failure() {
-    for backend in [DbBackend::Sqlite, DbBackend::Postgres] {
+    for backend in selected_backends() {
         let fixture = Fixture::open(backend).await;
         let error = migrate(
             &fixture.database,
@@ -218,7 +222,7 @@ async fn builder_applies_host_migrations_before_serving() {
 
 #[tokio::test]
 async fn migration_refusal_preserves_schema_and_typed_reason() {
-    for backend in [DbBackend::Sqlite, DbBackend::Postgres] {
+    for backend in selected_backends() {
         for (history, version, expected) in [
             ("space_migration", "old", MigrationRefusal::EarlierSchema),
             (
@@ -268,6 +272,14 @@ async fn migration_refusal_preserves_schema_and_typed_reason() {
             );
             fixture.close().await;
         }
+    }
+}
+
+fn selected_backends() -> Vec<DbBackend> {
+    match env::var("LOREBAY_TEST_DATABASE").as_deref() {
+        Ok("sqlite") => vec![DbBackend::Sqlite],
+        Ok("postgres") => vec![DbBackend::Postgres],
+        _ => vec![DbBackend::Sqlite, DbBackend::Postgres],
     }
 }
 
@@ -726,6 +738,9 @@ async fn tenant_names(database: &DatabaseConnection) -> Vec<String> {
 
 #[tokio::test]
 async fn host_cross_schema_foreign_key_refuses_startup_and_rolls_back() {
+    if env::var("LOREBAY_TEST_DATABASE").is_ok_and(|backend| backend != "postgres") {
+        return;
+    }
     let fixture = Fixture::open(DbBackend::Postgres).await;
     let directory = TempDir::new().unwrap();
     let config = ServerConfig::builder()

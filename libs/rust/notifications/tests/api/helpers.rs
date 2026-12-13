@@ -98,6 +98,7 @@ pub(super) struct InboxHarness {
     pub tenant: Uuid,
     pub account: Uuid,
     pub person: Uuid,
+    host: Arc<InboxHost>,
     _directory: Arc<tempfile::TempDir>,
 }
 
@@ -157,8 +158,21 @@ impl InboxHarness {
             tenant,
             account,
             person,
+            host,
             _directory: directory,
         })
+    }
+
+    pub async fn remove_sponsor(&self) -> Result<()> {
+        let path = self._directory.path().join("removed-users.json");
+        let mut users: Vec<Value> =
+            serde_json::from_slice(&fs::read(self._directory.path().join("users.json"))?)?;
+        users.retain(|user| user["username"] == "bob");
+        fs::write(&path, serde_json::to_string(&users)?)?;
+        UsersFileAccounts::load(&path, "team", self.host.clone())
+            .await?
+            .apply(&self.auth, &self.tenant.to_string())
+            .await
     }
 
     pub async fn space(&self, username: &str) -> Result<Uuid> {
@@ -170,7 +184,8 @@ impl InboxHarness {
         let caller = Caller::builder()
             .tenant_id(self.tenant.to_string())
             .person_id(person.id)
-            .agent_name(None)
+            .agent(None)
+            .agent_sign_in_id(None)
             .tenant_kind(TenantKind::Org)
             .org_role(Some(lorebay_core::OrgRole::Member))
             .build();
@@ -432,6 +447,7 @@ impl MigratorTrait for Migrator {
             lorebay_storage::migrations(),
             lorebay_live::migrations(),
             lorebay_notifications::migrations(),
+            lorebay_audit::migrations(),
         ]
         .into_iter()
         .flatten()
@@ -508,6 +524,10 @@ async fn inbox_auth(
         .build();
     let org = OrgTenant::default();
     org.set(tenant.to_string())?;
+    parts.insert(lorebay_auth::AgentSignInTimers {
+        unused: Duration::from_secs(45 * 86_400),
+        disconnect: Duration::from_secs(90 * 86_400),
+    });
     parts.insert(config.clone());
     parts.insert(default_sign_up_policy(&config));
     parts.insert(org.clone());

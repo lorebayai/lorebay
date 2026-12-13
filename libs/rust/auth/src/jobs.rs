@@ -79,6 +79,14 @@ impl Job for SignInCleanupJob {
             Ok(clock) => clock,
             Err(error) => return Box::pin(async move { Err(error) }),
         };
+        let agent_timers = match context
+            .parts()
+            .get::<crate::AgentSignInTimers>()
+            .context("missing AgentSignInTimers")
+        {
+            Ok(timers) => timers,
+            Err(error) => return Box::pin(async move { Err(error) }),
+        };
         let tick_context = context.clone();
         let unused_client = self.unused_client;
         Box::pin(every_after(context, self.interval, async move || {
@@ -89,6 +97,7 @@ impl Job for SignInCleanupJob {
                     &library,
                     clock.as_ref(),
                     unused_client,
+                    &agent_timers,
                 ))
                 .await;
             Ok(())
@@ -101,12 +110,21 @@ async fn remove_round(
     library: &LibraryState,
     clock: &dyn Clock,
     unused_client_lifetime: Duration,
+    agent_timers: &crate::AgentSignInTimers,
 ) {
     tracing::debug!("expired credential cleanup started");
-    match crate::remove_expired_credentials(database, library, clock, unused_client_lifetime).await
+    match crate::remove_expired_credentials(
+        database,
+        library,
+        clock,
+        unused_client_lifetime,
+        agent_timers,
+    )
+    .await
     {
         Ok(removed) => tracing::info!(
             authorization_codes = removed.authorization_codes,
+            consent_hand_offs = removed.consent_hand_offs,
             device_sign_in_requests = removed.device_sign_in_requests,
             person_sign_ins = removed.person_sign_ins,
             agent_sign_ins = removed.agent_sign_ins,

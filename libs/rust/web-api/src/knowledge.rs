@@ -901,7 +901,7 @@ async fn resolve_operation<S: WebApiState>(
     if let Some(refusal) = primary_refusal {
         return Err(refusal.into());
     }
-    if caller.agent_name.is_some()
+    if caller.is_agent()
         && matches!(*method, Method::GET | Method::HEAD)
         && primary.is_some()
         && has_version

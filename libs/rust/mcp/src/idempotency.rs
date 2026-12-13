@@ -43,7 +43,9 @@ pub(crate) fn keyed_write(
     let request: BTreeMap<_, _> = values
         .iter()
         .filter(|(name, value)| {
-            !value.is_null() && properties[name.as_str()].get("default") != Some(*value)
+            !matches!(name.as_str(), "agent_id" | "session_id")
+                && !value.is_null()
+                && properties[name.as_str()].get("default") != Some(*value)
         })
         .collect();
     let call = RouteCall::builder()
@@ -54,10 +56,7 @@ pub(crate) fn keyed_write(
     let digest = RequestDigest::of(&call, &request).map_err(anyhow::Error::from)?;
     let agent = caller.agent().map_err(TaskError::from)?;
     Ok(KeyedWrite::builder()
-        .caller(IdempotencyCaller::agent(
-            record_id(&caller.person_id)?,
-            agent,
-        ))
+        .caller(IdempotencyCaller::Agent(record_id(agent)?))
         .key(key)
         .call(call)
         .digest(digest)

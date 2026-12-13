@@ -179,11 +179,7 @@ const decision = descriptor
 export type InboxDecision = z.output<typeof decision>;
 
 export function requiresInboxHandoff(decision: InboxDecision) {
-  return (
-    decision.requires_step_up ||
-    decision.channel_limit === "step_up_page" ||
-    decision.operation === "ok_agent"
-  );
+  return decision.requires_step_up || decision.channel_limit === "step_up_page";
 }
 
 const resolution = z.object({

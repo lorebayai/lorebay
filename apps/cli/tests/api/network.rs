@@ -152,21 +152,28 @@ async fn agent_list_reports_delayed_pool_timeout_without_retry() {
 }
 
 #[tokio::test]
-async fn agent_revoke_sends_no_request_body() {
+async fn agent_disconnect_sends_confirmed_control_body() {
     let proxy = Proxy::start().await;
     proxy.login().await;
     proxy.server.agent("No body").await;
+    let listed = proxy.server.run(&["agent", "list", "--json"]).await;
+    assert_success(&listed);
+    let id = list_items(&listed)[0]["id"].as_str().unwrap().to_owned();
+    proxy.requests.lock().await.clear();
     let output = proxy
         .server
-        .run(&["agent", "revoke", "No body", "--yes", "--json"])
+        .run(&["agent", "disconnect", &id, "--yes", "--json"])
         .await;
     assert_success(&output);
-    assert_eq!(body(&output), json!({"detail":"Agent revoked."}));
+    assert_eq!(body(&output)["agents"][0]["id"], id);
     let requests = proxy.requests.lock().await;
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0]["body"], "");
-    assert_eq!(requests[0]["content_type"], "");
-    assert_eq!(requests[0]["status"], 204);
+    assert_eq!(
+        serde_json::from_str::<Value>(requests[0]["body"].as_str().unwrap()).unwrap(),
+        json!({"confirm":true})
+    );
+    assert_eq!(requests[0]["content_type"], "application/json");
+    assert_eq!(requests[0]["status"], 200);
 }
 
 #[tokio::test]

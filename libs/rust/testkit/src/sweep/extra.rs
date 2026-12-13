@@ -6,7 +6,8 @@ use url::Url;
 use crate::TwoTenants;
 use crate::{OrgHandle, RunningServer, TokenHandle};
 
-use super::routes::{Target, discovery, problem};
+use super::mcp::tool;
+use super::routes::{Target, discovery, problem, read};
 use super::{Ledger, record, text};
 
 pub async fn consent(
@@ -66,6 +67,55 @@ pub async fn consent(
     );
     record(ledger, "POST", "/oauth/register");
     record(ledger, "POST", "/oauth/token");
+    Ok(())
+}
+
+pub async fn hand_off(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    target: &Target,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let waiting = tool(
+        server,
+        &target.namespace,
+        &target.agent,
+        "join_space",
+        json!({"name":"pending-sweep-agent", "code":target.join_code}),
+    )
+    .await?;
+    ensure!(
+        waiting["join"] == "waiting",
+        "additional agent must await consent: {waiting}"
+    );
+    let link = Url::parse(text(&waiting, "short_link")?)?;
+    let token = link
+        .path_segments()
+        .and_then(Iterator::last)
+        .context("hand-off token")?;
+    let path = format!("/v1/namespaces/{}/links/{token}", target.namespace.slug);
+    let resolved = read(server, &path, &fixture.alice.browser).await?;
+    let request = format!("/v1/me/sign-in-requests/{}", text(&resolved, "request")?);
+    let before = read(server, &request, &fixture.alice.browser).await?;
+    for (path, template) in [
+        (&path, "/v1/namespaces/{namespace}/links/{token}"),
+        (&request, "/v1/me/sign-in-requests/{request}"),
+    ] {
+        let response = server
+            .request(Method::GET, path, Some(&fixture.bob.browser))
+            .send()
+            .await?;
+        let body = problem(response, StatusCode::NOT_FOUND, "not_found.generic").await?;
+        ensure!(
+            !body.to_string().contains("pending-sweep-agent"),
+            "foreign hand-off leaked its agent"
+        );
+        record(ledger, "GET", template);
+    }
+    ensure!(
+        read(server, &request, &fixture.alice.browser).await? == before,
+        "foreign hand-off reads changed the request"
+    );
     Ok(())
 }
 

@@ -57,6 +57,9 @@ pub enum ProfileError {
 impl From<AccessError> for ProfileError {
     fn from(error: AccessError) -> Self {
         match error {
+            AccessError::AgentEnded(reason) => {
+                Self::Unavailable(anyhow::anyhow!("This tool connection ended: {reason}"))
+            }
             AccessError::AccountDeleted => Self::AccountDeleted,
             AccessError::Database(error) => Self::Unavailable(error.into()),
             AccessError::Tenant(error) => Self::Tenant(error),

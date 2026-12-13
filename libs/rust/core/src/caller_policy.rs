@@ -58,6 +58,10 @@ pub enum CallOperation {
 /// What a call names, as it names it, before Core reads anything of the call.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CallTarget<'a> {
+    AgentJoin {
+        space: &'a str,
+        name: &'a str,
+    },
     /// The call names no space or object, such as `list_spaces`, `create_space` or a tenant's write.
     None,
     /// An object a space holds, by its kind and ID, where the call names no space.
@@ -169,7 +173,19 @@ impl Entitlements for AllowAll {
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Preview>> {
         match ask.operation {
-            WriteOperation::AddCheckpoint
+            WriteOperation::BindAgentSession
+            | WriteOperation::CreateAgentSignIn
+            | WriteOperation::DeclineAgent
+            | WriteOperation::DeleteExpiredConsentHandOffs
+            | WriteOperation::DisconnectAgent
+            | WriteOperation::DisconnectSignIn
+            | WriteOperation::JoinSpace
+            | WriteOperation::MarkUnusedAgentSignIn
+            | WriteOperation::OkAgent
+            | WriteOperation::RemoveAgent
+            | WriteOperation::RotateJoinCode
+            | WriteOperation::WithdrawPersonRequest
+            | WriteOperation::AddCheckpoint
             | WriteOperation::AddMember
             | WriteOperation::AddPerson
             | WriteOperation::ApprovePersonRequest
@@ -294,7 +310,7 @@ async fn target_space_row(
     let tenant = caller.tenant_id.as_str();
     let space_id = match target {
         CallTarget::None => None,
-        CallTarget::Space(space) => {
+        CallTarget::Space(space) | CallTarget::AgentJoin { space, .. } => {
             // Postgres rejects NUL in text parameters; a malformed space target answers none.
             if space.contains('\0') {
                 return Ok(None);

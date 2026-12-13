@@ -240,6 +240,16 @@ pub fn apply_problems<S: Clone + Send + Sync + 'static>(
     }))
 }
 
+/// Populates the host-specific detail sentence on server-failure problems.
+pub fn fill_server_problem_detail(problem: &mut Problem, host: &str) {
+    let code = problem.code.code;
+    if code == SERVER_INTERNAL.code {
+        problem.detail = format!("Something went wrong on {host}. Try again.");
+    } else if code == SERVER_TIMEOUT.code {
+        problem.detail = format!("{host} is busy. Try again in a moment.");
+    }
+}
+
 const KILOBYTE: usize = 1_000;
 const MEGABYTE: usize = 1_000_000;
 const MEBIBYTE: usize = 1_048_576;
@@ -259,13 +269,7 @@ fn render_problem(mut response: Response, settings: &ProblemSettings) -> Respons
         Some(status) => (status, *problem),
         None => (StatusCode::INTERNAL_SERVER_ERROR, server_internal()),
     };
-    let host = &settings.host;
-    let code = problem.code.code;
-    if code == SERVER_INTERNAL.code {
-        problem.detail = format!("Something went wrong on {host}. Try again.");
-    } else if code == SERVER_TIMEOUT.code {
-        problem.detail = format!("{host} is busy. Try again in a moment.");
-    }
+    fill_server_problem_detail(&mut problem, &settings.host);
 
     *response.status_mut() = status;
     *response.body_mut() = Json(problem.document(settings.exit_codes))

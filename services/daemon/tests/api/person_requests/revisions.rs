@@ -432,7 +432,7 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
             json!({"request_id":third["id"],"proposal_id":third["proposals"][0]["id"],"content":"Forbidden"})
         )
         .await["code"],
-        "space.permission_required"
+        "access.role_not_allowed"
     );
 }
 

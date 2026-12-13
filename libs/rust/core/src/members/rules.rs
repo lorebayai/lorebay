@@ -6,6 +6,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::request_routing::pass_ineligible_requests;
+use crate::domain::role_in_space;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::tenant_space;
 use crate::entity::member;
@@ -15,8 +16,8 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, Page, PageOptions, SpaceAccessError,
-    SpaceReference, SpaceRole, WriteOperation, active_person_by_username, lock_tenant_for_write,
-    require_live_tenant, resolve_space,
+    SpaceReference, SpaceRole, WriteOperation, active_person_by_username, depart_sponsored_agents,
+    lock_tenant_for_write, require_live_tenant, resolve_space,
 };
 
 #[derive(Debug, Error)]
@@ -44,6 +45,7 @@ pub struct SpaceMember {
     pub username: String,
     pub role: SpaceRole,
     pub agent_name: Option<String>,
+    pub agent_id: Option<String>,
 }
 
 /// `added` is false when the person was already in the space; the call then changed nothing.
@@ -79,7 +81,6 @@ pub async fn read_role(
         .transpose()?)
 }
 
-/// Joins `agent_sign_in`, which auth's OSS migrations create.
 pub async fn list_space_members(
     state: &LibraryState,
     caller: &Caller,
@@ -185,6 +186,9 @@ pub async fn add_space_member(
                 .connection(write.transaction())
                 .build()
                 .insert(member::ActiveModel {
+                    agent_id: Set(None),
+                    agent_name: Set(None),
+                    state: Set("active".to_owned()),
                     id: Set(id),
                     space_id: Set(space_id),
                     account_id: Set(person_id),
@@ -233,6 +237,16 @@ pub async fn change_space_member_role(
                 .build()
                 .update(model)
                 .await?;
+            if role == SpaceRole::Viewer {
+                depart_sponsored_agents(
+                    write,
+                    &caller.tenant_id,
+                    &changed_person.to_string(),
+                    (Some(affected_space), crate::AgentMembershipEffect::Keep),
+                    "sponsor_role_changed",
+                )
+                .await?;
+            }
             pass_ineligible_requests(
                 write,
                 &caller.tenant_id,
@@ -246,6 +260,7 @@ pub async fn change_space_member_role(
                 .username(username)
                 .role(role)
                 .agent_name(None)
+                .agent_id(None)
                 .build())
         })
         .await
@@ -279,6 +294,14 @@ pub async fn remove_space_member(
                 .build()
                 .delete(target.id)
                 .await?;
+            depart_sponsored_agents(
+                write,
+                &caller.tenant_id,
+                &changed_person.to_string(),
+                (Some(affected_space), crate::AgentMembershipEffect::Remove),
+                "sponsor_removed",
+            )
+            .await?;
             pass_ineligible_requests(
                 write,
                 &caller.tenant_id,
@@ -321,6 +344,7 @@ fn space_member_from_record(record: MemberRecord) -> Result<SpaceMember, DbErr> 
         .username(record.username)
         .role(role)
         .agent_name(record.agent_name)
+        .agent_id(record.agent_id.map(|id| id.to_string()))
         .build())
 }
 
@@ -340,6 +364,7 @@ fn member_addition(username: &str, role: SpaceRole, added: bool) -> MemberAdditi
                 .username(username)
                 .role(role)
                 .agent_name(None)
+                .agent_id(None)
                 .build(),
         )
         .added(added)
@@ -443,10 +468,9 @@ async fn check_role(
     space: SpaceReference,
     allowed: &[SpaceRole],
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
-    let role = read_role(transaction, caller.person_id(), &space.id)
+    let role = role_in_space(transaction, caller, &space.id)
         .await?
-        .ok_or(SpaceAccessError::NotFound)?
-        .for_caller(caller);
+        .ok_or(SpaceAccessError::NotFound)?;
     if !allowed.contains(&role) {
         return Err(SpaceAccessError::PermissionRequired);
     }

@@ -3,15 +3,14 @@ use std::error::Error as StdError;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallerError, KnowledgeError, KnowledgeInputError, PersonRequestError, Refusal, RefusalKind,
+    CallerError, KnowledgeError, KnowledgeInputError, PersonRequestError, Refusal,
     SpaceAccessError, SpaceError, SpaceInputError, SpaceMemberError, TaskAccessError,
     TaskChangeError, TaskError, TaskFilterError, TaskStateError, TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    AUTH_UNAUTHORIZED, CALLER_ACCOUNT_DELETED, CLI_SIGN_IN_ENDED, NOT_FOUND_GENERIC,
-    ProblemResponse, SESSION_ENDED, invalid_cursor, invalid_limit, server_internal, server_timeout,
-    validation_failed,
+    AUTH_UNAUTHORIZED, NOT_FOUND_GENERIC, ProblemResponse, invalid_cursor, invalid_limit,
+    server_internal, server_timeout, validation_failed,
 };
 use lorebay_problem::{ErrorCode, InvalidField, Problem};
 
@@ -21,12 +20,7 @@ pub(crate) const ACCESS_ROLE_NOT_ALLOWED: ErrorCode = ErrorCode {
     title: "Role not allowed",
     exit_code: 1,
 };
-pub(crate) const CALLER_PERSON_ONLY: ErrorCode = ErrorCode {
-    code: "caller.person_only",
-    status: 403,
-    title: "People only",
-    exit_code: 1,
-};
+
 pub(crate) const KNOWLEDGE_PATH_TAKEN: ErrorCode = ErrorCode {
     code: "knowledge.path_taken",
     status: 409,
@@ -69,12 +63,7 @@ pub(crate) const SPACE_SLUG_TAKEN: ErrorCode = ErrorCode {
     title: "Slug taken",
     exit_code: 1,
 };
-pub(crate) const TASK_AGENT_ONLY: ErrorCode = ErrorCode {
-    code: "task.agent_only",
-    status: 403,
-    title: "Agents only",
-    exit_code: 1,
-};
+
 pub(crate) const TASK_HELD: ErrorCode = ErrorCode {
     code: "task.held",
     status: 409,
@@ -178,31 +167,13 @@ impl IntoResponse for ApiProblem {
 
 impl From<CallerError> for ApiProblem {
     fn from(error: CallerError) -> Self {
-        match error {
-            CallerError::AccountDeleted => Self::new(CALLER_ACCOUNT_DELETED, error.to_string()),
-            CallerError::AgentRequired => Self::new(TASK_AGENT_ONLY, error.to_string()),
-            CallerError::CliSignInEnded { .. } => Self::new(CLI_SIGN_IN_ENDED, error.to_string()),
-            CallerError::PersonRequired => Self::new(CALLER_PERSON_ONLY, error.to_string()),
-            CallerError::Refused(refusal) => refusal.into(),
-            CallerError::SessionEnded => Self::new(SESSION_ENDED, error.to_string()),
-            error => Self::internal(&error),
-        }
+        error.problem().into()
     }
 }
 
 impl From<Refusal> for ApiProblem {
     fn from(refusal: Refusal) -> Self {
-        let (status, title) = match refusal.kind {
-            RefusalKind::Limit => (402, "Limit reached"),
-            RefusalKind::Rule => (403, "Not allowed"),
-        };
-        let code = ErrorCode {
-            code: refusal.code,
-            status,
-            title,
-            exit_code: 1,
-        };
-        Self::new(code, refusal.sentence)
+        CallerError::Refused(refusal).problem().into()
     }
 }
 
@@ -222,12 +193,23 @@ impl From<TenantError> for ApiProblem {
 
 impl From<SpaceAccessError> for ApiProblem {
     fn from(error: SpaceAccessError) -> Self {
+        if let Some(problem) = error.problem() {
+            return problem.into();
+        }
         match error {
-            SpaceAccessError::NotFound => Self::not_found(),
-            SpaceAccessError::PermissionRequired => {
-                Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string())
-            }
             SpaceAccessError::Tenant(error) => error.into(),
+            error => Self::internal(&error),
+        }
+    }
+}
+
+impl From<lorebay_core::AgentMembershipError> for ApiProblem {
+    fn from(error: lorebay_core::AgentMembershipError) -> Self {
+        if let Some(problem) = error.problem() {
+            return problem.into();
+        }
+        match error {
+            lorebay_core::AgentMembershipError::Space(error) => error.into(),
             error => Self::internal(&error),
         }
     }

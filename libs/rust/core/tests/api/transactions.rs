@@ -16,9 +16,9 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, Pause, Records, SPACE, TIMEOUT, agent_file_store_input, backend_pid, complete,
-    filters, finish_registration, new_space, page, put, register, target, title, with_postgres,
-    with_sqlite,
+    Fixture, Gates, Pause, Records, SPACE, TIMEOUT, admit_agent, agent_file_store_input,
+    backend_pid, complete, filters, finish_registration, new_space, page, put, register, target,
+    title, with_postgres, with_sqlite,
 };
 
 const BEGIN_BLOCKED: Duration = Duration::from_millis(200);
@@ -31,11 +31,12 @@ async fn run_write_in_transaction_leaves_no_writes_when_product_rolls_back() {
             .state
             .run_write_in_transaction(&transaction, async |write| {
                 new_space(write, &fixture.person, SPACE).await.unwrap();
+                admit_agent(write, &fixture.agent, SPACE).await.unwrap();
                 create_task(write, &fixture.agent, SPACE, title("New space work")).await
             })
             .await
             .unwrap();
-        assert_eq!(outcome.records.len(), 2);
+        assert_eq!(outcome.records.len(), 3);
         transaction.rollback().await.unwrap();
         assert_eq!(
             read_space(&fixture.state, &fixture.person, SPACE)
@@ -112,7 +113,7 @@ async fn run_write_in_transaction_rejects_caught_registration_error() {
                 )
                 .await
                 .unwrap_err();
-                assert_eq!(error.code(), "auth.agent_required");
+                assert_eq!(error.code(), "task.agent_only");
                 Ok::<_, anyhow::Error>(())
             })
             .await;
@@ -148,6 +149,7 @@ async fn ordered_records(fixture: &Fixture) {
         .run_write_in_transaction(&transaction, async |write| {
             let (_, space) = new_space(write, &fixture.person, SPACE).await?;
             let planned = plan_task(write, &fixture.person, SPACE, title("Planned")).await?;
+            super::helpers::admit_agent(write, &fixture.agent, SPACE).await?;
             let started = create_task(write, &fixture.agent, SPACE, title("Started")).await?;
             Ok::<_, anyhow::Error>((space, planned, started))
         })
@@ -156,7 +158,7 @@ async fn ordered_records(fixture: &Fixture) {
     let (space, planned, started) = &outcome.value;
     assert_eq!(planned.key, "T-1");
     assert_eq!(started.key, "T-2");
-    assert_eq!(outcome.records.len(), 3);
+    assert_eq!(outcome.records.len(), 4);
     assert!(records.lock().unwrap().is_empty());
     state
         .finish_write(transaction, &outcome.records)
@@ -340,6 +342,10 @@ async fn run_write_in_transaction_refuses_existing_space_after_create() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ordered SQLite writer and explicit membership scenario"
+)]
 async fn run_write_in_transaction_commits_new_space_when_sqlite_writer_waits() {
     with_sqlite(async |fixture, other| {
         fixture.space().await;
@@ -355,6 +361,7 @@ async fn run_write_in_transaction_commits_new_space_when_sqlite_writer_waits() {
             .state
             .run_write_in_transaction(&transaction, async |write| {
                 new_space(write, &fixture.person, "second-team").await?;
+                super::helpers::admit_agent(write, &fixture.agent, "second-team").await?;
                 let task =
                     create_task(write, &fixture.agent, "second-team", title("New work")).await?;
                 Ok::<_, anyhow::Error>(task)
@@ -367,7 +374,11 @@ async fn run_write_in_transaction_commits_new_space_when_sqlite_writer_waits() {
                 .iter()
                 .map(|record| record.operation)
                 .collect::<Vec<_>>(),
-            [WriteOperation::CreateSpace, WriteOperation::StartTask]
+            [
+                WriteOperation::CreateSpace,
+                WriteOperation::JoinSpace,
+                WriteOperation::StartTask
+            ]
         );
         let begin_started = Arc::new(Notify::new());
         let state = other.state_with(Gates {
@@ -410,20 +421,30 @@ async fn assert_ordered_records(fixture: &Fixture, records: &Records, space: &st
     assert_eq!(space_id.to_string(), space);
     let committed = records.lock().unwrap();
     assert_eq!(committed.len(), 1);
-    assert_eq!(committed[0].len(), 3);
+    assert_eq!(committed[0].len(), 4);
     for ((record, (kind, id, operation)), caller) in committed[0]
         .iter()
         .zip([
             ("space", space_id, WriteOperation::CreateSpace),
             ("task", tasks[0], WriteOperation::CreateTask),
+            (
+                "agent",
+                fixture.agent.agent_id().unwrap(),
+                WriteOperation::JoinSpace,
+            ),
             ("task", tasks[1], WriteOperation::StartTask),
         ])
-        .zip([&fixture.person, &fixture.person, &fixture.agent])
+        .zip([
+            &fixture.person,
+            &fixture.person,
+            &fixture.agent,
+            &fixture.agent,
+        ])
     {
         assert_eq!(record.operation, operation);
         let actual = record.caller.as_ref().unwrap();
         assert_eq!(actual.person_id, caller.person_id);
-        assert_eq!(actual.agent_name, caller.agent_name);
+        assert_eq!(actual.agent, caller.agent);
         assert_eq!(actual.tenant_id, caller.tenant_id);
         assert_eq!(record.scope, WriteScope::Tenant(caller.tenant_id.clone()));
         assert_eq!(record.space_id.as_deref(), Some(space));

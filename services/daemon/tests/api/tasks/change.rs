@@ -4,9 +4,10 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
+use crate::helpers::named_agent_id;
 use crate::helpers::{
     Server, TEST_PASSWORD, assert_problem, authorize_for, call as call_tool, create_space,
-    list_page, login, millis, namespace_space_path, request, task_key,
+    decode_claims, list_page, login, millis, namespace_space_path, request, task_key,
 };
 
 use super::helpers::{
@@ -111,6 +112,7 @@ async fn change_task_replaces_result_and_updates_last_activity() {
 #[tokio::test]
 async fn add_checkpoint_fails_with_reopen_hint_when_task_is_done() {
     let (server, person, agent) = setup().await;
+    let author_id = named_agent_id(&server, &agent).await;
     let task = create(&server, &agent, SPACE, "Paused work").await;
     append(&server, &agent, &task, "Before ending").await;
     let checkpoints = outline(&server, &person, &task_key(1)).await;
@@ -141,7 +143,7 @@ async fn add_checkpoint_fails_with_reopen_hint_when_task_is_done() {
     assert_eq!(checkpoints.as_array().unwrap().len(), 2);
     assert_eq!(
         checkpoints[1],
-        json!({"time":added["time"], "agent_name":"Research agent","content":"After reopening"})
+        json!({"time":added["time"], "agent_id":author_id,"agent_name":"Research agent","content":"After reopening"})
     );
     let reopened = read(&server, &person, &task_key(1)).await;
     assert_eq!(reopened["last_activity_at"], added["time"]);
@@ -154,8 +156,8 @@ async fn add_checkpoint_fails_with_reopen_hint_when_task_is_done() {
 async fn cancel_task_fails_without_claim_or_reopen_hint_when_task_is_done() {
     let (server, person, _) = setup().await;
     let bob = login(&server, "bob").await;
-    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::POST, "contributor").await;
+    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
     let bob_task = create(&server, &bob_agent, SPACE, "Bob finished task").await;
     let done = change(&server, &bob_agent, &bob_task, json!({"state":"done"})).await;
     space_member(&server, &person, Method::DELETE, "").await;
@@ -278,8 +280,8 @@ async fn assert_final_task_writes_refused(
 async fn change_task_fails_when_task_belongs_to_another_party() {
     let (server, person, owner_agent) = setup().await;
     let bob = login(&server, "bob").await;
-    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::POST, "contributor").await;
+    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
     let alice_task = create(&server, &owner_agent, SPACE, "Alice task").await;
     let bob_task = create(&server, &bob_agent, SPACE, "Bob task").await;
     for tokens in [&bob, &bob_agent] {
@@ -310,7 +312,11 @@ async fn change_task_fails_when_task_belongs_to_another_party() {
     );
     assert_eq!(
         read(&server, &person, &task_key(2)).await["state"],
-        "working"
+        "canceled"
+    );
+    assert_eq!(
+        read(&server, &person, &task_key(2)).await["state_reason"],
+        "sponsor_removed"
     );
     server.stop().await;
 }
@@ -351,8 +357,8 @@ async fn change_task_fails_when_path_names_no_task_of_space() {
 async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
     let (server, person, agent) = setup().await;
     let bob = login(&server, "bob").await;
-    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::POST, "contributor").await;
+    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::PATCH, "admin").await;
     let alice_task = create(&server, &agent, SPACE, "Alice task").await;
     let bob_task = create(&server, &bob_agent, SPACE, "Bob task").await;
@@ -369,13 +375,14 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
     expected["state_reason"] = json!("Stopped by admin");
     expected["state"] = json!("canceled");
     expected["holder"] = Value::Null;
+    expected["holder_id"] = Value::Null;
     expected["ended_at"] = ended["ended_at"].clone();
     expected["state_changed_by"] = json!("bob");
     expected["state_changed_agent_name"] = Value::Null;
+    expected["state_changed_agent_id"] = Value::Null;
     expected["state_changed_at"] = ended["ended_at"].clone();
     assert!(millis(&ended["ended_at"]).as_i64().unwrap() > 0);
     assert_eq!(ended, expected);
-    space_member(&server, &person, Method::DELETE, "").await;
     let ended = change(
         &server,
         &person,
@@ -387,12 +394,15 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
     expected["state_reason"] = json!("Stopped by owner");
     expected["state"] = json!("canceled");
     expected["holder"] = Value::Null;
+    expected["holder_id"] = Value::Null;
     expected["ended_at"] = ended["ended_at"].clone();
     expected["state_changed_by"] = json!("alice");
     expected["state_changed_agent_name"] = Value::Null;
+    expected["state_changed_agent_id"] = Value::Null;
     expected["state_changed_at"] = ended["ended_at"].clone();
     assert!(millis(&ended["ended_at"]).as_i64().unwrap() > 0);
     assert_eq!(ended, expected);
+    space_member(&server, &person, Method::DELETE, "").await;
     server.stop().await;
 }
 
@@ -400,8 +410,8 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
 async fn change_task_fails_when_admin_edits_another_persons_title() {
     let (server, person, agent) = setup().await;
     let bob = login(&server, "bob").await;
-    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::POST, "contributor").await;
+    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::PATCH, "admin").await;
     let alice_task = create(&server, &agent, SPACE, "Original").await;
     let bob_task = create(&server, &bob_agent, SPACE, "Original").await;
@@ -433,8 +443,8 @@ async fn change_task_fails_when_admin_edits_another_persons_title() {
 async fn change_task_fails_when_person_became_viewer() {
     let (server, person, _) = setup().await;
     let bob = login(&server, "bob").await;
-    let agent = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::POST, "contributor").await;
+    let agent = authorize_for(&server, &bob, "Bob agent").await;
     let task = create(&server, &agent, SPACE, "Bob task").await;
     change(&server, &agent, &task, json!({"result":"Existing result"})).await;
     space_member(&server, &person, Method::PATCH, "viewer").await;
@@ -598,22 +608,31 @@ async fn assert_task_hidden(server: &Server, tokens: &Value, task: &Value) {
             code,
         )
         .await;
-        assert_eq!(
-            assert_problem(
-                change_request(
-                    server,
-                    tokens,
-                    path_space,
-                    task["task_id"].as_str().unwrap(),
-                    json!({"state":"done"})
-                )
-                .await,
-                StatusCode::NOT_FOUND,
-                code,
+        let removed_agent = path_space == SPACE
+            && decode_claims(tokens["access_token"].as_str().unwrap())["kind"] == "agent_sign_in";
+        let (status, code) = if removed_agent {
+            (StatusCode::FORBIDDEN, "agent.disconnected")
+        } else {
+            (StatusCode::NOT_FOUND, code)
+        };
+        let refused = assert_problem(
+            change_request(
+                server,
+                tokens,
+                path_space,
+                task["task_id"].as_str().unwrap(),
+                json!({"state":"done"}),
             )
             .await,
-            missing
-        );
+            status,
+            code,
+        )
+        .await;
+        if removed_agent {
+            assert!(refused["detail"].as_str().unwrap().contains("Team"));
+        } else {
+            assert_eq!(refused, missing);
+        }
     }
 }
 

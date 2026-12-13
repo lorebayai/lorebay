@@ -1,21 +1,37 @@
+use std::collections::HashMap;
+
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
+use super::stored::{require_stored_id, stored_id};
+use crate::entity::member;
 use crate::entity::space::Model;
-use crate::operation::OperationAccess;
+use crate::operation::{OperationAccess, OperationHandle};
+use crate::repository::MemberRepository;
 use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{
     CallTarget, Caller, LibraryState, OrgRole, TenantError, TenantKind, person_by_id, read_role,
     require_live_tenant, resolve_tenant_slug,
 };
 
-use super::stored::stored_id;
-
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum SpaceAccessError {
+    #[error("{agent}'s join to {space} was declined.")]
+    AgentDeclined { agent: String, space: String },
+    #[error("{agent} was removed from {space}. Join again with its current code.")]
+    AgentDisconnected { agent: String, space: String },
+    #[error("{agent} waits for {waiting_on} to approve joining {space}.")]
+    AgentJoinWaiting {
+        agent: String,
+        space: String,
+        waiting_on: String,
+    },
+    #[error(transparent)]
+    Caller(#[from] crate::CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
@@ -31,9 +47,13 @@ pub enum SpaceAccessError {
 impl SpaceAccessError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::AgentDeclined { .. } => "agent.declined",
+            Self::AgentDisconnected { .. } => "agent.disconnected",
+            Self::AgentJoinWaiting { .. } => "agent.join_waiting",
+            Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::NotFound => "space.not_found",
-            Self::PermissionRequired => "space.permission_required",
+            Self::PermissionRequired => "access.role_not_allowed",
             Self::Tenant(error) => error.code(),
         }
     }
@@ -98,7 +118,7 @@ impl SpaceRole {
     }
 
     pub(crate) fn for_caller(self, caller: &Caller) -> Self {
-        if caller.agent_name.is_some() {
+        if caller.is_agent() {
             self.for_agent()
         } else {
             self
@@ -237,6 +257,7 @@ pub(super) async fn check_space(
     handle.check_live_tenant(&caller.tenant_id).await?;
     let (space, slug) = tenant_space(handle.transaction(), caller, slug).await?;
     access.check_space(&space.id.to_string())?;
+    share_agent_membership(handle, caller, space.id).await?;
     let role = role_in_space(handle.transaction(), caller, &space.id.to_string())
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
@@ -246,12 +267,153 @@ pub(super) async fn check_space(
     Ok(AuthorizedSpace { space, slug, role })
 }
 
+pub(super) async fn share_agent_membership(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: Uuid,
+) -> Result<(), DbErr> {
+    if matches!(handle, OperationHandle::Write(_))
+        && let Some(agent) = caller.agent_id()
+    {
+        MemberRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .share_agent(space, agent)
+            .await?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn role_in_space(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     space_id: &str,
-) -> anyhow::Result<Option<SpaceRole>> {
-    Ok(read_role(transaction, caller.person_id(), space_id)
+) -> Result<Option<SpaceRole>, SpaceAccessError> {
+    if !caller.is_agent() {
+        return read_role(transaction, caller.person_id(), space_id).await;
+    }
+    let agent = require_stored_id(caller.agent()?)?;
+    let Some(space) = stored_id(space_id) else {
+        return Ok(None);
+    };
+    let Some(member) = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_agent(space, agent)
         .await?
-        .map(|role| role.for_caller(caller)))
+        .filter(|row| row.account_id.to_string() == caller.person_id)
+    else {
+        return Ok(None);
+    };
+    if member.state != "active" {
+        refuse_membership(transaction, caller, &member).await?;
+    }
+    let Some(sponsor) = read_role(transaction, caller.person_id(), space_id).await? else {
+        return Ok(None);
+    };
+    let role = SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?;
+    Ok(Some(if sponsor == SpaceRole::Viewer {
+        SpaceRole::Viewer
+    } else {
+        role.for_agent()
+    }))
+}
+
+pub(crate) async fn roles_in_spaces(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    spaces: &[Uuid],
+) -> Result<HashMap<Uuid, SpaceRole>, SpaceAccessError> {
+    let repo = MemberRepository::builder().connection(transaction).build();
+    let sponsors = repo
+        .by_spaces_and_account(spaces, caller.person_id())
+        .await?;
+    let mut roles = HashMap::new();
+    if caller.is_agent() {
+        let agent = require_stored_id(caller.agent()?)?;
+        let members = repo.agent_memberships(agent, spaces).await?;
+        let sponsors = sponsors
+            .iter()
+            .map(|row| (row.space_id, row))
+            .collect::<HashMap<_, _>>();
+        for member in members
+            .into_iter()
+            .filter(|row| row.account_id.to_string() == caller.person_id())
+        {
+            if member.state != "active" {
+                refuse_membership(transaction, caller, &member).await?;
+            }
+            if let Some(sponsor) = sponsors.get(&member.space_id) {
+                let role =
+                    SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?;
+                roles.insert(
+                    member.space_id,
+                    if sponsor.role == "viewer" {
+                        SpaceRole::Viewer
+                    } else {
+                        role.for_agent()
+                    },
+                );
+            }
+        }
+    } else {
+        for member in sponsors {
+            roles.insert(
+                member.space_id,
+                SpaceRole::try_from(member.role.as_str()).map_err(anyhow::Error::from)?,
+            );
+        }
+    }
+    Ok(roles)
+}
+
+async fn refuse_membership(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    member: &member::Model,
+) -> Result<(), SpaceAccessError> {
+    let space = crate::repository::SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(&member.space_id.to_string())
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?
+        .name;
+    let agent = member
+        .agent_name
+        .clone()
+        .ok_or_else(|| DbErr::Type("Missing agent member name".into()))?;
+    Err(match member.state.as_str() {
+        "removed" => SpaceAccessError::AgentDisconnected { agent, space },
+        "declined" => SpaceAccessError::AgentDeclined { agent, space },
+        "pending" => {
+            let admission = super::agent_members::read_agent_admission(
+                transaction,
+                &caller.tenant_id,
+                &member
+                    .agent_id
+                    .ok_or_else(|| DbErr::Type("Missing member agent".into()))?
+                    .to_string(),
+                &member.space_id.to_string(),
+            )
+            .await
+            .map_err(anyhow::Error::from)?;
+            let names =
+                super::people::people_names(transaction, &caller.tenant_id, &admission.waiting_on)
+                    .await?;
+            let waiting_on = admission
+                .waiting_on
+                .iter()
+                .filter_map(|id| names.get(id))
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            SpaceAccessError::AgentJoinWaiting {
+                agent,
+                space,
+                waiting_on,
+            }
+        }
+        _ => SpaceAccessError::Database(DbErr::Type("Invalid agent membership state".into())),
+    })
 }

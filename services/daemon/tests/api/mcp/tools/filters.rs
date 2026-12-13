@@ -1,6 +1,7 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
+use crate::helpers::named_agent_id;
 use crate::helpers::{
     Server, assert_problem, authorize_for, call, call_error, create_space, list_page,
     list_response, login, namespace_space_path, task_key, with_message, with_millis,
@@ -60,6 +61,7 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
 #[tokio::test]
 async fn call_list_tasks_returns_own_party_tasks_not_ended() {
     let (server, person, agent) = tasks::setup().await;
+    let agent_id = named_agent_id(&server, &agent).await;
     let peer = authorize_for(&server, &person, "Continuing agent").await;
     tasks::create(&server, &agent, SPACE, "Own first").await;
     tasks::create(&server, &peer, SPACE, "Own second").await;
@@ -102,7 +104,7 @@ async fn call_list_tasks_returns_own_party_tasks_not_ended() {
         &server,
         &agent,
         "list_tasks",
-        json!({"space_id":server.space_id(),"own_open":true,"agent":"Research agent","keyword":"first"}),
+        json!({"space_id":server.space_id(),"own_open":true,"agent":agent_id,"keyword":"first"}),
     )
     .await;
     assert_eq!(page["data"].as_array().unwrap().len(), 1);
@@ -113,6 +115,7 @@ async fn call_list_tasks_returns_own_party_tasks_not_ended() {
 #[tokio::test]
 async fn call_list_tasks_applies_filters_and_binds_cursors() {
     let (server, person, agent) = tasks::setup().await;
+    let agent_id = named_agent_id(&server, &agent).await;
     tasks::create(&server, &agent, SPACE, "Shared alpha").await;
     tasks::create(&server, &agent, SPACE, "Shared beta").await;
     let ended = tasks::create(&server, &agent, SPACE, "Shared ended").await;
@@ -124,11 +127,12 @@ async fn call_list_tasks_applies_filters_and_binds_cursors() {
     )
     .await;
     let bob_agent = add_bob_agent(&server, &person).await;
+    let bob_id = named_agent_id(&server, &bob_agent).await;
     tasks::create(&server, &bob_agent, SPACE, "Shared bob first").await;
     tasks::create(&server, &bob_agent, SPACE, "Shared bob second").await;
     for (field, initial, changed) in [
         ("person", json!("alice"), json!("bob")),
-        ("agent", json!("Research agent"), json!("Unknown agent")),
+        ("agent", json!(agent_id), json!("Unknown agent")),
         ("state", json!("working"), json!("done")),
         ("keyword", json!("Shared"), json!("Needle")),
         ("own_open", json!(true), json!(false)),
@@ -136,8 +140,8 @@ async fn call_list_tasks_applies_filters_and_binds_cursors() {
         assert_bound_cursor(&server, &agent, field, initial, changed).await;
     }
     for (filters, count) in [
-        (json!({"person":"bob","agent":"Research agent"}), 2),
-        (json!({"agent":"Research agent"}), 5),
+        (json!({"person":"bob","agent":bob_id}), 2),
+        (json!({"agent":agent_id}), 3),
         (json!({"state":"done"}), 1),
         (json!({"keyword":"Needle"}), 1),
         (json!({"person":"unknown"}), 0),
@@ -286,6 +290,7 @@ fn query(arguments: &Value) -> Vec<(String, String)> {
 }
 
 async fn recover_own_task(server: &Server, person: &Value, agent: &Value, task: &Value) {
+    let author_id = named_agent_id(server, agent).await;
     call(
         server,
         agent,
@@ -303,6 +308,6 @@ async fn recover_own_task(server: &Server, person: &Value, agent: &Value, task: 
     assert_eq!(checkpoint["task_title"], "Own second");
     assert_eq!(
         with_millis(tasks::outline(server, person, &task_key(2)).await),
-        json!([{"time":checkpoint["time"], "agent_name":"Research agent", "content":"Recovered own task"}])
+        json!([{"time":checkpoint["time"], "agent_id":author_id,"agent_name":"Research agent", "content":"Recovered own task"}])
     );
 }

@@ -164,7 +164,7 @@ pub async fn assert_write_retries(server: &Server) {
             .await
         };
         let (output, request) = tokio::join!(
-            server.run(&["agent", "revoke", "Retry", "--yes", "--json"]),
+            server.run(&["agent", "disconnect", "Retry", "--yes", "--json"]),
             reply
         );
         assert_eq!(output.status.code(), Some(exit));
@@ -216,7 +216,7 @@ pub async fn assert_namespace_refusals(server: &Server) {
     fs::write(&path, saved.to_string()).unwrap();
     for command in [
         vec!["agent", "list"],
-        vec!["agent", "revoke", "Unknown", "--yes"],
+        vec!["agent", "disconnect", "Unknown", "--yes"],
     ] {
         let mut arguments = command;
         arguments.extend(["--namespace", "team", "--json"]);
@@ -396,7 +396,7 @@ fn assert_resource(request: &str, expected: &str) {
 
 async fn assert_newer_write_survives(server: &Server, listener: &TcpListener) {
     let child = server
-        .cli(&["agent", "revoke", "Retry", "--yes", "--json"])
+        .cli(&["agent", "disconnect", "Retry", "--yes", "--json"])
         .spawn()
         .unwrap();
     let (socket, _) = listener.accept().await.unwrap();
@@ -426,7 +426,7 @@ async fn assert_newer_write_survives(server: &Server, listener: &TcpListener) {
 
 async fn assert_write_timeout(server: &Server, listener: &TcpListener) {
     let child = server
-        .cli(&["agent", "revoke", "Retry", "--yes", "--json"])
+        .cli(&["agent", "disconnect", "Retry", "--yes", "--json"])
         .spawn()
         .unwrap();
     let (socket, _) = listener.accept().await.unwrap();

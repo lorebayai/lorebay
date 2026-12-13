@@ -5,6 +5,7 @@ use crate::helpers::{
     Server, agent_path, assert_problem, authorize_for, call as call_tool, create_space, list_page,
     list_response, login, millis, request, task_key,
 };
+use crate::helpers::{join_agent_in_space, named_agent_id};
 
 use super::helpers::{SPACE, append, create, read, setup, space_member, tasks_path};
 
@@ -12,10 +13,11 @@ use super::helpers::{SPACE, append, create, read, setup, space_member, tasks_pat
 async fn list_tasks_returns_only_matching_tasks_when_filtered_by_person_agent_and_status() {
     let (server, person, agent) = setup().await;
     let shared = authorize_for(&server, &person, "Shared").await;
+    let shared_id = named_agent_id(&server, &shared).await;
     let bob = login(&server, "bob").await;
+    space_member(&server, &person, Method::POST, "contributor").await;
     let bob_shared = authorize_for(&server, &bob, "Shared").await;
     let bob_other = authorize_for(&server, &bob, "Other").await;
-    space_member(&server, &person, Method::POST, "contributor").await;
     for (tokens, title) in [
         (&agent, "Alice research"),
         (&shared, "Alice shared"),
@@ -27,16 +29,20 @@ async fn list_tasks_returns_only_matching_tasks_when_filtered_by_person_agent_an
     }
     end_task(&server, &person, 5).await;
     create_space(&server, &person, "Other space", "Excluded").await;
+    join_agent_in_space(&server, &person, &shared, "other-space", "Shared").await;
     create(&server, &shared, "other-space", "Outside list").await;
     for tokens in [&person, &agent] {
         for (query, expected) in [
             (vec![("person", "alice")], vec![5, 2, 1]),
-            (vec![("agent", "Shared")], vec![5, 3, 2]),
-            (vec![("person", "alice"), ("agent", "Shared")], vec![5, 2]),
+            (vec![("agent", shared_id.as_str())], vec![5, 2]),
+            (
+                vec![("person", "alice"), ("agent", shared_id.as_str())],
+                vec![5, 2],
+            ),
             (
                 vec![
                     ("person", "alice"),
-                    ("agent", "Shared"),
+                    ("agent", shared_id.as_str()),
                     ("state", "working"),
                 ],
                 vec![2],
@@ -52,7 +58,7 @@ async fn list_tasks_returns_only_matching_tasks_when_filtered_by_person_agent_an
         &server,
         &person,
         &tasks_path(),
-        &[("agent", "Shared"), ("limit", "1")],
+        &[("agent", shared_id.as_str()), ("limit", "1")],
     )
     .await;
     assert_eq!(keys(&page), [task_key(5)]);
@@ -60,8 +66,8 @@ async fn list_tasks_returns_only_matching_tasks_when_filtered_by_person_agent_an
     assert_keys(
         &server,
         &person,
-        &[("agent", "Shared"), ("cursor", cursor)],
-        &[3, 2],
+        &[("agent", shared_id.as_str()), ("cursor", cursor)],
+        &[2],
     )
     .await;
     server.stop().await;
@@ -71,8 +77,8 @@ async fn list_tasks_returns_only_matching_tasks_when_filtered_by_person_agent_an
 async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
     let (server, person, agent) = setup().await;
     let bob = login(&server, "bob").await;
-    let other = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::POST, "contributor").await;
+    let other = authorize_for(&server, &bob, "Bob agent").await;
     create(&server, &other, SPACE, "Historical task").await;
     create(&server, &agent, SPACE, "Alice task").await;
     space_member(&server, &person, Method::DELETE, "").await;
@@ -91,9 +97,10 @@ async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
 async fn list_tasks_returns_own_party_tasks_not_ended_when_asked() {
     let (server, person, agent) = setup().await;
     let second = authorize_for(&server, &person, "Second").await;
+    let second_id = named_agent_id(&server, &second).await;
     let bob = login(&server, "bob").await;
-    let other = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::POST, "contributor").await;
+    let other = authorize_for(&server, &bob, "Bob agent").await;
     create(&server, &agent, SPACE, "Alice current").await;
     let task = create(&server, &second, SPACE, "Alice second").await;
     create(&server, &agent, SPACE, "Alice ended").await;
@@ -106,7 +113,7 @@ async fn list_tasks_returns_own_party_tasks_not_ended_when_asked() {
             tokens,
             &[
                 ("own_open", "true"),
-                ("agent", "Second"),
+                ("agent", second_id.as_str()),
                 ("keyword", "SECOND"),
             ],
             &[2],
@@ -126,8 +133,12 @@ async fn list_tasks_returns_own_party_tasks_not_ended_when_asked() {
     append(&server, &agent, &task, "Found and continued").await;
     append(&server, &agent, &task, "Still working").await;
     space_member(&server, &person, Method::PATCH, "viewer").await;
-    assert_keys(&server, &other, &[("own_open", "true")], &[4]).await;
-    assert_keys(&server, &agent, &[("own_open", "false")], &[2, 4, 3, 1]).await;
+    assert_keys(&server, &other, &[("own_open", "true")], &[]).await;
+    assert_eq!(
+        read(&server, &person, &task_key(4)).await["state"],
+        "canceled"
+    );
+    assert_keys(&server, &agent, &[("own_open", "false")], &[4, 2, 3, 1]).await;
     server.stop().await;
 }
 
@@ -168,6 +179,7 @@ async fn list_tasks_matches_keyword_in_title_literally() {
 #[tokio::test]
 async fn list_tasks_matches_keyword_in_result() {
     let (server, person, agent) = setup().await;
+    let agent_id = named_agent_id(&server, &agent).await;
     create(&server, &agent, SPACE, "Searchable title").await;
     let result_task = create(&server, &agent, SPACE, "Findings").await;
     let decoy = create(&server, &agent, SPACE, "Other work").await;
@@ -201,7 +213,7 @@ async fn list_tasks_matches_keyword_in_result() {
         &agent,
         &[
             ("person", "alice"),
-            ("agent", "Research agent"),
+            ("agent", agent_id.as_str()),
             ("state", "working"),
             ("keyword", "50%"),
         ],
@@ -213,26 +225,27 @@ async fn list_tasks_matches_keyword_in_result() {
 }
 
 #[tokio::test]
-async fn list_tasks_filters_revoked_agent_tasks_by_copied_name() {
+async fn list_tasks_filters_disconnected_agent_tasks_by_stable_identity() {
     let (server, person, _) = setup().await;
     let first = authorize_for(&server, &person, "Shared").await;
+    let shared_id = named_agent_id(&server, &first).await;
     create(&server, &first, SPACE, "Before revocation").await;
     let response = request(
         &server,
         &person,
         Method::POST,
-        &format!("{}/disconnect", agent_path("Shared")),
-        Value::Null,
+        &format!("{}/disconnect", agent_path(&shared_id)),
+        json!({"confirm":true}),
     )
     .await;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert_keys(&server, &person, &[("agent", "Shared")], &[1]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_keys(&server, &person, &[("agent", shared_id.as_str())], &[1]).await;
     let second = authorize_for(&server, &person, "Shared").await;
     create(&server, &second, SPACE, "After revocation").await;
     assert_keys(
         &server,
         &second,
-        &[("person", "alice"), ("agent", "Shared")],
+        &[("person", "alice"), ("agent", shared_id.as_str())],
         &[2, 1],
     )
     .await;
@@ -242,12 +255,13 @@ async fn list_tasks_filters_revoked_agent_tasks_by_copied_name() {
 #[tokio::test]
 async fn list_tasks_fails_when_cursor_came_from_other_filters() {
     let (server, person, agent) = setup().await;
+    let agent_id = named_agent_id(&server, &agent).await;
     for _ in 0..3 {
         create(&server, &agent, SPACE, "Matching task").await;
     }
     let filters = [
         ("person", "alice"),
-        ("agent", "Research agent"),
+        ("agent", agent_id.as_str()),
         ("state", "working"),
         ("keyword", "Matching"),
     ];

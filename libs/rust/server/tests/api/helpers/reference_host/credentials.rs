@@ -1,6 +1,7 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use lorebay_testkit::isolation_text as text;
-use lorebay_testkit::{OrgHandle, PersonHandle};
+use lorebay_testkit::{AuthKind, OrgHandle, PersonHandle, RunningServer, TokenHandle};
+use lorebay_testkit::{call_isolation_tool as tool, read_isolation_json as read};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use url::{Url, form_urlencoded};
@@ -11,6 +12,58 @@ use super::{ReferenceHost, body};
 const REDIRECT: &str = "http://127.0.0.1:46137/callback";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+pub async fn caller_token(
+    server: &RunningServer,
+    person: &PersonHandle,
+    namespace: &OrgHandle,
+    kind: AuthKind,
+) -> Result<TokenHandle> {
+    let token = server.host.mint_token(person, namespace, kind).await?;
+    if kind != AuthKind::AgentSignIn {
+        return Ok(token);
+    }
+    let path = format!("/v1/namespaces/{}/spaces", namespace.slug);
+    let spaces = read(server, &path, &person.browser).await?;
+    let space = if let Some(space) = spaces["items"].as_array().and_then(|items| {
+        items.iter().find(|space| {
+            !space["name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("Frozen "))
+        })
+    }) {
+        space.clone()
+    } else {
+        body(
+            server
+                .request(Method::POST, &path, Some(&person.browser))
+                .json(&json!({"name":"Host case admission", "summary":"Host isolation"}))
+                .send()
+                .await?,
+            StatusCode::CREATED,
+        )
+        .await?
+    };
+    let prompt = read(
+        server,
+        &format!("{path}/{}/join-prompt", text(&space, "slug")?),
+        &person.browser,
+    )
+    .await?;
+    let joined = tool(
+        server,
+        namespace,
+        &token,
+        "join_space",
+        json!({"name":format!("host-agent-{}", Uuid::now_v7()),"code":prompt["join_code"]}),
+    )
+    .await?;
+    ensure!(
+        joined["join"] == "joined",
+        "Host fixture agent did not join: {joined}"
+    );
+    Ok(token)
+}
 
 impl ReferenceHost {
     pub async fn cli_token(&self, person: &PersonHandle, namespace: &OrgHandle) -> Result<Value> {

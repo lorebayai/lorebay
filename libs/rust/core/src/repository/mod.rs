@@ -1,3 +1,4 @@
+pub(crate) use agent_approval::AgentApprovalRepository;
 pub(crate) use agent_file::{AgentFileRepository, SpaceFileAfter, SpaceFileListRequest};
 pub(crate) use checkpoint::CheckpointRepository;
 pub(crate) use knowledge::{KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository};
@@ -14,6 +15,7 @@ pub(crate) use task_result::TaskResultRepository;
 pub(crate) use tenant::TenantRepository;
 pub(crate) use tenant_slug::TenantSlugRepository;
 
+mod agent_approval;
 mod agent_file;
 mod checkpoint;
 mod knowledge;

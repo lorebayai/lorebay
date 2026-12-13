@@ -1,15 +1,16 @@
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 
+use super::key::{ItemRef, KeyKind};
+use super::space_access::{
+    SpaceAccessError, SpaceRole, role_in_space, share_agent_membership, tenant_space,
+};
 use crate::domain::stored::stored_id;
 use crate::entity::space;
 use crate::entity::space_task::Model;
 use crate::operation::OperationAccess;
 use crate::repository::{SpaceRepository, TaskRepository};
 use crate::{Caller, OperationHandle};
-
-use super::key::{ItemRef, KeyKind};
-use super::space_access::{SpaceAccessError, SpaceRole, role_in_space, tenant_space};
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -106,6 +107,7 @@ pub(super) async fn check_task(
     }
     if let Some(task) = task.as_ref() {
         access.check_space(&task.space_id.to_string())?;
+        share_agent_membership(handle, caller, task.space_id).await?;
     }
     let path_role = match path.as_ref() {
         Some(space) => Some(
@@ -122,7 +124,7 @@ pub(super) async fn check_task(
             .await?
             .ok_or(TaskAccessError::NotFound)?,
     };
-    check_party(&task, caller, role, check.action)?;
+    check_named_party(connection, &task, caller, role, check.action).await?;
     let observed_state = task.state.clone();
     let task = match (handle, check.action) {
         (OperationHandle::Write(_), TaskAction::DeleteAgentFile | TaskAction::DeleteCheckpoint)
@@ -132,17 +134,57 @@ pub(super) async fn check_task(
             .await?
             .ok_or(TaskAccessError::NotFound)?,
     };
-    check_party(&task, caller, role, check.action)?;
+    check_named_party(connection, &task, caller, role, check.action).await?;
     if check.action == TaskAction::Claim && observed_state == "planned" && task.state != "planned" {
-        return Err(TaskAccessError::Held(
-            task.holder.clone().unwrap_or_default(),
-        ));
+        return Err(display_error(connection, &task, TaskAccessError::Held(String::new())).await?);
     }
-    if check.action == TaskAction::Change && caller.agent_name.is_none() {
+    if check.action == TaskAction::Change && !caller.is_agent() {
         return Err(TaskAccessError::PermissionRequired);
     }
-    check_task_state(&task, caller, check.action)?;
+    if let Err(error) = check_task_state(&task, caller, check.action) {
+        return Err(display_error(connection, &task, error).await?);
+    }
     Ok(task)
+}
+
+async fn check_named_party(
+    connection: &DatabaseTransaction,
+    task: &Model,
+    caller: &Caller,
+    role: SpaceRole,
+    action: TaskAction,
+) -> Result<(), TaskAccessError> {
+    match check_party(task, caller, role, action) {
+        Ok(()) => Ok(()),
+        Err(error) => Err(display_error(connection, task, error).await?),
+    }
+}
+
+async fn display_error(
+    connection: &DatabaseTransaction,
+    task: &Model,
+    error: TaskAccessError,
+) -> Result<TaskAccessError, TaskAccessError> {
+    if !matches!(
+        error,
+        TaskAccessError::Held(_)
+            | TaskAccessError::HeldByAnotherParty(_)
+            | TaskAccessError::NotHolder(_)
+    ) {
+        return Ok(error);
+    }
+    let names = super::agent_names::agent_names(connection, &[task.space_id]).await?;
+    let name = task
+        .holder
+        .map(|id| super::agent_names::agent_name(&names, id))
+        .transpose()?
+        .unwrap_or_default();
+    Ok(match error {
+        TaskAccessError::Held(_) => TaskAccessError::Held(name),
+        TaskAccessError::HeldByAnotherParty(_) => TaskAccessError::HeldByAnotherParty(name),
+        TaskAccessError::NotHolder(_) => TaskAccessError::NotHolder(name),
+        error => error,
+    })
 }
 
 pub(super) async fn resolve_task(
@@ -202,7 +244,7 @@ fn check_party(
             return Ok(());
         }
         return Err(TaskAccessError::HeldByAnotherParty(
-            task.holder.clone().unwrap_or_default(),
+            task.holder.map(|id| id.to_string()).unwrap_or_default(),
         ));
     }
     let may_manage_others = matches!(
@@ -234,10 +276,10 @@ fn check_task_state(
                 | TaskAction::RegisterAgentFile
                 | TaskAction::Release
         ) || (matches!(action, TaskAction::Cancel | TaskAction::SubmitPersonRequest)
-            && caller.agent_name.is_some());
-    if held && needs_holder && task.holder != caller.agent_name {
+            && caller.is_agent());
+    if held && needs_holder && task.holder != caller.agent_id() {
         return Err(TaskAccessError::NotHolder(
-            task.holder.clone().unwrap_or_default(),
+            task.holder.map(|id| id.to_string()).unwrap_or_default(),
         ));
     }
     let valid = match action {

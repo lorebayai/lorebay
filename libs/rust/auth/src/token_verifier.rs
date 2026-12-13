@@ -184,7 +184,14 @@ async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Op
 async fn verify_agent_token(parts: &VerifierParts, claims: Claims) -> Result<Option<Verified>> {
     let audiences = claims.aud.clone();
     let claim_tenant = claims.tenant_id.clone();
-    match verify_agent(&parts.connection, claims, parts.clock.as_ref()).await {
+    match verify_agent(
+        &parts.database,
+        claims,
+        parts.clock.as_ref(),
+        &parts.agent_timers,
+    )
+    .await
+    {
         Ok(caller) => {
             if claim_tenant.as_deref() != Some(caller.tenant_id.as_str()) {
                 return Ok(None);

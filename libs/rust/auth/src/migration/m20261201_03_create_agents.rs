@@ -14,7 +14,11 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(oauth_client()).await?;
+        manager.create_table(agent()).await?;
         manager.create_table(agent_sign_in()).await?;
+        manager.create_table(agent_sign_in_agent()).await?;
+        manager.create_table(agent_session()).await?;
+        manager.create_table(consent_hand_off()).await?;
         manager.create_table(oauth_code()).await?;
         manager.create_table(refresh_token_history()).await?;
         manager.create_table(token_signing_key()).await?;
@@ -85,7 +89,15 @@ fn agent_sign_in() -> TableCreateStatement {
         .col(uuid(AgentSignIn::AccountId))
         .col(uuid(AgentSignIn::TenantId))
         .col(uuid(AgentSignIn::OauthClientId))
-        .col(text(AgentSignIn::Name))
+        .col(uuid(AgentSignIn::SponsorPersonId))
+        .col(text_null(AgentSignIn::LastRefusedName))
+        .col(timestamp_with_time_zone_null(AgentSignIn::FirstUsedAt))
+        .col(timestamp_with_time_zone_null(AgentSignIn::LastUsedAt))
+        .col(timestamp_with_time_zone_null(AgentSignIn::UnusedNotifiedAt))
+        .col(timestamp_with_time_zone_null(AgentSignIn::EndedAt))
+        .col(text_null(AgentSignIn::EndReason))
+        .col(uuid_null(AgentSignIn::EndActorId))
+        .check(("agent_sign_in_ending_check", agent_sign_in_ending()))
         .col(text(AgentSignIn::ToolName))
         .col(text_null(AgentSignIn::ToolCode))
         .col(text_null(AgentSignIn::SoftwareVersion))
@@ -109,18 +121,6 @@ fn agent_sign_in() -> TableCreateStatement {
         .col(text_uniq(AgentSignIn::RefreshTokenHash))
         .col(timestamp_with_time_zone(AgentSignIn::RefreshExpiresAt))
         .col(timestamp_with_time_zone(AgentSignIn::CreatedAt))
-        .index(
-            Index::create()
-                .name("agent_sign_in_account_name")
-                .unique()
-                .col(AgentSignIn::AccountId)
-                .col(AgentSignIn::Name),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .from(AgentSignIn::Table, AgentSignIn::AccountId)
-                .to(Account::Table, Account::Id),
-        )
         .foreign_key(
             ForeignKey::create()
                 .name("agent_sign_in_tenant_id_fkey")
@@ -136,6 +136,21 @@ fn agent_sign_in() -> TableCreateStatement {
         .to_owned()
 }
 
+fn agent_sign_in_ending() -> Cond {
+    Cond::any()
+        .add(
+            Expr::col(AgentSignIn::EndedAt)
+                .is_null()
+                .and(Expr::col(AgentSignIn::EndReason).is_null())
+                .and(Expr::col(AgentSignIn::EndActorId).is_null()),
+        )
+        .add(
+            Expr::col(AgentSignIn::EndedAt)
+                .is_not_null()
+                .and(Expr::col(AgentSignIn::EndReason).is_not_null()),
+        )
+}
+
 fn oauth_code() -> TableCreateStatement {
     Table::create()
         .table(OauthCode::Table)
@@ -146,7 +161,6 @@ fn oauth_code() -> TableCreateStatement {
         .col(uuid(OauthCode::OauthClientId))
         .col(text(OauthCode::RedirectUri))
         .col(text(OauthCode::CodeChallenge))
-        .col(text(OauthCode::AgentName))
         .col(boolean_null(OauthCode::Posts))
         .col(text_null(OauthCode::PostsSource))
         .check((
@@ -274,5 +288,139 @@ fn token_signing_key() -> TableCreateStatement {
             "token_signing_key_singleton_check",
             Expr::col(TokenSigningKey::Singleton).eq(true),
         ))
+        .to_owned()
+}
+
+fn agent() -> TableCreateStatement {
+    Table::create()
+        .table(Agent::Table)
+        .col(uuid(Agent::Id).primary_key())
+        .col(uuid(Agent::TenantId))
+        .col(uuid(Agent::AccountId))
+        .col(uuid(Agent::SponsorPersonId))
+        .col(text(Agent::Name))
+        .col(text(Agent::NameKey))
+        .col(text_null(Agent::RefusalCode))
+        .col(text_null(Agent::RefusalDetail))
+        .col(text_null(Agent::VendorCode))
+        .col(text(Agent::VendorName))
+        .col(timestamp_with_time_zone_null(Agent::DisconnectedAt))
+        .col(timestamp_with_time_zone(Agent::CreatedAt))
+        .col(timestamp_with_time_zone(Agent::UpdatedAt))
+        .index(
+            Index::create()
+                .name("agent_tenant_id_sponsor_person_id_name_key_key")
+                .unique()
+                .col(Agent::TenantId)
+                .col(Agent::SponsorPersonId)
+                .col(Agent::NameKey),
+        )
+        .check((
+            "agent_name_check",
+            Func::cust(Alias::new("length"))
+                .arg(Expr::col(Agent::Name))
+                .between(1, 100),
+        ))
+        .to_owned()
+}
+
+fn agent_sign_in_agent() -> TableCreateStatement {
+    Table::create()
+        .table(AgentSignInAgent::Table)
+        .col(uuid(AgentSignInAgent::Id).primary_key())
+        .col(uuid(AgentSignInAgent::TenantId))
+        .col(uuid(AgentSignInAgent::AgentSignInId))
+        .col(uuid(AgentSignInAgent::AgentId))
+        .col(timestamp_with_time_zone(AgentSignInAgent::ConfirmedAt))
+        .col(timestamp_with_time_zone_null(AgentSignInAgent::EndedAt))
+        .col(timestamp_with_time_zone(AgentSignInAgent::CreatedAt))
+        .col(timestamp_with_time_zone(AgentSignInAgent::UpdatedAt))
+        .index(
+            Index::create()
+                .name("agent_sign_in_agent_tenant_id_agent_sign_in_id_agent_id_key")
+                .unique()
+                .col(AgentSignInAgent::TenantId)
+                .col(AgentSignInAgent::AgentSignInId)
+                .col(AgentSignInAgent::AgentId),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("agent_sign_in_agent_agent_sign_in_id_fkey")
+                .from(AgentSignInAgent::Table, AgentSignInAgent::AgentSignInId)
+                .to(AgentSignIn::Table, AgentSignIn::Id),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("agent_sign_in_agent_agent_id_fkey")
+                .from(AgentSignInAgent::Table, AgentSignInAgent::AgentId)
+                .to(Agent::Table, Agent::Id),
+        )
+        .to_owned()
+}
+
+fn agent_session() -> TableCreateStatement {
+    Table::create()
+        .table(AgentSession::Table)
+        .col(uuid(AgentSession::Id).primary_key())
+        .col(uuid(AgentSession::TenantId))
+        .col(uuid(AgentSession::AgentSignInId))
+        .col(text(AgentSession::SessionKey))
+        .col(uuid(AgentSession::AgentId))
+        .col(timestamp_with_time_zone(AgentSession::UpdatedAt))
+        .col(timestamp_with_time_zone(AgentSession::CreatedAt))
+        .index(
+            Index::create()
+                .name("agent_session_tenant_id_agent_sign_in_id_session_key_key")
+                .unique()
+                .col(AgentSession::TenantId)
+                .col(AgentSession::AgentSignInId)
+                .col(AgentSession::SessionKey),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("agent_session_agent_sign_in_id_fkey")
+                .from(AgentSession::Table, AgentSession::AgentSignInId)
+                .to(AgentSignIn::Table, AgentSignIn::Id),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("agent_session_agent_id_fkey")
+                .from(AgentSession::Table, AgentSession::AgentId)
+                .to(Agent::Table, Agent::Id),
+        )
+        .to_owned()
+}
+
+fn consent_hand_off() -> TableCreateStatement {
+    Table::create()
+        .table(ConsentHandOff::Table)
+        .col(uuid(ConsentHandOff::Id).primary_key())
+        .col(text_uniq(ConsentHandOff::Token))
+        .col(uuid(ConsentHandOff::TenantId))
+        .col(uuid(ConsentHandOff::AccountId))
+        .col(uuid(ConsentHandOff::AgentSignInId))
+        .col(uuid_null(ConsentHandOff::AgentId))
+        .col(uuid(ConsentHandOff::SpaceId))
+        .col(text(ConsentHandOff::Name))
+        .col(text(ConsentHandOff::Kind))
+        .col(text_null(ConsentHandOff::Decision))
+        .col(timestamp_with_time_zone(ConsentHandOff::CreatedAt))
+        .col(timestamp_with_time_zone(ConsentHandOff::ExpiresAt))
+        .col(timestamp_with_time_zone_null(ConsentHandOff::TakenAt))
+        .col(timestamp_with_time_zone(ConsentHandOff::UpdatedAt))
+        .check((
+            "consent_hand_off_kind_check",
+            Expr::col(ConsentHandOff::Kind).is_in(["second_agent", "second_sign_in"]),
+        ))
+        .check((
+            "consent_hand_off_decision_check",
+            Expr::col(ConsentHandOff::Decision).is_in(["connect", "cancel"]),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .name("consent_hand_off_agent_sign_in_id_fkey")
+                .from(ConsentHandOff::Table, ConsentHandOff::AgentSignInId)
+                .to(AgentSignIn::Table, AgentSignIn::Id),
+        )
         .to_owned()
 }

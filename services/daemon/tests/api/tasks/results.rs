@@ -1,6 +1,7 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
+use crate::helpers::join_agent_in_space;
 use crate::helpers::{
     Server, assert_problem, authorize_for, call, call_error, list_page, login, millis, request,
     task_key, with_millis,
@@ -137,6 +138,7 @@ async fn read_task_results_checks_membership_and_history_queries() {
     )
     .await;
     space_member(&server, &person, Method::POST, "viewer").await;
+    join_agent_in_space(&server, &bob, &viewer, server.space_id(), "Reader").await;
     for caller in [&bob, &viewer] {
         let history = list_page(&server, caller, &path, &[("include_results", "true")]).await;
         assert_eq!(history["results"]["items"][0]["result"], "Shared");
@@ -163,8 +165,8 @@ async fn read_task_results_checks_membership_and_history_queries() {
     space_member(&server, &person, Method::DELETE, "").await;
     assert_problem(
         request(&server, &viewer, Method::GET, &results, Value::Null).await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
+        StatusCode::FORBIDDEN,
+        "agent.disconnected",
     )
     .await;
     server.stop().await;
@@ -174,9 +176,9 @@ fn assert_result_history(history: &Value, first: &Value, second: &Value, third: 
     assert_eq!(
         with_millis(history["results"]["items"].clone()),
         json!([
-            {"version":3,"result":"","person":"alice","agent_name":"Continuing agent","created_at":third["last_activity_at"]},
-            {"version":2,"result":"Second result","person":"alice","agent_name":"Continuing agent","created_at":millis(&second["last_activity_at"])},
-            {"version":1,"result":"First result","person":"alice","agent_name":"Research agent","created_at":first["last_activity_at"]}
+            {"version":3,"result":"","person":"alice","agent_name":"Continuing agent","agent_id":third["agent_id"],"created_at":third["last_activity_at"]},
+            {"version":2,"result":"Second result","person":"alice","agent_name":"Continuing agent","agent_id":second["agent_id"],"created_at":millis(&second["last_activity_at"])},
+            {"version":1,"result":"First result","person":"alice","agent_name":"Research agent","agent_id":first["agent_id"],"created_at":first["last_activity_at"]}
         ])
     );
 }

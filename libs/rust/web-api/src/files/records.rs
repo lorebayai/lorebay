@@ -56,6 +56,7 @@ pub(crate) struct SpaceFileResponse {
     role: ApiAgentFileRole,
     #[schema(required = true)]
     text: Option<String>,
+    agent_id: String,
     agent_name: String,
     size: i64,
     created_at: ApiTime,
@@ -74,6 +75,7 @@ impl TryFrom<SpaceFileSummary> for SpaceFileResponse {
             summary: file.file.summary,
             role: file.file.role.into(),
             text: file.file.text,
+            agent_id: file.file.agent_id,
             agent_name: file.file.agent_name,
             size: file.file.size,
             created_at: api_time(file.file.created_at)?,

@@ -1,4 +1,6 @@
-use lorebay_core::{Caller, WriteOperation, claim_task, plan_task};
+mod membership;
+
+use lorebay_core::{WriteOperation, claim_task, plan_task};
 use tokio::sync::mpsc;
 
 use super::helpers::{Gates, Pause, SPACE, next_pid, target, with_postgres};
@@ -13,6 +15,12 @@ async fn claim_task_allows_exactly_one_concurrent_claim_of_planned_task() {
             .run_write(async |write| plan_task(write, &fixture.person, SPACE, title).await)
             .await
             .unwrap();
+        let mut other = fixture.agent.clone();
+        other.agent = Some(lorebay_core::AgentIdentity {
+            id: uuid::Uuid::now_v7().to_string(),
+            name: "other worker".into(),
+        });
+        fixture.join_agent(&other, SPACE).await;
         let held = Pause::default();
         let first = fixture.state_with(Gates {
             before_commit: Some(held.gate()),
@@ -32,8 +40,7 @@ async fn claim_task_allows_exactly_one_concurrent_claim_of_planned_task() {
             ..Gates::default()
         });
         let task = planned.clone();
-        let mut caller = fixture.agent.clone();
-        caller.agent_name = Some("other worker".to_owned());
+        let caller = other;
         let loser = tokio::spawn(async move {
             second
                 .run_write(async |write| claim_task(write, &caller, target(&task)).await)
@@ -53,6 +60,7 @@ async fn claim_task_allows_exactly_one_concurrent_claim_of_planned_task() {
         assert_eq!(stored.task.holder, winner.task.holder);
         assert_eq!(stored.task.person, winner.task.person);
         assert_eq!(stored.task.planner.as_deref(), Some("alice"));
+        membership::check(fixture).await.unwrap();
     })
     .await;
 }
@@ -86,10 +94,7 @@ async fn claim_records(fixture: &super::helpers::Fixture) {
         serde_json::to_value(fixture.read(&task).await.task).unwrap(),
         before
     );
-    let caller = Caller {
-        agent_name: Some("replacement".into()),
-        ..fixture.agent.clone()
-    };
+    let caller = fixture.agent_named(&fixture.agent, "replacement").await;
     state
         .run_write(async |write| claim_task(write, &caller, target(&task)).await)
         .await
@@ -98,10 +103,7 @@ async fn claim_records(fixture: &super::helpers::Fixture) {
     assert!(committed[0].is_empty());
     assert_eq!(committed[1].len(), 1);
     assert_eq!(committed[1][0].operation, WriteOperation::ClaimTask);
-    assert_eq!(
-        committed[1][0].caller.as_ref().unwrap().agent_name,
-        caller.agent_name
-    );
+    assert_eq!(committed[1][0].caller.as_ref().unwrap().agent, caller.agent);
     assert_eq!(
         fixture.read(&task).await.task.holder.as_deref(),
         Some("replacement")

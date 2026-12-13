@@ -28,8 +28,6 @@ pub(super) const AGENT: &str = "agent";
 pub(super) const CANCELED_TASKS: &str = "canceled_tasks";
 /// A disconnect's or a stopped token's reason code.
 pub(super) const REASON: &str = "reason";
-/// A sign-in's tool key.
-pub(super) const TOOL: &str = "tool";
 /// Whether the sign-in's tool mark is verified.
 pub(super) const VERIFIED: &str = "verified";
 

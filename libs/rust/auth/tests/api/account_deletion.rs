@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::slice::from_ref;
 use std::sync::Arc;
@@ -32,11 +33,12 @@ use uuid::Uuid;
 
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, agent_sign_in,
-    approved_device_code, assert_cli_ended, assert_cli_ended_http, assert_commits, auth_request,
-    cli_sign_in, create_browser_session, delete_account_record, delete_tenant_record,
-    future_org_id, hold_row, past_org_id, person_id_in, probe_nowait, register_and_authorize,
-    remove_person_record, resolve_agent, response_json, token, token_sid, until, verify_token,
-    wait_for_database_lock_waiters, with_database,
+    approved_device_code, assert_agent_ended, assert_cli_ended, assert_cli_ended_http,
+    assert_commits, auth_request, cli_sign_in, create_browser_session, delete_account_record,
+    delete_tenant_record, future_org_id, hold_row, join_agent_setup, past_org_id, person_id_in,
+    probe_nowait, register_and_authorize, remove_person_record, resolve_agent, response_json,
+    token, token_sid, until, verify_token, wait_for_database_lock_waiters, wait_for_events,
+    with_database,
 };
 
 const LONG_WAIT: Duration = Duration::from_secs(10);
@@ -169,7 +171,12 @@ async fn remove_member_ends_sign_ins_only_in_that_org() -> Result<()> {
         let bob_a = cli_sign_in(&auth_a, "bob").await?;
         let bob_b = cli_sign_in(&auth_b, "bob").await?;
 
+        let named = setup_ended_worker(&auth_a, &parts_a, token(&bob_a)?, "Removed worker").await?;
+        let second = setup_ended_worker(&auth_a, &parts_a, token(&bob_a)?, "Second worker").await?;
         harness.apply_users(org_a, "org-a", &["alice"]).await?;
+
+        assert_removal_moment(&auth_a, org_a, &named, None, "removed").await?;
+        assert_removal_moment(&auth_a, org_a, &second, None, "removed").await?;
 
         assert_cli_ended_http(
             &auth_a,
@@ -212,8 +219,96 @@ async fn remove_member_ends_sign_ins_only_in_that_org() -> Result<()> {
     .await
 }
 
+async fn setup_ended_worker(
+    auth: &AuthState,
+    parts: &Parts,
+    person: &str,
+    name: &str,
+) -> Result<Caller> {
+    let (client, code) = register_and_authorize(auth, person, name).await?;
+    let agent = exchange_auth_code(auth, &client, &code).await?;
+    join_agent_setup(auth, person, (&agent, name)).await?;
+    let named = resolve_agent(parts, token(&agent)?)
+        .await?
+        .context("named worker")?;
+    response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            "/oauth/token",
+            json!({
+                "grant_type":"authorization_code", "client_id":client, "code":code,
+                "redirect_uri":OAUTH_REDIRECT, "code_verifier":PKCE_VERIFIER
+            }),
+            None,
+        )
+        .await?,
+        StatusCode::BAD_REQUEST,
+    )
+    .await?;
+    assert_agent_ended(parts, token(&agent)?).await?;
+    Ok(named)
+}
+
+async fn assert_removal_moment(
+    auth: &AuthState,
+    tenant: Uuid,
+    named: &Caller,
+    actor: Option<Uuid>,
+    reason: &str,
+) -> Result<()> {
+    let endings = wait_for_events(auth.database.connection(), 1, |event| {
+        event.kind == "agent.disconnected"
+            && event.tenant_id == Some(tenant)
+            && event.refs.record.as_ref().is_some_and(|record| {
+                Some(record.id.to_string()) == named.agent().ok().map(str::to_owned)
+            })
+    })
+    .await?;
+    assert_eq!(
+        endings.len(),
+        1,
+        "removal must record the named agent ending"
+    );
+    let event = &endings[0];
+    let sponsor = Uuid::parse_str(&named.person_id)?;
+    assert_eq!(
+        event.recipients,
+        (actor != Some(sponsor))
+            .then_some(sponsor)
+            .into_iter()
+            .collect::<Vec<_>>()
+    );
+    let agent = Uuid::parse_str(named.agent()?)?;
+    assert_eq!(event.refs.record.as_ref().context("agent ref")?.id, agent);
+    assert_eq!(event.metadata["reason"], reason);
+    assert_eq!(event.actor.as_ref().map(|actor| actor.person_id), actor);
+    let names = lorebay_core::moment_facts(
+        auth.database.connection(),
+        &lorebay_core::FactsReader::Audit { tenant_id: tenant },
+        &[event.id],
+    )
+    .await?;
+    assert_eq!(
+        names
+            .get(&event.id)
+            .and_then(|names| names.get(&agent))
+            .map(String::as_str),
+        named.agent.as_ref().map(|agent| agent.name.as_str())
+    );
+    assert_eq!(
+        names[&event.id].len(),
+        [Some(agent), Some(sponsor), actor]
+            .into_iter()
+            .flatten()
+            .collect::<BTreeSet<_>>()
+            .len()
+    );
+    Ok(())
+}
+
 #[tokio::test]
-async fn authorization_answers_name_taken_when_agent_name_in_other_org() -> Result<()> {
+async fn authorization_creates_connection_independent_of_agent_names_in_other_org() -> Result<()> {
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;
         let (creds_a, creds_b) = two_org_creds(&harness).await?;
@@ -234,7 +329,7 @@ async fn authorization_answers_name_taken_when_agent_name_in_other_org() -> Resu
         )
         .await?;
         let client_id = reg["client_id"].as_str().context("missing client_id")?;
-        let err = response_json(
+        let allowed = response_json(
             auth_request(
                 &creds_b.state,
                 Method::POST,
@@ -250,19 +345,19 @@ async fn authorization_answers_name_taken_when_agent_name_in_other_org() -> Resu
                 Some(token(&creds_b.alice.cli)?),
             )
             .await?,
-            StatusCode::UNPROCESSABLE_ENTITY,
+            StatusCode::CREATED,
         )
         .await?;
-        assert_eq!(err["code"], "validation.failed");
-        assert_eq!(err["errors"][0]["field"], "agent_name");
-        assert_eq!(err["errors"][0]["code"], "taken");
+        assert_eq!(allowed["outcome"], "done");
+        assert!(allowed["redirect"].is_string());
+        assert_eq!(listed_agent_names(&creds_b.state, "org-b", token(&creds_b.alice.cli)?).await?, ["alice-org-b"]);
         assert_agent_refresh_ok(&creds_a.state, &creds_a.alice).await
     })
     .await
 }
 
 #[tokio::test]
-async fn agent_revoke_answers_not_found_when_agent_in_other_org() -> Result<()> {
+async fn agent_disconnect_answers_not_found_when_agent_in_other_org() -> Result<()> {
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;
         let (creds_a, creds_b) = two_org_creds(&harness).await?;
@@ -270,7 +365,13 @@ async fn agent_revoke_answers_not_found_when_agent_in_other_org() -> Result<()> 
             auth_request(
                 &creds_b.state,
                 Method::POST,
-                "/namespaces/org-b/agents/alice-org-a/disconnect",
+                &format!(
+                    "/namespaces/org-b/agents/{}/disconnect",
+                    resolve_agent(&creds_a.parts, token(&creds_a.alice.agent)?)
+                        .await?
+                        .context("agent")?
+                        .agent()?
+                ),
                 json!({}),
                 Some(token(&creds_b.alice.cli)?),
             )
@@ -330,6 +431,12 @@ async fn assert_cross_org_code_exchange(
     let (client_id, code) =
         register_and_authorize(&creds_a.state, token(&creds_a.alice.cli)?, "alice-cross").await?;
     let cross_tokens = exchange_auth_code(&creds_b.state, &client_id, &code).await?;
+    join_agent_setup(
+        &creds_a.state,
+        token(&creds_a.alice.cli)?,
+        (&cross_tokens, "alice-cross"),
+    )
+    .await?;
     assert_eq!(
         listed_agent_names(&creds_a.state, "org-a", token(&creds_a.alice.cli)?).await?,
         ["alice-cross", "alice-org-a"]
@@ -365,7 +472,13 @@ async fn assert_cross_org_code_exchange(
         .await?;
     let (bob_client, bob_code) =
         register_and_authorize(&creds_a.state, token(&creds_a.bob.cli)?, "bob-cross").await?;
-    exchange_auth_code(&creds_b.state, &bob_client, &bob_code).await?;
+    let tokens = exchange_auth_code(&creds_b.state, &bob_client, &bob_code).await?;
+    join_agent_setup(
+        &creds_a.state,
+        token(&creds_a.bob.cli)?,
+        (&tokens, "bob-cross"),
+    )
+    .await?;
     assert_eq!(
         listed_agent_names(&creds_a.state, "org-a", token(&creds_a.bob.cli)?).await?,
         ["bob-cross", "bob-org-a"]
@@ -419,7 +532,13 @@ async fn assert_cross_org_exchange_lock_order(
         "oauth_code must stay unlocked while tenant A is held FOR UPDATE"
     );
     held_a.rollback().await?;
-    response_json(exchange_task.await??, StatusCode::OK).await?;
+    let tokens = response_json(exchange_task.await??, StatusCode::OK).await?;
+    join_agent_setup(
+        &creds_a.state,
+        token(&creds_a.alice.cli)?,
+        (&tokens, "alice-lock"),
+    )
+    .await?;
     assert_eq!(
         listed_agent_names(&creds_a.state, "org-a", token(&creds_a.alice.cli)?).await?,
         ["alice-cross", "alice-lock", "alice-org-a"]
@@ -519,11 +638,17 @@ async fn deleted_account_username_claimable() -> Result<()> {
         let (org_a, org_b, org_c) = (past_org_id(1), past_org_id(2), future_org_id(1));
         harness.create_org(org_a, "org-a").await?;
         harness.create_org(org_b, "org-b").await?;
-        let (auth_a, _) = harness.apply_org(org_a, "org-a", &["alice", "bob"]).await?;
+        let (auth_a, parts_a) = harness.apply_org(org_a, "org-a", &["alice", "bob"]).await?;
         let _ = harness.apply_org(org_b, "org-b", &["alice"]).await?;
         harness.create_org(org_c, "org-c").await?;
         let (auth_c, _) = harness.apply_org(org_c, "org-c", &["alice"]).await?;
-        let setup = setup_s1_state(&harness, (&auth_a, &auth_c), (org_a, org_b, org_c)).await?;
+        let setup = setup_s1_state(
+            &harness,
+            (&auth_a, &auth_c),
+            (org_a, org_b, org_c),
+            &parts_a,
+        )
+        .await?;
 
         verify_s1_before_job(
             &harness,
@@ -674,6 +799,8 @@ struct S1Setup {
     person_a: Uuid,
     person_b: Uuid,
     person_c: Uuid,
+    alice_agent_id: String,
+    alice_sign_in_id: String,
     alice_cli_token: String,
     alice_ended_cli_token: String,
     bob_cli_token: String,
@@ -681,10 +808,15 @@ struct S1Setup {
     session_refresh: String,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one deletion fixture with retained named identity and surviving initial admin"
+)]
 async fn setup_s1_state(
     harness: &AuthHarness,
     (auth_a, auth_c): (&AuthState, &AuthState),
     (org_a, org_b, org_c): (Uuid, Uuid, Uuid),
+    parts: &Parts,
 ) -> Result<S1Setup> {
     let alice_p = Uuid::parse_str(&harness.personal_tenant("alice").await?.id)?;
     let bob_p = harness.personal_tenant("bob").await?.id;
@@ -693,12 +825,26 @@ async fn setup_s1_state(
     assert!(org_a < org_b && org_b < alice_p && alice_p < org_c);
 
     let alice_cli_a = cli_sign_in(auth_a, "alice").await?;
-    let _ = agent_sign_in(auth_a, token(&alice_cli_a)?, "s1-agent").await?;
+    let (_, alice_agent) = agent_sign_in(auth_a, token(&alice_cli_a)?, "s1-agent").await?;
     let _ = register_and_authorize(auth_a, token(&alice_cli_a)?, "s1-pending").await?;
     let _ = approved_device_code(auth_a, token(&alice_cli_a)?).await?;
     let alice_ended_cli = sign_out_new_cli(auth_a, "alice").await?;
     let _ = cli_sign_in(auth_c, "alice").await?;
     let bob_cli = cli_sign_in(auth_a, "bob").await?;
+    let bob_person = super::tokens::token_caller(auth_a, token(&bob_cli)?, "org-a").await?;
+    // Bootstrap the first org admin; the users-file setup exposes no role input.
+    let tx = harness.state.database.begin_write().await?;
+    tx.execute(
+        &Query::update()
+            .table(Alias::new("account_person"))
+            .value(Alias::new("role"), "admin")
+            .and_where(
+                Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(&bob_person.person_id)?),
+            )
+            .to_owned(),
+    )
+    .await?;
+    harness.state.database.commit_write(tx).await?;
 
     let (session_id, session_refresh) = setup_s1_session(auth_a).await?;
 
@@ -725,6 +871,14 @@ async fn setup_s1_state(
         .person_a(person_id_in(harness, org_a, "alice").await?)
         .person_b(person_id_in(harness, org_b, "alice").await?)
         .person_c(person_id_in(harness, org_c, "alice").await?)
+        .alice_agent_id(
+            resolve_agent(parts, token(&alice_agent)?)
+                .await?
+                .context("named org agent")?
+                .agent()?
+                .to_owned(),
+        )
+        .alice_sign_in_id(token_sid(&alice_agent)?.to_string())
         .alice_cli_token(token(&alice_cli_a)?)
         .alice_ended_cli_token(token(&alice_ended_cli)?)
         .bob_cli_token(token(&bob_cli)?)
@@ -883,6 +1037,7 @@ async fn run_s1_job_to_completion(
                 .build()
         )
     );
+    retained_org_history(auth_a, setup).await?;
     assert_s1_tombstones_and_privacy(harness, setup).await
 }
 
@@ -957,6 +1112,64 @@ async fn assert_s1_post_deletion_api(
     Ok(())
 }
 
+async fn retained_org_history(auth: &AuthState, setup: &S1Setup) -> Result<()> {
+    let caller = super::tokens::token_caller(auth, &setup.bob_cli_token, "org-a").await?;
+    let namespace = lorebay_core::read_namespace(&auth.library, &caller, "org-a").await?;
+    assert!(namespace.permissions.iter().any(|p| p == "manage_agents"));
+    let agent = response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            &format!("/namespaces/org-a/agents/{}", setup.alice_agent_id),
+            Value::Null,
+            Some(&setup.bob_cli_token),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(agent["id"], setup.alice_agent_id);
+    assert_eq!(agent["name"], "s1-agent");
+    let mut departed = caller.clone();
+    departed.person_id = setup.person_a.to_string();
+    departed.agent = Some(lorebay_core::AgentIdentity {
+        id: setup.alice_agent_id.clone(),
+        name: "s1-agent".into(),
+    });
+    assert_removal_moment(
+        auth,
+        setup.org_a,
+        &departed,
+        Some(setup.person_a),
+        "account_deleted",
+    )
+    .await?;
+    assert_eq!(agent["sponsor"], setup.person_a.to_string());
+    let connection = response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            &format!("/namespaces/org-a/sign-ins/{}", setup.alice_sign_in_id),
+            Value::Null,
+            Some(&setup.bob_cli_token),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(connection["id"], setup.alice_sign_in_id);
+    assert_eq!(connection["state"], "disconnected");
+    assert!(connection["ending"]["at"].is_string());
+    assert!(
+        connection["agents"]
+            .as_array()
+            .context("retained carried agents")?
+            .iter()
+            .any(|row| row["id"] == setup.alice_agent_id)
+    );
+    Ok(())
+}
+
 async fn assert_s1_tombstones_and_privacy(harness: &AuthHarness, setup: &S1Setup) -> Result<()> {
     assert_tombstone(
         harness,
@@ -977,7 +1190,12 @@ async fn assert_s1_tombstones_and_privacy(harness: &AuthHarness, setup: &S1Setup
     )
     .await?;
     let rows = harness
-        .count_account_rows(setup.alice, setup.session_id, (TEST_ISSUER, TEST_SUBJECT))
+        .count_account_rows(
+            setup.alice,
+            setup.session_id,
+            setup.alice_p,
+            (TEST_ISSUER, TEST_SUBJECT),
+        )
         .await?;
     assert_eq!(rows, 0);
     Ok(())
@@ -1017,6 +1235,7 @@ async fn assert_s1_mid_state(
         StatusCode::OK,
     )
     .await?;
+    retained_org_history(auth_a, setup).await?;
     let calls = harness.store.deleted_identities();
     assert_eq!(calls.len(), 1);
     assert!(!calls[0].0);
@@ -1373,8 +1592,11 @@ async fn assert_org_a_grants_ended(
     .await?;
     assert_eq!(cli_refresh_err["code"], "auth.unauthorized");
 
-    let resolved = resolve_agent(&creds.parts, token(&creds.alice.agent)?).await?;
-    assert!(resolved.is_none());
+    assert!(
+        verify_token(&creds.parts, token(&creds.alice.agent)?)
+            .await?
+            .is_none()
+    );
 
     let code_err = response_json(
         auth_request(
@@ -1726,6 +1948,7 @@ where
             &state.library,
             state.clock.as_ref(),
             Duration::from_secs(7 * 86_400),
+            &state.agent_timers,
         )
         .await;
         held.commit().await?;
@@ -1738,12 +1961,18 @@ where
     Ok(())
 }
 
-async fn assert_account_deletion_done(state: &AuthState, personal_id: &String) -> Result<()> {
+async fn assert_account_deletion_done(parts: &Parts, bearer: &str) -> Result<()> {
     until(LONG_WAIT, || async {
-        let tx = state.database.connection().begin().await?;
-        let gone = tenants_by_id(&tx, from_ref(personal_id)).await?.is_empty();
-        tx.commit().await?;
-        Ok(gone.then_some(()))
+        match resolve_agent(parts, bearer).await {
+            Err(error) => match error.downcast_ref::<CallerError>() {
+                Some(CallerError::AgentSignInEnded { reason }) if reason == "account_deleted" => {
+                    Ok(Some(()))
+                }
+                Some(CallerError::AccountDeleted) => Ok(None),
+                _ => Err(error),
+            },
+            Ok(_) => Ok(None),
+        }
     })
     .await
 }
@@ -1783,7 +2012,7 @@ async fn assert_alice_removed_state(
         CliSignInEndReason::Removed,
     )
     .await?;
-    assert!(resolve_agent(parts, token(&alice.agent)?).await?.is_none());
+    assert_agent_ended(parts, token(&alice.agent)?).await?;
     assert!(verify_token(parts, token(&bob.cli)?).await?.is_some());
     assert!(resolve_agent(parts, token(&bob.agent)?).await?.is_some());
     let members = list_space_members(
@@ -1807,6 +2036,9 @@ async fn people_admin_remove_person_locks_auth_credentials_before_core_removal_a
         let (harness, org_a, state, parts, alice, bob, bob_caller, sid) =
             setup_removal_interleaving(db).await?;
         let alice_person = person_id_in(&harness, org_a, "alice").await?;
+        let named = resolve_agent(&parts, token(&alice.agent)?)
+            .await?
+            .context("named worker")?;
 
         // Entitlements refusal in Core rolls back Auth credential ending.
         let refused_state = harness.with_entitlements(&state, Arc::new(RefuseRemovePerson))?;
@@ -1849,6 +2081,64 @@ async fn people_admin_remove_person_locks_auth_credentials_before_core_removal_a
         )
         .await?;
 
+        assert_removal_moment(&state, org_a, &named, Some(alice_person), "removed").await?;
+        assert_alice_removed_state(&state, &parts, &alice, &bob, &bob_caller).await
+    })
+    .await?;
+    assert_admin_remove_person_interleaving().await
+}
+
+async fn assert_admin_remove_person_interleaving() -> Result<()> {
+    with_database(async |db| {
+        let (harness, org_a, state, parts, alice, bob, bob_caller, sid) =
+            setup_removal_interleaving(db).await?;
+        let alice_person = person_id_in(&harness, org_a, "alice").await?;
+        let named = resolve_agent(&parts, token(&alice.agent)?)
+            .await?
+            .context("named worker")?;
+        let tx = state.database.begin_write().await?;
+        tx.execute(
+            Query::update()
+                .table(Alias::new("account_person"))
+                .value(Alias::new("role"), "admin")
+                .and_where(
+                    Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(&bob_caller.person_id)?),
+                ),
+        )
+        .await?;
+        state.database.commit_write(tx).await?;
+        let (state_bg, bob_bearer, path) = (
+            state.clone(),
+            token(&bob.cli)?.to_owned(),
+            format!("/namespaces/org-a/people/{alice_person}"),
+        );
+        assert_core_and_cleanup_run_while_waiting_on_auth(
+            db,
+            &state,
+            &bob_caller,
+            sid,
+            move || async move {
+                let res = auth_request(
+                    &state_bg,
+                    Method::DELETE,
+                    &path,
+                    json!({}),
+                    Some(&bob_bearer),
+                )
+                .await?;
+                anyhow::ensure!(res.status() == StatusCode::OK, "status: {}", res.status());
+                Ok(())
+            },
+        )
+        .await?;
+        assert_removal_moment(
+            &state,
+            org_a,
+            &named,
+            Some(Uuid::parse_str(&bob_caller.person_id)?),
+            "removed",
+        )
+        .await?;
         assert_alice_removed_state(&state, &parts, &alice, &bob, &bob_caller).await
     })
     .await
@@ -1866,7 +2156,8 @@ async fn account_deletion_locks_auth_credentials_before_core_removal() -> Result
         let db_bg = db.clone();
         let harness_bg = harness.clone();
         let s2 = state.clone();
-        let personal_id = alice_personal.id.clone();
+        let parts_bg = parts.clone();
+        let agent_bearer = token(&alice.agent)?.to_owned();
         assert_core_and_cleanup_run_while_waiting_on_auth(
             db,
             &state,
@@ -1875,14 +2166,14 @@ async fn account_deletion_locks_auth_credentials_before_core_removal() -> Result
             move || async move {
                 delete_account(&s2, alice_account).await?;
                 let runner = harness_bg.start_job(&db_bg).await?;
-                let done = assert_account_deletion_done(&s2, &personal_id).await;
+                let done = assert_account_deletion_done(&parts_bg, &agent_bearer).await;
                 runner.stop().await;
                 done
             },
         )
         .await?;
 
-        assert!(resolve_agent(&parts, token(&alice.agent)?).await?.is_none());
+        assert_agent_ended(&parts, token(&alice.agent)?).await?;
         assert!(verify_token(&parts, token(&bob.cli)?).await?.is_some());
         assert!(resolve_agent(&parts, token(&bob.agent)?).await?.is_some());
         let alice_person = person_id_in(&harness, org_a, "alice").await?.to_string();

@@ -321,10 +321,17 @@ async fn run_tenant_write(
             } else {
                 let tenant_uuid = require_stored_id(tenant_id)?;
                 end_tenant_credentials(
+                    &state.library,
                     write.transaction(),
-                    tenant_uuid,
-                    Some(account.id),
+                    (tenant_uuid, Some(account.id)),
                     CliTenantEnding::Erase,
+                    super::tenant_deletion::AgentTenantEnding::Retain(
+                        super::agent_ending::AgentEnding::new(
+                            lorebay_types::unix_millis(state.clock.now())?,
+                            "account_deleted",
+                            Some(person_id),
+                        ),
+                    ),
                 )
                 .await?;
                 remove_person(write, tenant_id, &person_id_str).await?;

@@ -25,6 +25,7 @@ pub enum PersonRequestStatus {
     Pending,
     Rejected,
     Resolved,
+    Withdrawn,
 }
 
 impl PersonRequestStatus {
@@ -34,6 +35,7 @@ impl PersonRequestStatus {
             Self::Pending => "pending",
             Self::Rejected => "rejected",
             Self::Resolved => "resolved",
+            Self::Withdrawn => "withdrawn",
         }
     }
 }
@@ -47,6 +49,7 @@ impl TryFrom<&str> for PersonRequestStatus {
             "pending" => Ok(Self::Pending),
             "rejected" => Ok(Self::Rejected),
             "resolved" => Ok(Self::Resolved),
+            "withdrawn" => Ok(Self::Withdrawn),
             _ => Err(PersonRequestError::InvalidFilter),
         }
     }
@@ -87,7 +90,9 @@ impl PersonRequestFilters {
         if status.is_some_and(|status| {
             !matches!(
                 status,
-                PersonRequestStatus::Pending | PersonRequestStatus::Resolved
+                PersonRequestStatus::Pending
+                    | PersonRequestStatus::Resolved
+                    | PersonRequestStatus::Withdrawn
             )
         }) {
             return Err(PersonRequestError::InvalidFilter);

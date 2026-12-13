@@ -141,14 +141,17 @@ pub(crate) struct TaskSummaryResponse {
     state: ApiTaskState,
     person: String,
     #[schema(required = true)]
+    agent_id: Option<String>,
     agent_name: Option<String>,
     #[schema(required = true)]
+    holder_id: Option<String>,
     holder: Option<String>,
     #[schema(required = true)]
     state_reason: Option<String>,
     #[schema(required = true)]
     planner: Option<String>,
     #[schema(required = true)]
+    planner_agent_id: Option<String>,
     planner_agent_name: Option<String>,
     last_activity_at: ApiTime,
 }
@@ -167,8 +170,10 @@ pub(crate) struct TaskResponse {
     space: TaskSpaceResponse,
     #[serde(flatten)]
     summary: TaskSummaryResponse,
-    state_changed_by: String,
     #[schema(required = true)]
+    state_changed_by: Option<String>,
+    #[schema(required = true)]
+    state_changed_agent_id: Option<String>,
     state_changed_agent_name: Option<String>,
     state_changed_at: ApiTime,
     result: String,
@@ -191,6 +196,7 @@ pub(crate) struct TaskResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CheckpointResponse {
     time: ApiTime,
+    agent_id: String,
     agent_name: String,
     content: String,
 }
@@ -208,6 +214,7 @@ pub(crate) struct TaskResultVersionResponse {
     version: i64,
     result: String,
     person: String,
+    agent_id: String,
     agent_name: String,
     created_at: ApiTime,
 }
@@ -217,6 +224,7 @@ pub(crate) struct TaskResultVersionResponse {
 pub(crate) struct AgentFileResponse {
     id: String,
     key: String,
+    agent_id: String,
     agent_name: String,
     file_name: String,
     summary: String,
@@ -407,10 +415,13 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .title(task.title)
             .state(task.state)
             .person(task.person)
+            .agent_id(task.agent_id)
             .agent_name(task.agent_name)
+            .holder_id(task.holder_id)
             .holder(task.holder)
             .state_reason(task.state_reason)
             .planner(task.planner)
+            .planner_agent_id(task.planner_agent_id)
             .planner_agent_name(task.planner_agent_name)
             .last_activity_at(api_time(task.last_activity_at)?)
             .build())
@@ -435,6 +446,7 @@ impl TryFrom<TaskRead> for TaskResponse {
         Ok(Self::builder()
             .space(TaskSpaceResponse::from(read.space))
             .state_changed_by(task.state_changed_by.clone())
+            .state_changed_agent_id(task.state_changed_agent_id.clone())
             .state_changed_agent_name(task.state_changed_agent_name.clone())
             .state_changed_at(api_time(task.state_changed_at)?)
             .result(task.result.clone())
@@ -461,6 +473,7 @@ impl TryFrom<Checkpoint> for CheckpointResponse {
     fn try_from(checkpoint: Checkpoint) -> Result<Self, Self::Error> {
         Ok(Self::builder()
             .time(api_time(checkpoint.time)?)
+            .agent_id(checkpoint.agent_id)
             .agent_name(checkpoint.agent_name)
             .content(checkpoint.content)
             .build())
@@ -486,6 +499,7 @@ impl TryFrom<TaskResultVersion> for TaskResultVersionResponse {
             .version(version.version)
             .result(version.result)
             .person(version.person)
+            .agent_id(version.agent_id)
             .agent_name(version.agent_name)
             .created_at(api_time(version.created_at)?)
             .build())
@@ -499,6 +513,7 @@ impl TryFrom<AgentFile> for AgentFileResponse {
         Ok(Self::builder()
             .id(file.id)
             .key(file.key)
+            .agent_id(file.agent_id)
             .agent_name(file.agent_name)
             .file_name(file.file_name)
             .summary(file.summary)

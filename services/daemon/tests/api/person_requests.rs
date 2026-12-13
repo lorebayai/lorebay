@@ -253,8 +253,8 @@ async fn submit_person_request_fails_when_task_belongs_to_another_party() {
             batch(with_task(creation("Denied"), &task)),
         )
         .await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
+        StatusCode::FORBIDDEN,
+        "agent.disconnected",
     )
     .await;
     assert_problem(

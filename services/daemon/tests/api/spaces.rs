@@ -13,7 +13,7 @@ async fn create_space_makes_creator_owner() {
     for (name, slug) in [("Research", "research"), ("Field notes", "field-notes")] {
         let space = create_space(&server, &person, name, "Shared research").await;
         let expected = json!({"id": space["id"], "slug": slug, "name": name,
-            "summary": "Shared research", "role": "owner", "caller_person": "alice"});
+            "summary": "Shared research", "role": "owner", "caller_person": "alice", "agent_ok":false,"agent_role":"contributor"});
         assert_eq!(space, expected);
         assert_eq!(
             read(&server, &person, space["slug"].as_str().unwrap()).await,
@@ -214,12 +214,20 @@ async fn list_spaces_returns_only_spaces_caller_is_in() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one access boundary scenario before and after explicit agent admission"
+)]
 async fn read_space_fails_when_caller_is_not_in_space() {
     let server = two_people().await;
     let alice = server.tokens().await;
     let bob = login(&server, "bob").await;
     let original = create_space(&server, &bob, "Bob only", "Shared research").await;
     let agent = server.authorize_agent("Research agent").await;
+    let own_spaces =
+        list_page(&server, &alice, &namespace_path("/spaces"), &[]).await["items"].clone();
+    let agent_spaces =
+        list_page(&server, &agent.tokens, &namespace_path("/spaces"), &[]).await["items"].clone();
     let mut refusal = None;
     for tokens in [&alice, &agent.tokens] {
         for key in ["bob-only", "missing", "invalid"] {
@@ -267,11 +275,11 @@ async fn read_space_fails_when_caller_is_not_in_space() {
     assert_eq!(read(&server, &bob, "bob-only").await, original);
     assert_eq!(
         list_page(&server, &alice, &namespace_path("/spaces"), &[]).await["items"],
-        json!([])
+        own_spaces
     );
     assert_eq!(
         list_page(&server, &agent.tokens, &namespace_path("/spaces"), &[]).await["items"],
-        json!([])
+        agent_spaces
     );
     server.stop().await;
 }
@@ -282,7 +290,7 @@ async fn change_space_updates_name_and_summary_when_caller_is_owner() {
     let person = server.tokens().await;
     let space = create_space(&server, &person, "Research", "Shared research").await;
     let mut expected = json!({"id": space["id"], "slug": "research", "name": "Research",
-        "summary": "Shared research", "role": "owner", "caller_person": "alice"});
+        "summary": "Shared research", "role": "owner", "caller_person": "alice", "agent_ok":false,"agent_role":"contributor"});
     for changes in [
         json!({"name": "New name"}),
         json!({"summary": "New summary"}),

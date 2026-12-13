@@ -29,8 +29,7 @@ async fn isolation_sweep_org_and_user_namespace() {
 async fn isolation(fixture: &Fixture) {
     fixture.space().await;
     let other = other_tenant(fixture).await;
-    let mut agent = other.clone();
-    agent.agent_name = Some("other-agent".to_owned());
+    let agent = fixture.agent_named(&other, "other-agent").await;
     let task = new_task(&fixture.state, &agent, "Other tenant task").await;
     let checkpoint = fixture
         .state

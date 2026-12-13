@@ -7,6 +7,7 @@ pub(crate) mod access;
 pub(crate) mod account;
 pub(crate) mod account_change;
 pub(crate) mod account_deletion;
+pub(crate) mod agent_ending;
 pub(crate) mod agents;
 pub(crate) mod authorization;
 pub(crate) mod caller;
@@ -14,6 +15,7 @@ pub(crate) mod credential_cleanup;
 pub(crate) mod device_sign_in;
 pub(crate) mod id;
 pub(crate) mod metadata;
+pub(crate) mod named_agents;
 mod oauth_client;
 pub(crate) mod oauth_token;
 pub(crate) mod password;
@@ -28,3 +30,9 @@ pub(crate) mod token;
 mod user_directory;
 pub(crate) mod users;
 pub(crate) mod write;
+
+pub(crate) mod agent_notices;
+
+pub(crate) mod agent_session_start;
+
+pub(crate) mod agent_lifecycle;

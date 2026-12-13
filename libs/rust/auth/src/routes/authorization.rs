@@ -1,3 +1,8 @@
+use crate::domain::access::linked_person;
+use crate::domain::named_agents;
+use crate::entity::consent_hand_off;
+use crate::entity::{agent, agent_sign_in};
+use crate::problem::internal_problem;
 use axum::Json;
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, Request, State};
@@ -8,7 +13,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{VendorMark, read_namespace};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
+use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
+use std::slice::from_ref;
 use typed_builder::TypedBuilder;
 use url::Url;
 use utoipa::{IntoParams, ToSchema};
@@ -163,7 +170,13 @@ pub(crate) async fn create_sign_in(
     let Path(namespace) = path.map_err(|_| not_found_problem())?;
     let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
     let request: SignInDecisionRequest = read_json(request, &state).await?;
-    let mut input = request.request.validate()?;
+    let authorization = match &request.request {
+        SignInRequestInput::Authorization(input) => input.clone(),
+        SignInRequestInput::HandOff(request_id) => {
+            return decide_link_request(&state, &caller, &tenant.id, request_id, &request).await;
+        }
+    };
+    let mut input = authorization.validate()?;
     input.expected_tenant = Some(tenant.id);
     input.posts = request.posts;
     let (decision, status) = match request.decision {
@@ -188,10 +201,63 @@ fn invalid_parameter(field: &str) -> AuthProblem {
     field_problem(field, "invalid", "Invalid authorization parameter.").into()
 }
 
+async fn decide_link_request(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    tenant_id: &str,
+    request_id: &str,
+    request: &SignInDecisionRequest,
+) -> Result<Response, AuthProblem> {
+    let row = named_agents::resolve_hand_off(state, caller, request_id)
+        .await
+        .map_err(super::agents::named_problem)?;
+    let context = hand_off_response(state, &row).await?;
+    if row.tenant_id.to_string() != tenant_id
+        || request
+            .agent
+            .as_ref()
+            .is_some_and(|agent| context.agent.as_ref().map(|named| &named.id) != Some(agent))
+        || request.name.as_ref().is_some_and(|name| name != &row.name)
+    {
+        return Err(not_found_problem().into());
+    }
+    if let Some(posts) = request.posts {
+        let sign_in = crate::repository::agent_sign_in::AgentSignInRepository::builder()
+            .connection(state.database.connection())
+            .build()
+            .read_by_id(row.agent_sign_in_id)
+            .await
+            .map_err(|error| internal_problem(&error, "consent connection read"))?
+            .ok_or_else(not_found_problem)?;
+        if posts != sign_in.posts {
+            return Err(field_problem(
+                "posts",
+                "fixed",
+                "The posting setting belongs to this tool connection.",
+            )
+            .into());
+        }
+    }
+    let connect = matches!(request.decision, SignInDecision::Connect);
+    let answer = crate::decide_hand_off(state, caller, request_id, connect)
+        .await
+        .map_err(super::agents::named_problem)?;
+    Ok((no_store_headers(),Json(serde_json::json!({"outcome":"done","sign_in":{"id":row.agent_sign_in_id},"join":answer}))).into_response())
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema)]
+#[serde(untagged)]
+enum SignInRequestInput {
+    Authorization(AuthorizationRequest),
+    HandOff(String),
+}
+
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct SignInDecisionRequest {
-    request: AuthorizationRequest,
+    request: SignInRequestInput,
+    agent: Option<String>,
+    name: Option<String>,
     decision: SignInDecision,
     /// Whether the agent posts. A boolean is required for `connect` unless the registered client declared `posts`.
     posts: Option<bool>,
@@ -216,6 +282,12 @@ struct SignInDecisionResponse {
 #[builder(field_defaults(setter(into)))]
 struct SignInRequestResponse {
     kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<PersonResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sign_in: Option<PersonResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
     tool: ToolResponse,
     person: PersonResponse,
     tenant: TenantResponse,
@@ -279,6 +351,9 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
         let data_terms = details.authorization.vendor.data_terms;
         Self::builder()
             .kind("first_sign_in")
+            .agent(None)
+            .sign_in(None)
+            .name(None)
             .tool(
                 ToolResponse::builder()
                     .name(details.authorization.client_name)
@@ -306,4 +381,181 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
             .data_terms(data_terms)
             .build()
     }
+}
+
+#[utoipa::path(get,path="/v1/me/sign-in-requests/{request}",operation_id="get_hand_off_request",params(("request"=String,Path)),responses((status=200,body=SignInRequestResponse)))]
+pub(crate) async fn get_hand_off_request(
+    State(state): State<AuthState>,
+    caller: VerifiedCaller,
+    Path(request): Path<String>,
+) -> Result<Response, AuthProblem> {
+    let row = named_agents::resolve_hand_off(&state, &caller, &request)
+        .await
+        .map_err(super::agents::named_problem)?;
+    let response = hand_off_response(&state, &row).await?;
+    Ok((no_store_headers(), Json(response)).into_response())
+}
+
+async fn hand_off_response(
+    state: &AuthState,
+    row: &consent_hand_off::Model,
+) -> Result<SignInRequestResponse, AuthProblem> {
+    let transaction = state
+        .database
+        .connection()
+        .begin()
+        .await
+        .map_err(|error| internal_problem(&error, "consent read"))?;
+    let sign_in = crate::repository::agent_sign_in::AgentSignInRepository::builder()
+        .connection(&transaction)
+        .build()
+        .read_by_id(row.agent_sign_in_id)
+        .await
+        .map_err(|error| internal_problem(&error, "consent read"))?
+        .filter(|connection| connection.ended_at.is_none())
+        .ok_or_else(not_found_problem)?;
+    let tenant_id = row.tenant_id.to_string();
+    let tenant = lorebay_core::tenants_by_id(&transaction, from_ref(&tenant_id))
+        .await?
+        .remove(&tenant_id)
+        .ok_or_else(not_found_problem)?;
+    let person = linked_person(&transaction, row.account_id, &tenant_id)
+        .await?
+        .ok_or_else(not_found_problem)?;
+    let carried = named_agents::carried_agents(&transaction, row.tenant_id, sign_in.id)
+        .await
+        .map_err(super::agents::named_problem)?;
+    let named = if row.kind == "second_sign_in" {
+        let agent = row.agent_id.ok_or_else(not_found_problem)?;
+        crate::repository::agent::AgentRepository::builder()
+            .connection(&transaction)
+            .build()
+            .by_ids(row.tenant_id, &[agent])
+            .await
+            .map_err(|error| internal_problem(&error, "consent agent"))?
+            .into_iter()
+            .next()
+    } else {
+        carried
+            .into_iter()
+            .find(|agent| agent.disconnected_at.is_none())
+    }
+    .ok_or_else(not_found_problem)?;
+    let existing_tool = hand_off_existing_tool(&transaction, row, &named, sign_in.id).await?;
+    transaction
+        .commit()
+        .await
+        .map_err(|error| internal_problem(&error, "consent read finish"))?;
+    Ok(hand_off_details(
+        row,
+        sign_in,
+        (tenant, person),
+        named,
+        existing_tool,
+    ))
+}
+
+async fn hand_off_existing_tool(
+    transaction: &sea_orm::DatabaseTransaction,
+    row: &consent_hand_off::Model,
+    named: &agent::Model,
+    connection: uuid::Uuid,
+) -> Result<Option<PersonResponse>, AuthProblem> {
+    Ok(if row.kind == "second_sign_in" {
+        let links = crate::repository::agent_sign_in_agent::AgentSignInAgentRepository::builder()
+            .connection(transaction)
+            .build()
+            .for_agents(row.tenant_id, &[named.id])
+            .await
+            .map_err(|error| internal_problem(&error, "consent links"))?;
+        let link = links
+            .iter()
+            .find(|link| link.agent_sign_in_id != connection)
+            .or_else(|| links.first())
+            .ok_or_else(not_found_problem)?;
+        crate::repository::agent_sign_in::AgentSignInRepository::builder()
+            .connection(transaction)
+            .build()
+            .read_by_id(link.agent_sign_in_id)
+            .await
+            .map_err(|error| internal_problem(&error, "consent tool"))?
+            .map(|connection| PersonResponse {
+                id: connection.id.to_string(),
+                name: connection.tool_name,
+            })
+    } else {
+        None
+    })
+}
+
+fn hand_off_details(
+    row: &consent_hand_off::Model,
+    sign_in: agent_sign_in::Model,
+    (tenant, person): (lorebay_core::Tenant, lorebay_core::Person),
+    named: agent::Model,
+    existing_tool: Option<PersonResponse>,
+) -> SignInRequestResponse {
+    SignInRequestResponse {
+        kind: if row.kind == "second_sign_in" {
+            "second_sign_in"
+        } else {
+            "second_agent"
+        },
+        tool: ToolResponse {
+            name: sign_in.tool_name,
+            software_id: sign_in.tool_code,
+            version: sign_in.software_version,
+            vendor: VendorResponse {
+                code: sign_in.vendor_code,
+                name: sign_in.vendor_name,
+                strength: sign_in.vendor_strength,
+            },
+        },
+        person: PersonResponse {
+            id: person.id,
+            name: person.name,
+        },
+        tenant: TenantResponse {
+            id: tenant.id,
+            slug: tenant.slug,
+            name: tenant.name,
+        },
+        read_only: false,
+        posts: sign_in.posts,
+        posts_set_by: match sign_in.posts_source.as_deref() {
+            Some("tool") => Some("tool"),
+            Some("person") => Some("person"),
+            _ => None,
+        },
+        data_terms: None,
+        agent: Some(PersonResponse {
+            id: named.id.to_string(),
+            name: named.name,
+        }),
+        sign_in: existing_tool,
+        name: (row.kind == "second_agent").then(|| row.name.clone()),
+    }
+}
+
+#[utoipa::path(get,path="/v1/namespaces/{namespace}/links/{token}",operation_id="get_link",params(("namespace"=String,Path),("token"=String,Path)),responses((status=200,body=Object)))]
+pub(crate) async fn get_link(
+    State(state): State<AuthState>,
+    caller: VerifiedCaller,
+    Path((namespace, token)): Path<(String, String)>,
+) -> Result<Response, AuthProblem> {
+    if !named_agents::valid_hand_off_token(&token) {
+        return Err(not_found_problem().into());
+    }
+    let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
+    let row = named_agents::resolve_hand_off(&state, &caller, &token)
+        .await
+        .map_err(super::agents::named_problem)?;
+    if row.tenant_id.to_string() != tenant.id {
+        return Err(not_found_problem().into());
+    }
+    Ok((
+        no_store_headers(),
+        Json(serde_json::json!({"kind":"consent_hand_off","request":row.id})),
+    )
+        .into_response())
 }

@@ -12,14 +12,17 @@ pub struct Model {
     #[sea_orm(unique_key = "space_person_request_space_number")]
     pub number: i64,
     pub requested_by: Uuid,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub requester_agent_name: Option<String>,
+    pub requester_agent_id: Option<Uuid>,
     pub from_task_id: Option<Uuid>,
     #[sea_orm(unique)]
     pub open_task_id: Option<Uuid>,
     pub waits_on: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub status: String,
+    #[sea_orm(column_type = "Text")]
+    pub kind: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub cause: Option<String>,
     pub decided_by: Option<Uuid>,
     pub decided_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
@@ -35,6 +38,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Space,
+    #[sea_orm(has_many = "super::space_agent_approval::Entity")]
+    SpaceAgentApproval,
     #[sea_orm(has_many = "super::space_knowledge_proposal::Entity")]
     SpaceKnowledgeProposal,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
@@ -54,6 +59,12 @@ pub enum Relation {
 impl Related<super::space::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Space.def()
+    }
+}
+
+impl Related<super::space_agent_approval::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceAgentApproval.def()
     }
 }
 

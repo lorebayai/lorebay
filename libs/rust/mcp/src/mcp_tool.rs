@@ -39,3 +39,23 @@ impl Debug for McpTool {
             .finish_non_exhaustive()
     }
 }
+
+#[derive(Clone, Debug, thiserror::Error, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[error("{detail}")]
+pub struct McpToolFailure {
+    pub code: String,
+    pub detail: String,
+    #[builder(default = Vec::new())]
+    pub errors: Vec<lorebay_problem::InvalidField>,
+}
+
+impl From<lorebay_problem::Problem> for McpToolFailure {
+    fn from(problem: lorebay_problem::Problem) -> Self {
+        Self {
+            code: problem.code.code.into(),
+            detail: problem.detail,
+            errors: problem.errors,
+        }
+    }
+}

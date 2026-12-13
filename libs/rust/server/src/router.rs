@@ -20,7 +20,7 @@ use url::Url;
 
 use crate::bases::{base_authority, request_authority};
 use crate::discovery::DISCOVERY_PATH;
-use crate::release_gate::gate;
+use crate::release_gate::{gate, gate_method};
 use crate::signature::{apply_signature, apply_signed_limits};
 use crate::web_proxy::{WebProxy, public_web};
 use crate::{AppState, HostRoute, Listener, fallback, health};
@@ -399,10 +399,19 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
         .merge(Router::new().nest(
             "/v1",
             gate(
-                lorebay_auth::consent_routes(),
+                lorebay_auth::consent_request_routes(),
                 state,
                 Surface("oauth"),
                 Some(WEB_API_SURFACE),
             ),
         ))
+        .route(
+            "/v1/namespaces/{namespace}/sign-ins",
+            gate_method(
+                lorebay_auth::consent_decision_route(),
+                state,
+                Surface("oauth"),
+                Some(WEB_API_SURFACE),
+            ),
+        )
 }

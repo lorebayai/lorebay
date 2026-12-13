@@ -79,6 +79,9 @@ pub(crate) enum DeviceError {
 impl From<AccessError> for DeviceError {
     fn from(error: AccessError) -> Self {
         match error {
+            AccessError::AgentEnded(reason) => {
+                Self::Internal(anyhow::anyhow!("This tool connection ended: {reason}"))
+            }
             AccessError::AccountDeleted => Self::AccountDeleted,
             AccessError::Database(error) => Self::Database(error),
             AccessError::Internal(error) => Self::Internal(error),
@@ -247,7 +250,8 @@ pub(crate) async fn decide_device_request(
         .person_id(target.person_id)
         .tenant_kind(target.kind)
         .org_role(target.org_role)
-        .agent_name(None)
+        .agent(None)
+        .agent_sign_in_id(None)
         .build();
     let transaction = database.begin_write().await?;
     let outcome = state

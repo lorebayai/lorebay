@@ -1,3 +1,4 @@
+use crate::agent_tools;
 use std::env;
 use std::future::Future;
 use std::io::{self, Write};
@@ -464,6 +465,7 @@ impl ServerBuilder {
             if let Some(id) = directory.bootstrap(&library, &database).await? {
                 org_tenant.set(id)?;
             }
+            self.insert_agent_tools()?;
             let state = AppState::new(&self.parts, &self.config)?;
             self.sync_users(&state).await?;
             if let Some(initialize) = self.initialize.take() {
@@ -486,6 +488,13 @@ impl ServerBuilder {
                 Err(error)
             }
         }
+    }
+
+    fn insert_agent_tools(&mut self) -> Result<()> {
+        let mut tools = self.parts.get::<Vec<McpTool>>().unwrap_or_default();
+        tools.extend(agent_tools::tools(lorebay_auth::state(&self.parts)?));
+        self.parts.insert(tools);
+        Ok(())
     }
 
     fn insert_file_streams(
@@ -626,6 +635,12 @@ type Initializer = Box<dyn FnOnce(&AppState) -> Result<()> + Send + Sync>;
 
 fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
     parts.insert(config.identity.clone());
+    parts.insert(
+        lorebay_auth::AgentSignInTimers::builder()
+            .unused(config.timers.sign_in_unused)
+            .disconnect(config.timers.sign_in_disconnect)
+            .build(),
+    );
     parts.insert(config.core.clone());
     parts.insert(config.http.clone());
     parts.insert(config.jobs.clone());

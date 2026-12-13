@@ -1,3 +1,4 @@
+use axum::extract::FromRequestParts;
 use std::collections::BTreeMap;
 use std::env;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
@@ -25,8 +26,9 @@ use lorebay_auth::{
     AccountFlow, AccountStore, AccountStoreCapabilities, AuthState, Config, FlowMode, Identity,
     MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, SecondStep, TokenVerifier,
     UsersFileAccountMap, UsersFileAccounts, Verified, caller_resolver, cli_sign_in_routes,
-    consent_routes, default_account_store, default_sign_up_policy, hash_password, jobs,
-    oauth_routes, profile_routes, routes, session_routes, state as auth_state, token_verifier,
+    consent_decision_route, consent_request_routes, default_account_store, default_sign_up_policy,
+    hash_password, jobs, oauth_routes, profile_routes, routes, session_routes, state as auth_state,
+    token_verifier,
 };
 use lorebay_core::{
     Caller, CallerError, CallerPolicy, CallerResolver, ChangeConsumer, CliSignInEndReason,
@@ -401,6 +403,13 @@ impl Debug for KeySource {
     }
 }
 
+fn agent_timers() -> lorebay_auth::AgentSignInTimers {
+    lorebay_auth::AgentSignInTimers {
+        unused: Duration::from_secs(45 * 86400),
+        disconnect: Duration::from_secs(90 * 86400),
+    }
+}
+
 impl AuthHarness {
     pub async fn new(db: &TestDatabase) -> Result<Self> {
         Self::open_with(db, None, default_bases()?, None, None).await
@@ -456,6 +465,7 @@ impl AuthHarness {
         ));
         let mut parts = Parts::default();
         parts.insert(config.clone());
+        parts.insert(agent_timers());
         parts.insert(org_tenant.clone());
         parts.insert(db.database.clone());
         parts.insert(db.database.connection().clone());
@@ -523,6 +533,7 @@ impl AuthHarness {
         )?;
         parts.insert(library);
         parts.insert(config.clone());
+        parts.insert(agent_timers());
         parts.insert(store);
         parts.insert(default_sign_up_policy(&config));
         parts.insert(Arc::new(
@@ -613,6 +624,7 @@ impl AuthHarness {
         org_tenant.set(org_id.to_string())?;
         let mut parts = Parts::default();
         parts.insert(self.state.config.clone());
+        parts.insert(self.state.agent_timers.clone());
         parts.insert(org_tenant.clone());
         parts.insert(self.state.database.clone());
         parts.insert(self.state.database.connection().clone());
@@ -646,6 +658,27 @@ impl AuthHarness {
         parts.insert(default_sign_up_policy(&self.state.config));
         let state = auth_state(&parts)?;
         Ok((state, parts))
+    }
+
+    pub fn state_with_read_queries(
+        &self,
+        state: &AuthState,
+        queries: Arc<AtomicUsize>,
+        policy: Arc<dyn CallerPolicy>,
+    ) -> Result<AuthState> {
+        let mut updated = state.clone();
+        updated.library = build_library_state_with(
+            state.database.clone(),
+            self.records.clone(),
+            self.hold.clone(),
+            Vec::new(),
+            LibraryOverrides {
+                read_queries: Some(queries),
+                policy: Some(policy),
+                ..Default::default()
+            },
+        )?;
+        Ok(updated)
     }
 
     pub fn state_with_policy(&self, policy: Arc<dyn CallerPolicy>) -> Result<AuthState> {
@@ -722,10 +755,15 @@ impl AuthHarness {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "existing account erasure privacy check includes retained org and purged Personal agent scope"
+    )]
     pub async fn count_account_rows(
         &self,
         account_id: Uuid,
         session_id: Uuid,
+        personal_tenant_id: Uuid,
         (issuer, subject): (&str, &str),
     ) -> Result<i64> {
         let conn = self.state.database.connection();
@@ -738,7 +776,6 @@ impl AuthHarness {
             ("session", "account_id"),
             ("device", "account_id"),
             ("person_sign_in", "account_id"),
-            ("agent_sign_in", "account_id"),
             ("oauth_code", "account_id"),
             ("device_sign_in_request", "account_id"),
         ] {
@@ -749,6 +786,24 @@ impl AuthHarness {
             )
             .await?;
         }
+        total += count_where(
+            conn,
+            "agent_sign_in",
+            Cond::all()
+                .add(Expr::col(Alias::new("account_id")).eq(account_id))
+                .add(
+                    Cond::any()
+                        .add(Expr::col(Alias::new("tenant_id")).eq(personal_tenant_id))
+                        .add(Expr::col(Alias::new("ended_at")).is_null()),
+                ),
+        )
+        .await?;
+        total += count_where(
+            conn,
+            "agent",
+            Cond::all().add(Expr::col(Alias::new("tenant_id")).eq(personal_tenant_id)),
+        )
+        .await?;
         total += count_where(
             conn,
             "account_deletion",
@@ -881,6 +936,23 @@ pub(super) fn future_org_id(index: u64) -> Uuid {
     Uuid::new_v7(Timestamp::from_unix(NoContext, 2_000_000_000 + index, 0))
 }
 
+// PostgreSQL exposes events only after older transactions leave the committed prefix.
+pub(super) async fn wait_for_events(
+    database: &DatabaseConnection,
+    minimum: usize,
+    matches: impl Fn(&lorebay_core::Event) -> bool,
+) -> Result<Vec<lorebay_core::Event>> {
+    until(Duration::from_secs(10), async || {
+        let events = lorebay_core::read_events(database, lorebay_core::Position::default(), 1000)
+            .await?
+            .into_iter()
+            .filter(&matches)
+            .collect::<Vec<_>>();
+        Ok((events.len() >= minimum).then_some(events))
+    })
+    .await
+}
+
 pub(super) async fn until<T, Fut>(wait: Duration, mut observe: impl FnMut() -> Fut) -> Result<T>
 where
     Fut: Future<Output = Result<Option<T>>>,
@@ -1004,9 +1076,23 @@ pub(super) async fn verify_token(parts: &Parts, token: &str) -> Result<Option<Ve
 pub(super) async fn resolve_agent(parts: &Parts, bearer: &str) -> Result<Option<Caller>> {
     let mut headers = HeaderMap::new();
     headers.insert("authorization", format!("Bearer {bearer}").parse()?);
-    caller_resolver(parts, MCP_SURFACE)?
-        .resolve(&headers, &Extensions::default())
+    let resolver = caller_resolver(parts, MCP_SURFACE)?;
+    match resolver.resolve(&headers, &Extensions::default()).await? {
+        Some(caller) => Ok(Some(resolver.select_agent(&caller, None, None).await?)),
+        None => Ok(None),
+    }
+}
+
+pub(super) async fn assert_agent_ended(parts: &Parts, bearer: &str) -> Result<()> {
+    let error = resolve_agent(parts, bearer)
         .await
+        .err()
+        .context("expected retained ended connection error")?;
+    let error = error
+        .downcast_ref::<lorebay_core::CallerError>()
+        .context("expected typed caller error")?;
+    assert_eq!(error.code(), "agent_sign_in.ended");
+    Ok(())
 }
 
 pub(super) fn token(tokens: &Value) -> Result<&str> {
@@ -1083,7 +1169,10 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
             .merge(session_routes())
             .merge(cli_sign_in_routes())
             .merge(profile_routes())
-            .merge(consent_routes())
+            .merge(
+                consent_request_routes()
+                    .route("/namespaces/{namespace}/sign-ins", consent_decision_route()),
+            )
             .with_state(state.clone()),
         ProblemSettings::builder()
             .host("Lorebay")
@@ -1250,19 +1339,26 @@ pub(super) async fn register_and_authorize(
     bearer: &str,
     agent_name: &str,
 ) -> Result<(String, String)> {
+    register_and_authorize_with(
+        state,
+        bearer,
+        json!({
+            "client_name": agent_name,
+            "redirect_uris": [OAUTH_REDIRECT],
+            "token_endpoint_auth_method": "none"
+        }),
+    )
+    .await
+}
+
+pub(super) async fn register_and_authorize_with(
+    state: &AuthState,
+    bearer: &str,
+    metadata: Value,
+) -> Result<(String, String)> {
+    let agent_name = metadata["client_name"].clone();
     let reg = response_json(
-        auth_request(
-            state,
-            Method::POST,
-            "/oauth/register",
-            json!({
-                "client_name": agent_name,
-                "redirect_uris": [OAUTH_REDIRECT],
-                "token_endpoint_auth_method": "none"
-            }),
-            None,
-        )
-        .await?,
+        auth_request(state, Method::POST, "/oauth/register", metadata, None).await?,
         StatusCode::CREATED,
     )
     .await?;
@@ -1333,7 +1429,59 @@ pub(super) async fn agent_sign_in(
     )
     .await?;
     assert!(tokens.get("namespace").is_none());
+    join_agent_setup(state, bearer, (&tokens, agent_name)).await?;
     Ok((client_id, tokens))
+}
+
+pub(super) async fn join_agent_setup(
+    state: &AuthState,
+    bearer: &str,
+    (tokens, name): (&Value, &str),
+) -> Result<()> {
+    let (mut parts, ()) = Request::builder()
+        .header("authorization", format!("Bearer {bearer}"))
+        .extension(ListenerKind::Internal)
+        .body(())?
+        .into_parts();
+    let sponsor = lorebay_auth::VerifiedCaller::from_request_parts(&mut parts, state)
+        .await
+        .map_err(|error| anyhow::anyhow!("person setup refused: {error:?}"))?
+        .library_caller();
+    let slug = format!("agent-setup-{}", sponsor.person_id);
+    match lorebay_core::read_space(&state.library, &sponsor, &slug).await {
+        Ok(_) => {}
+        Err(lorebay_core::SpaceError::Access(lorebay_core::SpaceAccessError::NotFound)) => {
+            lorebay_core::create_space_as_owner(
+                &state.library,
+                &sponsor,
+                lorebay_core::NewSpace::new(
+                    "Agent setup".into(),
+                    "Credential scenarios".into(),
+                    Some(slug.clone()),
+                )?,
+            )
+            .await?;
+        }
+        Err(error) => return Err(error.into()),
+    }
+    let prompt = lorebay_core::get_space_join_prompt(&state.library, &sponsor, &slug).await?;
+    response_json(
+        auth_request(
+            state,
+            Method::POST,
+            &format!(
+                "/namespaces/{}/spaces/{}/join",
+                org_slug(state).await?,
+                prompt.space.id
+            ),
+            json!({"name":name,"code":prompt.join_code}),
+            Some(token(tokens)?),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
 }
 
 pub(super) async fn approved_device_code(state: &AuthState, bearer: &str) -> Result<String> {
@@ -1469,6 +1617,7 @@ struct DropSignal(Option<oneshot::Sender<()>>);
 #[builder(field_defaults(setter(into)))]
 struct RecordingTransactions {
     database: Database,
+    read_queries: Option<Arc<AtomicUsize>>,
     records: Records,
     hold: Arc<CommitHold>,
 }
@@ -1503,7 +1652,15 @@ impl Drop for DropSignal {
 
 impl DatabaseTransactions for RecordingTransactions {
     fn begin_read(&self) -> BoxFuture<'_, Result<DatabaseTransaction>> {
-        Box::pin(async { Ok(begin_read(self.database.connection()).await?) })
+        Box::pin(async {
+            let mut connection = self.database.connection().clone();
+            if let Some(queries) = self.read_queries.clone() {
+                connection.set_metric_callback(move |_| {
+                    queries.fetch_add(1, Ordering::SeqCst);
+                });
+            }
+            Ok(begin_read(&connection).await?)
+        })
     }
 
     fn end_read(&self, transaction: DatabaseTransaction) -> BoxFuture<'_, Result<()>> {
@@ -1606,6 +1763,7 @@ fn build_library_state(
 #[derive(Clone, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct LibraryOverrides {
+    read_queries: Option<Arc<AtomicUsize>>,
     entitlements: Option<Arc<dyn Entitlements>>,
     policy: Option<Arc<dyn CallerPolicy>>,
 }
@@ -1646,6 +1804,7 @@ fn build_library_state_with(
     LibraryOverrides {
         entitlements,
         policy,
+        read_queries,
     }: LibraryOverrides,
 ) -> Result<LibraryState> {
     let mut interfaces = LibraryInterfaces::builder()
@@ -1653,6 +1812,7 @@ fn build_library_state_with(
         .caller(Arc::new(NoIdentity))
         .database(Arc::new(
             RecordingTransactions::builder()
+                .read_queries(read_queries)
                 .database(database)
                 .records(records)
                 .hold(hold)

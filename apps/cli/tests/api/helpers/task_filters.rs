@@ -13,7 +13,7 @@ use super::{
 pub const FILTER_AGENT: &str = "Filter agent 'home' /?#+%";
 pub const FILTER_KEYWORD: &str = "needle 'quoted' %_\\ &?";
 
-pub async fn filtered_tasks() -> (Server, String) {
+pub async fn filtered_tasks() -> (Server, String, String) {
     let (server, space, other) = task_context().await;
     let agent = server.agent(FILTER_AGENT).await;
     assert_success(
@@ -31,7 +31,16 @@ pub async fn filtered_tasks() -> (Server, String) {
     );
     let teammate = server.agent_as(FILTER_AGENT, SECOND_USERNAME).await;
     create_filter_fixtures(&server, &space, &agent, &other, &teammate).await;
-    (server, space)
+    let named = server
+        .json(
+            Method::GET,
+            "/v1/namespaces/team/session-start",
+            Value::Null,
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let id = named["agent"]["id"].as_str().unwrap().to_owned();
+    (server, space, id)
 }
 
 pub async fn assert_filtered_pages(server: &Server, space: &str, filters: &[&str], mode: &str) {

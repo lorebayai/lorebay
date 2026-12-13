@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::account::scoped_record;
 use super::person_sign_in::CLI_INACTIVITY_MILLIS;
 use super::stored::wire_time;
-use super::tenant_deletion::{end_agent_sign_ins, end_person_sign_ins};
+use super::tenant_deletion::end_person_sign_ins;
 use super::token::REFRESH_REUSE_WINDOW_MILLIS;
 use crate::repository::OAuthClientRepository;
 use crate::repository::account::AccountRepository;
@@ -41,6 +41,7 @@ pub enum CredentialCleanupError {
 #[builder(field_defaults(setter(into)))]
 pub struct RemovedCredentials {
     pub authorization_codes: u64,
+    pub consent_hand_offs: u64,
     pub person_sign_ins: u64,
     pub agent_sign_ins: u64,
     pub refresh_token_history: u64,
@@ -53,6 +54,7 @@ pub async fn remove_expired_credentials(
     library: &LibraryState,
     clock: &dyn Clock,
     unused_client_lifetime: Duration,
+    agent_timers: &crate::AgentSignInTimers,
 ) -> Result<RemovedCredentials, CredentialCleanupError> {
     let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
     let last_used_before = now.saturating_sub(CLI_INACTIVITY_MILLIS);
@@ -64,6 +66,7 @@ pub async fn remove_expired_credentials(
         library,
         now,
     };
+    let consent_hand_offs = remove_hand_offs(&target).await?;
     let authorization_codes = remove_tenant_kind(&target, TenantCleanup::Codes).await?;
     let refresh_token_history = remove_refresh_history(&target).await?
         + remove_parent_refresh_history(
@@ -75,11 +78,14 @@ pub async fn remove_expired_credentials(
     clear_expired_refresh_successors(&target).await?;
     let person_sign_ins =
         remove_tenant_kind(&target, TenantCleanup::PersonSignIns { last_used_before }).await?;
-    let agent_sign_ins = remove_tenant_kind(&target, TenantCleanup::AgentSignIns).await?;
+    let agent_sign_ins =
+        super::agent_lifecycle::clean_agent_connections(database, library, clock, agent_timers)
+            .await?;
     let device_sign_in_requests = remove_device_requests(&target).await?;
     let unused_clients = remove_unused_clients(&target, client_created_before).await?;
     Ok(RemovedCredentials::builder()
         .authorization_codes(authorization_codes)
+        .consent_hand_offs(consent_hand_offs)
         .person_sign_ins(person_sign_ins)
         .agent_sign_ins(agent_sign_ins)
         .device_sign_in_requests(device_sign_in_requests)
@@ -113,7 +119,6 @@ struct CleanupMember {
 
 #[derive(Clone, Copy)]
 enum TenantCleanup {
-    AgentSignIns,
     Codes,
     PersonSignIns { last_used_before: i64 },
 }
@@ -121,10 +126,6 @@ enum TenantCleanup {
 impl TenantCleanup {
     const fn member(self) -> CleanupMember {
         match self {
-            Self::AgentSignIns => CleanupMember {
-                operation: WriteOperation::DeleteExpiredSignIns,
-                kind: "agent_sign_in",
-            },
             Self::Codes => CleanupMember {
                 operation: WriteOperation::DeleteExpiredAuthorizationCodes,
                 kind: "oauth_code",
@@ -143,13 +144,6 @@ impl TenantCleanup {
     ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
         let connection = target.database.connection();
         match self {
-            Self::AgentSignIns => {
-                AgentSignInRepository::builder()
-                    .connection(connection)
-                    .build()
-                    .expired_page(target.now, after, CLEANUP_BATCH_SIZE)
-                    .await
-            }
             Self::Codes => {
                 OauthCodeRepository::builder()
                     .connection(connection)
@@ -175,15 +169,6 @@ impl TenantCleanup {
         now: i64,
     ) -> Result<Vec<Uuid>, DbErr> {
         match self {
-            Self::AgentSignIns => {
-                let locked = AgentSignInRepository::builder()
-                    .connection(transaction)
-                    .build()
-                    .lock_expired_for_update(tenant, ids, now)
-                    .await?;
-                end_agent_sign_ins(transaction, &locked).await?;
-                Ok(locked)
-            }
             Self::Codes => {
                 OauthCodeRepository::builder()
                     .connection(transaction)
@@ -387,6 +372,7 @@ impl ParentHistoryCleanup {
 
 #[derive(Clone, Copy)]
 enum ServerCleanup {
+    ConsentHandOffs,
     DeviceRequests,
     UnusedClients { created_before: i64 },
 }
@@ -394,6 +380,10 @@ enum ServerCleanup {
 impl ServerCleanup {
     const fn member(self) -> CleanupMember {
         match self {
+            Self::ConsentHandOffs => CleanupMember {
+                operation: WriteOperation::DeleteExpiredConsentHandOffs,
+                kind: "consent_hand_off",
+            },
             Self::DeviceRequests => CleanupMember {
                 operation: WriteOperation::DeleteExpiredDeviceSignInRequests,
                 kind: "device_sign_in_request",
@@ -412,6 +402,13 @@ impl ServerCleanup {
         now: i64,
     ) -> Result<Vec<Uuid>, DbErr> {
         match self {
+            Self::ConsentHandOffs => {
+                crate::repository::consent_hand_off::ConsentHandOffRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .delete_expired(ids, now)
+                    .await
+            }
             Self::DeviceRequests => {
                 DeviceSignInRequestRepository::builder()
                     .connection(transaction)
@@ -595,6 +592,27 @@ async fn run_parent_history_groups(
             deleted,
         )
         .await?;
+    }
+    Ok(removed)
+}
+
+async fn remove_hand_offs(target: &CleanupTarget<'_>) -> Result<u64, CredentialCleanupError> {
+    let mut removed = 0;
+    let mut after = None;
+    loop {
+        let page = crate::repository::consent_hand_off::ConsentHandOffRepository::builder()
+            .connection(target.database.connection())
+            .build()
+            .expired_page(target.now, after, CLEANUP_BATCH_SIZE)
+            .await?;
+        let full = is_full_page(page.len());
+        after = page.last().copied();
+        if !page.is_empty() {
+            removed += run_server_batch(target, ServerCleanup::ConsentHandOffs, page).await?;
+        }
+        if !full {
+            break;
+        }
     }
     Ok(removed)
 }

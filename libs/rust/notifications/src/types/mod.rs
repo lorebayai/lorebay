@@ -343,14 +343,19 @@ pub fn core_types() -> Vec<NotificationType> {
     types
 }
 
-/// Current names win; kept names fill the IDs current reads no longer answer.
+/// Agent notices keep occurrence names; other notices prefer current names.
 /// The Inbox's reader merges these the same way before it renders.
 pub fn with_moment_facts(
+    type_key: &str,
     mut current: BTreeMap<Uuid, String>,
     kept: Option<&BTreeMap<Uuid, String>>,
 ) -> BTreeMap<Uuid, String> {
     for (id, name) in kept.into_iter().flatten() {
-        current.entry(*id).or_insert_with(|| name.clone());
+        if type_key.starts_with("agents.") {
+            current.insert(*id, name.clone());
+        } else {
+            current.entry(*id).or_insert_with(|| name.clone());
+        }
     }
     current
 }

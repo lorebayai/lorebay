@@ -10,8 +10,7 @@ pub struct Model {
     #[sea_orm(unique_key = "space_agent_file_space_number")]
     pub space_id: Uuid,
     pub task_id: Uuid,
-    #[sea_orm(column_type = "Text")]
-    pub agent_name: String,
+    pub agent_id: Uuid,
     #[sea_orm(unique_key = "space_agent_file_space_number")]
     pub number: i64,
     #[sea_orm(column_type = "Text")]

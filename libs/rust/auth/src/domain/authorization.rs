@@ -3,7 +3,7 @@ use std::slice;
 use uuid::Uuid;
 
 use lorebay_core::{Person, Tenant, TenantError, VendorMark, tenants_by_id};
-use lorebay_types::{Secret, now_millis, sha256_hex};
+use lorebay_types::{Secret, sha256_hex, unix_millis};
 use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseTransaction, Set, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -18,7 +18,7 @@ use crate::AuthState;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::oauth_code::ActiveModel;
 use crate::repository::OAuthClientRepository;
-use crate::repository::agent_sign_in::{AgentSignInRepository, PostsSetBy};
+use crate::repository::agent_sign_in::PostsSetBy;
 use crate::repository::oauth_code::OauthCodeRepository;
 
 pub(crate) const CLI_CLIENT_ID: &str = "lorebay-cli";
@@ -33,8 +33,6 @@ pub(crate) enum AuthorizationDecision {
 pub(crate) enum AuthorizationError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("Agent name is already taken")]
-    AgentNameTaken,
     #[error("Agent name must be at most {AGENT_NAME_MAX_CHARACTERS} characters.")]
     AgentNameTooLong,
     #[error(transparent)]
@@ -70,6 +68,9 @@ impl From<ResourceError> for AuthorizationError {
 impl From<AccessError> for AuthorizationError {
     fn from(error: AccessError) -> Self {
         match error {
+            AccessError::AgentEnded(reason) => {
+                Self::Internal(anyhow::anyhow!("This tool connection ended: {reason}"))
+            }
             AccessError::AccountDeleted => Self::AccountDeleted,
             AccessError::Database(error) => Self::Database(error),
             AccessError::Internal(error) => Self::Internal(error),
@@ -170,15 +171,20 @@ pub(crate) async fn decide_authorization(
                 (None, Some(posts)) => (posts, PostsSetBy::Tool),
                 (None, None) => return Err(AuthorizationError::PostsRequired),
             };
-            let agent_name = chosen_agent_name(details)?;
             let target = TargetAgent::builder()
                 .client_id(oauth_client_id)
-                .name(agent_name)
                 .tenant_id(require_stored_id(&tenant_id)?)
                 .posts(posts)
                 .posts_source(posts_source)
                 .build();
-            let code = issue_code(&transaction, &caller.account_id, &input, target).await?;
+            let code = issue_code(
+                &transaction,
+                &caller.account_id,
+                &input,
+                target,
+                unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
+            )
+            .await?;
             ("code", code)
         }
         AuthorizationDecision::Decline => ("error", Secret::from("access_denied".to_owned())),
@@ -221,7 +227,6 @@ const CODE_LIFETIME_MILLIS: i64 = 300_000;
 #[builder(field_defaults(setter(into)))]
 struct TargetAgent {
     client_id: Uuid,
-    name: String,
     tenant_id: Uuid,
     posts: bool,
     posts_source: PostsSetBy,
@@ -232,17 +237,9 @@ async fn issue_code<C: ConnectionTrait>(
     account_id: &str,
     input: &AuthorizationInput,
     target: TargetAgent,
+    now: i64,
 ) -> Result<Secret<String>, AuthorizationError> {
-    let existing = AgentSignInRepository::builder()
-        .connection(connection)
-        .build()
-        .by_account_and_name(account_id, &target.name)
-        .await?;
-    if existing.is_some() {
-        return Err(AuthorizationError::AgentNameTaken);
-    }
     let code = Secret::from(random_id().map_err(anyhow::Error::from)?);
-    let now = now_millis().map_err(anyhow::Error::from)?;
     let model = ActiveModel {
         id: Set(primary_key()),
         code_hash: Set(sha256_hex(code.expose())),
@@ -251,7 +248,6 @@ async fn issue_code<C: ConnectionTrait>(
         oauth_client_id: Set(target.client_id),
         redirect_uri: Set(input.redirect_uri.clone()),
         code_challenge: Set(input.code_challenge.clone()),
-        agent_name: Set(target.name),
         posts: Set(Some(target.posts)),
         posts_source: Set(Some(target.posts_source.to_value())),
         created_at: Set(stored_time(now)?),
@@ -331,20 +327,6 @@ fn loopback_parts(uri: &str) -> Option<(&str, &str, &str)> {
         port.strip_prefix(':')?.parse::<u16>().ok()?;
     }
     Some((scheme, host, suffix))
-}
-
-fn chosen_agent_name(details: AuthorizationDetails) -> Result<String, AuthorizationError> {
-    let name = {
-        let default = details
-            .client_name
-            .trim()
-            .chars()
-            .take(AGENT_NAME_MAX_CHARACTERS)
-            .collect::<String>();
-        default.trim_end().to_owned()
-    };
-    validate_agent_name(&name)?;
-    Ok(name)
 }
 
 fn redirect_url(

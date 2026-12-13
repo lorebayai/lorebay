@@ -22,6 +22,7 @@ pub struct AuditEntry {
     /// The person who acted or the agent's sponsor, as recorded by the event producer.
     pub actor_person_id: Option<Uuid>,
     pub actor_agent_id: Option<Uuid>,
+    pub actor_sign_in_id: Option<Uuid>,
     pub actor_token_id: Option<Uuid>,
     pub actor_channel: Option<ActorChannel>,
     pub target_kind: Option<String>,
@@ -51,6 +52,7 @@ impl TryFrom<Model> for AuditEntry {
                 .map_err(json_error)?,
             actor_person_id: model.actor_person_id,
             actor_agent_id: model.actor_agent_id,
+            actor_sign_in_id: model.actor_sign_in_id,
             actor_token_id: model.actor_token_id,
             actor_channel: model
                 .actor_channel

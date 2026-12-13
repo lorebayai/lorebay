@@ -1,6 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, text, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+    big_integer, boolean, text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null,
+    uuid, uuid_null,
 };
 
 use super::identifiers::*;
@@ -14,6 +15,18 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(space()).await?;
         manager.create_table(member()).await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("member_space_person_key")
+                    .table(Member::Table)
+                    .col(Member::SpaceId)
+                    .col(Member::AccountId)
+                    .unique()
+                    .and_where(Expr::col(Member::AgentId).is_null())
+                    .to_owned(),
+            )
+            .await?;
         manager
             .create_index(index(
                 "member_account_id_created_at_space_id_idx",
@@ -40,6 +53,13 @@ fn space() -> TableCreateStatement {
         .col(uuid(Space::TenantId))
         .col(text(Space::Name))
         .col(text(Space::Summary))
+        .col(text(Space::JoinCode))
+        .col(boolean(Space::AgentOk))
+        .col(text(Space::AgentRole))
+        .check((
+            "space_agent_role_check",
+            Expr::col(Space::AgentRole).is_in(["contributor", "viewer"]),
+        ))
         .col(big_integer(Space::NextTaskNumber).default(1))
         .col(big_integer(Space::NextKnowledgeNumber).default(1))
         .col(big_integer(Space::NextAgentFileNumber).default(1))
@@ -60,15 +80,22 @@ fn member() -> TableCreateStatement {
         .col(uuid(Member::Id).primary_key())
         .col(uuid(Member::SpaceId))
         .col(uuid(Member::AccountId))
+        .col(uuid_null(Member::AgentId))
+        .col(text_null(Member::AgentName))
+        .col(text(Member::State))
+        .check((
+            "member_state_check",
+            Expr::col(Member::State).is_in(["active", "pending", "declined", "removed"]),
+        ))
         .col(text(Member::Role))
         .col(timestamp_with_time_zone(Member::CreatedAt))
         .col(timestamp_with_time_zone(Member::UpdatedAt))
         .index(
             Index::create()
-                .name("member_space_account")
+                .name("member_space_agent_key")
                 .unique()
                 .col(Member::SpaceId)
-                .col(Member::AccountId),
+                .col(Member::AgentId),
         )
         .check(Expr::col(Member::Role).is_in(["owner", "admin", "contributor", "viewer"]))
         .foreign_key(

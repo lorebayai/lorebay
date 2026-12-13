@@ -7,12 +7,19 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    #[sea_orm(unique_key = "agent_sign_in_account_name")]
     pub account_id: Uuid,
     pub tenant_id: Uuid,
     pub oauth_client_id: Uuid,
-    #[sea_orm(column_type = "Text", unique_key = "agent_sign_in_account_name")]
-    pub name: String,
+    pub sponsor_person_id: Uuid,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub last_refused_name: Option<String>,
+    pub first_used_at: Option<DateTimeWithTimeZone>,
+    pub last_used_at: Option<DateTimeWithTimeZone>,
+    pub unused_notified_at: Option<DateTimeWithTimeZone>,
+    pub ended_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub end_reason: Option<String>,
+    pub end_actor_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub tool_name: String,
     #[sea_orm(column_type = "Text", nullable)]
@@ -36,14 +43,12 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
-    #[sea_orm(
-        belongs_to = "super::account::Entity",
-        from = "Column::AccountId",
-        to = "super::account::Column::Id",
-        on_update = "NoAction",
-        on_delete = "NoAction"
-    )]
-    Account,
+    #[sea_orm(has_many = "super::agent_session::Entity")]
+    AgentSession,
+    #[sea_orm(has_many = "super::agent_sign_in_agent::Entity")]
+    AgentSignInAgent,
+    #[sea_orm(has_many = "super::consent_hand_off::Entity")]
+    ConsentHandOff,
     #[sea_orm(
         belongs_to = "super::oauth_client::Entity",
         from = "Column::OauthClientId",
@@ -58,9 +63,21 @@ pub enum Relation {
     RefreshTokenHistory,
 }
 
-impl Related<super::account::Entity> for Entity {
+impl Related<super::agent_session::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::Account.def()
+        Relation::AgentSession.def()
+    }
+}
+
+impl Related<super::agent_sign_in_agent::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AgentSignInAgent.def()
+    }
+}
+
+impl Related<super::consent_hand_off::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::ConsentHandOff.def()
     }
 }
 

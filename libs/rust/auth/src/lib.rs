@@ -8,8 +8,14 @@ pub use config::*;
 pub use domain::{
     access::{AgentCaller, PersonCaller, PersonSignIn},
     account_deletion::{AccountDeletionError, delete_account},
+    agent_notices::event_kinds,
+    agent_session_start::{get_session_start, join_space_as_caller},
     caller::{BrowserCallerError, PersonCallerError, VerifiedCaller},
     credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},
+    named_agents::{
+        AgentControl, JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session,
+        decide_hand_off, disconnect_agent, disconnect_sign_in, join_space, join_space_key,
+    },
     password::hash_password,
     person_sign_in::Identity,
     profile::{ProfileChange, ProfileError, change_profile, person_time_zone},
