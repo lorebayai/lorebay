@@ -26,6 +26,7 @@ use crate::domain::authorization::{
 };
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::named_agents::{self, HandOffDecisionError, HandOffDecisionInput};
+use crate::domain::stored::wire_time;
 use crate::entity::consent_hand_off;
 use crate::entity::{agent, agent_sign_in};
 use crate::oauth::no_store_headers;
@@ -489,7 +490,8 @@ async fn hand_off_response(
             .find(|agent| agent.disconnected_at.is_none())
     }
     .ok_or_else(not_found_problem)?;
-    let existing_tool = hand_off_existing_tool(&transaction, row, &named, sign_in.id).await?;
+    let existing_tool =
+        hand_off_existing_tool(state, &transaction, row, &named, sign_in.id).await?;
     transaction
         .commit()
         .await
@@ -504,36 +506,45 @@ async fn hand_off_response(
 }
 
 async fn hand_off_existing_tool(
+    state: &AuthState,
     transaction: &sea_orm::DatabaseTransaction,
     row: &consent_hand_off::Model,
     named: &agent::Model,
     connection: uuid::Uuid,
 ) -> Result<Option<PersonResponse>, AuthProblem> {
-    Ok(if row.kind == "second_sign_in" {
-        let links = crate::repository::agent_sign_in_agent::AgentSignInAgentRepository::builder()
-            .connection(transaction)
-            .build()
-            .for_agents(row.tenant_id, &[named.id])
-            .await
-            .map_err(|error| internal_problem(&error, "consent links"))?;
-        let link = links
-            .iter()
-            .find(|link| link.agent_sign_in_id != connection)
-            .or_else(|| links.first())
-            .ok_or_else(not_found_problem)?;
-        crate::repository::agent_sign_in::AgentSignInRepository::builder()
-            .connection(transaction)
-            .build()
-            .read_by_id(link.agent_sign_in_id)
-            .await
-            .map_err(|error| internal_problem(&error, "consent tool"))?
-            .map(|connection| PersonResponse {
-                id: connection.id.to_string(),
-                name: connection.tool_name,
-            })
-    } else {
-        None
-    })
+    if row.kind != "second_sign_in" {
+        return Ok(None);
+    }
+    let cutoff = state
+        .agent_timers
+        .retention_cutoff(state.clock.as_ref())
+        .map_err(|error| internal_problem(&*error, "consent retention"))?;
+    let links = crate::repository::agent_sign_in_agent::AgentSignInAgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_agents(row.tenant_id, &[named.id])
+        .await
+        .map_err(|error| internal_problem(&error, "consent links"))?;
+    let candidate_ids: Vec<Uuid> = links
+        .into_iter()
+        .map(|link| link.agent_sign_in_id)
+        .filter(|id| *id != connection)
+        .collect();
+    let sign_ins = crate::repository::agent_sign_in::AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids_with_client(row.tenant_id, &candidate_ids)
+        .await
+        .map_err(|error| internal_problem(&error, "consent tool"))?;
+    Ok(sign_ins
+        .into_iter()
+        .map(|(sign_in, _)| sign_in)
+        .filter(|sign_in| sign_in.ended_at.is_none_or(|at| wire_time(at) >= cutoff))
+        .max_by_key(|sign_in| (sign_in.ended_at.is_none(), sign_in.created_at, sign_in.id))
+        .map(|sign_in| PersonResponse {
+            id: sign_in.id.to_string(),
+            name: sign_in.tool_name,
+        }))
 }
 
 fn hand_off_details(
