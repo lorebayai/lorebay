@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
 import type { Discovery } from "@lorebay/web/api";
 
-import { at, isSignInFor, sameAddress } from "./address";
+import { at, sameAddress } from "./address";
 import { listedCapabilities, type Capability } from "./capabilities";
 import type { CliResult } from "./cli";
 import { needs, test, type Session } from "./fixtures";
@@ -362,9 +362,7 @@ export async function expectSignInRequired(
   page: Page,
   web: string,
 ): Promise<void> {
-  const address = at(web, "inbox");
-  await page.goto(address.href);
-  await page.waitForURL((url) => isSignInFor(url, web, address));
+  await new SignInPage(page, web).expectRedirectFrom(at(web, "inbox"));
 }
 
 /** Expects an HTTP answer to be a refusal: a 4xx status. */

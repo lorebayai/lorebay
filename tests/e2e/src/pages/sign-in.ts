@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-import { at } from "../address";
+import { at, isSignInFor } from "../address";
 
 /** The shared sign-in page, which takes a username or an email and a password. */
 export class SignInPage {
@@ -15,6 +15,12 @@ export class SignInPage {
     const address = at(this.web, "sign-in");
     if (next !== undefined) address.searchParams.set("next", next);
     await this.page.goto(address.href);
+  }
+
+  /** Opens a protected address signed out and expects sign-in to keep that destination. */
+  async expectRedirectFrom(address: URL): Promise<void> {
+    await this.page.goto(address.href);
+    await this.page.waitForURL((url) => isSignInFor(url, this.web, address));
   }
 
   async submit(login: string, password: string): Promise<void> {

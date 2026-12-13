@@ -68,7 +68,7 @@ test("web/account/accounts: Ask for a password reset only where the account stor
       await recovery.expectHandOff();
     });
   } else if (needsAll("flow_modes.recovery.run", "notifier_channels.email")) {
-    await test.step("a request answers the same whether or not an account uses the address", async () => {
+    await test.step("a reset request for an unknown address shows the receipt", async () => {
       await recovery.request(email);
       await recovery.expectReceipt();
     });
