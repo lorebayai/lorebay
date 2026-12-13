@@ -412,7 +412,10 @@ fn rate_limit_store(db: &TestDatabase, clock: Arc<dyn Clock>) -> Arc<dyn RateLim
 }
 
 pub(super) fn agent_timers() -> AgentSignInTimers {
-    timers_with_retention(Duration::from_secs(30 * 86_400))
+    AgentSignInTimers::builder()
+        .unused(Duration::from_secs(45 * 86_400))
+        .disconnect(Duration::from_secs(90 * 86_400))
+        .build()
 }
 
 pub(super) fn timers_with_retention(retention: Duration) -> AgentSignInTimers {
@@ -512,23 +515,44 @@ impl AuthHarness {
             .build())
     }
 
-    pub fn with_entitlements(
-        &self,
-        state: &AuthState,
-        entitlements: Arc<dyn Entitlements>,
-    ) -> Result<AuthState> {
+    fn with_overrides(&self, state: &AuthState, overrides: LibraryOverrides) -> Result<AuthState> {
         let mut updated = state.clone();
         updated.library = build_library_state_with(
             state.database.clone(),
             self.records.clone(),
             self.hold.clone(),
             Vec::new(),
+            overrides,
+        )?;
+        Ok(updated)
+    }
+
+    pub fn with_entitlements(
+        &self,
+        state: &AuthState,
+        entitlements: Arc<dyn Entitlements>,
+    ) -> Result<AuthState> {
+        self.with_overrides(
+            state,
             LibraryOverrides {
                 entitlements: Some(entitlements),
                 ..Default::default()
             },
-        )?;
-        Ok(updated)
+        )
+    }
+
+    pub fn with_policy(
+        &self,
+        state: &AuthState,
+        policy: Arc<dyn CallerPolicy>,
+    ) -> Result<AuthState> {
+        self.with_overrides(
+            state,
+            LibraryOverrides {
+                policy: Some(policy),
+                ..Default::default()
+            },
+        )
     }
 
     pub async fn configure(
@@ -1936,11 +1960,7 @@ fn test_password_hash() -> Result<&'static Secret<String>> {
     HASH.get().context("password hash not initialized")
 }
 
-pub(super) async fn count_where(
-    connection: &DatabaseConnection,
-    table: &str,
-    condition: Cond,
-) -> Result<i64> {
+async fn count_where(connection: &DatabaseConnection, table: &str, condition: Cond) -> Result<i64> {
     let query = Query::select()
         .expr(Func::count(Expr::col(Asterisk)))
         .from(Alias::new(table))
