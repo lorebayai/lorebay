@@ -31,7 +31,15 @@ export interface Org {
   readonly slug: string;
   /** The org's name, as the CLI code page and the consent page show it. */
   readonly name: string;
+  /** The web base of the server the org is on, where it isn't the target's own. */
+  readonly web?: string;
   readonly people: readonly Person[];
+}
+
+/** How `makeOrg` makes an org. */
+export interface OrgOptions {
+  /** Puts the org on a server of its own, so `renameOrg` can rename it. */
+  readonly own?: boolean;
 }
 
 /** What a journey needs from a server that discovery can't say. */
@@ -46,5 +54,9 @@ export interface Target {
   readonly expected: readonly Capability[];
   readonly facts: Facts;
   /** Gives an org with `people` people who can sign in and whom no other journey uses. */
-  makeOrg(people: number): Promise<Org>;
+  makeOrg(people: number, options?: OrgOptions): Promise<Org>;
+  /** Renames an org `makeOrg` gave with `own` to `slug` and gives it back; sign-ins made before keep working. */
+  renameOrg(org: Org, slug: string): Promise<Org>;
+  /** Stops what `makeOrg` started in this worker; the suite calls it once as the worker ends. */
+  close?(): Promise<void>;
 }

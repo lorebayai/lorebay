@@ -46,6 +46,8 @@ interface WorkerFixtures {
   discovery: Discovery;
   listed: ReadonlySet<string>;
   signIns: SignIns;
+  /** Stops what the target started for this worker once the worker ends. */
+  targetCleanup: undefined;
 }
 
 interface TestFixtures {
@@ -129,7 +131,20 @@ function lazyCli(target: Target, home: () => Promise<string>): Cli {
     async run(...args) {
       return cliFor(cliSetup(target, await home())).run(...args);
     },
+    async accessToken() {
+      return cliFor(cliSetup(target, await home())).accessToken();
+    },
   };
+}
+
+async function readDiscovery(address: string): Promise<Discovery> {
+  const response = await fetch(new URL("/v1/discovery", address));
+  if (!response.ok) {
+    throw new Error(
+      `Discovery at ${address} answered HTTP ${String(response.status)}`,
+    );
+  }
+  return discoverySchema.parse(await response.json());
 }
 
 const extended = base.extend<TestFixtures, TargetOptions & WorkerFixtures>({
@@ -140,6 +155,13 @@ const extended = base.extend<TestFixtures, TargetOptions & WorkerFixtures>({
       );
     },
     { scope: "worker", option: true },
+  ],
+  targetCleanup: [
+    async ({ target }, use) => {
+      await use(undefined);
+      await target.close?.();
+    },
+    { scope: "worker", auto: true },
   ],
   launchOptions: [
     async ({ launchOptions, target }, use) => {
@@ -174,13 +196,7 @@ const extended = base.extend<TestFixtures, TargetOptions & WorkerFixtures>({
       }
       const address =
         typeof target.bases === "string" ? target.bases : target.bases.web;
-      const response = await fetch(new URL("/v1/discovery", address));
-      if (!response.ok) {
-        throw new Error(
-          `Discovery at ${address} answered HTTP ${String(response.status)}`,
-        );
-      }
-      await use(discoverySchema.parse(await response.json()));
+      await use(await readDiscovery(address));
     },
     { scope: "worker" },
   ],
@@ -238,9 +254,9 @@ const extended = base.extend<TestFixtures, TargetOptions & WorkerFixtures>({
     await Promise.all(contexts.map((context) => context.close()));
   },
   signIn: async ({ discovery, target, signIns, openContext }, use) => {
-    const web = discovery.bases.web;
     await use(async (org, person) => {
-      const key = `${org.slug}/${person.username}`;
+      const web = org.web ?? discovery.bases.web;
+      const key = `${web} ${person.username}`;
       let signedIn = signIns.people.get(key);
       if (!signedIn) {
         signedIn = browserSignIn(openContext, web, person);
@@ -264,7 +280,10 @@ const extended = base.extend<TestFixtures, TargetOptions & WorkerFixtures>({
   connect: async ({ signIn, discovery }, use) => {
     await use(async (org, person, tool) => {
       const { page } = await signIn(org, person);
-      return connectTool(page, discovery.bases, org.slug, tool);
+      const bases = org.web
+        ? (await readDiscovery(org.web)).bases
+        : discovery.bases;
+      return connectTool(page, bases, org.slug, tool);
     });
   },
 });
