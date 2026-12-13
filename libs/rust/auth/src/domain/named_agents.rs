@@ -945,25 +945,34 @@ async fn locked_graph(
     caller: &AgentCaller,
 ) -> Result<Vec<agent_sign_in::Model>, NamedAgentError> {
     let account = require_stored_id(&caller.account_id)?;
+    let tenant = require_stored_id(&caller.tenant_id)?;
     let link = lock_agent_graph(transaction, account, &caller.tenant_id).await?;
     active_linked_person(transaction, &caller.tenant_id, link)
         .await
         .map_err(anyhow::Error::from)?
         .filter(|person| person.id == caller.person_id)
         .ok_or(NamedAgentError::SponsorRequired)?;
-    let rows = AgentSignInRepository::builder()
+    let repo = AgentSignInRepository::builder()
         .connection(transaction)
-        .build()
-        .lock_in_tenant_for_update(require_stored_id(&caller.tenant_id)?, Some(account))
-        .await?;
-    let connection = rows
+        .build();
+    let rows = repo.lock_live_in_tenant_for_update(tenant, account).await?;
+    if rows
         .iter()
-        .find(|row| row.id.to_string() == caller.agent_sign_in_id)
-        .ok_or(NamedAgentError::NotFound)?;
-    if connection.ended_at.is_some() {
-        return Err(NamedAgentError::Ended);
+        .any(|row| row.id.to_string() == caller.agent_sign_in_id)
+    {
+        return Ok(rows);
     }
-    Ok(rows)
+    let ended = repo
+        .read_by_id(require_stored_id(&caller.agent_sign_in_id)?)
+        .await?
+        .filter(|row| {
+            row.tenant_id == tenant && row.account_id == account && row.ended_at.is_some()
+        });
+    Err(if ended.is_some() {
+        NamedAgentError::Ended
+    } else {
+        NamedAgentError::NotFound
+    })
 }
 
 fn identity(agent: &agent::Model) -> AgentIdentity {
@@ -1447,6 +1456,7 @@ enum ControlSubject<'a> {
 #[builder(field_defaults(setter(into)))]
 struct ControlTarget<'a> {
     id: &'a str,
+    account: &'a str,
     sponsor: &'a str,
     confirm: bool,
     now: i64,
@@ -1485,6 +1495,7 @@ async fn run_control(
                     .await?;
             let target = ControlTarget {
                 id,
+                account: &account,
                 sponsor: &sponsor,
                 confirm,
                 now: unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
@@ -1512,10 +1523,25 @@ async fn control_connection(
     rows: &[agent_sign_in::Model],
     control: ControlTarget<'_>,
 ) -> Result<AgentControl, NamedAgentError> {
-    let target = rows
-        .iter()
-        .find(|row| row.id.to_string() == control.id)
-        .ok_or(NamedAgentError::NotFound)?;
+    let found = if let Some(row) = rows.iter().find(|row| row.id.to_string() == control.id) {
+        row.clone()
+    } else {
+        let tenant = require_stored_id(&caller.tenant_id)?;
+        let account = require_stored_id(control.account)?;
+        let sponsor = require_stored_id(control.sponsor)?;
+        AgentSignInRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .read_by_id(require_stored_id(control.id)?)
+            .await?
+            .filter(|row| {
+                row.tenant_id == tenant
+                    && row.account_id == account
+                    && row.sponsor_person_id == sponsor
+            })
+            .ok_or(NamedAgentError::NotFound)?
+    };
+    let target = &found;
     let carried = carried_agents(write.transaction(), target.tenant_id, target.id).await?;
     if target.ended_at.is_none() && control.confirm {
         protect_last_connection(write.transaction(), target, &carried, rows, control.now).await?;
@@ -1708,7 +1734,7 @@ async fn locked_sponsor_graph(
     Ok(AgentSignInRepository::builder()
         .connection(transaction)
         .build()
-        .lock_in_tenant_for_update(require_stored_id(tenant)?, Some(account))
+        .lock_live_in_tenant_for_update(require_stored_id(tenant)?, account)
         .await?)
 }
 

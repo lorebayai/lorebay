@@ -45,6 +45,9 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
             .await
     }
     pub async fn by_ids(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
         Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::Id.is_in(ids.iter().copied()))

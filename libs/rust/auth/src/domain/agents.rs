@@ -1,4 +1,5 @@
 use std::cmp::Reverse;
+use std::slice::from_ref;
 use std::time::SystemTime;
 
 use lorebay_core::{Page, PageOptions};
@@ -111,40 +112,61 @@ struct AgentFacts {
     links: Vec<agent_sign_in_agent::Model>,
 }
 
-async fn owner_facts(
+const MAX_AGENT_PAGE_LIMIT: u64 = 100;
+
+async fn facts_for_connections(
     transaction: &DatabaseTransaction,
     tenant: Uuid,
-    sponsor: Uuid,
-    account: Uuid,
+    connections: Vec<(agent_sign_in::Model, Option<oauth_client::Model>)>,
 ) -> Result<AgentFacts, DbErr> {
-    let agents = AgentRepository::builder()
-        .connection(transaction)
-        .build()
-        .in_sponsor(tenant, sponsor)
-        .await?;
-    let connections = AgentSignInRepository::builder()
-        .connection(transaction)
-        .build()
-        .list(
-            &account.to_string(),
-            &tenant.to_string(),
-            None,
-            i64::MAX as u64,
-        )
-        .await?;
+    let connection_ids = connections
+        .iter()
+        .map(|(row, _)| row.id)
+        .collect::<Vec<_>>();
     let links = AgentSignInAgentRepository::builder()
         .connection(transaction)
         .build()
-        .for_agents(
-            tenant,
-            &agents.iter().map(|agent| agent.id).collect::<Vec<_>>(),
-        )
+        .for_connections(tenant, &connection_ids)
         .await?;
+    let mut agent_ids = links.iter().map(|link| link.agent_id).collect::<Vec<_>>();
+    agent_ids.sort_unstable();
+    agent_ids.dedup();
+    let mut agents = AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(tenant, &agent_ids)
+        .await?;
+    agents.sort_by(|a, b| (&a.name_key, a.id).cmp(&(&b.name_key, b.id)));
     Ok(AgentFacts {
         agents,
         connections,
         links,
     })
+}
+
+async fn facts_for_agents(
+    transaction: &DatabaseTransaction,
+    tenant: Uuid,
+    agents: &[agent::Model],
+) -> Result<AgentFacts, DbErr> {
+    let agent_ids = agents.iter().map(|agent| agent.id).collect::<Vec<_>>();
+    let links = AgentSignInAgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_agents(tenant, &agent_ids)
+        .await?;
+    let mut connection_ids = links
+        .iter()
+        .map(|link| link.agent_sign_in_id)
+        .collect::<Vec<_>>();
+    connection_ids.sort_unstable();
+    connection_ids.dedup();
+    let connections = AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids_with_client(tenant, &connection_ids)
+        .await?;
+    facts_for_connections(transaction, tenant, connections).await
 }
 
 fn projection_time(state: &AuthState) -> Result<(i64, i64), DbErr> {
@@ -203,13 +225,8 @@ pub(crate) async fn list(
 ) -> Result<Page<Agent>, AgentError> {
     let person = caller.person()?;
     let transaction = state.database.connection().begin().await?;
-    let facts = owner_facts(
-        &transaction,
-        require_stored_id(&person.tenant_id)?,
-        require_stored_id(&person.person_id)?,
-        require_stored_id(&person.account_id)?,
-    )
-    .await?;
+    let tenant = require_stored_id(&person.tenant_id)?;
+    let sponsor = require_stored_id(&person.person_id)?;
     let scope = format!("agents-v3:{}", person.tenant_id);
     let after = options
         .cursor
@@ -221,9 +238,13 @@ pub(crate) async fn list(
         .transpose()?;
     let time = projection_time(state)?;
     let cutoff = time.0.saturating_sub(30 * 24 * 60 * 60 * 1000);
-    let mut agents = facts
-        .agents
-        .iter()
+    let limit = options.page_size.min(MAX_AGENT_PAGE_LIMIT);
+    let mut agents = AgentRepository::builder()
+        .connection(&transaction)
+        .build()
+        .in_sponsor(tenant, sponsor)
+        .await?
+        .into_iter()
         .filter(|agent| {
             agent
                 .disconnected_at
@@ -235,11 +256,10 @@ pub(crate) async fn list(
                     > (after.0, &after.1, after.2)
             })
         })
-        .cloned()
         .collect::<Vec<_>>();
     agents.sort_by(|a, b| agent_sort_key(a).cmp(&agent_sort_key(b)));
-    let more = agents.len() as u64 > options.page_size;
-    agents.truncate(options.page_size as usize);
+    let more = agents.len() as u64 > limit;
+    agents.truncate(limit as usize);
     let next_cursor = agents
         .last()
         .filter(|_| more)
@@ -249,6 +269,7 @@ pub(crate) async fn list(
         })
         .transpose()
         .map_err(|error| DbErr::Custom(error.to_string()))?;
+    let facts = facts_for_agents(&transaction, tenant, &agents).await?;
     let items = agents
         .into_iter()
         .map(|agent| project_agent(agent, &facts, time))
@@ -285,13 +306,7 @@ pub(crate) async fn read_agent(
         .into_iter()
         .find(|row| can_manage || row.sponsor_person_id.to_string() == person.person_id)
         .ok_or(AgentError::NotFound)?;
-    let facts = owner_facts(
-        &transaction,
-        row.tenant_id,
-        row.sponsor_person_id,
-        row.account_id,
-    )
-    .await?;
+    let facts = facts_for_agents(&transaction, row.tenant_id, from_ref(&row)).await?;
     let result = project_agent(row, &facts, projection_time(state)?)?;
     transaction.commit().await?;
     Ok(result)
@@ -304,13 +319,7 @@ pub(crate) async fn list_sign_ins(
 ) -> Result<Page<AgentSignIn>, AgentError> {
     let person = caller.person()?;
     let transaction = state.database.connection().begin().await?;
-    let facts = owner_facts(
-        &transaction,
-        require_stored_id(&person.tenant_id)?,
-        require_stored_id(&person.person_id)?,
-        require_stored_id(&person.account_id)?,
-    )
-    .await?;
+    let tenant = require_stored_id(&person.tenant_id)?;
     let scope = format!("agent-sign-ins-v1:{}", person.tenant_id);
     let after = options
         .cursor
@@ -319,21 +328,30 @@ pub(crate) async fn list_sign_ins(
                 .and_then(|id| stored_id(&id))
                 .ok_or(AgentError::InvalidCursor)
         })
-        .transpose()?;
-    let mut rows = facts
-        .connections
-        .iter()
-        .filter(|(row, _)| after.is_none_or(|after| row.id > after))
-        .collect::<Vec<_>>();
-    let more = rows.len() as u64 > options.page_size;
-    rows.truncate(options.page_size as usize);
+        .transpose()?
+        .map(|id| id.to_string());
+    let limit = options.page_size.min(MAX_AGENT_PAGE_LIMIT);
+    let mut rows = AgentSignInRepository::builder()
+        .connection(&transaction)
+        .build()
+        .list(
+            &person.account_id,
+            &person.tenant_id,
+            after.as_deref(),
+            limit.saturating_add(1),
+        )
+        .await?;
+    let more = rows.len() as u64 > limit;
+    rows.truncate(limit as usize);
     let next_cursor = rows
         .last()
         .filter(|_| more)
         .map(|(row, _)| encode_cursor(&scope, &person.account_id, &row.id.to_string()));
+    let facts = facts_for_connections(&transaction, tenant, rows).await?;
     let time = projection_time(state)?;
-    let items = rows
-        .into_iter()
+    let items = facts
+        .connections
+        .iter()
         .map(|(row, client)| {
             project_connection(row, client.as_ref(), carried_names(&facts, row.id), time)
         })
@@ -349,32 +367,21 @@ pub(crate) async fn read_sign_in(
     can_manage: bool,
 ) -> Result<AgentSignIn, AgentError> {
     let person = caller.person()?;
+    let tenant = require_stored_id(&person.tenant_id)?;
     let transaction = state.database.connection().begin().await?;
-    let row = AgentSignInRepository::builder()
+    let (row, client) = AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
-        .read_by_id(stored_id(id).ok_or(AgentError::NotFound)?)
+        .by_ids_with_client(tenant, &[stored_id(id).ok_or(AgentError::NotFound)?])
         .await?
-        .filter(|row| {
-            row.tenant_id.to_string() == person.tenant_id
-                && (can_manage || row.account_id.to_string() == person.account_id)
-        })
+        .into_iter()
+        .find(|(row, _)| can_manage || row.account_id.to_string() == person.account_id)
         .ok_or(AgentError::NotFound)?;
-    let facts = owner_facts(
-        &transaction,
-        row.tenant_id,
-        row.sponsor_person_id,
-        row.account_id,
-    )
-    .await?;
-    let client = facts
-        .connections
-        .iter()
-        .find(|(connection, _)| connection.id == row.id)
-        .and_then(|(_, client)| client.as_ref());
+    let facts = facts_for_connections(&transaction, tenant, vec![(row, client)]).await?;
+    let (row, client) = &facts.connections[0];
     let result = project_connection(
-        &row,
-        client,
+        row,
+        client.as_ref(),
         carried_names(&facts, row.id),
         projection_time(state)?,
     )?;

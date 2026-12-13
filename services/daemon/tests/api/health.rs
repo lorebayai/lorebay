@@ -492,6 +492,7 @@ async fn assert_migration_histories(path: &Path) {
     .map(|suffix| format!("m20261201_{suffix}"))
     .to_vec();
     expected.push("m20261212_10_agent_departures".to_owned());
+    expected.push("m20261213_01_agent_sign_in_index".to_owned());
     assert_eq!(actual, expected);
     let tables = table_names(&database).await;
     assert!(

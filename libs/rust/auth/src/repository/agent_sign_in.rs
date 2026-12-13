@@ -66,6 +66,23 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         Entity::find_by_id(id).one(self.connection).await
     }
 
+    pub async fn by_ids_with_client(
+        &self,
+        tenant: Uuid,
+        ids: &[Uuid],
+    ) -> Result<Vec<(Model, Option<oauth_client::Model>)>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id)
+            .find_also_related(oauth_client::Entity)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn read_by_refresh_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::RefreshTokenHash.eq(hash))
@@ -203,11 +220,33 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         tenant_id: Uuid,
         account_id: Option<Uuid>,
     ) -> Result<Vec<Model>, DbErr> {
+        self.lock_tenant_connections(tenant_id, account_id, false)
+            .await
+    }
+
+    pub async fn lock_live_in_tenant_for_update(
+        &self,
+        tenant_id: Uuid,
+        account_id: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        self.lock_tenant_connections(tenant_id, Some(account_id), true)
+            .await
+    }
+
+    async fn lock_tenant_connections(
+        &self,
+        tenant_id: Uuid,
+        account_id: Option<Uuid>,
+        live_only: bool,
+    ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .order_by_asc(Column::Id);
         if let Some(account_id) = account_id {
             query = query.filter(Column::AccountId.eq(account_id));
+        }
+        if live_only {
+            query = query.filter(Column::EndedAt.is_null());
         }
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query.lock_exclusive()
