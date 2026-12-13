@@ -1,12 +1,11 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use axum::Router;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-
-use lorebay_http::Envelope;
+use axum::{Json, Router};
+use serde::Serialize;
 
 use crate::fallback;
 
@@ -17,8 +16,13 @@ pub(crate) fn routes(ready: Arc<AtomicBool>) -> Router {
         .with_state(ready)
 }
 
-async fn health() -> Envelope<&'static str> {
-    Envelope::builder().data("ok").build()
+#[derive(Serialize)]
+struct HealthStatus {
+    status: &'static str,
+}
+
+async fn health() -> Json<HealthStatus> {
+    Json(HealthStatus { status: "ok" })
 }
 
 async fn readiness(State(ready): State<Arc<AtomicBool>>) -> Response {

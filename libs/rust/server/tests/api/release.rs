@@ -998,10 +998,7 @@ async fn health_is_never_gated() {
     for path in ["/healthz", "/readyz"] {
         let response = call(&router, "GET", path, Some("bad")).await;
         assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            response_json(response).await,
-            json!({"data":"ok", "meta":{}})
-        );
+        assert_eq!(response_json(response).await, json!({"status":"ok"}));
     }
     let response = call(&router, "GET", "/api/v1/discovery", Some("bad")).await;
     assert_eq!(response.status(), StatusCode::OK);

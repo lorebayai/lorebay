@@ -177,7 +177,7 @@ def conn_hold():
 
 
 def readyz_check():
-    status = api("GET", "/readyz")["data"]
+    status = api("GET", "/readyz")["status"]
     require(status == "ok", f"Unexpected /readyz response: {status}")
 
 

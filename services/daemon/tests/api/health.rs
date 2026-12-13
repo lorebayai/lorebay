@@ -86,7 +86,7 @@ async fn restart_preserves_spaces_and_sign_ins() {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             response.json::<Value>().await.unwrap(),
-            json!({"data": "ok", "meta": {}})
+            json!({"status": "ok"})
         );
     }
     let person = server.tokens().await;
@@ -150,7 +150,7 @@ async fn check_readiness_fails_when_shutdown_has_begun() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"data": "ok", "meta": {}})
+        json!({"status": "ok"})
     );
     server.finish_shutdown().await;
 }
