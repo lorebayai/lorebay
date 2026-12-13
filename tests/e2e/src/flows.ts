@@ -346,15 +346,11 @@ export async function openInbox(
   await expectInboxOpens(page, web, namespaceName);
 }
 
-/** Whether this server's sign-in page offers Sign up: a released page, a policy that lets people in without an invitation, and a hand-off or a form that can send its link. */
+/** Whether the sign-in page links to Sign up for people without a setup link. */
 export function signUpOffered(discovery: Discovery): boolean {
   if (!needsAll("surface.sign_up", "sign_up")) return false;
-  // An invite-only server offers sign-up only through a setup link.
-  if (discovery.capabilities.sign_up === "invite_only") return false;
-  return (
-    needsAll("flow_modes.sign_up.run", "notifier_channels.email") ||
-    needs("flow_modes.sign_up.hosted")
-  );
+  const policy = discovery.capabilities.sign_up;
+  return policy === "open" || policy === "allowlist";
 }
 
 /** Expects a signed-out browser at the Inbox, a page that needs a sign-in, to land on sign-in returning to it. */

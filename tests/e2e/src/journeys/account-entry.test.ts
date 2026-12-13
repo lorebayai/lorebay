@@ -20,9 +20,9 @@ test("web/account/accounts: Sign up only where this server lets people in", asyn
   await signInPage.open();
   await signInPage.expectShown();
   if (signUpOffered(discovery)) {
-    await test.step("the sign-in page links to Sign up, which takes a new account", async () => {
+    await test.step("the sign-in page links to Sign up, which offers account creation", async () => {
       await signInPage.openSignUp();
-      await signUpPage.expectOffered(test.needs("flow_modes.sign_up.run"));
+      await signUpPage.expectOffered(!test.needs("flow_modes.sign_up.hosted"));
     });
   } else {
     await test.step("the sign-in page offers no Sign up, and its address takes no sign-up", async () => {
