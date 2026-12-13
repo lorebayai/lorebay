@@ -53,7 +53,11 @@ def deny(project):
     directory.mkdir(parents=True, exist_ok=True)
     graph = directory / "normal.json"
     graph.write_text(json.dumps(metadata))
-    run(tools["cargo-deny"], "--manifest-path", str(manifest), "--metadata-path", str(graph), "--config", str(ROOT / "deny.toml"), "--exclude-dev", "--locked", "check", "all")
+    arguments = [tools["cargo-deny"], "--manifest-path", str(manifest), "--metadata-path", str(graph), "--config", str(ROOT / "deny.toml"), "--exclude-dev", "--locked", "check", "all"]
+    if project == "apps/cli":
+        # The shared policy includes allowances for dependencies outside the CLI graph.
+        arguments.extend(("--allow", "license-not-encountered", "--allow", "advisory-not-detected"))
+    run(*arguments)
 
 
 def build(project):
