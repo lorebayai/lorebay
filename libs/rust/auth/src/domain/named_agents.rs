@@ -984,7 +984,7 @@ async fn replay_admission(
     })))
 }
 
-fn validate_session_key(session: Option<&str>) -> Result<(), NamedAgentError> {
+pub(super) fn validate_session_key(session: Option<&str>) -> Result<(), NamedAgentError> {
     lorebay_core::validate_agent_session_key(session).map_err(|_| NamedAgentError::InvalidSession)
 }
 

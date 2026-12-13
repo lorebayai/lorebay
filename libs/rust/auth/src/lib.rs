@@ -9,7 +9,7 @@ pub use domain::{
     access::{AgentCaller, PersonCaller, PersonSignIn},
     account_deletion::{AccountDeletionError, delete_account},
     agent_notices::event_kinds,
-    agent_session_start::{get_session_start, join_space_as_caller},
+    agent_session_start::{get_session_start, get_space_session_start, join_space_as_caller},
     agents::live_agent_tools,
     caller::{BrowserCallerError, PersonCallerError, VerifiedCaller},
     credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},

@@ -46,6 +46,7 @@ async fn word_case(empty: bool) {
     configure(&mut fixture.config);
     let library = Arc::new(OnceLock::new());
     let startup_library = library.clone();
+    let spaces_library = library.clone();
     let policy = Arc::new(TestCallerPolicy::default());
     let entitlements = Arc::new(ConfirmedCreate::default());
     let fail_extension_timeout = Arc::new(AtomicBool::new(false));
@@ -54,7 +55,7 @@ async fn word_case(empty: bool) {
             .server_words(words(empty))
             .caller_policy(policy.clone())
             .entitlements(entitlements.clone())
-            .mcp_tools(vec![spaces_tool(library, fail_extension_timeout.clone())])
+            .mcp_tools(vec![spaces_tool(spaces_library, fail_extension_timeout.clone())])
             .initialize(move |state| {
                 startup_library
                     .set(state.library().clone())
@@ -132,10 +133,12 @@ async fn word_case(empty: bool) {
     )
     .await;
     if !empty {
+        let lib = library.get().unwrap();
         assert_sponsor_removal_on_rejoin(addresses, &alice, &bob, &prompt).await;
         if fixture.postgres.is_some() {
             assert_select_and_create_races(addresses, &alice, &prompt, &policy).await;
         }
+        assert_create_past_page_one(addresses.0, lib, &alice, &token).await;
     }
     serving.abort();
     let _ = serving.await;
@@ -759,6 +762,144 @@ async fn assert_sponsor_removal_repeats(
     }
 }
 
+async fn seed_bulk_spaces_for_agent(
+    library: &LibraryState,
+    owner: &Caller,
+    agent_caller: &Caller,
+    agent: &lorebay_core::AgentIdentity,
+) {
+    for idx in 0..105 {
+        let space = lorebay_core::create_space_as_owner(
+            library,
+            owner,
+            lorebay_core::NewSpace::from_mcp(format!("Bulk {idx}"), Some(format!("bulk-{idx}")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        let prompt = lorebay_core::get_space_join_prompt(library, owner, &space.id)
+            .await
+            .unwrap();
+        library
+            .run_write(async |write| {
+                write
+                    .begin_agent_join(agent_caller, &space.id, &agent.name)
+                    .await?;
+                lorebay_core::admit_named_agent(
+                    write,
+                    agent_caller,
+                    lorebay_core::AgentAdmissionInput {
+                        graph_changed: false,
+                        agent: agent.clone(),
+                        code: prompt.join_code,
+                        approvals: Vec::new(),
+                        now: lorebay_types::now_millis().unwrap(),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+    }
+}
+
+async fn owner_and_agent_callers(
+    public: SocketAddr,
+    alice: &str,
+    token: &str,
+) -> (Caller, Caller, lorebay_core::AgentIdentity) {
+    let ns = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team"),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let people = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team/people"),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let alice_id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["username"] == "alice")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let owner = Caller::builder()
+        .person_id(alice_id)
+        .agent(None)
+        .agent_sign_in_id(None)
+        .tenant_id(ns["id"].as_str().unwrap())
+        .tenant_kind(lorebay_core::TenantKind::Org)
+        .org_role(Some(lorebay_core::OrgRole::Admin))
+        .build();
+    let start = mcp(public, token, "get_session_start", json!({})).await;
+    let agent = lorebay_core::AgentIdentity {
+        id: start["structuredContent"]["agent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+        name: start["structuredContent"]["agent"]["name"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    };
+    let agent_caller = Caller {
+        agent: Some(agent.clone()),
+        agent_sign_in_id: Some(
+            start["structuredContent"]["binding"]["connection"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        ),
+        ..owner.clone()
+    };
+    (owner, agent_caller, agent)
+}
+
+async fn assert_create_past_page_one(
+    public: SocketAddr,
+    library: &LibraryState,
+    alice: &str,
+    token: &str,
+) {
+    let (owner, agent_caller, agent) = owner_and_agent_callers(public, alice, token).await;
+    seed_bulk_spaces_for_agent(library, &owner, &agent_caller, &agent).await;
+    let created = mcp(
+        public,
+        token,
+        "create_space",
+        json!({"name":"Page two space"}),
+    )
+    .await;
+    assert_eq!(created["isError"], false, "{created}");
+    let sc = &created["structuredContent"];
+    assert!(
+        sc["session_start"]["spaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["id"] == sc["space"]["id"]),
+        "{sc}"
+    );
+    assert!(
+        sc["session_start"]["work"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["space"] == sc["space"]["id"]),
+        "{sc}"
+    );
+}
+
 async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, default: &str) {
     let bound = mcp(
         public,
@@ -769,22 +910,43 @@ async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, 
     .await;
     assert_eq!(bound["isError"], false, "{bound}");
     assert_eq!(bound["structuredContent"]["agent"]["id"], default);
+    let custom = mcp(
+        public,
+        token,
+        "get_session_start",
+        json!({"agent_id":selected,"session_id":"custom-session"}),
+    )
+    .await;
+    assert_eq!(custom["isError"], false, "{custom}");
+    assert_eq!(custom["structuredContent"]["binding"]["session"], "custom-session");
     let created = mcp(
         public,
         token,
         "create_space",
-        json!({"agent_id":selected,"name":"Beta board"}),
+        json!({"session_id":"custom-session","name":"Beta board"}),
     )
     .await;
     assert_eq!(created["isError"], false);
     let result = &created["structuredContent"];
     assert_eq!(result["session_start"]["agent"]["id"], selected);
+    assert_eq!(result["session_start"]["binding"]["agent"], selected);
+    assert_eq!(
+        result["session_start"]["binding"]["session"],
+        "custom-session"
+    );
     assert!(
         result["session_start"]["spaces"]
             .as_array()
             .unwrap()
             .iter()
             .any(|space| space["id"] == result["space"]["id"])
+    );
+    assert!(
+        result["session_start"]["work"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["space"] == result["space"]["id"])
     );
     let unchanged = mcp(public, token, "get_session_start", json!({})).await;
     assert_eq!(unchanged["structuredContent"]["agent"]["id"], default);

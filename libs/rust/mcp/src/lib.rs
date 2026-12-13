@@ -313,7 +313,9 @@ impl McpServer {
                 let mut values = request.arguments.unwrap_or_default();
                 if request.name.as_ref() != "get_session_start" {
                     values.remove("agent_id");
-                    values.remove("session_id");
+                    if request.name.as_ref() != "create_space" {
+                        values.remove("session_id");
+                    }
                 }
                 let arguments = Value::Object(values);
                 (host.handler)(caller.clone(), arguments)

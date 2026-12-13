@@ -111,6 +111,7 @@ fn invalid_input(error: serde_json::Error) -> anyhow::Error {
 struct CreateArguments {
     name: String,
     slug: Option<String>,
+    session_id: Option<String>,
 }
 
 fn create_failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
@@ -132,9 +133,14 @@ fn create_tool(state: AuthState) -> McpTool {
             let (space, fresh_caller) = lorebay_auth::create_space_for_agent(&state, &caller, input)
                 .await
                 .map_err(|error| create_failure(&state, error))?;
-            let session_start = lorebay_auth::get_session_start(&state, &fresh_caller, None, None)
-                .await
-                .map_err(|error| failure(&state, error))?;
+            let session_start = lorebay_auth::get_space_session_start(
+                &state,
+                &fresh_caller,
+                &space.space.id,
+                args.session_id.as_deref(),
+            )
+            .await
+            .map_err(|error| create_failure(&state, error))?;
             Ok(json!({"outcome":"done", "space":space, "session_start":session_start}))
         }.boxed()})).build()
 }
