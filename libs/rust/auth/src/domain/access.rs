@@ -1,3 +1,5 @@
+use std::cmp::Ordering;
+
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     AgentIdentity, OrgRole, Person, ServerWords, Tenant, TenantError, TenantKind,
@@ -261,6 +263,100 @@ pub(super) async fn lock_account_link(
         .await?)
 }
 
+/// Locks actor and target account/tenant/account_person rows in `people_admin` order.
+pub(super) async fn lock_sponsored_control_links(
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    actor: (Uuid, Uuid),
+    target: (Uuid, Uuid),
+) -> Result<(Option<account_person::Model>, Option<account_person::Model>), AccessError> {
+    let accounts = AccountRepository::builder().connection(transaction).build();
+    match target.0.cmp(&actor.0) {
+        Ordering::Less => {
+            accounts.lock_key_share(target.0).await?;
+            accounts.lock_key_share(actor.0).await?;
+        }
+        Ordering::Greater => {
+            accounts.lock_key_share(actor.0).await?;
+            accounts.lock_key_share(target.0).await?;
+        }
+        Ordering::Equal => {
+            accounts.lock_key_share(actor.0).await?;
+        }
+    }
+    refuse_deleted_account(transaction, actor.0).await?;
+    if target.0 != actor.0 {
+        refuse_deleted_account(transaction, target.0).await?;
+    }
+    lock_tenant_for_write(transaction, &tenant_id.to_string()).await?;
+    let links = AccountPersonRepository::builder()
+        .connection(transaction)
+        .build();
+    Ok(if target.0 == actor.0 {
+        let row = links.lock_no_key_update(target.0, tenant_id).await?;
+        (row.clone(), row)
+    } else if actor.1 < target.1 {
+        let actor_link = links.lock_share(actor.0, tenant_id).await?;
+        let target_link = links.lock_no_key_update(target.0, tenant_id).await?;
+        (actor_link, target_link)
+    } else {
+        let target_link = links.lock_no_key_update(target.0, tenant_id).await?;
+        let actor_link = links.lock_share(actor.0, tenant_id).await?;
+        (actor_link, target_link)
+    })
+}
+
+/// Locks the caller's org link inside a write transaction and returns an updated `Caller` with the current `org_role`.
+pub(crate) async fn refresh_caller_in_transaction(
+    transaction: &DatabaseTransaction,
+    caller: &lorebay_core::Caller,
+) -> Result<Option<lorebay_core::Caller>, AccessError> {
+    let (Some(tenant_id), Some(person_id)) =
+        (stored_id(&caller.tenant_id), stored_id(&caller.person_id))
+    else {
+        return Ok(None);
+    };
+    let Some(initial) = AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_person(tenant_id, person_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let link = lock_account_link(transaction, initial.account_id, &caller.tenant_id).await?;
+    let Some(link) = link else {
+        return Ok(None);
+    };
+    let role = link_org_role(&link, caller.tenant_kind)?;
+    if active_linked_person(transaction, &caller.tenant_id, Some(link))
+        .await?
+        .is_none_or(|person| person.id != caller.person_id)
+    {
+        return Ok(None);
+    }
+    Ok(Some(lorebay_core::Caller {
+        org_role: role,
+        ..caller.clone()
+    }))
+}
+
+pub(super) fn link_org_role(
+    link: &account_person::Model,
+    kind: TenantKind,
+) -> Result<Option<OrgRole>, AccessError> {
+    if kind == TenantKind::Org {
+        Ok(Some(
+            link.role
+                .as_deref()
+                .and_then(OrgRole::parse)
+                .ok_or_else(|| anyhow::anyhow!("missing or invalid org role"))?,
+        ))
+    } else {
+        Ok(None)
+    }
+}
+
 pub(super) async fn lock_agent_graph(
     transaction: &DatabaseTransaction,
     account: Uuid,
@@ -315,16 +411,7 @@ pub(super) async fn linked_caller_person(
     let Some(link) = person_link(connection, account, tenant).await? else {
         return Ok(None);
     };
-    let role = if kind == TenantKind::Org {
-        Some(
-            link.role
-                .as_deref()
-                .and_then(OrgRole::parse)
-                .ok_or_else(|| anyhow::anyhow!("missing or invalid org role"))?,
-        )
-    } else {
-        None
-    };
+    let role = link_org_role(&link, kind)?;
     Ok(active_linked_person(connection, tenant, Some(link))
         .await?
         .map(|person| (person, role)))

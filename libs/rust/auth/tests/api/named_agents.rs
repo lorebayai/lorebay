@@ -149,6 +149,12 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
         shared_only_and_no_space(&auth, (&person, &browser), (&second, alpha), &prompt).await?;
         vendor_continuations(&auth, (&person, &browser), &prompt).await?;
         session_work_pages(&harness, &auth, &person, &parts).await?;
+        assert_demoted_admin_sponsored_controls(
+            &harness,
+            (&auth, &parts, &prompt),
+            (&person, &browser, &second),
+        )
+        .await?;
         let caller = agent_caller(&auth, token(&second)?).await?;
         if db.observer.is_some() {
             let policy = Arc::new(TaskReadPolicy::default());
@@ -279,6 +285,9 @@ impl CallerPolicy for TaskReadPolicy {
             if matches!(
                 call.operation,
                 CallOperation::Read("list_spaces" | "get_session_start")
+                    | CallOperation::Write(
+                        WriteOperation::DisconnectAgent | WriteOperation::RemoveAgent
+                    )
             ) && self.hold_list_spaces.swap(false, Ordering::SeqCst)
             {
                 self.entered_list_spaces.notify_one();
@@ -1228,6 +1237,243 @@ async fn assert_nested_agent_db_order(
     let (_, _, hand_off) = read_hand_off(auth, token(browser)?, &next).await?;
     assert_eq!(hand_off["agent"]["id"], zulu_id);
     assert_eq!(hand_off["agent"]["name"], "Zulu");
+    Ok(())
+}
+
+async fn set_org_person_role(
+    accounts: &lorebay_auth::AuthState,
+    actor: &str,
+    people_path: &str,
+    role: &str,
+) -> Result<()> {
+    response_json(
+        auth_request(
+            accounts,
+            Method::PATCH,
+            people_path,
+            json!({"role": role}),
+            Some(actor),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn stale_bob_caller(
+    auth: &lorebay_auth::AuthState,
+    bob: &Value,
+    bob_account: uuid::Uuid,
+) -> Result<VerifiedCaller> {
+    let bob_admin = token_caller(auth, token(bob)?, "org-a").await?;
+    Ok(VerifiedCaller::Person(
+        lorebay_auth::PersonCaller::builder()
+            .tenant_id(bob_admin.tenant_id)
+            .account_id(bob_account.to_string())
+            .person_id(bob_admin.person_id)
+            .tenant_kind(bob_admin.tenant_kind)
+            .org_role(bob_admin.org_role)
+            .sign_in(lorebay_auth::PersonSignIn::Cli(token_sid(bob)?.to_string()))
+            .build(),
+    ))
+}
+
+async fn run_sponsored_control_refusal(
+    auth: &lorebay_auth::AuthState,
+    actor: &VerifiedCaller,
+    op: WriteOperation,
+    space_id: &str,
+    target_id: &str,
+) -> Result<()> {
+    let problem = if op == WriteOperation::DisconnectAgent {
+        lorebay_auth::disconnect_agent_for_sponsor(auth, actor, target_id, true, Some("alice"))
+            .await
+            .err()
+            .map(lorebay_problem::Problem::from)
+    } else {
+        lorebay_core::remove_agent_for_sponsor(
+            &auth.library,
+            &actor.library_caller(),
+            space_id,
+            lorebay_core::RemoveAgentInput::builder()
+                .agent(target_id)
+                .sponsor(Some("alice".into()))
+                .confirm(true)
+                .build(),
+        )
+        .await
+        .err()
+        .and_then(|e| e.problem())
+    }
+    .context("demoted admin control must fail")?;
+    assert_eq!(
+        (
+            problem.code.code,
+            problem.code.status,
+            problem.code.exit_code
+        ),
+        ("access.role_not_allowed", 403, 1)
+    );
+    Ok(())
+}
+
+fn control_record_count(harness: &AuthHarness) -> usize {
+    harness
+        .snapshot_records()
+        .into_iter()
+        .flatten()
+        .filter(|r| {
+            matches!(
+                r.operation,
+                WriteOperation::DisconnectAgent | WriteOperation::RemoveAgent
+            )
+        })
+        .count()
+}
+
+async fn seed_demoted_admin_bob(
+    harness: &AuthHarness,
+    auth: &lorebay_auth::AuthState,
+    alice: &Value,
+) -> Result<(
+    lorebay_auth::AuthState,
+    Value,
+    uuid::Uuid,
+    String,
+    VerifiedCaller,
+)> {
+    let bob = cli_sign_in(auth, "bob").await?;
+    let mut accounts = auth.clone();
+    accounts.people_source = lorebay_auth::PeopleSource::Accounts;
+    let alice_caller = token_caller(auth, token(alice)?, "org-a").await?;
+    let tx = harness.state.database.begin_write().await?;
+    tx.execute(
+        &Query::update()
+            .table(Alias::new("account_person"))
+            .value(Alias::new("role"), "admin")
+            .and_where(
+                Expr::col(Alias::new("person_id"))
+                    .eq(uuid::Uuid::parse_str(&alice_caller.person_id)?),
+            )
+            .to_owned(),
+    )
+    .await?;
+    harness.state.database.commit_write(tx).await?;
+    let bob_caller = token_caller(auth, token(&bob)?, "org-a").await?;
+    let people_path = format!("/namespaces/org-a/people/{}", bob_caller.person_id);
+    set_org_person_role(&accounts, token(alice)?, &people_path, "admin").await?;
+    let bob_account = harness
+        .state
+        .database
+        .connection()
+        .query_one(
+            &Query::select()
+                .column(Alias::new("account_id"))
+                .from(Alias::new("account_person"))
+                .and_where(
+                    Expr::col(Alias::new("person_id"))
+                        .eq(uuid::Uuid::parse_str(&bob_caller.person_id)?),
+                )
+                .to_owned(),
+        )
+        .await?
+        .context("bob account link")?
+        .try_get::<uuid::Uuid>("", "account_id")?;
+    let stale_bob = stale_bob_caller(auth, &bob, bob_account).await?;
+    set_org_person_role(&accounts, token(alice)?, &people_path, "member").await?;
+    Ok((accounts, bob, bob_account, people_path, stale_bob))
+}
+
+async fn assert_demoted_admin_race(
+    harness: &AuthHarness,
+    (accounts, resolver): (
+        &lorebay_auth::AuthState,
+        Arc<dyn lorebay_core::CallerResolver>,
+    ),
+    (alice, bob, bob_account): (&Value, &Value, uuid::Uuid),
+    (people_path, space_id, target_id): (&str, &str, &str),
+) -> Result<()> {
+    let policy = Arc::new(TaskReadPolicy::default());
+    let paused = harness.state_with_policy_and_resolver(policy.clone(), resolver)?;
+    for op in [WriteOperation::DisconnectAgent, WriteOperation::RemoveAgent] {
+        set_org_person_role(accounts, token(alice)?, people_path, "admin").await?;
+        let stale_bob = stale_bob_caller(&paused, bob, bob_account).await?;
+        policy.hold_list_spaces.store(true, Ordering::SeqCst);
+        let entered = policy.entered_list_spaces.notified();
+        tokio::pin!(entered);
+        let paused_auth = paused.clone();
+        let (tid, sp) = (target_id.to_owned(), space_id.to_owned());
+        let task = tokio::spawn(async move {
+            run_sponsored_control_refusal(&paused_auth, &stale_bob, op, &sp, &tid).await
+        });
+        timeout(Duration::from_secs(10), entered).await?;
+        set_org_person_role(accounts, token(alice)?, people_path, "member").await?;
+        policy.resume_list_spaces.notify_one();
+        timeout(Duration::from_secs(10), task).await???;
+    }
+    Ok(())
+}
+
+async fn assert_demoted_admin_sponsored_controls(
+    harness: &AuthHarness,
+    (auth, parts, prompt): (&lorebay_auth::AuthState, &Parts, &SpaceJoinPrompt),
+    (alice, browser, target_conn): (&Value, &Value, &Value),
+) -> Result<()> {
+    let resolver = lorebay_auth::caller_resolver(parts, lorebay_auth::WEB_API_SURFACE)?;
+    let resolved_auth =
+        harness.state_with_policy_and_resolver(Arc::new(AllowAll), resolver.clone())?;
+    let (accounts, bob, bob_account, people_path, stale_bob) =
+        seed_demoted_admin_bob(harness, auth, alice).await?;
+    let waiting = join(
+        auth,
+        token(target_conn)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Demoted target",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let joined = confirm(auth, token(browser)?, &waiting, "connect").await?;
+    let target_id = joined["join"]["agent"]["id"]
+        .as_str()
+        .context("target_id")?;
+    let target_agent = agent_caller(auth, token(target_conn)?).await?;
+    let selected_target = resolver
+        .select_agent(
+            &VerifiedCaller::Agent(target_agent).library_caller(),
+            Some(target_id),
+            None,
+        )
+        .await?;
+    let before_controls = control_record_count(harness);
+    for op in [WriteOperation::DisconnectAgent, WriteOperation::RemoveAgent] {
+        run_sponsored_control_refusal(&resolved_auth, &stale_bob, op, &prompt.space.id, target_id)
+            .await?;
+    }
+    if auth.database.connection().get_database_backend() == sea_orm::DbBackend::Postgres {
+        assert_demoted_admin_race(
+            harness,
+            (&accounts, resolver),
+            (alice, &bob, bob_account),
+            (&people_path, &prompt.space.id, target_id),
+        )
+        .await?;
+    }
+    assert_eq!(control_record_count(harness), before_controls);
+    let shown = response_json(
+        auth_request(
+            auth,
+            Method::GET,
+            &format!("/namespaces/org-a/agents/{target_id}"),
+            Value::Null,
+            Some(token(alice)?),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(shown["state"], "connected");
+    read_space(&resolved_auth.library, &selected_target, &prompt.space.id).await?;
     Ok(())
 }
 

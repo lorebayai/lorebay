@@ -555,6 +555,26 @@ async fn lock_agent_space_member(
     Ok(repo.by_agent(space_id, agent_id).await?)
 }
 
+async fn refresh_locked_caller(
+    write: &Write<'_>,
+    caller: &Caller,
+) -> Result<Caller, AgentMembershipError> {
+    write
+        .state()
+        .refresh_caller(write.transaction(), caller)
+        .await
+        .map_err(|error| match error.downcast::<crate::CallerError>() {
+            Ok(caller_error) => AgentMembershipError::Caller(caller_error),
+            Err(error) => match error.downcast::<crate::TenantError>() {
+                Ok(tenant_error) => AgentMembershipError::Space(tenant_error.into()),
+                Err(error) => AgentMembershipError::Internal(error),
+            },
+        })?
+        .ok_or(AgentMembershipError::Space(
+            SpaceAccessError::PermissionRequired,
+        ))
+}
+
 async fn locked_sponsored_removal(
     write: &Write<'_>,
     caller: &Caller,
@@ -563,20 +583,28 @@ async fn locked_sponsored_removal(
     sponsor: &str,
 ) -> Result<(super::SpaceIdentity, member::Model), AgentMembershipError> {
     let agent = stored_id(agent).ok_or(AgentMembershipError::NotFound)?;
+    // Refresh and lock the actor's org link before space_person/space/member locks.
+    let fresh_caller = refresh_locked_caller(write, caller).await?;
     write
         .access()
         .handle()
-        .check_live_tenant(&caller.tenant_id)
+        .check_live_tenant(&fresh_caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
-    let (space, _) = super::space_access::tenant_space(write.transaction(), caller, space).await?;
+    let (space, _) =
+        super::space_access::tenant_space(write.transaction(), &fresh_caller, space).await?;
     write.access().check_space(&space.id.to_string())?;
-    let member = lock_agent_space_member(write.transaction(), &caller.tenant_id, space.id, agent)
-        .await?
-        .ok_or(AgentMembershipError::NotFound)?;
+    let member = lock_agent_space_member(
+        write.transaction(),
+        &fresh_caller.tenant_id,
+        space.id,
+        agent,
+    )
+    .await?
+    .ok_or(AgentMembershipError::NotFound)?;
     let person = crate::person_by_id(
         write.transaction(),
-        &caller.tenant_id,
+        &fresh_caller.tenant_id,
         &member.account_id.to_string(),
     )
     .await
@@ -587,14 +615,19 @@ async fn locked_sponsored_removal(
     }
     if !write
         .state()
-        .permissions(write.transaction(), caller)
+        .permissions(write.transaction(), &fresh_caller)
         .await?
         .iter()
         .any(|permission| permission == "manage_agents")
     {
-        let sentence =
-            sponsored_removal_words(write, caller, &member, person.name, space.name.clone())
-                .await?;
+        let sentence = sponsored_removal_words(
+            write,
+            &fresh_caller,
+            &member,
+            person.name,
+            space.name.clone(),
+        )
+        .await?;
         return Err(crate::CallerError::Refused(
             crate::Refusal::builder()
                 .kind(crate::RefusalKind::Rule)

@@ -99,6 +99,14 @@ pub trait CallerResolver: Send + Sync {
             Ok(caller.clone())
         })
     }
+    /// Refreshes and locks the caller inside an active write transaction before authorization checks.
+    fn refresh_caller_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
+        Box::pin(async move { Ok(Some(caller.clone())) })
+    }
 }
 
 pub trait DatabaseTransactions: Send + Sync {
@@ -196,6 +204,17 @@ impl LibraryState {
         session: Option<&str>,
     ) -> InterfaceResult<Caller> {
         self.caller.select_agent(caller, agent, session).await
+    }
+
+    /// Re-reads and locks the caller inside the supplied write transaction via the active resolver.
+    pub async fn refresh_caller(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+    ) -> InterfaceResult<Option<Caller>> {
+        self.caller
+            .refresh_caller_in_transaction(transaction, caller)
+            .await
     }
 
     pub async fn run_write<T, E: From<anyhow::Error>>(

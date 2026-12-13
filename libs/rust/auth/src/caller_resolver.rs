@@ -9,11 +9,12 @@ use lorebay_core::{Caller, CallerError, CallerResolver, ServerWords};
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_types::{Bases, Clock, Parts, Surface};
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use typed_builder::TypedBuilder;
 
 use crate::AuthState;
 use crate::caller::bearer;
+use crate::domain::access::{AccessError, refresh_caller_in_transaction};
 use crate::domain::caller::load_verified_caller;
 use crate::domain::person_sign_in::LoginError;
 use crate::domain::{authorization_server_metadata, mcp_resource};
@@ -306,6 +307,20 @@ impl CallerResolver for SignInResolver {
                 library_caller.agent()?;
             }
             Ok(Some(library_caller))
+        })
+    }
+    fn refresh_caller_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Option<Caller>>> {
+        Box::pin(async move {
+            match refresh_caller_in_transaction(transaction, caller).await {
+                Ok(refreshed) => Ok(refreshed),
+                Err(AccessError::AccountDeleted) => Err(CallerError::AccountDeleted.into()),
+                Err(AccessError::Tenant(error)) => Err(error.into()),
+                Err(error) => Err(error.into()),
+            }
         })
     }
     fn select_agent<'a>(
