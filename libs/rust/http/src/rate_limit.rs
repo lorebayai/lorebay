@@ -8,10 +8,13 @@ use anyhow::{Result, anyhow};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_types::{Clock, SystemClock};
-use sea_orm::DbErr;
+use sea_orm::{DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
 
-use crate::{AttemptLimit, Decision, DoublingWait, RateLimitCapabilities, RateLimitStore};
+use crate::{
+    AttemptLimit, Decision, DoublingWait, RateLimitCapabilities, RateLimitReservation,
+    RateLimitStore, TransactionHit,
+};
 
 mod database;
 pub use database::*;
@@ -49,6 +52,34 @@ impl MemoryRateLimitStore {
             .lock()
             .map_err(|_| anyhow!("rate limiter is unavailable"))
     }
+
+    fn record_hit(
+        &self,
+        key: &str,
+        window: Duration,
+        limit: &AttemptLimit,
+    ) -> Result<(Decision, DateTime<Utc>)> {
+        let mut state = self.state()?;
+        let sampled_at = self.clock.now();
+        let now = utc_time(sampled_at)?;
+        let counter = state
+            .entries
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| Counter::fresh(now));
+        let (counter, decision) = counter.hit(now, window, limit)?;
+        let window_started_at = counter.window_started_at;
+        if sampled_at
+            .duration_since(state.swept_at)
+            .unwrap_or_default()
+            >= window
+        {
+            state.entries.retain(|_, entry| entry.expires_at > now);
+            state.swept_at = sampled_at;
+        }
+        state.entries.insert(key.to_owned(), counter);
+        Ok((decision, window_started_at))
+    }
 }
 
 impl Default for MemoryRateLimitStore {
@@ -80,25 +111,57 @@ impl RateLimitStore for MemoryRateLimitStore {
         limit: &'a AttemptLimit,
     ) -> BoxFuture<'a, Result<Decision>> {
         Box::pin(async move {
-            let mut state = self.state()?;
-            let sampled_at = self.clock.now();
-            let now = utc_time(sampled_at)?;
-            let counter = state
-                .entries
-                .get(key)
-                .cloned()
-                .unwrap_or_else(|| Counter::fresh(now));
-            let (counter, decision) = counter.hit(now, window, limit)?;
-            if sampled_at
-                .duration_since(state.swept_at)
-                .unwrap_or_default()
-                >= window
-            {
-                state.entries.retain(|_, entry| entry.expires_at > now);
-                state.swept_at = sampled_at;
-            }
-            state.entries.insert(key.to_owned(), counter);
+            let (decision, _) = self.record_hit(key, window, limit)?;
             Ok(decision)
+        })
+    }
+
+    fn hit_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        key: &'a str,
+        window: Duration,
+        limit: &'a AttemptLimit,
+    ) -> Option<BoxFuture<'a, Result<TransactionHit>>> {
+        Some(Box::pin(async move {
+            let (decision, window_started_at) = self.record_hit(key, window, limit)?;
+            let reservation = RateLimitReservation::builder()
+                .key(key.to_owned())
+                .window_started_at(SystemTime::from(window_started_at))
+                .attempts_limit(limit.attempts)
+                .has_wait(limit.wait.is_some())
+                .build();
+            Ok(TransactionHit::builder()
+                .decision(decision)
+                .reservation(Some(reservation))
+                .build())
+        }))
+    }
+
+    fn release_reservation<'a>(
+        &'a self,
+        reservation: RateLimitReservation,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let mut state = self.state()?;
+            let reserved_window = utc_time(reservation.window_started_at)?;
+            let remove = if let Some(entry) = state.entries.get_mut(&reservation.key)
+                && entry.window_started_at == reserved_window
+            {
+                entry.attempts = entry.attempts.saturating_sub(1);
+                if !reservation.has_wait
+                    && entry.attempts <= u64::from(reservation.attempts_limit.get())
+                {
+                    entry.wait_until = None;
+                }
+                entry.attempts == 0
+            } else {
+                false
+            };
+            if remove {
+                state.entries.remove(&reservation.key);
+            }
+            Ok(())
         })
     }
 

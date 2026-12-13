@@ -36,7 +36,7 @@ use lorebay_http::{ApiTime, ListenerKind, TargetNamespace};
 use lorebay_storage::{KeyProvider, LocalKeyFile};
 use lorebay_types::{Bases, Clock, Parts, Secret, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 use typed_builder::TypedBuilder;
@@ -5236,41 +5236,79 @@ async fn sign_in_rate_limit_concurrency_abort_and_cancel_membership_race() -> Re
     .await
 }
 
+async fn set_oauth_code_commit_failure(db: &TestDatabase, install: bool) -> Result<()> {
+    let conn = db.database.connection();
+    let backend = conn.get_database_backend();
+    let stmts: Vec<&str> = match (install, backend) {
+        (true, DbBackend::Sqlite) => vec![
+            "CREATE TABLE test_commit_parent (id INTEGER PRIMARY KEY)",
+            "CREATE TABLE test_commit_guard (parent_id INTEGER NOT NULL REFERENCES test_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)",
+            "CREATE TRIGGER test_fail_commit_on_oauth_code AFTER INSERT ON oauth_code BEGIN INSERT INTO test_commit_guard (parent_id) VALUES (999); END",
+        ],
+        (true, DbBackend::Postgres) => vec![
+            "CREATE TABLE test_commit_parent (id INTEGER PRIMARY KEY)",
+            "CREATE TABLE test_commit_guard (parent_id INTEGER NOT NULL REFERENCES test_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)",
+            "CREATE FUNCTION test_fail_commit_on_oauth_code() RETURNS trigger AS $$ BEGIN INSERT INTO test_commit_guard (parent_id) VALUES (999); RETURN NEW; END; $$ LANGUAGE plpgsql",
+            "CREATE TRIGGER test_fail_commit_on_oauth_code AFTER INSERT ON oauth_code FOR EACH ROW EXECUTE FUNCTION test_fail_commit_on_oauth_code()",
+        ],
+        (false, DbBackend::Sqlite) => vec![
+            "DROP TRIGGER IF EXISTS test_fail_commit_on_oauth_code",
+            "DROP TABLE IF EXISTS test_commit_guard",
+            "DROP TABLE IF EXISTS test_commit_parent",
+        ],
+        (false, DbBackend::Postgres) => vec![
+            "DROP TRIGGER IF EXISTS test_fail_commit_on_oauth_code ON oauth_code",
+            "DROP FUNCTION IF EXISTS test_fail_commit_on_oauth_code()",
+            "DROP TABLE IF EXISTS test_commit_guard",
+            "DROP TABLE IF EXISTS test_commit_parent",
+        ],
+        (_, other) => anyhow::bail!("unsupported backend {other:?}"),
+    };
+    for sql in stmts {
+        conn.execute_raw(Statement::from_string(backend, sql))
+            .await?;
+    }
+    Ok(())
+}
+
 async fn verify_aborted_code_write_leaves_start_available(db: &TestDatabase) -> Result<()> {
     let (_harness, auth, _org_b, browser) = setup_limit_harness(db, cap_rate_config(10, 1)).await?;
     let tok = token(&browser)?.to_owned();
-    let c1 = register_named_client(&auth, "AbortOne").await?;
+    let c1 = register_named_client(&auth, "AbortCommit").await?;
     let i1 = auth_input_for(&auth, "org-a", &c1);
     read_sign_in_request(&auth, &tok, &i1).await?;
-    let k_conflict = Uuid::now_v7().to_string();
+    set_oauth_code_commit_failure(db, true).await?;
+    let key = Uuid::now_v7().to_string();
     decide_json(
         &auth,
         ("org-a", &tok),
-        json!({"request": i1, "decision": "cancel"}),
-        Some(&k_conflict),
-        StatusCode::OK,
+        json!({"request": i1, "decision": "connect", "posts": false}),
+        Some(&key),
+        StatusCode::INTERNAL_SERVER_ERROR,
     )
     .await?;
-    let c2 = register_named_client(&auth, "AbortTwo").await?;
+    set_oauth_code_commit_failure(db, false).await?;
+    let retried = decide_json(
+        &auth,
+        ("org-a", &tok),
+        json!({"request": i1, "decision": "connect", "posts": false}),
+        Some(&key),
+        StatusCode::CREATED,
+    )
+    .await?;
+    assert!(code_from_redirect(&retried).is_ok());
+    let c2 = register_named_client(&auth, "AbortNext").await?;
     let i2 = auth_input_for(&auth, "org-a", &c2);
     read_sign_in_request(&auth, &tok, &i2).await?;
-    let aborted = decide_json(
-        &auth,
-        ("org-a", &tok),
-        json!({"request": i2, "decision": "connect", "posts": false}),
-        Some(&k_conflict),
-        StatusCode::UNPROCESSABLE_ENTITY,
-    )
-    .await?;
-    assert_eq!(aborted["code"], "idempotency.key_reused");
-    decide_json(
+    let limited = decide_json(
         &auth,
         ("org-a", &tok),
         json!({"request": i2, "decision": "connect", "posts": false}),
         None,
-        StatusCode::CREATED,
+        StatusCode::TOO_MANY_REQUESTS,
     )
     .await?;
+    assert_eq!(limited["code"], "agent_sign_in.too_many_connects");
     Ok(())
 }
 

@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 use futures_util::future::BoxFuture;
@@ -26,14 +26,25 @@ pub trait RateLimitStore: Send + Sync {
     ) -> BoxFuture<'a, Result<Decision>>;
 
     /// Counts one attempt inside an existing write transaction when supported by this store.
+    ///
+    /// Stores that cannot participate in the database transaction return a reservation token so
+    /// callers can release the debit if the transaction rolls back.
     fn hit_in_transaction<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,
         _key: &'a str,
         _window: Duration,
         _limit: &'a AttemptLimit,
-    ) -> Option<BoxFuture<'a, Result<Decision>>> {
+    ) -> Option<BoxFuture<'a, Result<TransactionHit>>> {
         None
+    }
+
+    /// Releases a reservation from `hit_in_transaction` when its transaction rolls back.
+    fn release_reservation<'a>(
+        &'a self,
+        _reservation: RateLimitReservation,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
     }
 
     /// Clears `key`'s count and wait.
@@ -44,6 +55,26 @@ pub trait RateLimitStore: Send + Sync {
 pub enum Decision {
     Allowed,
     Limited { retry_after: Duration },
+}
+
+/// Outcome of `RateLimitStore::hit_in_transaction`, with an undo token for out-of-transaction stores.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TransactionHit {
+    pub decision: Decision,
+    #[builder(default = None)]
+    pub reservation: Option<RateLimitReservation>,
+}
+
+/// Identifies one out-of-transaction rate-limit debit for rollback on transaction abort.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RateLimitReservation {
+    pub key: String,
+    pub window_started_at: SystemTime,
+    pub attempts_limit: NonZeroU32,
+    #[builder(default = false)]
+    pub has_wait: bool,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

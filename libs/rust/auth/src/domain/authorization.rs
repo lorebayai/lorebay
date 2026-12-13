@@ -8,7 +8,7 @@ use uuid::Uuid;
 use lorebay_core::{Person, Tenant, TenantError, VendorMark, tenants_by_id};
 use lorebay_http::{
     ApiTime, AttemptLimit, Claim, Decision, FreshRun, IdempotencyError, KeyedWrite,
-    RecordedOutcome, claim_write,
+    RateLimitReservation, RecordedOutcome, TransactionHit, claim_write,
 };
 use lorebay_types::{Secret, sha256_hex, unix_millis};
 use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseTransaction, Set, TransactionTrait};
@@ -194,8 +194,17 @@ pub(crate) async fn decide_authorization(
     )
     .await;
     match outcome {
-        Ok(result) => {
-            state.database.commit_write(transaction).await?;
+        Ok((result, reservation)) => {
+            if let Err(error) = state.database.commit_write(transaction).await {
+                if let Some(reservation) = reservation {
+                    let _ = state
+                        .identity
+                        .rate_limits
+                        .release_reservation(reservation)
+                        .await;
+                }
+                return Err(error.into());
+            }
             Ok(result)
         }
         Err(error) => {
@@ -211,14 +220,17 @@ async fn run_authorization_write(
     (account, account_id, tenant_id): (&str, Uuid, &str),
     input: &AuthorizationInput,
     (decision, keyed): (AuthorizationDecision, Option<&KeyedWrite>),
-) -> Result<AuthorizationOutcome, AuthorizationError> {
+) -> Result<(AuthorizationOutcome, Option<RateLimitReservation>), AuthorizationError> {
     let run = match claim_authorization_write(transaction, keyed).await? {
         AuthorizationClaim::Recorded(decision) => {
             let link = lock_account_link(transaction, account_id, tenant_id).await?;
             active_linked_person(transaction, tenant_id, link)
                 .await?
                 .ok_or(AuthorizationError::Unauthorized)?;
-            return Ok(AuthorizationOutcome::builder().decision(decision).build());
+            return Ok((
+                AuthorizationOutcome::builder().decision(decision).build(),
+                None,
+            ));
         }
         AuthorizationClaim::Fresh(run) => run,
     };
@@ -259,13 +271,18 @@ async fn run_authorization_write(
         )
         .await?;
     }
-    if decision == AuthorizationDecision::Approve {
-        charge_sign_in_start(state, transaction, account).await?;
-    }
-    Ok(AuthorizationOutcome::builder()
-        .decision(decision)
-        .redirect(Some(redirect))
-        .build())
+    let reservation = if decision == AuthorizationDecision::Approve {
+        charge_sign_in_start(state, transaction, account).await?
+    } else {
+        None
+    };
+    Ok((
+        AuthorizationOutcome::builder()
+            .decision(decision)
+            .redirect(Some(redirect))
+            .build(),
+        reservation,
+    ))
 }
 
 enum AuthorizationClaim {
@@ -340,7 +357,7 @@ async fn charge_sign_in_start(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     account: &str,
-) -> Result<(), AuthorizationError> {
+) -> Result<Option<RateLimitReservation>, AuthorizationError> {
     let attempts = NonZeroU32::new(state.config.agent_sign_in_rate_limit)
         .ok_or_else(|| anyhow::anyhow!("identity.agent_sign_in_rate_limit must be positive"))?;
     let key = state
@@ -348,22 +365,31 @@ async fn charge_sign_in_start(
         .hash_key
         .limiter_key(AGENT_SIGN_IN_START_PREFIX, account);
     let limit = AttemptLimit::builder().attempts(attempts).build();
-    let decision = match state.identity.rate_limits.hit_in_transaction(
+    let hit = match state.identity.rate_limits.hit_in_transaction(
         transaction,
         key.as_str(),
         SIGN_IN_RATE_WINDOW,
         &limit,
     ) {
         Some(future) => future.await?,
-        None => {
-            state
+        None => TransactionHit::builder()
+            .decision(
+                state
+                    .identity
+                    .rate_limits
+                    .hit(key.as_str(), SIGN_IN_RATE_WINDOW, &limit)
+                    .await?,
+            )
+            .build(),
+    };
+    if let Decision::Limited { retry_after } = hit.decision {
+        if let Some(reservation) = hit.reservation {
+            let _ = state
                 .identity
                 .rate_limits
-                .hit(key.as_str(), SIGN_IN_RATE_WINDOW, &limit)
-                .await?
+                .release_reservation(reservation)
+                .await;
         }
-    };
-    if let Decision::Limited { retry_after } = decision {
         let retry_at = ApiTime(DateTime::<Utc>::from(state.clock.now() + retry_after));
         return Err(AuthorizationError::TooManyConnects {
             limit: state.config.agent_sign_in_rate_limit,
@@ -371,7 +397,7 @@ async fn charge_sign_in_start(
             retry_at,
         });
     }
-    Ok(())
+    Ok(hit.reservation)
 }
 
 async fn resolve_authorized_tenant(
