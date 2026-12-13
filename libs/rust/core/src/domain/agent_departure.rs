@@ -512,10 +512,11 @@ async fn locked_removal_target(
         agent_id,
     )
     .await?;
+    let locked_space_id = discovered.space.id.to_string();
     let authorized = super::space_access::check_space(
         write.access(),
         caller,
-        space,
+        &locked_space_id,
         super::space_access::READ_ROLES,
     )
     .await?;
@@ -538,13 +539,14 @@ async fn lock_agent_space_member(
     agent_id: uuid::Uuid,
 ) -> Result<Option<member::Model>, AgentMembershipError> {
     let repo = MemberRepository::builder().connection(transaction).build();
-    if let Some(preview) = repo.by_agent(space_id, agent_id).await? {
-        PersonRepository::builder()
-            .connection(transaction)
-            .build()
-            .lock_by_id(tenant_id, &preview.account_id.to_string())
-            .await?;
-    }
+    let Some(preview) = repo.by_agent(space_id, agent_id).await? else {
+        return Ok(None);
+    };
+    PersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_by_id(tenant_id, &preview.account_id.to_string())
+        .await?;
     SpaceRepository::builder()
         .connection(transaction)
         .build()
@@ -552,7 +554,10 @@ async fn lock_agent_space_member(
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
     repo.lock_space(&space_id.to_string()).await?;
-    Ok(repo.by_agent(space_id, agent_id).await?)
+    Ok(repo
+        .by_agent(space_id, agent_id)
+        .await?
+        .filter(|row| row.account_id == preview.account_id))
 }
 
 async fn refresh_locked_caller(

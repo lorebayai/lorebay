@@ -1,19 +1,24 @@
-use std::time::Duration;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use lorebay_core::{
     AgentIdentity, Caller, CreatedTask, NewKnowledgeEntry, NewSpace, PersonDetails,
     PersonRequestContent, PersonRequestSource, PersonRequestStatus, SpaceChanges, SpaceRole,
-    TaskState, TenantKind, add_person, add_space_member, change_space, change_space_member_role,
-    create_knowledge_entry, create_space_as_owner, create_task, decide_agent_join, plan_task,
-    read_agent_admissions, read_person_request_by_id, remove_agent, submit_person_request,
+    TaskState, TenantKind, WriteOperation, add_person, add_space_member, change_space,
+    change_space_member_role, create_knowledge_entry, create_space_as_owner, create_task,
+    decide_agent_join, list_space_members, plan_task, read_agent_admissions,
+    read_person_request_by_id, remove_agent, submit_person_request,
 };
-use sea_orm::ConnectionTrait;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use tokio::time::sleep;
+use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Query};
+use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
+use tokio::sync::{Notify, mpsc};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
 use uuid::Uuid;
 
-use crate::helpers::{Fixture, Gates, Pause, SPACE, page, target, title};
+use crate::helpers::{
+    Fixture, Gates, Pause, Records, SPACE, TIMEOUT, admit_agent, next_pid, page, target, title,
+};
 
 #[expect(
     clippy::too_many_lines,
@@ -147,6 +152,10 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
     );
     assert_departure_once(fixture, &other.slug).await?;
     assert_concurrent_last_two_space_removal(fixture).await?;
+    if fixture.database.get_database_backend() == DbBackend::Postgres {
+        assert_reclaimed_slug_removal_race(fixture).await?;
+    }
+    assert_first_join_removal_race(fixture).await?;
     assert_sponsor_departure_words(fixture).await?;
     fixture.join_agent(&peer, SPACE).await;
     pending_join_survives_demotion(fixture, &peer).await?;
@@ -464,27 +473,305 @@ async fn assert_concurrent_last_two_space_removal(fixture: &Fixture) -> Result<(
     let removing_a =
         tokio::spawn(async move { remove_agent(&paused, &actor, &slug_a, &agent_id, true).await });
     held.reached().await;
-    let other = state.clone();
-    let actor_b = fixture.person.clone();
-    let agent_id_b = agent.agent()?.to_owned();
-    let slug_b = second_space.slug.clone();
     let removing_b =
-        tokio::spawn(
-            async move { remove_agent(&other, &actor_b, &slug_b, &agent_id_b, true).await },
-        );
-    sleep(Duration::from_millis(150)).await;
+        spawn_synchronized_removal(fixture, &second_space.slug, agent.agent()?).await?;
     held.release();
     removing_a.await??;
     removing_b.await??;
-    let first = lorebay_core::list_spaces(state, &agent, page())
+    assert_single_departure_notice(state, &agent).await
+}
+
+async fn spawn_synchronized_removal(
+    fixture: &Fixture,
+    slug: &str,
+    agent_id: &str,
+) -> Result<JoinHandle<Result<()>>> {
+    let actor = fixture.person.clone();
+    let target_agent = agent_id.to_owned();
+    let target_slug = slug.to_owned();
+    if fixture.database.get_database_backend() == DbBackend::Postgres {
+        let (other, mut pid) = fixture.state_reporting_pid();
+        let task = tokio::spawn(async move {
+            remove_agent(&other, &actor, &target_slug, &target_agent, true).await?;
+            Ok(())
+        });
+        fixture.wait_for_lock(next_pid(&mut pid).await).await;
+        Ok(task)
+    } else {
+        let started = Arc::new(Notify::new());
+        let other = fixture.state_with(Gates {
+            begin_started: Some(started.clone()),
+            ..Gates::default()
+        });
+        let task = tokio::spawn(async move {
+            remove_agent(&other, &actor, &target_slug, &target_agent, true).await?;
+            Ok(())
+        });
+        timeout(TIMEOUT, started.notified()).await?;
+        Ok(task)
+    }
+}
+
+async fn assert_single_departure_notice(
+    state: &lorebay_core::LibraryState,
+    agent: &Caller,
+) -> Result<()> {
+    let first = lorebay_core::list_spaces(state, agent, page())
         .await
         .err()
         .context("expected departure refusal")?;
     assert_eq!(first.code(), "agent.disconnected");
-    let second = lorebay_core::list_spaces(state, &agent, page())
+    let second = lorebay_core::list_spaces(state, agent, page())
         .await
         .err()
         .context("expected no-space refusal")?;
     assert_eq!(second.code(), "agent.no_space");
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one held-first-join versus last-two-space removal race on SQLite and PostgreSQL"
+)]
+async fn assert_first_join_removal_race(fixture: &Fixture) -> Result<()> {
+    let state = &fixture.state;
+    let space_b = create_space_as_owner(
+        state,
+        &fixture.person,
+        NewSpace::new("Join race B".into(), "Active before race".into(), None)?,
+    )
+    .await?;
+    let space_c = create_space_as_owner(
+        state,
+        &fixture.person,
+        NewSpace::new("Join race C".into(), "First join held".into(), None)?,
+    )
+    .await?;
+    let agent = Caller {
+        agent: Some(AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "First-join racer".into(),
+        }),
+        ..fixture.person.clone()
+    };
+    fixture.join_agent(&agent, &space_b.slug).await;
+    let join_gate = Pause::default();
+    let joining_state = fixture.state_with(Gates {
+        before_commit: Some(join_gate.gate()),
+        ..Gates::default()
+    });
+    let join_caller = agent.clone();
+    let slug_c = space_c.slug.clone();
+    let joining_c = tokio::spawn(async move {
+        joining_state
+            .run_write(async |write| admit_agent(write, &join_caller, &slug_c).await)
+            .await
+    });
+    join_gate.reached().await;
+
+    let is_postgres = fixture.database.get_database_backend() == DbBackend::Postgres;
+    let remove_c_gate = Pause::default();
+    let (report_pid, mut pid) = mpsc::unbounded_channel();
+    let started_c = Arc::new(Notify::new());
+    let paused_c = fixture.state_with(Gates {
+        before_commit: Some(remove_c_gate.gate()),
+        begin_started: (!is_postgres).then(|| started_c.clone()),
+        report_pid: is_postgres.then_some(report_pid),
+        ..Gates::default()
+    });
+    let actor_c = fixture.person.clone();
+    let agent_id = agent.agent()?.to_owned();
+    let slug_c = space_c.slug.clone();
+    let mut removing_c =
+        tokio::spawn(
+            async move { remove_agent(&paused_c, &actor_c, &slug_c, &agent_id, true).await },
+        );
+
+    if fixture.database.get_database_backend() == DbBackend::Postgres {
+        let pid_c = next_pid(&mut pid).await;
+        let outcome_c = tokio::select! {
+            res = &mut removing_c => Some(res?),
+            () = fixture.wait_for_lock(pid_c) => None,
+        };
+        if let Some(outcome_c) = outcome_c {
+            assert!(
+                matches!(outcome_c, Err(lorebay_core::AgentMembershipError::NotFound)),
+                "uncommitted join must appear absent rather than skipping sponsor lock: {outcome_c:?}"
+            );
+            join_gate.release();
+            joining_c.await??;
+            remove_agent(state, &fixture.person, &space_b.slug, agent.agent()?, true).await?;
+            remove_agent(state, &fixture.person, &space_c.slug, agent.agent()?, true).await?;
+        } else {
+            join_gate.release();
+            joining_c.await??;
+            remove_c_gate.reached().await;
+            remove_agent(state, &fixture.person, &space_b.slug, agent.agent()?, true).await?;
+            remove_c_gate.release();
+            removing_c.await??;
+        }
+    } else {
+        timeout(TIMEOUT, started_c.notified()).await?;
+        join_gate.release();
+        joining_c.await??;
+        remove_c_gate.reached().await;
+        let started_b = Arc::new(Notify::new());
+        let paused_b = fixture.state_with(Gates {
+            begin_started: Some(started_b.clone()),
+            ..Gates::default()
+        });
+        let actor_b = fixture.person.clone();
+        let agent_id_b = agent.agent()?.to_owned();
+        let slug_b = space_b.slug.clone();
+        let removing_b = tokio::spawn(async move {
+            remove_agent(&paused_b, &actor_b, &slug_b, &agent_id_b, true).await
+        });
+        timeout(TIMEOUT, started_b.notified()).await?;
+        remove_c_gate.release();
+        removing_c.await??;
+        removing_b.await??;
+    }
+
+    let first = lorebay_core::list_spaces(state, &agent, page())
+        .await
+        .err()
+        .context("expected single departure refusal after race")?;
+    assert_eq!(first.code(), "agent.disconnected");
+    let second = lorebay_core::list_spaces(state, &agent, page())
+        .await
+        .err()
+        .context("expected no-space refusal after single notice")?;
+    assert_eq!(second.code(), "agent.no_space");
+    Ok(())
+}
+
+async fn setup_reclaimed_slug_race(
+    fixture: &Fixture,
+) -> Result<(lorebay_core::Space, lorebay_core::Space, String)> {
+    let state = &fixture.state;
+    let space_a = create_space_as_owner(
+        state,
+        &fixture.person,
+        NewSpace::new(
+            "Reclaim A".into(),
+            "First space".into(),
+            Some("reclaim-a".into()),
+        )?,
+    )
+    .await?;
+    let space_b = create_space_as_owner(
+        state,
+        &fixture.person,
+        NewSpace::new(
+            "Reclaim B".into(),
+            "Second space".into(),
+            Some("reclaim-b".into()),
+        )?,
+    )
+    .await?;
+    state
+        .run_write(async |write| {
+            change_space(
+                write,
+                &fixture.person,
+                &space_a.id,
+                SpaceChanges::new(None, None, Some("reclaim-a-current".into()), None, None)?,
+            )
+            .await
+        })
+        .await?;
+    let agent = Caller {
+        agent: Some(AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Slug racer".into(),
+        }),
+        ..fixture.person.clone()
+    };
+    fixture.join_agent(&agent, &space_a.id).await;
+    fixture.join_agent(&agent, &space_b.id).await;
+    let agent_id = agent.agent()?.to_owned();
+    remove_agent(state, &fixture.person, &space_b.id, &agent_id, true).await?;
+    Ok((space_a, space_b, agent_id))
+}
+
+async fn assert_reclaimed_slug_removal_race(fixture: &Fixture) -> Result<()> {
+    let state = &fixture.state;
+    let (space_a, space_b, agent_id) = setup_reclaimed_slug_race(fixture).await?;
+
+    let held = fixture.database.begin().await?;
+    held.query_one(
+        Query::select()
+            .column(Asterisk)
+            .from(Alias::new("space_person"))
+            .and_where(Expr::col(Alias::new("id")).eq(Uuid::parse_str(&fixture.person.person_id)?))
+            .lock(LockType::NoKeyUpdate),
+    )
+    .await?;
+    let records = Records::default();
+    let (report_pid, mut pid) = mpsc::unbounded_channel();
+    let tracked = fixture.state_with(Gates {
+        report_pid: Some(report_pid),
+        records: Some(records.clone()),
+        ..Gates::default()
+    });
+    let actor = fixture.person.clone();
+    let target_agent = agent_id.clone();
+    let removing = tokio::spawn(async move {
+        remove_agent(&tracked, &actor, "reclaim-a", &target_agent, true).await
+    });
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    state
+        .run_write(async |write| {
+            change_space(
+                write,
+                &fixture.person,
+                &space_b.id,
+                SpaceChanges::new(None, None, Some("reclaim-a".into()), None, None)?,
+            )
+            .await
+        })
+        .await?;
+    held.rollback().await?;
+
+    let removal = timeout(TIMEOUT, removing).await???;
+    assert_reclaimed_slug_outcome(
+        fixture,
+        &removal,
+        (&space_a.id, &space_b.id, &agent_id),
+        &records,
+    )
+    .await
+}
+
+async fn assert_reclaimed_slug_outcome(
+    fixture: &Fixture,
+    removal: &lorebay_core::AgentRemoval,
+    (space_a_id, space_b_id, agent_id): (&str, &str, &str),
+    records: &Records,
+) -> Result<()> {
+    assert_eq!(removal.space.id, space_a_id);
+    assert_eq!(removal.space.slug, "reclaim-a-current");
+    assert_eq!(removal.effects.spaces, 1);
+    for space_id in [space_a_id, space_b_id] {
+        let members = list_space_members(&fixture.state, &fixture.person, space_id, page()).await?;
+        assert!(
+            members
+                .items
+                .iter()
+                .all(|m| m.agent_id.as_deref() != Some(agent_id))
+        );
+    }
+    let recorded = records
+        .lock()
+        .map_err(|e| anyhow::anyhow!("{e}"))?
+        .iter()
+        .flatten()
+        .find(|r| r.operation == WriteOperation::RemoveAgent)
+        .cloned()
+        .context("RemoveAgent record")?;
+    assert_eq!(
+        recorded.refs[0].space_id,
+        Some(Uuid::parse_str(space_a_id)?)
+    );
     Ok(())
 }

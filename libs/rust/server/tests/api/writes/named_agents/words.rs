@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use std::sync::{Arc, OnceLock};
@@ -12,6 +13,7 @@ use lorebay_core::{
 use lorebay_mcp::{McpTool, McpToolFailure};
 use lorebay_web_api::WebApiState;
 use serde_json::{Value, json};
+use tokio::time::timeout;
 
 use super::{browser_session, connection, join, json_call};
 use crate::auth_boundary::{mounted_body, mounted_request};
@@ -623,11 +625,16 @@ async fn paused_create_space(
     tokio::pin!(paused);
     let tok = token.to_owned();
     let creating = tokio::spawn(async move { mcp(public, &tok, "create_space", args).await });
-    paused.await;
+    timeout(Duration::from_secs(10), paused)
+        .await
+        .expect("create_space pause timed out");
     during_pause().await;
     policy.pause_create_space.store(false, Ordering::SeqCst);
     policy.resume_create_space.notify_one();
-    creating.await.unwrap()
+    timeout(Duration::from_secs(10), creating)
+        .await
+        .expect("create_space completion timed out")
+        .unwrap()
 }
 
 async fn assert_select_and_create_races(
