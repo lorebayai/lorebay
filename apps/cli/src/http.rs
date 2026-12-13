@@ -184,8 +184,9 @@ impl Http {
             .body(body)
             .write(write.as_ref())
             .build();
-        let result = match self.request(store, sign_in, &request).await {
-            Ok(response) => decode(response, &[]).await,
+        let mut retry = None;
+        let result = match self.request(store, sign_in, &request, &mut retry).await {
+            Ok(response) => within_retry(retry.as_ref(), decode(response, &[])).await,
             Err(failure) => Err(failure),
         };
         if let Some(write) = write {
@@ -203,7 +204,7 @@ impl Http {
             .body(None)
             .write(None)
             .build();
-        self.request(&session.store, session.sign_in.clone(), &request)
+        self.request(&session.store, session.sign_in.clone(), &request, &mut None)
             .await
     }
 
@@ -212,14 +213,14 @@ impl Http {
         store: &Store,
         mut sign_in: CliSignIn,
         request: &ApiRequest<'_>,
+        retry: &mut Option<WriteRetry>,
     ) -> Result<Response> {
-        let mut retry = None;
         let mut refreshed = false;
         if sign_in.expires_at <= now() {
             sign_in = self.refresh_latest(store, &sign_in).await?;
             refreshed = true;
         }
-        let result = self.call(&sign_in, request, &mut retry).await;
+        let result = self.call(&sign_in, request, retry).await;
         let result = match result {
             Err(error)
                 if error.body()["status"] == StatusCode::UNAUTHORIZED.as_u16()
@@ -228,7 +229,7 @@ impl Http {
             {
                 sign_in =
                     within_retry(retry.as_ref(), self.refresh_latest(store, &sign_in)).await?;
-                self.call(&sign_in, request, &mut retry).await
+                self.call(&sign_in, request, retry).await
             }
             result => result,
         };
@@ -381,7 +382,9 @@ pub(crate) async fn logout(store: &Store) -> Result<()> {
             .body(None)
             .write(Some(&write))
             .build();
-        Http::new()?.request(store, sign_in.clone(), &request).await
+        Http::new()?
+            .request(store, sign_in.clone(), &request, &mut None)
+            .await
     }
     .await;
     let _lock = store.lock().await?;

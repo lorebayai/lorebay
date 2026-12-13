@@ -136,7 +136,7 @@ async fn space_create_retries_in_progress_write_until_deadline() {
     proxy.login().await;
     for (fault, seconds, name) in [
         (WRITE_IN_PROGRESS_ZERO, 1, "Zero retry"),
-        (WRITE_IN_PROGRESS, 4, "Explicit retry"),
+        (WRITE_IN_PROGRESS, 5, "Explicit retry"),
         (WRITE_IN_PROGRESS_DEFAULT, 1, "Default retry"),
         (WRITE_IN_PROGRESS_DEADLINE, 60, "Deadline retry"),
     ] {
@@ -172,6 +172,7 @@ async fn space_create_retries_in_progress_write_until_deadline() {
             assert_eq!(pending_writes(&proxy)[0]["key"], requests[0]["key"]);
         } else {
             assert_success(&output);
+            assert_eq!(body(&output)["name"], name);
             assert_eq!(
                 requests.len(),
                 if fault == WRITE_IN_PROGRESS { 4 } else { 2 }
@@ -504,6 +505,7 @@ const WRITE_IN_PROGRESS_AGAIN: u8 = 37;
 const REFRESH_ENDED: u8 = 38;
 const WRITE_IN_PROGRESS_ZERO: u8 = 39;
 const WRITE_UNAUTHORIZED: u8 = 40;
+const WRITE_DELAY_BODY: u8 = 41;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -762,7 +764,25 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     if refresh && take_fault(&state.fault, LOSE_REFRESH) {
         return Ok(());
     }
-    socket.write_all(&response).await
+    write_response(&mut socket, &state, &response).await
+}
+
+async fn write_response(
+    socket: &mut TcpStream,
+    state: &ProxyState,
+    response: &[u8],
+) -> io::Result<()> {
+    if take_fault(&state.fault, WRITE_DELAY_BODY) {
+        let boundary = response
+            .windows(4)
+            .position(|bytes| bytes == b"\r\n\r\n")
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?
+            + 4;
+        socket.write_all(&response[..boundary]).await?;
+        sleep(Duration::from_secs(1)).await;
+        return socket.write_all(&response[boundary..]).await;
+    }
+    socket.write_all(response).await
 }
 
 fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> Option<Vec<u8>> {
@@ -805,6 +825,8 @@ fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> O
     {
         if fault == WRITE_IN_PROGRESS {
             state.fault.store(WRITE_UNAUTHORIZED, Ordering::SeqCst);
+        } else if fault == WRITE_IN_PROGRESS_AGAIN {
+            state.fault.store(WRITE_DELAY_BODY, Ordering::SeqCst);
         } else if fault != WRITE_IN_PROGRESS_DEADLINE {
             take_fault(&state.fault, fault);
         }
