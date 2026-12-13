@@ -1021,10 +1021,13 @@ async fn hand_off_allowance(
     join_input: &JoinSpaceInput,
     decision: AuthorizationDecision,
 ) -> Result<Allowance, HandOffDecisionError> {
+    let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
     if decision == AuthorizationDecision::Decline {
+        write
+            .begin_agent_join_cancel(&library_caller)
+            .map_err(NamedAgentError::from)?;
         return Ok(Allowance::Allowed);
     }
-    let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
     write
         .begin_agent_join(
             &library_caller,

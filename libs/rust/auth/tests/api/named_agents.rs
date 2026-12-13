@@ -6080,19 +6080,38 @@ async fn verify_handoff_replay_policy_and_refused_cancel_key(
     .await?;
     let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
     let s1 = connection(&auth, token(&person)?, "PolicyTool").await?;
+    let sid1 = token_sid(&s1)?.to_string();
     let alpha = join_agent_id(&auth, &prompt, &s1, "Alpha").await?;
     let (_, req1) = pending_hand_off(&auth, &browser, &s1, &prompt, "Beta").await?;
     let pending_cancel = pending_hand_off(&auth, &browser, &s1, &prompt, "Gamma").await?;
     let pending_refused = pending_hand_off(&auth, &browser, &s1, &prompt, "Delta").await?;
     let pending_reuse = pending_hand_off(&auth, &browser, &s1, &prompt, "Epsilon").await?;
+    let pending_unkeyed = pending_hand_off(&auth, &browser, &s1, &prompt, "Zeta").await?;
     let refused_auth =
         verify_handoff_replay_policy(&harness, &auth, &browser, (&req1, &alpha)).await?;
-    verify_refused_policy_cancel(&refused_auth, &browser, pending_cancel, &alpha).await?;
+    verify_refused_policy_cancel(
+        &harness,
+        &refused_auth,
+        &browser,
+        pending_cancel,
+        &alpha,
+        (&owner.person_id, &sid1),
+    )
+    .await?;
     verify_refused_policy_connect_leaves_key_free(
         &refused_auth,
         &browser,
         (pending_refused, pending_reuse),
         &alpha,
+    )
+    .await?;
+    verify_unkeyed_cancel_attribution(
+        &harness,
+        &auth,
+        &browser,
+        pending_unkeyed,
+        &alpha,
+        (&owner.person_id, &sid1),
     )
     .await
 }
@@ -6163,12 +6182,40 @@ async fn pending_hand_off(
     Ok((short_link, request))
 }
 
+fn assert_single_attributed_cancel_record(
+    harness: &AuthHarness,
+    person_id: &str,
+    sign_in_id: &str,
+) -> Result<()> {
+    let records: Vec<_> = harness
+        .take_records()
+        .into_iter()
+        .flatten()
+        .filter(|record| record.operation == WriteOperation::JoinSpace)
+        .collect();
+    assert_eq!(
+        records.len(),
+        1,
+        "fresh cancel must emit one JoinSpace record: {records:?}"
+    );
+    let caller = records[0]
+        .caller
+        .as_ref()
+        .context("fresh cancel must preserve verified caller")?;
+    assert_eq!(caller.person_id, person_id);
+    assert_eq!(caller.agent_sign_in_id.as_deref(), Some(sign_in_id));
+    Ok(())
+}
+
 async fn verify_refused_policy_cancel(
+    harness: &AuthHarness,
     refused_auth: &lorebay_auth::AuthState,
     browser: &Value,
     (_short_cancel, req_cancel): (String, String),
     alpha: &str,
+    (person_id, sign_in_id): (&str, &str),
 ) -> Result<()> {
+    harness.take_records();
     let k_cancel = Uuid::now_v7().to_string();
     let canceled = post_keyed_json(
         refused_auth,
@@ -6179,6 +6226,7 @@ async fn verify_refused_policy_cancel(
     )
     .await?;
     assert_eq!(canceled["join"]["outcome"], "canceled");
+    assert_single_attributed_cancel_record(harness, person_id, sign_in_id)?;
     let cancel_replay = post_keyed_json(
         refused_auth,
         "/namespaces/org-a/sign-ins",
@@ -6188,6 +6236,13 @@ async fn verify_refused_policy_cancel(
     )
     .await?;
     assert_eq!(cancel_replay["join"]["outcome"], "canceled");
+    assert!(
+        !harness
+            .take_records()
+            .into_iter()
+            .flatten()
+            .any(|r| r.operation == WriteOperation::JoinSpace)
+    );
     let mismatch = post_keyed_json(
         refused_auth,
         "/namespaces/org-a/sign-ins",
@@ -6198,6 +6253,27 @@ async fn verify_refused_policy_cancel(
     .await?;
     assert_eq!(mismatch["code"], "idempotency.key_reused");
     Ok(())
+}
+
+async fn verify_unkeyed_cancel_attribution(
+    harness: &AuthHarness,
+    auth: &lorebay_auth::AuthState,
+    browser: &Value,
+    (_short_cancel, req_cancel): (String, String),
+    alpha: &str,
+    (person_id, sign_in_id): (&str, &str),
+) -> Result<()> {
+    harness.take_records();
+    let canceled = auth_status_json(
+        auth,
+        (Method::POST, "/namespaces/org-a/sign-ins"),
+        json!({"request": req_cancel, "decision": "cancel", "agent": alpha, "name": "Zeta"}),
+        Some(token(browser)?),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(canceled["join"]["outcome"], "canceled");
+    assert_single_attributed_cancel_record(harness, person_id, sign_in_id)
 }
 
 async fn verify_refused_policy_connect_leaves_key_free(
