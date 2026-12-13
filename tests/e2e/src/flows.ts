@@ -403,6 +403,7 @@ async function asPerson(
 ): Promise<Response> {
   return fetch(at(discovery.bases.api, path), {
     ...init,
+    redirect: "manual",
     headers: {
       ...init.headers,
       authorization: `Bearer ${await session.cli.accessToken()}`,
@@ -417,9 +418,7 @@ export async function readProfile(
 ): Promise<ProfileRecord> {
   const response = await asPerson(discovery, session, "v1/me/profile");
   expect(response.status).toBe(200);
-  const { name, username, email, email_change } =
-    (await response.json()) as ProfileRecord;
-  return { name, username, email, email_change };
+  return (await response.json()) as ProfileRecord;
 }
 
 /** Expects the profile route of a server that hasn't released `profile` to answer 501. */
