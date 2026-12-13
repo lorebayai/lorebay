@@ -33,7 +33,7 @@ export function addresses(block = 0) {
 
 export type Addresses = ReturnType<typeof addresses>;
 
-/** The builds `moon run tests/e2e:journeys` makes first. */
+/** The builds `moon run root:journeys` makes first. */
 export function builds() {
   return {
     lorebayd: join(root, "target", "debug", "lorebayd"),

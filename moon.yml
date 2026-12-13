@@ -162,3 +162,12 @@ tasks:
     command: "python3 -B .moon/integration-batch.py integration-postgres"
     options:
       cache: false
+  journeys:
+    toolchains: ["javascript", "node", "typescript"]
+    command: "pnpm --dir tests/e2e exec playwright test"
+    # A Host lists tests/e2e but not these applications, so the journeys run from the root project.
+    deps: ["lorebay-daemon:build", "lorebay-cli:build", "@lorebay/app:build"]
+    options:
+      # The servers it starts and the installed browser sit outside moon's hash, so a cached pass proves nothing.
+      cache: false
+      runInCI: false

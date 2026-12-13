@@ -34,7 +34,7 @@ build outputs in the checkout's `target/debug`.
 Run on SQLite with `DATABASE_URL` unset.
 
 ```bash
-env -u DATABASE_URL moon run tests/e2e:journeys
+env -u DATABASE_URL moon run root:journeys
 ```
 
 Run on a disposable Postgres 18 container with Bash.
@@ -57,7 +57,7 @@ Run on a disposable Postgres 18 container with Bash.
   fi
 
   url="postgres://postgres:journeys@127.0.0.1:$port"
-  DATABASE_URL="$url/postgres" LOREBAY_E2E_OWN_DATABASE_URL="$url/own" moon run tests/e2e:journeys
+  DATABASE_URL="$url/postgres" LOREBAY_E2E_OWN_DATABASE_URL="$url/own" moon run root:journeys
 )
 ```
 
