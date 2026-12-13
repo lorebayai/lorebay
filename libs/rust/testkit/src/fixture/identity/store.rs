@@ -7,10 +7,6 @@ macro_rules! __identity_store {
             use ::std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
             use ::anyhow::{Context as _, Result, anyhow};
-            use ::axum::extract::{Path, State};
-            use ::axum::http::StatusCode;
-            use ::axum::routing::post;
-            use ::axum::{Json, Router};
             use ::chrono::Utc;
             use ::futures_util::future::BoxFuture;
             use ::lorebay_auth::{
@@ -61,6 +57,18 @@ macro_rules! __identity_store {
                         .await?)
                 }
 
+                /// Provisions a fresh provider identity; Auth commits the account and org invitation.
+                pub async fn provision_invitation(&self, account: NewAccount) -> Result<OutsideAccount> {
+                    let value = self.create_provider_account(account).await?;
+                    self.outside_account(&value)
+                }
+
+                async fn create_provider_account(&self, account: NewAccount) -> Result<Value> {
+                    self.request("create", json!({"username": account.username,
+                        "email": account.email,
+                        "password": account.password.as_ref().map(Secret::expose)})).await
+                }
+
                 fn inbound(&self) -> Result<&AccountInbound> {
                     self.inbound.get().context("adapter not bound")
                 }
@@ -74,18 +82,22 @@ macro_rules! __identity_store {
                         .context("unmapped account")
                 }
 
-                async fn account(&self, value: &Value) -> Result<String> {
-                    let subject = value["subject"]
-                        .as_str()
-                        .context("missing provider subject")?;
-                    let outside = OutsideAccount::builder()
+                fn outside_account(&self, value: &Value) -> Result<OutsideAccount> {
+                    Ok(OutsideAccount::builder()
                         .issuer(self.url.clone())
-                        .subject(subject)
+                        .subject(value["subject"].as_str().context("missing provider subject")?)
                         .username(value["username"].as_str().map(str::to_owned))
                         .name(value["username"].as_str().map(str::to_owned))
                         .email(value["email"].as_str().map(str::to_owned))
                         .email_verified(true)
-                        .build();
+                        .build())
+                }
+
+                async fn account(&self, value: &Value) -> Result<String> {
+                    let subject = value["subject"]
+                        .as_str()
+                        .context("missing provider subject")?;
+                    let outside = self.outside_account(value)?;
                     let account = self.inbound()?.ensure_account(outside).await?.to_string();
                     self.identities
                         .lock()
@@ -155,8 +167,7 @@ macro_rules! __identity_store {
                     account: NewAccount,
                 ) -> BoxFuture<'a, Result<String>> {
                     Box::pin(async move {
-                        let value = self.request("create", json!({"username": account.username,
-                            "email": account.email, "password": account.password.as_ref().map(Secret::expose)})).await?;
+                        let value = self.create_provider_account(account).await?;
                         self.account(&value).await
                     })
                 }
@@ -214,77 +225,6 @@ macro_rules! __identity_store {
                 }
             }
 
-            #[derive(Clone, Debug, Default, TypedBuilder)]
-            #[builder(field_defaults(setter(into)))]
-            pub(super) struct CredentialState {
-                state: Arc<Mutex<ProviderState>>,
-            }
-
-            pub(super) fn credential_routes(state: CredentialState) -> Router {
-                Router::new()
-                    .route("/accounts/{action}", post(credential_request))
-                    .with_state(state)
-            }
-
-            #[derive(Clone, Debug, Default, TypedBuilder)]
-            #[builder(field_defaults(setter(into)))]
-            struct ProviderState {
-                accounts: BTreeMap<String, Value>,
-            }
-
-            async fn credential_request(
-                State(state): State<CredentialState>,
-                Path(action): Path<String>,
-                Json(body): Json<Value>,
-            ) -> Result<Json<Value>, StatusCode> {
-                let mut state = state.state.lock().unwrap_or_else(PoisonError::into_inner);
-                let output = match action.as_str() {
-                    "check" => state
-                        .accounts
-                        .values()
-                        .find(|value| {
-                            value["username"] == body["username"]
-                                && value["password"] == body["password"]
-                        })
-                        .cloned()
-                        .unwrap_or(json!({"subject": null})),
-                    "create" => {
-                        let subject = Uuid::now_v7().to_string();
-                        let mut value = body;
-                        value["subject"] = json!(subject);
-                        state.accounts.insert(subject, value.clone());
-                        value
-                    }
-                    "delete" => {
-                        state
-                            .accounts
-                            .remove(body["subject"].as_str().ok_or(StatusCode::BAD_REQUEST)?);
-                        json!({})
-                    }
-                    "start_recovery" => json!({}),
-                    _ => update_credential(&mut state, &action, &body)?,
-                };
-                Ok(Json(output))
-            }
-
-            fn update_credential(
-                state: &mut ProviderState,
-                action: &str,
-                body: &Value,
-            ) -> Result<Value, StatusCode> {
-                let subject = body["subject"].as_str().ok_or(StatusCode::BAD_REQUEST)?;
-                let value = state
-                    .accounts
-                    .get_mut(subject)
-                    .ok_or(StatusCode::UNAUTHORIZED)?;
-                match action {
-                    "change_email" => value["email"] = body["email"].clone(),
-                    "set_password" => value["password"] = body["password"].clone(),
-                    "identity" => {}
-                    _ => return Err(StatusCode::NOT_FOUND),
-                }
-                Ok(value.clone())
-            }
         }
     };
 }

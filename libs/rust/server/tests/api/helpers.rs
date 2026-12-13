@@ -49,6 +49,8 @@ use crate::auth_boundary::{
     mounted_body, mounted_request, mounted_request_at,
 };
 
+pub mod reference_host;
+
 pub type ListenerAddresses = (Option<SocketAddr>, SocketAddr, Option<SocketAddr>);
 
 #[path = "../../../core/tests/api/helpers/sqlite_busy.rs"]

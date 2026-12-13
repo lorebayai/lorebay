@@ -5,6 +5,10 @@ pub mod object_store;
 
 pub use fixture::*;
 pub use start::*;
+pub use sweep::{
+    assert_isolation_problem, call_isolation_tool, cross_org_isolation,
+    host_cases as run_host_cases, read_isolation_json, text as isolation_text,
+};
 
 #[doc(hidden)]
 pub use sweep::{

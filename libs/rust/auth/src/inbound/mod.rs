@@ -12,7 +12,7 @@ use crate::problem::{
 use crate::sign_up_policy::{SignUpError, check_sign_up};
 
 mod email;
-mod ensure_account;
+pub(crate) mod ensure_account;
 mod events;
 mod sessions;
 mod usernames;
