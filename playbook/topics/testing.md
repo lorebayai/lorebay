@@ -140,8 +140,10 @@ web, the CLI or MCP.
   and project `host` runs the Host's own journeys in `specs` against `host`.
 - A nightly workflow runs the journeys against `lorebayd` with
   `@lorebay/app`, once on SQLite and once on Postgres, and the story sweep.
-  Their moon tasks set `runInCI: false`, which keeps them out of pull
-  request CI.
+  The journeys run with `moon run root:journeys`, a root-project task that
+  builds `lorebayd`, the CLI and `@lorebay/app` first, so a Host's moon
+  workspace can list `tests/e2e` without them. Their moon tasks set
+  `runInCI: false`, which keeps them out of pull request CI.
 - `@lorebay/e2e` also holds the story sweep, which opens every story of the
   `@lorebay/ui` and `@lorebay/web` Storybooks in Chromium, in the light and
   dark themes, and fails on horizontal overflow, a console error or an axe

@@ -2346,7 +2346,8 @@ Version 0.1.0, the first version, not yet tagged.
   projects by package or crate name and reach their files through project
   inputs, so a Host's moon workspace can list them from a vendored copy. The
   Host's `.moon/tasks/` gives the inherited tasks the `{ project: "^" }`
-  input. The entity, crate-layer and request-card checks move to the root
+  input. The entity, crate-layer and request-card checks and the journeys,
+  which build `lorebayd`, the CLI and `@lorebay/app`, move to the root
   project, which a Host doesn't list.
 
 ## 0.1.4

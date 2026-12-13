@@ -76,7 +76,7 @@ jobs:
         env:
           DATABASE_URL: ${{ matrix.database-url }}
           LOREBAY_E2E_OWN_DATABASE_URL: ${{ matrix.own-database-url }}
-        run: moon run tests/e2e:journeys
+        run: moon run root:journeys
       - name: Upload Test Results
         if: failure()
         uses: actions/upload-artifact@v7.0.2
