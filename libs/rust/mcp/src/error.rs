@@ -12,7 +12,7 @@ use lorebay_http::{
     IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
     SERVER_TIMEOUT, VALIDATION_FAILED,
 };
-use lorebay_problem::{ABOUT_BLANK, PROBLEM_JSON, ProblemDetails, ProblemDocument};
+use lorebay_problem::{ABOUT_BLANK, ExitCodes, PROBLEM_JSON, ProblemDetails};
 use lorebay_types::Surface;
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
@@ -23,6 +23,7 @@ pub(super) struct ToolError {
     message: String,
     errors: Vec<Value>,
     suggestion: Option<String>,
+    notice: Option<String>,
 }
 
 impl ToolError {
@@ -31,12 +32,16 @@ impl ToolError {
     }
 
     pub fn with_notice(mut self, notice: String) -> Self {
-        self.message = notice;
+        self.notice = Some(notice);
         self
     }
 
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
+
     pub fn timeout_notice(&self) -> Option<&str> {
-        (self.message != SERVER_TIMEOUT.title).then_some(self.message.as_str())
+        self.notice.as_deref()
     }
 
     pub fn internal() -> Self {
@@ -55,6 +60,7 @@ impl ToolError {
                 message: error.detail.clone(),
                 errors: problem_fields(&error.errors),
                 suggestion: None,
+                notice: error.notice.clone(),
             };
         }
         if let Some(error) = error.downcast_ref::<SpaceError>() {
@@ -87,6 +93,7 @@ impl ToolError {
             code: VALIDATION_FAILED.code.into(),
             message: VALIDATION_FAILED.title.to_owned(),
             suggestion: None,
+            notice: None,
             errors: vec![
                 json!({"field":field, "code":"invalid", "message":format!("`{field}` must be a UUID.")}),
             ],
@@ -103,6 +110,7 @@ impl ToolError {
             message: "Bad Request".to_owned(),
             errors,
             suggestion: None,
+            notice: None,
         }
     }
 
@@ -147,6 +155,7 @@ impl ToolError {
             code: problem.into(),
             message: "Bad Request".to_owned(),
             suggestion: None,
+            notice: None,
             errors: vec![json!({"field": field, "code": code, "message": message})],
         }
     }
@@ -157,6 +166,7 @@ impl ToolError {
             message,
             errors: Vec::new(),
             suggestion: None,
+            notice: None,
         }
     }
 
@@ -167,6 +177,7 @@ impl ToolError {
             message: problem.detail,
             errors: problem_fields(&problem.errors),
             suggestion: None,
+            notice: None,
         }
     }
 
@@ -319,15 +330,11 @@ pub(super) fn not_found_response() -> Response {
     problem_response(404, "Not found", "not_found.generic")
 }
 
-pub(super) fn timeout_notice_response(detail: String) -> Response {
-    let body = ProblemDocument::builder()
-        .kind(ABOUT_BLANK)
-        .title(SERVER_TIMEOUT.title)
-        .status(SERVER_TIMEOUT.status)
-        .code(SERVER_TIMEOUT.code)
-        .detail(detail)
-        .exit_code(SERVER_TIMEOUT.exit_code)
-        .build();
+pub(super) fn timeout_notice_response(host: &str, notice: String) -> Response {
+    let mut problem = lorebay_http::server_timeout();
+    lorebay_http::fill_server_problem_detail(&mut problem, host);
+    lorebay_http::prepend_problem_notice(&mut problem, &notice);
+    let body = problem.document(ExitCodes::Include);
     let headers = [
         (header::CONTENT_TYPE, PROBLEM_JSON),
         (header::RETRY_AFTER, "1"),

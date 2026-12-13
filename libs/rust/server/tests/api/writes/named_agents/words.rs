@@ -1,5 +1,5 @@
 use std::net::SocketAddr;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::http::{Method, StatusCode};
 use std::sync::{Arc, OnceLock};
@@ -9,7 +9,7 @@ use lorebay_core::{
     Caller, LibraryState, PageOptions, Refusal, RefusalKind, ServerWordPlace, ServerWords,
     list_spaces,
 };
-use lorebay_mcp::McpTool;
+use lorebay_mcp::{McpTool, McpToolFailure};
 use lorebay_web_api::WebApiState;
 use serde_json::{Value, json};
 
@@ -45,12 +45,13 @@ async fn word_case(empty: bool) {
     let startup_library = library.clone();
     let policy = Arc::new(TestCallerPolicy::default());
     let entitlements = Arc::new(ConfirmedCreate::default());
+    let fail_extension_timeout = Arc::new(AtomicBool::new(false));
     let (serving, (public, internal, _)) = serve(
         users_file_builder(fixture.config.clone())
             .server_words(words(empty))
             .caller_policy(policy.clone())
             .entitlements(entitlements.clone())
-            .mcp_tools(vec![spaces_tool(library)])
+            .mcp_tools(vec![spaces_tool(library, fail_extension_timeout.clone())])
             .initialize(move |state| {
                 startup_library
                     .set(state.library().clone())
@@ -89,6 +90,7 @@ async fn word_case(empty: bool) {
     assert_word(&first["next_step"], empty, "host first alice true");
     let joined = join(addresses.0, &token, &prompt, "Alpha", 200).await;
     let id = joined["agent"]["id"].as_str().unwrap();
+    assert_ext_timeout(addresses.0, &token, &fail_extension_timeout, None).await;
     control_refusals(addresses, (&alice, &bob), (&prompt, id), empty).await;
     no_space_calls(addresses, (&alice, &token), (&prompt, id), empty).await;
     confirmed_refusals(
@@ -98,6 +100,10 @@ async fn word_case(empty: bool) {
         empty,
     )
     .await;
+    join(addresses.0, &token, &prompt, "Alpha", 200).await;
+    remove(addresses.0, &alice, &prompt, id).await;
+    let notice = "alice disconnected Alpha from Words. To come back, paste its join prompt again.";
+    assert_ext_timeout(addresses.0, &token, &fail_extension_timeout, Some(notice)).await;
     allowed_departures(addresses, (&alice, &token), (&prompt, id)).await;
     let multi = two_agents(addresses, &alice, &prompt).await;
     serving.abort();
@@ -437,6 +443,19 @@ async fn allowed_departures(
     assert_eq!(created["structuredContent"]["space"]["role"], "contributor");
 }
 
+async fn assert_ext_timeout(
+    public: SocketAddr,
+    token: &str,
+    flag: &AtomicBool,
+    notice: Option<&str>,
+) {
+    flag.store(true, Ordering::SeqCst);
+    let res = super::mcp_tool_call(public, token, "ref_spaces", json!({})).await;
+    flag.store(false, Ordering::SeqCst);
+    assert!(!res.contains("HOST_EXTENSION_TIMEOUT_MARKER"), "{res}");
+    super::assert_timeout_response(&res, notice);
+}
+
 async fn renamed_departure(public: SocketAddr, token: &str, prompt: &Value, id: &str) {
     let path = format!(
         "/api/v1/namespaces/team/spaces/{}/join",
@@ -582,7 +601,7 @@ async fn org_departure(router: &axum::Router, token: &str, names: &str, empty: b
     assert!(!sentence.contains("a Server admin"));
 }
 
-fn spaces_tool(library: Arc<OnceLock<LibraryState>>) -> McpTool {
+fn spaces_tool(library: Arc<OnceLock<LibraryState>>, fail_timeout: Arc<AtomicBool>) -> McpTool {
     McpTool::builder()
         .name("ref_spaces")
         .description("Read the caller's Core spaces.")
@@ -594,7 +613,15 @@ fn spaces_tool(library: Arc<OnceLock<LibraryState>>) -> McpTool {
         )
         .handler(Arc::new(move |caller: Caller, _: Value| {
             let library = library.clone();
+            let fail_timeout = fail_timeout.clone();
             async move {
+                if fail_timeout.load(Ordering::SeqCst) {
+                    return Err(McpToolFailure::builder()
+                        .code("server.timeout")
+                        .detail("HOST_EXTENSION_TIMEOUT_MARKER")
+                        .build()
+                        .into());
+                }
                 let page = list_spaces(
                     library.get().unwrap(),
                     &caller,

@@ -276,15 +276,17 @@ impl McpServer {
             ));
         }
         let result = self.run_selected(tool, caller, request).await;
-        match (result, notice) {
-            (Ok(result), Some(notice)) => Ok(with_departure_notice(result, notice.sentence)),
-            (Err(error), Some(notice)) if error.is_timeout() => {
-                Err(error.with_notice(notice.sentence))
-            }
-            (Err(error), Some(notice)) => {
-                Ok(with_departure_notice(error.into_result(), notice.sentence))
-            }
-            (result, None) => result,
+        let notice = notice.map(|notice| notice.sentence);
+        match result {
+            Ok(result) => match notice {
+                Some(notice) => Ok(with_departure_notice(result, notice)),
+                None => Ok(result),
+            },
+            Err(mut error) => match notice.or_else(|| error.take_notice()) {
+                Some(notice) if error.is_timeout() => Err(error.with_notice(notice)),
+                Some(notice) => Ok(with_departure_notice(error.into_result(), notice)),
+                None => Err(error),
+            },
         }
     }
 
@@ -421,7 +423,10 @@ async fn serve(state: &McpState, mut request: Request) -> Response {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        notice.map_or_else(timeout_response, timeout_notice_response)
+        let host = &state.library.settings().server_name;
+        notice.map_or_else(timeout_response, |notice| {
+            timeout_notice_response(host, notice)
+        })
     } else {
         response
     }

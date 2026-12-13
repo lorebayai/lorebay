@@ -125,20 +125,76 @@ async fn assert_noticed_timeout(
     let sp = prompt["space"]["id"].as_str().unwrap();
     let wk = joined["agent"]["id"].as_str().unwrap();
     let rm = format!("/api/v1/namespaces/team/spaces/{sp}/agents/{wk}");
-    let ok = json!({"confirm": true});
-    json_call(public, ("DELETE", &rm), person, ok, 200).await;
-    policy.slow_agent_write.store(true, Ordering::SeqCst);
-    let res = mcp_tool_call(public, tok, "create_space", json!({"name": "Slow"})).await;
-    policy.slow_agent_write.store(false, Ordering::SeqCst);
-    assert!(res.starts_with("HTTP/1.1 503 "), "{res}");
-    assert!(res.to_ascii_lowercase().contains("\r\nretry-after:"));
-    let body = mounted_body(&res, 503);
-    assert_eq!(body["code"], "server.timeout", "{body}");
-    let d = body["detail"].as_str().unwrap();
-    assert!(d.contains("disconnected Timeout worker"));
-    assert!(!res.contains("sqlite") && !res.contains(PRIVATE_SESSION_POLICY_CAUSE));
     let ss = "/api/v1/namespaces/team/session-start";
-    assert!(json_call(public, ("GET", ss), tok, Value::Null, 200).await["notice"].is_null());
+    let jpath = format!("/api/v1/namespaces/team/spaces/{sp}/join");
+    let jbody = json!({"name": "Timeout worker", "code": prompt["join_code"]});
+    let ok = json!({"confirm": true});
+    let space = prompt["space"]["name"].as_str().unwrap();
+    let expected = format!(
+        "alice disconnected Timeout worker from {space}. To come back, paste its join prompt again."
+    );
+    for (rejoin, kind) in [(false, 0), (true, 1), (true, 2)] {
+        if rejoin {
+            join(public, tok, prompt, "Timeout worker", 200).await;
+        }
+        json_call(public, ("DELETE", &rm), person, ok.clone(), 200).await;
+        policy.slow_agent_write.store(true, Ordering::SeqCst);
+        let res = match kind {
+            0 => mcp_tool_call(public, tok, "create_space", json!({"name": "Slow"})).await,
+            1 => mcp_tool_call(public, tok, "join_space", jbody.clone()).await,
+            _ => {
+                let (hdr, body) = ("Content-Type: application/json\r\n", jbody.to_string());
+                mounted_request(public, ("POST", &jpath, Some(tok), hdr, &body)).await
+            }
+        };
+        policy.slow_agent_write.store(false, Ordering::SeqCst);
+        assert_timeout_response(&res, Some(&expected));
+        assert!(json_call(public, ("GET", ss), tok, Value::Null, 200).await["notice"].is_null());
+    }
+    let msg = "Something went wrong on Lorebay. Try again.";
+    for mcp_call in [false, true] {
+        join(public, tok, prompt, "Timeout worker", 200).await;
+        json_call(public, ("DELETE", &rm), person, ok.clone(), 200).await;
+        policy.fail_session_spaces.store(true, Ordering::SeqCst);
+        let res = if mcp_call {
+            mcp_tool_call(public, tok, "get_session_start", json!({"agent_id": wk})).await
+        } else {
+            mounted_request(public, ("GET", ss, Some(tok), "", "")).await
+        };
+        policy.fail_session_spaces.store(false, Ordering::SeqCst);
+        assert!(!res.contains(PRIVATE_SESSION_POLICY_CAUSE), "{res}");
+        if mcp_call {
+            let c = &mounted_body(&res, 200)["result"]["structuredContent"];
+            assert_eq!(
+                (&c["code"], &c["message"]),
+                (&json!("server.internal"), &json!(msg))
+            );
+            assert_eq!(c["notice"], expected);
+        } else {
+            let b = mounted_body(&res, 500);
+            assert_eq!(
+                (&b["code"], &b["exit_code"]),
+                (&json!("server.internal"), &json!(8))
+            );
+            assert_eq!(b["detail"], format!("{expected} {msg}"));
+        }
+        assert!(json_call(public, ("GET", ss), tok, Value::Null, 200).await["notice"].is_null());
+    }
+}
+
+fn assert_timeout_response(res: &str, notice: Option<&str>) {
+    assert!(res.starts_with("HTTP/1.1 503 "), "{res}");
+    assert!(res.to_ascii_lowercase().contains("\r\nretry-after: 1\r\n"));
+    assert!(!res.contains("sqlite") && !res.contains(PRIVATE_SESSION_POLICY_CAUSE));
+    let b = mounted_body(res, 503);
+    assert_eq!(b["code"], "server.timeout", "{b}");
+    match notice {
+        Some(s) => {
+            let detail = format!("{s} Lorebay is busy. Try again in a moment.");
+            assert_eq!((&b["exit_code"], &b["detail"]), (&json!(8), &json!(detail)));
+        }
+        None => assert!(b.get("detail").is_none() && b.get("exit_code").is_none()),
+    }
 }
 
 async fn assert_internal_mcp_failure(

@@ -12,8 +12,9 @@ use lorebay_core::{CallerError, PersonError, Refusal, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
     AUTH_UNAUTHORIZED, ApiTime, CLI_SIGN_IN_ENDED, DEFAULT_BODY_LIMIT, NOT_FOUND_GENERIC,
-    ProblemResponse, SESSION_ENDED, invalid_cursor, invalid_limit, malformed, payload_too_large,
-    server_internal, server_timeout, unsupported_media_type, validation_failed,
+    ProblemNotice, ProblemResponse, SESSION_ENDED, invalid_cursor, invalid_limit, malformed,
+    payload_too_large, prepend_problem_notice, server_internal, server_timeout,
+    unsupported_media_type, validation_failed,
 };
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemDocument};
 use serde::Serialize;
@@ -43,7 +44,7 @@ impl AuthProblem {
     }
 
     pub(crate) fn with_departure(mut self, sentence: &str) -> Self {
-        self.inner.problem.detail = format!("{sentence} {}", self.inner.problem.detail);
+        self.inner.notice = Some(sentence.to_owned());
         self
     }
 
@@ -297,6 +298,7 @@ impl IntoResponse for AuthProblem {
             problem,
             retry_at,
             suggestion,
+            notice,
         } = *self.inner;
         let status =
             StatusCode::from_u16(problem.code.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
@@ -304,8 +306,15 @@ impl IntoResponse for AuthProblem {
             .retry_after
             .or((status == StatusCode::SERVICE_UNAVAILABLE).then_some(SECOND));
         let has_extra_fields = retry_at.is_some() || suggestion.is_some();
+        let document = if let Some(sentence) = notice.as_deref() {
+            let mut rendered = problem.clone();
+            prepend_problem_notice(&mut rendered, sentence);
+            rendered.document(ExitCodes::Include)
+        } else {
+            problem.document(ExitCodes::Include)
+        };
         let body = AuthProblemBody::builder()
-            .document(problem.document(ExitCodes::Include))
+            .document(document)
             .retry_at(retry_at)
             .suggestion(suggestion)
             .build();
@@ -325,6 +334,9 @@ impl IntoResponse for AuthProblem {
         // The shared renderer only carries the base problem fields.
         if !has_extra_fields {
             response.extensions_mut().insert(Box::new(problem));
+            if let Some(sentence) = notice {
+                response.extensions_mut().insert(ProblemNotice(sentence));
+            }
         }
         response
     }
@@ -535,6 +547,8 @@ struct AuthProblemInner {
     retry_at: Option<ApiTime>,
     #[builder(default = None)]
     suggestion: Option<String>,
+    #[builder(default = None)]
+    notice: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]

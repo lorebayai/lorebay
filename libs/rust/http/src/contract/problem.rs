@@ -240,6 +240,21 @@ pub fn apply_problems<S: Clone + Send + Sync + 'static>(
     }))
 }
 
+/// Optional trusted departure notice prepended once at final problem rendering.
+#[derive(Clone, Debug)]
+pub struct ProblemNotice(pub String);
+
+/// Prepends `notice` once to `problem.detail` at final rendering.
+pub fn prepend_problem_notice(problem: &mut Problem, notice: &str) {
+    if !notice.is_empty() {
+        problem.detail = if problem.detail.is_empty() {
+            notice.to_owned()
+        } else {
+            format!("{notice} {}", problem.detail)
+        };
+    }
+}
+
 /// Populates the host-specific detail sentence on server-failure problems.
 pub fn fill_server_problem_detail(problem: &mut Problem, host: &str) {
     let code = problem.code.code;
@@ -265,11 +280,15 @@ fn render_problem(mut response: Response, settings: &ProblemSettings) -> Respons
     let Some(problem) = response.extensions_mut().remove::<Box<Problem>>() else {
         return response;
     };
+    let notice = response.extensions_mut().remove::<ProblemNotice>();
     let (status, mut problem) = match problem_status(problem.code) {
         Some(status) => (status, *problem),
         None => (StatusCode::INTERNAL_SERVER_ERROR, server_internal()),
     };
     fill_server_problem_detail(&mut problem, &settings.host);
+    if let Some(ProblemNotice(notice)) = notice {
+        prepend_problem_notice(&mut problem, &notice);
+    }
 
     *response.status_mut() = status;
     *response.body_mut() = Json(problem.document(settings.exit_codes))

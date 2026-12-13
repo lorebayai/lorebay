@@ -3,7 +3,6 @@ use std::sync::Arc;
 use futures_util::FutureExt;
 use lorebay_auth::{AuthState, JoinSpaceInput, NamedAgentError, join_space_key};
 use lorebay_core::Caller;
-use lorebay_database::is_database_timeout;
 use lorebay_http::{IdempotencyKey, RouteCall};
 use lorebay_mcp::{McpTool, McpToolFailure};
 use serde::Deserialize;
@@ -87,12 +86,15 @@ struct StartArguments {
 }
 
 fn failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
-    if is_database_timeout(&error) {
-        return error.into();
-    }
+    let (notice, error) = match error {
+        NamedAgentError::Departure { sentence, source } => (Some(sentence), *source),
+        other => (None, other),
+    };
     let mut problem = lorebay_problem::Problem::from(error);
     lorebay_http::fill_server_problem_detail(&mut problem, &state.library.settings().server_name);
-    McpToolFailure::from(problem).into()
+    let mut failure = McpToolFailure::from(problem);
+    failure.notice = notice;
+    failure.into()
 }
 
 fn invalid_input(error: serde_json::Error) -> anyhow::Error {
