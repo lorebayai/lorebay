@@ -63,9 +63,12 @@ impl AccountInbound {
             return Ok(holder.id);
         }
 
-        let result = self
-            .prepare_account_creation(&transaction, outside, address, key)
-            .await;
+        let result = async {
+            check_sign_up(&self.state, &transaction, &address, None).await?;
+            self.prepare_account_creation(&transaction, outside, address, key)
+                .await
+        }
+        .await;
         finish_write(
             &self.state.library,
             transaction,
@@ -75,14 +78,13 @@ impl AccountInbound {
         .await
     }
 
-    async fn prepare_account_creation(
+    pub(crate) async fn prepare_account_creation(
         &self,
         transaction: &DatabaseTransaction,
         outside: OutsideAccount,
         address: String,
         key: String,
     ) -> Result<PreparedWrite<Uuid>, InboundError> {
-        check_sign_up(&self.state, transaction, &address, None).await?;
         let username = suggest_username(
             transaction,
             outside.username.as_deref(),
@@ -170,7 +172,7 @@ async fn lock_active_account(
     Ok(account)
 }
 
-async fn link_identity(
+pub(crate) async fn link_identity(
     transaction: &DatabaseTransaction,
     outside: OutsideAccount,
     account_id: Uuid,

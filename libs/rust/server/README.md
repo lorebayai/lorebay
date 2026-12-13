@@ -18,8 +18,8 @@ Org changes commit through Core's `finish_write` with their full records; an
 unchanged org forwards an empty batch. A `users_file` requires
 `users_file_accounts` (and no custom `account_store`) to provision and sync.
 Shared `FileStreams` seal content.
-`jobs` adds host jobs using configured leases and opened parts from the context.
-`mcp_server_name` sets the MCP server name, which defaults to `Lorebay`.
+`jobs` uses configured leases and opened parts; `initialize` binds host adapters
+before serving. `mcp_server_name` sets the MCP name (default `Lorebay`).
 
 `run()` parses process arguments (`serve` by default, or `allowlist add|remove <address>`).
 Hosts flatten `ServerCommand` and pass `.command(command)` to bypass parsing.
