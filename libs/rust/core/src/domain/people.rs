@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use lorebay_database::begin_read;
-use lorebay_types::{decode_cursor, encode_cursor};
+use lorebay_types::SortKey;
 use sea_orm::{ConnectionTrait, DatabaseExecutor, DbErr, IntoActiveModel, Set, SqlErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -15,7 +15,9 @@ use crate::{
     CallTarget, Caller, CallerError, LibraryState, TenantKind, Write, WriteOperation, WriteSubject,
 };
 
-use super::pagination::{Page, PageOptions, PageSizeError};
+use super::pagination::{
+    Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
+};
 use super::tenants::{TenantError, lock_tenant_for_person_change, require_live_tenant};
 use super::time::now_millis;
 
@@ -341,14 +343,18 @@ pub async fn list_people(
     options: PageOptions,
 ) -> Result<Page<Person>, PersonError> {
     options.validate()?;
-    let version = format!("users-v1:{}", caller.tenant_id);
-    let after = options
-        .cursor
-        .as_ref()
-        .map(|cursor| {
-            decode_cursor(&version, caller.person_id(), cursor).ok_or(PersonError::InvalidCursor)
-        })
-        .transpose()?;
+    let binding = cursor_binding(format!("users:{}", caller.tenant_id), 1, caller);
+    let after = match decode_keyset(
+        &binding,
+        options.cursor.as_deref(),
+        PersonError::InvalidCursor,
+    )? {
+        Some(position) => match position.sort_key {
+            SortKey::Text(username) if !username.is_empty() => Some(username),
+            _ => return Err(PersonError::InvalidCursor),
+        },
+        None => None,
+    };
     state
         .run_read(caller, "list_people", CallTarget::None, async |handle| {
             caller.person()?;
@@ -363,7 +369,7 @@ pub async fn list_people(
             let next_cursor = rows
                 .last()
                 .filter(|_| more)
-                .map(|row| encode_cursor(&version, caller.person_id(), &row.username));
+                .map(|row| encode_keyset(&binding, SortKey::Text(row.username.clone()), row.id));
             Ok(Page {
                 items: rows.into_iter().map(Into::into).collect(),
                 next_cursor,

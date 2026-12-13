@@ -1,7 +1,7 @@
 use super::people::people_names;
 use std::collections::HashMap;
 
-use lorebay_types::{decode_cursor, encode_cursor, sha256_hex};
+use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
@@ -13,6 +13,7 @@ use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
 use super::key::{KeyKind, format_key};
 use super::knowledge::named_entry;
+use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::space_access::{READ_ROLES, check_space};
 use super::{
     KnowledgeEntry, KnowledgeError, KnowledgeTarget, KnowledgeVersionKind, Page, PageOptions,
@@ -43,11 +44,12 @@ pub async fn list_knowledge_versions(
             CallTarget::Space(space),
             async |handle| {
                 let entry = history_entry(handle, caller, space, &target).await?;
-                let version = format!(
-                    "knowledge-versions-v1:{}",
-                    sha256_hex(&entry.id.to_string())
+                let binding = cursor_binding(
+                    format!("knowledge-versions:{}", sha256_hex(&entry.id.to_string())),
+                    1,
+                    caller,
                 );
-                let before = cursor_number(&options, caller, &version)?;
+                let before = cursor_number(&options, &binding)?;
                 let mut rows = KnowledgeVersionRepository::builder()
                     .connection(handle.transaction())
                     .build()
@@ -55,9 +57,10 @@ pub async fn list_knowledge_versions(
                     .await?;
                 let has_more = rows.len() > options.page_size as usize;
                 rows.truncate(options.page_size as usize);
-                let next_cursor = rows.last().filter(|_| has_more).map(|row| {
-                    encode_cursor(&version, caller.person_id(), &row.version.to_string())
-                });
+                let next_cursor = rows
+                    .last()
+                    .filter(|_| has_more)
+                    .map(|row| encode_keyset(&binding, SortKey::Integer(row.version), entry.id));
                 let names = person_names(
                     &caller.tenant_id,
                     handle,
@@ -141,19 +144,20 @@ async fn person_names(
 
 fn cursor_number(
     options: &PageOptions,
-    caller: &Caller,
-    version: &str,
+    binding: &CursorBinding,
 ) -> Result<Option<i64>, KnowledgeError> {
-    options
-        .cursor
-        .as_ref()
-        .map(|cursor| {
-            decode_cursor(version, caller.person_id(), cursor)
-                .and_then(|value| value.parse::<i64>().ok())
-                .filter(|number| *number > 0)
-                .ok_or(KnowledgeError::InvalidCursor)
-        })
-        .transpose()
+    let Some(position) = decode_keyset(
+        binding,
+        options.cursor.as_deref(),
+        KnowledgeError::InvalidCursor,
+    )?
+    else {
+        return Ok(None);
+    };
+    match position.sort_key {
+        SortKey::Integer(number) if number > 0 => Ok(Some(number)),
+        _ => Err(KnowledgeError::InvalidCursor),
+    }
 }
 
 fn named_version(

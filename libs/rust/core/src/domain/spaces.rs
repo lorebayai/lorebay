@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::slice::from_ref;
 
-use lorebay_types::{decode_cursor, encode_cursor};
+use lorebay_types::{CursorBinding, SortKey};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set, TryIntoModel};
 use serde::Serialize;
 use thiserror::Error;
@@ -10,7 +10,9 @@ use uuid::Uuid;
 
 use super::CallerError;
 use super::id::primary_key;
-use super::pagination::{Page, PageOptions, PageSizeError};
+use super::pagination::{
+    Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
+};
 use super::people::people_names;
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, WRITE_ROLES,
@@ -360,7 +362,8 @@ async fn space_page(
     operation: &'static str,
 ) -> Result<Page<Space>, SpaceError> {
     options.validate()?;
-    let position = space_position(caller, &options)?;
+    let binding = cursor_binding("spaces", CURSOR_VERSION, caller);
+    let position = space_position(&binding, &options)?;
     state
         .run_read(caller, operation, CallTarget::None, async |handle| {
             handle.check_live_tenant(&caller.tenant_id).await?;
@@ -379,13 +382,17 @@ async fn space_page(
             let mut memberships = caller_memberships(handle, caller, request).await?;
             let has_more = memberships.len() as u64 > options.page_size;
             memberships.truncate(options.page_size as usize);
-            let next_cursor = memberships.last().filter(|_| has_more).map(|membership| {
-                encode_cursor(
-                    CURSOR_VERSION,
-                    caller.person_id(),
-                    &format!("{}:{}", membership.joined_at, membership.space_id),
-                )
-            });
+            let next_cursor = memberships
+                .last()
+                .filter(|_| has_more)
+                .map(|membership| {
+                    Ok::<_, SpaceError>(encode_keyset(
+                        &binding,
+                        SortKey::Integer(membership.joined_at),
+                        require_stored_id(&membership.space_id)?,
+                    ))
+                })
+                .transpose()?;
             let items = membership_spaces(handle, caller, &caller_person, memberships).await?;
             Ok(Page { items, next_cursor })
         })
@@ -577,7 +584,7 @@ async fn lock_space(
     })
 }
 
-const CURSOR_VERSION: &str = "spaces-v2";
+const CURSOR_VERSION: u16 = 1;
 const CHANGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 
 async fn name_for(handle: OperationHandle<'_>, caller: &Caller) -> Result<String, SpaceError> {
@@ -694,26 +701,23 @@ async fn membership_spaces(
 }
 
 fn space_position(
-    caller: &Caller,
+    binding: &CursorBinding,
     options: &PageOptions,
 ) -> Result<Option<(i64, String)>, SpaceError> {
-    options
-        .cursor
-        .as_ref()
-        .map(|cursor| {
-            decode_cursor(CURSOR_VERSION, caller.person_id(), cursor)
-                .and_then(|value| {
-                    let (joined_at, space_id) = value.split_once(':')?;
-                    let joined_at = joined_at
-                        .parse::<i64>()
-                        .ok()
-                        .filter(|joined_at| valid_wire_time(*joined_at))?;
-                    stored_id(space_id)?;
-                    Some((joined_at, space_id.to_owned()))
-                })
-                .ok_or(SpaceError::InvalidCursor)
-        })
-        .transpose()
+    let Some(position) = decode_keyset(
+        binding,
+        options.cursor.as_deref(),
+        SpaceError::InvalidCursor,
+    )?
+    else {
+        return Ok(None);
+    };
+    match position.sort_key {
+        SortKey::Integer(joined_at) if valid_wire_time(joined_at) => {
+            Ok(Some((joined_at, position.id.to_string())))
+        }
+        _ => Err(SpaceError::InvalidCursor),
+    }
 }
 
 fn validate_required(field: &'static str, value: &str) -> Result<(), SpaceInputError> {

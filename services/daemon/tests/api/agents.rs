@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -183,10 +184,47 @@ async fn list_agents_returns_next_page_when_cursor_is_given() {
     ] {
         assert_invalid_page(&server, &person, &[("limit", size)], "limit").await;
     }
-    for cursor in ["", "not-a-cursor", "YWdlbnRzLXYx"] {
-        assert_invalid_page(&server, &person, &[("cursor", cursor)], "cursor").await;
-    }
+    assert_invalid_agent_cursors(&server, &person).await;
+    assert_sign_in_cursors(&server, &person, &bob).await;
     server.stop().await;
+}
+
+async fn assert_invalid_agent_cursors(server: &Server, person: &Value) {
+    for cursor in ["", "not-a-cursor", "YWdlbnRzLXYx"] {
+        assert_invalid_page(server, person, &[("cursor", cursor)], "cursor").await;
+    }
+}
+
+async fn assert_sign_in_cursors(server: &Server, person: &Value, bob: &Value) {
+    let sign_ins_path = namespace_path("/sign-ins");
+    let first = list_page(server, person, &sign_ins_path, &[("limit", "1")]).await;
+    let first_items = first["items"].as_array().unwrap();
+    assert_eq!(first_items.len(), 1);
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let rest = list_page(
+        server,
+        person,
+        &sign_ins_path,
+        &[("limit", "100"), ("cursor", cursor)],
+    )
+    .await;
+    let rest_items = rest["items"].as_array().unwrap();
+    assert_eq!(rest_items.len(), 100);
+    assert_eq!(rest.get("next_cursor"), Some(&Value::Null));
+    let mut seen = BTreeSet::new();
+    for item in first_items.iter().chain(rest_items.iter()) {
+        assert!(seen.insert(item["id"].as_str().unwrap().to_owned()));
+    }
+    assert_eq!(seen.len(), 101);
+    for (caller, bad_cursor) in [(bob, cursor), (person, "YWdlbnRzLXYx")] {
+        let error = assert_problem(
+            list_response(&sign_ins_path, server, caller, &[("cursor", bad_cursor)]).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(error["errors"][0]["field"], "cursor");
+    }
 }
 
 #[tokio::test]

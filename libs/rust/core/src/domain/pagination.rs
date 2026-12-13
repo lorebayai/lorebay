@@ -1,4 +1,10 @@
+use lorebay_types::{
+    CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, encode_keyset_cursor,
+};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::Caller;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -54,4 +60,43 @@ impl PageOptions {
             Err(PageSizeError)
         }
     }
+}
+
+pub(crate) fn cursor_caller_binding(caller: &Caller) -> String {
+    if let Some(agent) = caller.agent.as_ref() {
+        format!("agent:{}", agent.id)
+    } else if let Some(sign_in_id) = caller.agent_sign_in_id.as_deref() {
+        format!("agent_sign_in:{sign_in_id}")
+    } else {
+        format!("person:{}", caller.person_id)
+    }
+}
+
+pub(crate) fn cursor_binding(
+    list: impl Into<String>,
+    version: u16,
+    caller: &Caller,
+) -> CursorBinding {
+    CursorBinding::builder()
+        .list(list)
+        .caller(cursor_caller_binding(caller))
+        .version(version)
+        .build()
+}
+
+pub(crate) fn decode_keyset<E>(
+    binding: &CursorBinding,
+    cursor: Option<&str>,
+    invalid: E,
+) -> Result<Option<KeysetPosition>, E> {
+    cursor
+        .map(|cursor| decode_keyset_cursor(binding, cursor).map_err(|_| invalid))
+        .transpose()
+}
+
+pub(crate) fn encode_keyset(binding: &CursorBinding, sort_key: SortKey, id: Uuid) -> String {
+    encode_keyset_cursor(
+        binding,
+        &KeysetPosition::builder().sort_key(sort_key).id(id).build(),
+    )
 }

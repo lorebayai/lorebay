@@ -23,7 +23,6 @@ pub struct KeysetPage<M> {
     pub next: Option<KeysetPosition>,
 }
 
-// TODO(#359): one cursor shape stays; delete the other.
 /// Reads up to `limit` rows after `after`, in keyset order.
 ///
 /// Write time keys as UTC `DateTime` values through SeaORM's typed binding.

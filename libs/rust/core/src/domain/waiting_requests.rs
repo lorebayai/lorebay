@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use jiff::{Timestamp, tz::TimeZone};
-use lorebay_types::{decode_cursor, encode_cursor, sha256_hex};
+use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -14,6 +14,7 @@ use crate::repository::{
 };
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
+use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests};
 use super::space_access::SpaceAccessError;
@@ -168,17 +169,28 @@ pub async fn list_waiting_requests(
     }
     let scope =
         serde_json::to_string(&(&caller.tenant_id, &filters)).map_err(anyhow::Error::from)?;
-    let version = format!("waiting-requests-v1:{}", sha256_hex(&scope));
-    let after = options
-        .cursor
-        .as_ref()
-        .map(|cursor| {
-            decode_cursor(&version, caller.person_id(), cursor)
-                .and_then(|value| serde_json::from_str::<WaitingAfter>(&value).ok())
-                .filter(|position| valid_wire_time(position.created_at))
-                .ok_or(PersonRequestError::InvalidCursor)
-        })
-        .transpose()?;
+    let binding = cursor_binding(
+        format!("waiting-requests:{}", sha256_hex(&scope)),
+        1,
+        caller,
+    );
+    let after = match decode_keyset(
+        &binding,
+        options.cursor.as_deref(),
+        PersonRequestError::InvalidCursor,
+    )? {
+        Some(position) => match position.sort_key {
+            SortKey::Text(value) => serde_json::from_str::<WaitingAfter>(&value)
+                .ok()
+                .filter(|position| {
+                    valid_wire_time(position.created_at) && !position.space.is_empty()
+                })
+                .map(Some)
+                .ok_or(PersonRequestError::InvalidCursor)?,
+            _ => return Err(PersonRequestError::InvalidCursor),
+        },
+        None => None,
+    };
     state
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {
             check_waiting_person(handle, caller).await?;
@@ -189,7 +201,7 @@ pub async fn list_waiting_requests(
                     options: &options,
                     filters: &filters,
                     after: after.as_ref(),
-                    version: &version,
+                    binding: &binding,
                     time_zone,
                 },
             )
@@ -204,7 +216,7 @@ struct WaitingRead<'a> {
     options: &'a PageOptions,
     filters: &'a WaitingRequestFilters,
     after: Option<&'a WaitingAfter>,
-    version: &'a str,
+    binding: &'a CursorBinding,
     time_zone: Option<&'a str>,
 }
 
@@ -236,7 +248,7 @@ async fn waiting_page(
     rows.truncate(read.options.page_size as usize);
     let items = project_requests(handle, caller, &rows, RequestProjectionMode::Summary).await?;
     let next_cursor = more
-        .then(|| waiting_cursor(caller, read.version, &items, &rows))
+        .then(|| waiting_cursor(read.binding, &items, &rows))
         .flatten()
         .transpose()?;
     if read.filters.view == WaitingRequestView::AlsoDecide {
@@ -262,8 +274,7 @@ async fn waiting_page(
 }
 
 fn waiting_cursor(
-    caller: &Caller,
-    version: &str,
+    binding: &CursorBinding,
     items: &[PersonRequestListItem],
     rows: &[space_person_request::Model],
 ) -> Option<Result<String, PersonRequestError>> {
@@ -274,7 +285,7 @@ fn waiting_cursor(
             id: row.id,
         })
         .map_err(anyhow::Error::from)?;
-        Ok(encode_cursor(version, caller.person_id(), &position))
+        Ok(encode_keyset(binding, SortKey::Text(position), row.id))
     })
 }
 

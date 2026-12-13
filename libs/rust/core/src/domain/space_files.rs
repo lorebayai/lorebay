@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use lorebay_types::{decode_cursor, encode_cursor, sha256_hex};
+use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::agent_names::{agent_name, agent_names};
 use super::id::{decode_task_id, encode_task_id};
 use super::key::{ItemRef, KeyKind, format_key};
+use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::space_access::{READ_ROLES, check_space};
 use super::spaces::space_identity;
 use crate::domain::stored::{valid_wire_time, wire_time};
@@ -103,17 +104,8 @@ pub async fn list_space_files(
     }
     let scope = serde_json::to_string(&(&caller.tenant_id, space, &filters))
         .map_err(anyhow::Error::from)?;
-    let version = format!("space-files-v1:{}", sha256_hex(&scope));
-    let after = options
-        .cursor
-        .as_ref()
-        .map(|cursor| {
-            decode_cursor(&version, caller.person_id(), cursor)
-                .and_then(|value| serde_json::from_str::<SpaceFileAfter>(&value).ok())
-                .filter(|value| valid_wire_time(value.completed_at))
-                .ok_or(AgentFileError::InvalidCursor)
-        })
-        .transpose()?;
+    let binding = cursor_binding(format!("space-files:{}", sha256_hex(&scope)), 1, caller);
+    let after = space_file_after(&binding, options.cursor.as_deref())?;
     state
         .run_read(
             caller,
@@ -128,7 +120,7 @@ pub async fn list_space_files(
                         options: &options,
                         filters: &filters,
                         after,
-                        version: &version,
+                        binding: &binding,
                     },
                 )
                 .await
@@ -230,7 +222,25 @@ struct FileRead<'a> {
     options: &'a PageOptions,
     filters: &'a SpaceFileFilters,
     after: Option<SpaceFileAfter>,
-    version: &'a str,
+    binding: &'a CursorBinding,
+}
+
+fn space_file_after(
+    binding: &CursorBinding,
+    cursor: Option<&str>,
+) -> Result<Option<SpaceFileAfter>, AgentFileError> {
+    let Some(position) = decode_keyset(binding, cursor, AgentFileError::InvalidCursor)? else {
+        return Ok(None);
+    };
+    match position.sort_key {
+        SortKey::Integer(completed_at) if valid_wire_time(completed_at) => {
+            Ok(Some(SpaceFileAfter {
+                task: position.id,
+                completed_at,
+            }))
+        }
+        _ => Err(AgentFileError::InvalidCursor),
+    }
 }
 
 async fn list_file_page(
@@ -257,15 +267,7 @@ async fn list_file_page(
     let next_cursor = tasks
         .last()
         .filter(|_| more)
-        .map(|(id, at)| {
-            let value = serde_json::to_string(&SpaceFileAfter {
-                task: *id,
-                completed_at: wire_time(*at),
-            })
-            .map_err(anyhow::Error::from)?;
-            Ok::<_, AgentFileError>(encode_cursor(read.version, caller.person_id(), &value))
-        })
-        .transpose()?;
+        .map(|(id, at)| encode_keyset(read.binding, SortKey::Integer(wire_time(*at)), *id));
     let ids = tasks.iter().map(|(id, _)| *id).collect::<Vec<_>>();
     let files = repository
         .files_in_tasks(&space, read.filters, &ids)

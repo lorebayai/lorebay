@@ -1,4 +1,4 @@
-use lorebay_types::{decode_cursor, encode_cursor, sha256_hex};
+use lorebay_types::{SortKey, sha256_hex};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
@@ -8,6 +8,7 @@ use crate::{CallTarget, Caller, LibraryState};
 
 use super::key::{KeyKind, format_key};
 use super::knowledge_input::validate_knowledge_path;
+use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::space_access::{READ_ROLES, check_space};
 use super::{KnowledgeError, Page, PageOptions, TaskKeyword};
 
@@ -65,14 +66,18 @@ pub async fn list_knowledge(
         filters.keyword.as_ref().map(TaskKeyword::as_str),
     ))
     .map_err(anyhow::Error::from)?;
-    let version = format!("knowledge-v1:{}", sha256_hex(&scope));
-    let after = options
-        .cursor
-        .as_ref()
-        .map(|cursor| {
-            decode_cursor(&version, caller.person_id(), cursor).ok_or(KnowledgeError::InvalidCursor)
-        })
-        .transpose()?;
+    let binding = cursor_binding(format!("knowledge:{}", sha256_hex(&scope)), 1, caller);
+    let after = match decode_keyset(
+        &binding,
+        options.cursor.as_deref(),
+        KnowledgeError::InvalidCursor,
+    )? {
+        Some(position) => match position.sort_key {
+            SortKey::Text(after) if !after.is_empty() => Some(after),
+            _ => return Err(KnowledgeError::InvalidCursor),
+        },
+        None => None,
+    };
     state
         .run_read(
             caller,
@@ -94,10 +99,9 @@ pub async fn list_knowledge(
                     .await?;
                 let has_more = rows.len() > options.page_size as usize;
                 rows.truncate(options.page_size as usize);
-                let next_cursor = rows
-                    .last()
-                    .filter(|_| has_more)
-                    .map(|row| encode_cursor(&version, caller.person_id(), &row.position));
+                let next_cursor = rows.last().filter(|_| has_more).map(|row| {
+                    encode_keyset(&binding, SortKey::Text(row.position.clone()), row.id)
+                });
                 let level = filters
                     .prefix
                     .as_ref()
