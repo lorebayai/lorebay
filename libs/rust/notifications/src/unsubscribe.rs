@@ -208,7 +208,7 @@ mod tests {
     #[test]
     fn unsubscribe_token_authenticates_version_key_account_and_category() -> Result<()> {
         const NEW_KEY: [u8; 32] = [0xfb; 32];
-        const OLD_LINK: &str = "AQIAESIzRFVmd4iZqrvM3e7_d2FpdGluZ19vbl95b3WTNK-OiXFHXRSDaFhmVblvoRkp7P_-gD1CsSSjz40NSw";
+        const PRIOR_LINK: &str = "AQIAESIzRFVmd4iZqrvM3e7_d2FpdGluZ19vbl95b3WTNK-OiXFHXRSDaFhmVblvoRkp7P_-gD1CsSSjz40NSw";
         const EXPECTED_LINK: &str =
             "AQkAESIzRFVmd4iZqrvM3e7_ZGlnZXN0HpO0qqhFoeUa2u4DH2qgsaIVy-sk4dibs77NjBuEAs4";
 
@@ -241,7 +241,7 @@ mod tests {
         let signed_fixture = |header, category: &[u8]| fixture(&NEW_KEY, header, account, category);
         for (case, candidate, expected) in [
             ("round trip", token.clone(), digest),
-            ("listed old key", OLD_LINK.into(), waiting),
+            ("listed old key", PRIOR_LINK.into(), waiting),
             ("invalid alphabet", "!invalid".into(), None),
             ("padding", token + "=", None),
             ("short token", URL_SAFE_NO_PAD.encode(&bytes[..31]), None),
@@ -258,7 +258,7 @@ mod tests {
             );
         }
         assert!(
-            retired.verify(OLD_LINK).is_none(),
+            retired.verify(PRIOR_LINK).is_none(),
             "retirement removes verification authority"
         );
         assert_configuration()
