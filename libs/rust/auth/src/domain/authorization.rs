@@ -71,7 +71,7 @@ impl From<AccessError> for AuthorizationError {
             AccessError::AgentSponsorDeparted(sentence) => {
                 Self::Internal(anyhow::anyhow!(sentence))
             }
-            AccessError::AgentEnded(reason) => {
+            AccessError::AgentEnded { reason, .. } => {
                 Self::Internal(anyhow::anyhow!("This tool connection ended: {reason}"))
             }
             AccessError::AccountDeleted => Self::AccountDeleted,

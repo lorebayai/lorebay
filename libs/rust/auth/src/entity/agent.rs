@@ -28,6 +28,9 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub vendor_name: String,
     pub disconnected_at: Option<DateTimeWithTimeZone>,
+    pub disconnected_by: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub disconnect_cause: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

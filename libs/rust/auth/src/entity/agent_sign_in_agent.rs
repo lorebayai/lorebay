@@ -15,6 +15,7 @@ pub struct Model {
     pub agent_id: Uuid,
     pub confirmed_at: DateTimeWithTimeZone,
     pub ended_at: Option<DateTimeWithTimeZone>,
+    pub ended_by: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

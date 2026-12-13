@@ -88,7 +88,9 @@ pub(crate) struct TokenRefresh {
 impl From<AccessError> for TokenError {
     fn from(error: AccessError) -> Self {
         match error {
-            AccessError::AgentEnded(_) | AccessError::AgentSponsorDeparted(_) => Self::InvalidGrant,
+            AccessError::AgentEnded { .. } | AccessError::AgentSponsorDeparted(_) => {
+                Self::InvalidGrant
+            }
             AccessError::AccountDeleted => Self::AccountDeleted,
             AccessError::Database(error) => Self::Database(error),
             AccessError::Internal(error) => Self::Internal(error),

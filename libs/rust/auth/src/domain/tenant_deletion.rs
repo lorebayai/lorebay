@@ -285,14 +285,14 @@ async fn retain_agents(
     let mut agents = crate::repository::agent::AgentRepository::builder()
         .connection(transaction)
         .build()
-        .disconnect_in_tenant(tenant, account, ending.at)
+        .disconnect_in_tenant(tenant, account, ending)
         .await?;
     agents.sort_by_key(|agent| agent.id);
     let ids = agents.iter().map(|agent| agent.id).collect::<Vec<_>>();
     crate::repository::agent_sign_in_agent::AgentSignInAgentRepository::builder()
         .connection(transaction)
         .build()
-        .end_agents(tenant, &ids, ending.at)
+        .end_agents(tenant, &ids, ending.at, ending.actor)
         .await?;
     super::agent_notices::append_agent_notices(library, transaction, &agents, ending)
         .await

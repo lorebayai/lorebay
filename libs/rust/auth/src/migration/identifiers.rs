@@ -247,7 +247,9 @@ pub(super) enum SetupLink {
 pub(super) enum Agent {
     AccountId,
     CreatedAt,
+    DisconnectCause,
     DisconnectedAt,
+    DisconnectedBy,
     Id,
     Name,
     NameKey,
@@ -268,6 +270,7 @@ pub(super) enum AgentSignInAgent {
     ConfirmedAt,
     CreatedAt,
     EndedAt,
+    EndedBy,
     Id,
     Table,
     TenantId,

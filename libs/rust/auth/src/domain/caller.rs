@@ -1,18 +1,19 @@
 use lorebay_core::{Caller, TenantError, resolve_tenant_slug};
 use lorebay_http::TargetNamespace;
-use sea_orm::{DatabaseConnection, DatabaseTransaction, TransactionTrait};
+use sea_orm::{DatabaseTransaction, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
 use super::access::{
-    AccessError, AgentCaller, PersonCaller, PersonSignIn, linked_caller_person, linked_person,
-    tenant_kind,
+    AccessError, AgentCaller, PersonCaller, PersonSignIn, ended_sign_in_error,
+    linked_caller_person, linked_person, tenant_kind,
 };
 use super::person_sign_in::cli_host;
 use super::stored::stored_id;
 use crate::OrgTenant;
+use crate::caller_resolver::CallerAccess;
 use crate::repository::account::AccountRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, Verified};
@@ -95,19 +96,18 @@ impl VerifiedCaller {
 }
 
 pub(crate) async fn load_verified_caller(
-    database: &DatabaseConnection,
-    org_tenant: &OrgTenant,
+    access: &CallerAccess<'_>,
     target: Option<&TargetNamespace>,
     verified: Verified,
 ) -> Result<VerifiedCaller, AccessError> {
     let account_id = stored_id(&verified.account).ok_or(AccessError::Unauthorized)?;
     let session_id = stored_id(&verified.session).ok_or(AccessError::Unauthorized)?;
-    let transaction = database.begin().await?;
+    let transaction = access.connection.begin().await?;
     let tenant_id = match verified.method.as_str() {
         AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD => {
             verified.tenant.ok_or(AccessError::Unauthorized)?
         }
-        _ => browser_tenant(&transaction, account_id, org_tenant, target).await?,
+        _ => browser_tenant(&transaction, account_id, access.org_tenant, target).await?,
     };
     if verified.method == AGENT_SIGN_IN_METHOD {
         let sign_in = AgentSignInRepository::builder()
@@ -117,8 +117,10 @@ pub(crate) async fn load_verified_caller(
             .await?
             .filter(|row| row.account_id == account_id && row.tenant_id.to_string() == tenant_id)
             .ok_or(AccessError::Unauthorized)?;
-        if let Some(reason) = sign_in.end_reason {
-            return Err(AccessError::AgentEnded(reason));
+        if sign_in.ended_at.is_some() {
+            let timers = access.agent_timers;
+            let words = access.server_words;
+            return Err(ended_sign_in_error(&transaction, &sign_in, timers, words).await?);
         }
     }
     let kind = tenant_kind(&transaction, &tenant_id).await?;

@@ -6,8 +6,9 @@ use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::helpers::{
-    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, agents_path, api, create_space, decode_claims,
-    list_page, namespace_path, namespace_space_path, oauth,
+    PKCE_VERIFIER, REDIRECT_URI, Server, Settings, TEST_USERNAME, agents_path, api, assert_problem,
+    create_space, decode_claims, list_page, list_response, namespace_path, namespace_space_path,
+    oauth,
 };
 
 mod postgres;
@@ -980,7 +981,26 @@ async fn exchange_code_ends_agent_sign_in_when_code_was_already_exchanged() {
     let original = assert_tokens(server.exchange_code(&client, &code).await).await;
     let newest = refresh_twice(&server, &client, &original).await;
     assert_oauth_error(server.exchange_code(&client, &code).await, "invalid_grant").await;
-    assert_ended(&server, &client, &original).await;
+    let refused = assert_problem(
+        list_response(&agents_path(), &server, &original, &[]).await,
+        StatusCode::UNAUTHORIZED,
+        "agent_sign_in.ended",
+    )
+    .await;
+    assert_eq!(
+        refused["detail"],
+        format!(
+            "Lorebay disconnected this tool because its credentials were used again after being replaced. \
+             Ask {TEST_USERNAME} to reconnect it; nothing you do is recorded in Lorebay until then."
+        )
+    );
+    assert_oauth_error(
+        server
+            .refresh_oauth(&client, original["refresh_token"].as_str().unwrap())
+            .await,
+        "invalid_grant",
+    )
+    .await;
     assert_ended(&server, &client, &newest).await;
     let person = server.tokens().await;
     let sid = claims(&original)["sid"].as_str().unwrap().to_owned();

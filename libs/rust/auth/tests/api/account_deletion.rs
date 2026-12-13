@@ -2015,9 +2015,7 @@ async fn assert_account_deletion_done(parts: &Parts, bearer: &str) -> Result<()>
     until(LONG_WAIT, || async {
         match resolve_agent(parts, bearer).await {
             Err(error) => match error.downcast_ref::<CallerError>() {
-                Some(CallerError::AgentSignInEnded { reason }) if reason == "account_deleted" => {
-                    Ok(Some(()))
-                }
+                Some(CallerError::AgentSponsorDeparted(_)) => Ok(Some(())),
                 Some(CallerError::AccountDeleted) => Ok(None),
                 _ => Err(error),
             },

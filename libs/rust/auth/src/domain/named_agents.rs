@@ -3,8 +3,9 @@ use std::time::SystemTime;
 
 use aws_lc_rs::rand;
 use lorebay_core::{
-    AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller, CallerError, Write,
-    WriteOperation, admit_named_agent, rename_agent_memberships, space_for_join,
+    AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller, CallerError,
+    TenantError, Write, WriteOperation, admit_named_agent, rename_agent_memberships,
+    space_for_join,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -19,8 +20,10 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::access::{AccessError, AgentCaller, active_linked_person, lock_agent_graph};
-use super::agent_ending::AgentEnding;
+use super::access::{
+    AccessError, AgentCaller, active_linked_person, ended_sign_in_error, lock_agent_graph,
+};
+use super::agent_ending::{AgentEnding, agent_disconnected_sentence};
 use super::authorization::validate_agent_name;
 use super::caller::VerifiedCaller;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
@@ -175,7 +178,8 @@ pub(crate) async fn selected_agent(
     session: Option<&str>,
 ) -> Result<Option<AgentIdentity>, NamedAgentError> {
     validate_session_key(session)?;
-    let transaction = database.begin().await?;
+    // A reconnect can clear the ending between selection and refusal unless both share a snapshot.
+    let transaction = lorebay_database::begin_read(database).await?;
     let tenant = require_stored_id(tenant)?;
     let connection = require_stored_id(connection)?;
     let links = AgentSignInAgentRepository::builder()
@@ -210,22 +214,24 @@ pub(crate) async fn selected_agent(
             (active.len() == 1).then(|| active[0].agent_id)
         }),
     };
-    let result = selected
-        .map(|id| {
-            let agent = carried
+    let result = if let Some(id) = selected {
+        let agent = carried
+            .iter()
+            .find(|row| row.id == id)
+            .ok_or(NamedAgentError::NotFound)?;
+        if agent.disconnected_at.is_some()
+            || links
                 .iter()
-                .find(|row| row.id == id)
-                .ok_or(NamedAgentError::NotFound)?;
-            if agent.disconnected_at.is_some()
-                || links
-                    .iter()
-                    .any(|link| link.agent_id == id && link.ended_at.is_some())
-            {
-                return Err(NamedAgentError::Caller(CallerError::AgentDisconnected));
-            }
-            Ok(identity(agent))
-        })
-        .transpose()?;
+                .any(|link| link.agent_id == id && link.ended_at.is_some())
+        {
+            return Err(disconnected_refusal(&transaction, tenant, connection, id)
+                .await?
+                .into());
+        }
+        Some(identity(agent))
+    } else {
+        None
+    };
     transaction.commit().await?;
     Ok(result)
 }
@@ -256,6 +262,25 @@ pub(super) fn departure_error(
             source: Box::new(error),
         },
         None => error,
+    }
+}
+
+pub(super) fn ended_connection_refusal(
+    result: Result<AccessError, AccessError>,
+) -> NamedAgentError {
+    let (Ok(error) | Err(error)) = result;
+    match error {
+        AccessError::AgentEnded { reason, sentence } => {
+            CallerError::AgentSignInEnded { reason, sentence }.into()
+        }
+        AccessError::AgentSponsorDeparted(sentence) => {
+            CallerError::AgentSponsorDeparted(sentence).into()
+        }
+        AccessError::Unauthorized | AccessError::Tenant(TenantError::NotFound) => {
+            NamedAgentError::NotFound
+        }
+        AccessError::Database(error) => NamedAgentError::Database(error),
+        error => NamedAgentError::Internal(error.into()),
     }
 }
 
@@ -328,42 +353,39 @@ pub async fn bind_agent_session(
                     lorebay_core::CallTarget::None,
                 )
                 .await??;
-            locked_graph(write.transaction(), caller).await?;
+            let transaction = write.transaction();
+            locked_agent_graph(state, transaction, caller).await?;
             let tenant = require_stored_id(&caller.tenant_id)?;
             let connection = require_stored_id(&caller.agent_sign_in_id)?;
-            let history = AgentSignInAgentRepository::builder()
-                .connection(write.transaction())
+            let link = AgentSignInAgentRepository::builder()
+                .connection(transaction)
                 .build()
                 .history_in_connection(tenant, connection)
-                .await?;
-            if history
-                .iter()
-                .any(|link| link.agent_id.to_string() == agent_id && link.ended_at.is_some())
-            {
-                return Err(NamedAgentError::Caller(CallerError::AgentDisconnected));
-            }
-            let carried = carried_agents(write.transaction(), tenant, connection).await?;
-            let agent = carried
-                .iter()
-                .find(|agent| agent.id.to_string() == agent_id)
+                .await?
+                .into_iter()
+                .find(|link| link.agent_id.to_string() == agent_id)
                 .ok_or(NamedAgentError::NotFound)?;
-            if agent.disconnected_at.is_some() {
-                return Err(NamedAgentError::Caller(CallerError::AgentDisconnected));
+            let agent = AgentRepository::builder()
+                .connection(transaction)
+                .build()
+                .by_ids(tenant, &[link.agent_id])
+                .await?
+                .into_iter()
+                .next()
+                .ok_or(NamedAgentError::NotFound)?;
+            if link.ended_at.is_some() || agent.disconnected_at.is_some() {
+                let refusal =
+                    disconnected_refusal(transaction, tenant, connection, agent.id).await?;
+                return Err(refusal.into());
             }
-            save_binding(
-                write.transaction(),
-                caller,
-                agent,
-                session,
-                unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
-            )
-            .await?;
+            let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+            save_binding(transaction, caller, &agent, session, now).await?;
             write.record(
                 WriteOperation::BindAgentSession,
                 &caller.tenant_id,
                 Vec::new(),
             );
-            Ok::<_, NamedAgentError>(identity(agent))
+            Ok::<_, NamedAgentError>(identity(&agent))
         })
         .await?;
     state
@@ -575,7 +597,7 @@ async fn run_join(
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     let (allowance, run, repeated) =
         prepare_join(write, &library_caller, space, &input.name, keyed).await?;
-    let rows = locked_graph(write.transaction(), caller).await?;
+    let rows = locked_agent_graph(state, write.transaction(), caller).await?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     if let Some(recorded) = repeated {
         write.finish_without_record();
@@ -740,19 +762,18 @@ async fn replay_admission(
         return Err(NamedAgentError::NotFound);
     };
     let tenant = require_stored_id(&caller.tenant_id)?;
-    let carried = carried_agents(
-        transaction,
-        tenant,
-        require_stored_id(&caller.agent_sign_in_id)?,
-    )
-    .await?;
-    let named = carried
+    let connection = require_stored_id(&caller.agent_sign_in_id)?;
+    let carried = carried_agents(transaction, tenant, connection).await?;
+    let Some(named) = carried
         .iter()
-        .find(|row| row.id == *agent)
-        .ok_or(CallerError::AgentDisconnected)?;
-    if named.disconnected_at.is_some() {
-        return Err(CallerError::AgentDisconnected.into());
-    }
+        .find(|row| row.id == *agent && row.disconnected_at.is_none())
+    else {
+        return Err(
+            disconnected_refusal(transaction, tenant, connection, *agent)
+                .await?
+                .into(),
+        );
+    };
     let admission = lorebay_core::read_agent_admission(
         transaction,
         &caller.tenant_id,
@@ -938,6 +959,61 @@ async fn prepare_hand_off(
         rename_of: None,
     };
     Ok((agent_caller, input))
+}
+
+async fn disconnected_refusal(
+    transaction: &DatabaseTransaction,
+    tenant: Uuid,
+    connection: Uuid,
+    agent_id: Uuid,
+) -> Result<CallerError, NamedAgentError> {
+    let agent = AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(tenant, &[agent_id])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(NamedAgentError::NotFound)?;
+    let (by, at) = AgentSignInAgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .history_in_connection(tenant, connection)
+        .await?
+        .into_iter()
+        .find(|link| link.agent_id == agent_id)
+        .and_then(|link| link.ended_at.map(|at| (link.ended_by, at)))
+        .or_else(|| agent.disconnected_at.map(|at| (agent.disconnected_by, at)))
+        .ok_or_else(|| DbErr::Type("Missing stored agent disconnection time".into()))?;
+    let sentence = agent_disconnected_sentence(transaction, &agent, by, at).await?;
+    Ok(CallerError::AgentDisconnected(sentence))
+}
+
+async fn locked_agent_graph(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    caller: &AgentCaller,
+) -> Result<Vec<agent_sign_in::Model>, NamedAgentError> {
+    match locked_graph(transaction, caller).await {
+        Err(NamedAgentError::Ended) => {
+            let sign_in = AgentSignInRepository::builder()
+                .connection(transaction)
+                .build()
+                .read_by_id(require_stored_id(&caller.agent_sign_in_id)?)
+                .await?
+                .ok_or(NamedAgentError::NotFound)?;
+            Err(ended_connection_refusal(
+                ended_sign_in_error(
+                    transaction,
+                    &sign_in,
+                    &state.agent_timers,
+                    &state.library.settings().server_words,
+                )
+                .await,
+            ))
+        }
+        result => result,
+    }
 }
 
 async fn locked_graph(
@@ -1145,6 +1221,8 @@ async fn create_named_agent(
             vendor_code: Set(connection.vendor_code.clone()),
             vendor_name: Set(connection.vendor_name.clone()),
             disconnected_at: Set(None),
+            disconnected_by: Set(None),
+            disconnect_cause: Set(None),
             refusal_code: Set(None),
             refusal_detail: Set(None),
             created_at: Set(now),
@@ -1238,6 +1316,8 @@ async fn reactivate_named_agent(
         model.refusal_code = Set(None);
         model.refusal_detail = Set(None);
         model.disconnected_at = Set(None);
+        model.disconnected_by = Set(None);
+        model.disconnect_cause = Set(None);
         model.updated_at = Set(stored_time(now)?);
         AgentRepository::builder()
             .connection(transaction)
@@ -1299,6 +1379,7 @@ async fn confirm_connection_link(
         if link.ended_at.is_some() {
             let mut model = link.clone().into_active_model();
             model.ended_at = Set(None);
+            model.ended_by = Set(None);
             model.confirmed_at = Set(stored_time(now)?);
             model.updated_at = Set(stored_time(now)?);
             links.update(model).await?;
@@ -1314,6 +1395,7 @@ async fn confirm_connection_link(
                 updated_at: Set(stored_time(now)?),
                 confirmed_at: Set(stored_time(now)?),
                 ended_at: Set(None),
+                ended_by: Set(None),
             })
             .await?;
     }
@@ -1689,11 +1771,12 @@ async fn apply_agent_disconnect(
     connections: &[agent_sign_in::Model],
     departure: &lorebay_core::AgentDepartureInput,
 ) -> Result<lorebay_core::AgentDeparture, NamedAgentError> {
+    let actor = Some(require_stored_id(caller.person_id())?);
     end_exclusive_connections(write, caller, (target, connections), departure.now).await?;
     AgentSignInAgentRepository::builder()
         .connection(write.transaction())
         .build()
-        .end_agent(target.tenant_id, target.id, departure.now)
+        .end_agent(target.tenant_id, target.id, departure.now, actor)
         .await?;
     ConsentHandOffRepository::builder()
         .connection(write.transaction())
@@ -1702,6 +1785,8 @@ async fn apply_agent_disconnect(
         .await?;
     let mut model = target.clone().into_active_model();
     model.disconnected_at = Set(Some(stored_time(departure.now)?));
+    model.disconnected_by = Set(actor);
+    model.disconnect_cause = Set(Some("disconnected".into()));
     model.updated_at = Set(stored_time(departure.now)?);
     AgentRepository::builder()
         .connection(write.transaction())

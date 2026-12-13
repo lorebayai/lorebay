@@ -305,6 +305,9 @@ fn agent() -> TableCreateStatement {
         .col(text_null(Agent::VendorCode))
         .col(text(Agent::VendorName))
         .col(timestamp_with_time_zone_null(Agent::DisconnectedAt))
+        .col(uuid_null(Agent::DisconnectedBy))
+        .col(text_null(Agent::DisconnectCause))
+        .check(("agent_disconnect_check", agent_disconnect()))
         .col(timestamp_with_time_zone(Agent::CreatedAt))
         .col(timestamp_with_time_zone(Agent::UpdatedAt))
         .index(
@@ -324,6 +327,27 @@ fn agent() -> TableCreateStatement {
         .to_owned()
 }
 
+fn agent_disconnect() -> Cond {
+    Cond::any()
+        .add(
+            Cond::all()
+                .add(Expr::col(Agent::DisconnectedAt).is_null())
+                .add(Expr::col(Agent::DisconnectedBy).is_null())
+                .add(Expr::col(Agent::DisconnectCause).is_null()),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(Agent::DisconnectedAt).is_not_null())
+                .add(Expr::col(Agent::DisconnectCause).is_not_null())
+                .add(Expr::col(Agent::DisconnectCause).is_in([
+                    "disconnected",
+                    "removed",
+                    "left",
+                    "account_deleted",
+                ])),
+        )
+}
+
 fn agent_sign_in_agent() -> TableCreateStatement {
     Table::create()
         .table(AgentSignInAgent::Table)
@@ -333,6 +357,13 @@ fn agent_sign_in_agent() -> TableCreateStatement {
         .col(uuid(AgentSignInAgent::AgentId))
         .col(timestamp_with_time_zone(AgentSignInAgent::ConfirmedAt))
         .col(timestamp_with_time_zone_null(AgentSignInAgent::EndedAt))
+        .col(uuid_null(AgentSignInAgent::EndedBy))
+        .check((
+            "agent_sign_in_agent_ended_by_check",
+            Expr::col(AgentSignInAgent::EndedAt)
+                .is_not_null()
+                .or(Expr::col(AgentSignInAgent::EndedBy).is_null()),
+        ))
         .col(timestamp_with_time_zone(AgentSignInAgent::CreatedAt))
         .col(timestamp_with_time_zone(AgentSignInAgent::UpdatedAt))
         .index(

@@ -87,6 +87,8 @@ where
             .bases(&state.bases)
             .org_tenant(&state.org_tenant)
             .connection(state.database.connection())
+            .agent_timers(&state.agent_timers)
+            .server_words(&state.library.settings().server_words)
             .build();
         match authenticate(&access, &parts.headers, &parts.extensions, WEB_API_SURFACE).await {
             Ok(Some(caller)) => agent_namespace_boundary(&state, parts, caller).await,

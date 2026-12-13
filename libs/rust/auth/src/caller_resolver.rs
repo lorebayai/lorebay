@@ -5,7 +5,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, ensure};
 use axum::http::{Extensions, HeaderMap};
 use futures_util::future::BoxFuture;
-use lorebay_core::{Caller, CallerError, CallerResolver};
+use lorebay_core::{Caller, CallerError, CallerResolver, ServerWords};
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_types::{Bases, Clock, Parts, Surface};
@@ -18,7 +18,7 @@ use crate::domain::caller::load_verified_caller;
 use crate::domain::person_sign_in::LoginError;
 use crate::domain::{authorization_server_metadata, mcp_resource};
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, TokenVerifier, Verified};
-use crate::{Identity, OrgTenant, VerifiedCaller};
+use crate::{AgentSignInTimers, Identity, OrgTenant, VerifiedCaller};
 
 /// Agents' tokens whose audiences include the MCP base may call this surface.
 pub const MCP_SURFACE: Surface = Surface("mcp");
@@ -76,6 +76,8 @@ pub(crate) struct CallerAccess<'a> {
     pub bases: &'a Bases,
     pub org_tenant: &'a OrgTenant,
     pub connection: &'a DatabaseConnection,
+    pub agent_timers: &'a AgentSignInTimers,
+    pub server_words: &'a ServerWords,
 }
 
 impl Debug for CallerAccess<'_> {
@@ -90,7 +92,8 @@ impl Debug for CallerAccess<'_> {
     }
 }
 
-/// Accepts tokens whose audiences include the surface's base (refusing browser sessions off Internal, sign-ins other than agents' on MCP, and unknown surfaces); requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, and `OrgTenant` (or `Arc<Identity>`) in `Parts`.
+/// Accepts tokens whose audiences include the Web API or MCP base, with browser sessions on Internal and only agent sign-ins on MCP.
+/// Requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, `AgentSignInTimers` and `OrgTenant` (or `Arc<Identity>`) in `Parts`.
 pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn CallerResolver>> {
     ensure!(
         matches!(surface, MCP_SURFACE | WEB_API_SURFACE),
@@ -119,6 +122,12 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
                     .get::<DatabaseConnection>()
                     .context("missing DatabaseConnection")?,
             )
+            .agent_timers(
+                parts
+                    .get::<AgentSignInTimers>()
+                    .context("missing AgentSignInTimers")?,
+            )
+            .server_words(parts.get::<ServerWords>().unwrap_or_default())
             .surface(surface)
             .build(),
     ))
@@ -129,8 +138,8 @@ pub(crate) fn map_verification_refusal<T>(error: impl Into<LoginError>) -> Resul
         LoginError::AgentSponsorDeparted(sentence) => {
             Err(CallerError::AgentSponsorDeparted(sentence).into())
         }
-        LoginError::AgentSignInEnded { reason } => {
-            Err(CallerError::AgentSignInEnded { reason }.into())
+        LoginError::AgentSignInEnded { reason, sentence } => {
+            Err(CallerError::AgentSignInEnded { reason, sentence }.into())
         }
         LoginError::AccountDeleted => Err(CallerError::AccountDeleted.into()),
         LoginError::CliSignInEnded {
@@ -161,6 +170,8 @@ pub async fn verify_web_api_bearer(
         .bases(&state.bases)
         .org_tenant(&state.org_tenant)
         .connection(state.database.connection())
+        .agent_timers(&state.agent_timers)
+        .server_words(&state.library.settings().server_words)
         .build();
     verify_bearer(&access, headers, extensions, WEB_API_SURFACE).await
 }
@@ -222,14 +233,7 @@ pub(crate) async fn authenticate(
     if surface == MCP_SURFACE && verified.method != AGENT_SIGN_IN_METHOD {
         return Ok(None);
     }
-    match load_verified_caller(
-        access.connection,
-        access.org_tenant,
-        extensions.get::<TargetNamespace>(),
-        verified,
-    )
-    .await
-    {
+    match load_verified_caller(access, extensions.get::<TargetNamespace>(), verified).await {
         Ok(caller) => Ok(Some(caller)),
         Err(error) => map_verification_refusal(error),
     }
@@ -252,6 +256,8 @@ struct SignInResolver {
     bases: Bases,
     org_tenant: OrgTenant,
     connection: DatabaseConnection,
+    agent_timers: AgentSignInTimers,
+    server_words: ServerWords,
     surface: Surface,
 }
 
@@ -280,6 +286,8 @@ impl CallerResolver for SignInResolver {
                 .bases(&self.bases)
                 .org_tenant(&self.org_tenant)
                 .connection(&self.connection)
+                .agent_timers(&self.agent_timers)
+                .server_words(&self.server_words)
                 .build();
             let Some(caller) = authenticate(&access, headers, extensions, self.surface).await?
             else {
