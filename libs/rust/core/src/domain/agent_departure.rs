@@ -196,12 +196,63 @@ pub struct RemoveAgentInput {
     pub confirm: bool,
 }
 
+enum RemoveAgentStep {
+    Failed(AgentMembershipError),
+    RefreshRole(Option<crate::OrgRole>),
+}
+
+impl From<anyhow::Error> for RemoveAgentStep {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+impl From<sea_orm::DbErr> for RemoveAgentStep {
+    fn from(error: sea_orm::DbErr) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+impl From<crate::CallerError> for RemoveAgentStep {
+    fn from(error: crate::CallerError) -> Self {
+        Self::Failed(AgentMembershipError::Caller(error))
+    }
+}
+
+impl From<SpaceAccessError> for RemoveAgentStep {
+    fn from(error: SpaceAccessError) -> Self {
+        Self::Failed(AgentMembershipError::Space(error))
+    }
+}
+
+impl From<AgentMembershipError> for RemoveAgentStep {
+    fn from(error: AgentMembershipError) -> Self {
+        Self::Failed(error)
+    }
+}
+
 pub async fn remove_agent_for_sponsor(
     state: &crate::LibraryState,
     caller: &Caller,
     space: &str,
     input: RemoveAgentInput,
 ) -> Result<AgentRemoval, AgentMembershipError> {
+    let mut current_caller = caller.clone();
+    loop {
+        match try_remove_agent_for_sponsor(state, &current_caller, space, &input).await {
+            Ok(removal) => return Ok(removal),
+            Err(RemoveAgentStep::RefreshRole(role)) => current_caller.org_role = role,
+            Err(RemoveAgentStep::Failed(error)) => return Err(error),
+        }
+    }
+}
+
+async fn try_remove_agent_for_sponsor(
+    state: &crate::LibraryState,
+    caller: &Caller,
+    space: &str,
+    input: &RemoveAgentInput,
+) -> Result<AgentRemoval, RemoveAgentStep> {
     let agent = input.agent.as_str();
     let confirm = input.confirm;
     state
@@ -217,7 +268,7 @@ pub async fn remove_agent_for_sponsor(
             let (space, member) =
                 locked_removal_target(write, caller, space, agent, input.sponsor.as_deref())
                     .await?;
-            let input = AgentDepartureInput {
+            let departure = AgentDepartureInput {
                 agent_id: agent.into(),
                 space_id: Some(space.id.clone()),
                 cause: "agent_removed".into(),
@@ -226,7 +277,7 @@ pub async fn remove_agent_for_sponsor(
                 now: super::time::now_millis()?,
             };
             let effects = if confirm && member.state != "removed" {
-                let effects = end_agent_work(write, &caller.tenant_id, &input).await?;
+                let effects = end_agent_work(write, &caller.tenant_id, &departure).await?;
                 write.record_metadata(
                     crate::WriteOperation::RemoveAgent,
                     &caller.tenant_id,
@@ -236,7 +287,7 @@ pub async fn remove_agent_for_sponsor(
                         Some(require_stored_id(&space.id)?),
                     )],
                     BTreeMap::from([
-                        ("cause".into(), serde_json::json!(input.cause)),
+                        ("cause".into(), serde_json::json!(departure.cause)),
                         (
                             "effects".into(),
                             serde_json::to_value(&effects).map_err(anyhow::Error::from)?,
@@ -246,9 +297,9 @@ pub async fn remove_agent_for_sponsor(
                 effects
             } else {
                 write.finish_without_record();
-                preview_agent_departure(write.transaction(), &caller.tenant_id, &input).await?
+                preview_agent_departure(write.transaction(), &caller.tenant_id, &departure).await?
             };
-            Ok::<_, AgentMembershipError>(AgentRemoval {
+            Ok(AgentRemoval {
                 outcome: if confirm { "done" } else { "preview" }.into(),
                 agent: crate::AgentIdentity {
                     id: agent.into(),
@@ -493,7 +544,7 @@ async fn locked_removal_target(
     space: &str,
     agent: &str,
     sponsor: Option<&str>,
-) -> Result<(super::SpaceIdentity, member::Model), AgentMembershipError> {
+) -> Result<(super::SpaceIdentity, member::Model), RemoveAgentStep> {
     if let Some(sponsor) = sponsor {
         return locked_sponsored_removal(write, caller, space, agent, sponsor).await;
     }
@@ -527,7 +578,7 @@ async fn locked_removal_target(
             super::SpaceRole::Admin | super::SpaceRole::Owner
         )
     {
-        return Err(crate::SpaceAccessError::PermissionRequired.into());
+        return Err(AgentMembershipError::from(crate::SpaceAccessError::PermissionRequired).into());
     }
     Ok((authorized.into(), member))
 }
@@ -586,10 +637,13 @@ async fn locked_sponsored_removal(
     space: &str,
     agent: &str,
     sponsor: &str,
-) -> Result<(super::SpaceIdentity, member::Model), AgentMembershipError> {
+) -> Result<(super::SpaceIdentity, member::Model), RemoveAgentStep> {
     let agent = stored_id(agent).ok_or(AgentMembershipError::NotFound)?;
     // Refresh and lock the actor's org link before space_person/space/member locks.
     let fresh_caller = refresh_locked_caller(write, caller).await?;
+    if fresh_caller.org_role != caller.org_role {
+        return Err(RemoveAgentStep::RefreshRole(fresh_caller.org_role));
+    }
     write
         .access()
         .handle()
@@ -616,36 +670,42 @@ async fn locked_sponsored_removal(
     .map_err(anyhow::Error::from)?
     .ok_or(AgentMembershipError::NotFound)?;
     if sponsor != person.id && sponsor != person.username {
-        return Err(AgentMembershipError::NotFound);
+        return Err(AgentMembershipError::NotFound.into());
     }
-    if !write
-        .state()
-        .permissions(write.transaction(), &fresh_caller)
-        .await?
-        .iter()
-        .any(|permission| permission == "manage_agents")
-    {
-        let sentence = sponsored_removal_words(
-            write,
-            &fresh_caller,
-            &member,
-            person.name,
-            space.name.clone(),
-        )
+    require_sponsored_removal_permission(write, &fresh_caller, &member, person.name, &space.name)
         .await?;
-        return Err(crate::CallerError::Refused(
-            crate::Refusal::builder()
-                .kind(crate::RefusalKind::Rule)
-                .code("access.role_not_allowed")
-                .sentence(sentence)
-                .build(),
-        )
-        .into());
-    }
     Ok((
         super::spaces::space_identity(write.transaction(), &space.id.to_string()).await?,
         member,
     ))
+}
+
+async fn require_sponsored_removal_permission(
+    write: &Write<'_>,
+    caller: &Caller,
+    member: &member::Model,
+    sponsor: String,
+    space: &str,
+) -> Result<(), AgentMembershipError> {
+    if write
+        .state()
+        .permissions(write.transaction(), caller)
+        .await?
+        .iter()
+        .any(|permission| permission == "manage_agents")
+    {
+        return Ok(());
+    }
+    let sentence =
+        sponsored_removal_words(write, caller, member, sponsor, space.to_owned()).await?;
+    Err(crate::CallerError::Refused(
+        crate::Refusal::builder()
+            .kind(crate::RefusalKind::Rule)
+            .code("access.role_not_allowed")
+            .sentence(sentence)
+            .build(),
+    )
+    .into())
 }
 
 async fn sponsored_removal_words(

@@ -268,9 +268,42 @@ struct TaskReadPolicy {
     entered_list_spaces: Arc<Notify>,
     resume_list_spaces: Arc<Notify>,
     admin_only_create_space: Arc<AtomicBool>,
+    deny_admin_sponsored_controls: Arc<AtomicBool>,
     hold_create_space: Arc<AtomicBool>,
     entered_create_space: Arc<Notify>,
     resume_create_space: Arc<Notify>,
+}
+
+impl TaskReadPolicy {
+    fn role_refusal(&self, call: &CallContext<'_>) -> Option<Allowance> {
+        if matches!(
+            call.operation,
+            CallOperation::Write(WriteOperation::DisconnectAgent | WriteOperation::RemoveAgent)
+        ) && self.deny_admin_sponsored_controls.load(Ordering::SeqCst)
+            && call.caller.org_role == Some(lorebay_core::OrgRole::Admin)
+        {
+            return Some(Allowance::Refused(
+                lorebay_core::Refusal::builder()
+                    .kind(lorebay_core::RefusalKind::Rule)
+                    .code("test.admin_control_refused")
+                    .sentence("Admins may not run sponsored controls.")
+                    .build(),
+            ));
+        }
+        if call.operation == CallOperation::Write(WriteOperation::CreateSpace)
+            && self.admin_only_create_space.load(Ordering::SeqCst)
+            && call.caller.org_role != Some(lorebay_core::OrgRole::Admin)
+        {
+            return Some(Allowance::Refused(
+                lorebay_core::Refusal::builder()
+                    .kind(lorebay_core::RefusalKind::Rule)
+                    .code("access.role_not_allowed")
+                    .sentence("Only admins may create spaces.")
+                    .build(),
+            ));
+        }
+        None
+    }
 }
 
 impl CallerPolicy for TaskReadPolicy {
@@ -305,17 +338,8 @@ impl CallerPolicy for TaskReadPolicy {
                 self.entered_create_space.notify_one();
                 self.resume_create_space.notified().await;
             }
-            if call.operation == CallOperation::Write(WriteOperation::CreateSpace)
-                && self.admin_only_create_space.load(Ordering::SeqCst)
-                && call.caller.org_role != Some(lorebay_core::OrgRole::Admin)
-            {
-                return Ok(Allowance::Refused(
-                    lorebay_core::Refusal::builder()
-                        .kind(lorebay_core::RefusalKind::Rule)
-                        .code("access.role_not_allowed")
-                        .sentence("Only admins may create spaces.")
-                        .build(),
-                ));
+            if let Some(refused) = self.role_refusal(call) {
+                return Ok(refused);
             }
             if let CallTarget::Object(lorebay_core::TargetKind::Task, id) = call.target {
                 self.calls
@@ -1289,8 +1313,8 @@ async fn run_sponsored_control_refusal(
     auth: &lorebay_auth::AuthState,
     actor: &VerifiedCaller,
     op: WriteOperation,
-    space_id: &str,
-    target_id: &str,
+    (space_id, target_id): (&str, &str),
+    expected_code: &str,
 ) -> Result<()> {
     let problem = if op == WriteOperation::DisconnectAgent {
         lorebay_auth::disconnect_agent_for_sponsor(auth, actor, target_id, true, Some("alice"))
@@ -1312,14 +1336,14 @@ async fn run_sponsored_control_refusal(
         .err()
         .and_then(|e| e.problem())
     }
-    .context("demoted admin control must fail")?;
+    .context("stale role sponsored control must fail")?;
     assert_eq!(
         (
             problem.code.code,
             problem.code.status,
             problem.code.exit_code
         ),
-        ("access.role_not_allowed", 403, 1)
+        (expected_code, 403, 1)
     );
     Ok(())
 }
@@ -1354,11 +1378,19 @@ fn space_creation_record_count(harness: &AuthHarness) -> usize {
         .count()
 }
 
+struct SponsoredControlSeed {
+    accounts: lorebay_auth::AuthState,
+    bob: Value,
+    people_path: String,
+    stale_admin_bob: VerifiedCaller,
+    stale_member_bob: VerifiedCaller,
+}
+
 async fn seed_demoted_admin_bob(
     harness: &AuthHarness,
     auth: &lorebay_auth::AuthState,
     alice: &Value,
-) -> Result<(lorebay_auth::AuthState, Value, String, VerifiedCaller)> {
+) -> Result<SponsoredControlSeed> {
     let bob = cli_sign_in(auth, "bob").await?;
     let mut accounts = auth.clone();
     accounts.people_source = lorebay_auth::PeopleSource::Accounts;
@@ -1379,16 +1411,27 @@ async fn seed_demoted_admin_bob(
     let bob_caller = token_caller(auth, token(&bob)?, "org-a").await?;
     let people_path = format!("/namespaces/org-a/people/{}", bob_caller.person_id);
     set_org_person_role(&accounts, token(alice)?, &people_path, "admin").await?;
-    let stale_bob = verified(auth, token(&bob)?).await?;
+    let stale_admin_bob = verified(auth, token(&bob)?).await?;
     assert_eq!(
-        stale_bob.library_caller().org_role,
+        stale_admin_bob.library_caller().org_role,
         Some(lorebay_core::OrgRole::Admin)
     );
     set_org_person_role(&accounts, token(alice)?, &people_path, "member").await?;
-    Ok((accounts, bob, people_path, stale_bob))
+    let stale_member_bob = verified(auth, token(&bob)?).await?;
+    assert_eq!(
+        stale_member_bob.library_caller().org_role,
+        Some(lorebay_core::OrgRole::Member)
+    );
+    Ok(SponsoredControlSeed {
+        accounts,
+        bob,
+        people_path,
+        stale_admin_bob,
+        stale_member_bob,
+    })
 }
 
-async fn assert_demoted_admin_race(
+async fn assert_sponsored_control_role_races(
     harness: &AuthHarness,
     (accounts, resolver): (
         &lorebay_auth::AuthState,
@@ -1399,25 +1442,53 @@ async fn assert_demoted_admin_race(
 ) -> Result<()> {
     let policy = Arc::new(TaskReadPolicy::default());
     let paused = harness.state_with_policy_and_resolver(policy.clone(), resolver)?;
-    for op in [WriteOperation::DisconnectAgent, WriteOperation::RemoveAgent] {
-        set_org_person_role(accounts, token(alice)?, people_path, "admin").await?;
-        let stale_bob = verified(&paused, token(bob)?).await?;
-        assert_eq!(
-            stale_bob.library_caller().org_role,
-            Some(lorebay_core::OrgRole::Admin)
-        );
-        policy.hold_list_spaces.store(true, Ordering::SeqCst);
-        let entered = policy.entered_list_spaces.notified();
-        tokio::pin!(entered);
-        let paused_auth = paused.clone();
-        let (tid, sp) = (target_id.to_owned(), space_id.to_owned());
-        let task = tokio::spawn(async move {
-            run_sponsored_control_refusal(&paused_auth, &stale_bob, op, &sp, &tid).await
-        });
-        timeout(Duration::from_secs(10), entered).await?;
-        set_org_person_role(accounts, token(alice)?, people_path, "member").await?;
-        policy.resume_list_spaces.notify_one();
-        timeout(Duration::from_secs(10), task).await???;
+    let transitions = [
+        (
+            "admin",
+            "member",
+            lorebay_core::OrgRole::Admin,
+            false,
+            "access.role_not_allowed",
+        ),
+        (
+            "member",
+            "admin",
+            lorebay_core::OrgRole::Member,
+            true,
+            "test.admin_control_refused",
+        ),
+    ];
+    for (start_role, end_role, expected_start_role, deny_admins, expected_code) in transitions {
+        policy
+            .deny_admin_sponsored_controls
+            .store(deny_admins, Ordering::SeqCst);
+        for op in [WriteOperation::DisconnectAgent, WriteOperation::RemoveAgent] {
+            set_org_person_role(accounts, token(alice)?, people_path, start_role).await?;
+            let stale_bob = verified(&paused, token(bob)?).await?;
+            assert_eq!(
+                stale_bob.library_caller().org_role,
+                Some(expected_start_role)
+            );
+            policy.hold_list_spaces.store(true, Ordering::SeqCst);
+            let entered = policy.entered_list_spaces.notified();
+            tokio::pin!(entered);
+            let paused_auth = paused.clone();
+            let (tid, sp) = (target_id.to_owned(), space_id.to_owned());
+            let task = tokio::spawn(async move {
+                run_sponsored_control_refusal(
+                    &paused_auth,
+                    &stale_bob,
+                    op,
+                    (&sp, &tid),
+                    expected_code,
+                )
+                .await
+            });
+            timeout(Duration::from_secs(10), entered).await?;
+            set_org_person_role(accounts, token(alice)?, people_path, end_role).await?;
+            policy.resume_list_spaces.notify_one();
+            timeout(Duration::from_secs(10), task).await???;
+        }
     }
     Ok(())
 }
@@ -1430,8 +1501,7 @@ async fn assert_demoted_admin_sponsored_controls(
     let resolver = lorebay_auth::caller_resolver(parts, lorebay_auth::WEB_API_SURFACE)?;
     let resolved_auth =
         harness.state_with_policy_and_resolver(Arc::new(AllowAll), resolver.clone())?;
-    let (accounts, bob, people_path, stale_bob) =
-        seed_demoted_admin_bob(harness, auth, alice).await?;
+    let seed = seed_demoted_admin_bob(harness, auth, alice).await?;
     let waiting = join(
         auth,
         token(target_conn)?,
@@ -1453,16 +1523,20 @@ async fn assert_demoted_admin_sponsored_controls(
         )
         .await?;
     let before_controls = control_record_count(harness);
-    for op in [WriteOperation::DisconnectAgent, WriteOperation::RemoveAgent] {
-        run_sponsored_control_refusal(&resolved_auth, &stale_bob, op, &prompt.space.id, target_id)
-            .await?;
-    }
+    assert_stale_role_control_refusals(
+        harness,
+        (&resolved_auth, &resolver),
+        &seed,
+        alice,
+        (&prompt.space.id, target_id),
+    )
+    .await?;
     if auth.database.connection().get_database_backend() == sea_orm::DbBackend::Postgres {
-        assert_demoted_admin_race(
+        assert_sponsored_control_role_races(
             harness,
-            (&accounts, resolver),
-            (alice, &bob),
-            (&people_path, &prompt.space.id, target_id),
+            (&seed.accounts, resolver),
+            (alice, &seed.bob),
+            (&seed.people_path, &prompt.space.id, target_id),
         )
         .await?;
     }
@@ -1481,6 +1555,46 @@ async fn assert_demoted_admin_sponsored_controls(
     .await?;
     assert_eq!(shown["state"], "connected");
     read_space(&resolved_auth.library, &selected_target, &prompt.space.id).await?;
+    Ok(())
+}
+
+async fn assert_stale_role_control_refusals(
+    harness: &AuthHarness,
+    (resolved_auth, resolver): (
+        &lorebay_auth::AuthState,
+        &Arc<dyn lorebay_core::CallerResolver>,
+    ),
+    seed: &SponsoredControlSeed,
+    alice: &Value,
+    target: (&str, &str),
+) -> Result<()> {
+    for op in [WriteOperation::DisconnectAgent, WriteOperation::RemoveAgent] {
+        run_sponsored_control_refusal(
+            resolved_auth,
+            &seed.stale_admin_bob,
+            op,
+            target,
+            "access.role_not_allowed",
+        )
+        .await?;
+    }
+    let deny_admin_policy = Arc::new(TaskReadPolicy::default());
+    deny_admin_policy
+        .deny_admin_sponsored_controls
+        .store(true, Ordering::SeqCst);
+    let deny_admin_auth =
+        harness.state_with_policy_and_resolver(deny_admin_policy, resolver.clone())?;
+    set_org_person_role(&seed.accounts, token(alice)?, &seed.people_path, "admin").await?;
+    for op in [WriteOperation::DisconnectAgent, WriteOperation::RemoveAgent] {
+        run_sponsored_control_refusal(
+            &deny_admin_auth,
+            &seed.stale_member_bob,
+            op,
+            target,
+            "test.admin_control_refused",
+        )
+        .await?;
+    }
     Ok(())
 }
 
