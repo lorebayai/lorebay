@@ -67,8 +67,8 @@ const SIGNED_OUT_REASON: &str = "signed_out";
 pub(crate) enum LoginError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("This tool connection ended: {reason}. Connect the tool again.")]
-    AgentSignInEnded { reason: String },
+    #[error("{sentence}")]
+    AgentSignInEnded { reason: String, sentence: String },
     #[error("{0}")]
     AgentSponsorDeparted(String),
     #[error("{}", format_cli_sign_in_ended(device, *reason, host))]
@@ -95,7 +95,9 @@ impl From<AccessError> for LoginError {
     fn from(error: AccessError) -> Self {
         match error {
             AccessError::AgentSponsorDeparted(sentence) => Self::AgentSponsorDeparted(sentence),
-            AccessError::AgentEnded(reason) => Self::AgentSignInEnded { reason },
+            AccessError::AgentEnded { reason, sentence } => {
+                Self::AgentSignInEnded { reason, sentence }
+            }
             AccessError::AccountDeleted => Self::AccountDeleted,
             AccessError::Database(error) => Self::Database(error),
             AccessError::Internal(error) => Self::Internal(error),

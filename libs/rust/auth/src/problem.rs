@@ -130,7 +130,9 @@ impl From<AccessError> for AuthProblem {
             AccessError::AgentSponsorDeparted(sentence) => {
                 CallerError::AgentSponsorDeparted(sentence).into()
             }
-            AccessError::AgentEnded(reason) => CallerError::AgentSignInEnded { reason }.into(),
+            AccessError::AgentEnded { reason, sentence } => {
+                CallerError::AgentSignInEnded { reason, sentence }.into()
+            }
             AccessError::AccountDeleted => account_deleted().into(),
             AccessError::Tenant(error) => error.into(),
             AccessError::Unauthorized => Self::unauthorized(),
@@ -182,8 +184,8 @@ impl From<LoginError> for AuthProblem {
             LoginError::AgentSponsorDeparted(sentence) => {
                 CallerError::AgentSponsorDeparted(sentence).into()
             }
-            LoginError::AgentSignInEnded { reason } => {
-                CallerError::AgentSignInEnded { reason }.into()
+            LoginError::AgentSignInEnded { reason, sentence } => {
+                CallerError::AgentSignInEnded { reason, sentence }.into()
             }
             LoginError::AccountDeleted => account_deleted().into(),
             LoginError::CliSignInEnded { .. } => Problem::builder()

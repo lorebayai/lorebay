@@ -57,7 +57,7 @@ pub(crate) enum SessionError {
 impl From<AccessError> for SessionError {
     fn from(error: AccessError) -> Self {
         match error {
-            AccessError::AgentEnded(reason) => {
+            AccessError::AgentEnded { reason, .. } => {
                 Self::Internal(anyhow::anyhow!("This tool connection ended: {reason}"))
             }
             AccessError::AccountDeleted => Self::AccountDeleted,

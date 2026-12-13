@@ -1,8 +1,16 @@
+use std::slice::from_ref;
+
+use chrono::{DateTime, FixedOffset, Utc};
+use lorebay_core::{TenantError, person_by_id, tenants_by_id};
 use sea_orm::{DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::access::AccessError;
+use crate::entity::{agent, agent_sign_in};
+use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
+use crate::repository::agent_sign_in_agent::AgentSignInAgentRepository;
 use crate::repository::consent_hand_off::ConsentHandOffRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
@@ -53,4 +61,109 @@ pub(crate) async fn end_connections(
         .build()
         .end_by_ids(ids, ending)
         .await
+}
+
+pub(super) async fn person_name(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    id: Option<Uuid>,
+    fallback: &str,
+) -> Result<String, AccessError> {
+    let Some(id) = id else {
+        return Ok(fallback.to_owned());
+    };
+    match person_by_id(transaction, tenant, &id.to_string()).await {
+        Ok(Some(person)) => Ok(person.name),
+        Ok(None) | Err(TenantError::NotFound) => Ok(fallback.to_owned()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(super) async fn sign_in_ended_sentence(
+    transaction: &DatabaseTransaction,
+    sign_in: &agent_sign_in::Model,
+    disconnect_days: u64,
+) -> Result<String, AccessError> {
+    let tenant = sign_in.tenant_id.to_string();
+    let sponsor = person_name(
+        transaction,
+        &tenant,
+        Some(sign_in.sponsor_person_id),
+        "your sponsor",
+    )
+    .await?;
+    let reconnect =
+        format!("Ask {sponsor} to reconnect it; nothing you do is recorded in Lorebay until then.");
+    let reason = sign_in.end_reason.as_deref();
+    match reason {
+        Some("disconnected" | "agent_disconnected") => {
+            let at = sign_in
+                .ended_at
+                .ok_or_else(|| DbErr::Type("Missing stored agent sign-in end time".into()))?;
+            let actor = person_name(transaction, &tenant, sign_in.end_actor_id, "Lorebay").await?;
+            let time = at.with_timezone(&Utc).format("%H:%M UTC");
+            if reason == Some("agent_disconnected")
+                && let Some(link) = AgentSignInAgentRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .history_in_connection(sign_in.tenant_id, sign_in.id)
+                    .await?
+                    .into_iter()
+                    .find(|link| link.ended_at == Some(at))
+            {
+                let agent = AgentRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .by_ids(sign_in.tenant_id, &[link.agent_id])
+                    .await?
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| DbErr::Type("Missing agent for ended sign-in link".into()))?;
+                let tenant = tenants_by_id(transaction, from_ref(&tenant))
+                    .await?
+                    .remove(&tenant)
+                    .ok_or(AccessError::Unauthorized)?;
+                return Ok(format!(
+                    "{actor} disconnected {} from {} at {time}. To come back, {sponsor} reconnects Lorebay in this tool, then pastes a join prompt.",
+                    agent.name, tenant.name
+                ));
+            }
+            Ok(format!(
+                "{actor} disconnected this tool at {time}. {reconnect}"
+            ))
+        }
+        Some("unused") => Ok(format!(
+            "This tool went unused for {disconnect_days} days, so Lorebay disconnected it. {reconnect}"
+        )),
+        Some("refresh_reused" | "code_replayed") => Ok(format!(
+            "Lorebay disconnected this tool because its credentials were used again after being replaced. {reconnect}"
+        )),
+        _ => Err(DbErr::Type("Invalid stored agent sign-in end reason".into()).into()),
+    }
+}
+
+pub(super) async fn agent_disconnected_sentence(
+    transaction: &DatabaseTransaction,
+    agent: &agent::Model,
+    by: Option<Uuid>,
+    at: DateTime<FixedOffset>,
+) -> Result<String, AccessError> {
+    let tenant = agent.tenant_id.to_string();
+    let actor = person_name(transaction, &tenant, by, "Lorebay").await?;
+    let sponsor = person_name(
+        transaction,
+        &tenant,
+        Some(agent.sponsor_person_id),
+        "your sponsor",
+    )
+    .await?;
+    let namespace = tenants_by_id(transaction, from_ref(&tenant))
+        .await?
+        .remove(&tenant)
+        .ok_or(AccessError::Unauthorized)?;
+    let time = at.with_timezone(&Utc).format("%H:%M UTC");
+    Ok(format!(
+        "{actor} disconnected {} from {} at {time}. To come back, {sponsor} pastes a join prompt into this chat.",
+        agent.name, namespace.name
+    ))
 }

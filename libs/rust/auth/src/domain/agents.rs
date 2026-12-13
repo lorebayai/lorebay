@@ -41,6 +41,7 @@ pub(crate) struct Agent {
     pub id: String,
     pub name: String,
     pub state: String,
+    pub disconnected: Option<Ending>,
     pub sponsor: String,
     pub vendor: AgentVendor,
     pub refusal: Option<String>,
@@ -456,6 +457,14 @@ fn project_agent(
         id: agent.id.to_string(),
         name: agent.name,
         state: state.into(),
+        disconnected: agent
+            .disconnected_at
+            .zip(agent.disconnect_cause)
+            .map(|(at, reason)| Ending {
+                at: ApiTime(at.with_timezone(&chrono::Utc)),
+                reason,
+                actor: agent.disconnected_by.map(|id| id.to_string()),
+            }),
         sponsor: agent.sponsor_person_id.to_string(),
         vendor: AgentVendor {
             code: agent.vendor_code,

@@ -45,13 +45,26 @@ impl<C: ConnectionTrait> AgentSignInAgentRepository<'_, C> {
             .await
     }
 
-    pub async fn end_agent(&self, tenant: Uuid, agent: Uuid, at: i64) -> Result<(), DbErr> {
-        self.end_agents(tenant, &[agent], at).await
+    pub async fn end_agent(
+        &self,
+        tenant: Uuid,
+        agent: Uuid,
+        at: i64,
+        by: Option<Uuid>,
+    ) -> Result<(), DbErr> {
+        self.end_agents(tenant, &[agent], at, by).await
     }
 
-    pub async fn end_agents(&self, tenant: Uuid, agents: &[Uuid], at: i64) -> Result<(), DbErr> {
+    pub async fn end_agents(
+        &self,
+        tenant: Uuid,
+        agents: &[Uuid],
+        at: i64,
+        by: Option<Uuid>,
+    ) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(Column::EndedAt, Expr::value(stored_time(at)?))
+            .col_expr(Column::EndedBy, Expr::value(by))
             .col_expr(Column::UpdatedAt, Expr::value(stored_time(at)?))
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::AgentId.is_in(agents.iter().copied()))

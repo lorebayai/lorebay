@@ -8,6 +8,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- **Breaking:** Agent records include `disconnected`, with who disconnected
+  the agent, why and when. An ended link between an agent and a connection
+  keeps who ended the link after the agent comes back through another
+  connection.
+- For a disconnected agent, `lorebay agent show` displays a single-line
+  `Disconnected` field with the time, the actor (or Lorebay if none is
+  recorded), and the reason.
 - MCP `create_space` creates a space for the named agent's sponsor, makes
   that person Owner and admits the agent at the space's agent role. The
   response includes session start and a canonical address; `short_link`
@@ -165,6 +172,15 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** `agent_sign_in.ended` and `agent.disconnected` answer with
+  a message for the cause. Manual disconnections give the actor and time in
+  `HH:MM UTC` and explain how the sponsor can reconnect the tool or rejoin
+  the agent. If the connection ended with its only agent, the sponsor
+  reconnects the tool and pastes a join prompt. If the connection stays
+  live, the sponsor pastes a join prompt into the current chat. Refusals for
+  inactivity and reuse of replaced credentials explain the cause and ask
+  the sponsor to reconnect. Deleting the sponsor's account produces the
+  sponsor-left message.
 - **Breaking:** Agents with no active space receive 403 `agent.no_space`
   for ordinary work. Session start, own status, joins, MCP space creation
   and Host tools remain available. The first call after the last space's
@@ -578,6 +594,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
+- Unreleased Web API routes return `agent_sign_in.ended` for an agent
+  whose sponsor left or was removed, replacing `server.internal`.
 - Named-agent joins, renames and lead decisions emit their specified audit
   events; failed and consent-only attempts are not recorded as joins.
 - Removal endings notify sponsors of agent disconnections, keep link
@@ -639,6 +657,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `CallerError::AgentDisconnected` carries its sentence, and
+  `CallerError::AgentSignInEnded` gains `sentence`.
+- **Breaking:** `caller_resolver` requires `AgentSignInTimers` in `Parts`.
+- **Breaking:** The agents create migration adds `agent.disconnected_by`,
+  `agent.disconnect_cause` and `agent_sign_in_agent.ended_by`, with checks
+  for valid disconnection and link ending records.
 - `lorebay-config` adds `process_environment(prefix)`, which collects process
   variables whose names start with `<prefix>__` in any ASCII case for
   `SectionSources::environment`. It returns `SectionsError::Invalid` naming

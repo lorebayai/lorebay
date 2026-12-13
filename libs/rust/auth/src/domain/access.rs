@@ -1,7 +1,8 @@
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
-    AgentIdentity, OrgRole, Person, Tenant, TenantError, TenantKind, lock_tenant_for_write,
-    person_by_id, person_matches_identity, require_live_tenant, tenants_by_id,
+    AgentIdentity, OrgRole, Person, ServerWords, Tenant, TenantError, TenantKind,
+    lock_tenant_for_write, person_by_id, person_matches_identity, require_live_tenant,
+    tenants_by_id,
 };
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseTransaction, DbErr};
@@ -10,7 +11,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::account_deletion::refuse_deleted_account;
+use super::agent_ending::sign_in_ended_sentence;
 use super::token::{Claims, TokenKind};
+use crate::AgentSignInTimers;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{account_person, agent_sign_in};
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -20,8 +23,8 @@ use crate::repository::{account::AccountRepository, account_person::AccountPerso
 pub(crate) enum AccessError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("This tool connection ended: {0}. Connect the tool again.")]
-    AgentEnded(String),
+    #[error("{sentence}")]
+    AgentEnded { reason: String, sentence: String },
     #[error("{0}")]
     AgentSponsorDeparted(String),
     #[error(transparent)]
@@ -168,8 +171,8 @@ pub(crate) async fn verify_agent(
     database: &lorebay_database::Database,
     claims: Claims,
     clock: &dyn Clock,
-    timers: &crate::AgentSignInTimers,
-    words: &lorebay_core::ServerWords,
+    timers: &AgentSignInTimers,
+    words: &ServerWords,
 ) -> Result<AgentCaller, AccessError> {
     let (account_id, sign_in_id) = agent_token_ids(&claims)?;
     let transaction = database.begin_write().await?;
@@ -194,11 +197,8 @@ pub(crate) async fn verify_agent(
         .await?
         .ok_or(AccessError::Unauthorized)?;
     let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
-    if let Some(reason) = sign_in.end_reason.clone() {
-        if matches!(reason.as_str(), "removed" | "left") {
-            return Err(departed_sponsor(&transaction, &sign_in, &reason, words).await?);
-        }
-        return Err(AccessError::AgentEnded(reason));
+    if sign_in.ended_at.is_some() {
+        return Err(ended_sign_in_error(&transaction, &sign_in, timers, words).await?);
     }
     if wire_time(sign_in.refresh_expires_at) <= now {
         return Err(AccessError::Unauthorized);
@@ -376,6 +376,31 @@ pub(super) async fn account_has_active_person(
         return Ok(false);
     };
     person_matches_identity(connection, &link.person_id.to_string(), None).await
+}
+
+pub(crate) async fn ended_sign_in_error(
+    transaction: &DatabaseTransaction,
+    sign_in: &agent_sign_in::Model,
+    timers: &AgentSignInTimers,
+    words: &ServerWords,
+) -> Result<AccessError, AccessError> {
+    const SECONDS_PER_DAY: u64 = 86_400;
+
+    let reason = sign_in
+        .end_reason
+        .as_deref()
+        .ok_or_else(|| DbErr::Type("Missing stored agent sign-in end reason".into()))?;
+    match reason {
+        "removed" | "left" => departed_sponsor(transaction, sign_in, reason, words).await,
+        "account_deleted" => departed_sponsor(transaction, sign_in, "left", words).await,
+        _ => {
+            let disconnect_days = timers.disconnect.as_secs() / SECONDS_PER_DAY;
+            Ok(AccessError::AgentEnded {
+                reason: reason.into(),
+                sentence: sign_in_ended_sentence(transaction, sign_in, disconnect_days).await?,
+            })
+        }
+    }
 }
 
 async fn departed_sponsor(

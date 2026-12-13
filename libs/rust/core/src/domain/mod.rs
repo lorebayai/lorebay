@@ -62,8 +62,8 @@ pub enum CliSignInEndReason {
 pub enum CallerError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("This agent is disconnected. Join again with a new tool connection.")]
-    AgentDisconnected,
+    #[error("{0}")]
+    AgentDisconnected(String),
     #[error("{0}")]
     AgentNoSpace(String),
     #[error("Not found")]
@@ -72,8 +72,8 @@ pub enum CallerError {
     AgentNotNamed,
     #[error("An agent is required")]
     AgentRequired,
-    #[error("This tool connection ended: {reason}. Connect the tool again.")]
-    AgentSignInEnded { reason: String },
+    #[error("{sentence}")]
+    AgentSignInEnded { reason: String, sentence: String },
     #[error("{0}")]
     AgentSponsorDeparted(String),
     #[error("{}", format_cli_sign_in_ended(device, *reason, host))]
@@ -112,7 +112,7 @@ impl CallerError {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED_CODE,
             Self::AgentRequired => "task.agent_only",
-            Self::AgentDisconnected => "agent.disconnected",
+            Self::AgentDisconnected(_) => "agent.disconnected",
             Self::AgentNoSpace(_) => "agent.no_space",
             Self::AgentNotNamed => "agent.not_named",
             Self::AgentNotFound => "not_found.generic",

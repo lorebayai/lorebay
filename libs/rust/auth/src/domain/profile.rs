@@ -60,7 +60,7 @@ impl From<AccessError> for ProfileError {
             AccessError::AgentSponsorDeparted(sentence) => {
                 Self::Unavailable(anyhow::anyhow!(sentence))
             }
-            AccessError::AgentEnded(reason) => {
+            AccessError::AgentEnded { reason, .. } => {
                 Self::Unavailable(anyhow::anyhow!("This tool connection ended: {reason}"))
             }
             AccessError::AccountDeleted => Self::AccountDeleted,

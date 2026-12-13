@@ -170,15 +170,25 @@ fn control_description(body: &Value) -> String {
 }
 
 fn agent_output(body: Value) -> Outcome {
-    let fields = Fields::builder()
-        .values(vec![
-            Field::SingleLine("ID", body["id"].as_str().unwrap_or_default().into()),
-            Field::SingleLine("Name", body["name"].as_str().unwrap_or_default().into()),
-            Field::SingleLine("State", body["state"].as_str().unwrap_or_default().into()),
-            Field::Multiline("Connections", connection_lines(&body["sign_ins"])),
-        ])
-        .build();
-    Outcome::new(body, fields)
+    let mut fields = vec![
+        Field::SingleLine("ID", body["id"].as_str().unwrap_or_default().into()),
+        Field::SingleLine("Name", body["name"].as_str().unwrap_or_default().into()),
+        Field::SingleLine("State", body["state"].as_str().unwrap_or_default().into()),
+    ];
+    if let Some(disconnected) = body.get("disconnected").filter(|value| value.is_object()) {
+        let at = disconnected["at"].as_str().unwrap_or_default();
+        let actor = disconnected["actor"].as_str().unwrap_or("Lorebay");
+        let reason = disconnected["reason"].as_str().unwrap_or_default();
+        fields.push(Field::SingleLine(
+            "Disconnected",
+            format!("{at} by {actor}, {reason}"),
+        ));
+    }
+    fields.push(Field::Multiline(
+        "Connections",
+        connection_lines(&body["sign_ins"]),
+    ));
+    Outcome::new(body, Fields::builder().values(fields).build())
 }
 
 fn connection_lines(value: &Value) -> String {

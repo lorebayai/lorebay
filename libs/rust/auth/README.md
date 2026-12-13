@@ -35,7 +35,7 @@ setup links (`closed` refuses); provider calls run outside transactions.
 and `Arc<dyn Clock>`, plus `AgentSignInTimers`. It checks local token kinds,
 audiences and bound tenant. `Identity` matches `identity.issuers` token issuer,
 subject and session ID to a linked account and live recorded session.
-`caller_resolver(&Parts, Surface)` needs `TokenVerifier`, `Bases`,
+`caller_resolver(&Parts, Surface)` needs `TokenVerifier`, `Bases`, `AgentSignInTimers`,
 `DatabaseConnection` and `OrgTenant` (or `Identity`); `verify_web_api_bearer`
 checks Web API tokens without a tenant. Tokens need the API base for
 `WEB_API_SURFACE` or MCP base for `MCP_SURFACE` (agents only). Browser tokens

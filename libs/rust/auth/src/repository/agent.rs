@@ -1,4 +1,3 @@
-use crate::domain::stored::stored_time;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
@@ -6,6 +5,8 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::agent_ending::AgentEnding;
+use crate::domain::stored::stored_time;
 use crate::entity::agent::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -73,11 +74,14 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         &self,
         tenant: Uuid,
         account: Option<Uuid>,
-        at: i64,
+        ending: &AgentEnding,
     ) -> Result<Vec<Model>, DbErr> {
+        let at = stored_time(ending.at)?;
         let mut query = Entity::update_many()
-            .col_expr(Column::UpdatedAt, Expr::value(stored_time(at)?))
-            .col_expr(Column::DisconnectedAt, Expr::value(stored_time(at)?))
+            .col_expr(Column::UpdatedAt, Expr::value(at))
+            .col_expr(Column::DisconnectedAt, Expr::value(at))
+            .col_expr(Column::DisconnectedBy, Expr::value(ending.actor))
+            .col_expr(Column::DisconnectCause, Expr::value(ending.reason.as_str()))
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::DisconnectedAt.is_null());
         if let Some(account) = account {

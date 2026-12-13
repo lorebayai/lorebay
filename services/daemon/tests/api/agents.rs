@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
@@ -7,10 +8,10 @@ use url::Url;
 
 use crate::authorization::read_request;
 use crate::helpers::{
-    AuthorizedAgent, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_TIMEOUT, agent_path,
-    agents_path, assert_problem, authorize_for, authorize_for_client, authorize_for_client_with,
-    create_space, list_page, list_response, login, named_agent_id, namespace_path, two_people,
-    walk,
+    AuthorizedAgent, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME,
+    agent_path, agents_path, assert_problem, authorize_for, authorize_for_client,
+    authorize_for_client_with, create_space, list_page, list_response, login, named_agent_id,
+    namespace_path, two_people, walk,
 };
 
 #[tokio::test]
@@ -87,7 +88,7 @@ async fn register_own_agent_clients(server: &Server) -> (String, String, String)
 }
 
 fn assert_listed_agent_metadata(agent: &Value, (shared, alice_only, bob_only): (&str, &str, &str)) {
-    assert_eq!(agent.as_object().unwrap().len(), 7);
+    assert_eq!(agent.as_object().unwrap().len(), 8);
     let (expected_client, expected_tool, expected_vendor, expected_posts, expected_source) =
         match agent["name"].as_str().unwrap() {
             "Shared name" => (
@@ -192,9 +193,12 @@ async fn list_agents_returns_next_page_when_cursor_is_given() {
 async fn disconnect_agent_ends_agent_sign_in() {
     let server = Server::start().await;
     let person = server.tokens().await;
+    let people = list_page(&server, &person, &namespace_path("/people"), &[]).await;
+    let sponsor_id = people["items"][0]["id"].as_str().unwrap();
+    let sponsor_name = TEST_USERNAME;
+    let org = "Team";
     let name = "Build agent / home? #+%";
     let agent = server.authorize_agent(name).await;
-    let access = agent.tokens["access_token"].as_str();
     assert_eq!(agent.tokens["expires_in"], 900);
     assert_contract_person_required(
         list_response(&agents_path(), &server, &agent.tokens, &[]).await,
@@ -212,21 +216,29 @@ async fn disconnect_agent_ends_agent_sign_in() {
     assert_eq!(body["outcome"], "done");
     assert_eq!(body["agent"]["state"], "disconnected");
     assert!(body["agent"]["sign_ins"].is_array());
-    assert_problem(
-        server
-            .json(Method::GET, &agents_path(), Value::Null, access)
-            .await,
+    let refused = assert_problem(
+        list_response(&agents_path(), &server, &agent.tokens, &[]).await,
         StatusCode::UNAUTHORIZED,
         "agent_sign_in.ended",
     )
     .await;
     assert_invalid_refresh(&server, &agent).await;
-    assert_eq!(
-        names(&list_page(&server, &person, &agents_path(), &[]).await),
-        json!([name])
-    );
     let retained = list_page(&server, &person, &agents_path(), &[]).await;
-    assert_eq!(retained["items"][0]["state"], "disconnected");
+    assert_eq!(names(&retained), json!([name]));
+    let listed = &retained["items"][0];
+    assert_eq!(listed["state"], "disconnected");
+    assert_eq!(listed["disconnected"]["actor"], sponsor_id);
+    assert_eq!(listed["disconnected"]["reason"], "disconnected");
+    let ended_at = listed["sign_ins"][0]["ending"]["at"].as_str().unwrap();
+    let ended_at = DateTime::parse_from_rfc3339(ended_at)
+        .unwrap()
+        .with_timezone(&Utc);
+    let time = ended_at.format("%H:%M UTC");
+    let detail = format!(
+        "{sponsor_name} disconnected {name} from {org} at {time}. To come back, \
+         {sponsor_name} reconnects Lorebay in this tool, then pastes a join prompt."
+    );
+    assert_eq!(refused["detail"], detail);
     assert_eq!(
         revoke(&server, name, person["access_token"].as_str())
             .await
@@ -378,8 +390,12 @@ async fn list_agents_fails_when_caller_is_agent() {
 
 #[tokio::test]
 async fn list_agents_retains_history_when_connection_has_expired() {
-    let server =
-        Server::configured(|config| config["credential_cleanup_interval_seconds"] = json!(1)).await;
+    let disconnect_days = 60;
+    let server = Server::configured(|config| {
+        config["credential_cleanup_interval_seconds"] = json!(1);
+        config["timers"]["sign_in_disconnect"] = json!(format!("{disconnect_days}d"));
+    })
+    .await;
     let person = server.tokens().await;
     let agent = server.authorize_agent("Build agent").await;
     assert_eq!(
@@ -400,12 +416,19 @@ async fn list_agents_retains_history_when_connection_has_expired() {
     })
     .await
     .unwrap();
-    assert_problem(
+    let refused = assert_problem(
         list_response(&agents_path(), &server, &agent.tokens, &[]).await,
         StatusCode::UNAUTHORIZED,
         "agent_sign_in.ended",
     )
     .await;
+    assert_eq!(
+        refused["detail"],
+        format!(
+            "This tool went unused for {disconnect_days} days, so Lorebay disconnected it. \
+             Ask {TEST_USERNAME} to reconnect it; nothing you do is recorded in Lorebay until then."
+        )
+    );
     assert_invalid_refresh(&server, &agent).await;
     let replacement = authorize_for_client(&server, &agent.client_id, &person).await;
     assert_ne!(

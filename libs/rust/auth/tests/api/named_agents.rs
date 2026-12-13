@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
+use chrono::{DateTime, Utc};
 use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, NewSpace,
     PageOptions, SpaceJoinPrompt, SpaceRole, WaitingRequestFilters, WriteOperation,
@@ -1144,40 +1145,57 @@ async fn reconnect_shared_agent(
     (person, browser): (&Value, &Value),
     (first, prompt): (&Value, &SpaceJoinPrompt),
 ) -> Result<()> {
-    let beta = start(auth, token(first)?, "").await?["agent"]["id"]
+    let org = "org-a";
+    let name = "Beta";
+    let person = token(person)?;
+    let first = token(first)?;
+    let owner = token_caller(auth, person, org).await?;
+    let started = start(auth, first, "").await?;
+    let beta = started["agent"]["id"].as_str().context("beta ID")?;
+    let sponsor = started["sponsor"]["name"]
         .as_str()
-        .context("beta")?
-        .to_owned();
-    response_json(
-        auth_request(
-            auth,
-            Method::POST,
-            &format!("/namespaces/org-a/agents/{beta}/disconnect"),
-            json!({"confirm":true}),
-            Some(token(person)?),
-        )
-        .await?,
+        .context("sponsor name")?;
+    let path = format!("/namespaces/{org}/agents/{beta}");
+    let disconnect_path = format!("{path}/disconnect");
+    let body = json!({"confirm":true});
+    let response = auth_request(auth, Method::POST, &disconnect_path, body, Some(person)).await?;
+    response_json(response, StatusCode::OK).await?;
+    let ended = response_json(
+        auth_request(auth, Method::GET, &path, Value::Null, Some(person)).await?,
         StatusCode::OK,
     )
     .await?;
-    join(
-        auth,
-        token(first)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Beta",
-        StatusCode::CONFLICT,
+    assert_eq!(ended["disconnected"]["actor"], owner.person_id());
+    let disconnected_at = ended["disconnected"]["at"]
+        .as_str()
+        .context("agent disconnection time")?;
+    let disconnected_at = DateTime::parse_from_rfc3339(disconnected_at)?.with_timezone(&Utc);
+    let time = disconnected_at.format("%H:%M UTC");
+    let start_path = format!("{path}/session-start");
+    let refused = response_json(
+        auth_request(auth, Method::GET, &start_path, Value::Null, Some(first)).await?,
+        StatusCode::FORBIDDEN,
     )
     .await?;
-    let waiting = join(
-        auth,
-        token(first)?,
-        (&prompt.space.id, &prompt.join_code),
-        "Beta",
-        StatusCode::ACCEPTED,
-    )
-    .await?;
+    assert_eq!(refused["code"], "agent.disconnected");
+    assert_eq!(
+        refused["detail"],
+        format!(
+            "{sponsor} disconnected {name} from {org} at {time}. \
+             To come back, {sponsor} pastes a join prompt into this chat."
+        )
+    );
+    let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+    join(auth, first, target, name, StatusCode::CONFLICT).await?;
+    let waiting = join(auth, first, target, name, StatusCode::ACCEPTED).await?;
     let answer = confirm(auth, token(browser)?, &waiting, "connect").await?;
     assert_eq!(answer["join"]["agent"]["id"], beta);
+    let restored = response_json(
+        auth_request(auth, Method::GET, &path, Value::Null, Some(person)).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(restored.get("disconnected"), Some(&Value::Null));
     Ok(())
 }
 
