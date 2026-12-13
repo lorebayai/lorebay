@@ -916,9 +916,10 @@ async fn assert_create_validation_and_unicode(server: &Server, person: &Value, a
     );
 }
 
-fn create_invalid_cases() -> [(Value, &'static str, &'static str); 15] {
+fn create_invalid_cases() -> [(Value, &'static str, &'static str); 16] {
     [
         (json!([]), "body", "invalid"),
+        (Value::Null, "body", "invalid"),
         (
             json!({"name":"Bad session","session_id":123}),
             "session_id",
@@ -990,32 +991,43 @@ async fn assert_create_invalid_cases(server: &Server, agent: &Value) {
 }
 
 async fn assert_create_multi_error(server: &Server, agent: &Value) {
-    let multi = call_error(
-        server,
-        agent,
-        "create_space",
-        json!({"extra": true, "slug": 7}),
-    )
-    .await;
-    assert_eq!(multi["code"], "validation.failed", "{multi}");
-    let errors = multi["errors"].as_array().unwrap();
-    assert_eq!(errors.len(), 3, "{multi}");
-    for (field, reason) in [
-        ("extra", "invalid"),
-        ("name", "required"),
-        ("slug", "invalid"),
+    for (arguments, expected) in [
+        (
+            json!({"extra": true, "slug": 7}),
+            vec![
+                ("extra", "invalid"),
+                ("name", "required"),
+                ("slug", "invalid"),
+            ],
+        ),
+        (
+            json!({"session_id": 7, "agent_id": false, "extra": true, "slug": 7}),
+            vec![
+                ("session_id", "invalid"),
+                ("agent_id", "invalid"),
+                ("extra", "invalid"),
+                ("name", "required"),
+                ("slug", "invalid"),
+            ],
+        ),
     ] {
-        let entry = errors
-            .iter()
-            .find(|error| error["field"] == field)
-            .unwrap_or_else(|| panic!("missing field {field} in {multi}"));
-        assert_eq!(entry["code"], reason, "{multi}");
-        assert!(
-            entry["detail"]
-                .as_str()
-                .is_some_and(|detail| detail.contains(field)),
-            "{multi}"
-        );
+        let multi = call_error(server, agent, "create_space", arguments).await;
+        assert_eq!(multi["code"], "validation.failed", "{multi}");
+        let errors = multi["errors"].as_array().unwrap();
+        assert_eq!(errors.len(), expected.len(), "{multi}");
+        for (field, reason) in expected {
+            let entry = errors
+                .iter()
+                .find(|error| error["field"] == field)
+                .unwrap_or_else(|| panic!("missing field {field} in {multi}"));
+            assert_eq!(entry["code"], reason, "{multi}");
+            assert!(
+                entry["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.contains(field)),
+                "{multi}"
+            );
+        }
     }
 }
 

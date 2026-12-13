@@ -25,8 +25,9 @@ use url::Url;
 
 use lorebay_core::{
     Caller, FileStreams, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS,
-    LibraryState, request_arrivals,
+    LibraryState, TenantKind, request_arrivals,
 };
+use lorebay_http::IdempotencyKey;
 use lorebay_problem::InvalidField;
 use lorebay_types::Released;
 
@@ -188,14 +189,9 @@ impl ServerHandler for McpServer {
             Some(surface) if !self.released.contains(surface) => {
                 ToolError::feature_unsupported(surface).into_result()
             }
-            _ if params.name == "create_space" => ToolError::validation_fields(vec![
-                InvalidField::builder()
-                    .field("body")
-                    .code("invalid")
-                    .detail("`body` must be a JSON object.")
-                    .build(),
-            ])
-            .into_result(),
+            _ if params.name == "create_space" => {
+                ToolError::validation_fields(vec![create_body_invalid_field()]).into_result()
+            }
             _ => ToolError::invalid_body().into_result(),
         };
         if context
@@ -245,7 +241,8 @@ impl McpServer {
         caller: &mut Caller,
         request: CallToolRequestParams,
     ) -> Result<CallToolResult, ToolError> {
-        let (agent, session) = selectors(request.name.as_ref(), request.arguments.as_ref())?;
+        let (agent, session) =
+            selectors(caller, request.name.as_ref(), request.arguments.as_ref())?;
         lorebay_core::validate_agent_session_key(session)
             .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
         if caller.is_agent() && request.name.as_ref() != "join_space" {
@@ -362,41 +359,131 @@ fn attach_field(result: &mut CallToolResult, key: &str, value: Value) {
 }
 
 fn selectors<'a>(
+    caller: &Caller,
     tool: &str,
     arguments: Option<&'a JsonObject>,
 ) -> Result<(Option<&'a str>, Option<&'a str>), ToolError> {
-    if tool != "create_space" {
-        return Ok((
-            selector(arguments, "agent_id")?,
-            selector(arguments, "session_id")?,
-        ));
+    if tool == "create_space" {
+        return validate_create_space(caller, arguments);
     }
-    let mut errors = Vec::new();
-    let agent = create_selector(arguments, "agent_id", &mut errors);
-    let session = create_selector(arguments, "session_id", &mut errors);
+    Ok((
+        selector(arguments, "agent_id")?,
+        selector(arguments, "session_id")?,
+    ))
+}
+
+fn validate_create_space<'a>(
+    caller: &Caller,
+    arguments: Option<&'a JsonObject>,
+) -> Result<(Option<&'a str>, Option<&'a str>), ToolError> {
+    let Some(map) = arguments else {
+        return Err(ToolError::validation_fields(vec![
+            create_body_invalid_field(),
+        ]));
+    };
+    let mut errors = unknown_create_fields(map);
+    let agent = create_string(map, "agent_id", &mut errors);
+    let session = create_string(map, "session_id", &mut errors);
+    if !map.contains_key("name") {
+        errors.push(create_invalid_field(
+            "name",
+            "required",
+            "`name` is required.",
+        ));
+    } else {
+        let _ = create_string(map, "name", &mut errors);
+    }
+    let _ = create_string(map, "slug", &mut errors);
+    validate_create_visibility(caller, map, &mut errors);
+    validate_create_key(map, &mut errors);
     if !errors.is_empty() {
         return Err(ToolError::validation_fields(errors));
     }
     Ok((agent, session))
 }
 
-fn create_selector<'a>(
-    arguments: Option<&'a JsonObject>,
+fn unknown_create_fields(map: &JsonObject) -> Vec<InvalidField> {
+    map.keys()
+        .filter(|key| {
+            !matches!(
+                key.as_str(),
+                "name" | "slug" | "session_id" | "agent_id" | "visibility" | "idempotency_key"
+            )
+        })
+        .map(|unknown| {
+            create_invalid_field(
+                unknown.clone(),
+                "invalid",
+                format!("Unknown argument `{unknown}`."),
+            )
+        })
+        .collect()
+}
+
+fn validate_create_visibility(caller: &Caller, map: &JsonObject, errors: &mut Vec<InvalidField>) {
+    let Some(visibility) = create_string(map, "visibility", errors) else {
+        return;
+    };
+    if caller.tenant_kind == TenantKind::Personal {
+        errors.push(create_invalid_field(
+            "visibility",
+            "invalid",
+            "Spaces in a Personal namespace don't have visibility.",
+        ));
+    } else if !matches!(visibility, "open" | "private") {
+        errors.push(create_invalid_field(
+            "visibility",
+            "invalid",
+            "`visibility` must be open or private.",
+        ));
+    }
+}
+
+fn validate_create_key(map: &JsonObject, errors: &mut Vec<InvalidField>) {
+    if let Some(value) = map.get("idempotency_key")
+        && !value
+            .as_str()
+            .is_some_and(|key| IdempotencyKey::parse_any(key).is_some())
+    {
+        errors.push(create_invalid_field(
+            "idempotency_key",
+            "invalid",
+            "`idempotency_key` must be a UUID.",
+        ));
+    }
+}
+
+fn create_string<'a>(
+    map: &'a JsonObject,
     name: &str,
     errors: &mut Vec<InvalidField>,
 ) -> Option<&'a str> {
-    let value = arguments.and_then(|arguments| arguments.get(name))?;
+    let value = map.get(name)?;
     if let Some(text) = value.as_str() {
         return Some(text);
     }
-    errors.push(
-        InvalidField::builder()
-            .field(name)
-            .code("invalid")
-            .detail(format!("`{name}` must be a string."))
-            .build(),
-    );
+    errors.push(create_invalid_field(
+        name,
+        "invalid",
+        format!("`{name}` must be a string."),
+    ));
     None
+}
+
+fn create_invalid_field(
+    field: impl Into<String>,
+    code: impl Into<String>,
+    detail: impl Into<String>,
+) -> InvalidField {
+    InvalidField::builder()
+        .field(field)
+        .code(code)
+        .detail(detail)
+        .build()
+}
+
+fn create_body_invalid_field() -> InvalidField {
+    create_invalid_field("body", "invalid", "`body` must be a JSON object.")
 }
 
 fn selector<'a>(
