@@ -3,7 +3,7 @@ ARG PROFILE=release
 
 FROM rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS chef
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates curl \
+    && apt-get install --yes --no-install-recommends ca-certificates curl xz-utils \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /pdfium
 # GitHub release downloads fail now and then; a retry clears them.
@@ -17,7 +17,19 @@ RUN case "$(uname -m)" in \
         "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8125/pdfium-linux-${arch}.tgz" \
     && echo "${sum}  pdfium.tgz" | sha256sum --check - \
     && tar --extract --gzip --file pdfium.tgz lib/libpdfium.so
-RUN cargo install --locked cargo-chef --version 0.1.78
+# The release binary avoids `cargo install --locked`, which warns about a yanked crate in every recent cargo-chef lock.
+RUN case "$(uname -m)" in \
+        x86_64) sum=aca691abfbfbbe00d482e0ed2249eec3091b65e96a0ce92947fb5b254d48b16d ;; \
+        aarch64) sum=cd59b90fce5fa84c4189648fec33404ec5491791eebdb812df5e7fca8336408d ;; \
+        *) echo "no cargo-chef build for $(uname -m)" >&2; exit 1 ;; \
+    esac \
+    && name="cargo-chef-$(uname -m)-unknown-linux-musl" \
+    && curl --fail --location --silent --show-error --retry 3 --retry-all-errors --retry-delay 5 \
+        --output /tmp/cargo-chef.tar.xz \
+        "https://github.com/LukeMathWalker/cargo-chef/releases/download/v0.1.78/${name}.tar.xz" \
+    && echo "${sum}  /tmp/cargo-chef.tar.xz" | sha256sum --check - \
+    && tar --extract --xz --file /tmp/cargo-chef.tar.xz --strip-components=1 --directory "${CARGO_HOME}/bin" "${name}/cargo-chef" \
+    && rm /tmp/cargo-chef.tar.xz
 WORKDIR /repo
 
 FROM chef AS planner
@@ -27,7 +39,8 @@ RUN cargo chef prepare --recipe-path recipe.json
 FROM chef AS deps
 ARG PROFILE
 COPY --from=planner /repo/recipe.json recipe.json
-RUN cargo chef cook --locked --profile "$PROFILE" --package lorebay-renderer --features sidecar --recipe-path recipe.json
+# The skeleton's empty sources trigger unused_dependencies; scoping this to cook keeps the build stage's workspace lints active.
+RUN CARGO_BUILD_WARNINGS=allow cargo chef cook --locked --profile "$PROFILE" --package lorebay-renderer --features sidecar --recipe-path recipe.json
 
 FROM deps AS build
 ARG PROFILE
