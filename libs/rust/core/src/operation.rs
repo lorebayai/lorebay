@@ -413,10 +413,19 @@ impl LibraryState {
         transaction: &DatabaseTransaction,
         call: &CallContext<'_>,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        if let Err(error) = allowed(self.caller_policy.allow(transaction, call).await?) {
+        if let Err(error) = self.allow_caller_policy(transaction, call).await? {
             return Ok(Err(error));
         }
         check_agent_in_space(self, transaction, call).await
+    }
+
+    /// Repeats Host policy within a read that already checked this caller's agent-space access.
+    pub(crate) async fn allow_caller_policy(
+        &self,
+        transaction: &DatabaseTransaction,
+        call: &CallContext<'_>,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        Ok(allowed(self.caller_policy.allow(transaction, call).await?))
     }
 
     /// The event log, for a server layer's own events in a write it commits through `finish_write`.

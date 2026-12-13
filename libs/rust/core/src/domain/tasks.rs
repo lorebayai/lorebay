@@ -652,7 +652,7 @@ pub async fn read_tasks_by_id(
                 for (index, id) in task_ids.iter().enumerate() {
                     if index != 0 {
                         state
-                            .allow_call(
+                            .allow_caller_policy(
                                 handle.transaction(),
                                 &CallContext {
                                     caller,
