@@ -333,7 +333,9 @@ export default async function LinkNoticePage() {
     if (
       error instanceof WebApiError &&
       error.kind === "problem" &&
-      (error.code === "not_found.generic" || error.status === 403)
+      (error.code === "not_found.generic" ||
+        error.code === "validation.failed" ||
+        error.status === 403)
     )
       notFound();
     if (!isOutage(error)) throw error;

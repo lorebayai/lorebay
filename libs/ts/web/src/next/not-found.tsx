@@ -8,7 +8,7 @@ export default function NotFoundPage() {
   return (
     <UnknownAddress
       start={webAddress(host.bases, routePath("start")).href}
-      outside="standalone"
+      outside
     />
   );
 }

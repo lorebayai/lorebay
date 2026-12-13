@@ -8,13 +8,13 @@ export function UnknownAddress({
   outside,
 }: {
   start: string;
-  outside?: "standalone";
+  outside?: boolean;
 }) {
   const navigate = useAppNavigate();
   return (
     <AddressStateView
       state="unknown"
-      outside={outside ? true : undefined}
+      outside={outside || undefined}
       backHref={start}
       onNavigate={navigate}
     />
