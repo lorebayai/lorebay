@@ -40,9 +40,31 @@ export class SignUpPage {
   async expectClosed(): Promise<void> {
     const address = at(this.web, "sign-up");
     await expect(this.createAccount()).toHaveCount(0);
-    if (isSignInFor(new URL(this.page.url()), this.web, address)) return;
+    if (isSignInFor(new URL(this.page.url()), this.web, address)) {
+      await expect(
+        this.page.getByRole("heading", {
+          name: "Sign in to open this link",
+          exact: true,
+        }),
+      ).toBeVisible();
+      return;
+    }
     await this.page.waitForURL((url) => sameAddress(url, address));
     await expect(this.page.getByLabel("Email", { exact: true })).toHaveCount(0);
+    await expect(
+      this.page
+        .getByText(
+          "Sign-up on this server is open only to people its admins let in.",
+          { exact: true },
+        )
+        .or(
+          this.page.getByRole("heading", {
+            level: 1,
+            name: "This doesn’t exist or you don’t have access",
+            exact: true,
+          }),
+        ),
+    ).toBeVisible();
   }
 
   private createAccount() {

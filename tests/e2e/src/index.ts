@@ -28,6 +28,7 @@ export {
   needsWithRefusals,
   onlyProposal,
   openInbox,
+  openUnavailableInbox,
   personAt,
   proposeEntryChange,
   readNamespace,

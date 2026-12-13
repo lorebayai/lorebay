@@ -22,7 +22,9 @@ test("web/account/accounts: Sign up only where this server lets people in", asyn
   if (signUpOffered(discovery)) {
     await test.step("the sign-in page links to Sign up, which offers account creation", async () => {
       await signInPage.openSignUp();
-      await signUpPage.expectOffered(!test.needs("flow_modes.sign_up.hosted"));
+      await signUpPage.expectOffered(
+        discovery.capabilities.flow_modes.sign_up !== "hosted",
+      );
     });
   } else {
     await test.step("the sign-in page offers no Sign up, and its address takes no sign-up", async () => {
@@ -63,7 +65,7 @@ test("web/account/accounts: Ask for a password reset only where the account stor
     await signInPage.open();
     await signInPage.openRecovery();
   });
-  if (test.needs("flow_modes.recovery.hosted")) {
+  if (discovery.capabilities.flow_modes.recovery === "hosted") {
     await test.step("Forgot password hands off to the platform", async () => {
       await recovery.expectHandOff();
     });
