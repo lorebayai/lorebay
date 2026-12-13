@@ -2982,7 +2982,8 @@ fn assert_mounted_mcp_tenant_refusal(response: &str) {
             "title": "Not found",
             "status": 404,
             "code": "not_found.generic",
-            "errors": []
+            "detail": "The path doesn't exist or you don't have access.",
+            "exit_code": 4
         }),
     );
 }
