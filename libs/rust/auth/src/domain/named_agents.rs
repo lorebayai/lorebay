@@ -840,7 +840,7 @@ async fn decide_hand_off_inner(
     let outcome = state
         .library
         .run_write_in_transaction(&transaction, async |write| {
-            let (run, recorded) = claim_hand_off_write(write.transaction(), input.keyed).await?;
+            let (run, recorded) = prepare_hand_off_claim(write.transaction(), input.keyed).await?;
             if let Some(recorded) = recorded {
                 return replay_hand_off(write, person, input.connect, recorded).await;
             }
@@ -854,7 +854,8 @@ async fn decide_hand_off_inner(
                 .finish_write(transaction, &outcome.records)
                 .await
                 .map_err(NamedAgentError::from)?;
-            let (sign_in_id, join) = outcome.value;
+            let (sign_in_id, attempt) = outcome.value;
+            let join = attempt.into_result()?;
             Ok((sign_in_id, present_join(state, join)?))
         }
         Err(error) => {
@@ -864,19 +865,63 @@ async fn decide_hand_off_inner(
     }
 }
 
-async fn claim_hand_off_write(
+struct HandOffClaim {
+    save: Option<DatabaseTransaction>,
+    run: Option<FreshRun>,
+}
+
+async fn prepare_hand_off_claim(
     transaction: &DatabaseTransaction,
     keyed: Option<&KeyedWrite>,
-) -> Result<(Option<FreshRun>, Option<RecordedOutcome>), HandOffDecisionError> {
+) -> Result<(HandOffClaim, Option<RecordedOutcome>), HandOffDecisionError> {
     let Some(write) = keyed else {
-        return Ok((None, None));
+        return Ok((
+            HandOffClaim {
+                save: None,
+                run: None,
+            },
+            None,
+        ));
     };
-    match claim_write(transaction, write)
-        .await
-        .map_err(NamedAgentError::from)?
-    {
-        Claim::Fresh(run) => Ok((Some(run), None)),
-        Claim::Recorded(outcome) => Ok((None, Some(outcome))),
+    let save = transaction.begin().await?;
+    match claim_write(&save, write).await {
+        Ok(Claim::Fresh(run)) => Ok((
+            HandOffClaim {
+                save: Some(save),
+                run: Some(run),
+            },
+            None,
+        )),
+        Ok(Claim::Recorded(outcome)) => {
+            save.commit().await?;
+            Ok((
+                HandOffClaim {
+                    save: None,
+                    run: None,
+                },
+                Some(outcome),
+            ))
+        }
+        Err(error) => {
+            save.rollback().await?;
+            Err(NamedAgentError::from(error).into())
+        }
+    }
+}
+
+async fn finish_hand_off_claim(
+    claim: HandOffClaim,
+    allowance: &Allowance,
+) -> Result<Option<FreshRun>, HandOffDecisionError> {
+    let Some(save) = claim.save else {
+        return Ok(None);
+    };
+    if matches!(allowance, Allowance::Refused(_)) {
+        save.rollback().await?;
+        Ok(None)
+    } else {
+        save.commit().await?;
+        Ok(claim.run)
     }
 }
 
@@ -885,8 +930,8 @@ async fn execute_hand_off(
     write: &mut Write<'_>,
     (person, input): (&PersonCaller, &HandOffDecisionInput<'_>),
     pre_resolved: Option<consent_hand_off::Model>,
-    run: Option<FreshRun>,
-) -> Result<(Uuid, NamedJoin), HandOffDecisionError> {
+    claim: HandOffClaim,
+) -> Result<(Uuid, JoinAttempt), HandOffDecisionError> {
     let discovered = match pre_resolved {
         Some(row) => row,
         None => resolve_hand_off_in(write.transaction(), person, input, state.clock.now()).await?,
@@ -902,6 +947,7 @@ async fn execute_hand_off(
         )
         .await
         .map_err(NamedAgentError::from)?;
+    let run = finish_hand_off_claim(claim, &allowance).await?;
     locked_graph(
         state,
         write.transaction(),
@@ -929,8 +975,7 @@ async fn execute_hand_off(
         input.connect,
     )
     .await?;
-    let join = attempt.into_result()?;
-    if let Some(run) = run {
+    if let (Some(run), JoinAttempt::Answer(_)) = (run, &attempt) {
         run.record(
             write.transaction(),
             &RecordedOutcome {
@@ -941,7 +986,7 @@ async fn execute_hand_off(
         .await
         .map_err(NamedAgentError::from)?;
     }
-    Ok((discovered.agent_sign_in_id, join))
+    Ok((discovered.agent_sign_in_id, attempt))
 }
 
 async fn resolve_hand_off_in(
@@ -1021,7 +1066,7 @@ async fn replay_hand_off(
     person: &PersonCaller,
     connect: bool,
     recorded: RecordedOutcome,
-) -> Result<(Uuid, NamedJoin), HandOffDecisionError> {
+) -> Result<(Uuid, JoinAttempt), HandOffDecisionError> {
     let account = require_stored_id(&person.account_id).map_err(NamedAgentError::from)?;
     let link = super::access::lock_account_link(write.transaction(), account, &person.tenant_id)
         .await
@@ -1047,7 +1092,7 @@ async fn replay_hand_off(
     if !connect {
         return Ok((
             row.agent_sign_in_id,
-            NamedJoin {
+            JoinAttempt::Answer(Box::new(NamedJoin {
                 outcome: "canceled".into(),
                 join: None,
                 agent: None,
@@ -1055,11 +1100,11 @@ async fn replay_hand_off(
                 short_link: None,
                 status: None,
                 notice: None,
-            },
+            })),
         ));
     }
     let join = replay_hand_off_connect(write.transaction(), person, &row).await?;
-    Ok((row.agent_sign_in_id, join))
+    Ok((row.agent_sign_in_id, JoinAttempt::Answer(Box::new(join))))
 }
 
 async fn replay_hand_off_connect(
