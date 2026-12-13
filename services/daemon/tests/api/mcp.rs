@@ -72,6 +72,29 @@ async fn call_mcp_fails_with_authorization_challenge_when_token_is_missing() {
         response.json::<Value>().await.unwrap(),
         json!({"resource":"http://127.0.0.2/mcp/team", "authorization_servers":[format!("{}/api",server.public_url)], "bearer_methods_supported":["header"]})
     );
+    for (method, path) in [
+        (Method::POST, "/mcp/Bad_Slug"),
+        (
+            Method::GET,
+            "/.well-known/oauth-protected-resource/mcp/Bad_Slug",
+        ),
+    ] {
+        let response = server
+            .client
+            .request(method, format!("http://{}{path}", server.address))
+            .header("host", "127.0.0.2")
+            .send()
+            .await
+            .unwrap();
+        let body =
+            crate::helpers::assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic")
+                .await;
+        assert_eq!(
+            body["detail"],
+            "The path doesn't exist or you don't have access."
+        );
+        assert_eq!(body["exit_code"], 4);
+    }
     server.stop().await;
 }
 

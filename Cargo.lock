@@ -3225,11 +3225,8 @@ dependencies = [
 name = "lorebay-problem"
 version = "0.1.4"
 dependencies = [
- "axum",
  "serde",
  "serde_json",
- "serde_path_to_error",
- "thiserror",
  "typed-builder",
  "utoipa",
 ]

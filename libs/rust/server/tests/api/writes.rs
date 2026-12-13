@@ -23,7 +23,7 @@ use lorebay_http::{ProblemSettings, apply_problems};
 use lorebay_problem::ExitCodes;
 use lorebay_server::Server;
 use lorebay_storage::{LocalKeyFile, Root, ScopeKeys, default_blob_store};
-use lorebay_types::SystemClock;
+use lorebay_types::{Bases, Parts, Released, SystemClock};
 use lorebay_web_api::{UploadSlots, WebApiState, routes as web_api_routes};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use sea_orm::{
@@ -35,6 +35,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 use tower::ServiceExt;
 use typed_builder::TypedBuilder;
+use url::Url;
 use uuid::Uuid;
 
 use crate::helpers::{
@@ -1351,16 +1352,17 @@ async fn assert_failing_caller_resolver(
     database: &Database,
     file_streams: &FileStreams,
 ) {
+    let library = observed_library(
+        fixture,
+        database,
+        Records::default(),
+        Commit::Save,
+        Arc::new(FailingCallerResolver),
+    )
+    .await
+    .unwrap();
     let caller_router = test_web_api_router(
-        observed_library(
-            fixture,
-            database,
-            Records::default(),
-            Commit::Save,
-            Arc::new(FailingCallerResolver),
-        )
-        .await
-        .unwrap(),
+        library.clone(),
         Arc::new(FailingCallerResolver),
         file_streams.clone(),
     );
@@ -1375,6 +1377,60 @@ async fn assert_failing_caller_resolver(
     assert_eq!(caller_err["exit_code"], 8);
     assert_eq!(
         caller_err["detail"],
+        "Something went wrong on test. Try again."
+    );
+    assert_failing_mcp_caller_resolver(library, database, file_streams).await;
+}
+
+async fn assert_failing_mcp_caller_resolver(
+    library: LibraryState,
+    database: &Database,
+    file_streams: &FileStreams,
+) {
+    let mut parts = Parts::default();
+    let base = Url::parse("http://localhost/").unwrap();
+    parts.insert(library);
+    parts.insert(database.clone());
+    parts.insert(file_streams.clone());
+    parts.insert(Released::builder().surfaces([]).build());
+    parts.insert(
+        Bases::builder()
+            .web(base.clone())
+            .api(base.join("api/").unwrap())
+            .mcp(base.join("mcp/").unwrap())
+            .previews(None)
+            .build(),
+    );
+    let mcp_state = lorebay_mcp::state(&parts).unwrap();
+    let mcp_router = apply_problems(
+        lorebay_mcp::transport_routes().with_state(mcp_state),
+        ProblemSettings::builder()
+            .exit_codes(ExitCodes::Include)
+            .host("test")
+            .build(),
+    );
+    let response = mcp_router
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/team")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/problem+json"
+    );
+    let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+    let mcp_err: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(mcp_err["code"], "server.internal");
+    assert_eq!(mcp_err["exit_code"], 8);
+    assert_eq!(
+        mcp_err["detail"],
         "Something went wrong on test. Try again."
     );
 }

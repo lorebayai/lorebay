@@ -188,13 +188,11 @@ fn assert_timeout_response(res: &str, notice: Option<&str>) {
     assert!(!res.contains("sqlite") && !res.contains(PRIVATE_SESSION_POLICY_CAUSE));
     let b = mounted_body(res, 503);
     assert_eq!(b["code"], "server.timeout", "{b}");
-    match notice {
-        Some(s) => {
-            let detail = format!("{s} Lorebay is busy. Try again in a moment.");
-            assert_eq!((&b["exit_code"], &b["detail"]), (&json!(8), &json!(detail)));
-        }
-        None => assert!(b.get("detail").is_none() && b.get("exit_code").is_none()),
-    }
+    let detail = match notice {
+        Some(s) => format!("{s} Lorebay is busy. Try again in a moment."),
+        None => "Lorebay is busy. Try again in a moment.".to_owned(),
+    };
+    assert_eq!((&b["exit_code"], &b["detail"]), (&json!(8), &json!(detail)));
 }
 
 async fn assert_internal_mcp_failure(

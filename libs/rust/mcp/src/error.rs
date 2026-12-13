@@ -1,7 +1,5 @@
 use std::error::Error;
 
-use axum::Json;
-use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AgentFileError, AgentFileTextError, KnowledgeError, KnowledgeInputError, PageSizeError,
@@ -10,9 +8,10 @@ use lorebay_core::{
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
     IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
-    SERVER_TIMEOUT, VALIDATION_FAILED, validation_failed,
+    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SERVER_TIMEOUT, VALIDATION_FAILED,
+    server_timeout, validation_failed,
 };
-use lorebay_problem::{ABOUT_BLANK, ExitCodes, InvalidField, PROBLEM_JSON, ProblemDetails};
+use lorebay_problem::{InvalidField, Problem};
 use lorebay_types::Surface;
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
@@ -345,42 +344,23 @@ impl From<TaskChangeError> for ToolError {
 }
 
 pub(super) fn not_found_response() -> Response {
-    problem_response(404, "Not found", "not_found.generic")
+    ProblemResponse::from(
+        Problem::builder()
+            .code(NOT_FOUND_GENERIC)
+            .detail("The path doesn't exist or you don't have access.")
+            .build(),
+    )
+    .into_response()
 }
 
-pub(super) fn timeout_notice_response(host: &str, notice: String) -> Response {
-    let mut problem = lorebay_http::server_timeout();
-    lorebay_http::fill_server_problem_detail(&mut problem, host);
-    lorebay_http::prepend_problem_notice(&mut problem, &notice);
-    let body = problem.document(ExitCodes::Include);
-    let headers = [
-        (header::CONTENT_TYPE, PROBLEM_JSON),
-        (header::RETRY_AFTER, "1"),
-    ];
-    (StatusCode::SERVICE_UNAVAILABLE, headers, Json(body)).into_response()
+pub(super) fn timeout_notice_response(notice: String) -> Response {
+    let mut response = timeout_response();
+    response.extensions_mut().insert(ProblemNotice(notice));
+    response
 }
 
 pub(super) fn timeout_response() -> Response {
-    let mut response = problem_response(
-        SERVER_TIMEOUT.status,
-        SERVER_TIMEOUT.title,
-        SERVER_TIMEOUT.code,
-    );
-    response
-        .headers_mut()
-        .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
-    response
-}
-
-fn problem_response(status: u16, title: &str, code: &'static str) -> Response {
-    ProblemDetails::builder()
-        .problem_type(ABOUT_BLANK)
-        .title(title)
-        .status(status)
-        .code(code)
-        .errors(Vec::new())
-        .build()
-        .into_response()
+    ProblemResponse::from(server_timeout()).into_response()
 }
 
 pub(super) fn invalid_query(field: &str) -> ToolError {

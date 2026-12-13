@@ -12,7 +12,7 @@ use lorebay_core::{
 use lorebay_database::{begin_read, is_database_timeout};
 use lorebay_http::{
     AUTH_UNAUTHORIZED, CALLER_ACCOUNT_DELETED, ProblemResponse, TargetNamespace,
-    mark_target_namespace,
+    mark_target_namespace, server_internal,
 };
 use lorebay_problem::{ErrorCode, Problem};
 
@@ -112,7 +112,7 @@ fn refusal(library: &LibraryState, slug: &str, error: &anyhow::Error) -> Respons
         return not_found_response();
     }
     tracing::error!(%error, "caller resolution failed");
-    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+    ProblemResponse::from(server_internal()).into_response()
 }
 
 fn problem(code: ErrorCode, detail: String) -> ProblemResponse {
