@@ -8,7 +8,7 @@ use lorebay_config::SectionsError;
 use lorebay_core::LibraryState;
 use lorebay_database::Database;
 use lorebay_storage::{BlobStore, ErasureRegistry};
-use lorebay_types::{Bases, Clock, Parts, unix_millis};
+use lorebay_types::{Bases, Clock, Parts, retention_cutoff_millis};
 use typed_builder::TypedBuilder;
 
 use crate::rate_limit::FixedRateLimit;
@@ -58,9 +58,7 @@ impl AgentSignInTimers {
     }
 
     pub(crate) fn retention_cutoff(&self, clock: &dyn Clock) -> Result<i64> {
-        let now = unix_millis(clock.now())?;
-        let retention = i64::try_from(self.retention.as_millis())?;
-        Ok(now.saturating_sub(retention))
+        Ok(retention_cutoff_millis(clock.now(), self.retention)?)
     }
 }
 
