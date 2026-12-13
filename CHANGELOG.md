@@ -666,18 +666,39 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** Core adds `channel: Option<ActorChannel>` to `Caller` (with
   builder default `None`) and derives `Copy` and `Eq` on `ActorChannel`; event
   emission records `Caller.channel` when provided. Auth adds
-  `channel: Option<ActorChannel>` to `AgentCaller` (builder default `None`),
-  populates it in `SignInResolver` / `VerifiedCaller` (`WebApi` vs `Mcp`),
-  and passes `create_space_for_agent(..., keyed: Option<KeyedWrite>)` paired
-  with `create_space_key(caller, request)` for agent idempotency replay.
+  `channel: Option<ActorChannel>` to `AgentCaller` and `PersonCaller` (builder
+  default `None`), populates it in `SignInResolver` / `VerifiedCaller` (`Web`,
+  `Cli`, `WebApi`, `Mcp`), carries the confirmation channel into
+  `decide_hand_off` link and join events, and changes `create_space_for_agent`
+  to take `keyed: Option<KeyedWrite>` paired with
+  `create_space_key(caller, request, key, call, received_at)` for agent-scoped
+  idempotency replay.
 - Auth exports `get_space_session_start` to compose session start for one
   created space under current access guards without paging space lists.
-- Core replaces `SPACE_NAME_MAX_BYTES` with `SPACE_NAME_MAX_CHARS` (100), adds
+- **Breaking:** Auth narrows an agent caller's own-status read (`get_agent`) to
+  the requesting connection and selected agent, while sponsors keep the full
+  view.
+- **Breaking:** Core and Auth refuse a rejoin by an agent whose sponsor left
+  or was removed from the space with `SpaceAccessError::SponsorRemoved`
+  (`space.sponsor_removed`) and matching departure wording when prior removal
+  history exists.
+- **Breaking:** Core replaces `SPACE_NAME_MAX_BYTES` with
+  `SPACE_NAME_MAX_CHARS` (100 Unicode scalar values, changing space-name length
+  checks across HTTP, CLI, and MCP creation and edits), adds
   `SpaceInputError::TooManyChars`, and renders pending join wording in
   `SpaceAccessError::AgentJoinWaiting` from remaining Lead or named Host
   approvals.
-- `AuthProblem::with_departure` and `lorebay_http::prepend_problem_notice` avoid
-  duplicating an identical departure notice sentence.
+- `server`'s `create_space` MCP tool validates `body` as a JSON object,
+  `agent_id`/`session_id` as strings, `name` as a required string up to 100
+  characters, optional string-only `slug`/`visibility`/`idempotency_key`
+  (rejecting explicit `null`), and unknown keys, returning all argument
+  errors together under `validation.failed` before any claim or write;
+  refuses `visibility` in Personal namespaces (`validation.failed`) and Org
+  namespaces (`501 server.feature_unsupported` for `open`/`private`); preserves
+  `session_id`; and supports `idempotency_key` replay.
+- `AuthProblem::with_departure`, `lorebay_http::prepend_problem_notice`,
+  `ToolError::repeats_notice`, and `server` built-in MCP tool failure handling
+  avoid duplicating an identical departure notice sentence.
 - `lorebay-config` adds `process_environment(prefix)`, which collects process
   variables whose names start with `<prefix>__` in any ASCII case for
   `SectionSources::environment`. It returns `SectionsError::Invalid` naming

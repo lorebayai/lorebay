@@ -147,8 +147,11 @@ async fn word_case(empty: bool) {
     allowed_departures(addresses, (&alice, &token), (&prompt, id)).await;
     let (multi, beta_id, gamma_id) =
         two_agents(addresses, &alice, &prompt, "Many tool", ("Beta", "Gamma")).await;
-    assert_narrow_own_status(addresses, &alice, &prompt, (&beta_id, &gamma_id), &recorder).await;
+    let second =
+        assert_narrow_own_status(addresses, &alice, &prompt, (&beta_id, &gamma_id), &recorder)
+            .await;
     create_selected_space(addresses.0, &multi, &beta_id, &gamma_id).await;
+    assert_agent_scoped_create_replay(addresses.0, &multi, &second, &beta_id, &gamma_id).await;
     let (partial, delta_id, _) = two_agents(
         addresses,
         &alice,
@@ -708,7 +711,7 @@ async fn assert_narrow_own_status(
     _prompt: &Value,
     (beta_id, gamma_id): (&str, &str),
     recorder: &EventRecorder,
-) {
+) -> String {
     let before = json_call(
         addresses.0,
         ("GET", &format!("/api/v1/namespaces/team/agents/{beta_id}")),
@@ -756,6 +759,7 @@ async fn assert_narrow_own_status(
     assert_eq!(full["sign_ins"].as_array().unwrap().len(), 2, "{full}");
     assert!(full.to_string().contains(x_id), "{full}");
     assert!(full.to_string().contains(gamma_id), "{full}");
+    second
 }
 
 fn assert_http_confirmation_channels(recorder: &EventRecorder, agent_id: &str, space_id: &str) {
@@ -1184,6 +1188,7 @@ async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, 
     .await;
     assert_eq!(bound["isError"], false, "{bound}");
     assert_eq!(bound["structuredContent"]["agent"]["id"], default);
+    assert_bound_own_status(public, token, default).await;
     let custom = mcp(
         public,
         token,
@@ -1227,6 +1232,62 @@ async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, 
     );
     let unchanged = mcp(public, token, "get_session_start", json!({})).await;
     assert_eq!(unchanged["structuredContent"]["agent"]["id"], default);
+}
+
+async fn assert_bound_own_status(public: SocketAddr, token: &str, default: &str) {
+    let own_bound = json_call(
+        public,
+        ("GET", &format!("/api/v1/namespaces/team/agents/{default}")),
+        token,
+        Value::Null,
+        200,
+    )
+    .await;
+    let sign_ins = own_bound["sign_ins"].as_array().unwrap();
+    assert_eq!(sign_ins.len(), 1, "{own_bound}");
+    let nested = sign_ins[0]["agents"].as_array().unwrap();
+    assert_eq!(nested.len(), 1, "{own_bound}");
+    assert_eq!(nested[0]["id"], default, "{own_bound}");
+}
+
+async fn assert_agent_scoped_create_replay(
+    public: SocketAddr,
+    x_token: &str,
+    y_token: &str,
+    beta_id: &str,
+    gamma_id: &str,
+) {
+    let key = Uuid::now_v7().to_string();
+    let first = mcp(
+        public,
+        x_token,
+        "create_space",
+        json!({"agent_id":beta_id,"name":"Beta keyed","idempotency_key":key}),
+    )
+    .await;
+    assert_eq!(first["isError"], false, "{first}");
+    let first_id = first["structuredContent"]["space"]["id"].as_str().unwrap();
+    let replayed_on_y = mcp(
+        public,
+        y_token,
+        "create_space",
+        json!({"name":"Beta keyed","idempotency_key":key}),
+    )
+    .await;
+    assert_eq!(replayed_on_y["isError"], false, "{replayed_on_y}");
+    assert_eq!(replayed_on_y["structuredContent"]["space"]["id"], first_id);
+    let gamma_independent = mcp(
+        public,
+        x_token,
+        "create_space",
+        json!({"agent_id":gamma_id,"name":"Gamma keyed","idempotency_key":key}),
+    )
+    .await;
+    assert_eq!(gamma_independent["isError"], false, "{gamma_independent}");
+    assert_ne!(
+        gamma_independent["structuredContent"]["space"]["id"],
+        first_id
+    );
 }
 
 async fn paused_create_space(
