@@ -687,10 +687,21 @@ async fn assert_select_and_create_races(
         .filter_map(|m| m["agent_name"].as_str())
         .collect();
     assert_eq!(names, ["Racer renamed"]);
+    assert_disconnect_creation_races(addresses, alice, (&token, id, prompt), policy).await;
+}
+
+async fn assert_disconnect_creation_races(
+    addresses: (SocketAddr, SocketAddr),
+    alice: &str,
+    (token, id, prompt): (&str, &str, &Value),
+    policy: &Arc<TestCallerPolicy>,
+) {
+    let public = addresses.0;
     assert_paused_disconnect_refusal(
-        (public, alice, &token, id, policy),
+        (public, alice, token, id, policy),
         json!({"name": "Should not exist"}),
         "agent_sign_in.ended",
+        "This tool connection ended: agent_disconnected. Connect the tool again.",
     )
     .await;
     assert_shared_disconnect_races(addresses, alice, prompt, policy).await;
@@ -712,6 +723,7 @@ async fn assert_paused_disconnect_refusal(
     ),
     args: Value,
     expected_code: &str,
+    expected_message: &str,
 ) {
     let disconnect_path = format!("/api/v1/namespaces/team/agents/{agent_id}/disconnect");
     let refused = paused_create_space(public, policy, token, args, async || {
@@ -727,6 +739,7 @@ async fn assert_paused_disconnect_refusal(
     .await;
     assert_eq!(refused["isError"], true, "{refused}");
     assert_eq!(refused["structuredContent"]["code"], expected_code);
+    assert_eq!(refused["structuredContent"]["message"], expected_message);
 }
 
 async fn assert_shared_disconnect_races(
@@ -756,6 +769,7 @@ async fn assert_shared_disconnect_races(
         (public, alice, &shared, &shared_one, policy),
         json!({"agent_id": shared_one, "name": "Shared should not exist"}),
         "agent.disconnected",
+        "This agent is disconnected. Join again with a new tool connection.",
     )
     .await;
     let bind_refused = mcp(

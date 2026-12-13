@@ -1755,6 +1755,7 @@ async fn assert_agent_space_creation_and_locks(
 
     // Finding 5: ended connection vs disconnected agent on shared live connection vs departed sponsor.
     assert_create_and_bind_connection_classification(
+        db,
         harness,
         (auth, &accounts, parts, prompt),
         (alice, &bob, &bob_browser, browser),
@@ -1768,6 +1769,7 @@ async fn assert_agent_space_creation_and_locks(
     reason = "one ended-connection vs shared-disconnected vs departed-sponsor classification matrix"
 )]
 async fn assert_create_and_bind_connection_classification(
+    db: &super::helpers::TestDatabase,
     harness: &AuthHarness,
     (auth, accounts, parts, prompt): (
         &lorebay_auth::AuthState,
@@ -1890,6 +1892,10 @@ async fn assert_create_and_bind_connection_classification(
         ),
         ("agent_sign_in.ended", 401, 3)
     );
+    assert_eq!(
+        problem.detail,
+        "This tool connection ended: agent_disconnected. Connect the tool again."
+    );
     let excl_bind = lorebay_auth::bind_agent_session(auth, &excl_caller, &excl_id, None)
         .await
         .err()
@@ -1903,7 +1909,13 @@ async fn assert_create_and_bind_connection_classification(
         ),
         ("agent_sign_in.ended", 401, 3)
     );
+    assert_eq!(
+        problem.detail,
+        "This tool connection ended: agent_disconnected. Connect the tool again."
+    );
     assert_eq!(space_creation_record_count(harness), before_excl);
+
+    assert_ended_sign_in_lock_order((db, harness, auth), &resolver, prompt, alice).await?;
 
     let carol = cli_sign_in(auth, "carol").await?;
     let carol_person = token_caller(auth, token(&carol)?, "org-a").await?;
@@ -1972,6 +1984,112 @@ async fn assert_create_and_bind_connection_classification(
         );
     }
     Ok(())
+}
+
+async fn assert_ended_sign_in_lock_order(
+    (db, harness, auth): (
+        &super::helpers::TestDatabase,
+        &AuthHarness,
+        &lorebay_auth::AuthState,
+    ),
+    resolver: &Arc<dyn lorebay_core::CallerResolver>,
+    prompt: &SpaceJoinPrompt,
+    alice: &Value,
+) -> Result<()> {
+    let Some(observer) = &db.observer else {
+        return Ok(());
+    };
+    let (sid_a, sid_b, stale_a_selected) =
+        seed_ordered_ended_and_live_sign_in(auth, resolver, prompt, alice).await?;
+    let held_a =
+        super::helpers::hold_row(observer, "agent_sign_in", ("id", sid_a), LockType::Update)
+            .await?;
+    let before = space_creation_record_count(harness);
+    let auth_clone = auth.clone();
+    let input = NewSpace::from_mcp("Ordered ended space".into(), None)?;
+    let waiting = tokio::spawn(async move {
+        lorebay_auth::create_space_for_agent(&auth_clone, &stale_a_selected, input).await
+    });
+    super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
+        q[0].contains("agent_sign_in") && q[0].contains("FOR UPDATE")
+    })
+    .await?;
+    assert!(
+        super::helpers::probe_nowait(observer, "agent_sign_in", ("id", sid_b), LockType::Update)
+            .await?,
+        "ended sign-in A must not hold higher live sign-in B before locking A"
+    );
+    held_a.rollback().await?;
+    let refused = timeout(Duration::from_secs(10), waiting)
+        .await??
+        .err()
+        .context("ended sign-in A must fail with agent_sign_in.ended")?;
+    let problem = lorebay_problem::Problem::from(refused);
+    assert_eq!(
+        (
+            problem.code.code,
+            problem.code.status,
+            problem.code.exit_code
+        ),
+        ("agent_sign_in.ended", 401, 3)
+    );
+    assert_eq!(
+        problem.detail,
+        "This tool connection ended: agent_disconnected. Connect the tool again."
+    );
+    assert_eq!(space_creation_record_count(harness), before);
+    Ok(())
+}
+
+async fn seed_ordered_ended_and_live_sign_in(
+    auth: &lorebay_auth::AuthState,
+    resolver: &Arc<dyn lorebay_core::CallerResolver>,
+    prompt: &SpaceJoinPrompt,
+    alice: &Value,
+) -> Result<(uuid::Uuid, uuid::Uuid, Caller)> {
+    let conn_1 = connection(auth, token(alice)?, "Ordered A").await?;
+    let conn_2 = connection(auth, token(alice)?, "Ordered B").await?;
+    let (conn_a, conn_b) =
+        if super::helpers::token_sid(&conn_1)? < super::helpers::token_sid(&conn_2)? {
+            (conn_1, conn_2)
+        } else {
+            (conn_2, conn_1)
+        };
+    let (sid_a, sid_b) = (
+        super::helpers::token_sid(&conn_a)?,
+        super::helpers::token_sid(&conn_b)?,
+    );
+    let joined_a = join(
+        auth,
+        token(&conn_a)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Ordered A",
+        StatusCode::OK,
+    )
+    .await?;
+    let agent_a_id = joined_a["agent"]["id"]
+        .as_str()
+        .context("ordered agent A")?
+        .to_owned();
+    join(
+        auth,
+        token(&conn_b)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Ordered B",
+        StatusCode::OK,
+    )
+    .await?;
+    let caller_a = agent_caller(auth, token(&conn_a)?).await?;
+    let stale_a_selected = resolver
+        .select_agent(
+            &VerifiedCaller::Agent(caller_a).library_caller(),
+            Some(&agent_a_id),
+            None,
+        )
+        .await?;
+    let alice_verified = verified(auth, token(alice)?).await?;
+    lorebay_auth::disconnect_agent(auth, &alice_verified, &agent_a_id, true).await?;
+    Ok((sid_a, sid_b, stale_a_selected))
 }
 
 #[expect(

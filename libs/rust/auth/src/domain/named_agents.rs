@@ -1155,31 +1155,33 @@ async fn locked_graph(
         .await
         .map_err(anyhow::Error::from)?
         .filter(|person| person.id == caller.person_id);
-    let repo = AgentSignInRepository::builder()
-        .connection(transaction)
-        .build();
-    let rows = repo.lock_live_in_tenant_for_update(tenant, account).await?;
     let sign_in_id = require_stored_id(&caller.agent_sign_in_id)?;
-    if rows.iter().any(|row| row.id == sign_in_id) {
+    let rows = AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_live_or_id_in_tenant_for_update(tenant, account, sign_in_id)
+        .await?;
+    if let Some(requested) = rows.iter().find(|row| row.id == sign_in_id) {
+        if requested.ended_at.is_some() || requested.end_reason.is_some() {
+            return Err(ended_sign_in_error(
+                transaction,
+                requested,
+                &state.agent_timers,
+                &state.library.settings().server_words,
+            )
+            .await?
+            .into());
+        }
         if active_person.is_none() {
             return Err(NamedAgentError::SponsorRequired);
         }
         let link = link.ok_or(NamedAgentError::SponsorRequired)?;
         let role = link_org_role(&link, caller.tenant_kind)?;
-        return Ok((rows, role));
-    }
-    let ended = repo.lock_for_update(sign_in_id).await?.filter(|row| {
-        row.tenant_id == tenant && row.account_id == account && row.ended_at.is_some()
-    });
-    if let Some(sign_in) = ended {
-        return Err(ended_sign_in_error(
-            transaction,
-            &sign_in,
-            &state.agent_timers,
-            &state.library.settings().server_words,
-        )
-        .await?
-        .into());
+        let live = rows
+            .into_iter()
+            .filter(|row| row.ended_at.is_none())
+            .collect();
+        return Ok((live, role));
     }
     if active_person.is_none() {
         return Err(NamedAgentError::SponsorRequired);
