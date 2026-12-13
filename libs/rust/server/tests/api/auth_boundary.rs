@@ -203,6 +203,7 @@ pub(super) struct Mounted {
     internal: SocketAddr,
     parts: Parts,
     pub(super) accounts: BTreeMap<String, Uuid>,
+    pub(super) map: RecordingAccountMap,
 }
 
 async fn with_mounted(
@@ -268,6 +269,7 @@ pub(super) async fn with_mounted_users(
             internal,
             parts,
             accounts: map.accounts(),
+            map,
         })
         .await
     }

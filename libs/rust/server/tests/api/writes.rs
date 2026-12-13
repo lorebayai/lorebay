@@ -1110,7 +1110,7 @@ async fn list_people_ids(router: &Router, token: &str) -> BTreeMap<String, Strin
         .collect()
 }
 
-pub(super) async fn promote_admin(fixture: &Fixture, person_id: &str) {
+pub(crate) async fn promote_admin(fixture: &Fixture, person_id: &str) {
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
     let database = options.connect_for_migrations().await.unwrap();
     database
