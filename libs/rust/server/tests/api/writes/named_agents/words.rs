@@ -548,7 +548,21 @@ async fn two_agents(
 ) -> (String, String, String) {
     let token = connection(addresses, alice, prompt, tool).await;
     let first_agent = join(addresses.0, &token, prompt, first, 200).await;
-    let pending = join(addresses.0, &token, prompt, second, 202).await;
+    let second_id = confirm_extra_agent(addresses, &token, prompt, second).await;
+    (
+        token,
+        first_agent["agent"]["id"].as_str().unwrap().to_owned(),
+        second_id,
+    )
+}
+
+async fn confirm_extra_agent(
+    addresses: (SocketAddr, SocketAddr),
+    token: &str,
+    prompt: &Value,
+    name: &str,
+) -> String {
+    let pending = join(addresses.0, token, prompt, name, 202).await;
     let short = pending["short_link"]
         .as_str()
         .unwrap()
@@ -568,18 +582,14 @@ async fn two_agents(
         addresses.1,
         ("POST", "/v1/namespaces/team/sign-ins"),
         &browser,
-        json!({"request":request["request"],"decision":"connect","name":second,"posts":false}),
+        json!({"request":request["request"],"decision":"connect","name":name,"posts":false}),
         200,
     )
     .await;
-    (
-        token,
-        first_agent["agent"]["id"].as_str().unwrap().to_owned(),
-        confirmed["join"]["agent"]["id"]
-            .as_str()
-            .unwrap()
-            .to_owned(),
-    )
+    confirmed["join"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, default: &str) {
@@ -757,6 +767,7 @@ async fn assert_shared_disconnect_races(
         ("Shared one", "Shared two"),
     )
     .await;
+    confirm_extra_agent(addresses, &shared, prompt, "Shared three").await;
     let bound = mcp(
         public,
         &shared,

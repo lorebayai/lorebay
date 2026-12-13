@@ -1386,6 +1386,20 @@ struct SponsoredControlSeed {
     stale_member_bob: VerifiedCaller,
 }
 
+async fn seed_org_admin(harness: &AuthHarness, person_id: &str) -> Result<()> {
+    let tx = harness.state.database.begin_write().await?;
+    tx.execute(
+        &Query::update()
+            .table(Alias::new("account_person"))
+            .value(Alias::new("role"), "admin")
+            .and_where(Expr::col(Alias::new("person_id")).eq(uuid::Uuid::parse_str(person_id)?))
+            .to_owned(),
+    )
+    .await?;
+    harness.state.database.commit_write(tx).await?;
+    Ok(())
+}
+
 async fn seed_demoted_admin_bob(
     harness: &AuthHarness,
     auth: &lorebay_auth::AuthState,
@@ -1395,19 +1409,7 @@ async fn seed_demoted_admin_bob(
     let mut accounts = auth.clone();
     accounts.people_source = lorebay_auth::PeopleSource::Accounts;
     let alice_caller = token_caller(auth, token(alice)?, "org-a").await?;
-    let tx = harness.state.database.begin_write().await?;
-    tx.execute(
-        &Query::update()
-            .table(Alias::new("account_person"))
-            .value(Alias::new("role"), "admin")
-            .and_where(
-                Expr::col(Alias::new("person_id"))
-                    .eq(uuid::Uuid::parse_str(&alice_caller.person_id)?),
-            )
-            .to_owned(),
-    )
-    .await?;
-    harness.state.database.commit_write(tx).await?;
+    seed_org_admin(harness, &alice_caller.person_id).await?;
     let bob_caller = token_caller(auth, token(&bob)?, "org-a").await?;
     let people_path = format!("/namespaces/org-a/people/{}", bob_caller.person_id);
     set_org_person_role(&accounts, token(alice)?, &people_path, "admin").await?;
@@ -1608,20 +1610,8 @@ async fn create_space_and_bind_agent_enforce_locks_roles_and_endings() -> Result
             .apply_org(org, "org-a", &["alice", "bob", "carol"])
             .await?;
         let alice = cli_sign_in(&auth, "alice").await?;
-        let browser = create_browser_session(&auth, "alice").await?;
         let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
-        let tx = harness.state.database.begin_write().await?;
-        tx.execute(
-            &Query::update()
-                .table(Alias::new("account_person"))
-                .value(Alias::new("role"), "admin")
-                .and_where(
-                    Expr::col(Alias::new("person_id")).eq(uuid::Uuid::parse_str(&owner.person_id)?),
-                )
-                .to_owned(),
-        )
-        .await?;
-        harness.state.database.commit_write(tx).await?;
+        seed_org_admin(&harness, &owner.person_id).await?;
         create_space_as_owner(
             &auth.library,
             &owner,
@@ -1639,13 +1629,7 @@ async fn create_space_and_bind_agent_enforce_locks_roles_and_endings() -> Result
             .await?;
         }
         let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
-        assert_agent_space_creation_and_locks(
-            db,
-            &harness,
-            (&auth, &parts, &prompt),
-            (&alice, &browser),
-        )
-        .await
+        assert_agent_space_creation_and_locks(db, &harness, (&auth, &parts, &prompt), &alice).await
     })
     .await
 }
@@ -1658,11 +1642,10 @@ async fn assert_agent_space_creation_and_locks(
     db: &super::helpers::TestDatabase,
     harness: &AuthHarness,
     (auth, parts, prompt): (&lorebay_auth::AuthState, &Parts, &SpaceJoinPrompt),
-    (alice, browser): (&Value, &Value),
+    alice: &Value,
 ) -> Result<()> {
     let mut accounts = auth.clone();
     accounts.people_source = lorebay_auth::PeopleSource::Accounts;
-    let alice_caller = token_caller(auth, token(alice)?, "org-a").await?;
     let bob = cli_sign_in(auth, "bob").await?;
     let bob_browser = create_browser_session(auth, "bob").await?;
     let bob_caller = token_caller(auth, token(&bob)?, "org-a").await?;
@@ -1692,7 +1675,6 @@ async fn assert_agent_space_creation_and_locks(
         .await?;
     assert_eq!(bob_admin_agent.org_role, Some(lorebay_core::OrgRole::Admin));
 
-    // Finding 1 on PostgreSQL: tenant NO KEY UPDATE before account_person.
     if let Some(observer) = &db.observer {
         let org_uuid = uuid::Uuid::parse_str(&bob_admin_agent.tenant_id)?;
         let held = super::helpers::hold_row(
@@ -1730,7 +1712,6 @@ async fn assert_agent_space_creation_and_locks(
         assert_eq!(ordered.space.name, "Tenant lock order");
     }
 
-    // Finding 2: stale Admin caller demoted to Member is refused by admin-only policy and refreshes Entitlements.
     set_org_person_role(&accounts, token(alice)?, &people_path, "member").await?;
     let policy = Arc::new(TaskReadPolicy::default());
     policy.admin_only_create_space.store(true, Ordering::SeqCst);
@@ -1755,8 +1736,9 @@ async fn assert_agent_space_creation_and_locks(
     );
     assert_eq!(space_creation_record_count(harness), before_records);
     let spaces =
-        lorebay_core::list_spaces(&auth.library, &alice_caller, PageOptions::new(None, None)?)
+        lorebay_core::list_spaces(&auth.library, &bob_caller, PageOptions::new(None, None)?)
             .await?;
+    assert!(spaces.items.iter().any(|s| s.name == "Team"));
     assert!(spaces.items.iter().all(|s| s.name != "Stale admin space"));
 
     let observed_role = Arc::new(Mutex::new(None));
@@ -1824,9 +1806,13 @@ async fn assert_agent_space_creation_and_locks(
             ("access.role_not_allowed", 403, 1)
         );
         assert_eq!(space_creation_record_count(harness), before_pause + 1);
+        let spaces =
+            lorebay_core::list_spaces(&auth.library, &bob_caller, PageOptions::new(None, None)?)
+                .await?;
+        assert!(spaces.items.iter().any(|s| s.name == "Team"));
+        assert!(spaces.items.iter().all(|s| s.name != "Paused stale space"));
     }
 
-    // Finding 12: Auth Problem::from maps SpaceFailure (feature unsupported and slug taken).
     let personal_caller = Caller {
         tenant_kind: lorebay_core::TenantKind::Personal,
         ..bob_admin_agent.clone()
@@ -1867,12 +1853,11 @@ async fn assert_agent_space_creation_and_locks(
     );
     assert_eq!(taken_problem.suggestion.as_deref(), Some("team-2"));
 
-    // Finding 5: ended connection vs disconnected agent on shared live connection vs departed sponsor.
     assert_create_and_bind_connection_classification(
         db,
         harness,
         (auth, &accounts, parts, prompt),
-        (alice, &bob, &bob_browser, browser),
+        (alice, &bob, &bob_browser),
     )
     .await?;
     Ok(())
@@ -1891,7 +1876,7 @@ async fn assert_create_and_bind_connection_classification(
         &Parts,
         &SpaceJoinPrompt,
     ),
-    (alice, bob, bob_browser, _alice_browser): (&Value, &Value, &Value, &Value),
+    (alice, bob, bob_browser): (&Value, &Value, &Value),
 ) -> Result<()> {
     let resolver = lorebay_auth::caller_resolver(parts, lorebay_auth::WEB_API_SURFACE)?;
     let shared_conn = connection(auth, token(bob)?, "Shared create/bind").await?;
@@ -1920,6 +1905,15 @@ async fn assert_create_and_bind_connection_classification(
         .as_str()
         .context("shared_b")?
         .to_owned();
+    let shared_c_waiting = join(
+        auth,
+        token(&shared_conn)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Shared C",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    confirm(auth, token(bob_browser)?, &shared_c_waiting, "connect").await?;
     let shared_caller = agent_caller(auth, token(&shared_conn)?).await?;
     let shared_a_selected = resolver
         .select_agent(
