@@ -2,6 +2,7 @@ import { expect, test } from "../fixtures";
 import {
   agentNeeds,
   cliRecord,
+  joinSpace,
   needsWithRefusals,
   personAt,
   signInNeeds,
@@ -44,6 +45,7 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
   const session = await signIn(org, person);
   const space = await spaceWith(session, `Results ${person.username}`);
   const agent = await connect(org, person, "Writer");
+  await joinSpace(session, agent, space, "Writer");
   const result = "Most people want dark mode and search.";
   const { task_id, key } =
     await test.step("the agent ends its task with a result", async () => {

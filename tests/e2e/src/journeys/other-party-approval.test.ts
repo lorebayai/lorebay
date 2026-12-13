@@ -4,6 +4,7 @@ import {
   cliRecord,
   cliRefusal,
   createEntry,
+  joinSpace,
   needsWithRefusals,
   onlyProposal,
   personAt,
@@ -68,6 +69,7 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
   const { scheduler, task_id } =
     await test.step("Scheduler starts planning the rota", async () => {
       const scheduler = await connect(org, contributor, "Scheduler");
+      await joinSpace(contributors, scheduler, space, "Scheduler");
       const { task_id } = toolRecord<{ task_id: string }>(
         await toolWrite(scheduler, "create_task", {
           space_id: space.id,

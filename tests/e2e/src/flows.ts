@@ -197,6 +197,20 @@ export async function spaceWith(
   return space;
 }
 
+/** Starts the agent's session, then joins `space` as `name` with the join code its sponsor reads. */
+export async function joinSpace(
+  sponsor: Session,
+  agent: Agent,
+  space: Space,
+  name: string,
+): Promise<void> {
+  toolRecord(await agent.call("get_session_start"));
+  const { join_code } = cliRecord<{ join_code: string }>(
+    await sponsor.cli.run("space", "join-prompt", space.slug),
+  );
+  toolRecord(await toolWrite(agent, "join_space", { name, code: join_code }));
+}
+
 /** The task fields journeys read, as MCP prints them. */
 export interface TaskRecord {
   readonly task_id: string;

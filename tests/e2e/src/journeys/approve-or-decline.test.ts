@@ -3,6 +3,7 @@ import {
   agentNeeds,
   cliRecord,
   createEntry,
+  joinSpace,
   needsWithRefusals,
   onlyProposal,
   personAt,
@@ -49,6 +50,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
   );
   expect(entry.version).toBe(1);
   const agent = await connect(org, person, "Releaser");
+  await joinSpace(session, agent, space, "Releaser");
   // TODO(#660): Bind the decision to the version read and exercise the decline reason choices.
   const readProposal = async (request: RequestRecord) =>
     onlyProposal(

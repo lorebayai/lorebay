@@ -2,6 +2,7 @@ import { expect, test } from "../fixtures";
 import {
   agentNeeds,
   cliRecord,
+  joinSpace,
   needsWithRefusals,
   personAt,
   signInNeeds,
@@ -39,6 +40,7 @@ test("smoke: discovery, sign-in, a space, a task and an MCP call", async ({
   const task =
     await test.step("reaches MCP at a namespace address", async () => {
       const agent = await connect(org, person, "Smoke agent");
+      await joinSpace(session, agent, space, "Smoke agent");
       // TODO(#656): Exercise agent planning once people can no longer plan tasks and plans require a held task.
       const created = toolRecord<{ key: string; task_id: string }>(
         await toolWrite(agent, "create_task", {

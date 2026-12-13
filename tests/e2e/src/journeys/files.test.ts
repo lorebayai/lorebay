@@ -6,6 +6,7 @@ import {
   agentNeeds,
   cliItems,
   cliRecord,
+  joinSpace,
   needsWithRefusals,
   personAt,
   signInNeeds,
@@ -48,6 +49,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
   const session = await signIn(org, person);
   const space = await spaceWith(session, `Files ${person.username}`);
   const agent = await connect(org, person, "Recorder");
+  await joinSpace(session, agent, space, "Recorder");
   const report = "Week 1: 12 bugs closed.\nWeek 2: 9 bugs closed.\n";
   const { task_id, key } =
     await test.step("the agent records its work and a file, then finishes", async () => {
@@ -142,13 +144,16 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
   });
 
   await test.step("the person revokes the agent", async () => {
-    const agents = cliItems<{ name: string }>(
+    const agents = cliItems<{ id: string; name: string }>(
       await session.cli.run("agent", "list"),
     );
     expect(agents.map(({ name }) => name)).toContain("Recorder");
+    const recorder = agents.find(({ name }) => name === "Recorder");
+    if (!recorder) throw new Error("The agent list has no Recorder");
     // TODO(#659): Check that disconnect also cancels started tasks and returns planned tasks to the plan.
     expect(
-      (await session.cli.run("agent", "revoke", "Recorder", "--yes")).exitCode,
+      (await session.cli.run("agent", "disconnect", recorder.id, "--yes"))
+        .exitCode,
     ).toBe(0);
     await expect(agent.call("get_task", { task_id })).rejects.toThrow(
       McpAuthenticationChallenge,
