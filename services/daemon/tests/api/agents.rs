@@ -132,6 +132,8 @@ async fn list_agents_returns_next_page_when_cursor_is_given() {
         &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |config| {
             config["identity"]["registration_rate_limit"] = json!(200);
+            config["identity"]["agent_sign_in_limit"] = json!(200);
+            config["identity"]["agent_sign_in_rate_limit"] = json!(200);
         },
     )
     .await;

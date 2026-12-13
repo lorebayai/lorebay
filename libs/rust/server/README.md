@@ -71,7 +71,7 @@ moon run root:entities-check-server
 | `http`, `telemetry` | Each crate's defaults | HTTP proxies and telemetry |
 | `notifier`, `notifications`, `previews`, `live` | Empty | Owning crate's configuration |
 | `credential_cleanup_interval_seconds` | `300` | Credential cleanup job interval in seconds |
-| `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
+| `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
 
 Default-off surfaces: `sign_in_security`, `account_deletion`, `appearance`,
 `single_key_shortcuts`, `notifications`, `unsubscribe`, `inbox`, `live`,
