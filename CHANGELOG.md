@@ -663,6 +663,21 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** The agents create migration adds `agent.disconnected_by`,
   `agent.disconnect_cause` and `agent_sign_in_agent.ended_by`, with checks
   for valid disconnection and link ending records.
+- **Breaking:** Core adds `channel: Option<ActorChannel>` to `Caller` (with
+  builder default `None`) and derives `Copy` and `Eq` on `ActorChannel`; event
+  emission records `Caller.channel` when provided. Auth adds
+  `channel: Option<ActorChannel>` to `AgentCaller` (builder default `None`),
+  populates it in `SignInResolver` / `VerifiedCaller` (`WebApi` vs `Mcp`),
+  and passes `create_space_for_agent(..., keyed: Option<KeyedWrite>)` paired
+  with `create_space_key(caller, request)` for agent idempotency replay.
+- Auth exports `get_space_session_start` to compose session start for one
+  created space under current access guards without paging space lists.
+- Core replaces `SPACE_NAME_MAX_BYTES` with `SPACE_NAME_MAX_CHARS` (100), adds
+  `SpaceInputError::TooManyChars`, and renders pending join wording in
+  `SpaceAccessError::AgentJoinWaiting` from remaining Lead or named Host
+  approvals.
+- `AuthProblem::with_departure` and `lorebay_http::prepend_problem_notice` avoid
+  duplicating an identical departure notice sentence.
 - `lorebay-config` adds `process_environment(prefix)`, which collects process
   variables whose names start with `<prefix>__` in any ASCII case for
   `SectionSources::environment`. It returns `SectionsError::Invalid` naming
