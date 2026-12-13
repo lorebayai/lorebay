@@ -217,6 +217,7 @@ impl Server {
     pub async fn start_shared_postgres(&self, configure: impl FnOnce(&mut Value)) -> Option<Self> {
         let url = self.directory.database_url()?;
         let base_web = self.public_url.clone();
+        let key_file = self.directory.path().join("data/keys");
         let peer_dir = Directory::from(TempDir::new().unwrap());
         let peer = Self::start_with_env(
             peer_dir,
@@ -224,6 +225,7 @@ impl Server {
             |config| {
                 config["database_url"] = json!(url);
                 config["bases"]["web"] = json!(base_web);
+                config["storage"]["key_file"] = json!(key_file);
                 config["roles"] = json!(["serve"]);
                 config["jobs"]["leases"] = json!("postgres");
                 configure(config);
