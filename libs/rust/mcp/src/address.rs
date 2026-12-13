@@ -19,7 +19,7 @@ use lorebay_problem::{ErrorCode, Problem};
 use crate::McpState;
 use crate::error::{not_found_response, timeout_response};
 
-/// Verifies the agent's token and that the address names the token's own namespace; the refusal is the whole response.
+/// Verifies the agent's token and that the address names the token's own namespace; wrap paths returning its refusal with `lorebay_http::apply_problems`, the Host name, and `ExitCodes::Include`.
 pub async fn verify_call(state: &McpState, parts: &mut Parts) -> Result<Caller, Response> {
     let Some(slug) = address_slug(parts).await else {
         return Err(not_found_response());
