@@ -1,4 +1,3 @@
-use super::helpers::join_agent_setup;
 use std::future::Future;
 use std::slice::from_ref;
 use std::sync::atomic::AtomicUsize;
@@ -52,9 +51,9 @@ use super::helpers::{
     assert_agent_ended, assert_agent_ended_detail, assert_cli_ended, assert_cli_ended_http,
     auth_request, auth_request_on_listener, auth_request_with_headers, cli_sign_in,
     create_browser_session, decode_claims_payload, default_bases, future_org_id, hold_row,
-    load_users_into, past_org_id, person_id_in, register_and_authorize, resolve_agent,
-    response_json, timers_with_retention, token, token_sid, token_sub, until, verify_token,
-    wait_for_database_lock_waiters, with_database,
+    join_agent_setup, load_users_into, past_org_id, person_id_in, register_and_authorize,
+    resolve_agent, response_json, timers_with_retention, token, token_sid, token_sub, until,
+    verify_token, wait_for_database_lock_waiters, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
