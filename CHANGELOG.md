@@ -580,6 +580,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- `lorebay-config` adds `process_environment(prefix)`, which collects process
+  variables whose names start with `<prefix>__` in any ASCII case for
+  `SectionSources::environment`. It returns `SectionsError::Invalid` naming
+  the key when a matching value isn't valid UTF-8.
 - **Breaking:** Core rejects NUL bytes in `TaskTitle`, `TaskResult`,
   `CheckpointContent`, `TaskKeyword`, `TaskFilters`, `KnowledgeFilters`,
   `PersonRequestFilters`, `TaskChanges.state_reason` through `change_task`,

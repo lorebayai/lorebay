@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::env;
 use std::fmt::{self, Debug, Display, Formatter};
 use std::fs;
 use std::io::ErrorKind;
@@ -119,6 +120,28 @@ where
         List::Text(text) if text.trim().is_empty() => Ok(Vec::new()),
         List::Text(text) => text.split(',').map(parse_item::<D, T>).collect(),
     }
+}
+
+/// Collects process variables whose names start with `<prefix>__` in any ASCII case, returning `SectionsError::Invalid` naming the key when a matching value isn't valid UTF-8.
+pub fn process_environment(prefix: &str) -> Result<BTreeMap<String, String>, SectionsError> {
+    let prefix = format!("{prefix}{ENV_SEPARATOR}").to_ascii_uppercase();
+    env::vars_os()
+        .filter_map(|(key, value)| {
+            let key = key.to_string_lossy().into_owned();
+            if !key.to_ascii_uppercase().starts_with(&prefix) {
+                return None;
+            }
+            Some(
+                value
+                    .into_string()
+                    .map(|value| (key.clone(), value))
+                    .map_err(|_| SectionsError::Invalid {
+                        key,
+                        reason: "value must be valid UTF-8".into(),
+                    }),
+            )
+        })
+        .collect()
 }
 
 const ENV_SEPARATOR: &str = "__";
