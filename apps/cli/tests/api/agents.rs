@@ -1,4 +1,4 @@
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
@@ -100,12 +100,7 @@ async fn agent_disconnect_keeps_agent_and_connection_history() {
     assert_eq!(repeated.status.code(), Some(1));
     let error: Value = serde_json::from_slice(&repeated.stderr).unwrap();
     assert_eq!(error["code"], "access.role_not_allowed");
-    let repeated = server
-        .run(&["agent", "disconnect", &id, "--yes", "--json"])
-        .await;
-    assert_success(&repeated);
-    assert_eq!(body(&repeated)["agent"], body(&output)["agent"]);
-    assert_eq!(body(&output)["outcome"], "done");
+    assert_human_and_repeated_disconnect(&server, &id, &output).await;
     assert!(
         server.credentials()["pending"]
             .as_array()
@@ -128,6 +123,19 @@ async fn agent_disconnect_keeps_agent_and_connection_history() {
     assert_success(&shown);
     assert_eq!(body(&shown)["sign_ins"][0]["state"], "disconnected");
     assert_write_retries(&server).await;
+}
+
+async fn assert_human_and_repeated_disconnect(server: &Server, id: &str, first: &Output) {
+    let human = server.run(&["agent", "disconnect", id, "--yes"]).await;
+    assert_success(&human);
+    let out = String::from_utf8_lossy(&human.stdout);
+    assert!(out.contains("Outcome: done") && out.contains("State: disconnected"));
+    let repeated = server
+        .run(&["agent", "disconnect", id, "--yes", "--json"])
+        .await;
+    assert_success(&repeated);
+    assert_eq!(body(&repeated)["agent"], body(first)["agent"]);
+    assert_eq!(body(first)["outcome"], "done");
 }
 
 #[tokio::test]

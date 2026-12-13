@@ -147,6 +147,12 @@ fn control_description(body: &Value) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     let mut description = format!("Agents: {names}");
+    if let Some(outcome) = body["outcome"].as_str() {
+        description.push_str(&format!("\nOutcome: {outcome}"));
+    }
+    if let Some(state) = body["agent"]["state"].as_str() {
+        description.push_str(&format!("\nState: {state}"));
+    }
     if let Some(effects) = body.get("effects").filter(|value| value.is_object()) {
         description.push_str(&format!("\nWorking tasks canceled: {}\nPlanned assignments released: {}\nRequests withdrawn: {}",effects["working_tasks"],effects["planned_assignments"],effects["requests"]));
     }
