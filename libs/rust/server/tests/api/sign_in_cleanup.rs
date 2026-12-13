@@ -14,7 +14,7 @@ use lorebay_core::{
     WriteOperation, WriteScope, add_space_member, create_space_as_owner, create_tenant,
     delete_tenant, get_space_join_prompt, people_in_tenant,
 };
-use lorebay_jobs::ProcessRole;
+use lorebay_jobs::{InProcessLeases, JobRunner, ProcessRole, RunnerSettings, jobs};
 use lorebay_storage::{ErasureRegistry, purge_functions};
 use lorebay_types::{sha256_hex, unix_millis};
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
@@ -1496,7 +1496,7 @@ async fn seed_agent_retention_case(fixture: &Fixture) -> Result<AgentRetentionSe
         let (sid_younger, client_younger, beta_id, stale_audit_id) =
             seed_younger_sign_in(&auth, &bearer, team_id, &prompt).await?;
         let client_never_auth = register_client(&auth, "Sweep Never Auth Client").await?;
-        let (sid_live, client_live, _) =
+        let (sid_live, client_live, _, _) =
             connect_team_client(&auth, &bearer, "Sweep Live Client").await?;
         backdate_retention_seed(
             &auth,
@@ -1556,24 +1556,11 @@ async fn connect_team_client(
     auth: &AuthState,
     bearer: &str,
     name: &str,
-) -> Result<(String, String, Value)> {
+) -> Result<(String, String, String, Value)> {
     let client = register_client(auth, name).await?;
     let code = approve_code(auth, &client, bearer).await?;
     let tokens = exchange_code(auth, &client, &code).await?;
-    let list = credential_body(
-        credential_request(
-            auth,
-            (
-                Method::GET,
-                "/namespaces/team/sign-ins?limit=50",
-                Value::Null,
-                Some(bearer),
-            ),
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await?;
+    let list = team_get(auth, bearer, "/namespaces/team/sign-ins?limit=50").await?;
     let sid = list["items"]
         .as_array()
         .context("sign-ins items")?
@@ -1582,7 +1569,7 @@ async fn connect_team_client(
         .and_then(|item| item["id"].as_str())
         .context("missing sign-in id")?
         .to_owned();
-    Ok((sid, client, tokens))
+    Ok((sid, client, code, tokens))
 }
 
 async fn seed_sign_in_with_dependents(
@@ -1592,18 +1579,8 @@ async fn seed_sign_in_with_dependents(
     prompt: &lorebay_core::SpaceJoinPrompt,
     (client_name, agent_name, pending_name): (&str, &str, &str),
 ) -> Result<(Uuid, String, Uuid, Uuid)> {
-    let client = register_client(auth, client_name).await?;
-    let orig_code = approve_code(auth, &client, bearer).await?;
-    let orig_tokens = exchange_code(auth, &client, &orig_code).await?;
-    let list = team_get(auth, bearer, "/namespaces/team/sign-ins?limit=50").await?;
-    let sid_str = list["items"]
-        .as_array()
-        .context("sign-ins items")?
-        .iter()
-        .find(|item| item["client_id"] == client)
-        .and_then(|item| item["id"].as_str())
-        .context("missing sign-in id")?
-        .to_owned();
+    let (sid_str, client, orig_code, orig_tokens) =
+        connect_team_client(auth, bearer, client_name).await?;
     let sid = Uuid::parse_str(&sid_str)?;
     let orig_refresh = orig_tokens["refresh_token"]
         .as_str()
@@ -1648,6 +1625,8 @@ async fn assert_ended_grants_rejected_and_reason_kept(
     (client, orig_code, orig_refresh): (&str, &str, &str),
     sid: &str,
 ) -> Result<()> {
+    // Disconnected sign-in rejects replayed grants and preserves ending.reason; physical row
+    // removal is exercised via RemovedCredentials counts in sign_in_cleanup_records_each_removal.
     for grant in [
         json!({
             "grant_type": "authorization_code",
@@ -1883,7 +1862,8 @@ async fn verify_after_sweep(auth: &AuthState, seed: &AgentRetentionSeed) -> Resu
         }
     })
     .await??;
-    run_cleanup(auth).await?;
+    let removed = run_cleanup(auth).await?;
+    assert_eq!(removed.unused_clients, 1);
     assert_cleanup_clients_and_audit(auth, &bearer, seed).await
 }
 
@@ -2027,6 +2007,7 @@ async fn assert_sign_in_status(auth: &AuthState, sid: &str, expected: StatusCode
 async fn org_deletion_account_deletion_and_departure_precedence() -> Result<()> {
     let mut fixture = Fixture::new().await;
     fixture.config.audit = true;
+    let mut account_check = None;
     with_mounted_users(
         &fixture,
         &["alice", "bob"],
@@ -2036,10 +2017,15 @@ async fn org_deletion_account_deletion_and_departure_precedence() -> Result<()> 
             verify_org_departure_keeps_sign_in_and_audit(&fixture, &mounted).await?;
             verify_org_deletion_removes_agent_sign_ins_immediately(&mounted.auth).await?;
             let alice_account = *mounted.accounts.get("alice").context("alice account")?;
-            verify_account_deletion_removes_personal_sign_ins(&mounted.auth, alice_account).await
+            account_check = Some((mounted.auth, alice_account));
+            Ok(())
         },
     )
     .await?;
+    let (auth, alice_account) = account_check.context("missing mounted account state")?;
+    // Run the deletion-start marker refusal check after stopping Work jobs so AccountChangeJob
+    // cannot asynchronously purge the account before the marker refusal is observed.
+    verify_account_deletion_refuses_personal_sign_ins(&auth, alice_account).await?;
     fixture.close().await;
     Ok(())
 }
@@ -2090,7 +2076,7 @@ async fn verify_org_departure_keeps_sign_in_and_audit(
         SpaceRole::Contributor,
     )
     .await?;
-    let (sid_bob, _, bob_tokens) = connect_team_client(auth, &bob, "Bob Depart Client").await?;
+    let (sid_bob, _, _, bob_tokens) = connect_team_client(auth, &bob, "Bob Depart Client").await?;
     let bob_agent = bob_tokens["access_token"].as_str().context("bob agent")?;
     let joined = join_team_space(auth, bob_agent, &prompt, "Bob Agent", StatusCode::OK).await?;
     let bob_agent_id = joined["agent"]["id"]
@@ -2113,7 +2099,17 @@ async fn verify_live_sponsor_departure_and_aged_sweep(
     (prompt, sid_bob, audit_id): (&lorebay_core::SpaceJoinPrompt, &str, Uuid),
 ) -> Result<()> {
     let auth = &mounted.auth;
-    let (sid_live, _, live_tokens) = connect_team_client(auth, bob, "Bob Live Depart").await?;
+    let admin_bearer = log_in(auth).await?;
+    let (sid_control, _, _, _) =
+        connect_team_client(auth, &admin_bearer, "Departure Sweep Control").await?;
+    team_post(
+        auth,
+        &admin_bearer,
+        &format!("/namespaces/team/sign-ins/{sid_control}/disconnect"),
+        json!({"confirm": true}),
+    )
+    .await?;
+    let (sid_live, _, _, live_tokens) = connect_team_client(auth, bob, "Bob Live Depart").await?;
     let live_bearer = live_tokens["access_token"]
         .as_str()
         .context("live bearer")?;
@@ -2131,7 +2127,6 @@ async fn verify_live_sponsor_departure_and_aged_sweep(
         .apply(auth, team_str)
         .await?;
     assert_sign_in_status(auth, sid_bob, StatusCode::OK).await?;
-    let admin_bearer = log_in(auth).await?;
     let departed = team_get(
         auth,
         &admin_bearer,
@@ -2139,19 +2134,11 @@ async fn verify_live_sponsor_departure_and_aged_sweep(
     )
     .await?;
     assert!(departed["ending"] != Value::Null);
-    set_table_time(
-        auth,
-        ("agent_sign_in", "ended_at"),
-        Uuid::parse_str(&sid_live)?,
-        timestamp_from(auth.clock.now() - 31 * DAY)?,
-    )
-    .await?;
-    run_cleanup(auth).await?;
-    assert_sign_in_status(auth, &sid_live, StatusCode::NOT_FOUND).await?;
-    team_get(
+    verify_widened_departure_sweep(
         auth,
         &admin_bearer,
-        &format!("/namespaces/team/agents/{bob_live_id}"),
+        (&sid_live, &sid_control, sid_bob),
+        &bob_live_id,
     )
     .await?;
     assert_departure_audit_attribution(
@@ -2161,6 +2148,91 @@ async fn verify_live_sponsor_departure_and_aged_sweep(
         (bob_person, &bob_live_id, &sid_live),
     )
     .await
+}
+
+async fn verify_widened_departure_sweep(
+    auth: &AuthState,
+    admin_bearer: &str,
+    (sid_live, sid_control, sid_bob): (&str, &str, &str),
+    bob_live_id: &str,
+) -> Result<()> {
+    let past_retention = timestamp_from(auth.clock.now() - 31 * DAY)?;
+    for sid in [sid_live, sid_control] {
+        set_table_time(
+            auth,
+            ("agent_sign_in", "ended_at"),
+            Uuid::parse_str(sid)?,
+            past_retention,
+        )
+        .await?;
+    }
+    let mut widened = auth.clone();
+    widened.agent_timers.retention = Duration::from_secs(3_650 * 86_400);
+    assert_sign_in_status(&widened, sid_live, StatusCode::OK).await?;
+    assert_sign_in_status(&widened, sid_control, StatusCode::OK).await?;
+    run_departure_retention_sweep(&widened, auth, sid_control, sid_live).await?;
+    assert_sign_in_status(&widened, sid_live, StatusCode::NOT_FOUND).await?;
+    assert_sign_in_status(&widened, sid_bob, StatusCode::OK).await?;
+    assert_agent_sign_in_ids(&widened, admin_bearer, Uuid::parse_str(bob_live_id)?, &[]).await
+}
+
+async fn run_departure_retention_sweep(
+    widened: &AuthState,
+    auth: &AuthState,
+    sid_control: &str,
+    sid_live: &str,
+) -> Result<()> {
+    let leases: Arc<dyn lorebay_jobs::JobLeases> = Arc::new(InProcessLeases::default());
+    let settings = RunnerSettings::builder()
+        .database(auth.database.clone())
+        .leases(leases)
+        .roles(vec![ProcessRole::Work])
+        .parts(Arc::default())
+        .build();
+    let runner = JobRunner::start(
+        settings,
+        jobs(
+            lorebay_auth::retention_rules(&auth.config, auth.agent_timers.retention),
+            auth.clock.clone(),
+        ),
+    )
+    .await?;
+    let swept = timeout(Duration::from_secs(10), async {
+        let admin_bearer = log_in(widened).await?;
+        loop {
+            let control_gone = credential_request(
+                widened,
+                (
+                    Method::GET,
+                    &format!("/namespaces/team/sign-ins/{sid_control}"),
+                    Value::Null,
+                    Some(&admin_bearer),
+                ),
+            )
+            .await?
+            .status()
+                == StatusCode::NOT_FOUND;
+            let live_gone = credential_request(
+                widened,
+                (
+                    Method::GET,
+                    &format!("/namespaces/team/sign-ins/{sid_live}"),
+                    Value::Null,
+                    Some(&admin_bearer),
+                ),
+            )
+            .await?
+            .status()
+                == StatusCode::NOT_FOUND;
+            if control_gone && live_gone {
+                return Ok::<(), anyhow::Error>(());
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    runner.stop().await;
+    swept?
 }
 
 async fn assert_departure_audit_attribution(
@@ -2242,7 +2314,7 @@ async fn verify_org_deletion_removes_agent_sign_ins_immediately(auth: &AuthState
     Ok(())
 }
 
-async fn verify_account_deletion_removes_personal_sign_ins(
+async fn verify_account_deletion_refuses_personal_sign_ins(
     auth: &AuthState,
     account_id: Uuid,
 ) -> Result<()> {
@@ -2277,7 +2349,7 @@ async fn verify_account_deletion_removes_personal_sign_ins(
     )
     .await?;
     delete_account(auth, account_id).await?;
-    let purged = credential_body(
+    let refused = credential_body(
         credential_request(
             auth,
             (
@@ -2291,13 +2363,13 @@ async fn verify_account_deletion_removes_personal_sign_ins(
         StatusCode::UNAUTHORIZED,
     )
     .await?;
-    assert_eq!(purged["code"], "caller.account_deleted");
+    assert_eq!(refused["code"], "caller.account_deleted");
     let refresh = json!({"grant_type": "refresh_token", "client_id": client, "refresh_token": tokens["refresh_token"]});
-    let refused = credential_body(
+    let refresh_refused = credential_body(
         credential_request(auth, (Method::POST, "/oauth/token", refresh, None)).await?,
         StatusCode::BAD_REQUEST,
     )
     .await?;
-    assert_eq!(refused["error"], "invalid_grant");
+    assert_eq!(refresh_refused["error"], "invalid_grant");
     Ok(())
 }
