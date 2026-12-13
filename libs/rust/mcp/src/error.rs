@@ -48,23 +48,13 @@ impl ToolError {
             };
         }
         if let Some(error) = error.downcast_ref::<SpaceError>() {
-            let mut problem = Self::operation(error.code(), error.to_string());
-            if let SpaceError::SlugTaken { suggestion, .. } = error {
-                problem.suggestion = Some(suggestion.clone());
-            }
-            return problem;
+            return Self::from_space(error);
         }
         if let Some(error) = error.downcast_ref::<lorebay_core::SpaceInputError>() {
             return Self::body_field(error.field(), error.field_code(), &error.to_string());
         }
         if let Some(error) = error.downcast_ref::<lorebay_core::CallerError>() {
-            let problem = error.problem();
-            return Self {
-                code: problem.code.code.into(),
-                message: problem.detail,
-                errors: problem_fields(&problem.errors),
-                suggestion: None,
-            };
+            return Self::from_caller(error);
         }
         if is_database_timeout(error.as_ref()) {
             tracing::warn!(tool, %error, "MCP host tool failed");
@@ -160,9 +150,40 @@ impl ToolError {
         }
     }
 
-    fn from_operation(code: &'static str, error: impl Error + 'static) -> Self {
+    fn from_caller(error: &lorebay_core::CallerError) -> Self {
+        let problem = error.problem();
+        Self {
+            code: problem.code.code.into(),
+            message: problem.detail,
+            errors: problem_fields(&problem.errors),
+            suggestion: None,
+        }
+    }
+
+    fn from_space(error: &SpaceError) -> Self {
+        match error {
+            SpaceError::Caller(error)
+            | SpaceError::Access(lorebay_core::SpaceAccessError::Caller(error))
+            | SpaceError::Tenant(lorebay_core::TenantError::Caller(error)) => {
+                Self::from_caller(error)
+            }
+            SpaceError::Input(error) => {
+                Self::body_field(error.field(), error.field_code(), &error.to_string())
+            }
+            SpaceError::SlugTaken { suggestion, .. } => {
+                let mut problem = Self::operation(error.code(), error.to_string());
+                problem.suggestion = Some(suggestion.clone());
+                problem
+            }
+            SpaceError::InvalidCursor => invalid_query("cursor"),
+            SpaceError::InvalidPageSize(_) => invalid_query(PageSizeError::FIELD),
+            error => Self::from_operation(error.code(), error),
+        }
+    }
+
+    fn from_operation(code: &'static str, error: &(dyn Error + 'static)) -> Self {
         if code == "server.internal" {
-            return Self::unexpected(&error);
+            return Self::unexpected(error);
         }
         Self::operation(code, error.to_string())
     }
@@ -219,7 +240,7 @@ impl From<AgentFileError> for ToolError {
                 "invalid",
                 &format!("{error}. The server holds {received} bytes."),
             ),
-            error => Self::from_operation(error.code(), error),
+            error => Self::from_operation(error.code(), &error),
         }
     }
 }
@@ -236,7 +257,7 @@ impl From<KnowledgeError> for ToolError {
             KnowledgeError::Input(error) => error.into(),
             KnowledgeError::InvalidCursor => invalid_query("cursor"),
             KnowledgeError::InvalidPageSize(_) => invalid_query(PageSizeError::FIELD),
-            error => Self::from_operation(error.code(), error),
+            error => Self::from_operation(error.code(), &error),
         }
     }
 }
@@ -249,23 +270,14 @@ impl From<PersonRequestError> for ToolError {
             PersonRequestError::InvalidCursor => invalid_query("cursor"),
             PersonRequestError::InvalidFilter => invalid_query("keyword"),
             PersonRequestError::InvalidPageSize(_) => invalid_query(PageSizeError::FIELD),
-            error => Self::from_operation(error.code(), error),
+            error => Self::from_operation(error.code(), &error),
         }
     }
 }
 
 impl From<SpaceError> for ToolError {
     fn from(error: SpaceError) -> Self {
-        match error {
-            SpaceError::SlugTaken { ref suggestion, .. } => {
-                let mut problem = Self::operation(error.code(), error.to_string());
-                problem.suggestion = Some(suggestion.clone());
-                problem
-            }
-            SpaceError::InvalidCursor => invalid_query("cursor"),
-            SpaceError::InvalidPageSize(_) => invalid_query(PageSizeError::FIELD),
-            error => Self::from_operation(error.code(), error),
-        }
+        Self::from_space(&error)
     }
 }
 
@@ -278,7 +290,7 @@ impl From<TaskError> for ToolError {
             TaskError::InvalidCursor => invalid_query("cursor"),
             TaskError::InvalidPageSize(_) => invalid_query(PageSizeError::FIELD),
             TaskError::NoChanges(error) => error.into(),
-            error => Self::from_operation(error.code(), error),
+            error => Self::from_operation(error.code(), &error),
         }
     }
 }

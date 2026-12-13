@@ -236,13 +236,13 @@ impl McpServer {
         let session = selector(request.arguments.as_ref(), "session_id")?;
         lorebay_core::validate_agent_session_key(session)
             .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
-        if caller.is_agent() {
+        if caller.is_agent() && request.name.as_ref() != "join_space" {
             let selected = self
                 .state
                 .select_agent(caller, agent, session)
                 .await
                 .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
-            if !matches!(request.name.as_ref(), "join_space" | "get_session_start") {
+            if request.name.as_ref() != "get_session_start" {
                 selected
                     .agent()
                     .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;

@@ -313,6 +313,101 @@ async fn assert_multi_agent_selection(
     )
     .await;
     assert_eq!(selected["agent"]["id"], joined["agent"]["id"]);
+
+    let disconnected = request(
+        server,
+        person,
+        Method::POST,
+        &format!(
+            "{}/agents/{}/disconnect",
+            namespace_path(""),
+            joined["agent"]["id"].as_str().unwrap()
+        ),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(disconnected.status(), StatusCode::OK);
+    let second = call(
+        server,
+        agent,
+        "join_space",
+        json!({"name":"Second carried identity","code":prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(second["outcome"], "done");
+    let second_id = second["agent"]["id"].as_str().unwrap();
+
+    let removed = request(
+        server,
+        person,
+        Method::DELETE,
+        &format!("{}/agents/{second_id}", namespace_space_path(SPACE)),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let no_space = call(
+        server,
+        agent,
+        "get_session_start",
+        json!({"agent_id":second_id,"session_id":"no-space-bind"}),
+    )
+    .await;
+    assert_eq!(no_space["agent"]["id"], second_id);
+    assert_eq!(no_space["binding"]["session"], "no-space-bind");
+    assert!(no_space["notice"].is_string());
+    assert!(no_space["next_step"].is_string());
+
+    let gated = request(
+        server,
+        person,
+        Method::POST,
+        &namespace_path("/spaces"),
+        json!({"name":"Pending gate","summary":"Approval gate","agent_ok":true}),
+    )
+    .await;
+    assert_eq!(gated.status(), StatusCode::CREATED);
+    let gated_prompt = list_page(
+        server,
+        person,
+        &format!(
+            "{}/join-prompt?tool=other",
+            namespace_space_path("pending-gate")
+        ),
+        &[],
+    )
+    .await;
+    let pending_client = server.register_client("Pending bind").await;
+    let pending_code = server.approve_code(&pending_client).await;
+    let pending_conn: Value = server
+        .exchange_code(&pending_client, &pending_code)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let pending_join = call(
+        server,
+        &pending_conn,
+        "join_space",
+        json!({"name":"Pending worker","code":gated_prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(pending_join["join"], "pending");
+    let pending_id = pending_join["agent"]["id"].as_str().unwrap();
+    let pending_start = call(
+        server,
+        &pending_conn,
+        "get_session_start",
+        json!({"agent_id":pending_id,"session_id":"pending-bind"}),
+    )
+    .await;
+    assert!(
+        pending_start["status"]
+            .as_str()
+            .unwrap()
+            .contains("waits for an owner or admin")
+    );
+    assert_eq!(pending_start["joins"][0]["state"], "pending");
 }
 
 #[tokio::test]

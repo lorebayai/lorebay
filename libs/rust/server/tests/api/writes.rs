@@ -58,6 +58,21 @@ struct TestCallerPolicy {
     slow_agent_write: AtomicBool,
     deny_session_work: AtomicBool,
     fail_session_spaces: AtomicBool,
+    fail_create_space: AtomicBool,
+}
+
+fn rule_refusal(
+    code: &'static str,
+    sentence: &'static str,
+) -> BoxFuture<'static, anyhow::Result<Allowance>> {
+    ready(Ok(Allowance::Refused(
+        Refusal::builder()
+            .kind(RefusalKind::Rule)
+            .code(code)
+            .sentence(sentence)
+            .build(),
+    )))
+    .boxed()
 }
 
 impl CallerPolicy for TestCallerPolicy {
@@ -76,7 +91,12 @@ impl CallerPolicy for TestCallerPolicy {
     ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
         if self.slow_agent_write.load(Ordering::SeqCst)
             && (matches!(call.target, lorebay_core::CallTarget::AgentJoin { .. })
-                || call.operation == CallOperation::Write(WriteOperation::BindAgentSession))
+                || matches!(
+                    call.operation,
+                    CallOperation::Write(
+                        WriteOperation::BindAgentSession | WriteOperation::CreateSpace
+                    )
+                ))
         {
             return async {
                 sleep(lorebay_database::WRITE_BOUND + Duration::from_millis(100)).await;
@@ -87,32 +107,22 @@ impl CallerPolicy for TestCallerPolicy {
         if self.deny_create_spaces.load(Ordering::SeqCst)
             && call.operation == CallOperation::Write(WriteOperation::CreateSpace)
         {
-            return ready(Ok(Allowance::Refused(
-                Refusal::builder()
-                    .kind(RefusalKind::Rule)
-                    .code("test.create_refused")
-                    .sentence("The host must allow creation.")
-                    .build(),
-            )))
-            .boxed();
+            return rule_refusal("test.create_refused", "The host must allow creation.");
         }
         if matches!(call.target, lorebay_core::CallTarget::AgentJoin { .. }) {
-            return ready(Ok(self
-                .join
-                .lock()
-                .unwrap()
-                .clone()
-                .unwrap_or(Allowance::Allowed)))
-            .boxed();
+            let join = self.join.lock().unwrap().clone();
+            return ready(Ok(join.unwrap_or(Allowance::Allowed))).boxed();
         }
         if call.operation == CallOperation::Write(WriteOperation::ChangePerson) {
             self.change_person_asks.fetch_add(1, Ordering::SeqCst);
         }
-        if self.fail_session_spaces.load(Ordering::SeqCst)
+        if (self.fail_session_spaces.load(Ordering::SeqCst)
             && matches!(
                 call.operation,
                 CallOperation::Read("list_spaces" | "get_session_start")
-            )
+            ))
+            || (self.fail_create_space.load(Ordering::SeqCst)
+                && call.operation == CallOperation::Write(WriteOperation::CreateSpace))
         {
             return ready(Err(anyhow::anyhow!(PRIVATE_SESSION_POLICY_CAUSE))).boxed();
         }
@@ -120,30 +130,15 @@ impl CallerPolicy for TestCallerPolicy {
             && call.operation == CallOperation::Read("get_knowledge"))
             || (self.deny_session_work.load(Ordering::SeqCst)
                 && call.operation == CallOperation::Read("list_tasks"))
+            || (self.armed.load(Ordering::SeqCst)
+                && matches!(
+                    call.operation,
+                    CallOperation::Write(
+                        WriteOperation::ChangePerson | WriteOperation::RemovePerson
+                    )
+                ))
         {
-            return ready(Ok(Allowance::Refused(
-                Refusal::builder()
-                    .kind(RefusalKind::Rule)
-                    .code("test.policy_refused")
-                    .sentence(POLICY_REFUSED_DETAIL)
-                    .build(),
-            )))
-            .boxed();
-        }
-        if self.armed.load(Ordering::SeqCst)
-            && matches!(
-                call.operation,
-                CallOperation::Write(WriteOperation::ChangePerson | WriteOperation::RemovePerson)
-            )
-        {
-            return ready(Ok(Allowance::Refused(
-                Refusal::builder()
-                    .kind(RefusalKind::Rule)
-                    .code("test.policy_refused")
-                    .sentence(POLICY_REFUSED_DETAIL)
-                    .build(),
-            )))
-            .boxed();
+            return rule_refusal("test.policy_refused", POLICY_REFUSED_DETAIL);
         }
         ready(Ok(Allowance::Allowed)).boxed()
     }

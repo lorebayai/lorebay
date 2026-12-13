@@ -11,13 +11,16 @@ use crate::{
 pub(crate) fn no_space_exempt(operation: CallOperation) -> bool {
     matches!(
         operation,
-        CallOperation::Write(WriteOperation::JoinSpace | WriteOperation::CreateSpace)
-            | CallOperation::Read(
-                "get_session_start"
-                    | "get_request_arrivals"
-                    | "get_agent_admissions"
-                    | "resolve_caller_namespace"
-            )
+        CallOperation::Write(
+            WriteOperation::BindAgentSession
+                | WriteOperation::JoinSpace
+                | WriteOperation::CreateSpace
+        ) | CallOperation::Read(
+            "get_session_start"
+                | "get_request_arrivals"
+                | "get_agent_admissions"
+                | "resolve_caller_namespace"
+        )
     )
 }
 

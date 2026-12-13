@@ -1,7 +1,7 @@
 mod words;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lorebay_core::{Allowance, Refusal, RefusalKind};
 use serde_json::{Value, json};
@@ -70,6 +70,7 @@ async fn tool_timeouts(
             "get_session_start",
             json!({"agent_id":joined["agent"]["id"],"session_id":"timeout-session"}),
         ),
+        ("create_space", json!({"name":"Timeout space"})),
     ] {
         let response = mcp_tool_call(addresses.0, &token, name, arguments).await;
         responses.push((name, response));
@@ -84,25 +85,25 @@ async fn tool_timeouts(
     for (_, response) in responses {
         assert_eq!(mounted_body(&response, 503)["code"], "server.timeout");
     }
-    policy.fail_session_spaces.store(true, Ordering::SeqCst);
-    let failed = mcp_tool_call(
+    assert_internal_mcp_failure(
         addresses.0,
         &token,
-        "get_session_start",
-        json!({"agent_id": joined["agent"]["id"]}),
+        &policy.fail_session_spaces,
+        (
+            "get_session_start",
+            json!({"agent_id": joined["agent"]["id"]}),
+        ),
+        "Something went wrong on Lorebay. Try again.",
     )
     .await;
-    policy.fail_session_spaces.store(false, Ordering::SeqCst);
-    let body = mounted_body(&failed, 200);
-    assert_eq!(body["result"]["isError"], true, "{body}");
-    let structured = &body["result"]["structuredContent"];
-    assert_eq!(structured["code"], "server.internal", "{body}");
-    assert_eq!(
-        structured["message"], "Something went wrong on Lorebay. Try again.",
-        "{body}"
-    );
-    assert_eq!(structured["errors"], json!([]), "{body}");
-    assert!(!failed.contains(PRIVATE_SESSION_POLICY_CAUSE), "{failed}");
+    assert_internal_mcp_failure(
+        addresses.0,
+        &token,
+        &policy.fail_create_space,
+        ("create_space", json!({"name":"Failed space"})),
+        "Internal Server Error",
+    )
+    .await;
     policy.deny_session_work.store(true, Ordering::SeqCst);
     let refused = json_call(
         addresses.0,
@@ -114,6 +115,28 @@ async fn tool_timeouts(
     .await;
     assert_eq!(refused["code"], "test.policy_refused");
     policy.deny_session_work.store(false, Ordering::SeqCst);
+}
+
+async fn assert_internal_mcp_failure(
+    public: SocketAddr,
+    token: &str,
+    flag: &AtomicBool,
+    (name, arguments): (&str, Value),
+    message: &str,
+) {
+    flag.store(true, Ordering::SeqCst);
+    let response = mcp_tool_call(public, token, name, arguments).await;
+    flag.store(false, Ordering::SeqCst);
+    let body = mounted_body(&response, 200);
+    assert_eq!(body["result"]["isError"], true, "{body}");
+    let structured = &body["result"]["structuredContent"];
+    assert_eq!(structured["code"], "server.internal", "{body}");
+    assert_eq!(structured["message"], message, "{body}");
+    assert_eq!(structured["errors"], json!([]), "{body}");
+    assert!(
+        !response.contains(PRIVATE_SESSION_POLICY_CAUSE),
+        "{response}"
+    );
 }
 
 async fn mcp_tool_call(public: SocketAddr, token: &str, name: &str, arguments: Value) -> String {
