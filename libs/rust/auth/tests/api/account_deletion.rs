@@ -10,7 +10,7 @@ use axum::http::{Extensions, Method, Request, StatusCode};
 use chrono::{TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AccountDeletionError, AuthState, OutsideIdentity, ProfileChange, ProfileError,
+    AccountDeletionError, AuthState, OrgTenant, OutsideIdentity, ProfileChange, ProfileError,
     TenantDeletionError, VerifiedCaller, change_profile, delete_account, delete_org_tenant,
     remove_expired_credentials,
 };
@@ -860,6 +860,11 @@ async fn setup_s1_state(
             .build(),
     )
     .await?;
+    let mut personal = auth_a.clone();
+    personal.org_tenant = OrgTenant::default();
+    personal.org_tenant.set(alice_p.to_string())?;
+    let alice_browser = create_browser_session(&personal, "alice").await?;
+    seed_departure(&personal, "alice", token(&alice_browser)?, "Personal dep").await?;
     Ok(S1Setup::builder()
         .alice(alice)
         .alice_p(alice_p)
@@ -1198,7 +1203,52 @@ async fn assert_s1_tombstones_and_privacy(harness: &AuthHarness, setup: &S1Setup
         )
         .await?;
     assert_eq!(rows, 0);
+    let (auth_b, _) = harness.apply_org(setup.org_b, "org-b", &["bob"]).await?;
+    let bob_b = cli_sign_in(&auth_b, "bob").await?;
+    let bob_agent = seed_departure(&auth_b, "org-b", token(&bob_b)?, "Keep").await?;
+    let (auth_c, _) = harness.apply_org(setup.org_c, "org-c", &["bob"]).await?;
+    let bob_c = cli_sign_in(&auth_c, "bob").await?;
+    seed_departure(&auth_c, "org-c", token(&bob_c)?, "Purge").await?;
+    for _ in 0..2 {
+        delete_org_tenant(&harness.state, None, &setup.org_c.to_string()).await?;
+    }
+    let ids = (TEST_ISSUER, TEST_SUBJECT);
+    let org_rows = harness
+        .count_account_rows(setup.alice, setup.session_id, setup.org_c, ids)
+        .await?;
+    assert_eq!(org_rows, 0, "org departure notice must be purged");
+    let page = PageOptions::new(None, None)?;
+    let err = lorebay_core::list_spaces(&auth_b.library, &bob_agent, page)
+        .await
+        .err()
+        .context("surviving")?;
+    assert_eq!(err.code(), "agent.disconnected");
     Ok(())
+}
+
+async fn seed_departure(auth: &AuthState, slug: &str, bearer: &str, name: &str) -> Result<Caller> {
+    let (_, tok) = agent_sign_in(auth, bearer, name).await?;
+    let req = Request::builder().header("authorization", format!("Bearer {bearer}"));
+    let (mut parts, ()) = req.extension(ListenerKind::Internal).body(())?.into_parts();
+    let owner = VerifiedCaller::from_request_parts(&mut parts, auth)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?
+        .library_caller();
+    let path = format!("/namespaces/{slug}/agents");
+    let res = auth_request(auth, Method::GET, &path, Value::Null, Some(bearer)).await?;
+    let list = response_json(res, StatusCode::OK).await?;
+    let id = list["items"][0]["id"].as_str().context("id")?.to_owned();
+    let sp = format!("agent-setup-{}", owner.person_id);
+    lorebay_core::remove_agent(&auth.library, &owner, &sp, &id, true).await?;
+    let agent = Some(lorebay_core::AgentIdentity {
+        id,
+        name: name.into(),
+    });
+    Ok(Caller {
+        agent,
+        agent_sign_in_id: Some(token_sid(&tok)?.to_string()),
+        ..owner
+    })
 }
 
 async fn assert_s1_mid_state(

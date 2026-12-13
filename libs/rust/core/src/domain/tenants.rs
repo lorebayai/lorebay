@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::space_tenant;
 use crate::operation::object_refs;
-use crate::repository::{TenantRepository, TenantSlugRepository};
+use crate::repository::{AgentDepartureNoticeRepository, TenantRepository, TenantSlugRepository};
 use crate::{CallTarget, Caller, CallerError, TenantKind, Write, WriteOperation, WriteSubject};
 
 use super::tenant_input::{TENANT_SLUG_MAX_BYTES, TenantDetails, TenantInputError, TenantSlug};
@@ -306,6 +306,11 @@ async fn delete_tenant_with_target(
         DeletionTarget::Guarded(_) => PurgeClass::Day,
         DeletionTarget::PersonalNamespace => PurgeClass::Hour,
     };
+    AgentDepartureNoticeRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .delete_for_tenant(tenant.id)
+        .await?;
     erase_deleted_tenant(write.transaction(), tenant.id, class, registry).await
 }
 
