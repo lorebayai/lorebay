@@ -88,6 +88,9 @@ Core exports `VENDORS` and `derive_vendor_mark` to classify OAuth clients as
 `Caller` carries stable `AgentIdentity` independently of its connection.
 An agent's active space membership is capped by its sponsor's current role.
 Names and attribution need no Auth tables; pending joins retain approvals.
+Any active space Owner or Admin can decide the space's pending join
+approval; the assigned lead still receives its wait and notices. Named
+Host approvals remain independent, and one person cannot give two OKs.
 `ServerWords` replaces or suppresses five Host instruction places.
 `create_space_for_agent` makes the sponsor Owner and admits the named agent;
 `remove_agent_for_sponsor` requires `manage_agents` when naming a sponsor.

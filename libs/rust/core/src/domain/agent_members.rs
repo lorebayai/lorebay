@@ -37,7 +37,7 @@ pub enum AgentMembershipError {
     NotFound,
     #[error("This agent has not joined that space. Use the code of a space it has joined.")]
     NotJoined,
-    #[error("A space lead must approve this join.")]
+    #[error("An owner or admin of the space must decide this join.")]
     PermissionRequired,
     #[error(transparent)]
     Space(#[from] SpaceAccessError),
@@ -368,10 +368,7 @@ pub async fn decide_agent_join(
                 .build()
                 .in_request(require_stored_id(request)?)
                 .await?;
-            let target = rows
-                .iter()
-                .find(|row| row.person_id.to_string() == caller.person_id)
-                .ok_or(AgentMembershipError::PermissionRequired)?;
+            let target = join_decision_target(write.transaction(), caller, &parent, &rows).await?;
             let membership = MemberRepository::builder()
                 .connection(write.transaction())
                 .build()
@@ -405,6 +402,35 @@ pub async fn decide_agent_join(
             admission_for_member(write.transaction(), &updated).await
         })
         .await
+}
+
+async fn join_decision_target<'a>(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    parent: &space_person_request::Model,
+    rows: &'a [space_agent_approval::Model],
+) -> Result<&'a space_agent_approval::Model, AgentMembershipError> {
+    let manager = matches!(
+        read_role(
+            transaction,
+            caller.person_id(),
+            &parent.space_id.to_string()
+        )
+        .await?,
+        Some(SpaceRole::Owner | SpaceRole::Admin)
+    );
+    // Keep a person's own approval first, even after it was given: a repeat
+    // must not satisfy a second OK. Host approvals still require their named person.
+    rows.iter()
+        .find(|row| {
+            row.person_id.to_string() == caller.person_id && (manager || row.origin == "host")
+        })
+        .or_else(|| {
+            manager
+                .then(|| rows.iter().find(|row| row.origin == "lead"))
+                .flatten()
+        })
+        .ok_or(AgentMembershipError::PermissionRequired)
 }
 
 pub async fn agent_join_code(

@@ -1473,12 +1473,171 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
                 alpha
             );
         }
+        non_lead_decisions(&auth, &person, &owner).await?;
         approval_departures(&harness, &mut auth, (&person, &tool), &prompt)
             .await
             .context("approval departures")?;
         Ok(())
     })
     .await
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one role matrix preserves lead rotation and independent Host approvals"
+)]
+async fn non_lead_decisions(
+    auth: &lorebay_auth::AuthState,
+    person: &Value,
+    owner: &Caller,
+) -> Result<()> {
+    let space = create_space_as_owner(
+        &auth.library,
+        owner,
+        NewSpace::new("Role decisions".into(), "Non-lead decisions".into(), None)?
+            .agent_joining(true, SpaceRole::Viewer)?,
+    )
+    .await?;
+    for (name, role) in [("carol", SpaceRole::Owner), ("dana", SpaceRole::Admin)] {
+        lorebay_core::add_space_member(
+            &auth.library,
+            owner,
+            &space.id,
+            name,
+            SpaceRole::Contributor,
+        )
+        .await?;
+        lorebay_core::change_space_member_role(&auth.library, owner, &space.id, name, role).await?;
+    }
+    lorebay_core::add_space_member(
+        &auth.library,
+        owner,
+        &space.id,
+        "eve",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    let prompt = get_space_join_prompt(&auth.library, owner, &space.id).await?;
+    let carol = cli_sign_in(auth, "carol").await?;
+    let carol = token_caller(auth, token(&carol)?, "org-a").await?;
+    let dana = cli_sign_in(auth, "dana").await?;
+    let dana = token_caller(auth, token(&dana)?, "org-a").await?;
+    let eve = cli_sign_in(auth, "eve").await?;
+    let eve = token_caller(auth, token(&eve)?, "org-a").await?;
+    for (role, decision) in [
+        ("owner", "ok"),
+        ("owner", "decline"),
+        ("admin", "ok"),
+        ("admin", "decline"),
+    ] {
+        let tool = connection(auth, token(person)?, &format!("{role} {decision}")).await?;
+        let pending = join(
+            auth,
+            token(&tool)?,
+            (&prompt.space.id, &prompt.join_code),
+            &format!("{role} {decision}"),
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        let agent = pending["agent"]["id"].as_str().context("role agent")?;
+        if role == "owner" && decision == "ok" {
+            refuse_member_decisions(auth, owner, &prompt, agent).await?;
+            lorebay_core::change_space_member_role(
+                &auth.library,
+                owner,
+                &space.id,
+                "eve",
+                SpaceRole::Admin,
+            )
+            .await?;
+        }
+        let waits = pending["admission"]["waiting_on"]
+            .as_array()
+            .context("waiters")?;
+        let (username, decider) = if role == "admin" && waits.contains(&json!(dana.person_id)) {
+            ("eve", &eve)
+        } else if role == "admin" {
+            ("dana", &dana)
+        } else if waits.contains(&json!(owner.person_id)) {
+            ("carol", &carol)
+        } else {
+            ("alice", owner)
+        };
+        assert!(
+            !waits.contains(&json!(decider.person_id)),
+            "decider must not be the lead"
+        );
+        let result = decide(auth, username, agent, &space.id, decision).await?;
+        assert_eq!(
+            result["state"],
+            if decision == "ok" {
+                "pending"
+            } else {
+                "declined"
+            }
+        );
+        if decision == "ok" {
+            let repeated = decide(auth, username, agent, &space.id, "ok").await?;
+            assert_eq!(repeated["state"], "pending");
+            assert_eq!(repeated["waiting_on"], result["waiting_on"]);
+            assert_eq!(
+                result["waiting_on"]
+                    .as_array()
+                    .context("Host waiter")?
+                    .len(),
+                1
+            );
+            assert_eq!(
+                decide(auth, "bob", agent, &space.id, "ok").await?["state"],
+                "active"
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn refuse_member_decisions(
+    auth: &lorebay_auth::AuthState,
+    owner: &Caller,
+    prompt: &SpaceJoinPrompt,
+    agent: &str,
+) -> Result<()> {
+    for role in [SpaceRole::Contributor, SpaceRole::Viewer] {
+        lorebay_core::change_space_member_role(&auth.library, owner, &prompt.space.id, "eve", role)
+            .await?;
+        let browser = create_browser_session(auth, "eve").await?;
+        let caller = verified(auth, token(&browser)?).await?.library_caller();
+        let pending = lorebay_core::read_agent_admissions(&auth.library, owner, agent).await?;
+        let request = pending[0].request.as_deref().context("pending request")?;
+        for decision in ["ok", "decline"] {
+            let refused = response_json(
+                auth_request(
+                    auth,
+                    Method::POST,
+                    &format!("/namespaces/org-a/agents/{agent}/{decision}"),
+                    json!({"space":prompt.space.id}),
+                    Some(token(&browser)?),
+                )
+                .await?,
+                StatusCode::NOT_FOUND,
+            )
+            .await?;
+            assert_eq!(refused["code"], "not_found.generic");
+            let refused =
+                lorebay_core::decide_agent_join(&auth.library, &caller, request, decision == "ok")
+                    .await
+                    .err()
+                    .context("member decision must be refused")?;
+            assert!(matches!(
+                refused,
+                lorebay_core::AgentMembershipError::PermissionRequired
+            ));
+        }
+        let pending = lorebay_core::read_agent_admissions(&auth.library, owner, agent).await?;
+        assert_eq!(pending[0].state, "pending");
+        assert_eq!(pending[0].waiting_on.len(), 2);
+    }
+    Ok(())
 }
 
 async fn decide(

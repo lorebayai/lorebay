@@ -647,6 +647,11 @@ that depends on a crate under `libs/rust/` can observe.
   Hosts outside the HTTP router: `Something went wrong on <host>. Try again.`
   for `server.internal` and `<host> is busy. Try again in a moment.` for
   `server.timeout`, leaving other problem codes unchanged.
+- **Breaking:** Core permits any active space Owner or Admin to give or
+  decline the space's pending agent-join approval. Lead rotation still
+  routes the wait, and named Host approvals remain independent. Repeating
+  a person's OK cannot satisfy a second approval. Both HTTP decisions
+  continue to require a browser session.
 - **Breaking:** Core resolves namespace request keys across readable spaces
   before asking the Host caller policy once with the resolved request as target,
   as for an
