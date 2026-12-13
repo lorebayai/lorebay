@@ -246,7 +246,10 @@ pub struct ProblemNotice(pub String);
 
 /// Prepends `notice` once to `problem.detail` at final rendering.
 pub fn prepend_problem_notice(problem: &mut Problem, notice: &str) {
-    if !notice.is_empty() {
+    if !notice.is_empty()
+        && problem.detail != notice
+        && !problem.detail.starts_with(notice)
+    {
         problem.detail = if problem.detail.is_empty() {
             notice.to_owned()
         } else {

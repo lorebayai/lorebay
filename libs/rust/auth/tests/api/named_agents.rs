@@ -4479,19 +4479,21 @@ async fn lead_approval_departure(
         "The space role does not allow this operation"
     );
     lorebay_core::remove_space_member(&auth.library, &owner, &team.space.id, "eve").await?;
-    let refused = join(
-        auth,
-        token(&tool)?,
-        (&team.space.id, &team.join_code),
-        "Lead-checked agent",
-        StatusCode::FORBIDDEN,
-    )
-    .await?;
-    assert_eq!(refused["code"], "space.sponsor_not_member");
-    assert_eq!(refused["exit_code"], 1);
-    let detail = refused["detail"].as_str().context("sponsor recovery")?;
-    assert!(detail.contains("was removed from Team"), "{detail}");
-    assert!(detail.contains("add them back"), "{detail}");
+    for _ in 0..2 {
+        let refused = join(
+            auth,
+            token(&tool)?,
+            (&team.space.id, &team.join_code),
+            "Lead-checked agent",
+            StatusCode::FORBIDDEN,
+        )
+        .await?;
+        assert_eq!(refused["code"], "space.sponsor_removed");
+        assert_eq!(refused["exit_code"], 1);
+        let detail = refused["detail"].as_str().context("sponsor recovery")?;
+        assert_eq!(detail.matches("eve was removed from Team.").count(), 1, "{detail}");
+        assert!(detail.contains("can add eve back."), "{detail}");
+    }
     assert_eq!(start(auth, token(&tool)?, "").await?["agent"]["id"], id);
     assert!(sponsor.person_id != owner.person_id);
     Ok(())

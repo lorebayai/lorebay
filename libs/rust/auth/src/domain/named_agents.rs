@@ -13,7 +13,8 @@ use lorebay_http::{
 };
 use lorebay_types::unix_millis;
 use sea_orm::{
-    DatabaseConnection, DatabaseTransaction, DbErr, IntoActiveModel, Set, SqlErr, TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, IntoActiveModel, Set, SqlErr,
+    TransactionTrait,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -286,8 +287,19 @@ async fn join_with_code(
     keyed: Option<KeyedWrite>,
 ) -> Result<NamedJoin, NamedAgentError> {
     let transaction = state.database.begin_write().await?;
-    let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
-    let space = space_for_join(&transaction, &library_caller, &input.join_code).await?;
+    let mut space_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
+    if space_caller.agent.is_none() {
+        space_caller.agent = resolve_connection_named_agent(
+            &transaction,
+            caller,
+            &input.name,
+            input.rename_of.as_deref(),
+        )
+        .await?
+        .as_ref()
+        .map(identity);
+    }
+    let space = space_for_join(&transaction, &space_caller, &input.join_code).await?;
     if input
         .target_space
         .as_ref()
@@ -2166,16 +2178,14 @@ async fn require_sponsored_manage_agents(
     Ok(())
 }
 
-async fn departure_for_join(
-    state: &AuthState,
+async fn resolve_connection_named_agent(
+    connection: &impl ConnectionTrait,
     caller: &AgentCaller,
     name: &str,
     rename_of: Option<&str>,
-) -> Result<Option<lorebay_core::ConsumedDeparture>, NamedAgentError> {
+) -> Result<Option<agent::Model>, NamedAgentError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
-    let repository = AgentRepository::builder()
-        .connection(state.database.connection())
-        .build();
+    let repository = AgentRepository::builder().connection(connection).build();
     let named = if let Some(rename) = rename_of {
         match stored_id(rename) {
             Some(id) => repository.by_ids(tenant, &[id]).await?.into_iter().next(),
@@ -2194,16 +2204,28 @@ async fn departure_for_join(
         return Ok(None);
     };
     let links = AgentSignInAgentRepository::builder()
-        .connection(state.database.connection())
+        .connection(connection)
         .build()
-        .in_connection(
-            require_stored_id(&caller.tenant_id)?,
-            require_stored_id(&caller.agent_sign_in_id)?,
-        )
+        .in_connection(tenant, require_stored_id(&caller.agent_sign_in_id)?)
         .await?;
-    if !links.iter().any(|link| link.agent_id == named.id) {
+    Ok(links
+        .iter()
+        .any(|link| link.agent_id == named.id)
+        .then_some(named))
+}
+
+async fn departure_for_join(
+    state: &AuthState,
+    caller: &AgentCaller,
+    name: &str,
+    rename_of: Option<&str>,
+) -> Result<Option<lorebay_core::ConsumedDeparture>, NamedAgentError> {
+    let Some(named) =
+        resolve_connection_named_agent(state.database.connection(), caller, name, rename_of)
+            .await?
+    else {
         return Ok(None);
-    }
+    };
     let mut caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     caller.agent = Some(identity(&named));
     Ok(lorebay_core::consume_departure_notice(&state.library, &caller).await?)

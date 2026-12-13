@@ -131,8 +131,11 @@ async fn word_case(empty: bool) {
         200,
     )
     .await;
-    if !empty && fixture.postgres.is_some() {
-        assert_select_and_create_races(addresses, &alice, &prompt, &policy).await;
+    if !empty {
+        assert_sponsor_removal_on_rejoin(addresses, &alice, &bob, &prompt).await;
+        if fixture.postgres.is_some() {
+            assert_select_and_create_races(addresses, &alice, &prompt, &policy).await;
+        }
     }
     serving.abort();
     let _ = serving.await;
@@ -650,6 +653,110 @@ async fn assert_narrow_own_status(
     assert_eq!(full["sign_ins"].as_array().unwrap().len(), 2, "{full}");
     assert!(full.to_string().contains(x_id), "{full}");
     assert!(full.to_string().contains(gamma_id), "{full}");
+}
+
+async fn seed_bob_space_for_removal(
+    addresses: (SocketAddr, SocketAddr),
+    bob: &str,
+) -> (Value, Value) {
+    let bob_space = json_call(
+        addresses.0,
+        ("POST", "/api/v1/namespaces/team/spaces"),
+        bob,
+        json!({"name":"Bob room","summary":"Removal check"}),
+        201,
+    )
+    .await;
+    let slug = bob_space["slug"].as_str().unwrap();
+    let bob_prompt = json_call(
+        addresses.1,
+        (
+            "GET",
+            &format!("/v1/namespaces/team/spaces/{slug}/join-prompt?tool=claude-app"),
+        ),
+        bob,
+        Value::Null,
+        200,
+    )
+    .await;
+    (bob_space, bob_prompt)
+}
+
+async fn assert_sponsor_removal_on_rejoin(
+    addresses: (SocketAddr, SocketAddr),
+    alice: &str,
+    bob: &str,
+    prompt: &Value,
+) {
+    let (bob_space, bob_prompt) = seed_bob_space_for_removal(addresses, bob).await;
+    let slug = bob_space["slug"].as_str().unwrap();
+    let tok = connection(addresses, alice, prompt, "Solo tool").await;
+    let before = mcp(
+        addresses.0,
+        &tok,
+        "join_space",
+        json!({"name":"Solo","code":bob_prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(before["isError"], true, "{before}");
+    assert_eq!(before["structuredContent"]["code"], "space.sponsor_not_member");
+    json_call(
+        addresses.0,
+        ("POST", &format!("/api/v1/namespaces/team/spaces/{slug}/members")),
+        bob,
+        json!({"person":"alice","role":"contributor"}),
+        201,
+    )
+    .await;
+    assert_eq!(join(addresses.0, &tok, &bob_prompt, "Solo", 200).await["join"], "joined");
+    let del = super::mounted_request(
+        addresses.0,
+        (
+            "DELETE",
+            &format!("/api/v1/namespaces/team/spaces/{slug}/members/alice"),
+            Some(bob),
+            "Content-Type: application/json\r\n",
+            "",
+        ),
+    )
+    .await;
+    assert!(del.starts_with("HTTP/1.1 204 "), "{del}");
+    assert_sponsor_removal_repeats(addresses.0, &tok, slug, &bob_prompt).await;
+}
+
+async fn assert_sponsor_removal_repeats(
+    public: SocketAddr,
+    tok: &str,
+    slug: &str,
+    bob_prompt: &Value,
+) {
+    for _ in 0..2 {
+        let refused = mcp(
+            public,
+            tok,
+            "join_space",
+            json!({"name":"Solo","code":bob_prompt["join_code"]}),
+        )
+        .await;
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert_eq!(refused["structuredContent"]["code"], "space.sponsor_removed", "{refused}");
+        let msg = refused["structuredContent"]["message"].as_str().unwrap();
+        assert_eq!(msg.matches("alice was removed from Bob room.").count(), 1, "{msg}");
+    }
+    let http_path = format!("/api/v1/namespaces/team/spaces/{slug}/join");
+    for _ in 0..2 {
+        let refused = json_call(
+            public,
+            ("POST", &http_path),
+            tok,
+            json!({"name":"Solo","code":bob_prompt["join_code"]}),
+            403,
+        )
+        .await;
+        assert_eq!(refused["code"], "space.sponsor_removed", "{refused}");
+        let detail = refused["detail"].as_str().unwrap();
+        assert_eq!(detail.matches("alice was removed from Bob room.").count(), 1, "{detail}");
+    }
 }
 
 async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, default: &str) {

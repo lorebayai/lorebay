@@ -18,7 +18,7 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallTarget, Caller, CallerError, LibraryState, SpaceAccessError, SpaceIdentity,
-    SpaceRole, Write, WriteOperation, read_role, require_live_tenant,
+    SpaceRole, Write, WriteOperation, person_by_id, read_role, require_live_tenant,
 };
 
 #[derive(Debug, Error)]
@@ -95,9 +95,27 @@ pub async fn space_for_join(
         .by_join_code(require_stored_id(&caller.tenant_id)?, code)
         .await?
         .ok_or(AgentMembershipError::InvalidCode)?;
-    read_role(transaction, caller.person_id(), &found.id.to_string())
+    if read_role(transaction, caller.person_id(), &found.id.to_string())
         .await?
-        .ok_or(AgentMembershipError::SponsorNotMember)?;
+        .is_none()
+    {
+        if let Some(agent) = &caller.agent {
+            let existing = MemberRepository::builder()
+                .connection(transaction)
+                .build()
+                .by_agent(found.id, require_stored_id(&agent.id)?)
+                .await?;
+            return Err(sponsor_not_member_error(
+                transaction,
+                caller,
+                &found,
+                existing.as_ref(),
+                &agent.name,
+            )
+            .await);
+        }
+        return Err(AgentMembershipError::SponsorNotMember);
+    }
     Ok(found.id.to_string())
 }
 
@@ -243,21 +261,20 @@ pub async fn admit_named_agent(
     if space.join_code != input.code {
         return Err(AgentMembershipError::InvalidCode);
     }
-    MemberRepository::builder()
+    let members = MemberRepository::builder()
         .connection(write.transaction())
-        .build()
-        .share_space(&found)
-        .await?;
-    read_role(write.transaction(), caller.person_id(), &found)
-        .await?
-        .ok_or(AgentMembershipError::SponsorNotMember)?;
-    let role = SpaceRole::try_from(space.agent_role.as_str()).map_err(anyhow::Error::from)?;
+        .build();
+    members.share_space(&found).await?;
     let agent = require_stored_id(&input.agent.id)?;
-    let existing = MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_agent(space.id, agent)
-        .await?;
+    let existing = require_sponsor_member(
+        write.transaction(),
+        caller,
+        &space,
+        &members,
+        (agent, &input.agent.name),
+    )
+    .await?;
+    let role = SpaceRole::try_from(space.agent_role.as_str()).map_err(anyhow::Error::from)?;
     if existing
         .as_ref()
         .is_some_and(|member| member.account_id.to_string() != caller.person_id())
@@ -315,15 +332,17 @@ pub async fn rename_agent_memberships(
         .await?
         .filter(|space| space.join_code == input.code)
         .ok_or(AgentMembershipError::InvalidCode)?;
-    read_role(transaction, caller.person_id(), &found)
-        .await?
-        .ok_or(AgentMembershipError::SponsorNotMember)?;
     let agent = require_stored_id(&input.agent.id)?;
-    let member = members
-        .by_agent(space.id, agent)
-        .await?
-        .filter(|row| row.state == "active" && row.account_id.to_string() == caller.person_id())
-        .ok_or(AgentMembershipError::NotJoined)?;
+    let member = require_sponsor_member(
+        transaction,
+        caller,
+        &space,
+        &members,
+        (agent, &input.agent.name),
+    )
+    .await?
+    .filter(|row| row.state == "active" && row.account_id.to_string() == caller.person_id())
+    .ok_or(AgentMembershipError::NotJoined)?;
     let answer = admission_for_member(transaction, &member).await?;
     if input.graph_changed {
         members
@@ -950,4 +969,64 @@ async fn save_agent_membership(
     } else {
         repo.insert(model).await?
     })
+}
+
+async fn require_sponsor_member(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space: &space::Model,
+    members: &MemberRepository<'_, DatabaseTransaction>,
+    (agent, agent_name): (Uuid, &str),
+) -> Result<Option<member::Model>, AgentMembershipError> {
+    let existing = members.by_agent(space.id, agent).await?;
+    if read_role(transaction, caller.person_id(), &space.id.to_string())
+        .await?
+        .is_none()
+    {
+        return Err(sponsor_not_member_error(
+            transaction,
+            caller,
+            space,
+            existing.as_ref(),
+            agent_name,
+        )
+        .await);
+    }
+    Ok(existing)
+}
+
+async fn sponsor_not_member_error(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space: &space::Model,
+    existing: Option<&member::Model>,
+    agent_name: &str,
+) -> AgentMembershipError {
+    if let Some(member) = existing.filter(|member| {
+        member.account_id.to_string() == caller.person_id()
+            && member.state == "removed"
+            && matches!(
+                member.removed_cause.as_deref(),
+                Some("sponsor_left" | "sponsor_removed")
+            )
+    }) {
+        let sponsor = match person_by_id(
+            transaction,
+            &caller.tenant_id,
+            &member.account_id.to_string(),
+        )
+        .await
+        {
+            Ok(Some(person)) => person.name,
+            Ok(None) => String::new(),
+            Err(error) => return AgentMembershipError::Internal(error.into()),
+        };
+        return AgentMembershipError::Space(super::agent_departure_notice::removed_member_error(
+            member,
+            agent_name.to_owned(),
+            space.name.clone(),
+            sponsor,
+        ));
+    }
+    AgentMembershipError::SponsorNotMember
 }
