@@ -95,7 +95,7 @@ impl Debug for CallerAccess<'_> {
 }
 
 /// Accepts tokens whose audiences include the Web API or MCP base, with browser sessions on Internal and only agent sign-ins on MCP.
-/// Requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, `AgentSignInTimers` and `OrgTenant` (or `Arc<Identity>`) in `Parts`.
+/// Requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, `Arc<dyn Clock>`, `AgentSignInTimers` and `OrgTenant` (or `Arc<Identity>`) in `Parts`.
 pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn CallerResolver>> {
     ensure!(
         matches!(surface, MCP_SURFACE | WEB_API_SURFACE),

@@ -91,7 +91,8 @@ impl Timers {
 const DEFAULT_SIGN_IN_RETENTION: Duration = Duration::from_secs(30 * 86_400);
 const MAX_SECONDS: u64 = 315_360_000;
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 #[serde(default)]
 struct RawTimers {
     #[serde(deserialize_with = "duration")]

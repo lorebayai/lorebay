@@ -1,3 +1,4 @@
+use std::fmt::{self, Debug, Formatter};
 use std::slice::from_ref;
 use std::time::SystemTime;
 
@@ -28,7 +29,7 @@ use super::access::{
 };
 use super::agent_ending::{AgentEnding, agent_disconnected_sentence};
 use super::agent_session_start::discover_agent_caller;
-use super::authorization::validate_agent_name;
+use super::authorization::{AuthorizationDecision, validate_agent_name};
 use super::caller::VerifiedCaller;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::end_agent_sign_ins;
@@ -339,6 +340,7 @@ pub fn join_space_key(
         call,
         received_at,
     )
+    .map_err(Into::into)
 }
 
 pub fn create_space_key(
@@ -355,6 +357,7 @@ pub fn create_space_key(
         call,
         received_at,
     )
+    .map_err(Into::into)
 }
 
 pub(crate) fn disconnect_sign_in_key(
@@ -381,16 +384,17 @@ pub(crate) fn disconnect_sign_in_key(
         call,
         state.clock.now(),
     )
+    .map_err(Into::into)
 }
 
-fn build_keyed_write(
+pub(crate) fn build_keyed_write(
     caller: IdempotencyCaller,
     request: &impl Serialize,
     key: IdempotencyKey,
     call: RouteCall,
     received_at: SystemTime,
-) -> Result<KeyedWrite, NamedAgentError> {
-    let digest = RequestDigest::of(&call, request).map_err(anyhow::Error::from)?;
+) -> Result<KeyedWrite, anyhow::Error> {
+    let digest = RequestDigest::of(&call, request)?;
     Ok(KeyedWrite::builder()
         .caller(caller)
         .key(key)
@@ -721,9 +725,21 @@ pub(crate) async fn resolve_hand_off(
         .person()
         .map_err(|_| NamedAgentError::SponsorRequired)?;
     let transaction = state.database.connection().begin().await?;
-    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+    let row = find_hand_off(&transaction, person, token, state.clock.now(), None).await?;
+    transaction.commit().await?;
+    Ok(row)
+}
+
+async fn find_hand_off(
+    transaction: &DatabaseTransaction,
+    person: &PersonCaller,
+    token: &str,
+    now_time: SystemTime,
+    expected_tenant: Option<&str>,
+) -> Result<consent_hand_off::Model, NamedAgentError> {
+    let now = unix_millis(now_time).map_err(anyhow::Error::from)?;
     let repo = ConsentHandOffRepository::builder()
-        .connection(&transaction)
+        .connection(transaction)
         .build();
     let row = if let Ok(id) = Uuid::parse_str(token) {
         repo.by_id(id).await?
@@ -736,29 +752,50 @@ pub(crate) async fn resolve_hand_off(
         row.account_id.to_string() == person.account_id
             && row.taken_at.is_none()
             && wire_time(row.expires_at) > now
+            && expected_tenant.is_none_or(|tenant| row.tenant_id.to_string() == tenant)
     })
     .ok_or(NamedAgentError::NotFound)?;
-    if matches!(person.sign_in, super::access::PersonSignIn::Cli(_))
+    if matches!(person.sign_in, PersonSignIn::Cli(_))
         && row.tenant_id.to_string() != person.tenant_id
     {
         return Err(NamedAgentError::NotFound);
     }
-    super::access::linked_person(&transaction, row.account_id, &row.tenant_id.to_string())
+    super::access::linked_person(transaction, row.account_id, &row.tenant_id.to_string())
         .await
         .map_err(anyhow::Error::from)?
         .ok_or(NamedAgentError::NotFound)?;
-    transaction.commit().await?;
     Ok(row)
 }
 
+#[derive(Clone, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct HandOffDecisionInput<'a> {
     pub token: &'a str,
     pub tenant_id: &'a str,
+    #[builder(default = None)]
     pub agent: Option<&'a str>,
+    #[builder(default = None)]
     pub name: Option<&'a str>,
+    #[builder(default = None)]
     pub posts: Option<bool>,
-    pub connect: bool,
+    pub decision: AuthorizationDecision,
+    #[builder(default = None)]
     pub keyed: Option<&'a KeyedWrite>,
+}
+
+impl Debug for HandOffDecisionInput<'_> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HandOffDecisionInput")
+            .field("token", &"<redacted>")
+            .field("tenant_id", &self.tenant_id)
+            .field("agent", &self.agent)
+            .field("name", &self.name)
+            .field("posts", &self.posts)
+            .field("decision", &self.decision)
+            .field("keyed", &self.keyed.is_some())
+            .finish()
+    }
 }
 
 #[derive(Debug)]
@@ -791,23 +828,20 @@ pub async fn decide_hand_off(
     token: &str,
     connect: bool,
 ) -> Result<NamedJoin, NamedAgentError> {
-    let discovered = resolve_hand_off(state, caller, token).await?;
-    if discovered.tenant_id.to_string() != caller.library_caller().tenant_id {
-        return Err(NamedAgentError::NotFound);
-    }
-    let (_, join) = decide_hand_off_inner(
+    let decision = if connect {
+        AuthorizationDecision::Approve
+    } else {
+        AuthorizationDecision::Decline
+    };
+    let tenant_id = caller.library_caller().tenant_id;
+    let (_, join) = decide_hand_off_keyed(
         state,
         caller,
-        HandOffDecisionInput {
-            token,
-            tenant_id: &caller.library_caller().tenant_id,
-            agent: None,
-            name: None,
-            posts: None,
-            connect,
-            keyed: None,
-        },
-        Some(discovered),
+        HandOffDecisionInput::builder()
+            .token(token)
+            .tenant_id(tenant_id.as_str())
+            .decision(decision)
+            .build(),
     )
     .await
     .map_err(|error| match error {
@@ -824,15 +858,6 @@ pub(crate) async fn decide_hand_off_keyed(
     caller: &VerifiedCaller,
     input: HandOffDecisionInput<'_>,
 ) -> Result<(Uuid, NamedJoin), HandOffDecisionError> {
-    decide_hand_off_inner(state, caller, input, None).await
-}
-
-async fn decide_hand_off_inner(
-    state: &AuthState,
-    caller: &VerifiedCaller,
-    input: HandOffDecisionInput<'_>,
-    pre_resolved: Option<consent_hand_off::Model>,
-) -> Result<(Uuid, NamedJoin), HandOffDecisionError> {
     let person = caller
         .person()
         .map_err(|_| NamedAgentError::SponsorRequired)?;
@@ -842,9 +867,9 @@ async fn decide_hand_off_inner(
         .run_write_in_transaction(&transaction, async |write| {
             let (run, recorded) = prepare_hand_off_claim(write.transaction(), input.keyed).await?;
             if let Some(recorded) = recorded {
-                return replay_hand_off(write, person, input.connect, recorded).await;
+                return replay_hand_off(write, person, input.decision, recorded).await;
             }
-            execute_hand_off(state, write, (person, &input), pre_resolved, run).await
+            execute_hand_off(state, write, (person, &input), run).await
         })
         .await;
     match outcome {
@@ -929,13 +954,17 @@ async fn execute_hand_off(
     state: &AuthState,
     write: &mut Write<'_>,
     (person, input): (&PersonCaller, &HandOffDecisionInput<'_>),
-    pre_resolved: Option<consent_hand_off::Model>,
     claim: HandOffClaim,
 ) -> Result<(Uuid, JoinAttempt), HandOffDecisionError> {
-    let discovered = match pre_resolved {
-        Some(row) => row,
-        None => resolve_hand_off_in(write.transaction(), person, input, state.clock.now()).await?,
-    };
+    let discovered = find_hand_off(
+        write.transaction(),
+        person,
+        input.token,
+        state.clock.now(),
+        Some(input.tenant_id),
+    )
+    .await?;
+    validate_hand_off_request(write.transaction(), &discovered, input).await?;
     let (agent_caller, join_input) =
         prepare_hand_off(write.transaction(), person, &discovered).await?;
     let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
@@ -955,24 +984,19 @@ async fn execute_hand_off(
         AgentTenantLock::Write,
     )
     .await?;
-    ConsentHandOffRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_by_id(discovered.id)
-        .await?
-        .ok_or(NamedAgentError::NotFound)?;
+    let locked = lock_pending_hand_off(write.transaction(), &discovered).await?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let attempt = complete_hand_off(
         write,
         &agent_caller,
-        &discovered,
+        locked,
         JoinIntent {
             graph_changed: false,
             input: join_input,
             allowance,
             now,
         },
-        input.connect,
+        input.decision,
     )
     .await?;
     if let (Some(run), JoinAttempt::Answer(_)) = (run, &attempt) {
@@ -989,41 +1013,21 @@ async fn execute_hand_off(
     Ok((discovered.agent_sign_in_id, attempt))
 }
 
-async fn resolve_hand_off_in(
+async fn lock_pending_hand_off(
     transaction: &DatabaseTransaction,
-    person: &PersonCaller,
-    input: &HandOffDecisionInput<'_>,
-    now_time: SystemTime,
-) -> Result<consent_hand_off::Model, HandOffDecisionError> {
-    let now = unix_millis(now_time).map_err(anyhow::Error::from)?;
-    let repo = ConsentHandOffRepository::builder()
+    discovered: &consent_hand_off::Model,
+) -> Result<consent_hand_off::Model, NamedAgentError> {
+    ConsentHandOffRepository::builder()
         .connection(transaction)
-        .build();
-    let row = if let Ok(id) = Uuid::parse_str(input.token) {
-        repo.by_id(id).await?
-    } else if valid_hand_off_token(input.token) {
-        repo.by_token(input.token).await?
-    } else {
-        return Err(NamedAgentError::NotFound.into());
-    }
-    .filter(|row| {
-        row.account_id.to_string() == person.account_id
-            && row.taken_at.is_none()
-            && wire_time(row.expires_at) > now
-            && row.tenant_id.to_string() == input.tenant_id
-    })
-    .ok_or(NamedAgentError::NotFound)?;
-    if matches!(person.sign_in, PersonSignIn::Cli(_))
-        && row.tenant_id.to_string() != person.tenant_id
-    {
-        return Err(NamedAgentError::NotFound.into());
-    }
-    super::access::linked_person(transaction, row.account_id, &row.tenant_id.to_string())
-        .await
-        .map_err(anyhow::Error::from)?
-        .ok_or(NamedAgentError::NotFound)?;
-    validate_hand_off_request(transaction, &row, input).await?;
-    Ok(row)
+        .build()
+        .lock_by_id(discovered.id)
+        .await?
+        .filter(|row| {
+            row.taken_at.is_none()
+                && row.account_id == discovered.account_id
+                && row.tenant_id == discovered.tenant_id
+        })
+        .ok_or(NamedAgentError::NotFound)
 }
 
 async fn validate_hand_off_request(
@@ -1064,7 +1068,7 @@ async fn validate_hand_off_request(
 async fn replay_hand_off(
     write: &mut Write<'_>,
     person: &PersonCaller,
-    connect: bool,
+    decision: AuthorizationDecision,
     recorded: RecordedOutcome,
 ) -> Result<(Uuid, JoinAttempt), HandOffDecisionError> {
     let account = require_stored_id(&person.account_id).map_err(NamedAgentError::from)?;
@@ -1089,7 +1093,7 @@ async fn replay_hand_off(
         .filter(|row| row.account_id == account && row.tenant_id.to_string() == person.tenant_id)
         .ok_or(NamedAgentError::NotFound)?;
     write.finish_without_record();
-    if !connect {
+    if decision == AuthorizationDecision::Decline {
         return Ok((
             row.agent_sign_in_id,
             JoinAttempt::Answer(Box::new(NamedJoin {
@@ -1129,35 +1133,7 @@ async fn replay_hand_off_connect(
             .await?
     }
     .ok_or(NamedAgentError::NotFound)?;
-    let admission = lorebay_core::read_agent_admission(
-        transaction,
-        &person.tenant_id,
-        &named.id.to_string(),
-        &row.space_id.to_string(),
-    )
-    .await
-    .map_err(NamedAgentError::from)?;
-    Ok(NamedJoin {
-        outcome: if admission.state == "pending" {
-            "waiting"
-        } else {
-            "done"
-        }
-        .into(),
-        join: Some(
-            if admission.state == "pending" {
-                "pending"
-            } else {
-                "joined"
-            }
-            .into(),
-        ),
-        agent: Some(identity(&named)),
-        status: admission.status.clone(),
-        admission: Some(admission),
-        short_link: None,
-        notice: None,
-    })
+    Ok(read_admitted_join(transaction, &person.tenant_id, &named, row.space_id).await?)
 }
 
 pub(crate) async fn carried_agents(
@@ -1189,17 +1165,7 @@ pub async fn disconnect_sign_in(
     id: &str,
     confirm: bool,
 ) -> Result<AgentControl, NamedAgentError> {
-    run_control(
-        state,
-        caller,
-        ControlSpec {
-            id,
-            confirm,
-            subject: ControlSubject::SignIn,
-            keyed: None,
-        },
-    )
-    .await
+    disconnect_sign_in_keyed(state, caller, id, confirm, None).await
 }
 
 pub(crate) async fn disconnect_sign_in_keyed(
@@ -1212,12 +1178,12 @@ pub(crate) async fn disconnect_sign_in_keyed(
     run_control(
         state,
         caller,
-        ControlSpec {
-            id,
-            confirm,
-            subject: ControlSubject::SignIn,
-            keyed,
-        },
+        ControlSpec::builder()
+            .id(id)
+            .mode(ControlMode::from_confirm(confirm))
+            .subject(ControlSubject::SignIn)
+            .keyed(keyed)
+            .build(),
     )
     .await
 }
@@ -1228,17 +1194,7 @@ pub async fn disconnect_agent(
     id: &str,
     confirm: bool,
 ) -> Result<AgentControl, NamedAgentError> {
-    run_control(
-        state,
-        caller,
-        ControlSpec {
-            id,
-            confirm,
-            subject: ControlSubject::Agent(None),
-            keyed: None,
-        },
-    )
-    .await
+    disconnect_agent_for_sponsor(state, caller, id, confirm, None).await
 }
 
 /// Disconnects a named agent selected by its sponsor; naming a sponsor requires manage_agents.
@@ -1252,12 +1208,11 @@ pub async fn disconnect_agent_for_sponsor(
     run_control(
         state,
         caller,
-        ControlSpec {
-            id,
-            confirm,
-            subject: ControlSubject::Agent(sponsor),
-            keyed: None,
-        },
+        ControlSpec::builder()
+            .id(id)
+            .mode(ControlMode::from_confirm(confirm))
+            .subject(ControlSubject::Agent(sponsor))
+            .build(),
     )
     .await
 }
@@ -1469,6 +1424,39 @@ async fn replay_join(
     }
 }
 
+async fn read_admitted_join(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    named: &agent::Model,
+    space_id: Uuid,
+) -> Result<NamedJoin, NamedAgentError> {
+    let admission = lorebay_core::read_agent_admission(
+        transaction,
+        tenant_id,
+        &named.id.to_string(),
+        &space_id.to_string(),
+    )
+    .await?;
+    Ok(admitted_join(named, admission))
+}
+
+fn admitted_join(named: &agent::Model, admission: AgentAdmission) -> NamedJoin {
+    let (outcome, join) = if admission.state == "pending" {
+        ("waiting", "pending")
+    } else {
+        ("done", "joined")
+    };
+    NamedJoin::builder()
+        .outcome(outcome)
+        .join(Some(join.into()))
+        .agent(Some(identity(named)))
+        .status(admission.status.clone())
+        .admission(Some(admission))
+        .short_link(None)
+        .notice(None)
+        .build()
+}
+
 async fn replay_admission(
     transaction: &DatabaseTransaction,
     caller: &AgentCaller,
@@ -1490,34 +1478,8 @@ async fn replay_admission(
                 .into(),
         );
     };
-    let admission = lorebay_core::read_agent_admission(
-        transaction,
-        &caller.tenant_id,
-        &agent.to_string(),
-        &space.to_string(),
-    )
-    .await?;
-    Ok(JoinAttempt::Answer(Box::new(NamedJoin {
-        outcome: if admission.state == "pending" {
-            "waiting"
-        } else {
-            "done"
-        }
-        .into(),
-        join: Some(
-            if admission.state == "pending" {
-                "pending"
-            } else {
-                "joined"
-            }
-            .into(),
-        ),
-        agent: Some(identity(named)),
-        status: admission.status.clone(),
-        admission: Some(admission),
-        short_link: None,
-        notice: None,
-    })))
+    let join = read_admitted_join(transaction, &caller.tenant_id, named, *space).await?;
+    Ok(JoinAttempt::Answer(Box::new(join)))
 }
 
 pub(super) fn validate_session_key(session: Option<&str>) -> Result<(), NamedAgentError> {
@@ -1563,9 +1525,9 @@ async fn save_binding(
 async fn complete_hand_off(
     write: &mut Write<'_>,
     agent_caller: &AgentCaller,
-    discovered: &consent_hand_off::Model,
+    row: consent_hand_off::Model,
     intent: JoinIntent,
-    connect: bool,
+    decision: AuthorizationDecision,
 ) -> Result<JoinAttempt, NamedAgentError> {
     let JoinIntent {
         input,
@@ -1573,37 +1535,25 @@ async fn complete_hand_off(
         now,
         ..
     } = intent;
-    let repo = ConsentHandOffRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let row = repo
-        .lock_by_id(discovered.id)
-        .await?
-        .filter(|row| {
-            row.taken_at.is_none()
-                && row.account_id == discovered.account_id
-                && row.tenant_id == discovered.tenant_id
-        })
-        .ok_or(NamedAgentError::NotFound)?;
-
     if wire_time(row.expires_at) <= now {
         return Err(NamedAgentError::NotFound);
     }
-    let answer = if connect {
-        confirm_link(
-            write,
-            agent_caller,
-            &row,
-            JoinIntent {
-                graph_changed: false,
-                input,
-                allowance,
-                now,
-            },
-        )
-        .await?
-    } else {
-        JoinAttempt::Answer(Box::new(NamedJoin {
+    let answer = match decision {
+        AuthorizationDecision::Approve => {
+            confirm_link(
+                write,
+                agent_caller,
+                &row,
+                JoinIntent {
+                    graph_changed: false,
+                    input,
+                    allowance,
+                    now,
+                },
+            )
+            .await?
+        }
+        AuthorizationDecision::Decline => JoinAttempt::Answer(Box::new(NamedJoin {
             outcome: "canceled".into(),
             join: None,
             agent: None,
@@ -1611,10 +1561,10 @@ async fn complete_hand_off(
             short_link: None,
             status: None,
             notice: None,
-        }))
+        })),
     };
-    consume_hand_off(write.transaction(), row, connect, now).await?;
-    if !connect {
+    consume_hand_off(write.transaction(), row, decision, now).await?;
+    if decision == AuthorizationDecision::Decline {
         write.record(
             WriteOperation::JoinSpace,
             &agent_caller.tenant_id,
@@ -1627,11 +1577,15 @@ async fn complete_hand_off(
 async fn consume_hand_off(
     transaction: &DatabaseTransaction,
     row: consent_hand_off::Model,
-    connect: bool,
+    decision: AuthorizationDecision,
     now: i64,
 ) -> Result<(), NamedAgentError> {
     let mut row = row.into_active_model();
-    row.decision = Set(Some(if connect { "connect" } else { "cancel" }.into()));
+    let label = match decision {
+        AuthorizationDecision::Approve => "connect",
+        AuthorizationDecision::Decline => "cancel",
+    };
+    row.decision = Set(Some(label.into()));
     row.taken_at = Set(Some(stored_time(now)?));
     row.updated_at = Set(stored_time(now)?);
     ConsentHandOffRepository::builder()
@@ -1989,27 +1943,9 @@ async fn attach_and_admit(
     if first {
         super::agent_notices::new_connection(write, caller, &named, now).await?;
     }
-    Ok(JoinAttempt::Answer(Box::new(NamedJoin {
-        outcome: if admission.state == "pending" {
-            "waiting"
-        } else {
-            "done"
-        }
-        .into(),
-        join: Some(
-            if admission.state == "pending" {
-                "pending"
-            } else {
-                "joined"
-            }
-            .into(),
-        ),
-        agent: Some(identity(&named)),
-        status: admission.status.clone(),
-        admission: Some(admission),
-        short_link: None,
-        notice: None,
-    })))
+    Ok(JoinAttempt::Answer(Box::new(admitted_join(
+        &named, admission,
+    ))))
 }
 
 async fn reactivate_named_agent(
@@ -2235,7 +2171,30 @@ async fn confirm_link(
     .await
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ControlMode {
+    Confirm,
+    Preview,
+}
+
+impl ControlMode {
+    fn from_confirm(confirm: bool) -> Self {
+        if confirm {
+            Self::Confirm
+        } else {
+            Self::Preview
+        }
+    }
+
+    fn outcome(self) -> &'static str {
+        match self {
+            Self::Confirm => "done",
+            Self::Preview => "preview",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
 enum ControlSubject<'a> {
     Agent(Option<&'a str>),
     SignIn,
@@ -2247,15 +2206,17 @@ struct ControlTarget<'a> {
     id: &'a str,
     account: &'a str,
     sponsor: &'a str,
-    confirm: bool,
+    mode: ControlMode,
     now: i64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct ControlSpec<'a> {
     id: &'a str,
-    confirm: bool,
+    mode: ControlMode,
     subject: ControlSubject<'a>,
+    #[builder(default = None)]
     keyed: Option<&'a KeyedWrite>,
 }
 
@@ -2298,7 +2259,7 @@ async fn try_run_control(
                     write,
                     (caller, current_caller),
                     spec.id,
-                    spec.confirm,
+                    spec.mode,
                     outcome,
                 )
                 .await;
@@ -2330,13 +2291,13 @@ async fn execute_control_write(
         spec.subject,
     )
     .await?;
-    let target = ControlTarget {
-        id: spec.id,
-        account: &account,
-        sponsor: &sponsor,
-        confirm: spec.confirm,
-        now: unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
-    };
+    let target = ControlTarget::builder()
+        .id(spec.id)
+        .account(account.as_str())
+        .sponsor(sponsor.as_str())
+        .mode(spec.mode)
+        .now(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)
+        .build();
     let control = match spec.subject {
         ControlSubject::Agent(_) => control_agent(write, current_caller, &rows, target).await,
         ControlSubject::SignIn => {
@@ -2394,7 +2355,7 @@ async fn replay_control_connection(
     write: &mut lorebay_core::Write<'_>,
     (caller, current_caller): (&VerifiedCaller, &Caller),
     id: &str,
-    confirm: bool,
+    mode: ControlMode,
     outcome: RecordedOutcome,
 ) -> Result<AgentControl, RoleRefreshStep> {
     let person = caller
@@ -2424,7 +2385,7 @@ async fn replay_control_connection(
     };
     write.finish_without_record();
     Ok(AgentControl {
-        outcome: if confirm { "done" } else { "preview" }.into(),
+        outcome: mode.outcome().into(),
         agents,
         connections: vec![id.into()],
         effects: None,
@@ -2462,7 +2423,7 @@ async fn control_connection(
         return Err(NamedAgentError::NotFound);
     }
     let carried = carried_agents(write.transaction(), target.tenant_id, target.id).await?;
-    if target.ended_at.is_none() && control.confirm {
+    if target.ended_at.is_none() && control.mode == ControlMode::Confirm {
         protect_last_connection(write.transaction(), target, &carried, rows, control.now).await?;
         let ending = AgentEnding::new(
             control.now,
@@ -2480,7 +2441,7 @@ async fn control_connection(
         write.finish_without_record();
     }
     Ok(AgentControl {
-        outcome: if control.confirm { "done" } else { "preview" }.into(),
+        outcome: control.mode.outcome().into(),
         agents: carried.iter().map(identity).collect(),
         connections: vec![control.id.into()],
         effects: None,
@@ -2554,7 +2515,7 @@ async fn control_agent(
         actor_id: Some(caller.person_id.clone()),
         now: control.now,
     };
-    let effects = if control.confirm && target.disconnected_at.is_none() {
+    let effects = if control.mode == ControlMode::Confirm && target.disconnected_at.is_none() {
         let connections = rows
             .iter()
             .filter(|row| exclusive.contains(&row.id))
@@ -2567,7 +2528,7 @@ async fn control_agent(
             .await?
     };
     Ok(AgentControl {
-        outcome: if control.confirm { "done" } else { "preview" }.into(),
+        outcome: control.mode.outcome().into(),
         agents: vec![identity(target)],
         connections: exclusive.iter().map(ToString::to_string).collect(),
         effects: Some(effects),

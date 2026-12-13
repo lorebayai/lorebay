@@ -1,4 +1,3 @@
-use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use std::net::IpAddr;
 use std::num::NonZeroU32;
@@ -32,7 +31,7 @@ use crate::repository::oauth_code::OauthCodeRepository;
 
 pub(crate) const CLI_CLIENT_ID: &str = "lorebay-cli";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AuthorizationDecision {
     Approve,
     Decline,
@@ -157,9 +156,11 @@ pub(crate) async fn read_sign_in_request(
         .build())
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct AuthorizationOutcome {
-    pub status: StatusCode,
+    pub decision: AuthorizationDecision,
+    #[builder(default = None)]
     pub redirect: Option<Secret<String>>,
 }
 
@@ -212,15 +213,12 @@ async fn run_authorization_write(
     (decision, keyed): (AuthorizationDecision, Option<&KeyedWrite>),
 ) -> Result<AuthorizationOutcome, AuthorizationError> {
     let run = match claim_authorization_write(transaction, keyed).await? {
-        AuthorizationClaim::Recorded(status) => {
+        AuthorizationClaim::Recorded(decision) => {
             let link = lock_account_link(transaction, account_id, tenant_id).await?;
             active_linked_person(transaction, tenant_id, link)
                 .await?
                 .ok_or(AuthorizationError::Unauthorized)?;
-            return Ok(AuthorizationOutcome {
-                status,
-                redirect: None,
-            });
+            return Ok(AuthorizationOutcome::builder().decision(decision).build());
         }
         AuthorizationClaim::Fresh(run) => run,
     };
@@ -245,33 +243,32 @@ async fn run_authorization_write(
                 unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
             )
             .await?;
-            (StatusCode::CREATED, ("code", code))
+            (201_u16, ("code", code))
         }
-        AuthorizationDecision::Decline => (
-            StatusCode::OK,
-            ("error", Secret::from("access_denied".to_owned())),
-        ),
+        AuthorizationDecision::Decline => {
+            (200_u16, ("error", Secret::from("access_denied".to_owned())))
+        }
     };
     let redirect = redirect_url(input, state.bases.api.as_str(), response)?;
     if let Some(run) = run {
         run.record(
             transaction,
             &RecordedOutcome {
-                status: status.as_u16(),
+                status,
                 result_ids: Vec::new(),
             },
         )
         .await?;
     }
-    Ok(AuthorizationOutcome {
-        status,
-        redirect: Some(redirect),
-    })
+    Ok(AuthorizationOutcome::builder()
+        .decision(decision)
+        .redirect(Some(redirect))
+        .build())
 }
 
 enum AuthorizationClaim {
     Fresh(Option<FreshRun>),
-    Recorded(StatusCode),
+    Recorded(AuthorizationDecision),
 }
 
 async fn claim_authorization_write(
@@ -283,10 +280,18 @@ async fn claim_authorization_write(
     };
     match claim_write(transaction, write).await? {
         Claim::Fresh(run) => Ok(AuthorizationClaim::Fresh(Some(run))),
-        Claim::Recorded(outcome) => Ok(AuthorizationClaim::Recorded(
-            StatusCode::from_u16(outcome.status)
-                .map_err(|error| AuthorizationError::Internal(error.into()))?,
-        )),
+        Claim::Recorded(outcome) => {
+            let decision = match outcome.status {
+                201 => AuthorizationDecision::Approve,
+                200 => AuthorizationDecision::Decline,
+                other => {
+                    return Err(AuthorizationError::Internal(anyhow::anyhow!(
+                        "invalid recorded authorization status {other}"
+                    )));
+                }
+            };
+            Ok(AuthorizationClaim::Recorded(decision))
+        }
     }
 }
 

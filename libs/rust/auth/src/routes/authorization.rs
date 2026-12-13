@@ -1,11 +1,12 @@
 use axum::Json;
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, Request, State};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{VendorMark, read_namespace};
-use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall};
+use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RouteCall};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use sea_orm::TransactionTrait;
@@ -199,8 +200,12 @@ pub(crate) async fn create_sign_in(
     let outcome =
         authorization::decide_authorization(&state, &caller, input, decision, keyed.as_ref())
             .await?;
+    let status = match outcome.decision {
+        AuthorizationDecision::Approve => StatusCode::CREATED,
+        AuthorizationDecision::Decline => StatusCode::OK,
+    };
     Ok((
-        outcome.status,
+        status,
         no_store_headers(),
         Json(
             SignInDecisionResponse::builder()
@@ -230,18 +235,16 @@ fn sign_in_key(
         ))
         .object_ids(Vec::new())
         .build();
-    let digest = RequestDigest::of(&call, request).map_err(anyhow::Error::from)?;
-    Ok(Some(
-        KeyedWrite::builder()
-            .caller(IdempotencyCaller::Account(
-                Uuid::parse_str(&person.account_id).map_err(anyhow::Error::from)?,
-            ))
-            .key(key)
-            .call(call)
-            .digest(digest)
-            .received_at(state.clock.now())
-            .build(),
-    ))
+    let caller = IdempotencyCaller::Account(
+        Uuid::parse_str(&person.account_id).map_err(anyhow::Error::from)?,
+    );
+    Ok(Some(named_agents::build_keyed_write(
+        caller,
+        request,
+        key,
+        call,
+        state.clock.now(),
+    )?))
 }
 
 fn invalid_parameter(field: &str) -> AuthProblem {
@@ -255,19 +258,22 @@ async fn decide_link_request(
     request: &SignInDecisionRequest,
     keyed: Option<&KeyedWrite>,
 ) -> Result<Response, AuthProblem> {
-    let connect = matches!(request.decision, SignInDecision::Connect);
+    let decision = match request.decision {
+        SignInDecision::Cancel => AuthorizationDecision::Decline,
+        SignInDecision::Connect => AuthorizationDecision::Approve,
+    };
     let (sign_in_id, answer) = named_agents::decide_hand_off_keyed(
         state,
         caller,
-        HandOffDecisionInput {
-            token: request_id,
-            tenant_id,
-            agent: request.agent.as_deref(),
-            name: request.name.as_deref(),
-            posts: request.posts,
-            connect,
-            keyed,
-        },
+        HandOffDecisionInput::builder()
+            .token(request_id)
+            .tenant_id(tenant_id)
+            .agent(request.agent.as_deref())
+            .name(request.name.as_deref())
+            .posts(request.posts)
+            .decision(decision)
+            .keyed(keyed)
+            .build(),
     )
     .await
     .map_err(|error| match error {

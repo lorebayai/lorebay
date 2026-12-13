@@ -40,7 +40,8 @@ pub enum DiagnosticLevel {
 }
 
 /// A structured startup diagnostic produced when a configuration key is defaulted.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct ConfigDiagnostic {
     pub level: DiagnosticLevel,
     pub key: &'static str,
