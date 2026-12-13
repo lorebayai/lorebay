@@ -26,27 +26,28 @@
       "arguments": {
         "task_id": "{task_id}",
         "action": "create",
-        "name": "review.md",
         "summary": "Team review policy",
-        "content": "Use asynchronous reviews. The response deadline is two days."
+        "content": "Use asynchronous reviews. The response deadline is two days.",
+        "path": "review.md"
       },
       "save": {
         "request": ["key"],
-        "revision": ["revision"]
+        "revision": ["proposals", 0, "revision"],
+        "proposal_id": ["proposals", 0, "id"]
       }
     },
     {
       "cli": [
         "request",
         "approve",
-        "{request}",
+        "{proposal_id}",
         "--space",
         "{space}",
         "--revision",
         "{revision}"
       ],
       "save": {
-        "entry": ["target", "key"]
+        "entry": ["proposals", 0, "target", "key"]
       }
     },
     {

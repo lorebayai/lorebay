@@ -10,7 +10,7 @@ use crate::helpers::CREDENTIALS_FILE;
 use crate::helpers::{
     Server, WAIT, add_namespace, agents_path, api, assert_ended_sign_in,
     assert_logout_unauthorized, assert_refresh_resource, assert_server_sign_in_ended,
-    assert_success, body, list_items,
+    assert_success, body, list_items, output_args,
 };
 
 #[tokio::test]
@@ -18,13 +18,7 @@ async fn agent_list_fails_with_login_hint_when_not_logged_in() {
     let server = Server::start().await;
     for mode in ["human", "json"] {
         assert_login_required(
-            server
-                .run(&if mode == "json" {
-                    vec!["agent", "list", "--json"]
-                } else {
-                    vec!["agent", "list"]
-                })
-                .await,
+            server.run(&output_args(mode, &["agent", "list"])).await,
             mode,
             "cli.login_required",
         );
@@ -60,6 +54,24 @@ async fn agent_list_fails_with_login_hint_when_not_logged_in() {
         if mode == "json" {
             assert_ended_sign_in(&server, credentials).await;
         }
+    }
+    for mode in ["human", "json"] {
+        server.login().await;
+        let mut saved = server.credentials();
+        saved["expires_at"] = json!(0);
+        saved["refresh_token"] = json!("invalid-refresh");
+        server.save_credentials(&saved);
+        let output = server.run(&output_args(mode, &["agent", "list"])).await;
+        assert_eq!(output.status.code(), Some(3));
+        let detail = "Not signed in to 127.0.0.1. Run lorebay login --server 127.0.0.1.";
+        if mode == "json" {
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "cli.login_required");
+            assert_eq!(error["detail"], detail);
+        } else {
+            assert!(String::from_utf8_lossy(&output.stderr).contains(detail));
+        }
+        assert!(!server.home().join(CREDENTIALS_FILE).exists());
     }
 }
 
@@ -264,6 +276,12 @@ async fn agent_list_reports_invalid_credentials_without_printing_secrets() {
     assert!(!String::from_utf8_lossy(&output.stderr).contains("secret-value"));
     let error: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(error["code"], "cli.credentials");
+    assert!(
+        error["detail"]
+            .as_str()
+            .unwrap()
+            .contains("lorebay login --server <server>")
+    );
     assert!(File::open(server.home().join(CREDENTIALS_FILE)).is_ok());
     server.login().await;
     assert_success(&server.run(&["agent", "list"]).await);
@@ -341,22 +359,15 @@ async fn agent_list_keeps_cli_sign_in_when_two_commands_retry_unauthorized() {
 fn assert_login_required(output: Output, mode: &str, expected_code: &str) {
     assert_eq!(output.status.code(), Some(3));
     assert!(output.stdout.is_empty());
-    if matches!(
-        expected_code,
-        "cli.login_required" | "invalid_grant" | "cli_sign_in.ended"
-    ) {
-        assert!(String::from_utf8_lossy(&output.stderr).contains("lorebay login"));
+    if matches!(expected_code, "cli.login_required" | "cli_sign_in.ended") {
+        assert!(String::from_utf8_lossy(&output.stderr).contains("lorebay login --server "));
     }
     assert_eq!(String::from_utf8_lossy(&output.stderr).lines().count(), 1);
     if expected_code == "cli_sign_in.ended" {
-        assert!(String::from_utf8_lossy(&output.stderr).contains("was signed out"));
-    }
-    if expected_code == "invalid_grant" {
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains(
-                "The authorization grant is invalid, expired or belongs to another client."
-            )
-        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("was signed out"));
+        assert_eq!(stderr.matches("Run lorebay login --server ").count(), 1);
+        assert!(!stderr.contains("again"));
     }
     if mode == "json" {
         assert!(

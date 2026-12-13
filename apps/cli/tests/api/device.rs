@@ -85,7 +85,9 @@ async fn login_device_fails_when_request_expires() {
         "device_request_lifetime_seconds": 2}}))
     .await;
     let login = server.device_signing_in().await;
-    assert_failure(&login.finish().await, "expired_token", "expired");
+    let output = login.finish().await;
+    assert_failure(&output, "expired_token", "expired");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("lorebay login --server 127.0.0.1"));
     assert!(!server.home().join(CREDENTIALS_FILE).exists());
 }
 

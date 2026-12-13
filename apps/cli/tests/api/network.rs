@@ -127,6 +127,68 @@ async fn space_create_repeats_json_body_when_sign_in_refreshes_after_unauthorize
     assert_retryable_write_key(&proxy).await;
     assert_knowledge_write_keys(&proxy).await;
     assert_content_write_keys(&proxy).await;
+    assert_knowledge_change_retries(&proxy).await;
+}
+
+#[tokio::test]
+async fn space_create_retries_in_progress_write_until_deadline() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    for (fault, seconds, name) in [
+        (WRITE_IN_PROGRESS_ZERO, 1, "Zero retry"),
+        (WRITE_IN_PROGRESS, 5, "Explicit retry"),
+        (WRITE_IN_PROGRESS_DEFAULT, 1, "Default retry"),
+        (WRITE_IN_PROGRESS_DEADLINE, 60, "Deadline retry"),
+    ] {
+        proxy.requests.lock().await.clear();
+        proxy.fault.store(fault, Ordering::SeqCst);
+        let started = Instant::now();
+        let output = timeout(
+            Duration::from_secs(70),
+            proxy
+                .server
+                .cli(&[
+                    "space",
+                    "create",
+                    "--name",
+                    name,
+                    "--summary",
+                    "Retry",
+                    "--json",
+                ])
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(started.elapsed() >= Duration::from_secs(seconds));
+        assert!(started.elapsed() < Duration::from_secs(65));
+        let requests = proxy.requests.lock().await;
+        if fault == WRITE_IN_PROGRESS_DEADLINE {
+            assert_eq!(output.status.code(), Some(8));
+            assert_eq!(requests.len(), 1);
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "idempotency.in_progress");
+            assert_eq!(pending_writes(&proxy)[0]["key"], requests[0]["key"]);
+        } else {
+            assert_success(&output);
+            assert_eq!(body(&output)["name"], name);
+            assert_eq!(
+                requests.len(),
+                if fault == WRITE_IN_PROGRESS { 4 } else { 2 }
+            );
+            for repeated in &requests[1..] {
+                assert_eq!(requests[0]["key"], repeated["key"]);
+                assert_eq!(requests[0]["body"], repeated["body"]);
+            }
+            assert_eq!(requests.last().unwrap()["status"], 201);
+            if fault == WRITE_IN_PROGRESS {
+                assert_eq!(requests[1]["status"], 401);
+                assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 1);
+            }
+            assert!(pending_writes(&proxy).is_empty());
+        }
+    }
 }
 
 #[tokio::test]
@@ -197,6 +259,30 @@ async fn agent_list_recovers_when_refresh_response_was_lost() {
     let again = proxy.server.run(&["agent", "list", "--json"]).await;
     assert_success(&again);
     assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 2);
+    for mode in ["human", "json"] {
+        proxy.login().await;
+        let mut saved = proxy.server.credentials();
+        saved["expires_at"] = json!(0);
+        proxy.server.save_credentials(&saved);
+        proxy.fault.store(REFRESH_ENDED, Ordering::SeqCst);
+        let ended = proxy
+            .server
+            .run(&output_args(mode, &["agent", "list"]))
+            .await;
+        assert_eq!(ended.status.code(), Some(3));
+        let expected = "This CLI's sign-in ended: Terminal was signed out. Run lorebay login --server 127.0.0.1.";
+        if mode == "json" {
+            let error: Value = serde_json::from_slice(&ended.stderr).unwrap();
+            assert_eq!(error["code"], "cli_sign_in.ended");
+            assert_eq!(error["detail"], expected);
+        } else {
+            assert_eq!(
+                String::from_utf8_lossy(&ended.stderr),
+                format!("cli_sign_in.ended (exit 3): {expected}\n")
+            );
+        }
+        assert!(!proxy.server.home().join(CREDENTIALS_FILE).exists());
+    }
 }
 
 #[tokio::test]
@@ -228,7 +314,25 @@ async fn agent_list_refuses_redirect_to_another_server() {
 
 #[tokio::test]
 async fn login_refuses_metadata_endpoint_on_another_server() {
-    let proxy = Proxy::start().await;
+    let proxy =
+        Proxy::configured(json!({"identity": {"device_request_lifetime_seconds": 3}})).await;
+    for fault in [NO_CLI_SIGN_IN, NO_OAUTH] {
+        proxy.fault.store(fault, Ordering::SeqCst);
+        let calls = proxy.calls.load(Ordering::SeqCst);
+        let output = proxy
+            .server
+            .run(&["login", "--server", &proxy.url, "--no-browser", "--json"])
+            .await;
+        assert_eq!(output.status.code(), Some(7));
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "server.feature_unsupported");
+        assert_eq!(
+            error["detail"],
+            "This Lorebay server doesn't support `login`."
+        );
+        assert_eq!(proxy.calls.load(Ordering::SeqCst), calls + 1);
+        assert!(!proxy.server.home().join(CREDENTIALS_FILE).exists());
+    }
     proxy.fault.store(CHANGE_METADATA, Ordering::SeqCst);
     let output = proxy
         .server
@@ -392,6 +496,16 @@ const DEVICE_RATE_LIMIT_PAST_DATE: u8 = 15;
 const CONTROL_CHARACTERS: u8 = 16;
 const DELAYED_POOL_TIMEOUT: u8 = 18;
 const WRITE_UNAVAILABLE: u8 = 19;
+const NO_CLI_SIGN_IN: u8 = 32;
+const NO_OAUTH: u8 = 33;
+const WRITE_IN_PROGRESS: u8 = 34;
+const WRITE_IN_PROGRESS_DEFAULT: u8 = 35;
+const WRITE_IN_PROGRESS_DEADLINE: u8 = 36;
+const WRITE_IN_PROGRESS_AGAIN: u8 = 37;
+const REFRESH_ENDED: u8 = 38;
+const WRITE_IN_PROGRESS_ZERO: u8 = 39;
+const WRITE_UNAUTHORIZED: u8 = 40;
+const WRITE_DELAY_BODY: u8 = 41;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -614,14 +728,7 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     if headers.starts_with(&format!("POST {} ", oauth("/device"))) {
         *state.last_poll.lock().await = Some(started);
     }
-    if ["POST", "PATCH", "DELETE"].iter().any(|method| {
-        headers.starts_with(&format!("{method} /api{}", api("/namespaces/team/spaces")))
-    }) && take_fault(&state.fault, WRITE_UNAVAILABLE)
-    {
-        let problem =
-            json!({"code":"server.timeout","detail":"Try this write again.","exit_code":8})
-                .to_string();
-        let response = format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes();
+    if let Some(response) = request_fault_response(&state, &headers, refresh) {
         record_request(&state.requests, &headers, &body, &response).await;
         return socket.write_all(&response).await;
     }
@@ -657,7 +764,84 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     if refresh && take_fault(&state.fault, LOSE_REFRESH) {
         return Ok(());
     }
-    socket.write_all(&response).await
+    write_response(&mut socket, &state, &response).await
+}
+
+async fn write_response(
+    socket: &mut TcpStream,
+    state: &ProxyState,
+    response: &[u8],
+) -> io::Result<()> {
+    if take_fault(&state.fault, WRITE_DELAY_BODY) {
+        let boundary = response
+            .windows(4)
+            .position(|bytes| bytes == b"\r\n\r\n")
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?
+            + 4;
+        socket.write_all(&response[..boundary]).await?;
+        sleep(Duration::from_secs(1)).await;
+        return socket.write_all(&response[boundary..]).await;
+    }
+    socket.write_all(response).await
+}
+
+fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> Option<Vec<u8>> {
+    if refresh && take_fault(&state.fault, REFRESH_ENDED) {
+        let problem = json!({"code":"cli_sign_in.ended", "exit_code":3,
+            "detail":"This CLI's sign-in ended: Terminal was signed out. Run lorebay login --server 127.0.0.1."}).to_string();
+        let response = format!(
+            "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}",
+            problem.len()
+        );
+        return Some(response.into_bytes());
+    }
+    if ["POST", "PATCH", "DELETE"].iter().any(|method| {
+        headers.starts_with(&format!("{method} /api{}", api("/namespaces/team/spaces")))
+    }) && take_fault(&state.fault, WRITE_UNAVAILABLE)
+    {
+        let problem =
+            json!({"code":"server.timeout","detail":"Try this write again.","exit_code":8})
+                .to_string();
+        let response = format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes();
+        return Some(response);
+    }
+    if take_fault(&state.fault, WRITE_UNAUTHORIZED) {
+        state.fault.store(WRITE_IN_PROGRESS_AGAIN, Ordering::SeqCst);
+        let problem = json!({"code":"auth.unauthorized", "exit_code":3, "status":401,
+            "detail":"Refresh this sign-in."})
+        .to_string();
+        return Some(format!("HTTP/1.1 401 Unauthorized\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes());
+    }
+    let fault = state.fault.load(Ordering::SeqCst);
+    if headers.contains("idempotency-key: ")
+        && [
+            WRITE_IN_PROGRESS,
+            WRITE_IN_PROGRESS_DEFAULT,
+            WRITE_IN_PROGRESS_DEADLINE,
+            WRITE_IN_PROGRESS_AGAIN,
+            WRITE_IN_PROGRESS_ZERO,
+        ]
+        .contains(&fault)
+    {
+        if fault == WRITE_IN_PROGRESS {
+            state.fault.store(WRITE_UNAUTHORIZED, Ordering::SeqCst);
+        } else if fault == WRITE_IN_PROGRESS_AGAIN {
+            state.fault.store(WRITE_DELAY_BODY, Ordering::SeqCst);
+        } else if fault != WRITE_IN_PROGRESS_DEADLINE {
+            take_fault(&state.fault, fault);
+        }
+        let retry = match fault {
+            WRITE_IN_PROGRESS | WRITE_IN_PROGRESS_AGAIN => "Retry-After: 2\r\n",
+            WRITE_IN_PROGRESS_DEADLINE => "Retry-After: 120\r\n",
+            WRITE_IN_PROGRESS_ZERO => "Retry-After: 0\r\n",
+            _ => "",
+        };
+        let problem = json!({"code":"idempotency.in_progress", "exit_code":8,
+            "detail":"A request with this Idempotency-Key is still running. Try again in a moment."}).to_string();
+        let response = format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\n{retry}Content-Length: {}\r\nConnection: close\r\n\r\n{problem}", problem.len()).into_bytes();
+        return Some(response);
+    }
+    None
 }
 
 async fn upstream(address: &str, request: &[u8], body: &[u8]) -> io::Result<Vec<u8>> {
@@ -790,6 +974,9 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
     {
         return Ok(response);
     }
+    if headers.starts_with("GET /v1/discovery ") {
+        return discovery_response(state, response);
+    }
     if !headers.starts_with("GET /.well-known/") {
         return Ok(response);
     }
@@ -809,6 +996,30 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
     metadata[field] = json!(format!("http://127.0.0.1:1{}", oauth("/device")));
     let body = metadata.to_string();
     Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+fn discovery_response(state: &ProxyState, response: Vec<u8>) -> io::Result<Vec<u8>> {
+    let missing = if take_fault(&state.fault, NO_CLI_SIGN_IN) {
+        Some("cli_sign_in")
+    } else if take_fault(&state.fault, NO_OAUTH) {
+        Some("oauth")
+    } else {
+        None
+    };
+    if let Some(missing) = missing {
+        let start = response
+            .windows(4)
+            .position(|bytes| bytes == b"\r\n\r\n")
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+        let mut discovery: Value = serde_json::from_slice(&response[start + 4..])?;
+        discovery["surfaces"]
+            .as_array_mut()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?
+            .retain(|surface| surface != missing);
+        let body = discovery.to_string();
+        return Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
+    }
+    Ok(response)
 }
 
 fn control_character_error() -> Value {
@@ -1238,6 +1449,64 @@ async fn assert_retryable_write_key(proxy: &Proxy) {
         "validation.failed"
     );
     assert!(pending_writes(proxy).is_empty());
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario reads real CLI responses and retry captures."
+)]
+async fn assert_knowledge_change_retries(proxy: &Proxy) {
+    let command =
+        "knowledge create resume.md --space retry-team --summary Before --content Original --json";
+    let created = proxy
+        .server
+        .run(&command.split_whitespace().collect::<Vec<_>>())
+        .await;
+    assert_success(&created);
+    let entry = body(&created)["key"].as_str().unwrap().to_owned();
+    for (version, flags, expected) in [("1", "--path resumed.md", 2), ("2", "--summary After", 3)] {
+        let command = format!(
+            "knowledge change {entry} --space retry-team --version {version} --json {flags}"
+        );
+        let arguments: Vec<_> = command.split_whitespace().collect();
+        let calls = proxy.calls.load(Ordering::SeqCst);
+        let mut conflict = arguments.clone();
+        conflict.extend(if version == "1" {
+            vec!["--summary", "Conflict"]
+        } else {
+            vec!["--path", "conflict.md"]
+        });
+        assert_usage(&proxy.server.run(&conflict).await);
+        assert_eq!(proxy.calls.load(Ordering::SeqCst), calls);
+        proxy.requests.lock().await.clear();
+        proxy.fault.store(WRITE_UNAVAILABLE, Ordering::SeqCst);
+        assert_eq!(proxy.server.run(&arguments).await.status.code(), Some(8));
+        let first = pending_writes(proxy)[0].clone();
+        let retried = proxy.server.run(&arguments).await;
+        assert_success(&retried);
+        assert_eq!(body(&retried)["version"], expected);
+        let requests = proxy.requests.lock().await;
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0]["key"], first["key"]);
+        assert_eq!(requests[1]["key"], first["key"]);
+        assert_eq!(requests[0]["body"], requests[1]["body"]);
+        drop(requests);
+        assert!(pending_writes(proxy).is_empty());
+    }
+    let shown = proxy
+        .server
+        .run(&[
+            "knowledge",
+            "show",
+            &entry,
+            "--space",
+            "retry-team",
+            "--json",
+        ])
+        .await;
+    assert_success(&shown);
+    assert_eq!(body(&shown)["path"], "resumed.md");
+    assert_eq!(body(&shown)["summary"], "After");
 }
 
 #[expect(

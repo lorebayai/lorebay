@@ -7,8 +7,8 @@ use thiserror::Error;
 
 use crate::constants::{
     CLI_CANCELLED, CLI_CONNECTION, CLI_CREDENTIALS, CLI_LOGIN_REQUIRED, CLI_USAGE, CODE,
-    CONNECTION_EXIT, DETAIL, EXIT_CODE, FAILURE_EXIT, FEATURE_UNSUPPORTED, LOGIN_HINT,
-    LOGIN_REQUIRED_EXIT, UNSUPPORTED_EXIT, USAGE_EXIT,
+    CONNECTION_EXIT, DETAIL, EXIT_CODE, FAILURE_EXIT, FEATURE_UNSUPPORTED, LOGIN_REQUIRED_EXIT,
+    UNSUPPORTED_EXIT, USAGE_EXIT,
 };
 
 pub(crate) type Result<T> = StdResult<T, Failure>;
@@ -44,7 +44,7 @@ impl Failure {
     pub fn login_required() -> Self {
         Self::local(
             CLI_LOGIN_REQUIRED,
-            "No active sign-in; run `lorebay login` again.",
+            "No active sign-in; run `lorebay login --server <server>` again.",
         )
     }
 
@@ -123,7 +123,7 @@ impl Failure {
     }
 
     pub fn require_login(self) -> Self {
-        let mut body = self.context(LOGIN_HINT).body();
+        let mut body = self.body();
         body[EXIT_CODE] = json!(LOGIN_REQUIRED_EXIT);
         Self::Server {
             body,

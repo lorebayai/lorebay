@@ -1,9 +1,9 @@
 use std::fs;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::helpers::{
-    SECOND_USERNAME, assert_cancelled, assert_changed_history, assert_content_file_limits,
+    SECOND_USERNAME, Server, assert_cancelled, assert_changed_history, assert_content_file_limits,
     assert_empty_knowledge_search, assert_foreign_knowledge_id, assert_history_pages,
     assert_key_deletion, assert_key_history, assert_keyword_conflict, assert_knowledge_error,
     assert_knowledge_prefix_pages, assert_old_knowledge_version, assert_other_content_sources,
@@ -117,6 +117,7 @@ async fn knowledge_change_renames_entry() {
     )
     .await;
     let name = "guides/new ?#&%+name-\u{00e9}.md";
+    assert_knowledge_move_conflicts(&server, &space, &entry, name).await;
     let renamed = server
         .run(&[
             "knowledge",
@@ -126,13 +127,27 @@ async fn knowledge_change_renames_entry() {
             &space,
             "--path",
             name,
+            "--version",
+            "1",
+            "--json",
+        ])
+        .await;
+    assert_success(&renamed);
+    assert_eq!(body(&renamed)["version"], 2);
+    let renamed = server
+        .run(&[
+            "knowledge",
+            "change",
+            &knowledge_key(1),
+            "--space",
+            &space,
             "--name",
             "Team guide",
             "--summary",
             "Moved summary",
-            "--json",
             "--version",
-            "1",
+            "2",
+            "--json",
         ])
         .await;
     assert_success(&renamed);
@@ -145,6 +160,33 @@ async fn knowledge_change_renames_entry() {
     assert_eq!(moved["summary"], "Moved summary");
     assert_eq!(moved["content"], entry["content"]);
     assert_eq!(show_entry(&server, &space, name).await, moved);
+}
+
+async fn assert_knowledge_move_conflicts(server: &Server, space: &str, entry: &Value, path: &str) {
+    for flag in ["--name", "--summary", "--content", "--content-file"] {
+        let refused = server
+            .run(&[
+                "knowledge",
+                "change",
+                &knowledge_key(1),
+                "--space",
+                space,
+                "--path",
+                path,
+                flag,
+                "separate edit",
+                "--version",
+                "1",
+                "--json",
+            ])
+            .await;
+        assert_usage(&refused);
+        let detail = String::from_utf8_lossy(&refused.stderr);
+        assert!(detail.contains("knowledge change <entry> --path <path>"));
+        assert!(detail.contains("two separate commands"));
+        assert!(detail.contains("moved version"));
+        assert_eq!(show_entry(server, space, &knowledge_key(1)).await, *entry);
+    }
 }
 
 #[tokio::test]
@@ -255,14 +297,7 @@ async fn knowledge_delete_cancels_without_yes() {
             )
             .await,
         ] {
-            assert_cancelled(
-                &output,
-                mode,
-                &format!(
-                    "knowledge entry {} in {space}",
-                    entry["key"].as_str().unwrap()
-                ),
-            );
+            assert_cancelled(&output, mode);
             assert_eq!(
                 show_entry(&server, &space, entry["key"].as_str().unwrap()).await,
                 entry
