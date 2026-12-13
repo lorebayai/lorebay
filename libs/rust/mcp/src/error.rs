@@ -10,9 +10,9 @@ use lorebay_core::{
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
     IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
-    SERVER_TIMEOUT, VALIDATION_FAILED,
+    SERVER_TIMEOUT, VALIDATION_FAILED, validation_failed,
 };
-use lorebay_problem::{ABOUT_BLANK, ExitCodes, PROBLEM_JSON, ProblemDetails};
+use lorebay_problem::{ABOUT_BLANK, ExitCodes, InvalidField, PROBLEM_JSON, ProblemDetails};
 use lorebay_types::Surface;
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
@@ -101,6 +101,20 @@ impl ToolError {
             errors: vec![
                 json!({"field":field, "code":"invalid", "message":format!("`{field}` must be a UUID.")}),
             ],
+        }
+    }
+
+    pub fn validation_fields(errors: Vec<InvalidField>) -> Self {
+        let mut problem = validation_failed(errors);
+        if problem.errors.len() == 1 {
+            problem.detail = problem.errors[0].detail.clone();
+        }
+        Self {
+            code: problem.code.code.into(),
+            message: problem.detail,
+            errors: problem_fields(&problem.errors),
+            suggestion: None,
+            notice: None,
         }
     }
 

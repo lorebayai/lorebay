@@ -3,8 +3,9 @@ use std::sync::Arc;
 use futures_util::FutureExt;
 use lorebay_auth::{AuthState, JoinSpaceInput, NamedAgentError, create_space_key, join_space_key};
 use lorebay_core::{Caller, TenantKind};
-use lorebay_http::{IdempotencyKey, RouteCall};
+use lorebay_http::{IdempotencyKey, RouteCall, validation_failed};
 use lorebay_mcp::{McpTool, McpToolFailure};
+use lorebay_problem::InvalidField;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -128,11 +129,11 @@ struct CreateSpaceDigest<'a> {
 fn create_failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
     match error {
         NamedAgentError::SpaceFailure(lorebay_core::SpaceError::Input(input_error)) => {
-            validation_error(
+            validation_failure(vec![invalid_field(
                 input_error.field(),
                 input_error.field_code(),
                 input_error.to_string(),
-            )
+            )])
         }
         NamedAgentError::SpaceFailure(error) => error.into(),
         NamedAgentError::Database(error) => lorebay_core::SpaceError::Database(error).into(),
@@ -141,67 +142,59 @@ fn create_failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
     }
 }
 
-fn validation_error(
+fn invalid_field(
     field: impl Into<String>,
     code: impl Into<String>,
     detail: impl Into<String>,
-) -> anyhow::Error {
-    let detail = detail.into();
-    McpToolFailure::builder()
-        .code("validation.failed")
-        .detail(detail.clone())
-        .errors(vec![
-            lorebay_problem::InvalidField::builder()
-                .field(field)
-                .code(code)
-                .detail(detail)
-                .build(),
-        ])
+) -> InvalidField {
+    InvalidField::builder()
+        .field(field)
+        .code(code)
+        .detail(detail)
         .build()
-        .into()
 }
 
-fn parse_create_arguments(value: Value) -> anyhow::Result<CreateArguments> {
+fn validation_failure(errors: Vec<InvalidField>) -> anyhow::Error {
+    let mut problem = validation_failed(errors);
+    if problem.errors.len() == 1 {
+        problem.detail = problem.errors[0].detail.clone();
+    }
+    McpToolFailure::from(problem).into()
+}
+
+fn parse_create_arguments(caller: &Caller, value: Value) -> anyhow::Result<CreateArguments> {
     let Value::Object(mut map) = value else {
-        return Err(validation_error(
+        return Err(validation_failure(vec![invalid_field(
             "body",
             "invalid",
-            "Expected a JSON object.",
-        ));
+            "`body` must be a JSON object.",
+        )]));
     };
-    if let Some(unknown) = map.keys().find(|key| {
-        !matches!(
-            key.as_str(),
-            "name" | "slug" | "session_id" | "visibility" | "idempotency_key"
-        )
-    }) {
-        return Err(validation_error(
-            unknown.clone(),
-            "invalid",
-            format!("Unknown argument `{unknown}`."),
-        ));
-    }
-    let name = match map.remove("name") {
-        None | Some(Value::Null) => {
-            return Err(validation_error(
-                "name",
-                "required",
-                "Provide a space name.",
-            ));
-        }
-        Some(Value::String(name)) => name,
-        Some(_) => {
-            return Err(validation_error(
-                "name",
+    let mut errors: Vec<InvalidField> = map
+        .keys()
+        .filter(|key| {
+            !matches!(
+                key.as_str(),
+                "name" | "slug" | "session_id" | "visibility" | "idempotency_key"
+            )
+        })
+        .map(|unknown| {
+            invalid_field(
+                unknown.clone(),
                 "invalid",
-                "name must be a string.",
-            ));
-        }
-    };
-    let slug = optional_string(&mut map, "slug")?;
-    let session_id = optional_string(&mut map, "session_id")?;
-    let visibility = optional_string(&mut map, "visibility")?;
-    let idempotency_key = parse_idempotency_key(map.remove("idempotency_key"))?;
+                format!("Unknown argument `{unknown}`."),
+            )
+        })
+        .collect();
+    let name = take_required_string(&mut map, "name", &mut errors);
+    let slug = take_optional_string(&mut map, "slug", &mut errors);
+    let session_id = take_optional_string(&mut map, "session_id", &mut errors);
+    let visibility = take_create_visibility(caller, &mut map, &mut errors);
+    let idempotency_key = take_idempotency_key(map.remove("idempotency_key"), &mut errors);
+    if !errors.is_empty() {
+        return Err(validation_failure(errors));
+    }
+    let name = name.ok_or_else(|| anyhow::anyhow!("validated space name missing"))?;
     Ok(CreateArguments {
         name,
         slug,
@@ -211,64 +204,93 @@ fn parse_create_arguments(value: Value) -> anyhow::Result<CreateArguments> {
     })
 }
 
-fn parse_idempotency_key(value: Option<Value>) -> anyhow::Result<Option<IdempotencyKey>> {
-    value
-        .map(|value| {
-            value
-                .as_str()
-                .and_then(IdempotencyKey::parse_any)
-                .ok_or_else(|| {
-                    validation_error(
-                        "idempotency_key",
-                        "invalid",
-                        "`idempotency_key` must be a UUID.",
-                    )
-                })
-        })
-        .transpose()
-}
-
-fn optional_string(
+fn take_required_string(
     map: &mut serde_json::Map<String, Value>,
     field: &'static str,
-) -> anyhow::Result<Option<String>> {
-    match map.remove(field) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(value)) => Ok(Some(value)),
-        Some(_) => Err(validation_error(
+    errors: &mut Vec<InvalidField>,
+) -> Option<String> {
+    if !map.contains_key(field) {
+        errors.push(invalid_field(
             field,
-            "invalid",
-            format!("{field} must be a string."),
-        )),
+            "required",
+            format!("`{field}` is required."),
+        ));
+        return None;
+    }
+    take_optional_string(map, field, errors)
+}
+
+fn take_idempotency_key(
+    value: Option<Value>,
+    errors: &mut Vec<InvalidField>,
+) -> Option<IdempotencyKey> {
+    let value = value?;
+    if let Some(key) = value.as_str().and_then(IdempotencyKey::parse_any) {
+        return Some(key);
+    }
+    errors.push(invalid_field(
+        "idempotency_key",
+        "invalid",
+        "`idempotency_key` must be a UUID.",
+    ));
+    None
+}
+
+fn take_optional_string(
+    map: &mut serde_json::Map<String, Value>,
+    field: &'static str,
+    errors: &mut Vec<InvalidField>,
+) -> Option<String> {
+    match map.remove(field) {
+        None => None,
+        Some(Value::String(value)) => Some(value),
+        Some(_) => {
+            errors.push(invalid_field(
+                field,
+                "invalid",
+                format!("`{field}` must be a string."),
+            ));
+            None
+        }
     }
 }
 
-fn check_create_visibility(caller: &Caller, visibility: Option<&str>) -> anyhow::Result<()> {
-    let Some(vis) = visibility else {
-        return Ok(());
-    };
+fn take_create_visibility(
+    caller: &Caller,
+    map: &mut serde_json::Map<String, Value>,
+    errors: &mut Vec<InvalidField>,
+) -> Option<String> {
+    let visibility = take_optional_string(map, "visibility", errors)?;
     if caller.tenant_kind == TenantKind::Personal {
-        return Err(validation_error(
+        errors.push(invalid_field(
             "visibility",
             "invalid",
             "Spaces in a Personal namespace don't have visibility.",
         ));
-    }
-    if !matches!(vis, "open" | "private") {
-        return Err(validation_error(
+    } else if !matches!(visibility.as_str(), "open" | "private") {
+        errors.push(invalid_field(
             "visibility",
             "invalid",
-            "visibility must be open or private.",
+            "`visibility` must be open or private.",
         ));
     }
-    Err(McpToolFailure::from(lorebay_http::feature_unsupported("visibility")).into())
+    Some(visibility)
 }
 
 async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::Result<Value> {
-    let args = parse_create_arguments(value)?;
-    let input = lorebay_core::NewSpace::from_mcp(args.name.clone(), args.slug.clone())
-        .map_err(|error| validation_error(error.field(), error.field_code(), error.to_string()))?;
-    check_create_visibility(&caller, args.visibility.as_deref())?;
+    let args = parse_create_arguments(&caller, value)?;
+    let input = lorebay_core::NewSpace::from_mcp(args.name.clone(), args.slug.clone()).map_err(
+        |error| {
+            validation_failure(vec![invalid_field(
+                error.field(),
+                error.field_code(),
+                error.to_string(),
+            )])
+        },
+    )?;
+    if args.visibility.is_some() {
+        return Err(McpToolFailure::from(lorebay_http::feature_unsupported("visibility")).into());
+    }
     let keyed = args
         .idempotency_key
         .map(|key| {

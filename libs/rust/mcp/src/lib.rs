@@ -27,6 +27,7 @@ use lorebay_core::{
     Caller, FileStreams, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS,
     LibraryState, request_arrivals,
 };
+use lorebay_problem::InvalidField;
 use lorebay_types::Released;
 
 use arguments::Arguments;
@@ -187,6 +188,14 @@ impl ServerHandler for McpServer {
             Some(surface) if !self.released.contains(surface) => {
                 ToolError::feature_unsupported(surface).into_result()
             }
+            _ if params.name == "create_space" => ToolError::validation_fields(vec![
+                InvalidField::builder()
+                    .field("body")
+                    .code("invalid")
+                    .detail("`body` must be a JSON object.")
+                    .build(),
+            ])
+            .into_result(),
             _ => ToolError::invalid_body().into_result(),
         };
         if context
@@ -236,8 +245,7 @@ impl McpServer {
         caller: &mut Caller,
         request: CallToolRequestParams,
     ) -> Result<CallToolResult, ToolError> {
-        let agent = selector(request.arguments.as_ref(), "agent_id")?;
-        let session = selector(request.arguments.as_ref(), "session_id")?;
+        let (agent, session) = selectors(request.name.as_ref(), request.arguments.as_ref())?;
         lorebay_core::validate_agent_session_key(session)
             .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
         if caller.is_agent() && request.name.as_ref() != "join_space" {
@@ -351,6 +359,44 @@ fn attach_field(result: &mut CallToolResult, key: &str, value: Value) {
             break;
         }
     }
+}
+
+fn selectors<'a>(
+    tool: &str,
+    arguments: Option<&'a JsonObject>,
+) -> Result<(Option<&'a str>, Option<&'a str>), ToolError> {
+    if tool != "create_space" {
+        return Ok((
+            selector(arguments, "agent_id")?,
+            selector(arguments, "session_id")?,
+        ));
+    }
+    let mut errors = Vec::new();
+    let agent = create_selector(arguments, "agent_id", &mut errors);
+    let session = create_selector(arguments, "session_id", &mut errors);
+    if !errors.is_empty() {
+        return Err(ToolError::validation_fields(errors));
+    }
+    Ok((agent, session))
+}
+
+fn create_selector<'a>(
+    arguments: Option<&'a JsonObject>,
+    name: &str,
+    errors: &mut Vec<InvalidField>,
+) -> Option<&'a str> {
+    let value = arguments.and_then(|arguments| arguments.get(name))?;
+    if let Some(text) = value.as_str() {
+        return Some(text);
+    }
+    errors.push(
+        InvalidField::builder()
+            .field(name)
+            .code("invalid")
+            .detail(format!("`{name}` must be a string."))
+            .build(),
+    );
+    None
 }
 
 fn selector<'a>(
