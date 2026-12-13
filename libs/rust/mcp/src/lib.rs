@@ -43,6 +43,9 @@ pub use state::*;
 const MCP_ENVELOPE_MAX_BYTES: usize = 4096;
 const MCP_REQUEST_BODY_MAX_BYTES: usize =
     KNOWLEDGE_FIELDS_MAX_JSON_BYTES + KNOWLEDGE_NAME_MAX_CHARACTERS * 12 + MCP_ENVELOPE_MAX_BYTES;
+const MAX_UNKNOWN_CREATE_FIELDS: usize = 16;
+const MAX_UNKNOWN_FIELD_NAME_BYTES: usize = 64;
+const UNKNOWN_FIELD_ELLIPSIS: &str = "...";
 const PROTOCOL_VERSION_HEADER: &str = "mcp-protocol-version";
 const SUPPORTED_VERSIONS: &[ProtocolVersion] = &[
     ProtocolVersion::V_2025_03_26,
@@ -403,21 +406,42 @@ fn validate_create_space<'a>(
 }
 
 fn unknown_create_fields(map: &JsonObject) -> Vec<InvalidField> {
-    map.keys()
-        .filter(|key| {
-            !matches!(
-                key.as_str(),
-                "name" | "slug" | "session_id" | "agent_id" | "visibility" | "idempotency_key"
-            )
-        })
-        .map(|unknown| {
-            create_invalid_field(
-                unknown.clone(),
-                "invalid",
-                format!("Unknown argument `{unknown}`."),
-            )
-        })
-        .collect()
+    let mut errors = Vec::new();
+    let mut omitted = 0usize;
+    for key in map.keys().filter(|key| !is_create_space_field(key)) {
+        if errors.len() < MAX_UNKNOWN_CREATE_FIELDS {
+            let truncated = truncate_field_name(key);
+            let detail = format!("Unknown argument `{truncated}`.");
+            errors.push(create_invalid_field(truncated, "invalid", detail));
+        } else {
+            omitted += 1;
+        }
+    }
+    if omitted > 0 {
+        let suffix = if omitted == 1 { "" } else { "s" };
+        errors.push(create_invalid_field(
+            "arguments",
+            "invalid",
+            format!("{omitted} more unknown argument{suffix} omitted."),
+        ));
+    }
+    errors
+}
+
+fn is_create_space_field(key: &str) -> bool {
+    matches!(
+        key,
+        "name" | "slug" | "session_id" | "agent_id" | "visibility" | "idempotency_key"
+    )
+}
+
+fn truncate_field_name(name: &str) -> Cow<'_, str> {
+    if name.len() <= MAX_UNKNOWN_FIELD_NAME_BYTES {
+        return Cow::Borrowed(name);
+    }
+    let limit = MAX_UNKNOWN_FIELD_NAME_BYTES.saturating_sub(UNKNOWN_FIELD_ELLIPSIS.len());
+    let end = name.floor_char_boundary(limit);
+    Cow::Owned(format!("{}{UNKNOWN_FIELD_ELLIPSIS}", &name[..end]))
 }
 
 fn validate_create_visibility(caller: &Caller, map: &JsonObject, errors: &mut Vec<InvalidField>) {

@@ -887,6 +887,8 @@ async fn assert_create_validation_and_unicode(server: &Server, person: &Value, a
         .len();
     assert_create_invalid_cases(server, agent).await;
     assert_create_multi_error(server, agent).await;
+    assert_create_unknown_field_count_cap(server, agent).await;
+    assert_create_unknown_field_name_cap(server, agent).await;
     assert_eq!(
         call_error(server, agent, "add_checkpoint", json!([])).await["code"],
         "request.invalid_body"
@@ -1032,6 +1034,81 @@ async fn assert_create_multi_error(server: &Server, agent: &Value) {
                 "{multi}"
             );
         }
+    }
+}
+
+async fn assert_create_unknown_field_count_cap(server: &Server, agent: &Value) {
+    let mut seventeen = serde_json::Map::from_iter([("name".to_owned(), json!("Seventeen"))]);
+    for index in 0..17 {
+        seventeen.insert(format!("extra_{index:02}"), json!(true));
+    }
+    let one_omitted = call_error(server, agent, "create_space", Value::Object(seventeen)).await;
+    assert_eq!(one_omitted["code"], "validation.failed", "{one_omitted}");
+    let one_errors = one_omitted["errors"].as_array().unwrap();
+    assert_eq!(one_errors.len(), 17, "{one_omitted}");
+    assert!(
+        one_errors.contains(&json!({
+            "field": "arguments",
+            "code": "invalid",
+            "detail": "1 more unknown argument omitted.",
+        })),
+        "{one_omitted}"
+    );
+
+    let mut many = serde_json::Map::from_iter([("slug".to_owned(), json!(7))]);
+    for index in 0..40 {
+        many.insert(format!("unknown_{index:02}"), json!(true));
+    }
+    let capped = call_error(server, agent, "create_space", Value::Object(many)).await;
+    assert_eq!(capped["code"], "validation.failed", "{capped}");
+    let errors = capped["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 19, "{capped}");
+    assert!(
+        errors.contains(&json!({
+            "field": "arguments",
+            "code": "invalid",
+            "detail": "24 more unknown arguments omitted.",
+        })),
+        "{capped}"
+    );
+    for (field, code) in [("name", "required"), ("slug", "invalid")] {
+        assert!(
+            errors
+                .iter()
+                .any(|entry| entry["field"] == field && entry["code"] == code),
+            "missing {field} error in {capped}"
+        );
+    }
+    assert!(capped.to_string().len() < 4096, "{capped}");
+}
+
+async fn assert_create_unknown_field_name_cap(server: &Server, agent: &Value) {
+    for key in [
+        "x".repeat(1024),
+        format!("{}🚀🚀", "a".repeat(60)),
+        "🚀".repeat(512),
+    ] {
+        let mut map = serde_json::Map::from_iter([("name".to_owned(), json!("Long key"))]);
+        map.insert(key, json!(true));
+        let rejected = call_error(server, agent, "create_space", Value::Object(map)).await;
+        assert_eq!(rejected["code"], "validation.failed", "{rejected}");
+        let errors = rejected["errors"].as_array().unwrap();
+        assert_eq!(errors.len(), 1, "{rejected}");
+        let field = errors[0]["field"].as_str().unwrap();
+        assert!(field.len() <= 64, "field too long: {field}");
+        assert!(field.ends_with("..."), "expected ellipsis in {field}");
+        assert_eq!(errors[0]["code"], "invalid", "{rejected}");
+        assert_eq!(
+            errors[0]["detail"],
+            format!("Unknown argument `{field}`."),
+            "{rejected}"
+        );
+        assert_eq!(
+            rejected["message"],
+            format!("Unknown argument `{field}`."),
+            "{rejected}"
+        );
+        assert!(rejected.to_string().len() < 1024, "{rejected}");
     }
 }
 
