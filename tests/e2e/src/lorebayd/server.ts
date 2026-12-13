@@ -1,14 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
-import {
-  mkdir,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -272,7 +265,7 @@ function withoutServerVariables(): NodeJS.ProcessEnv {
 
 /** Where `startServer` keeps its files, its ports, its org, its users file and its database. */
 export interface ServerOptions {
-  /** Holds the config, the logs, the data directory and the PIDs file. */
+  /** Holds the config, the logs and the data directory. */
   readonly folder: string;
   readonly at: Addresses;
   readonly org: { readonly slug: string; readonly name: string };
@@ -286,11 +279,9 @@ export interface Server {
   readonly web: string;
   /** Restarts the daemon with its org's slug set to `slug`; the app, the database and every sign-in stay. */
   renameOrg(slug: string): Promise<void>;
-  /** Stops both processes, waits until they exit, and removes the PIDs file. */
+  /** Stops both processes and waits until they exit. */
   stop(): Promise<void>;
 }
-
-const pidsFile = "pids.json";
 
 function serverConfig(
   options: ServerOptions,
@@ -328,37 +319,13 @@ export async function startServer(options: ServerOptions): Promise<Server> {
   // A restart that keeps the hash key keeps every session and sign-in the server issued.
   const hashKey = randomBytes(32).toString("hex");
   const children: ServerProcess[] = [];
-  const pidsPath = join(folder, pidsFile);
-  const pendingPidsPath = `${pidsPath}.next`;
-  let pidsWrite = Promise.resolve();
-  let stopping = false;
   const writeConfig = (org: ServerOptions["org"]) =>
     writeFile(config, JSON.stringify(serverConfig(options, org, hashKey)), {
       mode: 0o600,
     });
-  // A worker can die during a write, so teardown reads only complete snapshots.
-  const recordPids = () => {
-    pidsWrite = pidsWrite
-      .catch(() => undefined)
-      .then(async () => {
-        const pids = children
-          .filter((server) => !server.isClosed)
-          .flatMap(({ child }) => (child.pid === undefined ? [] : [child.pid]));
-        await writeFile(pendingPidsPath, JSON.stringify(pids));
-        await rename(pendingPidsPath, pidsPath);
-      });
-    return pidsWrite;
-  };
-  const track = (server: ServerProcess) => {
-    children.push(server);
-    void server.closed
-      .then(() => (stopping ? undefined : recordPids()))
-      .catch(() => undefined);
-    return recordPids();
-  };
   const startDaemon = async (log: string): Promise<ServerProcess> => {
     const daemon = start(log, lorebayd, ["--config", config], env, folder);
-    await track(daemon);
+    children.push(daemon);
     await waitForStartup(
       daemon,
       `${at.web}/readyz`,
@@ -368,12 +335,7 @@ export async function startServer(options: ServerOptions): Promise<Server> {
     return daemon;
   };
   const stopAll = async () => {
-    stopping = true;
     await Promise.all(children.map(stop));
-    await pidsWrite.catch(() => undefined);
-    await Promise.all(
-      [pidsPath, pendingPidsPath].map((path) => rm(path, { force: true })),
-    );
   };
 
   let daemon: ServerProcess;
@@ -400,7 +362,7 @@ export async function startServer(options: ServerOptions): Promise<Server> {
       },
       folder,
     );
-    await track(web);
+    children.push(web);
     await waitForStartup(
       web,
       `http://${at.webProcess}/`,
@@ -421,40 +383,4 @@ export async function startServer(options: ServerOptions): Promise<Server> {
     },
     stop: stopAll,
   };
-}
-
-function signal(pid: number, name: NodeJS.Signals | 0): boolean {
-  try {
-    process.kill(pid, name);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function stopProcess(pid: number): Promise<void> {
-  if (!signal(pid, "SIGTERM")) return;
-  const deadline = Date.now() + 15_000;
-  while (signal(pid, 0)) {
-    if (Date.now() > deadline) {
-      signal(pid, "SIGKILL");
-      return;
-    }
-    await sleep(250);
-  }
-}
-
-/** Stops the processes the PIDs files under `folder/servers` name, which a worker that died outright left running. */
-export async function stopLeftovers(folder: string): Promise<void> {
-  const servers = join(folder, "servers");
-  const blocks = await readdir(servers).catch(() => [] as string[]);
-  const pids = await Promise.all(
-    blocks.map(async (block) => {
-      const text = await readFile(join(servers, block, pidsFile), "utf8").catch(
-        () => "[]",
-      );
-      return JSON.parse(text) as number[];
-    }),
-  );
-  await Promise.all(pids.flat().map(stopProcess));
 }

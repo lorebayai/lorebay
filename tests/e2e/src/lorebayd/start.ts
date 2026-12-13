@@ -9,7 +9,6 @@ import {
   builds,
   requireFreePort,
   startServer,
-  stopLeftovers,
   type Server,
 } from "./server";
 import { folderVariable, org, poolSize, type Pool } from "./target";
@@ -55,7 +54,6 @@ export default async function startLorebayd(): Promise<() => Promise<void>> {
   let server: Server | undefined;
   const teardown = async () => {
     await server?.stop();
-    await stopLeftovers(folder);
     await rm(folder, { recursive: true, force: true });
   };
   try {

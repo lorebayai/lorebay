@@ -61,6 +61,8 @@ Run on a disposable Postgres 18 container with Bash.
 )
 ```
 
+If a worker is killed outright, use `lsof -nP -iTCP -sTCP:LISTEN` to find its leftover daemon and app on the run's own-org ports starting at `LOREBAY_E2E_PORT + 4`, then stop each with `kill -TERM <pid>`.
+
 The story sweep builds both Storybooks, then opens every story:
 
 ```bash
