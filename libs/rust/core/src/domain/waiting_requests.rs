@@ -99,21 +99,16 @@ pub async fn count_waiting_requests(
 ) -> Result<BTreeMap<String, u64>, PersonRequestError> {
     caller.person()?;
     state
-        .run_read(
-            caller,
-            "count_waiting_requests",
-            CallTarget::None,
-            async |handle| {
-                check_waiting_person(handle, caller).await?;
-                Ok(
-                    count_waiting_requests_in_spaces(handle.transaction(), caller)
-                        .await?
-                        .into_iter()
-                        .map(|(id, count)| (id.to_string(), count))
-                        .collect(),
-                )
-            },
-        )
+        .run_read(caller, "list_requests", CallTarget::None, async |handle| {
+            check_waiting_person(handle, caller).await?;
+            Ok(
+                count_waiting_requests_in_spaces(handle.transaction(), caller)
+                    .await?
+                    .into_iter()
+                    .map(|(id, count)| (id.to_string(), count))
+                    .collect(),
+            )
+        })
         .await
 }
 
@@ -185,26 +180,21 @@ pub async fn list_waiting_requests(
         })
         .transpose()?;
     state
-        .run_read(
-            caller,
-            "list_waiting_requests",
-            CallTarget::None,
-            async |handle| {
-                check_waiting_person(handle, caller).await?;
-                waiting_page(
-                    handle,
-                    caller,
-                    WaitingRead {
-                        options: &options,
-                        filters: &filters,
-                        after: after.as_ref(),
-                        version: &version,
-                        time_zone,
-                    },
-                )
-                .await
-            },
-        )
+        .run_read(caller, "list_requests", CallTarget::None, async |handle| {
+            check_waiting_person(handle, caller).await?;
+            waiting_page(
+                handle,
+                caller,
+                WaitingRead {
+                    options: &options,
+                    filters: &filters,
+                    after: after.as_ref(),
+                    version: &version,
+                    time_zone,
+                },
+            )
+            .await
+        })
         .await
 }
 
