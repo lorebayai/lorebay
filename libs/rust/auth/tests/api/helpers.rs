@@ -730,18 +730,7 @@ impl AuthHarness {
     }
 
     pub fn state_with_policy(&self, policy: Arc<dyn CallerPolicy>) -> Result<AuthState> {
-        let mut state = self.state.clone();
-        state.library = build_library_state_with(
-            self.state.database.clone(),
-            self.records.clone(),
-            self.hold.clone(),
-            Vec::new(),
-            LibraryOverrides {
-                policy: Some(policy),
-                ..Default::default()
-            },
-        )?;
-        Ok(state)
+        self.with_policy(&self.state, policy)
     }
 
     pub fn state_with_policy_and_resolver(
@@ -1390,6 +1379,20 @@ pub(super) fn assert_commits(
         commit_fields(expected),
         "actual: {actual:?}"
     );
+}
+
+pub(super) async fn auth_json(
+    auth: &AuthState,
+    (method, path): (Method, &str),
+    body: Value,
+    bearer: Option<&str>,
+    status: StatusCode,
+) -> Result<Value> {
+    response_json(
+        auth_request(auth, method, path, body, bearer).await?,
+        status,
+    )
+    .await
 }
 
 pub(super) async fn response_json(response: Response, expected: StatusCode) -> Result<Value> {

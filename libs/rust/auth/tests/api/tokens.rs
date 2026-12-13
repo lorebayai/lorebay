@@ -49,7 +49,7 @@ use super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT,
     PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, agent_sign_in, aligned_now, approved_device_code,
     assert_agent_ended, assert_agent_ended_detail, assert_cli_ended, assert_cli_ended_http,
-    auth_request, auth_request_on_listener, auth_request_with_headers, cli_sign_in,
+    auth_json, auth_request, auth_request_on_listener, auth_request_with_headers, cli_sign_in,
     create_browser_session, decode_claims_payload, default_bases, future_org_id, hold_row,
     join_agent_setup, load_users_into, past_org_id, person_id_in, read_sign_in_request,
     register_and_authorize, resolve_agent, response_json, timers_with_retention, token, token_sid,
@@ -4039,20 +4039,6 @@ async fn live_sign_in_cap_counts_active_unended_and_idempotency_exclusions() -> 
     with_database(async |db| verify_default_cap_twenty_five_across_hours(db).await).await
 }
 
-async fn auth_json(
-    auth: &AuthState,
-    (method, path): (Method, &str),
-    body: Value,
-    bearer: Option<&str>,
-    status: StatusCode,
-) -> Result<Value> {
-    response_json(
-        auth_request(auth, method, path, body, bearer).await?,
-        status,
-    )
-    .await
-}
-
 async fn decide_json(
     auth: &AuthState,
     (ns, tok): (&str, &str),
@@ -4328,45 +4314,15 @@ async fn confirm_second_sign_in_handoff(
     (agent_tok, prompt): (&Value, &SpaceJoinPrompt),
     (agent_id, name): (&str, &str),
 ) -> Result<Value> {
-    let join_path = format!("/namespaces/org-a/spaces/{}/join", prompt.space.id);
-    response_json(
-        auth_request(
-            auth,
-            Method::POST,
-            &join_path,
-            json!({"name": name, "code": prompt.join_code}),
-            Some(token(agent_tok)?),
-        )
-        .await?,
-        StatusCode::CONFLICT,
-    )
-    .await?;
-    let wait = auth_json(
+    let req_id = second_sign_in_request_id(auth, tok, (agent_tok, prompt), name).await?;
+    decide_json(
         auth,
-        (Method::POST, &join_path),
-        json!({"name": name, "code": prompt.join_code}),
-        Some(token(agent_tok)?),
-        StatusCode::ACCEPTED,
-    )
-    .await?;
-    let short_tok = wait["short_link"]
-        .as_str()
-        .context("short_link")?
-        .rsplit('/')
-        .next()
-        .context("tok")?;
-    let req_id = auth_json(
-        auth,
-        (Method::GET, &format!("/namespaces/org-a/links/{short_tok}")),
-        Value::Null,
-        Some(tok),
+        ("org-a", tok),
+        json!({"request": req_id, "decision": "connect", "agent": agent_id, "name": name, "posts": false}),
+        None,
         StatusCode::OK,
     )
-    .await?["request"]
-        .as_str()
-        .context("req")?
-        .to_owned();
-    decide_json(auth, ("org-a", tok), json!({"request": req_id, "decision": "connect", "agent": agent_id, "name": name, "posts": false}), None, StatusCode::OK).await
+    .await
 }
 
 async fn join_alpha_agent(
@@ -4412,7 +4368,7 @@ async fn setup_space_and_alpha(
 }
 
 async fn verify_handoffs_at_cap_and_with_one_remaining_start(db: &TestDatabase) -> Result<()> {
-    let (_harness, auth, _org_b, browser) = setup_limit_harness(db, cap_rate_config(3, 50)).await?;
+    let (_harness, auth, _org_b, browser) = setup_limit_harness(db, cap_rate_config(3, 3)).await?;
     let tok = token(&browser)?.to_owned();
     let (prompt, _, alpha) = setup_space_and_alpha(&auth, &tok, "RemCap").await?;
     let (c2, code2) = register_and_authorize(&auth, &tok, "SharedTool").await?;
@@ -4433,6 +4389,29 @@ async fn verify_handoffs_at_cap_and_with_one_remaining_start(db: &TestDatabase) 
     let c_over = register_named_client(&auth, "CapExOver").await?;
     assert_cap_402(&auth, &tok, "org-a", 3, &c_over).await?;
     confirm_second_sign_in_handoff(&auth, &tok, (&t3, &prompt), (&alpha, "Alpha")).await?;
+    let sid3 = token_sid(&t3)?;
+    auth_json(
+        &auth,
+        (
+            Method::POST,
+            &format!("/namespaces/org-a/sign-ins/{sid3}/disconnect"),
+        ),
+        json!({"confirm": true}),
+        Some(&tok),
+        StatusCode::OK,
+    )
+    .await?;
+    let i_over = auth_input_for(&auth, "org-a", &c_over);
+    read_sign_in_request(&auth, &tok, &i_over).await?;
+    let rate_limited = decide_json(
+        &auth,
+        ("org-a", &tok),
+        json!({"request": i_over, "decision": "connect", "posts": false}),
+        None,
+        StatusCode::TOO_MANY_REQUESTS,
+    )
+    .await?;
+    assert_eq!(rate_limited["code"], "agent_sign_in.too_many_connects");
     Ok(())
 }
 
@@ -4796,18 +4775,19 @@ async fn agent_sign_in_start_rate_limit_fixed_hour_window_and_exclusions() -> Re
     with_database(async |db| verify_rate_limit_default_twenty_cross_tenant(db).await).await
 }
 
-async fn assert_limited_one_per_hour(
-    b_auth: &AuthState,
-    tok: &str,
-    i2: &Value,
-    expected_retry_at: SystemTime,
+async fn assert_rate_limited(
+    auth: &AuthState,
+    (ns, tok): (&str, &str),
+    input: &Value,
+    limit: u32,
+    (expected_retry_at, expected_retry_after): (SystemTime, &str),
 ) -> Result<()> {
-    read_sign_in_request(b_auth, tok, i2).await?;
+    read_sign_in_request(auth, tok, input).await?;
     let limited = post_sign_in_decision(
-        b_auth,
-        "org-b",
+        auth,
+        ns,
         tok,
-        json!({"request": i2, "decision": "connect", "posts": false}),
+        json!({"request": input, "decision": "connect", "posts": false}),
         None,
     )
     .await?;
@@ -4817,7 +4797,7 @@ async fn assert_limited_one_per_hour(
             .headers()
             .get("retry-after")
             .and_then(|v| v.to_str().ok()),
-        Some("1800")
+        Some(expected_retry_after)
     );
     let body = response_json(limited, StatusCode::TOO_MANY_REQUESTS).await?;
     assert_eq!(body["code"], "agent_sign_in.too_many_connects");
@@ -4828,9 +4808,14 @@ async fn assert_limited_one_per_hour(
         parsed_retry,
         DateTime::<chrono::Utc>::from(expected_retry_at)
     );
+    let noun = if limit == 1 {
+        "1 tool connection".to_owned()
+    } else {
+        format!("{limit} tool connections")
+    };
     assert_eq!(
         body["detail"],
-        format!("You've started 1 tool connection this hour. Try again at {retry_str}.")
+        format!("You've started {noun} this hour. Try again at {retry_str}.")
     );
     Ok(())
 }
@@ -4863,7 +4848,14 @@ async fn verify_rate_limit_singular_and_exclusions(db: &TestDatabase) -> Result<
     let mut b_auth = auth.clone();
     b_auth.org_tenant = lorebay_auth::OrgTenant::default();
     b_auth.org_tenant.set(org_b.to_string())?;
-    assert_limited_one_per_hour(&b_auth, &tok, &i2, t0 + Duration::from_secs(3_600)).await?;
+    assert_rate_limited(
+        &b_auth,
+        ("org-b", &tok),
+        &i2,
+        1,
+        (t0 + Duration::from_secs(3_600), "1800"),
+    )
+    .await?;
     assert_rate_limit_exclusions_and_reset(
         (&harness, &auth, &b_auth),
         &tok,
@@ -4936,7 +4928,9 @@ async fn verify_rate_limit_default_twenty_cross_tenant(db: &TestDatabase) -> Res
         .hash_key(Secret::from("0".repeat(64)))
         .agent_sign_in_limit(50_u32)
         .build();
-    let (_harness, auth, org_b, browser) = setup_limit_harness(db, default_cfg).await?;
+    let (harness, auth, org_b, browser) = setup_limit_harness(db, default_cfg).await?;
+    let t0 = aligned_now()?;
+    harness.clock.set(t0);
     let tok = token(&browser)?.to_owned();
     let client = register_named_client(&auth, "RateDefClient").await?;
     for _ in 0..12 {
@@ -4966,24 +4960,16 @@ async fn verify_rate_limit_default_twenty_cross_tenant(db: &TestDatabase) -> Res
         )
         .await?;
     }
+    harness.clock.set(t0 + Duration::from_secs(600));
     let i21 = auth_input_for(&auth, "org-a", &client);
-    read_sign_in_request(&auth, &tok, &i21).await?;
-    let body = decide_json(
+    assert_rate_limited(
         &auth,
         ("org-a", &tok),
-        json!({"request": i21, "decision": "connect", "posts": false}),
-        None,
-        StatusCode::TOO_MANY_REQUESTS,
+        &i21,
+        20,
+        (t0 + Duration::from_secs(3_600), "3000"),
     )
-    .await?;
-    assert_eq!(body["code"], "agent_sign_in.too_many_connects");
-    assert!(
-        body["detail"]
-            .as_str()
-            .context("detail")?
-            .contains("20 tool connections this hour")
-    );
-    Ok(())
+    .await
 }
 
 async fn verify_handoff_allowed_under_rate_limit(
@@ -5057,18 +5043,26 @@ async fn handoff_replay_survives_agent_rename_and_handoff_cleanup() -> Result<()
     with_database(async |db| verify_handoff_replay_across_rename_and_sweep(db).await).await
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ReplayExpectation {
+    Canceled,
+    Connected,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct ReplayCase {
     key: String,
     payload: Value,
     first: Value,
-    expect_ids: bool,
+    expectation: ReplayExpectation,
 }
 
 async fn confirm_replay_case(
     auth: &AuthState,
     tok: &str,
     payload: Value,
-    expect_ids: bool,
+    expectation: ReplayExpectation,
 ) -> Result<ReplayCase> {
     let key = Uuid::now_v7().to_string();
     let first = decide_json(
@@ -5079,12 +5073,12 @@ async fn confirm_replay_case(
         StatusCode::OK,
     )
     .await?;
-    Ok(ReplayCase {
-        key,
-        payload,
-        first,
-        expect_ids,
-    })
+    Ok(ReplayCase::builder()
+        .key(key)
+        .payload(payload)
+        .first(first)
+        .expectation(expectation)
+        .build())
 }
 
 async fn second_sign_in_request_id(
@@ -5139,7 +5133,7 @@ async fn verify_handoff_replay_across_rename_and_sweep(db: &TestDatabase) -> Res
     let t0 = harness.clock.now();
     let (prompt, t1, alpha) = setup_space_and_alpha(&auth, &tok, "ReplayLife").await?;
     let req_agent = handoff_request_id(&auth, &tok, &t1, &prompt, "Beta").await?;
-    let c_agent = confirm_replay_case(&auth, &tok, json!({"request": req_agent, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), true).await?;
+    let c_agent = confirm_replay_case(&auth, &tok, json!({"request": req_agent, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), ReplayExpectation::Connected).await?;
     let beta = c_agent.first["join"]["agent"]["id"]
         .as_str()
         .context("beta")?
@@ -5151,13 +5145,13 @@ async fn verify_handoff_replay_across_rename_and_sweep(db: &TestDatabase) -> Res
     )
     .await?;
     let req_ss = second_sign_in_request_id(&auth, &tok, (&t2, &prompt), "Alpha").await?;
-    let c_ss = confirm_replay_case(&auth, &tok, json!({"request": req_ss, "decision": "connect", "agent": alpha, "name": "Alpha", "posts": false}), true).await?;
+    let c_ss = confirm_replay_case(&auth, &tok, json!({"request": req_ss, "decision": "connect", "agent": alpha, "name": "Alpha", "posts": false}), ReplayExpectation::Connected).await?;
     let req_can = handoff_request_id(&auth, &tok, &t1, &prompt, "Gamma").await?;
     let c_can = confirm_replay_case(
         &auth,
         &tok,
         json!({"request": req_can, "decision": "cancel"}),
-        false,
+        ReplayExpectation::Canceled,
     )
     .await?;
     rename_and_verify_handoff_replays(
@@ -5207,19 +5201,22 @@ async fn rename_and_verify_handoff_replays(
             )
             .await?;
             assert_eq!(replayed["sign_in"]["id"], case.first["sign_in"]["id"]);
-            if case.expect_ids {
-                assert_eq!(
-                    (
-                        &replayed["join"]["agent"]["id"],
-                        &replayed["join"]["admission"]["space_id"]
-                    ),
-                    (
-                        &case.first["join"]["agent"]["id"],
-                        &case.first["join"]["admission"]["space_id"]
-                    )
-                );
-            } else {
-                assert_eq!(replayed["join"]["outcome"], "canceled");
+            match case.expectation {
+                ReplayExpectation::Connected => {
+                    assert_eq!(
+                        (
+                            &replayed["join"]["agent"]["id"],
+                            &replayed["join"]["admission"]["space_id"]
+                        ),
+                        (
+                            &case.first["join"]["agent"]["id"],
+                            &case.first["join"]["admission"]["space_id"]
+                        )
+                    );
+                }
+                ReplayExpectation::Canceled => {
+                    assert_eq!(replayed["join"]["outcome"], "canceled");
+                }
             }
         }
     }
@@ -5236,6 +5233,10 @@ async fn sign_in_rate_limit_concurrency_abort_and_cancel_membership_race() -> Re
     .await
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "sea-query has no deferred-FK trigger DDL for testing commit-time failures"
+)]
 async fn set_oauth_code_commit_failure(db: &TestDatabase, install: bool) -> Result<()> {
     let conn = db.database.connection();
     let backend = conn.get_database_backend();
@@ -5394,7 +5395,7 @@ async fn verify_pg_fresh_cancel_validates_locked_link_without_claiming_key(
         race_removal_before_cancel(observer, &auth, (&tok, &cli), alice_person, &i1).await?;
     harness.apply_users(org_a, "org-a", &["alice"]).await?;
     let fresh_tok = token(&create_browser_session(&auth, "alice").await?)?.to_owned();
-    decide_json(
+    let retried = decide_json(
         &auth,
         ("org-a", &fresh_tok),
         json!({"request": i1, "decision": "cancel"}),
@@ -5402,6 +5403,13 @@ async fn verify_pg_fresh_cancel_validates_locked_link_without_claiming_key(
         StatusCode::OK,
     )
     .await?;
+    assert_eq!(retried["outcome"], "done");
+    assert!(
+        retried["redirect"]
+            .as_str()
+            .context("fresh cancel redirect")?
+            .contains("error=access_denied")
+    );
     Ok(())
 }
 
