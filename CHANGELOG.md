@@ -688,17 +688,23 @@ that depends on a crate under `libs/rust/` can observe.
   `SpaceInputError::TooManyChars`, and renders pending join wording in
   `SpaceAccessError::AgentJoinWaiting` from remaining Lead or named Host
   approvals.
-- `server`'s `create_space` MCP tool validates `body` as a JSON object,
-  `agent_id`/`session_id` as strings, `name` as a required string up to 100
-  characters, optional string-only `slug`/`visibility`/`idempotency_key`
-  (rejecting explicit `null`), and unknown keys, returning all argument
-  errors together under `validation.failed` before any claim or write;
-  refuses `visibility` in Personal namespaces (`validation.failed`) and Org
-  namespaces (`501 server.feature_unsupported` for `open`/`private`); preserves
-  `session_id`; and supports `idempotency_key` replay.
-- `AuthProblem::with_departure`, `lorebay_http::prepend_problem_notice`,
-  `ToolError::repeats_notice`, and `server` built-in MCP tool failure handling
-  avoid duplicating an identical departure notice sentence.
+- **Breaking:** `mcp` and `server` change `create_space` refusal codes from
+  `request.invalid_body` to `validation.failed` and reject explicit `null`
+  arguments, `slug`, `visibility` and `idempotency_key`: `mcp` collects
+  independent argument conversion errors (`body` as a JSON object,
+  `agent_id`/`session_id` as strings, `name` as a required string, optional
+  string-only `slug`/`visibility`/`idempotency_key`, Personal-namespace
+  `visibility`, Org non-`open`/`private` `visibility`, and unknown keys) in one
+  pass before agent selection, departure notice consumption, create key claim or
+  space write; `server` enforces the 100-character `name` limit and `slug`
+  rules before create key claim or space write, refuses Org `open`/`private`
+  `visibility` (`501 server.feature_unsupported`), preserves `session_id` and
+  supports `idempotency_key` replay.
+- **Breaking:** `lorebay_http::prepend_problem_notice`, `auth` departure
+  problem rendering and `mcp` error handling omit a duplicate departure notice
+  block (`notice` field and leading text block) when the problem or tool error
+  detail already begins with that notice sentence, while preserving separate
+  once-only notice consumption on valid-conversion MCP calls.
 - `lorebay-config` adds `process_environment(prefix)`, which collects process
   variables whose names start with `<prefix>__` in any ASCII case for
   `SectionSources::environment`. It returns `SectionsError::Invalid` naming

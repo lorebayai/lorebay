@@ -1284,9 +1284,17 @@ async fn assert_agent_scoped_create_replay(
     )
     .await;
     assert_eq!(gamma_independent["isError"], false, "{gamma_independent}");
-    assert_ne!(
-        gamma_independent["structuredContent"]["space"]["id"],
-        first_id
+    let gamma_space_id = gamma_independent["structuredContent"]["space"]["id"]
+        .as_str()
+        .unwrap();
+    assert!(
+        Uuid::parse_str(gamma_space_id).is_ok(),
+        "{gamma_independent}"
+    );
+    assert_ne!(gamma_space_id, first_id);
+    assert_eq!(
+        gamma_independent["structuredContent"]["session_start"]["agent"]["id"],
+        gamma_id
     );
 }
 

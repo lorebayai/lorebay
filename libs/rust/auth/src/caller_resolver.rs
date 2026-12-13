@@ -247,13 +247,7 @@ pub(crate) async fn authenticate(
                 VerifiedCaller::Person(person) => {
                     person.channel = Some(match person.sign_in {
                         PersonSignIn::Cli(_) => ActorChannel::Cli,
-                        PersonSignIn::Session(_)
-                            if extensions.get::<ListenerKind>()
-                                == Some(&ListenerKind::Internal) =>
-                        {
-                            ActorChannel::Web
-                        }
-                        PersonSignIn::Session(_) => ActorChannel::WebApi,
+                        PersonSignIn::Session(_) => ActorChannel::Web,
                     });
                 }
             }
