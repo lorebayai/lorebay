@@ -614,7 +614,8 @@ impl Write<'_> {
         Ok(entitled)
     }
 
-    pub(crate) async fn begin_space_for_agent(
+    /// Starts a space-creation write on behalf of an already verified named agent.
+    pub async fn begin_space_for_agent(
         &mut self,
         caller: &Caller,
     ) -> InterfaceResult<Result<(), CallerError>> {

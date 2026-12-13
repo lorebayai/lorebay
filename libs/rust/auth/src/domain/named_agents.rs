@@ -4,8 +4,8 @@ use std::time::SystemTime;
 use aws_lc_rs::rand;
 use lorebay_core::{
     AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller, CallerError,
-    TenantError, Write, WriteOperation, admit_named_agent, rename_agent_memberships,
-    space_for_join,
+    CreatedAgentSpace, NewSpace, SpaceError, TenantError, Write, WriteOperation, admit_named_agent,
+    create_begun_space_for_agent, rename_agent_memberships, space_for_join,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -69,6 +69,8 @@ pub enum NamedAgentError {
     OnlyOne,
     #[error(transparent)]
     Space(#[from] lorebay_core::SpaceAccessError),
+    #[error(transparent)]
+    SpaceFailure(SpaceError),
     #[error("This operation needs the agent's sponsor.")]
     SponsorRequired,
     #[error("The tool's vendor does not match this agent's vendor.")]
@@ -95,13 +97,14 @@ impl From<lorebay_core::TenantError> for NamedAgentError {
     }
 }
 
-impl From<lorebay_core::SpaceError> for NamedAgentError {
-    fn from(error: lorebay_core::SpaceError) -> Self {
+impl From<SpaceError> for NamedAgentError {
+    fn from(error: SpaceError) -> Self {
         match error {
-            lorebay_core::SpaceError::Caller(error) => Self::Caller(error),
-            lorebay_core::SpaceError::Access(error) => Self::Space(error),
-            lorebay_core::SpaceError::Tenant(error) => error.into(),
-            error => Self::Internal(error.into()),
+            SpaceError::Caller(error) => Self::Caller(error),
+            SpaceError::Access(error) => Self::Space(error),
+            SpaceError::Database(error) => Self::Database(error),
+            SpaceError::Tenant(error) => error.into(),
+            other => Self::SpaceFailure(other),
         }
     }
 }
@@ -334,6 +337,71 @@ pub fn join_space_key(
         .build())
 }
 
+/// Creates a space and admits the named agent after locking and re-verifying the agent connection.
+pub async fn create_space_for_agent(
+    state: &AuthState,
+    caller: &Caller,
+    input: NewSpace,
+) -> Result<(CreatedAgentSpace, Caller), NamedAgentError> {
+    let agent_id = caller.agent()?.to_owned();
+    if caller.tenant_kind == lorebay_core::TenantKind::Personal
+        && !state.library.settings().personal_spaces_released
+    {
+        return Err(SpaceError::FeatureUnsupported.into());
+    }
+    let sign_in_id = caller
+        .agent_sign_in_id
+        .as_deref()
+        .ok_or(CallerError::AgentRequired)?;
+    let sign_in = AgentSignInRepository::builder()
+        .connection(state.database.connection())
+        .build()
+        .read_by_id(stored_id(sign_in_id).ok_or(NamedAgentError::NotFound)?)
+        .await?
+        .filter(|row| {
+            row.tenant_id.to_string() == caller.tenant_id
+                && row.sponsor_person_id.to_string() == caller.person_id
+        })
+        .ok_or(NamedAgentError::NotFound)?;
+    let agent_caller = AgentCaller::builder()
+        .tenant_id(caller.tenant_id.clone())
+        .account_id(sign_in.account_id.to_string())
+        .person_id(caller.person_id.clone())
+        .tenant_kind(caller.tenant_kind)
+        .org_role(caller.org_role)
+        .agent_sign_in_id(sign_in_id)
+        .agent(caller.agent.clone())
+        .build();
+    let transaction = state.database.begin_write().await?;
+    let outcome = state
+        .library
+        .run_write_in_transaction(&transaction, async |write| {
+            let sponsor = Caller {
+                agent: None,
+                agent_sign_in_id: None,
+                ..caller.clone()
+            };
+            write
+                .ask_caller_policy(&sponsor, WriteOperation::CreateSpace)
+                .await??;
+            let refreshed =
+                verified_locked_agent(state, write.transaction(), &agent_caller, &agent_id).await?;
+            let fresh_caller = Caller {
+                agent: Some(identity(&refreshed)),
+                ..caller.clone()
+            };
+            write.begin_space_for_agent(&fresh_caller).await??;
+            let space = create_begun_space_for_agent(write, &fresh_caller, input).await?;
+            Ok::<_, NamedAgentError>((space, fresh_caller))
+        })
+        .await?;
+    state
+        .library
+        .finish_write(transaction, &outcome.records)
+        .await?;
+    Ok(outcome.value)
+}
+
 pub async fn bind_agent_session(
     state: &AuthState,
     caller: &AgentCaller,
@@ -353,33 +421,10 @@ pub async fn bind_agent_session(
                     lorebay_core::CallTarget::None,
                 )
                 .await??;
-            let transaction = write.transaction();
-            locked_agent_graph(state, transaction, caller).await?;
-            let tenant = require_stored_id(&caller.tenant_id)?;
-            let connection = require_stored_id(&caller.agent_sign_in_id)?;
-            let link = AgentSignInAgentRepository::builder()
-                .connection(transaction)
-                .build()
-                .history_in_connection(tenant, connection)
-                .await?
-                .into_iter()
-                .find(|link| link.agent_id.to_string() == agent_id)
-                .ok_or(NamedAgentError::NotFound)?;
-            let agent = AgentRepository::builder()
-                .connection(transaction)
-                .build()
-                .by_ids(tenant, &[link.agent_id])
-                .await?
-                .into_iter()
-                .next()
-                .ok_or(NamedAgentError::NotFound)?;
-            if link.ended_at.is_some() || agent.disconnected_at.is_some() {
-                let refusal =
-                    disconnected_refusal(transaction, tenant, connection, agent.id).await?;
-                return Err(refusal.into());
-            }
+            let agent =
+                verified_locked_agent(state, write.transaction(), caller, agent_id).await?;
             let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-            save_binding(transaction, caller, &agent, session, now).await?;
+            save_binding(write.transaction(), caller, &agent, session, now).await?;
             write.record(
                 WriteOperation::BindAgentSession,
                 &caller.tenant_id,
@@ -393,6 +438,38 @@ pub async fn bind_agent_session(
         .finish_write(transaction, &outcome.records)
         .await?;
     Ok(outcome.value)
+}
+
+async fn verified_locked_agent(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    caller: &AgentCaller,
+    agent_id: &str,
+) -> Result<agent::Model, NamedAgentError> {
+    locked_agent_graph(state, transaction, caller).await?;
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let connection = require_stored_id(&caller.agent_sign_in_id)?;
+    let link = AgentSignInAgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .history_in_connection(tenant, connection)
+        .await?
+        .into_iter()
+        .find(|link| link.agent_id.to_string() == agent_id)
+        .ok_or(NamedAgentError::NotFound)?;
+    let agent = AgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(tenant, &[link.agent_id])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(NamedAgentError::NotFound)?;
+    if link.ended_at.is_some() || agent.disconnected_at.is_some() {
+        let refusal = disconnected_refusal(transaction, tenant, connection, agent.id).await?;
+        return Err(refusal.into());
+    }
+    Ok(agent)
 }
 
 pub(crate) fn valid_hand_off_token(value: &str) -> bool {

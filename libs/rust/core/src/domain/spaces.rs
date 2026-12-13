@@ -735,6 +735,38 @@ pub struct CreatedAgentSpace {
     pub short_link: Option<String>,
 }
 
+/// Creates a space inside a started write after `Write::begin_space_for_agent` checks caller identity and entitlements.
+pub async fn create_begun_space_for_agent(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    input: NewSpace,
+) -> Result<CreatedAgentSpace, SpaceError> {
+    let (space, _) = create_begun_space(write, caller, input).await?;
+    let stored = SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(&space.id)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    super::agent_members::admit_created_agent(write, caller, stored)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let tenant = crate::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
+        .await?
+        .remove(&caller.tenant_id)
+        .ok_or(TenantError::NotFound)?;
+    Ok(CreatedAgentSpace {
+        address: format!(
+            "{}/{}/spaces/{}",
+            write.state().settings().web_base.trim_end_matches('/'),
+            tenant.slug,
+            space.slug
+        ),
+        short_link: None,
+        space,
+    })
+}
+
 /// Creates a space for the sponsor and immediately admits the named agent at its agent role.
 pub async fn create_space_for_agent(
     state: &LibraryState,
@@ -750,30 +782,7 @@ pub async fn create_space_for_agent(
     state
         .run_write(async |write| {
             write.begin_space_for_agent(caller).await??;
-            let (space, _) = create_begun_space(write, caller, input).await?;
-            let stored = SpaceRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .by_id(&space.id)
-                .await?
-                .ok_or(SpaceAccessError::NotFound)?;
-            super::agent_members::admit_created_agent(write, caller, stored)
-                .await
-                .map_err(anyhow::Error::from)?;
-            let tenant = crate::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
-                .await?
-                .remove(&caller.tenant_id)
-                .ok_or(TenantError::NotFound)?;
-            Ok(CreatedAgentSpace {
-                address: format!(
-                    "{}/{}/spaces/{}",
-                    state.settings().web_base.trim_end_matches('/'),
-                    tenant.slug,
-                    space.slug
-                ),
-                short_link: None,
-                space,
-            })
+            create_begun_space_for_agent(write, caller, input).await
         })
         .await
 }

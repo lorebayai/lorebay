@@ -127,6 +127,9 @@ async fn word_case(empty: bool) {
         200,
     )
     .await;
+    if !empty && fixture.postgres.is_some() {
+        assert_select_and_create_races(addresses, &alice, &prompt, &policy).await;
+    }
     serving.abort();
     let _ = serving.await;
     fixture.config.users_file = Some(write_users_file(
@@ -606,6 +609,92 @@ async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, 
     );
     let unchanged = mcp(public, token, "get_session_start", json!({})).await;
     assert_eq!(unchanged["structuredContent"]["agent"]["id"], default);
+}
+
+async fn paused_create_space(
+    public: SocketAddr,
+    policy: &Arc<TestCallerPolicy>,
+    token: &str,
+    name: &str,
+    during_pause: impl AsyncFnOnce(),
+) -> Value {
+    policy.pause_create_space.store(true, Ordering::SeqCst);
+    let paused = policy.create_space_paused.notified();
+    tokio::pin!(paused);
+    let tok = token.to_owned();
+    let space_name = name.to_owned();
+    let creating = tokio::spawn(async move {
+        mcp(public, &tok, "create_space", json!({"name": space_name})).await
+    });
+    paused.await;
+    during_pause().await;
+    policy.pause_create_space.store(false, Ordering::SeqCst);
+    policy.resume_create_space.notify_one();
+    creating.await.unwrap()
+}
+
+async fn assert_select_and_create_races(
+    addresses: (SocketAddr, SocketAddr),
+    alice: &str,
+    prompt: &Value,
+    policy: &Arc<TestCallerPolicy>,
+) {
+    let public = addresses.0;
+    let team = "/api/v1/namespaces/team";
+    let token = connection(addresses, alice, prompt, "Race tool").await;
+    let joined = join(public, &token, prompt, "Racer", 200).await;
+    let id = joined["agent"]["id"].as_str().unwrap();
+    let space_id = prompt["space"]["id"].as_str().unwrap();
+    let join_path = format!("{team}/spaces/{space_id}/join");
+    let created = paused_create_space(public, policy, &token, "Rename race", async || {
+        let res = json_call(
+            public,
+            ("POST", &join_path),
+            &token,
+            json!({"name":"Racer renamed","code":prompt["join_code"],"rename_of":id}),
+            200,
+        )
+        .await;
+        assert_eq!(res["agent"]["name"], "Racer renamed");
+    })
+    .await;
+    assert_eq!(created["isError"], false, "{created}");
+    let sc = &created["structuredContent"];
+    assert_eq!(sc["session_start"]["agent"]["name"], "Racer renamed");
+    let slug = sc["space"]["slug"].as_str().unwrap();
+    let members = json_call(
+        public,
+        ("GET", &format!("{team}/spaces/{slug}/members")),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let names: Vec<_> = members["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["agent_name"].as_str())
+        .collect();
+    assert_eq!(names, ["Racer renamed"]);
+
+    let disconnect_path = format!("{team}/agents/{id}/disconnect");
+    let refused = paused_create_space(public, policy, &token, "Should not exist", async || {
+        let b = json!({"confirm":true});
+        json_call(public, ("POST", &disconnect_path), alice, b, 200).await;
+    })
+    .await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert_eq!(refused["structuredContent"]["code"], "agent.disconnected");
+    let spaces_path = format!("{team}/spaces?page_size=100");
+    let spaces = json_call(public, ("GET", &spaces_path), alice, Value::Null, 200).await;
+    assert!(
+        !spaces["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "Should not exist")
+    );
 }
 
 async fn org_departure(router: &axum::Router, token: &str, names: &str, empty: bool) {

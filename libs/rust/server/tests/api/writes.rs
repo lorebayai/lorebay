@@ -30,7 +30,7 @@ use sea_orm::{
     ConnectionTrait, DbBackend, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 use tower::ServiceExt;
@@ -56,6 +56,9 @@ struct TestCallerPolicy {
     change_person_asks: AtomicUsize,
     join: Mutex<Option<Allowance>>,
     slow_agent_write: AtomicBool,
+    pause_create_space: AtomicBool,
+    create_space_paused: Notify,
+    resume_create_space: Notify,
     deny_session_work: AtomicBool,
     fail_session_spaces: AtomicBool,
     fail_create_space: AtomicBool,
@@ -75,6 +78,14 @@ fn rule_refusal(
     .boxed()
 }
 
+impl TestCallerPolicy {
+    async fn wait_create_space(&self) -> anyhow::Result<Allowance> {
+        self.create_space_paused.notify_one();
+        self.resume_create_space.notified().await;
+        Ok(Allowance::Allowed)
+    }
+}
+
 impl CallerPolicy for TestCallerPolicy {
     fn permissions<'a>(
         &'a self,
@@ -89,6 +100,11 @@ impl CallerPolicy for TestCallerPolicy {
         _transaction: &'a sea_orm::DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        if self.pause_create_space.load(Ordering::SeqCst)
+            && call.operation == CallOperation::Write(WriteOperation::CreateSpace)
+        {
+            return self.wait_create_space().boxed();
+        }
         if self.slow_agent_write.load(Ordering::SeqCst)
             && (matches!(call.target, lorebay_core::CallTarget::AgentJoin { .. })
                 || matches!(

@@ -15,8 +15,8 @@ pub use domain::{
     credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},
     named_agents::{
         AgentControl, JoinSpaceInput, NamedAgentError, NamedJoin, bind_agent_session,
-        decide_hand_off, disconnect_agent, disconnect_agent_for_sponsor, disconnect_sign_in,
-        join_space, join_space_key,
+        create_space_for_agent, decide_hand_off, disconnect_agent, disconnect_agent_for_sponsor,
+        disconnect_sign_in, join_space, join_space_key,
     },
     password::hash_password,
     person_sign_in::Identity,
