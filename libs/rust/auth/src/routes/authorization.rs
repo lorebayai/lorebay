@@ -1,8 +1,3 @@
-use crate::domain::access::linked_person;
-use crate::domain::named_agents::{self, HandOffDecisionError, HandOffDecisionInput};
-use crate::entity::consent_hand_off;
-use crate::entity::{agent, agent_sign_in};
-use crate::problem::internal_problem;
 use axum::Json;
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, Request, State};
@@ -23,13 +18,19 @@ use uuid::Uuid;
 
 use crate::AuthState;
 use crate::caller::PersonAccount;
+use crate::domain::access::linked_person;
 use crate::domain::authorization::{
     self, AuthorizationDecision, AuthorizationError, AuthorizationInput, CLI_CLIENT_ID,
     SignInRequestDetails,
 };
 use crate::domain::caller::VerifiedCaller;
+use crate::domain::named_agents::{self, HandOffDecisionError, HandOffDecisionInput};
+use crate::entity::consent_hand_off;
+use crate::entity::{agent, agent_sign_in};
 use crate::oauth::no_store_headers;
-use crate::problem::{AuthProblem, AuthProblemBody, field_problem, not_found_problem, read_json};
+use crate::problem::{
+    AuthProblem, AuthProblemBody, field_problem, internal_problem, not_found_problem, read_json,
+};
 
 #[derive(Clone, Debug, Deserialize, IntoParams, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

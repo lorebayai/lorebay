@@ -1,4 +1,3 @@
-use crate::agent_tools;
 use std::env;
 use std::future::Future;
 use std::io::{self, Write};
@@ -48,6 +47,7 @@ use tracing::instrument::WithSubscriber;
 use tracing_subscriber::layer::{Layer, SubscriberExt};
 use tracing_subscriber::{EnvFilter, fmt, registry};
 
+use crate::agent_tools;
 use crate::bases::resolve as resolve_bases;
 use crate::consumers::oss_consumers;
 use crate::data_directory::create_data_directory;

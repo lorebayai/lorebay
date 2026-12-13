@@ -72,7 +72,7 @@ live cap (`agent_sign_in_limit`, 25) and hourly cross-tenant start rate limit
 (`agent_sign_in_rate_limit`, 20); consent and disconnect support
 `Idempotency-Key`. Agent joins name an identity per tenant/sponsor; extra agents
 or connections need sponsor consent. Links and session bindings stay independent
-of Core memberships. Connections record exact first/last use; `AgentSignInTimers`
+of Core memberships. Connections record first/last use; `AgentSignInTimers`
 defaults unused, disconnect and retention to 45/90/30 days. Activity resets
 inactivity; endings keep first reason/actor/time. Surviving orgs keep departed
 sponsors' history; tenant deletion purges it. Past `retention`, reads and fresh
