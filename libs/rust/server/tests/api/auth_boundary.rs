@@ -197,12 +197,12 @@ pub(super) async fn with_auth(
     .await
 }
 
-struct Mounted {
-    auth: AuthState,
+pub(super) struct Mounted {
+    pub(super) auth: AuthState,
     public: SocketAddr,
     internal: SocketAddr,
     parts: Parts,
-    accounts: BTreeMap<String, Uuid>,
+    pub(super) accounts: BTreeMap<String, Uuid>,
 }
 
 async fn with_mounted(
@@ -218,7 +218,17 @@ async fn with_mounted_with(
     routes: Vec<HostRoute>,
     run: impl AsyncFnOnce(Mounted) -> Result<()>,
 ) -> Result<()> {
-    let path = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    with_mounted_users(fixture, &["alice"], role, routes, run).await
+}
+
+pub(super) async fn with_mounted_users(
+    fixture: &Fixture,
+    usernames: &[&str],
+    role: ProcessRole,
+    routes: Vec<HostRoute>,
+    run: impl AsyncFnOnce(Mounted) -> Result<()>,
+) -> Result<()> {
+    let path = write_users_file(fixture.directory.path(), "users.json", usernames);
     let mut config = fixture.config.clone();
     config.users_file = Some(path);
     config.listen_address = "127.0.0.1:0".parse()?;

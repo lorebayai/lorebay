@@ -8,7 +8,7 @@ use lorebay_types::Parts;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
@@ -30,9 +30,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, auth_request, auth_request_with_headers, cli_sign_in, create_browser_session,
-    past_org_id, register_and_authorize, response_json, token, token_sid, wait_for_events,
-    with_database,
+    AuthHarness, aligned_now, auth_request, auth_request_with_headers, cli_sign_in,
+    create_browser_session, past_org_id, register_and_authorize, response_json, token, token_sid,
+    wait_for_events, with_database,
 };
 use super::tokens::{exchange_code_response, token_caller};
 
@@ -4939,11 +4939,6 @@ fn long_lived_auth_config() -> lorebay_auth::Config {
         .build()
 }
 
-fn aligned_test_now() -> Result<SystemTime> {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    Ok(UNIX_EPOCH + Duration::from_secs(secs))
-}
-
 #[tokio::test]
 async fn sign_in_retention_boundary_filters_lists_reads_and_unexpired_tokens() -> Result<()> {
     with_database(async |db| {
@@ -4960,7 +4955,7 @@ async fn sign_in_retention_boundary_filters_lists_reads_and_unexpired_tokens() -
         let org = past_org_id(1);
         harness.create_org(org, "org-a").await?;
         let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
-        let t0 = aligned_test_now()?;
+        let t0 = aligned_now()?;
         harness.clock.set(t0);
         let person = cli_sign_in(&auth, "alice").await?;
         let seed = seed_retention_window_cases(&auth, &harness.clock, &person, t0).await?;
@@ -5352,7 +5347,7 @@ async fn verify_custom_one_hour_boundary(db: &super::helpers::TestDatabase) -> R
     let one_hour = Duration::from_secs(3_600);
     let (harness, auth) =
         setup_retention_org_with_window(db, past_org_id(1), "org-a", one_hour).await?;
-    let now_short = aligned_test_now()?;
+    let now_short = aligned_now()?;
     harness.clock.set(now_short);
     let person = cli_sign_in(&auth, "alice").await?;
     let (_client, s4) = connect_client_for_retention(&auth, token(&person)?, "Ret Short").await?;
@@ -5478,7 +5473,7 @@ async fn disconnect_sign_in_idempotency_replays_and_refusals() -> Result<()> {
         let org = past_org_id(1);
         harness.create_org(org, "org-a").await?;
         let (auth, _) = harness.apply_org(org, "org-a", &["alice", "bob"]).await?;
-        let t0 = aligned_test_now()?;
+        let t0 = aligned_now()?;
         harness.clock.set(t0);
         let alice = cli_sign_in(&auth, "alice").await?;
         let bob = cli_sign_in(&auth, "bob").await?;
@@ -5703,7 +5698,7 @@ async fn verify_short_sign_in_keeps_thirty_day_agent(
     let one_hour = Duration::from_secs(3_600);
     let (harness, auth) =
         setup_retention_org_with_window(db, past_org_id(1), "org-a", one_hour).await?;
-    let t0 = aligned_test_now()?;
+    let t0 = aligned_now()?;
     harness.clock.set(t0);
     let person = cli_sign_in(&auth, "alice").await?;
     let owner = token_caller(&auth, token(&person)?, "org-a").await?;
@@ -5774,7 +5769,7 @@ async fn verify_long_sign_in_sweeps_thirty_day_browser_session(
     let ninety_days = Duration::from_secs(90 * 86_400);
     let (harness, auth) =
         setup_retention_org_with_window(db, past_org_id(2), "org-b", ninety_days).await?;
-    let t0 = aligned_test_now()?;
+    let t0 = aligned_now()?;
     harness.clock.set(t0);
     let browser = create_browser_session(&auth, "alice").await?;
     auth_status_json(

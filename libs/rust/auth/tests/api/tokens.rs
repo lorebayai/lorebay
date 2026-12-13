@@ -47,13 +47,13 @@ use crate::conformance::keys::CapturingKeys;
 
 use super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT,
-    PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, agent_sign_in, approved_device_code,
+    PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, agent_sign_in, aligned_now, approved_device_code,
     assert_agent_ended, assert_agent_ended_detail, assert_cli_ended, assert_cli_ended_http,
     auth_request, auth_request_on_listener, auth_request_with_headers, cli_sign_in,
     create_browser_session, decode_claims_payload, default_bases, future_org_id, hold_row,
-    join_agent_setup, load_users_into, past_org_id, person_id_in, register_and_authorize,
-    resolve_agent, response_json, timers_with_retention, token, token_sid, token_sub, until,
-    verify_token, wait_for_database_lock_waiters, with_database,
+    join_agent_setup, load_users_into, past_org_id, person_id_in, read_sign_in_request,
+    register_and_authorize, resolve_agent, response_json, timers_with_retention, token, token_sid,
+    token_sub, until, verify_token, wait_for_database_lock_waiters, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -1309,11 +1309,6 @@ async fn assert_bound_after_removal_from_b(
     )
     .await?;
     assert_bound_org_token(auth_b, token(&refreshed_oauth)?, org_a).await
-}
-
-fn aligned_now() -> Result<SystemTime> {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    Ok(UNIX_EPOCH + Duration::from_secs(secs))
 }
 
 pub(super) async fn exchange_code_response(
@@ -4003,21 +3998,6 @@ fn auth_input_for(auth: &AuthState, namespace: &str, client_id: &str) -> Value {
     })
 }
 
-async fn read_authorize_request(auth: &AuthState, bearer: &str, input: &Value) -> Result<()> {
-    let mut url = Url::parse("http://localhost/me/sign-in-requests/authorize")?;
-    for (k, v) in input.as_object().context("query obj")? {
-        url.query_pairs_mut()
-            .append_pair(k, v.as_str().context("query val")?);
-    }
-    let path = format!("{}?{}", url.path(), url.query().unwrap_or_default());
-    response_json(
-        auth_request(auth, Method::GET, &path, Value::Null, Some(bearer)).await?,
-        StatusCode::OK,
-    )
-    .await?;
-    Ok(())
-}
-
 async fn post_sign_in_decision(
     auth: &AuthState,
     namespace: &str,
@@ -4093,8 +4073,8 @@ async fn verify_cap_slot_categories_and_handoffs(db: &TestDatabase) -> Result<()
     let c2 = register_named_client(&auth, "CapShared").await?;
     let i1 = auth_input_for(&auth, "org-a", &c1);
     let i2 = auth_input_for(&auth, "org-a", &c2);
-    read_authorize_request(&auth, &tok, &i1).await?;
-    read_authorize_request(&auth, &tok, &i2).await?;
+    read_sign_in_request(&auth, &tok, &i1).await?;
+    read_sign_in_request(&auth, &tok, &i2).await?;
     let k1 = Uuid::now_v7().to_string();
     let d1 = decide_json(
         &auth,
@@ -4104,7 +4084,7 @@ async fn verify_cap_slot_categories_and_handoffs(db: &TestDatabase) -> Result<()
         StatusCode::CREATED,
     )
     .await?;
-    let d2 = decide_json(
+    let _d2 = decide_json(
         &auth,
         ("org-a", &tok),
         json!({"request": i2, "decision": "connect", "posts": false}),
@@ -4130,7 +4110,7 @@ async fn verify_cap_slot_categories_and_handoffs(db: &TestDatabase) -> Result<()
     .await?;
     assert_eq!(replay["outcome"], "done");
     assert!(replay.get("redirect").is_none());
-    verify_cancel_and_handoff_idempotency(&auth, &tok, (&c1, &c2), (&d2, sid1)).await?;
+    verify_cancel_and_handoff_idempotency(&auth, &tok, &c2).await?;
     expire_unended_sign_in(&auth, sid1).await?;
     assert_cap_402(&auth, &tok, "org-a", 1, &c2).await?;
     verify_other_tenant_independent_and_disconnect(&harness, &auth, org_b, (&tok, &c2)).await
@@ -4144,7 +4124,7 @@ async fn assert_cap_402(
     client: &str,
 ) -> Result<()> {
     let input = auth_input_for(auth, ns, client);
-    read_authorize_request(auth, tok, &input).await?;
+    read_sign_in_request(auth, tok, &input).await?;
     let body = decide_json(
         auth,
         (ns, tok),
@@ -4172,8 +4152,7 @@ async fn assert_cap_402(
 async fn verify_cancel_and_handoff_idempotency(
     auth: &AuthState,
     tok: &str,
-    (c1, c2): (&str, &str),
-    (d2, _sid1): (&Value, Uuid),
+    c2: &str,
 ) -> Result<()> {
     let owner = token_caller(auth, token(&cli_sign_in(auth, "alice").await?)?, "org-a").await?;
     create_space_as_owner(
@@ -4185,7 +4164,7 @@ async fn verify_cancel_and_handoff_idempotency(
     let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
     let c3 = register_named_client(auth, "CapCancel").await?;
     let i3 = auth_input_for(auth, "org-a", &c3);
-    read_authorize_request(auth, tok, &i3).await?;
+    read_sign_in_request(auth, tok, &i3).await?;
     let k_cancel = Uuid::now_v7().to_string();
     let canceled = decide_json(
         auth,
@@ -4220,7 +4199,6 @@ async fn verify_cancel_and_handoff_idempotency(
     )
     .await?;
     assert_eq!(mismatch["code"], "idempotency.key_reused");
-    let _ = (c1, d2);
     verify_second_agent_handoff_at_cap(auth, tok, c2, &prompt).await
 }
 
@@ -4384,7 +4362,7 @@ async fn verify_other_tenant_independent_and_disconnect(
     b_auth.org_tenant.set(org_b.to_string())?;
     let (_cb, _code_b) = register_and_authorize(&b_auth, tok, "OrgB").await?;
     let i_a = auth_input_for(auth, "org-a", c2);
-    read_authorize_request(auth, tok, &i_a).await?;
+    read_sign_in_request(auth, tok, &i_a).await?;
     disconnect_org_a_agents(auth, tok).await?;
     let dc_path = format!("/namespaces/org-a/sign-ins/{live_sid}/disconnect");
     auth_json(
@@ -4436,7 +4414,7 @@ async fn verify_cap_refusal_does_not_charge_rate_limit(db: &TestDatabase) -> Res
     )
     .await?;
     let i2 = auth_input_for(&auth, "org-a", &c2);
-    read_authorize_request(&auth, &tok, &i2).await?;
+    read_sign_in_request(&auth, &tok, &i2).await?;
     response_json(
         post_sign_in_decision(
             &auth,
@@ -4452,6 +4430,36 @@ async fn verify_cap_refusal_does_not_charge_rate_limit(db: &TestDatabase) -> Res
     Ok(())
 }
 
+async fn connect_client_times(
+    auth: &AuthState,
+    tok: &str,
+    client: &str,
+    count: usize,
+) -> Result<()> {
+    for _ in 0..count {
+        let input = auth_input_for(auth, "org-a", client);
+        read_sign_in_request(auth, tok, &input).await?;
+        let d = response_json(
+            post_sign_in_decision(
+                auth,
+                "org-a",
+                tok,
+                json!({"request": input, "decision": "connect", "posts": false}),
+                None,
+            )
+            .await?,
+            StatusCode::CREATED,
+        )
+        .await?;
+        response_json(
+            exchange_code_response(auth, client, &code_from_redirect(&d)?).await?,
+            StatusCode::OK,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 async fn verify_default_cap_twenty_five_across_hours(db: &TestDatabase) -> Result<()> {
     let default_cfg = Config::builder()
         .hash_key(Secret::from("0".repeat(64)))
@@ -4461,50 +4469,10 @@ async fn verify_default_cap_twenty_five_across_hours(db: &TestDatabase) -> Resul
     let t0 = aligned_now()?;
     harness.clock.set(t0);
     let client = register_named_client(&auth, "DefClient").await?;
-    for _ in 0..20 {
-        let input = auth_input_for(&auth, "org-a", &client);
-        read_authorize_request(&auth, &tok, &input).await?;
-        let d = response_json(
-            post_sign_in_decision(
-                &auth,
-                "org-a",
-                &tok,
-                json!({"request": input, "decision": "connect", "posts": false}),
-                None,
-            )
-            .await?,
-            StatusCode::CREATED,
-        )
-        .await?;
-        response_json(
-            exchange_code_response(&auth, &client, &code_from_redirect(&d)?).await?,
-            StatusCode::OK,
-        )
-        .await?;
-    }
+    connect_client_times(&auth, &tok, &client, 20).await?;
     harness.clock.set(t0 + Duration::from_secs(3_600));
     let tok = token(&create_browser_session(&auth, "alice").await?)?.to_owned();
-    for _ in 20..25 {
-        let input = auth_input_for(&auth, "org-a", &client);
-        read_authorize_request(&auth, &tok, &input).await?;
-        let d = response_json(
-            post_sign_in_decision(
-                &auth,
-                "org-a",
-                &tok,
-                json!({"request": input, "decision": "connect", "posts": false}),
-                None,
-            )
-            .await?,
-            StatusCode::CREATED,
-        )
-        .await?;
-        response_json(
-            exchange_code_response(&auth, &client, &code_from_redirect(&d)?).await?,
-            StatusCode::OK,
-        )
-        .await?;
-    }
+    connect_client_times(&auth, &tok, &client, 5).await?;
     assert_cap_402(&auth, &tok, "org-a", 25, &client).await
 }
 
@@ -4677,7 +4645,7 @@ async fn agent_sign_in_start_rate_limit_fixed_hour_window_and_exclusions() -> Re
 }
 
 async fn assert_limited_one_per_hour(b_auth: &AuthState, tok: &str, i2: &Value) -> Result<()> {
-    read_authorize_request(b_auth, tok, i2).await?;
+    read_sign_in_request(b_auth, tok, i2).await?;
     let limited = post_sign_in_decision(
         b_auth,
         "org-b",
@@ -4713,7 +4681,7 @@ async fn verify_rate_limit_singular_and_exclusions(db: &TestDatabase) -> Result<
     harness.clock.set(t0);
     let c1 = register_named_client(&auth, "RateOne").await?;
     let i1 = auth_input_for(&auth, "org-a", &c1);
-    read_authorize_request(&auth, &tok, &i1).await?;
+    read_sign_in_request(&auth, &tok, &i1).await?;
     let k1 = Uuid::now_v7().to_string();
     let d1 = decide_json(
         &auth,
@@ -4812,7 +4780,7 @@ async fn verify_rate_limit_default_twenty_cross_tenant(db: &TestDatabase) -> Res
     let client = register_named_client(&auth, "RateDefClient").await?;
     for _ in 0..12 {
         let input = auth_input_for(&auth, "org-a", &client);
-        read_authorize_request(&auth, &tok, &input).await?;
+        read_sign_in_request(&auth, &tok, &input).await?;
         decide_json(
             &auth,
             ("org-a", &tok),
@@ -4827,7 +4795,7 @@ async fn verify_rate_limit_default_twenty_cross_tenant(db: &TestDatabase) -> Res
     b_auth.org_tenant.set(org_b.to_string())?;
     for _ in 12..20 {
         let input = auth_input_for(&b_auth, "org-b", &client);
-        read_authorize_request(&b_auth, &tok, &input).await?;
+        read_sign_in_request(&b_auth, &tok, &input).await?;
         decide_json(
             &b_auth,
             ("org-b", &tok),
@@ -4838,7 +4806,7 @@ async fn verify_rate_limit_default_twenty_cross_tenant(db: &TestDatabase) -> Res
         .await?;
     }
     let i21 = auth_input_for(&auth, "org-a", &client);
-    read_authorize_request(&auth, &tok, &i21).await?;
+    read_sign_in_request(&auth, &tok, &i21).await?;
     let body = decide_json(
         &auth,
         ("org-a", &tok),

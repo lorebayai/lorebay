@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use axum::Router;
@@ -1953,7 +1953,16 @@ pub(super) async fn count_where(
     Ok(row.try_get_by_index(0)?)
 }
 
-async fn read_sign_in_request(state: &AuthState, bearer: &str, input: &Value) -> Result<Value> {
+pub(super) fn aligned_now() -> Result<SystemTime> {
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    Ok(UNIX_EPOCH + Duration::from_secs(secs))
+}
+
+pub(super) async fn read_sign_in_request(
+    state: &AuthState,
+    bearer: &str,
+    input: &Value,
+) -> Result<Value> {
     let mut query = form_urlencoded::Serializer::new(String::new());
     for (key, value) in input
         .as_object()

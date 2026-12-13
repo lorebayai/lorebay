@@ -2,8 +2,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use std::time::Duration;
-
 use reqwest::{Method, StatusCode};
 use sea_orm::prelude::Uuid;
 use sea_orm::sea_query::{Alias, Asterisk, ColumnDef, Expr, ExprTrait, Func, Query, Table};
@@ -16,9 +14,9 @@ use tokio::time::timeout;
 use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
 
 use super::helpers::{
-    DEVICE_A, PKCE_CHALLENGE, PKCE_VERIFIER, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT,
-    assert_problem, authorize_for, call, create_space, list, list_page, list_response, login,
-    namespace_path, namespace_space_path, request, task_key, walk, write_users,
+    DEVICE_A, PKCE_CHALLENGE, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, assert_problem,
+    authorize_for, call, create_space, list, list_page, list_response, login, namespace_path,
+    namespace_space_path, request, task_key, walk, write_users,
 };
 
 #[tokio::test]
@@ -1152,7 +1150,6 @@ async fn verify_lowered_cap_restart(server: &Server, live_tokens: &[Value]) {
         .await;
         assert_eq!(dc.status(), StatusCode::OK);
     }
-    let _ = (Duration::ZERO, PKCE_VERIFIER, REDIRECT_URI);
     let unblocked = send_connect_consent(server, "CapUnblocked").await;
     assert_eq!(unblocked.status(), StatusCode::CREATED);
 }

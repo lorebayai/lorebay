@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -14,6 +14,7 @@ use lorebay_core::{
     WriteOperation, WriteScope, create_space_as_owner, create_tenant, delete_tenant,
     get_space_join_prompt, people_in_tenant, remove_person,
 };
+use lorebay_jobs::ProcessRole;
 use lorebay_storage::{ErasureRegistry, purge_functions};
 use lorebay_types::{sha256_hex, unix_millis};
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
@@ -24,7 +25,6 @@ use sea_orm::{
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use tracing::Dispatch;
@@ -38,12 +38,11 @@ use crate::auth_boundary::{
     CREDENTIAL_REDIRECT, CREDENTIAL_VERIFIER, PASSWORD, PEOPLE, SESSION_DEVICE,
     credential_authorization, credential_body, credential_holder, credential_observer,
     credential_request, credential_request_with_device, credential_tables, hold_row, log_in,
-    with_auth,
+    with_auth, with_mounted_users,
 };
 use crate::helpers::{
-    Fixture, RecordingAccountMap, Records, TestUsersFileAccountMap, WriteBoundary, host_job,
-    public_listener, recording_library, users_file_builder, wait_for_database_lock_waiters,
-    write_users_file,
+    Fixture, Records, TestUsersFileAccountMap, WriteBoundary, recording_library,
+    wait_for_database_lock_waiters, write_users_file,
 };
 
 use crate::helpers::cli_credentials;
@@ -1440,12 +1439,6 @@ async fn seed_agent_retention_case(fixture: &Fixture) -> Result<AgentRetentionSe
             connect_team_client(&auth, &bearer, "Sweep Live Client").await?;
         backdate_retention_seed(
             &auth,
-            &[
-                &client_expired,
-                &client_never_auth,
-                &client_younger,
-                &client_live,
-            ],
             sid_expired,
             &sid_younger,
             (expired_audit_id, stale_audit_id),
@@ -1645,7 +1638,6 @@ async fn wait_for_member_joined_audit(auth: &AuthState, team_id: Uuid, sid: Uuid
 
 async fn backdate_retention_seed(
     auth: &AuthState,
-    clients: &[&str; 4],
     sid_expired: Uuid,
     sid_younger: &str,
     (expired_audit_id, stale_audit_id): (Uuid, Uuid),
@@ -1697,7 +1689,6 @@ async fn backdate_retention_seed(
     )
     .await?;
     auth.database.commit_write(tx).await?;
-    let _ = clients;
     Ok(())
 }
 
@@ -1833,12 +1824,18 @@ async fn assert_sign_in_status(auth: &AuthState, sid: &str, expected: StatusCode
 async fn org_deletion_account_deletion_and_departure_precedence() -> Result<()> {
     let mut fixture = Fixture::new().await;
     fixture.config.audit = true;
-    with_users_auth(&fixture, &["alice", "bob"], async |auth, accounts| {
-        verify_org_departure_keeps_sign_in_and_audit(&auth).await?;
-        verify_org_deletion_removes_agent_sign_ins_immediately(&auth).await?;
-        let alice_account = *accounts.get("alice").context("alice account")?;
-        verify_account_deletion_removes_personal_sign_ins(&auth, alice_account).await
-    })
+    with_mounted_users(
+        &fixture,
+        &["alice", "bob"],
+        ProcessRole::Work,
+        Vec::new(),
+        async |mounted| {
+            verify_org_departure_keeps_sign_in_and_audit(&mounted.auth).await?;
+            verify_org_deletion_removes_agent_sign_ins_immediately(&mounted.auth).await?;
+            let alice_account = *mounted.accounts.get("alice").context("alice account")?;
+            verify_account_deletion_removes_personal_sign_ins(&mounted.auth, alice_account).await
+        },
+    )
     .await?;
     fixture.close().await;
     Ok(())
@@ -1956,51 +1953,4 @@ async fn verify_account_deletion_removes_personal_sign_ins(
     .await?;
     assert_eq!(refused["error"], "invalid_grant");
     Ok(())
-}
-
-async fn with_users_auth(
-    fixture: &Fixture,
-    usernames: &[&str],
-    run: impl AsyncFnOnce(AuthState, BTreeMap<String, Uuid>) -> Result<()>,
-) -> Result<()> {
-    let path = write_users_file(fixture.directory.path(), "users.json", usernames);
-    let mut config = fixture.config.clone();
-    config.users_file = Some(path);
-    config.listen_address = "127.0.0.1:0".parse()?;
-    config.internal_listen_address = Some("127.0.0.1:0".parse()?);
-    config.render_listen_address = Some("127.0.0.1:0".parse()?);
-    let map = RecordingAccountMap::builder().build();
-    let (send_auth, receive_auth) = oneshot::channel();
-    let builder = users_file_builder(config)
-        .users_file_accounts(Arc::new(map.clone()))
-        .jobs(vec![host_job(
-            "host.auth",
-            lorebay_jobs::ProcessRole::Work,
-            4,
-            move |context| {
-                send_auth
-                    .send(lorebay_auth::state(context.parts())?)
-                    .map_err(|_| anyhow::anyhow!("auth receiver closed"))
-            },
-        )]);
-    let (dispatch, listening) = public_listener();
-    let serving = tokio::spawn(
-        builder
-            .command(lorebay_server::ServerCommand::Serve)
-            .run()
-            .with_subscriber(dispatch),
-    );
-    let result = async {
-        let auth = receive_auth.await?;
-        let _ = timeout(Duration::from_secs(10), listening).await??;
-        run(auth, map.accounts()).await
-    }
-    .await;
-    serving.abort();
-    if let Err(error) = serving.await
-        && !error.is_cancelled()
-    {
-        return Err(error.into());
-    }
-    result
 }
