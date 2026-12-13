@@ -109,6 +109,14 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
+    pub async fn by_random_ids(&self, space: &str, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::SpaceId.eq(stored_id(space)))
+            .filter(Column::RandomId.is_in(ids.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_random_id(&self, task_id: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::RandomId.eq(decode_task_id(task_id)))

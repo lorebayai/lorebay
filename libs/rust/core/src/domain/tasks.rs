@@ -14,7 +14,7 @@ use typed_builder::TypedBuilder;
 
 use super::agent_files::agent_file_refs;
 use super::agent_names::{agent_name, agent_names};
-use super::id::{encode_task_id, primary_key, random_task_id};
+use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
 use super::pagination::{Page, PageOptions, PageSizeError};
 use super::people::{people_names, person_by_username};
@@ -36,7 +36,10 @@ use crate::repository::{
     AgentFileRepository, CheckpointRepository, SpaceRepository, TaskAfter, TaskListFilter,
     TaskRepository,
 };
-use crate::{CallTarget, Caller, LibraryState, OperationHandle, TargetKind, Write, WriteOperation};
+use crate::{
+    CallContext, CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind,
+    Write, WriteOperation,
+};
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -600,6 +603,134 @@ pub async fn read_task_by_id(
         .await
 }
 
+/// Reads up to one page of task IDs in one space, with each task's first outline page.
+/// Preserves input order and asks the Host's `get_task` policy for every task.
+/// Membership and data share one read snapshot; no query runs once per task.
+pub async fn read_tasks_by_id(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    task_ids: &[&str],
+    outline_page_size: u64,
+) -> Result<Vec<TaskRead>, TaskError> {
+    PageOptions::new(Some(outline_page_size), None)?;
+    if task_ids.len() > super::pagination::MAX_PAGE_SIZE as usize {
+        return Err(PageSizeError.into());
+    }
+    let Some(first) = task_ids.first() else {
+        return Ok(Vec::new());
+    };
+    state
+        .run_read(
+            caller,
+            "get_task",
+            CallTarget::Object(TargetKind::Task, first),
+            async |handle| {
+                // All tasks belong to this space page, so check live tenant and both
+                // memberships once in the same snapshot used for the bulk data reads.
+                let authorized =
+                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES)
+                        .await
+                        .map_err(unknown_task)?;
+                let space = authorized.space.id.to_string();
+                let mut ids = task_ids
+                    .iter()
+                    .filter_map(|id| decode_task_id(id))
+                    .collect::<Vec<_>>();
+                ids.sort_unstable();
+                ids.dedup();
+                let records = TaskRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_random_ids(&space, &ids)
+                    .await?;
+                let by_id = records
+                    .into_iter()
+                    .map(|row| (encode_task_id(row.random_id), row))
+                    .collect::<HashMap<_, _>>();
+                let mut ordered = Vec::new();
+                for (index, id) in task_ids.iter().enumerate() {
+                    if index != 0 {
+                        state
+                            .allow_call(
+                                handle.transaction(),
+                                &CallContext {
+                                    caller,
+                                    operation: CallOperation::Read("get_task"),
+                                    target: CallTarget::Object(TargetKind::Task, id),
+                                },
+                            )
+                            .await??;
+                    }
+                    ordered.push(by_id.get(*id).cloned().ok_or(TaskError::NotFound)?);
+                }
+                task_read_pages(handle, caller, &space, ordered, outline_page_size).await
+            },
+        )
+        .await
+}
+
+async fn task_read_pages(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: &str,
+    records: Vec<task::Model>,
+    page_size: u64,
+) -> Result<Vec<TaskRead>, TaskError> {
+    let transaction = handle.transaction();
+    let names = names_for(
+        &caller.tenant_id,
+        handle,
+        &records,
+        records
+            .iter()
+            .filter_map(|row| row.state_changed_by.map(|id| id.to_string())),
+    )
+    .await?;
+    let mut ids = records.iter().map(|row| row.id).collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids.dedup();
+    let agents = agent_names(transaction, &[require_stored_id(space)?]).await?;
+    let identity = space_identity(transaction, space).await?;
+    let mut checkpoints: HashMap<_, Vec<_>> = HashMap::new();
+    for row in CheckpointRepository::builder()
+        .connection(transaction)
+        .build()
+        .first_pages(&ids, page_size + 1)
+        .await?
+    {
+        checkpoints.entry(row.task_id).or_default().push(row);
+    }
+    let mut files: HashMap<_, Vec<_>> = HashMap::new();
+    for row in AgentFileRepository::builder()
+        .connection(transaction)
+        .build()
+        .completed_for_tasks(&ids)
+        .await?
+    {
+        let task = row.task_id;
+        let name = agent_name(&agents, row.agent_id)?;
+        files
+            .entry(task)
+            .or_default()
+            .push(AgentFile::try_from((row, name))?);
+    }
+    records
+        .into_iter()
+        .map(|task| {
+            let outline = checkpoint_records(
+                &task,
+                checkpoints.get(&task.id).cloned().unwrap_or_default(),
+                page_size,
+                (caller, space),
+                &agents,
+            )?;
+            let files = files.get(&task.id).cloned().unwrap_or_default();
+            task_record(task, &names, identity.clone(), Some(outline), files)
+        })
+        .collect()
+}
+
 /// Returns the checkpoint as a repeat of `add_checkpoint` would.
 pub async fn read_checkpoint(
     state: &LibraryState,
@@ -829,14 +960,14 @@ async fn names_for(
         return Ok(HashMap::new());
     }
     let mut names = people_names(handle.transaction(), tenant, &ids).await?;
+    let mut spaces = tasks.iter().map(|task| task.space_id).collect::<Vec<_>>();
+    spaces.sort_unstable();
+    spaces.dedup();
     names.extend(
-        agent_names(
-            handle.transaction(),
-            &tasks.iter().map(|task| task.space_id).collect::<Vec<_>>(),
-        )
-        .await?
-        .into_iter()
-        .map(|(id, name)| (id.to_string(), name)),
+        agent_names(handle.transaction(), &spaces)
+            .await?
+            .into_iter()
+            .map(|(id, name)| (id.to_string(), name)),
     );
     Ok(names)
 }
@@ -892,7 +1023,17 @@ pub(super) async fn full_task(
     .await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
     let files = completed_agent_files(handle.transaction(), &task.id.to_string()).await?;
-    let mut task = named_task(task, &names)?;
+    task_record(task, &names, space, checkpoints, files)
+}
+
+fn task_record(
+    task: task::Model,
+    names: &HashMap<String, String>,
+    space: SpaceIdentity,
+    checkpoints: Option<Page<Checkpoint>>,
+    files: Vec<AgentFile>,
+) -> Result<TaskRead, TaskError> {
+    let mut task = named_task(task, names)?;
     task.state_changed_by = task
         .state_changed_by
         .map(|id| {
@@ -986,27 +1127,37 @@ async fn checkpoint_page(
                 .ok_or(TaskError::InvalidCursor)
         })
         .transpose()?;
-    let mut records = CheckpointRepository::builder()
+    let records = CheckpointRepository::builder()
         .connection(transaction)
         .build()
         .list(&task.id.to_string(), after, options.page_size + 1)
         .await?;
-    let has_more = records.len() as u64 > options.page_size;
-    records.truncate(options.page_size as usize);
+    let names = agent_names(transaction, &[task.space_id]).await?;
+    checkpoint_records(task, records, options.page_size, (caller, space), &names)
+}
+
+fn checkpoint_records(
+    task: &task::Model,
+    mut records: Vec<checkpoint::Model>,
+    page_size: u64,
+    (caller, space): (&Caller, &str),
+    names: &HashMap<uuid::Uuid, String>,
+) -> Result<Page<Checkpoint>, TaskError> {
+    let has_more = records.len() as u64 > page_size;
+    records.truncate(page_size as usize);
     let next_cursor = records.last().filter(|_| has_more).map(|checkpoint| {
         encode_cursor(
-            &version,
+            &format!("checkpoints-v1:{space}:{}", task.number),
             caller.person_id(),
             &wire_time(checkpoint.created_at).to_string(),
         )
     });
-    let names = agent_names(transaction, &[task.space_id]).await?;
     Ok(Page::builder()
         .items(
             records
                 .into_iter()
                 .map(|row| {
-                    let name = agent_name(&names, row.agent_id)?;
+                    let name = agent_name(names, row.agent_id)?;
                     Ok(Checkpoint::from((row, name)))
                 })
                 .collect::<Result<Vec<_>, DbErr>>()?,

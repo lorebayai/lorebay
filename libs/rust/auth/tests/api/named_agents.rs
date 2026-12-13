@@ -6,7 +6,8 @@ use lorebay_auth::{AgentCaller, JoinSpaceInput, VerifiedCaller};
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_types::Parts;
 use std::slice::from_ref;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
@@ -20,6 +21,7 @@ use lorebay_core::{
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
 
 use super::helpers::{
     AuthHarness, auth_request, cli_sign_in, create_browser_session, past_org_id,
@@ -102,9 +104,284 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
         assert_connection_controls(&auth, &person, (&first, &second), alpha).await?;
         shared_only_and_no_space(&auth, (&person, &browser), (&second, alpha), &prompt).await?;
         vendor_continuations(&auth, (&person, &browser), &prompt).await?;
+        session_work_pages(&harness, &auth, &person, &parts).await?;
         Ok(())
     })
     .await
+}
+
+// Arc shares the mutable policy log and refusal across every call in this scenario.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TaskReadPolicy {
+    calls: Arc<Mutex<Vec<String>>>,
+    refuse: Arc<Mutex<Option<String>>>,
+}
+
+impl CallerPolicy for TaskReadPolicy {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a sea_orm::DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _tx: &'a sea_orm::DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        Box::pin(async move {
+            if let CallTarget::Object(lorebay_core::TargetKind::Task, id) = call.target {
+                self.calls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(id.into());
+                if self
+                    .refuse
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_deref()
+                    == Some(id)
+                {
+                    return Ok(Allowance::Refused(
+                        lorebay_core::Refusal::builder()
+                            .kind(lorebay_core::RefusalKind::Rule)
+                            .code("test.task_refused")
+                            .sentence("The Host refused this task read.")
+                            .build(),
+                    ));
+                }
+            }
+            Ok(Allowance::Allowed)
+        })
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one multi-space session page with a task-count-independent query bound"
+)]
+async fn session_work_pages(
+    harness: &AuthHarness,
+    auth: &lorebay_auth::AuthState,
+    person: &Value,
+    parts: &Parts,
+) -> Result<()> {
+    let owner = token_caller(auth, token(person)?, "org-a").await?;
+    let tool = connection(auth, token(person)?, "Session pages").await?;
+    let mut spaces = Vec::new();
+    for name in ["Page one", "Page two"] {
+        let created = create_space_as_owner(
+            &auth.library,
+            &owner,
+            NewSpace::new(name.into(), "Session work".into(), None)?,
+        )
+        .await?;
+        let prompt = get_space_join_prompt(&auth.library, &owner, &created.id).await?;
+        join(
+            auth,
+            token(&tool)?,
+            (&prompt.space.id, &prompt.join_code),
+            "Page worker",
+            StatusCode::OK,
+        )
+        .await?;
+        spaces.push(created.id);
+    }
+    let caller = super::helpers::resolve_agent(parts, token(&tool)?)
+        .await?
+        .context("session work agent")?;
+    let queries = Arc::new(AtomicUsize::new(0));
+    let policy = Arc::new(TaskReadPolicy::default());
+    let observed = harness.state_with_read_queries(auth, queries.clone(), policy.clone())?;
+    let mut counts = Vec::new();
+    for round in 0..2 {
+        for space in &spaces {
+            for index in 0..=round {
+                session_task_with_checkpoints(
+                    auth,
+                    &caller,
+                    space,
+                    &format!("Work {round}-{index}"),
+                )
+                .await?;
+            }
+        }
+        policy
+            .calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        queries.store(0, Ordering::SeqCst);
+        let starting = start(&observed, token(&tool)?, "").await?;
+        counts.push(queries.load(Ordering::SeqCst));
+        let expected_calls = starting["work"]
+            .as_array()
+            .context("work")?
+            .iter()
+            .flat_map(|work| work["tasks"]["items"].as_array().into_iter().flatten())
+            .map(|read| {
+                read["task"]["task_id"]
+                    .as_str()
+                    .context("task ID")
+                    .map(str::to_owned)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        assert_eq!(
+            *policy.calls.lock().unwrap_or_else(PoisonError::into_inner),
+            expected_calls
+        );
+        assert_eq!(starting["spaces"].as_array().context("spaces")?.len(), 2);
+        assert_eq!(starting["spaces_next_cursor"], Value::Null);
+        for (space, work) in starting["spaces"]
+            .as_array()
+            .context("spaces")?
+            .iter()
+            .zip(starting["work"].as_array().context("work")?)
+        {
+            assert_eq!(work["space"], space["id"]);
+            let space_id = space["id"].as_str().context("space ID")?;
+            let own = lorebay_core::list_tasks(
+                &auth.library,
+                &caller,
+                space_id,
+                PageOptions::new(Some(100), None)?,
+                lorebay_core::TaskFilters::builder()
+                    .person(None)
+                    .agent(Some(caller.agent()?.into()))
+                    .state(None)
+                    .own_open(true)
+                    .keyword(None)
+                    .build(),
+            )
+            .await?;
+            assert_eq!(own.items.len(), if round == 0 { 1 } else { 3 });
+            assert_eq!(work["tasks"]["next_cursor"], json!(own.next_cursor));
+            let ids = own
+                .items
+                .iter()
+                .map(|task| task.task_id.expose().as_str())
+                .collect::<Vec<_>>();
+            let small =
+                lorebay_core::read_tasks_by_id(&auth.library, &caller, space_id, &ids, 1).await?;
+            for read in small {
+                let legacy = lorebay_core::read_task_by_id(
+                    &auth.library,
+                    &caller,
+                    read.task.task_id.expose(),
+                    Some(lorebay_core::TaskInclude::Outline(PageOptions::new(
+                        Some(1),
+                        None,
+                    )?)),
+                )
+                .await?;
+                let outline = read.outline.context("bulk outline")?;
+                let legacy = legacy.outline.context("legacy outline")?;
+                assert_eq!(
+                    json!({"items":outline.items,"next_cursor":outline.next_cursor}),
+                    json!({"items":legacy.items,"next_cursor":legacy.next_cursor})
+                );
+                assert!(outline.next_cursor.is_some());
+            }
+            if ids.len() > 1 {
+                *policy.refuse.lock().unwrap_or_else(PoisonError::into_inner) = Some(ids[1].into());
+                let legacy =
+                    lorebay_core::read_task_by_id(&observed.library, &caller, ids[1], None)
+                        .await
+                        .err()
+                        .context("legacy Host refusal")?;
+                let bulk =
+                    lorebay_core::read_tasks_by_id(&observed.library, &caller, space_id, &ids, 100)
+                        .await
+                        .err()
+                        .context("bulk Host refusal")?;
+                assert_eq!(legacy.code(), "test.task_refused");
+                assert_eq!(bulk.code(), legacy.code());
+                *policy.refuse.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            }
+            let mut expected = Vec::new();
+            for task in own.items {
+                let read = lorebay_core::read_task_by_id(
+                    &auth.library,
+                    &caller,
+                    task.task_id.expose(),
+                    Some(lorebay_core::TaskInclude::Outline(PageOptions::new(
+                        Some(100),
+                        None,
+                    )?)),
+                )
+                .await?;
+                expected.push(json!({"space":read.space,"task":read.task,
+                    "checkpoints":read.outline.map(|page|json!({"items":page.items,"next_cursor":page.next_cursor})),"files":read.files}));
+            }
+            assert_eq!(work["tasks"]["items"], json!(expected));
+            assert_eq!(work["requests"], json!({"items":[],"next_cursor":null}));
+            assert_eq!(work["claimable"], json!({"items":[],"next_cursor":null}));
+        }
+    }
+    assert!(counts[0] > 0, "read metric callback must observe SQL");
+    assert_eq!(
+        counts[0], counts[1],
+        "session-start read queries must not grow with tasks: {counts:?}"
+    );
+    let starting = start(auth, token(&tool)?, "").await?;
+    let work = &starting["work"][0];
+    let space = work["space"].as_str().context("removal space")?;
+    let task = work["tasks"]["items"][0]["task"]["task_id"]
+        .as_str()
+        .context("removal task")?;
+    lorebay_core::remove_agent(&auth.library, &owner, space, caller.agent()?, true).await?;
+    let legacy = lorebay_core::read_task_by_id(&auth.library, &caller, task, None)
+        .await
+        .err()
+        .context("legacy membership refusal")?;
+    let bulk = lorebay_core::read_tasks_by_id(&auth.library, &caller, space, &[task], 100)
+        .await
+        .err()
+        .context("bulk membership refusal")?;
+    assert_eq!(legacy.code(), "agent.disconnected");
+    assert_eq!(bulk.code(), legacy.code());
+    Ok(())
+}
+
+async fn session_task_with_checkpoints(
+    auth: &lorebay_auth::AuthState,
+    caller: &Caller,
+    space: &str,
+    title: &str,
+) -> Result<()> {
+    let task = auth
+        .library
+        .run_write(async |write| {
+            lorebay_core::create_task(
+                write,
+                caller,
+                space,
+                lorebay_core::TaskTitle::try_from(title.to_owned()).map_err(anyhow::Error::from)?,
+            )
+            .await
+        })
+        .await?;
+    for checkpoint in 0..2 {
+        auth.library
+            .run_write(async |write| {
+                lorebay_core::add_checkpoint(
+                    write,
+                    caller,
+                    lorebay_core::TaskTarget::builder()
+                        .path_space(None)
+                        .task_id(task.task_id.expose().as_str())
+                        .build(),
+                    lorebay_core::CheckpointContent::try_from(format!("Checkpoint {checkpoint}"))
+                        .map_err(anyhow::Error::from)?,
+                )
+                .await
+            })
+            .await?;
+    }
+    Ok(())
 }
 
 async fn connection(auth: &lorebay_auth::AuthState, bearer: &str, tool: &str) -> Result<Value> {

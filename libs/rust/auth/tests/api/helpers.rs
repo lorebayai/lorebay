@@ -660,6 +660,27 @@ impl AuthHarness {
         Ok((state, parts))
     }
 
+    pub fn state_with_read_queries(
+        &self,
+        state: &AuthState,
+        queries: Arc<AtomicUsize>,
+        policy: Arc<dyn CallerPolicy>,
+    ) -> Result<AuthState> {
+        let mut updated = state.clone();
+        updated.library = build_library_state_with(
+            state.database.clone(),
+            self.records.clone(),
+            self.hold.clone(),
+            Vec::new(),
+            LibraryOverrides {
+                read_queries: Some(queries),
+                policy: Some(policy),
+                ..Default::default()
+            },
+        )?;
+        Ok(updated)
+    }
+
     pub fn state_with_policy(&self, policy: Arc<dyn CallerPolicy>) -> Result<AuthState> {
         let mut state = self.state.clone();
         state.library = build_library_state_with(
@@ -1579,6 +1600,7 @@ struct DropSignal(Option<oneshot::Sender<()>>);
 #[builder(field_defaults(setter(into)))]
 struct RecordingTransactions {
     database: Database,
+    read_queries: Option<Arc<AtomicUsize>>,
     records: Records,
     hold: Arc<CommitHold>,
 }
@@ -1613,7 +1635,15 @@ impl Drop for DropSignal {
 
 impl DatabaseTransactions for RecordingTransactions {
     fn begin_read(&self) -> BoxFuture<'_, Result<DatabaseTransaction>> {
-        Box::pin(async { Ok(begin_read(self.database.connection()).await?) })
+        Box::pin(async {
+            let mut connection = self.database.connection().clone();
+            if let Some(queries) = self.read_queries.clone() {
+                connection.set_metric_callback(move |_| {
+                    queries.fetch_add(1, Ordering::SeqCst);
+                });
+            }
+            Ok(begin_read(&connection).await?)
+        })
     }
 
     fn end_read(&self, transaction: DatabaseTransaction) -> BoxFuture<'_, Result<()>> {
@@ -1716,6 +1746,7 @@ fn build_library_state(
 #[derive(Clone, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct LibraryOverrides {
+    read_queries: Option<Arc<AtomicUsize>>,
     entitlements: Option<Arc<dyn Entitlements>>,
     policy: Option<Arc<dyn CallerPolicy>>,
 }
@@ -1756,6 +1787,7 @@ fn build_library_state_with(
     LibraryOverrides {
         entitlements,
         policy,
+        read_queries,
     }: LibraryOverrides,
 ) -> Result<LibraryState> {
     let mut interfaces = LibraryInterfaces::builder()
@@ -1763,6 +1795,7 @@ fn build_library_state_with(
         .caller(Arc::new(NoIdentity))
         .database(Arc::new(
             RecordingTransactions::builder()
+                .read_queries(read_queries)
                 .database(database)
                 .records(records)
                 .hold(hold)

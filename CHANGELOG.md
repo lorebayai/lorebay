@@ -548,6 +548,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
+- Session-start reads supported task details in bulk per space page while
+  preserving task policy decisions, membership checks and outline cursors.
 - Pending agent joins remain decidable when their sponsor becomes a Viewer;
   departure still withdraws taskless knowledge requests. Oversized session
   keys on ordinary MCP tools return a validation refusal, and concurrent

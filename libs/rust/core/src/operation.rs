@@ -292,7 +292,7 @@ impl LibraryState {
         }
     }
 
-    async fn allow_call(
+    pub(crate) async fn allow_call(
         &self,
         transaction: &DatabaseTransaction,
         call: &CallContext<'_>,

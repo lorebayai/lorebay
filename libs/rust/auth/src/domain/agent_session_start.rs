@@ -1,6 +1,6 @@
 use lorebay_core::{
     AgentIdentity, Caller, PageOptions, PersonRequestFilters, PersonRequestStatus, TaskFilters,
-    TaskInclude, list_person_requests, list_spaces, list_tasks, person_by_id, read_task_by_id,
+    list_person_requests, list_spaces, list_tasks, person_by_id, read_tasks_by_id,
 };
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -179,18 +179,14 @@ async fn supported_work(
     .await
     .map_err(anyhow::Error::from)?;
     let next_cursor = own.next_cursor;
-    let mut tasks = Vec::new();
-    for task in own.items {
-        let read = read_task_by_id(
-            &state.library,
-            caller,
-            task.task_id.expose(),
-            Some(TaskInclude::Outline(page())),
-        )
-        .await
-        .map_err(anyhow::Error::from)?;
-        tasks.push(json!({"space":read.space,"task":read.task,"checkpoints":read.outline.map(|page|json!({"items":page.items,"next_cursor":page.next_cursor})),"files":read.files}));
-    }
+    let ids = own
+        .items
+        .iter()
+        .map(|task| task.task_id.expose().as_str())
+        .collect::<Vec<_>>();
+    let tasks = read_tasks_by_id(&state.library, caller, space, &ids, page().page_size)
+        .await.map_err(anyhow::Error::from)?
+        .into_iter().map(|read| json!({"space":read.space,"task":read.task,"checkpoints":read.outline.map(|page|json!({"items":page.items,"next_cursor":page.next_cursor})),"files":read.files})).collect::<Vec<_>>();
     let available = list_tasks(
         &state.library,
         caller,
