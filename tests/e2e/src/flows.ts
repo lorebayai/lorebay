@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { expect, type Page } from "@playwright/test";
-import type { Discovery } from "@lorebay/web/api";
+import { listNamespaces, type Discovery } from "@lorebay/web/api";
 
 import { at, sameAddress } from "./address";
 import { listedCapabilities, type Capability } from "./capabilities";
@@ -443,18 +443,27 @@ export async function changeProfile(
   return response.status;
 }
 
-/** Reads a namespace by its slug, as the person's CLI sign-in. */
+/** Finds a namespace in the account's list, which spans the CLI sign-in's selected namespace and the account's other memberships. */
 export async function readNamespace(
   discovery: Discovery,
   session: Session,
   slug: string,
 ): Promise<NamespaceRecord> {
-  const response = await asPerson(
-    discovery,
-    session,
-    `v1/namespaces/${encodeURIComponent(slug)}`,
-  );
-  expect(response.status).toBe(200);
-  const record = (await response.json()) as NamespaceRecord;
-  return { slug: record.slug, name: record.name, kind: record.kind };
+  const listPath = listNamespaces.path.slice(1);
+  let cursor: string | null = null;
+  do {
+    const path =
+      cursor === null
+        ? listPath
+        : `${listPath}?${new URLSearchParams({ cursor })}`;
+    const response = await asPerson(discovery, session, path);
+    expect(response.status).toBe(200);
+    const page = listNamespaces.answer.parse(await response.json());
+    const record = page.items.find((item) => item.slug === slug);
+    if (record) {
+      return { slug: record.slug, name: record.name, kind: record.kind };
+    }
+    cursor = page.next_cursor;
+  } while (cursor !== null);
+  throw new Error(`The account's namespace list has no entry for "${slug}"`);
 }
