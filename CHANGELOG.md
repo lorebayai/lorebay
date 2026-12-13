@@ -612,6 +612,10 @@ that depends on a crate under `libs/rust/` can observe.
   variables whose names start with `<prefix>__` in any ASCII case for
   `SectionSources::environment`. It returns `SectionsError::Invalid` naming
   the key when a matching value isn't valid UTF-8.
+- `lorebay_http::fill_server_problem_detail` populates `Problem::detail` for
+  Hosts outside the HTTP router: `Something went wrong on <host>. Try again.`
+  for `server.internal` and `<host> is busy. Try again in a moment.` for
+  `server.timeout`, leaving other problem codes unchanged.
 - **Breaking:** Core rejects NUL bytes in `TaskTitle`, `TaskResult`,
   `CheckpointContent`, `TaskKeyword`, `TaskFilters`, `KnowledgeFilters`,
   `PersonRequestFilters`, `TaskChanges.state_reason` through `change_task`,

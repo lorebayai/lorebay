@@ -240,11 +240,6 @@ pub fn apply_problems<S: Clone + Send + Sync + 'static>(
     }))
 }
 
-const KILOBYTE: usize = 1_000;
-const MEGABYTE: usize = 1_000_000;
-const MEBIBYTE: usize = 1_048_576;
-const SECOND: Duration = Duration::from_secs(1);
-
 /// Populates the host-specific detail sentence on server-failure problems.
 pub fn fill_server_problem_detail(problem: &mut Problem, host: &str) {
     let code = problem.code.code;
@@ -254,6 +249,11 @@ pub fn fill_server_problem_detail(problem: &mut Problem, host: &str) {
         problem.detail = format!("{host} is busy. Try again in a moment.");
     }
 }
+
+const KILOBYTE: usize = 1_000;
+const MEGABYTE: usize = 1_000_000;
+const MEBIBYTE: usize = 1_048_576;
+const SECOND: Duration = Duration::from_secs(1);
 
 fn problem_status(code: ErrorCode) -> Option<StatusCode> {
     StatusCode::from_u16(code.status)
