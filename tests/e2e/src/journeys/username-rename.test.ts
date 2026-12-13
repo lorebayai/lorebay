@@ -5,16 +5,15 @@ import {
   changeProfile,
   expectProfileUnreleased,
   httpRefusal,
-  inboxAddress,
   needsAll,
   needsWithRefusals,
   openInbox,
+  openUnavailableInbox,
   personAt,
   readNamespace,
   readProfile,
   signInNeeds,
 } from "../flows";
-import { expectGenericPage } from "../pages/notices";
 import { ProfileSettingsPage } from "../pages/profile-settings";
 
 test("core/shell/addresses: Change my username and find my old address gone", async ({
@@ -72,7 +71,6 @@ test("core/shell/addresses: Change my username and find my old address gone", as
   });
 
   await test.step("my old username opens the generic page", async () => {
-    await session.page.goto(inboxAddress(web, personal.slug).href);
-    await expectGenericPage(session.page);
+    await openUnavailableInbox(session.page, web, personal.slug);
   });
 });

@@ -20,9 +20,9 @@ export class ProfileSettingsPage {
     await this.page
       .getByRole("button", { name: "Edit username", exact: true })
       .click();
-    await this.page.getByLabel("Username", { exact: true }).fill(username);
-    const save = this.page.getByRole("button", { name: "Save", exact: true });
-    await save.click();
-    await expect(save).toBeHidden();
+    const field = this.page.getByLabel("Username", { exact: true });
+    await field.fill(username);
+    await this.page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(field).toHaveCount(0);
   }
 }

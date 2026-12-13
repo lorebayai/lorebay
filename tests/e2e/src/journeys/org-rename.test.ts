@@ -3,12 +3,11 @@ import { randomUUID } from "node:crypto";
 import { test } from "../fixtures";
 import {
   browserSignInNeeds,
-  inboxAddress,
   needsWithRefusals,
   openInbox,
+  openUnavailableInbox,
   personAt,
 } from "../flows";
-import { expectGenericPage } from "../pages/notices";
 
 test("core/shell/addresses: Rename an org and find its old address gone", async ({
   target,
@@ -39,7 +38,6 @@ test("core/shell/addresses: Rename an org and find its old address gone", async 
   });
 
   await test.step("the old slug opens the generic page", async () => {
-    await signedIn.goto(inboxAddress(web, org.slug).href);
-    await expectGenericPage(signedIn);
+    await openUnavailableInbox(signedIn, web, org.slug);
   });
 });

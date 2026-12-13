@@ -82,6 +82,7 @@ export async function requireFreePort(port: number): Promise<void> {
 }
 
 function start(
+  children: ServerProcess[],
   name: string,
   command: string,
   args: string[],
@@ -125,6 +126,7 @@ function start(
         signal ? `terminated by ${signal}` : `exited with code ${String(code)}`,
       );
     });
+    children.push(server);
     return server;
   } finally {
     closeSync(fd);
@@ -211,9 +213,11 @@ async function waitForStartup(
   address: string,
   confirmedBy: (log: string) => boolean,
   readyStatus: (status: number) => boolean,
+  closing: AbortSignal,
   dependency?: ServerProcess,
 ): Promise<void> {
   const startup = new AbortController();
+  const signal = AbortSignal.any([startup.signal, closing]);
   const watched = dependency ? [server, dependency] : [server];
   const failure = await Promise.race([
     ...watched.map((child) =>
@@ -227,13 +231,14 @@ async function waitForStartup(
           confirmedBy,
           readyStatus,
           at + 90_000,
-          startup.signal,
+          signal,
         ),
       )
       .catch((error: unknown) => ({ child: server, error })),
   ]).finally(() => {
     startup.abort();
   });
+  closing.throwIfAborted();
   if (failure) {
     const { child, error } = failure;
     const message = error instanceof Error ? error.message : String(error);
@@ -244,7 +249,8 @@ async function waitForStartup(
 }
 
 async function stop(server: ServerProcess): Promise<void> {
-  if (!server.started || server.isClosed) return;
+  if (!server.started) await Promise.race([server.spawned, server.closed]);
+  if (server.isClosed) return;
   server.child.kill("SIGTERM");
   const timer = setTimeout(() => server.child.kill("SIGKILL"), 15_000);
   try {
@@ -311,7 +317,16 @@ function serverConfig(
 }
 
 /** Starts `lorebayd`, then `@lorebay/app` in front of it; stops both when either fails to start. */
-export async function startServer(options: ServerOptions): Promise<Server> {
+export function startServer(options: ServerOptions): Promise<Server> {
+  return startServerUntilClose(options, new AbortController().signal);
+}
+
+/** Starts the pair for a worker whose teardown cancels startup and restart. */
+export async function startServerUntilClose(
+  options: ServerOptions,
+  closing: AbortSignal,
+): Promise<Server> {
+  closing.throwIfAborted();
   const { folder, at } = options;
   const { lorebayd, app } = builds();
   const env = withoutServerVariables();
@@ -324,13 +339,21 @@ export async function startServer(options: ServerOptions): Promise<Server> {
       mode: 0o600,
     });
   const startDaemon = async (log: string): Promise<ServerProcess> => {
-    const daemon = start(log, lorebayd, ["--config", config], env, folder);
-    children.push(daemon);
+    closing.throwIfAborted();
+    const daemon = start(
+      children,
+      log,
+      lorebayd,
+      ["--config", config],
+      env,
+      folder,
+    );
     await waitForStartup(
       daemon,
       `${at.web}/readyz`,
       (text) => daemonReady(text, at),
       (status) => status === 200,
+      closing,
     );
     return daemon;
   };
@@ -343,7 +366,9 @@ export async function startServer(options: ServerOptions): Promise<Server> {
     await mkdir(join(folder, "data"), { recursive: true });
     await writeConfig(options.org);
     daemon = await startDaemon("lorebayd");
+    closing.throwIfAborted();
     const web = start(
+      children,
       "web",
       process.execPath,
       [join(app, ".next", "standalone", "apps", "app", "server.js")],
@@ -362,24 +387,35 @@ export async function startServer(options: ServerOptions): Promise<Server> {
       },
       folder,
     );
-    children.push(web);
     await waitForStartup(
       web,
       `http://${at.webProcess}/`,
       webReady,
       (status) => status < 500,
+      closing,
       daemon,
     );
   } catch (error) {
     await stopAll().catch(() => undefined);
     throw error;
   }
+  let renamed = Promise.resolve();
   return {
     web: at.web,
-    async renameOrg(slug) {
-      await stop(daemon);
-      await writeConfig({ ...options.org, slug });
-      daemon = await startDaemon(`lorebayd-${slug}`);
+    renameOrg(slug) {
+      renamed = renamed.then(async () => {
+        closing.throwIfAborted();
+        try {
+          await stop(daemon);
+          closing.throwIfAborted();
+          await writeConfig({ ...options.org, slug });
+          daemon = await startDaemon(`lorebayd-${slug}`);
+        } catch (error) {
+          await stopAll().catch(() => undefined);
+          throw error;
+        }
+      });
+      return renamed;
     },
     stop: stopAll,
   };

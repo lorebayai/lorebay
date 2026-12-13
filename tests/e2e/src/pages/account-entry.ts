@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { at } from "../address";
+import { at, isSignInFor, sameAddress } from "../address";
+import { SignInPage } from "./sign-in";
 
 // Next's route announcer is an alert too, and can be empty.
 function accountAlert(page: Page): Locator {
@@ -38,7 +39,13 @@ export class SignUpPage {
 
   /** Expects the page, rendered on the server, to take no sign-up. */
   async expectClosed(): Promise<void> {
+    const address = at(this.web, "sign-up");
     await expect(this.createAccount()).toHaveCount(0);
+    if (isSignInFor(new URL(this.page.url()), this.web, address)) {
+      await new SignInPage(this.page, this.web).expectShown();
+      return;
+    }
+    await this.page.waitForURL((url) => sameAddress(url, address));
     await expect(this.page.getByLabel("Email", { exact: true })).toHaveCount(0);
   }
 

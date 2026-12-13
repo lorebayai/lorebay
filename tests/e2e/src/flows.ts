@@ -9,7 +9,7 @@ import type { CliResult } from "./cli";
 import { needs, test, type Session } from "./fixtures";
 import type { Agent, ToolResult } from "./mcp";
 import { CliCodePage } from "./pages/cli-code";
-import { expectLinkNotice } from "./pages/notices";
+import { expectGenericPage, expectLinkNotice } from "./pages/notices";
 import { Shell } from "./pages/shell";
 import { SignInPage } from "./pages/sign-in";
 import type { Org, Person } from "./target";
@@ -344,6 +344,18 @@ export async function openInbox(
   await page.goto(address.href);
   await page.waitForURL((url) => sameAddress(url, address));
   await expectInboxOpens(page, web, namespaceName);
+}
+
+/** Opens a namespace's Inbox address and expects the generic page at that address. */
+export async function openUnavailableInbox(
+  page: Page,
+  web: string,
+  namespace: string,
+): Promise<void> {
+  const address = inboxAddress(web, namespace);
+  await page.goto(address.href);
+  await page.waitForURL((url) => sameAddress(url, address));
+  await expectGenericPage(page);
 }
 
 /** Whether the sign-in page links to Sign up for people without a setup link. */

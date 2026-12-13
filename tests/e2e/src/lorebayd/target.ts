@@ -7,7 +7,7 @@ import {
   addresses,
   builds,
   requireFreePort,
-  startServer,
+  startServerUntilClose,
   type Server,
 } from "./server";
 
@@ -77,6 +77,30 @@ async function freshPeople(count: number): Promise<Person[]> {
 }
 
 const ownServers = new Map<string, Server>();
+const ownOperations = new Set<Promise<unknown>>();
+const ownShutdown = new AbortController();
+let ownClose: Promise<void> | undefined;
+
+async function ownOperation<T>(run: () => Promise<T>): Promise<T> {
+  // Playwright can start worker teardown before the test callback has settled.
+  const operation = Promise.resolve().then(() => {
+    ownShutdown.signal.throwIfAborted();
+    return run();
+  });
+  ownOperations.add(operation);
+  try {
+    return await operation;
+  } finally {
+    ownOperations.delete(operation);
+  }
+}
+
+async function closeOwnServers(): Promise<void> {
+  ownShutdown.abort(new Error("The journey target is closing"));
+  await Promise.allSettled(ownOperations);
+  await Promise.all([...ownServers.values()].map((server) => server.stop()));
+  ownServers.clear();
+}
 
 // Workers are separate processes, so a server's ports are claimed by creating its folder.
 async function claimServer(
@@ -123,13 +147,16 @@ async function orgOfItsOwn(count: number): Promise<Org> {
   const at = addresses(block);
   for (const port of at.ports) await requireFreePort(port);
   const own = { slug: `team-${String(block)}`, name: `Team ${String(block)}` };
-  const server = await startServer({
-    folder: serverFolder,
-    at,
-    org: own,
-    users: join(folder, "users.json"),
-    databaseUrl: ownDatabaseUrl(serverFolder, block),
-  });
+  const server = await startServerUntilClose(
+    {
+      folder: serverFolder,
+      at,
+      org: own,
+      users: join(folder, "users.json"),
+      databaseUrl: ownDatabaseUrl(serverFolder, block),
+    },
+    ownShutdown.signal,
+  );
   ownServers.set(server.web, server);
   return {
     ...own,
@@ -158,21 +185,21 @@ export const lorebayd: Target = {
   ],
   facts: {},
   async makeOrg(people: number, options?: OrgOptions): Promise<Org> {
-    if (options?.own) return orgOfItsOwn(people);
+    if (options?.own) return ownOperation(() => orgOfItsOwn(people));
     return { ...org, people: await freshPeople(people) };
   },
   async renameOrg(given: Org, slug: string): Promise<Org> {
-    const server =
-      given.web === undefined ? undefined : ownServers.get(given.web);
-    if (!server) {
-      throw new Error("renameOrg renames only an org makeOrg gave with own");
-    }
-    await server.renameOrg(slug);
-    return { ...given, slug };
+    return ownOperation(async () => {
+      const server =
+        given.web === undefined ? undefined : ownServers.get(given.web);
+      if (!server) {
+        throw new Error("renameOrg renames only an org makeOrg gave with own");
+      }
+      await server.renameOrg(slug);
+      return { ...given, slug };
+    });
   },
-  async close(): Promise<void> {
-    const started = [...ownServers.values()];
-    ownServers.clear();
-    await Promise.all(started.map((server) => server.stop()));
+  close(): Promise<void> {
+    return (ownClose ??= closeOwnServers());
   },
 };
