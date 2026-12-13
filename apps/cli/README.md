@@ -18,7 +18,6 @@ The installed `lorebay` takes the arguments below in place of
 moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration
 cargo run -p lorebay-cli -- login --server https://lorebay.example.com/api --no-browser
 cargo run -p lorebay-cli -- agent list --json
-cargo run -p lorebay-cli -- agent list --namespace team --after '<cursor>' --json
 cargo run -p lorebay-cli -- agent disconnect '<agent-id>' --yes
 cargo run -p lorebay-cli -- agent disconnect-sign-in '<sign-in-id>' --yes
 cargo run -p lorebay-cli -- space list --json
@@ -33,7 +32,6 @@ cargo run -p lorebay-cli -- member set-role alice --role contributor --space acm
 cargo run -p lorebay-cli -- member remove alice --space acme/team
 cargo run -p lorebay-cli -- task list --json --space acme/team
 cargo run -p lorebay-cli -- task list --person alice --agent '<agent-id>' --state working --keyword review --space acme/team
-cargo run -p lorebay-cli -- task list --own-open --space acme/team
 cargo run -p lorebay-cli -- task show T-1 --space acme/team
 cargo run -p lorebay-cli -- task outline T-1 --space acme/team
 cargo run -p lorebay-cli -- task plan --title 'Queued work' --space acme/team
@@ -44,7 +42,6 @@ cargo run -p lorebay-cli -- knowledge list --space acme/team --prefix deploy/
 cargo run -p lorebay-cli -- knowledge show K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- knowledge history 'acme/team#K-1'
 cargo run -p lorebay-cli -- knowledge create deploy/staging.md --space acme/team --summary 'Staging steps' --content '# Staging'
-cargo run -p lorebay-cli -- knowledge change K-1 --space acme/team --path deploy/test.md --version 1
 cargo run -p lorebay-cli -- knowledge change K-1 --space acme/team --content-file - --version 2 < guide.md
 cargo run -p lorebay-cli -- knowledge delete K-1 --space acme/team --yes --version 1
 cargo run -p lorebay-cli -- knowledge rollback K-1 1 --space acme/team --version 2
@@ -56,6 +53,7 @@ cargo run -p lorebay-cli -- request delete K-1 --space acme/team
 cargo run -p lorebay-cli -- request revise R-1 --space acme/team --proposal-id <proposal-uuid> --summary 'Revised'
 cargo run -p lorebay-cli -- request approve <proposal-uuid> --space acme/team --revision 1
 cargo run -p lorebay-cli -- request reject <proposal-uuid> --space acme/team --reason 'Superseded' --revision 1
+cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
 cargo run -p lorebay-cli -- logout
 cargo run -p lorebay-cli -- --help
 ```
@@ -65,12 +63,14 @@ The CLI keeps one sign-in per server and namespace. Use `--namespace` when
 several namespaces are signed in to the current server. `--json` prints
 records or list items as JSON lines; a non-final list ends with a `next`
 command. `--space acme/team` supplies this command's space; a bare slug uses
-the selected namespace. Request show/list display the parent, its waiting
-person and its individual proposals. Read the proposal UUID and revision
-before deciding it; revision names both the parent and `--proposal-id`.
-Task, Knowledge, request and file targets also take
-full text references such as `acme/team#T-1`; a key, ID or `#T-1` needs
-`--space`. Redirecting output keeps the human format unless `--json` is set.
+the selected namespace. Request show displays the parent, its waiting
+person, its proposals and the decisions each offers you. Read the proposal
+UUID and revision before deciding; revision names both the parent and
+`--proposal-id`. Task, Knowledge, request and file targets also take full
+text references such as `acme/team#T-1`; a key, ID or `#T-1` needs `--space`.
+`open` prints what a short link, address or reference names as its read does,
+a request before its target, and refuses another server's link unread.
+Redirecting output keeps the human format unless `--json` is set.
 
 Agent IDs from `agent list` survive renames and connections; `agent show`
 includes metadata and retained endings. Controls preview; `--yes` confirms.

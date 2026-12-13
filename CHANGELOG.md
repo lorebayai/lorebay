@@ -121,6 +121,14 @@ that depends on a crate under `libs/rust/` can observe.
 - The CLI exits 7 with `server.feature_unsupported` for a command group it
   doesn't build in, before any call, and for a server's 501
   `server.feature_unsupported`.
+- `lorebay open <link>` prints the space, task, Knowledge entry, file or
+  request that a short link, an address or a text reference names, as that
+  object's own read prints it: a request before its target, and an older
+  Knowledge revision followed by "A later version exists: version N."
+  Opening only reads. A link for another server is refused before any
+  call with exit 3; an unknown link, or one the caller can't open, exits 4
+  with `not_found.generic`; goal, suggestion, file-version and compare
+  links exit 7; consent and step-up links exit 5.
 - Creating a space in an org follows the server's settings. Where
   `space_creators` names people, anyone else is refused with
   `access.role_not_allowed` (403). Past `max_spaces`, a new space is refused
@@ -618,6 +626,8 @@ that depends on a crate under `libs/rust/` can observe.
   It starts a file with `task_id`, `name`, `description` and `size`, takes up
   to 1 MiB inline as `content` with `encoding`, and reports a store with
   `store_id` and `sent`.
+- `lorebay request show` prints `Decisions` for the request and for each
+  proposal: the decisions the server offers the caller.
 
 ### Fixed
 

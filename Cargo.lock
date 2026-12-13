@@ -2958,6 +2958,7 @@ dependencies = [
  "httpdate",
  "lorebay-testkit",
  "lorebay-types",
+ "percent-encoding",
  "reqwest",
  "serde",
  "serde_json",

@@ -16,6 +16,7 @@ mod credentials;
 mod device;
 mod error;
 mod http;
+mod links;
 mod login;
 mod output;
 mod writes;
@@ -28,17 +29,19 @@ async fn main() -> ExitCode {
     } else {
         OutputMode::Human
     };
-    let cli = match help_command()
-        .try_get_matches_from(arguments)
+    let cli = match Cli::command()
+        .try_get_matches_from(arguments.clone())
         .and_then(|matches| Cli::from_arg_matches(&matches))
     {
         Ok(cli) => cli,
-        Err(error)
-            if matches!(
-                error.kind(),
-                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
-            ) =>
-        {
+        Err(error) if error.kind() == ErrorKind::DisplayHelp => {
+            let error = match help_command().try_get_matches_from(arguments) {
+                Err(help_error) => help_error,
+                Ok(_) => error,
+            };
+            return finish(fallback, output::help(&error.to_string()));
+        }
+        Err(error) if error.kind() == ErrorKind::DisplayVersion => {
             return finish(fallback, output::help(&error.to_string()));
         }
         Err(error) => {

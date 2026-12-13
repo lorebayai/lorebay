@@ -107,6 +107,15 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: MemberCommand,
     },
+    /// Print what a short link, an address or a text reference names.
+    Open {
+        #[arg(
+            help = "Short link, address or text reference, such as lorebay.example.com/t/9kd3mx2q or acme/team#T-1"
+        )]
+        link: String,
+        #[arg(long, help = "Space of a #key reference, as a slug or namespace/space")]
+        space: Option<String>,
+    },
     /// Submit, read and decide Knowledge requests.
     #[command(name = "request")]
     PersonRequest {

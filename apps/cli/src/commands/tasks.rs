@@ -39,17 +39,21 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
         }
         TaskCommand::Show { space, task } => {
             let (space, task) = Space::task(store, space.as_deref(), &task)?;
-            let body = Http::new()?
-                .authorized(
-                    &space.session,
-                    Method::GET,
-                    &space.path(&[TASKS, &task])?,
-                    None,
-                )
-                .await?;
-            Ok(task_output(body))
+            read(&space, &task).await
         }
     }
+}
+
+pub(super) async fn read(space: &Space, task: &str) -> Result<Outcome> {
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&[TASKS, task])?,
+            None,
+        )
+        .await?;
+    Ok(task_output(body))
 }
 
 const OWN_OPEN: &str = "own_open";

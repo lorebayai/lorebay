@@ -60,6 +60,14 @@ pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outc
     }
 }
 
+pub(super) async fn read(space: &Space, entry: &str, version: Option<i64>) -> Result<Outcome> {
+    let mut path = space.knowledge_path(entry, None)?;
+    if let Some(version) = version {
+        path.push_str(&format!("?r={version}"));
+    }
+    request(space, (Method::GET, path), None, None).await
+}
+
 async fn change(
     store: &Store,
     supplied: Option<&str>,
@@ -175,11 +183,7 @@ async fn show(
     version: Option<i64>,
 ) -> Result<Outcome> {
     let (space, entry) = Space::knowledge(store, supplied, entry, KNOWLEDGE_GROUP)?;
-    let mut path = space.knowledge_path(&entry, None)?;
-    if let Some(version) = version {
-        path.push_str(&format!("?r={version}"));
-    }
-    request(&space, (Method::GET, path), None, None).await
+    read(&space, &entry, version).await
 }
 
 async fn history(space: &Space, entry: &str, page: Page) -> Result<Outcome> {

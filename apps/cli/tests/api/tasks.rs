@@ -2,10 +2,10 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     SECOND_USERNAME, Server, append_checkpoint, assert_planned_task_output, assert_success,
-    assert_task_error, assert_usage, assert_waiting_task_listed, body, create, create_task,
-    human_files, human_time, list_items, output_args, read_task, take_over_task,
-    task_after_takeover, task_context, task_id_from_show, task_key, task_pages,
-    task_with_agent_files, team,
+    assert_task_error, assert_task_opened, assert_unknown_links, assert_usage,
+    assert_waiting_task_listed, body, create, create_task, human_files, human_time, list_items,
+    output_args, read_task, take_over_task, task_after_takeover, task_context, task_id_from_show,
+    task_key, task_pages, task_with_agent_files, team,
 };
 
 #[tokio::test]
@@ -119,6 +119,7 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     assert_eq!(agent_files[2]["agent_name"], "Continuing agent");
     let changed_at = human_time(&expected["state_changed_at"]);
     let agent_files = human_files(agent_files);
+    assert_task_opened(&server, &space, &expected, &human.stdout).await;
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
@@ -383,6 +384,7 @@ async fn task_reads_preserve_server_errors_and_encoded_path_segments() {
             assert_task_error(&server.run(&arguments).await, mode, code);
         }
         assert_hidden_tasks(&server, &space, &key, mode).await;
+        assert_unknown_links(&server, &space, mode).await;
     }
     let shown = server
         .run(&["task", "show", &key, "--space", &space, "--json"])
@@ -470,10 +472,12 @@ async fn assert_removed_task_names(server: &Server, space: &str, id: &str) {
 }
 
 async fn assert_hidden_tasks(server: &Server, space: &str, key: &str, mode: &str) {
+    let address = format!("{}/team/{space}/tasks/{key}", server.url);
     for mut arguments in [
         vec!["task", "list", "--space", space],
         vec!["task", "show", key, "--space", space],
         vec!["task", "outline", key, "--space", space],
+        vec!["open", &address],
     ] {
         arguments.extend(output_args(mode, &[]));
         assert_task_error(
