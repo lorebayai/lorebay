@@ -28,14 +28,12 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
     const menu = await shell.openAccountMenu();
     const profile = test.needs("surface.profile");
     for (const item of ["Profile", "Settings"]) {
-      const entry = menu.getByRole("menuitem", { name: item, exact: true });
+      const entry = shell.menuItem(menu, item);
       if (profile) await expect(entry).toBeVisible();
       else await expect(entry).toHaveCount(0);
     }
     await expect(shell.helpItem(menu)).toBeVisible();
-    await expect(
-      menu.getByRole("menuitem", { name: "Sign out", exact: true }),
-    ).toBeVisible();
+    await expect(shell.menuItem(menu, "Sign out")).toBeVisible();
     await signedIn.keyboard.press("Escape");
     await expect(menu).toBeHidden();
   });
@@ -56,10 +54,9 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
     await signedIn.keyboard.press("Escape");
     await expect(shortcuts).toBeHidden();
     const menu = await shell.openAccountMenu();
-    await expect(
-      shell.helpItem(menu).getByText("Question mark", { exact: true }),
-    ).toHaveCount(1);
+    await shell.expectHelpShortcut(menu, true);
     await signedIn.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
     await signedIn.keyboard.press("?");
     await expect(shortcuts).toBeVisible();
   });
@@ -69,12 +66,11 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
     await shell.setSingleKeys(shortcuts, false);
     await signedIn.keyboard.press("Escape");
     await expect(shortcuts).toBeHidden();
-    await signedIn.keyboard.press("?");
     const menu = await shell.openAccountMenu();
-    await expect(
-      shell.helpItem(menu).getByText("Question mark", { exact: true }),
-    ).toHaveCount(0);
+    await shell.expectHelpShortcut(menu, false);
     await signedIn.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await signedIn.keyboard.press("?");
     await expect(shortcuts).toBeHidden();
   });
 });

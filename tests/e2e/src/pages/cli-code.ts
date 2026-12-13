@@ -15,9 +15,13 @@ export class CliCodePage {
     await expectLinkNotice(this.page);
   }
 
-  async open(code: string): Promise<void> {
+  address(code: string): URL {
     const query = new URLSearchParams({ code }).toString();
-    await this.page.goto(at(this.web, `sign-in/code?${query}`).href);
+    return at(this.web, `sign-in/code?${query}`);
+  }
+
+  async open(code: string): Promise<void> {
+    await this.page.goto(this.address(code).href);
     await this.ready();
   }
 

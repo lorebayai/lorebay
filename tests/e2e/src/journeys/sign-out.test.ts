@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { at, isSignInFor } from "../address";
+import { isSignInFor } from "../address";
 import { cliFor, logIn } from "../cli";
 import { cliSetup, test } from "../fixtures";
 import {
@@ -37,6 +37,7 @@ test("web/account/accounts: Sign this browser out and keep my other sign-ins", a
   }
   const person = personAt(org, 0);
   const web = discovery.bases.web;
+  const inbox = inboxAddress(web, org.slug);
   const codePageNeeds = needsAll(...cliSignInNeeds);
   const cliReads = needsAll(...cliSignInNeeds, "surface.web_api");
   const other = await signIn(org, person);
@@ -54,7 +55,6 @@ test("web/account/accounts: Sign this browser out and keep my other sign-ins", a
     test.step("signing out from the avatar menu ends this browser's sign-in", async () => {
       await openInbox(inboxTab, web, org.slug, org.name);
       await new Shell(inboxTab, web).signOut();
-      const inbox = inboxAddress(web, org.slug);
       await inboxTab.goto(inbox.href);
       await inboxTab.waitForURL((url) => isSignInFor(url, web, inbox));
     });
@@ -68,10 +68,7 @@ test("web/account/accounts: Sign this browser out and keep my other sign-ins", a
         await codePage.open(code);
         await signOut();
         await test.step("a confirm on the ended sign-in asks for a sign-in, then lands back", async () => {
-          const codeAddress = at(
-            web,
-            `sign-in/code?${new URLSearchParams({ code }).toString()}`,
-          );
+          const codeAddress = codePage.address(code);
           await codePage.submit(org.name);
           await codeTab.waitForURL((url) => isSignInFor(url, web, codeAddress));
           await new SignInPage(codeTab, web).submit(
@@ -96,6 +93,9 @@ test("web/account/accounts: Sign this browser out and keep my other sign-ins", a
     }
   } else {
     await signOut();
+    const endedTab = await thisBrowserBefore.newPage();
+    await endedTab.goto(inbox.href);
+    await endedTab.waitForURL((url) => isSignInFor(url, web, inbox));
   }
 
   await test.step("my other browser, my CLI and my agent stay signed in", async () => {

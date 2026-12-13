@@ -11,8 +11,10 @@ export class SignInPage {
     private readonly web: string,
   ) {}
 
-  async open(): Promise<void> {
-    await this.page.goto(at(this.web, "sign-in").href);
+  async open(next?: string): Promise<void> {
+    const address = at(this.web, "sign-in");
+    if (next !== undefined) address.searchParams.set("next", next);
+    await this.page.goto(address.href);
   }
 
   async submit(login: string, password: string): Promise<void> {

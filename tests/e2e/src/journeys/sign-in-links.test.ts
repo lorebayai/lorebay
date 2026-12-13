@@ -1,10 +1,12 @@
-import { at, isSignInFor, sameAddress } from "../address";
+import { isSignInFor, sameAddress } from "../address";
+import { listedCapabilities } from "../capabilities";
 import { test } from "../fixtures";
 import {
   browserSignInNeeds,
   expectInboxOpens,
   inboxAddress,
   needsWithRefusals,
+  openInbox,
   personAt,
   waitForStartPage,
 } from "../flows";
@@ -32,16 +34,19 @@ test("web/account/accounts: Sign in from a link and land on it", async ({
   const person = personAt(org, 0);
   const web = discovery.bases.web;
   const link = inboxAddress(web, org.slug);
+  const startsAtHome = listedCapabilities(discovery).has("surface.home");
 
-  const expectStartFromSignIn = async (address?: URL) => {
+  const expectStartFromSignIn = async (next?: string) => {
     // The start page can redirect after it first opens, so each sign-in starts in its own context.
     const context = await openContext();
     const attempt = await context.newPage();
     const signInPage = new SignInPage(attempt, web);
-    if (address) await attempt.goto(address.href);
-    else await signInPage.open();
+    await signInPage.open(next);
     await signInPage.submit(person.username, person.password);
     await waitForStartPage(attempt, web);
+    if (startsAtHome) {
+      await openInbox(await context.newPage(), web, org.slug, org.name);
+    }
   };
 
   await test.step("a link opened signed out goes through sign-in and lands on it", async () => {
@@ -56,10 +61,7 @@ test("web/account/accounts: Sign in from a link and land on it", async ({
     expectStartFromSignIn());
 
   for (const next of linksOffTheServer) {
-    await test.step(`a link off the server, ${next}, lands as no link does`, async () => {
-      const signIn = at(web, "sign-in");
-      signIn.searchParams.set("next", next);
-      await expectStartFromSignIn(signIn);
-    });
+    await test.step(`a link off the server, ${next}, lands as no link does`, () =>
+      expectStartFromSignIn(next));
   }
 });

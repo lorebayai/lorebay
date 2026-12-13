@@ -34,15 +34,26 @@ export class Shell {
     return menu;
   }
 
+  menuItem(menu: Locator, name: string): Locator {
+    return menu.getByRole("menuitem", { name, exact: true });
+  }
+
   /** The Help and shortcuts item; where the `?` shortcut is on, its name ends with that key's spoken name. */
   helpItem(menu: Locator): Locator {
     return menu.getByRole("menuitem", { name: /^Help and shortcuts/ });
   }
 
+  async expectHelpShortcut(menu: Locator, shown: boolean): Promise<void> {
+    const hint = this.helpItem(menu).getByText("Question mark", {
+      exact: true,
+    });
+    await expect(hint).toHaveCount(shown ? 1 : 0);
+  }
+
   /** Signs this browser out from the avatar menu. */
   async signOut(): Promise<void> {
     const menu = await this.openAccountMenu();
-    await menu.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+    await this.menuItem(menu, "Sign out").click();
     await this.page.waitForURL((url) => isSignInFor(url, this.web));
   }
 

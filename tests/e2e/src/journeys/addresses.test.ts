@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { at } from "../address";
+import { at, sameAddress } from "../address";
 import { test } from "../fixtures";
 import {
   browserSignInNeeds,
@@ -31,12 +31,16 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
   });
 
   await test.step("an unknown address opens the generic page", async () => {
-    await signedIn.goto(at(web, `no-such-page-${randomUUID()}`).href);
+    const address = at(web, `no-such-page-${randomUUID()}`);
+    await signedIn.goto(address.href);
+    await signedIn.waitForURL((url) => sameAddress(url, address));
     await expectGenericPage(signedIn);
   });
 
   await test.step("another person's namespace opens the generic page", async () => {
-    await signedIn.goto(inboxAddress(web, personAt(org, 1).username).href);
+    const address = inboxAddress(web, personAt(org, 1).username);
+    await signedIn.goto(address.href);
+    await signedIn.waitForURL((url) => sameAddress(url, address));
     await expectGenericPage(signedIn);
   });
 });

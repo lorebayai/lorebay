@@ -5,7 +5,6 @@ import {
   cliRecord,
   cliRefusal,
   cliSignInNeeds,
-  needsAll,
   needsWithRefusals,
   personAt,
   spaceWith,
@@ -37,19 +36,11 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       await signInPage.submit(owner.username, `${owner.password}-wrong`);
       await signInPage.expectWrongCredentials();
     });
-  } else {
-    // The CLI code page's link notice needs a signed-in viewer.
-    needsAll("surface.cli_sign_in");
   }
 
-  const cliNeeds = browserSignInAvailable
-    ? cliSignInNeeds
-    : cliSignInNeeds.filter(
-        (capability) => capability !== "surface.cli_sign_in",
-      );
   const remainingSurfacesAvailable = await needsWithRefusals(
     surfaces,
-    ...new Set([...cliNeeds, "surface.web_api", ...agentNeeds] as const),
+    ...new Set([...cliSignInNeeds, "surface.web_api", ...agentNeeds] as const),
   );
   if (!browserSignInAvailable || !remainingSurfacesAvailable) return;
 
