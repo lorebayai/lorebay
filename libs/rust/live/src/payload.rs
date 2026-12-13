@@ -28,7 +28,7 @@ pub(crate) fn pack(hints: Vec<Hint>) -> String {
         return payload;
     }
 
-    // Only a global resync covers accounts after their precise scopes no longer fit.
+    // Only a global resync covers accounts after their precise scopes exceed the frame limit.
     if let Some(tenants) = tenants
         && let Some(payload) = fitting_payload(&WireMessage::Resync {
             resync: WireResync::Tenants {

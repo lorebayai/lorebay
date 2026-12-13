@@ -158,7 +158,7 @@ async fn list_knowledge_versions_fails_when_caller_is_agent() {
 }
 
 #[tokio::test]
-async fn read_knowledge_version_returns_old_content() {
+async fn read_knowledge_version_returns_prior_content() {
     let (server, owner) = setup().await;
     let name = "docs/K-2 #?&+.md";
     let first = seed(&server, &owner, name).await;
@@ -206,20 +206,20 @@ async fn read_knowledge_version_returns_deletion_version() {
     let first = seed(&server, &owner, "Guide").await;
     let target = by_key(&knowledge_key(1));
     let deleted = delete(&server, &owner, &target).await;
-    let old = read(&server, &owner, &format!("{target}?r=2")).await;
+    let prior = read(&server, &owner, &format!("{target}?r=2")).await;
     assert_eq!(first["state"], "in_force");
     assert_eq!(deleted["state"], "in_force");
-    assert_eq!(old, deleted);
-    assert_eq!(old["kind"], "deletion");
-    assert_eq!(old["applied_by"], "alice");
-    assert!(old["applied_at"].is_string());
-    assert!(old["summary"].is_null());
-    assert!(old["content"].is_null());
+    assert_eq!(prior, deleted);
+    assert_eq!(prior["kind"], "deletion");
+    assert_eq!(prior["applied_by"], "alice");
+    assert!(prior["applied_at"].is_string());
+    assert!(prior["summary"].is_null());
+    assert!(prior["content"].is_null());
     assert_eq!(read(&server, &owner, &format!("{target}?r=1")).await, first);
 }
 
 #[tokio::test]
-async fn roll_back_knowledge_entry_adds_version_copying_old_content() {
+async fn roll_back_knowledge_entry_adds_version_copying_prior_content() {
     let key = knowledge_key(1);
     let server = two_people().await;
     let owner = server.tokens().await;
@@ -1310,7 +1310,7 @@ async fn list_knowledge_matches_keyword_literally_when_it_holds_wildcards() {
 }
 
 #[tokio::test]
-async fn list_knowledge_ignores_old_versions_and_deleted_entries_when_searching() {
+async fn list_knowledge_ignores_prior_versions_and_deleted_entries_when_searching() {
     let (server, owner) = setup().await;
     create(&server, &owner, "first", "needle", "needle").await;
     create(&server, &owner, "second", "needle", "needle").await;

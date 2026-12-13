@@ -2120,8 +2120,8 @@ async fn race_paused_refresh_with_rotation(
     )
     .await;
     if timing == RotationTiming::PastWindow && winner.is_ok() {
-        let old = refresh.as_str().context("missing refresh str")?;
-        age_rotated_at(auth, old).await?;
+        let prior = refresh.as_str().context("missing refresh str")?;
+        age_rotated_at(auth, prior).await?;
     }
     let _ = release.send(());
     let resumed = spawn_blocking(move || {

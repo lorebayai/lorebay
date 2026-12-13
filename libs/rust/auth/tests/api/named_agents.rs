@@ -475,7 +475,7 @@ async fn session_work_pages(
             let small =
                 lorebay_core::read_tasks_by_id(&auth.library, &caller, space_id, &ids, 1).await?;
             for read in small {
-                let legacy = lorebay_core::read_task_by_id(
+                let single = lorebay_core::read_task_by_id(
                     &auth.library,
                     &caller,
                     read.task.task_id.expose(),
@@ -486,27 +486,27 @@ async fn session_work_pages(
                 )
                 .await?;
                 let outline = read.outline.context("bulk outline")?;
-                let legacy = legacy.outline.context("legacy outline")?;
+                let single = single.outline.context("single outline")?;
                 assert_eq!(
                     json!({"items":outline.items,"next_cursor":outline.next_cursor}),
-                    json!({"items":legacy.items,"next_cursor":legacy.next_cursor})
+                    json!({"items":single.items,"next_cursor":single.next_cursor})
                 );
                 assert!(outline.next_cursor.is_some());
             }
             if ids.len() > 1 {
                 *policy.refuse.lock().unwrap_or_else(PoisonError::into_inner) = Some(ids[1].into());
-                let legacy =
+                let single =
                     lorebay_core::read_task_by_id(&observed.library, &caller, ids[1], None)
                         .await
                         .err()
-                        .context("legacy Host refusal")?;
+                        .context("single Host refusal")?;
                 let bulk =
                     lorebay_core::read_tasks_by_id(&observed.library, &caller, space_id, &ids, 100)
                         .await
                         .err()
                         .context("bulk Host refusal")?;
-                assert_eq!(legacy.code(), "test.task_refused");
-                assert_eq!(bulk.code(), legacy.code());
+                assert_eq!(single.code(), "test.task_refused");
+                assert_eq!(bulk.code(), single.code());
                 *policy.refuse.lock().unwrap_or_else(PoisonError::into_inner) = None;
             }
             let mut expected = Vec::new();
@@ -541,16 +541,16 @@ async fn session_work_pages(
         .as_str()
         .context("removal task")?;
     lorebay_core::remove_agent(&auth.library, &owner, space, caller.agent()?, true).await?;
-    let legacy = lorebay_core::read_task_by_id(&auth.library, &caller, task, None)
+    let single = lorebay_core::read_task_by_id(&auth.library, &caller, task, None)
         .await
         .err()
-        .context("legacy membership refusal")?;
+        .context("single membership refusal")?;
     let bulk = lorebay_core::read_tasks_by_id(&auth.library, &caller, space, &[task], 100)
         .await
         .err()
         .context("bulk membership refusal")?;
-    assert_eq!(legacy.code(), "agent.disconnected");
-    assert_eq!(bulk.code(), legacy.code());
+    assert_eq!(single.code(), "agent.disconnected");
+    assert_eq!(bulk.code(), single.code());
     Ok(())
 }
 
@@ -2844,7 +2844,7 @@ async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()
             StatusCode::ACCEPTED,
         )
         .await?;
-        let old_token = waiting["short_link"]
+        let prior_token = waiting["short_link"]
             .as_str()
             .context("link")?
             .rsplit('/')
@@ -2857,7 +2857,7 @@ async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()
             auth_request(
                 &auth,
                 Method::GET,
-                &format!("/namespaces/org-a/links/{old_token}"),
+                &format!("/namespaces/org-a/links/{prior_token}"),
                 Value::Null,
                 Some(token(&browser)?),
             )
@@ -2876,7 +2876,7 @@ async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()
         assert_ne!(
             waiting["short_link"],
             format!(
-                "{}/c/{old_token}",
+                "{}/c/{prior_token}",
                 auth.bases.web.as_str().trim_end_matches('/')
             )
         );
@@ -3685,7 +3685,8 @@ async fn assert_last_two_race(
     clippy::too_many_lines,
     reason = "one observed consent and disconnect race"
 )]
-async fn confirming_a_link_and_disconnecting_the_agent_cannot_restore_old_consent() -> Result<()> {
+async fn confirming_a_link_and_disconnecting_the_agent_cannot_restore_prior_consent() -> Result<()>
+{
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;
         let org = past_org_id(1);
@@ -4044,7 +4045,7 @@ async fn move_history_id_after_current(
     request: &str,
 ) -> Result<String> {
     // The API allocates IDs itself; model a different process's UUID order without changing chronology.
-    let old = uuid::Uuid::parse_str(request)?;
+    let prior = uuid::Uuid::parse_str(request)?;
     let high = uuid::Uuid::parse_str("ffffffff-ffff-7fff-bfff-ffffffffffff")?;
     let tx = auth.database.begin_write().await?;
     let table = Alias::new("space_person_request");
@@ -4070,7 +4071,7 @@ async fn move_history_id_after_current(
         &Query::update()
             .table(table.clone())
             .value(number.clone(), Expr::col(number.clone()).add(1000000))
-            .and_where(Expr::col(id.clone()).eq(old))
+            .and_where(Expr::col(id.clone()).eq(prior))
             .to_owned(),
     )
     .await?;
@@ -4080,7 +4081,7 @@ async fn move_history_id_after_current(
         .expr(Expr::col(number).sub(1000000))
         .columns(columns[3..].iter().map(|name| Alias::new(*name)))
         .from(table.clone())
-        .and_where(Expr::col(id.clone()).eq(old))
+        .and_where(Expr::col(id.clone()).eq(prior))
         .to_owned();
     tx.execute(
         &Query::insert()
@@ -4094,14 +4095,14 @@ async fn move_history_id_after_current(
         &Query::update()
             .table(Alias::new("space_agent_approval"))
             .value(Alias::new("request_id"), high)
-            .and_where(Expr::col(Alias::new("request_id")).eq(old))
+            .and_where(Expr::col(Alias::new("request_id")).eq(prior))
             .to_owned(),
     )
     .await?;
     tx.execute(
         &Query::delete()
             .from_table(table)
-            .and_where(Expr::col(id).eq(old))
+            .and_where(Expr::col(id).eq(prior))
             .to_owned(),
     )
     .await?;

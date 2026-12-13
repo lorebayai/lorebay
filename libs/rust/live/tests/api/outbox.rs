@@ -195,10 +195,10 @@ async fn subscribe_yields_resync_when_receiver_lags() -> Result<()> {
 async fn backdate_outbox(database: &Database) -> Result<()> {
     database
         .write(async |transaction| {
-            let old = (Utc::now() - TimeDelta::seconds(10)).fixed_offset();
+            let aged = (Utc::now() - TimeDelta::seconds(10)).fixed_offset();
             let update = Query::update()
                 .table(Alias::new("live_outbox"))
-                .value(Alias::new("created_at"), Expr::val(old))
+                .value(Alias::new("created_at"), Expr::val(aged))
                 .to_owned();
             let updated = transaction.execute(&update).await?;
             assert_eq!(

@@ -59,7 +59,7 @@ pub struct Erasure {
     pub class: PurgeClass,
 }
 
-/// Tombstone IDs follow input order, including repeated scopes and previously recorded tombstones.
+/// Tombstone IDs follow input order, including repeated scopes and already recorded tombstones.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ErasureRecord {

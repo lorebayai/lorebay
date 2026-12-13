@@ -172,6 +172,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** `/healthz` and ready `/readyz` probes answer `{"status":"ok"}`
+  instead of `{"data":"ok","meta":{}}`. MCP HTTP 404, 503, and 500 refusals
+  answer `application/problem+json` `ProblemDocument` bodies with `detail` and
+  `exit_code`. List cursors use the keyset format across every Web API, auth,
+  and MCP list and bind Core cursors to the calling agent, sign-in, or person.
 - **Breaking:** `agent_sign_in.ended` and `agent.disconnected` answer with
   a message for the cause. Manual disconnections give the actor and time in
   `HH:MM UTC` and explain how the sponsor can reconnect the tool or rejoin
@@ -657,6 +662,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-http` removes `Envelope` and `Meta`. `lorebay-problem`
+  removes `ProblemDetails`, `FieldError`, `BodyRejection`, and `invalid_json`.
+  `lorebay-types` removes `encode_cursor` and `decode_cursor`, and `lorebay-core`
+  and `lorebay-auth` unify all list cursors on `encode_keyset_cursor` /
+  `decode_keyset_cursor` with caller-principal binding for Core lists.
+  `lorebay-storage` renames `StorageError::JournalMarkTooOld` to
+  `StorageError::JournalMarkExpired`.
 - **Breaking:** `CallerError::AgentDisconnected` carries its sentence, and
   `CallerError::AgentSignInEnded` gains `sentence`.
 - **Breaking:** `caller_resolver` requires `AgentSignInTimers` in `Parts`.

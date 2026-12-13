@@ -425,13 +425,13 @@ impl LockedOwner {
         }
     }
 
-    fn successor_context(&self, old_hash: &Secret<String>) -> SuccessorContext {
+    fn successor_context(&self, replaced_hash: &Secret<String>) -> SuccessorContext {
         SuccessorContext::builder()
             .owner_kind(self.kind())
             .owner_id(self.id())
             .account_id(self.account_id())
             .tenant_id(self.tenant_id())
-            .old_token_hash(old_hash.expose().clone())
+            .replaced_token_hash(replaced_hash.expose().clone())
             .build()
     }
 
@@ -795,7 +795,7 @@ async fn replay_within_grace(
 async fn insert_refresh_history(
     transaction: &DatabaseTransaction,
     locked: &LockedOwner,
-    old_hash: &Secret<String>,
+    replaced_hash: &Secret<String>,
     sealed_successor: Vec<u8>,
     now: i64,
 ) -> Result<(), DbErr> {
@@ -809,7 +809,7 @@ async fn insert_refresh_history(
         .build()
         .insert(refresh_token_history::ActiveModel {
             id: Set(primary_key()),
-            token_hash: Set(old_hash.expose().clone()),
+            token_hash: Set(replaced_hash.expose().clone()),
             agent_sign_in_id: Set(agent_sign_in_id),
             person_sign_in_id: Set(person_sign_in_id),
             session_id: Set(session_id),

@@ -214,7 +214,7 @@ async fn assert_user_cursors(server: &Server, owner: &Value) {
 }
 
 #[tokio::test]
-async fn sync_people_keeps_old_work_when_user_is_removed_and_readded() {
+async fn sync_people_keeps_prior_work_when_user_is_removed_and_readded() {
     let people = namespace_path("/people");
     let server = Server::start().await;
     let owner = server.tokens().await;
@@ -261,7 +261,7 @@ async fn sync_people_keeps_old_work_when_user_is_removed_and_readded() {
     assert_historical_task(&server, &owner, &task).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &users).await;
-    assert_readded_bob_cancels_old_task(&server, &people, &task, &bob_id).await;
+    assert_readded_bob_cancels_prior_task(&server, &people, &task, &bob_id).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(
         directory,
@@ -287,7 +287,7 @@ async fn assert_renamed_robert(server: &Server, people: &str, alice_id: &str, bo
     );
 }
 
-async fn assert_readded_bob_cancels_old_task(
+async fn assert_readded_bob_cancels_prior_task(
     server: &Server,
     people: &str,
     task: &Value,

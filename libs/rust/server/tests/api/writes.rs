@@ -838,7 +838,7 @@ async fn assert_removals(
     .await;
 }
 
-async fn assert_bob_cleaned_up(router: &Router, alice: &str, old_bob: &str, members_path: &str) {
+async fn assert_bob_cleaned_up(router: &Router, alice: &str, prior_bob: &str, members_path: &str) {
     let members = expect_json(
         router,
         (Method::GET, members_path),
@@ -860,7 +860,7 @@ async fn assert_bob_cleaned_up(router: &Router, alice: &str, old_bob: &str, memb
             Method::GET,
             "/api/v1/namespaces/team/people",
             None,
-            (Some(old_bob), None),
+            (Some(prior_bob), None),
         )
         .await
         .0,

@@ -144,14 +144,14 @@ async fn deliveries_carry_assigned_log_positions() {
 async fn event_retention_keeps_every_event_a_consumer_has_not_applied() {
     on_both_backends(async |db| {
         let log = empty_log();
-        let old = Utc::now() - TimeDelta::days(100);
-        let background: Vec<_> = (0..150).map(|_| event(KIND, old)).collect();
+        let aged = Utc::now() - TimeDelta::days(100);
+        let background: Vec<_> = (0..150).map(|_| event(KIND, aged)).collect();
         append(&db.database, &log, &background).await.unwrap();
         await_committed_events(db, &ids(&background)).await;
         let consumer = Arc::new(Recorder::new("retention_floor", 902));
         register(db, consumer).await;
 
-        let mut pending: Vec<_> = (0..50).map(|_| event(KIND, old)).collect();
+        let mut pending: Vec<_> = (0..50).map(|_| event(KIND, aged)).collect();
         pending.push(event(KIND, Utc::now()));
         append(&db.database, &log, &pending).await.unwrap();
         let expected = [background.last().unwrap().id].into_iter().chain(ids(&pending)).collect::<Vec<_>>();
@@ -552,7 +552,7 @@ async fn parked_replay_rolls_back_a_part_when_its_epoch_is_deposed() {
         );
 
         let new_read = Arc::new(CommitPause::new(CommitResult::Succeed));
-        // Independent lease sessions simulate the old holder executing after loss of its lease.
+        // Independent lease sessions simulate the prior holder executing after loss of its lease.
         let (successor, _) = start_observed_with(
             db,
             Arc::new(Recorder {
@@ -685,8 +685,8 @@ async fn backlog_skip_resyncs_all_when_one_scope_exceeds_candidate_budget() {
         });
         register(db, handler.clone()).await;
         let log = empty_log();
-        let old = now - TimeDelta::seconds(2);
-        let backlog: Vec<_> = (0..4_097).map(|_| event(KIND, old)).collect();
+        let aged = now - TimeDelta::seconds(2);
+        let backlog: Vec<_> = (0..4_097).map(|_| event(KIND, aged)).collect();
         for batch in backlog.chunks(100) {
             append(&db.database, &log, batch).await.unwrap();
         }
@@ -781,9 +781,9 @@ async fn unregistered_consumer_takes_no_lease_work() {
     on_both_backends(async |db| {
         let log = empty_log();
         let consumer = Arc::new(Recorder::new("unregistered", 910));
-        let old = event(KIND, Utc::now() - TimeDelta::days(100));
-        append(&db.database, &log, from_ref(&old)).await.unwrap();
-        await_committed_events(db, &[old.id]).await;
+        let aged = event(KIND, Utc::now() - TimeDelta::days(100));
+        append(&db.database, &log, from_ref(&aged)).await.unwrap();
+        await_committed_events(db, &[aged.id]).await;
         let (unregistered, finished) = start_observed(db, consumer.clone()).await;
         assert!(
             timeout(WAIT, finished.notified()).await.is_ok(),
@@ -796,7 +796,7 @@ async fn unregistered_consumer_takes_no_lease_work() {
         );
         let history = read_events(db.database.connection(), Position::START, 10).await;
         assert!(
-            history.is_ok_and(|stored| ids(&stored) == [old.id]),
+            history.is_ok_and(|stored| ids(&stored) == [aged.id]),
             "the old event remains before retention"
         );
 

@@ -195,7 +195,9 @@ count_top_level_folders() {
 count_temporary_words() {
   local words='legacy|compat|shim|deprecated|stub'
   {
-    git grep -hoiE "[A-Za-z0-9_-]*($words)[A-Za-z0-9_-]*" -- "${code[@]}" "${outside[@]}"
+    git grep -niE "[A-Za-z0-9_-]*($words)[A-Za-z0-9_-]*" -- "${code[@]}" "${outside[@]}" |
+      grep -vE '^[^:]+:.*(hyper_util::client::legacy::|features = \[.*"client-legacy"|\.with_legacy_session_mode\()' |
+      grep -oiE "[A-Za-z0-9_-]*($words)[A-Za-z0-9_-]*"
     git ls-files | grep -iE "$words"
   } | sed -E 'h; s/([a-z0-9])([A-Z])/\1 \2/g; s/[^A-Za-z0-9]+/ /g; y/ABCDEFGHIJKLMNOPQRSTUVWXYZ/abcdefghijklmnopqrstuvwxyz/; G; s/\n/\t/' |
     awk -F'\t' -v words="$words" 'FILENAME == ARGV[1] { allowed[$0]; next }

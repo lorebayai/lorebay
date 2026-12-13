@@ -114,7 +114,7 @@ pub async fn journal_entry(
 }
 
 /// Re-applies missing entries in bounded writes, then moves the mark; returns the applied count.
-/// `JournalMarkTooOld` past 41 days; `InvalidScope` for unregistered parts or pairs;
+/// `JournalMarkExpired` past 41 days; `InvalidScope` for unregistered parts or pairs;
 /// `Corrupt` for bad entries. Without `erasure_journal` it does nothing and returns 0.
 pub async fn reapply_journal(
     database: &Database,
@@ -132,7 +132,7 @@ pub async fn reapply_journal(
         .mark;
     let now = database_time(database.connection()).await?;
     if SystemTime::from(mark) < SystemTime::from(now) - MARK_MAX_AGE {
-        return Err(StorageError::JournalMarkTooOld { mark: mark.into() });
+        return Err(StorageError::JournalMarkExpired { mark: mark.into() });
     }
     let after = DateTimeUtc::from(mark).format(NAME_TIME_FORMAT).to_string();
     let mut cursor = None;

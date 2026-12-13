@@ -370,7 +370,7 @@ async fn tenant_name_takes_100_characters() {
 }
 
 #[tokio::test]
-async fn tenant_releases_old_slug_and_reclaims_when_free() {
+async fn tenant_releases_prior_slug_and_reclaims_when_free() {
     for kind in [TenantKind::Org, TenantKind::Personal] {
         let scenario =
             async |fixture: &Fixture| verify_tenant_slug_reclaim(fixture, kind).await.unwrap();

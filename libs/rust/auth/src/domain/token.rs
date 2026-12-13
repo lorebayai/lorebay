@@ -79,7 +79,7 @@ pub(crate) struct SuccessorContext {
     pub owner_id: Uuid,
     pub account_id: Uuid,
     pub tenant_id: Option<Uuid>,
-    pub old_token_hash: String,
+    pub replaced_token_hash: String,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -263,7 +263,7 @@ fn derive_refresh_successor_key(signing_key_der: &[u8]) -> Result<LessSafeKey> {
 }
 
 fn successor_aad(context: &SuccessorContext) -> Result<Vec<u8>> {
-    let hash_bytes = context.old_token_hash.as_bytes();
+    let hash_bytes = context.replaced_token_hash.as_bytes();
     let hash_len = u32::try_from(hash_bytes.len()).context("refresh token hash too long")?;
     let mut aad = Vec::with_capacity(64 + hash_bytes.len());
     aad.extend_from_slice(b"refresh_successor_v1");

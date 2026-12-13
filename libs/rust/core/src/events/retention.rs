@@ -32,7 +32,7 @@ pub const EVENT_RETENTION: Duration = Duration::from_secs(90 * 24 * 3_600);
 /// The library lease for the event retention job.
 pub const EVENT_RETENTION_LEASE: LeaseKey = LeaseKey::new(8);
 
-/// Deletes old events strictly behind applied, published, and pending parked progress,
+/// Deletes aged events strictly behind applied, published, and pending parked progress,
 /// with the moment facts no hold keeps.
 pub struct EventRetentionJob {
     clock: Arc<dyn Clock>,

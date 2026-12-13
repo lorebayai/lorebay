@@ -351,10 +351,10 @@ impl Server {
             .await;
     }
 
-    pub async fn age_rotated_at(&self, old_refresh: &str) {
+    pub async fn age_rotated_at(&self, prior_refresh: &str) {
         self.set_timestamp_by_hash(
             ("refresh_token_history", "token_hash", "rotated_at"),
-            old_refresh,
+            prior_refresh,
             (Utc::now() - TimeDelta::seconds(15)).fixed_offset(),
         )
         .await;

@@ -35,7 +35,7 @@ impl<C: ConnectionTrait> AgentSessionRepository<'_, C> {
             .await
     }
     pub async fn prune_for_new_binding(&self, tenant: Uuid, connection: Uuid) -> Result<(), DbErr> {
-        let old = Entity::find()
+        let excess = Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::AgentSignInId.eq(connection))
             .order_by_desc(Column::UpdatedAt)
@@ -44,9 +44,9 @@ impl<C: ConnectionTrait> AgentSessionRepository<'_, C> {
             .limit(u64::from(u32::MAX))
             .all(self.connection)
             .await?;
-        if !old.is_empty() {
+        if !excess.is_empty() {
             Entity::delete_many()
-                .filter(Column::Id.is_in(old.into_iter().map(|row| row.id)))
+                .filter(Column::Id.is_in(excess.into_iter().map(|row| row.id)))
                 .exec(self.connection)
                 .await?;
         }

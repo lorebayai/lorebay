@@ -143,8 +143,8 @@ async fn relay_copy_keeps_large_partitions_together_across_restart() -> Result<(
 #[tokio::test]
 async fn retention_keeps_held_relay_and_expires_slots_seven_days_after_release() -> Result<()> {
     with_database(async |db| {
-        let old_date = (Utc::now() - TimeDelta::days(10)).date_naive();
-        let start = old_date
+        let prior_date = (Utc::now() - TimeDelta::days(10)).date_naive();
+        let start = prior_date
             .and_hms_opt(12, 0, 0)
             .context("missing relay start")?
             .and_utc();

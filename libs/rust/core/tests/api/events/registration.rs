@@ -13,9 +13,9 @@ use super::{applied, empty_log};
 async fn registration_shares_initial_positions_and_keeps_saved_positions() {
     on_both_backends(async |db| {
         let log = empty_log();
-        let old = event(KIND, Utc::now());
-        append(&db.database, &log, from_ref(&old)).await.unwrap();
-        await_committed_events(db, &[old.id]).await;
+        let prior = event(KIND, Utc::now());
+        append(&db.database, &log, from_ref(&prior)).await.unwrap();
+        await_committed_events(db, &[prior.id]).await;
         let head = Arc::new(Recorder::new("first_head", 920));
         let peer = Arc::new(Recorder::new("peer_head", 921));
         let backfill = Arc::new(Recorder {
@@ -36,7 +36,7 @@ async fn registration_shares_initial_positions_and_keeps_saved_positions() {
 
         let fresh = event(KIND, Utc::now());
         append(&db.database, &log, from_ref(&fresh)).await.unwrap();
-        await_committed_events(db, &[old.id, fresh.id]).await;
+        await_committed_events(db, &[prior.id, fresh.id]).await;
         let former_write_only = Arc::new(Recorder {
             backfill: true,
             ..Recorder::new("write_only", 923)
@@ -44,8 +44,8 @@ async fn registration_shares_initial_positions_and_keeps_saved_positions() {
         let consumers = [
             (head, vec![fresh.id]),
             (peer, vec![fresh.id]),
-            (backfill, vec![old.id, fresh.id]),
-            (former_write_only, vec![old.id, fresh.id]),
+            (backfill, vec![prior.id, fresh.id]),
+            (former_write_only, vec![prior.id, fresh.id]),
         ];
         let registrations: Vec<Arc<dyn ChangeConsumer>> = consumers
             .iter()
