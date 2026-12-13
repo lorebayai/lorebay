@@ -440,7 +440,11 @@ async fn paging_team() -> (Server, Vec<String>) {
     let people: Vec<_> = (0..24)
         .map(|index| format!("z-person-{index:02}"))
         .collect();
-    let server = Server::configured_users(json!({}), &people).await;
+    let server = Server::configured_users(
+        json!({"identity": {"agent_sign_in_limit": 50, "agent_sign_in_rate_limit": 50}}),
+        &people,
+    )
+    .await;
     server.login().await;
     server.login_as(SECOND_USERNAME).await;
     (server, people)
