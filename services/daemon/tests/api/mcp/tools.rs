@@ -5,9 +5,10 @@ use serde_json::{Value, json};
 use crate::helpers::join_agent_in_space;
 use crate::helpers::named_agent_id;
 use crate::helpers::{
-    NEWEST_VERSION, assert_problem, authorize_for, call, call_error, call_version, create_space,
-    initialize, list_page, login, millis, namespace_path, namespace_space_path, request, task_key,
-    two_people, with_message, with_millis,
+    DEVICE_A, NEWEST_VERSION, TEST_USERNAME, assert_problem, authorize_for, call, call_error,
+    call_version, create_password_session_ok, create_space, initialize, invoke_at, list_page,
+    login, millis, namespace_path, namespace_space_path, request, task_key, two_people,
+    with_message, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -716,6 +717,96 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
     );
     let owner = list_page(server, person, &namespace_space_path("agent-planning"), &[]).await;
     assert_eq!(owner["role"], "owner");
+    assert_duplicate_space_slug(server, person, agent).await;
+    assert_create_validation_and_unicode(server, person, agent).await;
+    assert_create_idempotency_and_org_visibility(server, person, agent).await;
+}
+
+async fn connect_personal_agent(server: &Server, alice: &Value) -> Value {
+    let bearer = alice["access_token"].as_str().unwrap();
+    let created = server
+        .internal(
+            Method::POST,
+            &format!("/v1/namespaces/{TEST_USERNAME}/spaces"),
+            "127.0.0.1",
+        )
+        .bearer_auth(bearer)
+        .json(&json!({"name":"Personal", "summary":"Own"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let prompt: Value = server
+        .internal(
+            Method::GET,
+            &format!("/v1/namespaces/{TEST_USERNAME}/spaces/personal/join-prompt?tool=other"),
+            "127.0.0.1",
+        )
+        .bearer_auth(bearer)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let client = server.register_client("Personal agent").await;
+    let resource = format!("{}/{TEST_USERNAME}", server.mcp_resource);
+    let code = server
+        .approve_code_for(&client, bearer, Some(&resource))
+        .await;
+    let response = server.exchange_code(&client, &code).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let agent: Value = response.json().await.unwrap();
+    let mcp = format!("/mcp/{TEST_USERNAME}");
+    let joined = invoke_at(
+        (server, &mcp),
+        &agent,
+        "join_space",
+        json!({"name":"Personal agent", "code":prompt["join_code"]}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(joined["isError"], false, "{joined}");
+    agent
+}
+
+#[tokio::test]
+async fn create_space_refuses_explicit_visibility_in_personal_namespace() {
+    let server = Server::configured(|config| {
+        config["release"]["personal_spaces"] = json!(true);
+    })
+    .await;
+    let alice = create_password_session_ok(&server, DEVICE_A).await;
+    let agent = connect_personal_agent(&server, &alice).await;
+    let mcp = format!("/mcp/{TEST_USERNAME}");
+    for vis in ["private", "open"] {
+        let rejected = invoke_at(
+            (&server, &mcp),
+            &agent,
+            "create_space",
+            json!({"name":"Personal vis", "visibility":vis}),
+            NEWEST_VERSION,
+        )
+        .await;
+        assert_eq!(rejected["isError"], true, "{rejected}");
+        let sc = &rejected["structuredContent"];
+        assert_eq!(sc["code"], "validation.failed", "{sc}");
+        assert_eq!(sc["errors"][0]["field"], "visibility", "{sc}");
+        assert_eq!(sc["errors"][0]["code"], "invalid", "{sc}");
+    }
+    let ok = invoke_at(
+        (&server, &mcp),
+        &agent,
+        "create_space",
+        json!({"name":"Personal ok"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(ok["isError"], false, "{ok}");
+    server.stop().await;
+}
+
+async fn assert_duplicate_space_slug(server: &Server, person: &Value, agent: &Value) {
     let duplicate = call_error(
         server,
         agent,
@@ -747,4 +838,121 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
     )
     .await;
     assert_eq!(follow["space"]["slug"], "agent-planning-2");
+}
+
+async fn assert_create_validation_and_unicode(server: &Server, person: &Value, agent: &Value) {
+    let before_count = list_page(server, person, &namespace_path("/spaces"), &[]).await["items"]
+        .as_array()
+        .unwrap()
+        .len();
+    for (arguments, expected_field, expected_reason) in [
+        (json!({}), "name", "required"),
+        (json!({"name": 123}), "name", "invalid"),
+        (json!({"name": "Extra", "extra": "x"}), "extra", "invalid"),
+        (
+            json!({"name": "Reserved", "slug": "settings"}),
+            "slug",
+            "invalid",
+        ),
+        (
+            json!({"name": "Bad key", "idempotency_key": "not-a-uuid"}),
+            "idempotency_key",
+            "invalid",
+        ),
+        (
+            json!({"name": "Null key", "idempotency_key": Value::Null}),
+            "idempotency_key",
+            "invalid",
+        ),
+        (json!({"name": "Bad vis", "visibility": 123}), "visibility", "invalid"),
+        (
+            json!({"name": "a".repeat(101), "slug": "ascii-over-limit"}),
+            "name",
+            "too_long",
+        ),
+        (json!({"name": "あ".repeat(101)}), "name", "too_long"),
+    ] {
+        let rejected = call_error(server, agent, "create_space", arguments).await;
+        assert_eq!(rejected["code"], "validation.failed", "{rejected}");
+        assert_eq!(rejected["errors"][0]["field"], expected_field, "{rejected}");
+        assert_eq!(rejected["errors"][0]["code"], expected_reason, "{rejected}");
+        assert!(rejected["message"].is_string(), "{rejected}");
+    }
+    let unicode = call(
+        server,
+        agent,
+        "create_space",
+        json!({"name": "あ".repeat(90), "slug": "unicode-ninety"}),
+    )
+    .await;
+    assert_eq!(unicode["outcome"], "done");
+    assert_eq!(unicode["space"]["slug"], "unicode-ninety");
+    assert_eq!(
+        list_page(server, person, &namespace_path("/spaces"), &[]).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        before_count + 1
+    );
+}
+
+async fn assert_create_idempotency_and_org_visibility(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+) {
+    let before_count = list_page(server, person, &namespace_path("/spaces"), &[]).await["items"]
+        .as_array()
+        .unwrap()
+        .len();
+    for vis in ["private", "open"] {
+        let rejected = call_error(
+            server,
+            agent,
+            "create_space",
+            json!({"name": "Org vis", "visibility": vis}),
+        )
+        .await;
+        assert_eq!(rejected["code"], "server.feature_unsupported", "{rejected}");
+    }
+    let key = uuid::Uuid::now_v7().to_string();
+    let refused = call_error(
+        server,
+        agent,
+        "create_space",
+        json!({"name": "Taken", "slug": "agent-planning", "idempotency_key": key}),
+    )
+    .await;
+    assert_eq!(refused["code"], "space.slug_taken", "{refused}");
+    let first = call(
+        server,
+        agent,
+        "create_space",
+        json!({"name": "Idempotent space", "idempotency_key": key}),
+    )
+    .await;
+    let replayed = call(
+        server,
+        agent,
+        "create_space",
+        json!({"name": "Idempotent space", "idempotency_key": key, "session_id": "retry-session"}),
+    )
+    .await;
+    assert_eq!(replayed["space"], first["space"]);
+    assert_eq!(replayed["session_start"]["binding"]["session"], "retry-session");
+    let reused = call_error(
+        server,
+        agent,
+        "create_space",
+        json!({"name": "Different space", "idempotency_key": key}),
+    )
+    .await;
+    assert_eq!(reused["code"], "idempotency.key_reused", "{reused}");
+    assert_eq!(
+        list_page(server, person, &namespace_path("/spaces"), &[]).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        before_count + 1
+    );
 }

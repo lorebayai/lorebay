@@ -95,12 +95,22 @@ pub async fn invoke(
     arguments: Value,
     version: &str,
 ) -> Value {
+    invoke_at((server, &mcp_path()), tokens, name, arguments, version).await
+}
+
+pub async fn invoke_at(
+    (server, path): (&Server, &str),
+    tokens: &Value,
+    name: &str,
+    arguments: Value,
+    version: &str,
+) -> Value {
     let mut body = request_body("tools/call", version);
     body["params"]["name"] = json!(name);
     body["params"]["arguments"] = arguments;
     let response = server
         .client
-        .post(format!("http://{}{}", server.address, mcp_path()))
+        .post(format!("http://{}{}", server.address, path))
         .bearer_auth(tokens["access_token"].as_str().unwrap())
         .header("accept", ACCEPT_TYPES)
         .header(VERSION_HEADER, version)

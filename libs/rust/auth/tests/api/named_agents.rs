@@ -1688,7 +1688,8 @@ async fn assert_agent_space_creation_and_locks(
         let member_caller = bob_admin_agent.clone();
         let ordered_input = NewSpace::from_mcp("Tenant lock order".into(), None)?;
         let creating = tokio::spawn(async move {
-            lorebay_auth::create_space_for_agent(&auth_clone, &member_caller, ordered_input).await
+            lorebay_auth::create_space_for_agent(&auth_clone, &member_caller, ordered_input, None)
+                .await
         });
         super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
             q[0].contains("space_tenant") && q[0].contains("FOR NO KEY UPDATE")
@@ -1721,6 +1722,7 @@ async fn assert_agent_space_creation_and_locks(
         &policy_auth,
         &bob_admin_agent,
         NewSpace::from_mcp("Stale admin space".into(), None)?,
+        None,
     )
     .await
     .err()
@@ -1748,6 +1750,7 @@ async fn assert_agent_space_creation_and_locks(
         &entitled_auth,
         &bob_admin_agent,
         NewSpace::from_mcp("Refreshed role space".into(), None)?,
+        None,
     )
     .await?;
     assert_eq!(created.space.name, "Refreshed role space");
@@ -1774,7 +1777,8 @@ async fn assert_agent_space_creation_and_locks(
         let before_pause = space_creation_record_count(harness);
         let paused_input = NewSpace::from_mcp("Paused stale space".into(), None)?;
         let raced = tokio::spawn(async move {
-            lorebay_auth::create_space_for_agent(&paused_auth, &fresh_admin, paused_input).await
+            lorebay_auth::create_space_for_agent(&paused_auth, &fresh_admin, paused_input, None)
+                .await
         });
         timeout(Duration::from_secs(10), entered).await?;
         set_org_person_role(&accounts, token(alice)?, &people_path, "member").await?;
@@ -1821,6 +1825,7 @@ async fn assert_agent_space_creation_and_locks(
         auth,
         &personal_caller,
         NewSpace::from_mcp("Personal off".into(), None)?,
+        None,
     )
     .await
     .err()
@@ -1838,6 +1843,7 @@ async fn assert_agent_space_creation_and_locks(
         auth,
         &bob_admin_agent,
         NewSpace::from_mcp("Team".into(), Some("team".into()))?,
+        None,
     )
     .await
     .err()
@@ -1932,6 +1938,7 @@ async fn assert_create_and_bind_connection_classification(
         auth,
         &shared_a_selected,
         NewSpace::from_mcp("Disconnected shared space".into(), None)?,
+        None,
     )
     .await
     .err()
@@ -2003,6 +2010,7 @@ async fn assert_create_and_bind_connection_classification(
         auth,
         &excl_selected,
         NewSpace::from_mcp("Ended excl space".into(), None)?,
+        None,
     )
     .await
     .err()
@@ -2088,6 +2096,7 @@ async fn assert_create_and_bind_connection_classification(
                 auth,
                 &carol_selected,
                 NewSpace::from_mcp("Departed space".into(), None)?,
+                None,
             )
             .await
             .err()
@@ -2139,7 +2148,7 @@ async fn assert_ended_sign_in_lock_order(
     let auth_clone = auth.clone();
     let input = NewSpace::from_mcp("Ordered ended space".into(), None)?;
     let waiting = tokio::spawn(async move {
-        lorebay_auth::create_space_for_agent(&auth_clone, &stale_a_selected, input).await
+        lorebay_auth::create_space_for_agent(&auth_clone, &stale_a_selected, input, None).await
     });
     super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
         q[0].contains("agent_sign_in") && q[0].contains("FOR UPDATE")
@@ -2433,7 +2442,7 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         let starting = start(&auth, token(&tool)?, "").await?;
         assert_eq!(
             starting["status"],
-            "Alpha waits for an owner or admin of Team to OK it."
+            "Alpha waits for an owner or admin of Team and bob to OK it."
         );
         assert_eq!(pending["status"], starting["status"]);
         assert!(starting.get("work").is_none());
@@ -3403,6 +3412,7 @@ async fn named_and_connection_departure(
         auth,
         &ended_shared_caller,
         NewSpace::from_mcp("Deleted account space".into(), None)?,
+        None,
     )
     .await
     .err()

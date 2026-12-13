@@ -36,7 +36,7 @@ use crate::{
     OperationHandle, Write, WriteOperation, read_memberships, space_of_target,
 };
 
-pub const SPACE_NAME_MAX_BYTES: usize = 256;
+pub const SPACE_NAME_MAX_CHARS: usize = 100;
 pub const SPACE_SUMMARY_MAX_BYTES: usize = 4096;
 
 #[derive(Debug, Error)]
@@ -98,12 +98,17 @@ pub enum SpaceInputError {
     SlugRequired,
     #[error("Must be at most {1} UTF-8 bytes.")]
     TooLong(&'static str, usize),
+    #[error("Must be at most {1} characters.")]
+    TooManyChars(&'static str, usize),
 }
 
 impl SpaceInputError {
     pub const fn field(&self) -> &'static str {
         match self {
-            Self::Empty(field) | Self::NulByte(field) | Self::TooLong(field, _) => field,
+            Self::Empty(field)
+            | Self::NulByte(field)
+            | Self::TooLong(field, _)
+            | Self::TooManyChars(field, _) => field,
             Self::InvalidSlug | Self::SlugRequired => "slug",
             Self::InvalidAgentRole => "agent_role",
             Self::NoChanges => "body",
@@ -114,7 +119,7 @@ impl SpaceInputError {
         match self {
             Self::Empty(_) | Self::NoChanges | Self::SlugRequired => "required",
             Self::InvalidAgentRole | Self::InvalidSlug | Self::NulByte(_) => "invalid",
-            Self::TooLong(_, _) => "too_long",
+            Self::TooLong(_, _) | Self::TooManyChars(_, _) => "too_long",
         }
     }
 }
@@ -131,7 +136,7 @@ pub struct NewSpace {
 impl NewSpace {
     /// MCP creation needs only a name and optional slug; HTTP and CLI creation still require a summary.
     pub fn from_mcp(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
-        validate_field("name", &name, SPACE_NAME_MAX_BYTES)?;
+        validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
         let slug = slug.map_or_else(|| slug_from_name(&name), checked_slug)?;
         Ok(Self {
             name,
@@ -147,7 +152,7 @@ impl NewSpace {
         summary: String,
         slug: Option<String>,
     ) -> Result<Self, SpaceInputError> {
-        validate_field("name", &name, SPACE_NAME_MAX_BYTES)?;
+        validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
         validate_field("summary", &summary, SPACE_SUMMARY_MAX_BYTES)?;
         let slug = slug.map_or_else(|| slug_from_name(&name), checked_slug)?;
         Ok(Self {
@@ -244,7 +249,7 @@ impl SpaceChanges {
             return Err(SpaceInputError::NoChanges);
         }
         if let Some(name) = &name {
-            validate_field("name", name, SPACE_NAME_MAX_BYTES)?;
+            validate_chars("name", name, SPACE_NAME_MAX_CHARS)?;
         }
         if let Some(summary) = &summary {
             validate_field("summary", summary, SPACE_SUMMARY_MAX_BYTES)?;
@@ -711,15 +716,32 @@ fn space_position(
         .transpose()
 }
 
+fn validate_required(field: &'static str, value: &str) -> Result<(), SpaceInputError> {
+    super::reject_nul(value, || SpaceInputError::NulByte(field))?;
+    if value.trim().is_empty() {
+        return Err(SpaceInputError::Empty(field));
+    }
+    Ok(())
+}
+
+fn validate_chars(
+    field: &'static str,
+    value: &str,
+    max_chars: usize,
+) -> Result<(), SpaceInputError> {
+    validate_required(field, value)?;
+    if value.chars().count() > max_chars {
+        return Err(SpaceInputError::TooManyChars(field, max_chars));
+    }
+    Ok(())
+}
+
 fn validate_field(
     field: &'static str,
     value: &str,
     max_bytes: usize,
 ) -> Result<(), SpaceInputError> {
-    super::reject_nul(value, || SpaceInputError::NulByte(field))?;
-    if value.trim().is_empty() {
-        return Err(SpaceInputError::Empty(field));
-    }
+    validate_required(field, value)?;
     if value.len() > max_bytes {
         return Err(SpaceInputError::TooLong(field, max_bytes));
     }
