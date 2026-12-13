@@ -214,6 +214,18 @@ pub(crate) async fn decide_authorization(
     }
 }
 
+async fn require_locked_linked_person(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    tenant_id: &str,
+) -> Result<(), AuthorizationError> {
+    let link = lock_account_link(transaction, account_id, tenant_id).await?;
+    active_linked_person(transaction, tenant_id, link)
+        .await?
+        .ok_or(AuthorizationError::Unauthorized)?;
+    Ok(())
+}
+
 async fn run_authorization_write(
     state: &AuthState,
     transaction: &DatabaseTransaction,
@@ -223,10 +235,7 @@ async fn run_authorization_write(
 ) -> Result<(AuthorizationOutcome, Option<RateLimitReservation>), AuthorizationError> {
     let run = match claim_authorization_write(transaction, keyed).await? {
         AuthorizationClaim::Recorded(decision) => {
-            let link = lock_account_link(transaction, account_id, tenant_id).await?;
-            active_linked_person(transaction, tenant_id, link)
-                .await?
-                .ok_or(AuthorizationError::Unauthorized)?;
+            require_locked_linked_person(transaction, account_id, tenant_id).await?;
             return Ok((
                 AuthorizationOutcome::builder().decision(decision).build(),
                 None,
@@ -234,10 +243,7 @@ async fn run_authorization_write(
         }
         AuthorizationClaim::Fresh(run) => run,
     };
-    let link = lock_account_link(transaction, account_id, tenant_id).await?;
-    active_linked_person(transaction, tenant_id, link)
-        .await?
-        .ok_or(AuthorizationError::Unauthorized)?;
+    require_locked_linked_person(transaction, account_id, tenant_id).await?;
     OAuthClientRepository::new(transaction)
         .lock_client_id(&input.client_id)
         .await?;
@@ -262,14 +268,11 @@ async fn run_authorization_write(
     };
     let redirect = redirect_url(input, state.bases.api.as_str(), response)?;
     if let Some(run) = run {
-        run.record(
-            transaction,
-            &RecordedOutcome {
-                status,
-                result_ids: Vec::new(),
-            },
-        )
-        .await?;
+        let outcome = RecordedOutcome {
+            status,
+            result_ids: Vec::new(),
+        };
+        run.record(transaction, &outcome).await?;
     }
     let reservation = if decision == AuthorizationDecision::Approve {
         charge_sign_in_start(state, transaction, account).await?
