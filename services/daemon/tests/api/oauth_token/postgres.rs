@@ -156,7 +156,7 @@ async fn verify_pg_cap_race_responses(
         "You can have up to 2 connected tools in Team · set by this server. Disconnect a connected tool or agent to connect another."
     );
     let cli = server.tokens().await;
-    server
+    let dc = server
         .json(
             Method::POST,
             &namespace_path(&format!("/sign-ins/{sid_seed}/disconnect")),
@@ -164,6 +164,7 @@ async fn verify_pg_cap_race_responses(
             cli["access_token"].as_str(),
         )
         .await;
+    assert_eq!(dc.status(), StatusCode::OK);
     let retry = server.exchange_code(loser_pair.0, loser_pair.1).await;
     assert_eq!(retry.status(), StatusCode::BAD_REQUEST);
     let retry_body = retry.json::<Value>().await.unwrap();
@@ -171,6 +172,10 @@ async fn verify_pg_cap_race_responses(
     assert_ne!(
         retry_body["error_description"],
         lose_body["error_description"]
+    );
+    assert_eq!(
+        retry_body["error_description"],
+        "The authorization grant is invalid, expired or belongs to another client."
     );
     let win_check = server
         .json(

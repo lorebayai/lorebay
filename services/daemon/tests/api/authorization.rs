@@ -1654,16 +1654,31 @@ async fn disconnect_first_sign_in(server: &Server, cli: &Value) {
 }
 
 async fn assert_429_too_many_connects(response: Response, expected_phrase: &str) {
-    assert!(response.headers().get("retry-after").is_some());
+    let retry_after_secs: i64 = response
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .expect("numeric retry-after header");
     let body = assert_problem(
         response,
         StatusCode::TOO_MANY_REQUESTS,
         "agent_sign_in.too_many_connects",
     )
     .await;
+    assert_eq!(body["exit_code"], 1);
+    let retry_at_str = body["retry_at"].as_str().expect("retry_at string");
+    let retry_at = chrono::DateTime::parse_from_rfc3339(retry_at_str)
+        .expect("valid RFC3339 retry_at")
+        .with_timezone(&chrono::Utc);
+    let remaining = (retry_at - chrono::Utc::now()).num_seconds();
     assert!(
-        body["detail"].as_str().unwrap().contains(expected_phrase),
+        retry_after_secs >= remaining && retry_after_secs <= remaining + 5,
+        "retry-after {retry_after_secs}s vs remaining {remaining}s ({retry_at_str})"
+    );
+    assert_eq!(
+        body["detail"],
+        format!("You've started {expected_phrase}. Try again at {retry_at_str}."),
         "{body}"
     );
-    assert!(body["retry_at"].as_str().is_some(), "{body}");
 }

@@ -882,12 +882,14 @@ async fn sign_in_retention_hides_expires_replays_disconnect_and_sweeps_via_resta
     )
     .await;
     let dir = server.stop().await;
-    let server = Server::restart_configured(dir, |config| {
+    let mut server = Server::restart_configured(dir, |config| {
         config["timers"]["sign_in_retention"] = json!("1h");
         config["identity"]["access_token_lifetime_seconds"] = json!(7_200);
     })
     .await;
-    sleep(Duration::from_millis(500)).await;
+    server
+        .wait_for_worker_event("retention sweep finished")
+        .await;
     let dir = server.stop().await;
     let server = Server::restart_configured(dir, |config| {
         config["timers"]["sign_in_retention"] = json!("3650d");
