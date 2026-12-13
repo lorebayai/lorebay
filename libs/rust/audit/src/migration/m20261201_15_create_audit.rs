@@ -42,6 +42,7 @@ fn audit_event_table() -> TableCreateStatement {
         .col(text_null(AuditEvent::ActorKind))
         .col(uuid_null(AuditEvent::ActorPersonId))
         .col(uuid_null(AuditEvent::ActorAgentId))
+        .col(uuid_null(AuditEvent::ActorSignInId))
         .col(uuid_null(AuditEvent::ActorTokenId))
         .col(text_null(AuditEvent::ActorChannel))
         .col(text_null(AuditEvent::TargetKind))
@@ -104,6 +105,7 @@ enum AuditEvent {
     ActorChannel,
     ActorKind,
     ActorPersonId,
+    ActorSignInId,
     ActorTokenId,
     Codes,
     CreatedAt,

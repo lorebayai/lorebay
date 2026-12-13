@@ -2,6 +2,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use super::helpers::*;
+use crate::helpers::join_agent_in_namespace;
 use crate::helpers::{Server, assert_problem, list_page, namespace_space_path, request};
 
 #[tokio::test]
@@ -502,6 +503,10 @@ async fn assert_path_patch_refused(server: &Server, alice: &Value, entry: &str, 
     .await;
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one foreign-namespace file isolation scenario with explicit agent admission"
+)]
 async fn assert_foreign_file(server: &Server, alice: &Value, browser: &Value) {
     let client = server.register_client("Personal files").await;
     let resource = format!("{}/alice", server.mcp_resource);
@@ -518,6 +523,14 @@ async fn assert_foreign_file(server: &Server, alice: &Value, browser: &Value) {
         .json::<Value>()
         .await
         .unwrap();
+    join_agent_in_namespace(
+        server,
+        browser,
+        &agent,
+        ("alice", "boundary"),
+        "Personal files",
+    )
+    .await;
     let root = "/v1/namespaces/alice/spaces/boundary";
     let task = body(
         request(

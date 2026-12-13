@@ -1,17 +1,17 @@
-use super::people::people_names;
 use lorebay_types::{decode_cursor, encode_cursor, sha256_hex};
 use sea_orm::{DatabaseTransaction, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
+use super::agent_names::{agent_name, agent_names};
+use super::id::primary_key;
+use super::people::people_names;
+use super::tasks::task_in_space;
+use super::{Page, PageOptions, TaskError};
 use crate::domain::stored::{require_stored_id, wire_time};
 use crate::entity::{space_task, space_task_result};
 use crate::repository::TaskResultRepository;
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
-
-use super::id::primary_key;
-use super::tasks::task_in_space;
-use super::{Page, PageOptions, TaskError};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -19,6 +19,7 @@ pub struct TaskResultVersion {
     pub version: i64,
     pub result: String,
     pub person: String,
+    pub agent_id: String,
     pub agent_name: String,
     pub created_at: i64,
 }
@@ -57,7 +58,7 @@ pub(super) async fn record_result(
             version: Set(task.result_version),
             result: Set(task.result.clone()),
             person_id: Set(require_stored_id(&caller.person_id)?),
-            agent_name: Set(caller.agent()?.to_owned()),
+            agent_id: Set(require_stored_id(caller.agent()?)?),
             created_at: Set(task.last_activity_at),
         })
         .await?;
@@ -97,6 +98,7 @@ pub(super) async fn result_page(
     ids.sort_unstable();
     ids.dedup();
     let names = people_names(handle.transaction(), &caller.tenant_id, &ids).await?;
+    let agents = agent_names(handle.transaction(), &[task.space_id]).await?;
     let items = rows
         .into_iter()
         .map(|row| {
@@ -107,7 +109,8 @@ pub(super) async fn result_page(
                     .get(&row.person_id.to_string())
                     .cloned()
                     .ok_or_else(|| anyhow::anyhow!("Missing result person name"))?,
-                agent_name: row.agent_name,
+                agent_id: row.agent_id.to_string(),
+                agent_name: agent_name(&agents, row.agent_id)?,
                 created_at: wire_time(row.created_at),
             })
         })

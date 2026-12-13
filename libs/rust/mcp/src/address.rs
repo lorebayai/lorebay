@@ -87,6 +87,22 @@ fn refusal(library: &LibraryState, slug: &str, error: &anyhow::Error) -> Respons
         let detail = CallerError::AccountDeleted.to_string();
         return challenged(library, slug, problem(CALLER_ACCOUNT_DELETED, detail));
     }
+    if let Some(ended @ CallerError::AgentSignInEnded { .. }) = error.downcast_ref::<CallerError>()
+    {
+        return challenged(
+            library,
+            slug,
+            problem(
+                ErrorCode {
+                    code: "agent_sign_in.ended",
+                    status: 401,
+                    title: "Tool connection ended",
+                    exit_code: 3,
+                },
+                ended.to_string(),
+            ),
+        );
+    }
     if matches!(
         error.downcast_ref::<TenantError>(),
         Some(TenantError::NotFound)

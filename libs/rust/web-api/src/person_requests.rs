@@ -139,6 +139,7 @@ pub(crate) enum ApiPersonRequestStatus {
     Pending,
     Rejected,
     Resolved,
+    Withdrawn,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -181,8 +182,10 @@ pub(crate) struct KnowledgeProposalResponse {
     revision: i64,
     requested_by: String,
     #[schema(required = true)]
+    requester_agent_id: Option<String>,
     requester_agent_name: Option<String>,
     #[schema(required = true)]
+    reviser_agent_id: Option<String>,
     reviser_agent_name: Option<String>,
     #[schema(required = true)]
     revised_by: Option<String>,
@@ -217,7 +220,21 @@ pub(crate) struct KnowledgeProposalResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentJoinResponse {
+    agent_id: String,
+    space_id: String,
+    state: String,
+    request: Option<String>,
+    waiting_on: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonRequestListItemResponse {
+    cause: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_join: Option<AgentJoinResponse>,
+    decisions: Vec<String>,
     kind: String,
     verb: String,
     space: TaskSpaceResponse,
@@ -231,6 +248,7 @@ pub(crate) struct PersonRequestListItemResponse {
     status: ApiPersonRequestStatus,
     requested_by: String,
     #[schema(required = true)]
+    requester_agent_id: Option<String>,
     requester_agent_name: Option<String>,
     #[schema(required = true)]
     waits_on: Option<RequestPersonResponse>,
@@ -369,6 +387,7 @@ impl From<PersonRequestStatus> for ApiPersonRequestStatus {
             PersonRequestStatus::Pending => Self::Pending,
             PersonRequestStatus::Rejected => Self::Rejected,
             PersonRequestStatus::Resolved => Self::Resolved,
+            PersonRequestStatus::Withdrawn => Self::Withdrawn,
         }
     }
 }
@@ -414,7 +433,9 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             target: proposal.target.into(),
             revision: proposal.revision,
             requested_by: proposal.requested_by,
+            requester_agent_id: proposal.requester_agent_id,
             requester_agent_name: proposal.requester_agent_name,
+            reviser_agent_id: proposal.reviser_agent_id,
             reviser_agent_name: proposal.reviser_agent_name,
             revised_by: proposal.revised_by,
             revised_at: optional_time(proposal.revised_at)?,
@@ -507,6 +528,15 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
     type Error = ApiProblem;
     fn try_from(item: PersonRequestListItem) -> Result<Self, Self::Error> {
         Ok(Self {
+            cause: item.cause,
+            agent_join: item.agent_join.map(|join| AgentJoinResponse {
+                agent_id: join.agent_id,
+                space_id: join.space_id,
+                state: join.state,
+                request: join.request,
+                waiting_on: join.waiting_on,
+            }),
+            decisions: item.decisions,
             kind: item.kind,
             verb: item.verb,
             space: item.space.into(),
@@ -520,6 +550,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             key: item.key,
             status: item.status.into(),
             requested_by: item.requested_by,
+            requester_agent_id: item.requester_agent_id,
             requester_agent_name: item.requester_agent_name,
             waits_on: item.waits_on.map(Into::into),
             target: item.target.map(Into::into),

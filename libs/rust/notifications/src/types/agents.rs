@@ -14,6 +14,7 @@ use super::{
 use crate::zone::zoned_time;
 
 const AT: &str = "at";
+const SIGN_IN_ID: &str = "sign_in_id";
 const AGENTS_PATH: &str = "/agents";
 
 pub(super) fn types() -> [NotificationType; 2] {
@@ -44,11 +45,6 @@ struct NewSignIn;
 
 impl TypeHandler for NewSignIn {
     fn fields(&self, event: &Event) -> Option<Fields> {
-        let tool = event
-            .metadata
-            .get(moments::TOOL)?
-            .as_str()
-            .filter(|tool| !tool.trim().is_empty())?;
         let verified = event
             .metadata
             .get(moments::VERIFIED)
@@ -56,7 +52,7 @@ impl TypeHandler for NewSignIn {
             == Some(true);
         Some(Fields(BTreeMap::from([
             (AGENT_ID.into(), json!(moments::agent(event)?)),
-            (moments::TOOL.into(), json!(tool)),
+            (SIGN_IN_ID.into(), json!(connection_id(event)?)),
             (moments::VERIFIED.into(), json!(verified)),
             (TENANT_ID.into(), json!(event.tenant_id?)),
             (
@@ -75,7 +71,9 @@ impl TypeHandler for NewSignIn {
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        let tool = fields.text(moments::TOOL)?;
+        let tool = context
+            .name(Some(fields.uuid(SIGN_IN_ID)?))
+            .unwrap_or("your tool");
         let tenant_id = fields.uuid(TENANT_ID)?;
         let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
         let agent = context
@@ -147,4 +145,13 @@ impl TypeHandler for Disconnected {
         }
         Some(RenderedText::sentence(words, None))
     }
+}
+
+fn connection_id(event: &Event) -> Option<Uuid> {
+    event
+        .refs
+        .record
+        .as_ref()
+        .filter(|record| record.kind == "agent_sign_in")
+        .map(|record| record.id)
 }

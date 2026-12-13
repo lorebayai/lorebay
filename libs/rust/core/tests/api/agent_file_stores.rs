@@ -381,8 +381,7 @@ async fn other_tenant_store(
 ) -> (Caller, AgentFileStore) {
     let fixture = &store.fixture;
     let other = super::isolation::other_tenant(fixture).await;
-    let mut other_agent = other.clone();
-    other_agent.agent_name = Some("other-agent".to_owned());
+    let other_agent = fixture.agent_named(&other, "other-agent").await;
     let other_task = new_task(&fixture.state, &other_agent, "Other live store").await;
     let live = super::helpers::register(state, &store.streams, &other_agent, &other_task).await;
     (other_agent, live)

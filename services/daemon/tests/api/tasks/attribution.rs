@@ -38,8 +38,8 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
     complete_ok(&server, &peer, &task, &other).await;
     let changed = wait_for_review(&server, &peer, &task).await;
     let checkpoints = json!([
-        {"time":first["time"],"agent_name":"Research agent","content":"First step"},
-        {"time":second["time"],"agent_name":"Continuing agent","content":"Second step"}
+        {"time":first["time"],"agent_id":original["holder_id"],"agent_name":"Research agent","content":"First step"},
+        {"time":second["time"],"agent_id":held["holder_id"],"agent_name":"Continuing agent","content":"Second step"}
     ]);
     assert_eq!(outline(&server, &person, &task_key(1)).await, checkpoints);
     let fetched = call(

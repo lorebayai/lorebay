@@ -9,6 +9,8 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::caller_token;
+
 pub fn host_cases() -> HostCases {
     HostCases::builder()
         .routes(vec![
@@ -34,10 +36,7 @@ fn create_org_case<'a>(
         let before = read(server, "/v1/namespaces", &fixture.alice.browser).await?;
         let path = format!("{}/v1/ref/orgs", server.public_api);
         for kind in [AuthKind::BrowserSession, AuthKind::AgentSignIn] {
-            let token = server
-                .host
-                .mint_token(&fixture.alice, &fixture.personal_a, kind)
-                .await?;
+            let token = caller_token(server, &fixture.alice, &fixture.personal_a, kind).await?;
             let response = server
                 .client
                 .post(&path)
@@ -129,7 +128,7 @@ async fn own_people_refusals(
             "access.role_not_allowed",
         ),
     ] {
-        let token = server.host.mint_token(person, org, kind).await?;
+        let token = caller_token(server, person, org, kind).await?;
         let response = server
             .client
             .post(format!(
@@ -158,7 +157,7 @@ pub async fn foreign_person(
 ) -> Result<()> {
     let before = people(server, owner, target).await?;
     for kind in [AuthKind::CliDevice, AuthKind::AgentSignIn] {
-        let token = server.host.mint_token(outsider, outsider_org, kind).await?;
+        let token = caller_token(server, outsider, outsider_org, kind).await?;
         let own = read(
             server,
             &format!("/v1/namespaces/{}", outsider_org.slug),

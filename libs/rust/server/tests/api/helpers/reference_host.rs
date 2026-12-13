@@ -16,6 +16,7 @@ use self::identity_fixture::{FakeIssuer, IssuerGuard, TestSigningKey};
 use self::process::{Process, TIMEOUT};
 
 pub use cases::foreign_person;
+pub use credentials::caller_token;
 
 mod cases;
 mod credentials;

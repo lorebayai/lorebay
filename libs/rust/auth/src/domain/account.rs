@@ -433,13 +433,16 @@ async fn remove_member(
         state
             .run_write_in_transaction(&transaction, async |write| {
                 end_tenant_credentials(
+                    state,
                     write.transaction(),
-                    tenant_uuid,
-                    Some(account_id),
+                    (tenant_uuid, Some(account_id)),
                     CliTenantEnding::Retain {
                         now,
                         reason: CliSignInEndReason::Removed,
                     },
+                    super::tenant_deletion::AgentTenantEnding::Retain(
+                        super::agent_ending::AgentEnding::new(now, "removed", None),
+                    ),
                 )
                 .await?;
                 remove_person(write, org_tenant_id, &link.person_id.to_string()).await?;

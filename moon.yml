@@ -48,6 +48,21 @@ tasks:
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
+  generate-entities-audit:
+    toolchains: ["system"]
+    command: "bash ci/generate-entities.sh audit"
+    inputs:
+      - "@group(entities)"
+      - "libs/rust/audit/entity-tables.txt"
+      - "libs/rust/audit/src/entity/**/*"
+    options:
+      cache: false
+      runInCI: false
+  entities-check-audit:
+    extends: "generate-entities-audit"
+    args: ["--check"]
+    options:
+      runInCI: true
   generate-entities-auth:
     toolchains: ["system"]
     command: "bash ci/generate-entities.sh auth"

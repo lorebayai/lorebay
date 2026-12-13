@@ -2,9 +2,10 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use super::helpers::{
-    Server, agent_path, agents_path, assert_problem, authorize_for, create_space, list,
-    list_response, login, namespace_path, namespace_space_path, request, walk,
+    Server, agent_path, agents_path, assert_problem, authorize_for, create_space, decode_claims,
+    list, list_response, login, namespace_path, namespace_space_path, request, walk,
 };
+use crate::helpers::{join_agent_in_space, named_agent_id};
 use helpers::*;
 
 pub(super) mod helpers;
@@ -18,8 +19,7 @@ async fn add_space_member_fails_when_caller_is_agent() {
 async fn add_space_member_lets_person_and_their_agent_enter_space() {
     let (server, owner) = setup().await;
     let bob = login(&server, "bob").await;
-    let agent = authorize_for(&server, &bob, "Bob agent").await;
-    for tokens in [&bob, &agent] {
+    for tokens in [&bob] {
         assert_problem(
             request(
                 &server,
@@ -35,6 +35,7 @@ async fn add_space_member_lets_person_and_their_agent_enter_space() {
         .await;
     }
     add(&server, &owner, "bob", "contributor").await;
+    let agent = authorize_for(&server, &bob, "Bob agent").await;
     for role in ["contributor", "viewer", "contributor"] {
         change(&server, &owner, "bob", role).await;
         for tokens in [&bob, &agent] {
@@ -160,8 +161,8 @@ async fn change_space_member_role_fails_when_caller_is_agent() {
 async fn change_space_member_role_makes_admin_when_caller_is_owner() {
     let (server, owner, created) = setup_with_space().await;
     let bob = login(&server, "bob").await;
-    let agent = authorize_for(&server, &bob, "Bob agent").await;
     add(&server, &owner, "bob", "viewer").await;
+    let agent = authorize_for(&server, &bob, "Bob agent").await;
     change(&server, &owner, "bob", "admin").await;
     assert_role(&server, &bob, "admin").await;
     assert_role(&server, &agent, "contributor").await;
@@ -177,7 +178,7 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
     let space = response.json::<Value>().await.unwrap();
     assert_eq!(
         space,
-        json!({"id":created["id"], "slug":"team", "name":"Renamed", "summary":"Admin summary", "role":"admin", "caller_person":"bob"})
+        json!({"id":created["id"], "slug":"team", "name":"Renamed", "summary":"Admin summary", "role":"admin", "caller_person":"bob", "agent_ok":false,"agent_role":"contributor"})
     );
     assert_role(&server, &bob, "admin").await;
     assert_eq!(
@@ -288,7 +289,7 @@ async fn change_space_fails_when_caller_is_contributor() {
         let body = response.json::<Value>().await.unwrap();
         assert_eq!(
             body,
-            json!({"id":created["id"], "slug":"team", "name":"Team", "summary":"Shared work", "role":"owner", "caller_person":"alice"})
+            json!({"id":created["id"], "slug":"team", "name":"Team", "summary":"Shared work", "role":"owner", "caller_person":"alice", "agent_ok":false,"agent_role":"contributor"})
         );
     }
     server.stop().await;
@@ -298,8 +299,8 @@ async fn change_space_fails_when_caller_is_contributor() {
 async fn remove_space_member_blocks_person_and_their_agent() {
     let (server, owner) = setup().await;
     let bob = login(&server, "bob").await;
-    let agent = authorize_for(&server, &bob, "Bob agent").await;
     add(&server, &owner, "bob", "contributor").await;
+    let agent = authorize_for(&server, &bob, "Bob agent").await;
     for tokens in [&bob, &agent] {
         assert_role(&server, tokens, "contributor").await;
     }
@@ -326,6 +327,7 @@ async fn remove_space_member_blocks_person_and_their_agent() {
         json!([{"type":"human", "username":"alice", "role":"owner"}])
     );
     add(&server, &owner, "bob", "viewer").await;
+    join_agent_in_space(&server, &bob, &agent, "team", "Bob agent").await;
     for tokens in [&bob, &agent] {
         assert_role(&server, tokens, "viewer").await;
     }
@@ -380,11 +382,13 @@ async fn remove_space_member_fails_when_admin_removes_admin() {
 async fn list_space_members_includes_agents_with_capped_roles() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Shared agent").await;
-    authorize_for(&server, &owner, "Second agent").await;
+    let second = authorize_for(&server, &owner, "Second agent").await;
+    let first_id = named_agent_id(&server, &agent).await;
+    let second_id = named_agent_id(&server, &second).await;
     let mut expected = vec![
         json!({"type":"human","username":"alice","role":"owner"}),
-        json!({"type":"agent","username":"alice","agent_name":"Second agent","role":"contributor"}),
-        json!({"type":"agent","username":"alice","agent_name":"Shared agent","role":"contributor"}),
+        json!({"type":"agent","username":"alice","agent_name":"Second agent","agent_id":second_id,"role":"contributor"}),
+        json!({"type":"agent","username":"alice","agent_name":"Shared agent","agent_id":first_id,"role":"contributor"}),
     ];
     for (username, role) in [
         ("bob", "admin"),
@@ -394,9 +398,10 @@ async fn list_space_members_includes_agents_with_capped_roles() {
         add(&server, &owner, username, "contributor").await;
         change(&server, &owner, username, role).await;
         let tokens = login(&server, username).await;
-        authorize_for(&server, &tokens, "Shared agent").await;
+        let joined = authorize_for(&server, &tokens, "Shared agent").await;
+        let agent_id = named_agent_id(&server, &joined).await;
         expected.push(json!({"type":"human","username":username,"role":role}));
-        expected.push(json!({"type":"agent","username":username,"agent_name":"Shared agent","role":if role == "viewer" {"viewer"} else {"contributor"}}));
+        expected.push(json!({"type":"agent","username":username,"agent_name":"Shared agent","agent_id":agent_id,"role":if role == "viewer" {"viewer"} else {"contributor"}}));
     }
     for size in ["1", "2", "4"] {
         assert_eq!(
@@ -413,11 +418,11 @@ async fn list_space_members_includes_agents_with_capped_roles() {
         &server,
         &owner,
         Method::POST,
-        &format!("{}/disconnect", agent_path("Second%20agent")),
-        Value::Null,
+        &format!("{}/disconnect", agent_path(&second_id)),
+        json!({"confirm":true}),
     )
     .await;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(response.status(), StatusCode::OK);
     expected.remove(1);
     assert_eq!(
         walk(&server, &agent, &members_path(), "2", 99).await,
@@ -426,7 +431,7 @@ async fn list_space_members_includes_agents_with_capped_roles() {
     authorize_for(&server, &owner, "Second agent").await;
     expected.insert(
         1,
-        json!({"type":"agent","username":"alice","agent_name":"Second agent","role":"contributor"}),
+        json!({"type":"agent","username":"alice","agent_name":"Second agent","agent_id":second_id,"role":"contributor"}),
     );
     assert_eq!(
         walk(&server, &agent, &members_path(), "2", 99).await,
@@ -439,8 +444,8 @@ async fn list_space_members_includes_agents_with_capped_roles() {
 async fn list_space_members_omits_person_when_account_was_removed_from_users_file() {
     let (server, owner) = setup().await;
     let bob = login(&server, "bob").await;
-    let agent = authorize_for(&server, &bob, "Bob agent").await;
     add(&server, &owner, "bob", "contributor").await;
+    let agent = authorize_for(&server, &bob, "Bob agent").await;
     create_space(&server, &owner, "Second team", "Shared work").await;
     let response = request(
         &server,
@@ -462,7 +467,7 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
         );
     }
     assert_member_list_unauthorized(&server, &bob, "cli_sign_in.ended").await;
-    assert_member_list_unauthorized(&server, &agent, "auth.unauthorized").await;
+    assert_member_list_unauthorized(&server, &agent, "agent_sign_in.ended").await;
     assert_problem(
         mutation(&server, &owner, Method::POST, "bob", "viewer").await,
         StatusCode::CONFLICT,
@@ -478,7 +483,14 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
         list(&server, &bob, &namespace_path("/spaces")).await,
         json!([])
     );
-    assert_eq!(list(&server, &bob, &agents_path()).await, json!([]));
+    assert!(
+        list(&server, &bob, &agents_path())
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["state"] == "disconnected")
+    );
     let owner = server.tokens().await;
     assert_target_role(&server, &owner, "alice", "owner").await;
     assert_hidden_space(&server, &bob).await;
@@ -525,12 +537,24 @@ async fn assert_hidden_space(server: &Server, tokens: &Value) {
     for key in ["team", "missing"] {
         for suffix in ["", "/members"] {
             let path = format!("{}{suffix}", namespace_space_path(key));
+            let removed_agent = key == "team"
+                && decode_claims(tokens["access_token"].as_str().unwrap())["kind"]
+                    == "agent_sign_in";
+            let (status, code) = if removed_agent {
+                (StatusCode::FORBIDDEN, "agent.disconnected")
+            } else {
+                (StatusCode::NOT_FOUND, "not_found.generic")
+            };
             let problem = assert_problem(
                 request(server, tokens, Method::GET, &path, Value::Null).await,
-                StatusCode::NOT_FOUND,
-                "not_found.generic",
+                status,
+                code,
             )
             .await;
+            if removed_agent {
+                assert!(problem["detail"].as_str().unwrap().contains("Team"));
+                continue;
+            }
             if let Some(expected) = &expected {
                 assert_eq!(&problem, expected);
             } else {
@@ -554,7 +578,7 @@ async fn assert_roster_cursors(server: &Server, owner: &Value, agent: &Value) {
     create_space(server, owner, "Second team", "Shared work").await;
     let second = format!("{}/members", namespace_space_path("second-team"));
     let second_roster = list(server, owner, &second).await;
-    assert_eq!(second_roster.as_array().unwrap().len(), 3);
+    assert_eq!(second_roster.as_array().unwrap().len(), 1);
     assert!(
         second_roster
             .as_array()

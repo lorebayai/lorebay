@@ -124,7 +124,8 @@ async function consentPageContent({ token }: { token?: string }) {
   const prompt = consentRequest(record);
   const allowed = record.tenant ? [record.tenant] : (record.namespaces ?? []);
   if (!prompt || allowed.length === 0) return <ConsentView state="lapsed" />;
-  const choosePosts = record.posts_set_by !== "tool";
+  const choosePosts =
+    record.kind === "first_sign_in" && record.posts_set_by !== "tool";
   return (
     <ConsentClient
       request={prompt}

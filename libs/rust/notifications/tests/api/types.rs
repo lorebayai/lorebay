@@ -25,6 +25,8 @@ use crate::helpers::{
 use crate::inbox::{inbox_query, only_update, project};
 use crate::pipeline::{Directory, account_event, commit_part};
 
+mod auth_notices;
+
 const TENANT: Uuid = Uuid::from_u128(900);
 const SPACE: Uuid = Uuid::from_u128(901);
 const HARBOR: Uuid = Uuid::from_u128(902);
@@ -32,6 +34,7 @@ const SAM: Uuid = Uuid::from_u128(903);
 const LARK: Uuid = Uuid::from_u128(904);
 const PAT: Uuid = Uuid::from_u128(905);
 const TOKEN: Uuid = Uuid::from_u128(906);
+const SIGN_IN: Uuid = Uuid::from_u128(907);
 const LARK_ACCOUNT: Uuid = Uuid::from_u128(1);
 const PAT_ACCOUNT: Uuid = Uuid::from_u128(2);
 const PREFIXED_BASE: &str = "https://lorebay.example.com/team/";
@@ -104,7 +107,7 @@ async fn spaces_removed_renders_from_kept_facts_when_space_name_is_gone() -> Res
         commit_part(&db.database, &producer, &events[0], &read, None).await?;
 
         let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
-        let text = render(&directory, &row, Some(LARK)).await?;
+        let text = render(&directory, &row, Some((LARK_ACCOUNT, LARK))).await?;
         assert_eq!(
             text.lines,
             ["You were removed from Annual plans by Sam"],
@@ -336,6 +339,7 @@ async fn agents_new_sign_in_writes_update_and_one_intent() -> Result<()> {
             "New sign-in for Harbor: inkwell_cli in Acme at 10:02 Berlin time on December 4, 2026.",
             "a verified tool carries no warning"
         );
+        auth_notices::check(db).await?;
         Ok(())
     })
     .await
@@ -554,7 +558,7 @@ fn tokens_stopped_words_each_reason_code() -> Result<()> {
 fn types_read_nothing_when_required_field_is_missing() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
     let mut sign_in = sign_in_event(true)?;
-    sign_in.metadata.remove("tool");
+    sign_in.refs.record = None;
     let mut token = token_event(Some("left_org"))?;
     token.tenant_id = None;
     let mut task = task_event("task.canceled", "CancelTask", None)?;
@@ -569,8 +573,6 @@ fn types_read_nothing_when_required_field_is_missing() -> Result<()> {
     entry.refs.space_id = Some(SPACE);
     let mut disconnect = disconnect_event(None, None)?;
     disconnect.refs.record = None;
-    let mut blank_tool = sign_in_event(true)?;
-    blank_tool.metadata.insert("tool".into(), json!("  "));
     let mut blank_task = task_event("task.canceled", "CancelTask", None)?;
     blank_task.refs.record = Some(record("task", Uuid::now_v7(), Some(" ")));
     let mut blank_entry = entry.clone();
@@ -588,7 +590,6 @@ fn types_read_nothing_when_required_field_is_missing() -> Result<()> {
         space,
         entry,
         disconnect,
-        blank_tool,
         blank_task,
         blank_entry,
     ] {
@@ -613,7 +614,11 @@ fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
         ("tasks.failed", &["space_id", "agent_id"], &["task_key"]),
         ("tasks.canceled", &["space_id", "agent_id"], &["task_key"]),
         ("knowledge.out_of_date", &["space_id"], &["entry_key"]),
-        ("agents.new_sign_in", &["agent_id", "tenant_id"], &["tool"]),
+        (
+            "agents.new_sign_in",
+            &["agent_id", "tenant_id", "sign_in_id"],
+            &[],
+        ),
         ("agents.disconnected", &["agent_id"], &[]),
         ("tokens.stopped", &["token_id", "tenant_id"], &[]),
         (
@@ -712,7 +717,7 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
         "spaces.added" | "spaces.removed" => ids(&["space_id"]),
         "tasks.failed" | "tasks.canceled" => ids(&["space_id", "agent_id"]),
         "knowledge.out_of_date" => ids(&["space_id"]),
-        "agents.new_sign_in" => ids(&["agent_id", "tenant_id"]),
+        "agents.new_sign_in" => ids(&["agent_id", "tenant_id", "sign_in_id"]),
         "agents.disconnected" => ids(&["agent_id"]),
         "requests.waiting" | "requests.reminder" => ids(&["request_id", "tenant_id"]),
         _ => ids(&["token_id", "tenant_id"]),
@@ -720,7 +725,6 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
     for (name, value) in [
         ("task_key", json!("T-38")),
         ("entry_key", json!("launch-notes")),
-        ("tool", json!("inkwell_cli")),
         ("at", json!(AT)),
         ("verified", json!(true)),
         ("kind", json!("question")),
@@ -730,7 +734,7 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
             (key, name),
             ("tasks.failed" | "tasks.canceled", "task_key")
                 | ("knowledge.out_of_date", "entry_key")
-                | ("agents.new_sign_in", "tool" | "at" | "verified")
+                | ("agents.new_sign_in", "at" | "verified")
                 | ("requests.waiting", "kind" | "trigger")
                 | ("requests.reminder", "kind" | "at")
         ) {
@@ -830,6 +834,7 @@ fn directory_names() -> BTreeMap<Uuid, String> {
         (TENANT, "Acme".into()),
         (SPACE, "Annual plans".into()),
         (HARBOR, "Harbor".into()),
+        (SIGN_IN, "inkwell_cli".into()),
         (SAM, "Sam".into()),
         (LARK, "Lark".into()),
         (TOKEN, "Inkwell laptop".into()),
@@ -885,7 +890,7 @@ async fn assert_no_email(db: &TestDatabase, reason: &str) -> Result<()> {
 async fn render(
     directory: &Directory,
     row: &InboxUpdate,
-    kept_for: Option<Uuid>,
+    kept_for: Option<(Uuid, Uuid)>,
 ) -> Result<RenderedText> {
     let ids: Vec<_> = directory
         .names
@@ -895,16 +900,18 @@ async fn render(
         .copied()
         .collect();
     let mut names = directory.names(&ids).await?;
-    if let Some(person) = kept_for {
+    if let Some((account, person)) = kept_for {
         let reader = NotificationReader::builder()
-            .account_id(LARK_ACCOUNT)
+            .account_id(account)
             .tenant_id(row.tenant_id)
             .person_id(Some(person))
             .build();
         let kept = directory.moment_facts(&reader, &[row.event_id]).await?;
-        names = with_moment_facts(names, kept.get(&row.event_id));
+        names = with_moment_facts(&row.type_key, names, kept.get(&row.event_id));
     }
-    let slugs = directory.namespace_slugs(&[TENANT]).await?;
+    let slugs = directory
+        .namespace_slugs(&row.tenant_id.into_iter().collect::<Vec<_>>())
+        .await?;
     TypeRegistry::new(core_types())?
         .render(
             &row.type_key,
@@ -981,12 +988,13 @@ fn sign_in_event(verified: bool) -> Result<Event> {
     let mut event = moment(
         "agent_sign_in.created",
         "SignInAgent",
-        metadata(json!({"tool": "inkwell_cli", "verified": verified}))?,
+        metadata(json!({"verified": verified}))?,
     )?;
     event.tenant_id = Some(TENANT);
     event.recipients = vec![LARK];
     event.refs = Refs::builder()
-        .record(Some(record("agent", HARBOR, None)))
+        .record(Some(record("agent_sign_in", SIGN_IN, None)))
+        .outermost(Some(record("agent", HARBOR, None)))
         .build();
     Ok(event)
 }

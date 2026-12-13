@@ -1,10 +1,18 @@
-use super::people::people_names;
 use std::slice::from_ref;
 
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set, SqlErr};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
+use super::id::primary_key;
+use super::key::{KeyKind, format_key};
+use super::people::people_names;
+use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
+use super::time::now_millis;
+use super::{
+    KnowledgeChanges, KnowledgeError, KnowledgeInputError, KnowledgeTarget, NewKnowledgeEntry,
+    VersionedKnowledgeTarget,
+};
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{space, space_knowledge as entry, space_knowledge_version as version};
 use crate::operation::OperationAccess;
@@ -13,15 +21,6 @@ use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, SpaceRe
 use crate::{
     CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, Write,
     WriteOperation,
-};
-
-use super::id::primary_key;
-use super::key::{KeyKind, format_key};
-use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
-use super::time::now_millis;
-use super::{
-    KnowledgeChanges, KnowledgeError, KnowledgeInputError, KnowledgeTarget, NewKnowledgeEntry,
-    VersionedKnowledgeTarget,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -597,11 +596,11 @@ async fn entry_in_space(
         .target(&space.space.id.to_string(), target, false)
         .await?
         .ok_or(KnowledgeError::NotFound)?;
-    if entry.deleted_at.is_some() && caller.agent_name.is_some() {
+    if entry.deleted_at.is_some() && caller.is_agent() {
         return Err(KnowledgeError::NotFound);
     }
     if entry.latest_version.is_none() {
-        if entry.deleted_at.is_some() || caller.agent_name.is_some() {
+        if entry.deleted_at.is_some() || caller.is_agent() {
             return Err(KnowledgeError::NotFound);
         }
         return Ok(KnowledgeEntry {
@@ -680,7 +679,7 @@ async fn visible_entry<C: sea_orm::ConnectionTrait>(
         .target(space_id, target, false)
         .await?
         .is_some_and(|entry| {
-            if caller.agent_name.is_some() {
+            if caller.is_agent() {
                 entry.deleted_at.is_none() && entry.latest_version.is_some()
             } else {
                 entry.latest_version.is_some() || entry.deleted_at.is_none()

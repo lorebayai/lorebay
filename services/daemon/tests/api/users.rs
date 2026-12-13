@@ -312,8 +312,10 @@ async fn assert_readded_bob_cancels_old_task(
         json!({"reason":"Finished elsewhere"}),
     )
     .await;
-    assert_eq!(canceled.status(), StatusCode::OK);
-    assert_eq!(canceled.json::<Value>().await.unwrap()["person"], "bob");
+    assert_eq!(canceled.status(), StatusCode::CONFLICT);
+    let retained = read(server, &bob, task["key"].as_str().unwrap()).await;
+    assert_eq!(retained["person"], "bob");
+    assert_eq!(retained["state"], "canceled");
     let listed = walk(server, &owner, people, "1", 99).await;
     assert_eq!(listed.len(), 2);
     assert!(listed.contains(&json!({"id": bob_id, "username": "bob"})));
@@ -563,8 +565,9 @@ fn assert_credential_constraints(catalog: &SchemaCatalog) {
         "device_sign_in_request",
     ] {
         let clauses = &catalog[&format!("{table}:f")];
-        assert!(
+        assert_eq!(
             clauses.contains(&"FOREIGNKEY(account_id)REFERENCESaccount(id)".to_owned()),
+            table != "agent_sign_in",
             "{table}: {clauses:?}"
         );
         assert!(

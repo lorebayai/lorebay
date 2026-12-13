@@ -210,6 +210,7 @@ async fn render_removal(
     let kept = directory.moment_facts(&reader, &[row.event_id]).await?;
     let mut context = render_context()?;
     context.names = with_moment_facts(
+        &row.type_key,
         directory.names(&[tenant, actor]).await?,
         kept.get(&row.event_id),
     );

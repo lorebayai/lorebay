@@ -7,10 +7,15 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    #[sea_orm(unique_key = "member_space_account")]
+    #[sea_orm(unique_key = "member_space_agent_key")]
     pub space_id: Uuid,
-    #[sea_orm(unique_key = "member_space_account")]
     pub account_id: Uuid,
+    #[sea_orm(unique_key = "member_space_agent_key")]
+    pub agent_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub agent_name: Option<String>,
+    #[sea_orm(column_type = "Text")]
+    pub state: String,
     #[sea_orm(column_type = "Text")]
     pub role: String,
     pub created_at: DateTimeWithTimeZone,
@@ -27,6 +32,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Space,
+    #[sea_orm(has_many = "super::space_agent_approval::Entity")]
+    SpaceAgentApproval,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "Column::AccountId",
@@ -40,6 +47,12 @@ pub enum Relation {
 impl Related<super::space::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Space.def()
+    }
+}
+
+impl Related<super::space_agent_approval::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceAgentApproval.def()
     }
 }
 

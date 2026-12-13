@@ -81,6 +81,7 @@ pub trait Entitlements: Send + Sync {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Allowance {
     Allowed,
+    Hold(Vec<String>),
     Refused(Refusal),
 }
 
@@ -109,7 +110,7 @@ pub struct FreedBytes {
     /// The person, or the sponsor of the agent that stored it.
     pub person_id: String,
     #[builder(default = None)]
-    pub agent_name: Option<String>,
+    pub agent_id: Option<Uuid>,
 }
 
 /// A limit that binds a tenant or a space, as a limit line shows it.
@@ -352,7 +353,19 @@ impl SpaceSettings {
 fn creates_space(operation: WriteOperation) -> bool {
     match operation {
         WriteOperation::CreateSpace => true,
-        WriteOperation::AddCheckpoint
+        WriteOperation::BindAgentSession
+        | WriteOperation::CreateAgentSignIn
+        | WriteOperation::DeclineAgent
+        | WriteOperation::DeleteExpiredConsentHandOffs
+        | WriteOperation::DisconnectAgent
+        | WriteOperation::DisconnectSignIn
+        | WriteOperation::JoinSpace
+        | WriteOperation::MarkUnusedAgentSignIn
+        | WriteOperation::OkAgent
+        | WriteOperation::RemoveAgent
+        | WriteOperation::RotateJoinCode
+        | WriteOperation::WithdrawPersonRequest
+        | WriteOperation::AddCheckpoint
         | WriteOperation::AddMember
         | WriteOperation::AddPerson
         | WriteOperation::ApprovePersonRequest

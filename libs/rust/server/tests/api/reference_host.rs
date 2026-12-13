@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::reference_host::{
-    DEVICE, body, foreign_person, namespace, start, start_with_provider, start_with_sign_up,
+    DEVICE, body, caller_token, foreign_person, namespace, start, start_with_provider,
+    start_with_sign_up,
 };
 
 const EXPECTED_HOST_ROUTES: &[&str] = &["POST /v1/ref/orgs", "POST /v1/ref/orgs/{org}/people"];
@@ -415,10 +416,7 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
         .await?;
     problem(response, StatusCode::FORBIDDEN, "ref.space_frozen").await?;
     assert_eq!(read(server, &space_path, &owner.browser).await?, before);
-    let agent = server
-        .host
-        .mint_token(owner, org, AuthKind::AgentSignIn)
-        .await?;
+    let agent = caller_token(server, owner, org, AuthKind::AgentSignIn).await?;
     call_isolation_tool(server, org, &agent, "list_spaces", json!({})).await?;
     Ok(())
 }

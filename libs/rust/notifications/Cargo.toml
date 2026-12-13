@@ -40,6 +40,7 @@ url = { workspace = true, features = ["serde"] }
 uuid = { workspace = true, features = ["serde", "v7"] }
 
 [dev-dependencies]
+lorebay-audit.workspace = true
 lorebay-core = { workspace = true, features = ["sqlite"] }
 lorebay-database = { workspace = true, features = ["sqlite"] }
 lorebay-live.workspace = true

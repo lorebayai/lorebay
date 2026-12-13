@@ -19,8 +19,7 @@ pub struct Model {
     pub base_display_name: Option<String>,
     pub clear_display_name: bool,
     pub revision: i64,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub reviser_agent_name: Option<String>,
+    pub reviser_agent_id: Option<Uuid>,
     pub revised_by: Option<Uuid>,
     pub revised_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
@@ -32,8 +31,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub new_content: Option<String>,
     pub requested_by: Uuid,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub requester_agent_name: Option<String>,
+    pub requester_agent_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub status: String,
     pub decided_by: Option<Uuid>,

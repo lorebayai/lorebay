@@ -1,10 +1,13 @@
+use crate::helpers::Server;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
+use crate::helpers::join_agent_in_space;
+use crate::helpers::named_agent_id;
 use crate::helpers::{
     NEWEST_VERSION, assert_problem, authorize_for, call, call_error, call_version, create_space,
     initialize, list_page, login, millis, namespace_path, namespace_space_path, request, task_key,
-    with_message, with_millis,
+    two_people, with_message, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -60,6 +63,8 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
     let (server, person, agent) = tasks::setup().await;
     create_space(&server, &person, "Second", "Second team").await;
     create_space(&server, &person, "Third", "Third team").await;
+    join_agent_in_space(&server, &person, &agent, "second", "Research agent").await;
+    join_agent_in_space(&server, &person, &agent, "third", "Research agent").await;
     let mut rows = Vec::new();
     let mut arguments = json!({"page_size":1});
     loop {
@@ -104,8 +109,46 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one zero-agent MCP join and task creation flow"
+)]
 async fn call_create_task_returns_task_id_and_key() {
-    let (server, person, agent) = tasks::setup().await;
+    let server = two_people().await;
+    let person = server.tokens().await;
+    create_space(&server, &person, "Team", "Shared work").await;
+    let client = server.register_client("Research agent").await;
+    let code = server.approve_code(&client).await;
+    let response = server.exchange_code(&client, &code).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let agent: Value = response.json().await.unwrap();
+    let empty = call(&server, &agent, "get_session_start", json!({})).await;
+    assert!(empty["connection"].is_string());
+    assert!(empty.get("agent").is_none());
+    let refused = call_error(
+        &server,
+        &agent,
+        "create_task",
+        json!({"space_id":server.space_id(),"title":"Unjoined"}),
+    )
+    .await;
+    assert_eq!(refused["code"], "agent.not_named");
+    let prompt = list_page(
+        &server,
+        &person,
+        &format!("{}/join-prompt", namespace_space_path(SPACE)),
+        &[],
+    )
+    .await;
+    let joined = call(
+        &server,
+        &agent,
+        "join_space",
+        json!({"name":"Research agent","code":prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(joined["outcome"], "done");
+    assert_eq!(joined["join"], "joined");
     let title = "Research #K-999";
     let created = call(
         &server,
@@ -132,13 +175,146 @@ async fn call_create_task_returns_task_id_and_key() {
         .await,
         tasks::mcp_task(task)
     );
+    assert_multi_agent_selection(&server, &person, &agent, &prompt, &joined).await;
     server.stop().await;
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one MCP foreign selection refusal and unbound multi-agent continuation"
+)]
+async fn assert_multi_agent_selection(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    prompt: &Value,
+    joined: &Value,
+) {
+    let invalid = call_error(
+        server,
+        agent,
+        "join_space",
+        json!({"name":"", "code":prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(invalid["code"], "validation.failed");
+    assert_eq!(
+        invalid["errors"],
+        json!([{"field":"name","code":"invalid","detail":"Invalid authorization parameter"}])
+    );
+    let foreign = authorize_for(server, person, "Uncarried identity").await;
+    let foreign_id = named_agent_id(server, &foreign).await;
+    for tool in ["get_session_start", "list_spaces"] {
+        let refused = call_error(server, agent, tool, json!({"agent_id":foreign_id})).await;
+        assert_eq!(refused["code"], "not_found.generic");
+        assert_eq!(
+            refused["message"],
+            "It doesn't exist or you don't have access."
+        );
+        assert_eq!(refused["errors"], json!([]));
+    }
+    let waiting = call(
+        server,
+        agent,
+        "join_space",
+        json!({"name":"Second carried identity","code":prompt["join_code"]}),
+    )
+    .await;
+    let short = waiting["short_link"]
+        .as_str()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
+    let resolved = server
+        .internal(
+            Method::GET,
+            &format!("/v1/namespaces/team/links/{short}"),
+            "127.0.0.1",
+        )
+        .bearer_auth(person["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resolved.status(), StatusCode::OK);
+    let resolved: Value = resolved.json().await.unwrap();
+    let accepted = server.internal(Method::POST, "/v1/namespaces/team/sign-ins", "127.0.0.1")
+        .bearer_auth(person["access_token"].as_str().unwrap()).json(&json!({"request":resolved["request"],"decision":"connect","name":"Second carried identity","posts":false})).send().await.unwrap();
+    assert_eq!(accepted.status(), StatusCode::OK);
+    assert_eq!(
+        call(server, agent, "get_session_start", json!({})).await["agents"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        call_error(
+            server,
+            agent,
+            "create_task",
+            json!({"space_id":server.space_id(),"title":"Unselected identity"})
+        )
+        .await["code"],
+        "agent.not_named"
+    );
+    let refused = call_error(
+        server,
+        agent,
+        "list_spaces",
+        json!({"agent_id":joined["agent"]["id"],"session_id":"é".repeat(129)}),
+    )
+    .await;
+    assert_eq!(refused["code"], "validation.failed");
+    assert_eq!(
+        refused["errors"],
+        json!([{"field":"session_id","code":"too_long","detail":"A session key must be at most 256 UTF-8 bytes."}])
+    );
+    assert_eq!(
+        refused["message"],
+        "A session key must be at most 256 UTF-8 bytes."
+    );
+    let refused = call_error(
+        server,
+        agent,
+        "join_space",
+        json!({"name":"Ignored key","code":prompt["join_code"],"session_id":"x".repeat(257)}),
+    )
+    .await;
+    assert_eq!(refused["code"], "validation.failed");
+    assert_eq!(
+        refused["errors"],
+        json!([{"field":"session_id","code":"too_long","detail":"A session key must be at most 256 UTF-8 bytes."}])
+    );
+    let response = request(
+        server,
+        agent,
+        Method::GET,
+        &namespace_path(&format!("/session-start?session_id={}", "x".repeat(257))),
+        Value::Null,
+    )
+    .await;
+    assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let selected = call(
+        server,
+        agent,
+        "get_session_start",
+        json!({"agent_id":joined["agent"]["id"]}),
+    )
+    .await;
+    assert_eq!(selected["agent"]["id"], joined["agent"]["id"]);
 }
 
 #[tokio::test]
 async fn call_add_checkpoint_returns_task_title() {
     let (server, person, agent) = tasks::setup().await;
     let peer = authorize_for(&server, &person, "Other agent in same party").await;
+    let author_id = named_agent_id(&server, &peer).await;
     for version in [NEWEST_VERSION, "2025-03-26", "2025-06-18", "2025-11-25"] {
         if version != NEWEST_VERSION {
             initialize(&server, &peer, version).await;
@@ -171,7 +347,7 @@ async fn call_add_checkpoint_returns_task_title() {
         let key = created["key"].as_str().unwrap();
         assert_eq!(
             with_millis(tasks::outline(&server, &person, key).await),
-            json!([{"time":result["time"], "agent_name":"Other agent in same party", "content":"Work recorded"}])
+            json!([{"time":result["time"], "agent_id":author_id,"agent_name":"Other agent in same party", "content":"Work recorded"}])
         );
         assert_eq!(
             millis(&tasks::read(&server, &person, key).await["last_activity_at"]),
@@ -255,8 +431,8 @@ async fn call_add_checkpoint_fails_when_task_id_does_not_exist() {
             "add_checkpoint",
             json!({"task_id":task["task_id"], "content":"Forbidden"})
         )
-        .await,
-        unknown
+        .await["code"],
+        "agent.disconnected"
     );
     assert_eq!(
         tasks::outline(&server, &person, &task_key(1)).await,
@@ -277,6 +453,7 @@ async fn call_add_checkpoint_fails_when_task_belongs_to_another_party() {
         "task.not_found"
     );
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
+    join_agent_in_space(&server, &bob, &bob_agent, server.space_id(), "Bob agent").await;
     assert_eq!(
         call_error(&server, &bob_agent, "add_checkpoint", arguments).await["code"],
         "space.permission_required"
@@ -357,12 +534,13 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
 #[tokio::test]
 async fn call_get_task_returns_outline_page_when_requested() {
     let (server, person, agent) = tasks::setup().await;
+    let author_id = named_agent_id(&server, &agent).await;
     let task = tasks::create(&server, &agent, SPACE, "Paged checkpoints").await;
     let mut expected = Vec::new();
     for content in ["First", "Second", "Third", "Fourth", "Fifth"] {
         let added = tasks::append(&server, &agent, &task, content).await;
         expected.push(
-            json!({"time":millis(&added["time"]), "agent_name":"Research agent", "content":content}),
+            json!({"time":millis(&added["time"]), "agent_id":author_id,"agent_name":"Research agent", "content":content}),
         );
     }
     let mut arguments = json!({"task_id":task["task_id"], "include_outline":true, "page_size":2});

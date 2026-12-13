@@ -1,6 +1,6 @@
 use axum::Router;
 use axum::extract::FromRef;
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{MethodRouter, delete, get, patch, post};
 use lorebay_http::idempotency_layer;
 
 use crate::AuthState;
@@ -16,6 +16,39 @@ where
     Router::new()
         .route("/namespaces", get(namespaces::list))
         .route("/namespaces/{namespace}/agents", get(agents::list))
+        .route("/namespaces/{namespace}/agents/{agent}", get(agents::read))
+        .route(
+            "/namespaces/{namespace}/sign-ins",
+            get(agents::list_sign_ins),
+        )
+        .route(
+            "/namespaces/{namespace}/sign-ins/{sign_in}",
+            get(agents::read_sign_in),
+        )
+        .route(
+            "/namespaces/{namespace}/session-start",
+            get(agents::session_start),
+        )
+        .route(
+            "/namespaces/{namespace}/agents/{agent}/session-start",
+            get(agents::agent_session_start),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/join",
+            post(agents::join),
+        )
+        .route(
+            "/namespaces/{namespace}/agents/{agent}/ok",
+            post(agents::approve),
+        )
+        .route(
+            "/namespaces/{namespace}/agents/{agent}/decline",
+            post(agents::decline),
+        )
+        .route(
+            "/namespaces/{namespace}/sign-ins/{sign_in}/disconnect",
+            post(agents::disconnect_sign_in),
+        )
         .route(
             "/namespaces/{namespace}/agents/{agent}/disconnect",
             post(agents::disconnect),
@@ -60,8 +93,17 @@ where
         .layer(idempotency_layer())
 }
 
-/// Internal-only consent routes, mounted behind the `oauth` release gate.
-pub fn consent_routes<S>() -> Router<S>
+/// The internal consent POST, for Hosts sharing its path with connection reads.
+pub fn consent_decision_route<S>() -> MethodRouter<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    post(authorization::create_sign_in).layer(idempotency_layer())
+}
+
+/// Internal consent request reads; Hosts mount the decision's POST separately when sharing its path.
+pub fn consent_request_routes<S>() -> Router<S>
 where
     AuthState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
@@ -72,8 +114,12 @@ where
             get(authorization::get_sign_in_request),
         )
         .route(
-            "/namespaces/{namespace}/sign-ins",
-            post(authorization::create_sign_in),
+            "/me/sign-in-requests/{request}",
+            get(authorization::get_hand_off_request),
+        )
+        .route(
+            "/namespaces/{namespace}/links/{token}",
+            get(authorization::get_link),
         )
         .layer(idempotency_layer())
 }

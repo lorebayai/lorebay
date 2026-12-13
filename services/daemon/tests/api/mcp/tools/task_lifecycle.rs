@@ -13,6 +13,7 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
     let (server, person, agent) = tasks::setup().await;
     for final_state in ["done", "failed", "canceled"] {
         let task = tasks::create(&server, &agent, SPACE, "Work through outcome").await;
+        assert_session_work(&server, &agent, &task).await;
         let mut changed = transition(
             &server,
             &agent,
@@ -128,8 +129,8 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
 async fn claim_task_moves_planned_task_and_release_restores_planner() {
     let (server, person, agent) = tasks::setup().await;
     let bob = login(&server, "bob").await;
-    let other = authorize_for(&server, &bob, "Bob worker").await;
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
+    let other = authorize_for(&server, &bob, "Bob worker").await;
     let response = request(
         &server,
         &person,
@@ -331,8 +332,8 @@ async fn assert_non_holder_refusals(server: &Server, peer: &Value, task: &Value)
 async fn claim_task_refuses_viewer_and_person_cancels_planned_task() {
     let (server, person, agent) = tasks::setup().await;
     let bob = login(&server, "bob").await;
-    let viewer = authorize_for(&server, &bob, "Viewer agent").await;
     tasks::space_member(&server, &person, Method::POST, "viewer").await;
+    let viewer = authorize_for(&server, &bob, "Viewer agent").await;
     let task = call(
         &server,
         &agent,
@@ -469,4 +470,113 @@ async fn assert_waiting_request_appends(
     );
     let requests = list_page(server, person, &requests_path(), &[]).await;
     assert_eq!(requests["items"].as_array().unwrap().len(), 1);
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one session aggregate with API-created task, checkpoint, file, claimable work and request"
+)]
+async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
+    call(
+        server,
+        agent,
+        "add_checkpoint",
+        json!({"task_id":task["task_id"],"content":"Session progress"}),
+    )
+    .await;
+    let store = call(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"session.txt","description":"Session evidence","size":8})).await;
+    upload_ok(server, agent, &store, "The file").await;
+    call(
+        server,
+        agent,
+        "upload_file",
+        json!({"store_id":store["id"],"sent":8}),
+    )
+    .await;
+    let planned = call(
+        server,
+        agent,
+        "create_task",
+        json!({"space_id":server.space_id(),"title":"Claimable session work","planned":true}),
+    )
+    .await;
+    let pending = call(server, agent, "create_request", json!({"task_id":task["task_id"],"action":"create","path":format!("session-{}",task["key"].as_str().unwrap()),"summary":"Session question","content":"Pending session decision"})).await;
+    let held = call(
+        server,
+        agent,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    let web = with_millis(
+        list_page(
+            server,
+            agent,
+            &format!("{}/{}", tasks_path(), task["key"].as_str().unwrap()),
+            &[("include_outline", "true")],
+        )
+        .await,
+    );
+    let claimable = call(
+        server,
+        agent,
+        "list_tasks",
+        json!({"space_id":server.space_id(),"claimable":true}),
+    )
+    .await;
+    let requests =
+        with_millis(list_page(server, agent, &requests_path(), &[("status", "pending")]).await);
+    let start = call(server, agent, "get_session_start", json!({})).await;
+    assert!(start.get("spaces_next_cursor").is_none());
+    assert_eq!(start["agent"]["id"], held["holder_id"]);
+    assert_eq!(start["binding"]["agent"], held["holder_id"]);
+    let work = start["work"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["space"] == server.space_id())
+        .unwrap();
+    let row = work["tasks"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["task"]["task_id"] == task["task_id"])
+        .unwrap();
+    let mut expected = web.clone();
+    let object = expected.as_object_mut().unwrap();
+    object.remove("space");
+    object.remove("outline");
+    object.remove("files");
+    object.remove("results");
+    assert_eq!(row["task"], expected);
+    assert_eq!(row["space"], web["space"]);
+    assert_eq!(row["checkpoints"], web["outline"]);
+    assert_eq!(row["files"], web["files"]);
+    assert_eq!(
+        row["checkpoints"]["items"][0]["content"],
+        "Session progress"
+    );
+    assert_eq!(row["files"][0]["file_name"], "session.txt");
+    assert_eq!(work["claimable"]["items"], claimable["data"]);
+    assert!(
+        work["claimable"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["task_id"] == planned["task_id"])
+    );
+    assert_eq!(work["requests"]["items"], requests["items"]);
+    assert!(
+        work["requests"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == pending["id"])
+    );
+    assert!(work["tasks"]["next_cursor"].is_null());
+    assert!(work["claimable"]["next_cursor"].is_null());
+    assert!(work["requests"]["next_cursor"].is_null());
+    for future in ["goals", "bearings", "rules", "map"] {
+        assert!(start.get(future).is_none());
+    }
 }

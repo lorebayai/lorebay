@@ -1,6 +1,9 @@
+pub(crate) mod agent_approval_departure;
+pub use agent_departure::*;
 pub use agent_file_input::*;
 pub use agent_file_stores::*;
 pub use agent_files::*;
+pub use agent_members::*;
 pub use id::{decode_task_id, encode_task_id};
 pub use knowledge::*;
 pub use knowledge_error::*;
@@ -56,14 +59,24 @@ pub enum CliSignInEndReason {
 pub enum CallerError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error("This agent is disconnected. Join again with a new tool connection.")]
+    AgentDisconnected,
+    #[error("Not found")]
+    AgentNotFound,
+    #[error("Choose an agent with get_session_start before calling this operation.")]
+    AgentNotNamed,
     #[error("An agent is required")]
     AgentRequired,
+    #[error("This tool connection ended: {reason}. Connect the tool again.")]
+    AgentSignInEnded { reason: String },
     #[error("{}", format_cli_sign_in_ended(device, *reason, host))]
     CliSignInEnded {
         device: String,
         reason: CliSignInEndReason,
         host: String,
     },
+    #[error("A session key must be at most 256 UTF-8 bytes.")]
+    InvalidSession,
     #[error("A person is required")]
     PersonRequired,
     /// The caller policy's or Entitlements' refusal.
@@ -91,9 +104,14 @@ impl CallerError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::AccountDeleted => CALLER_ACCOUNT_DELETED_CODE,
-            Self::AgentRequired => "auth.agent_required",
+            Self::AgentRequired => "task.agent_only",
+            Self::AgentDisconnected => "agent.disconnected",
+            Self::AgentNotNamed => "agent.not_named",
+            Self::AgentNotFound => "not_found.generic",
+            Self::AgentSignInEnded { .. } => "agent_sign_in.ended",
             Self::CliSignInEnded { .. } => CLI_SIGN_IN_ENDED_CODE,
             Self::PersonRequired => "caller.person_only",
+            Self::InvalidSession => "validation.failed",
             Self::Refused(refusal) => refusal.code,
             Self::SessionEnded => SESSION_ENDED_CODE,
         }
@@ -151,3 +169,17 @@ mod tenant_input;
 mod tenants;
 mod time;
 mod waiting_requests;
+
+mod agent_members;
+
+mod agent_departure;
+
+mod agent_names;
+
+/// Validates the optional opaque session key before a transport selects or drops it.
+pub fn validate_agent_session_key(session: Option<&str>) -> Result<(), CallerError> {
+    if session.is_some_and(|key| key.len() > 256) {
+        return Err(CallerError::InvalidSession);
+    }
+    Ok(())
+}

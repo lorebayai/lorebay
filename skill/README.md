@@ -57,13 +57,19 @@ marketplace was added at; when the server moves to another release, run
 install the plugin as above. Remove an older install's links,
 `~/.claude/skills/lorebay` and `~/.agents/skills/lorebay`, or the skill loads
 twice. `--no-browser` on either `mcp login` prints the authorization link only.
-On Lorebay's authorization page, sign in, consent and name the agent, such as
-`Claude Code (home)`. Authorizing the same harness again suggests the same name:
-pick another, or replace the old sign-in and keep the name.
-`lorebay agent revoke '<name>'` ends one. When the harness says `lorebay` needs
-authentication, run `mcp login lorebay` again: until then no work is recorded,
-and the agent says so only if the harness loads the skill, which Codex was seen
-to skip in that state. When more than 30 days, the server's default, pass
+On Lorebay's authorization page, sign in and confirm the tool connection.
+Give the agent its name and the output of `lorebay space join-prompt <space>`.
+The agent calls `join_space`; another connection or another agent on the same
+connection asks for sponsor consent through a browser link. Required space
+and Host approvals must all pass before work starts. `get_session_start`
+selects a carried agent when a connection carries several.
+
+`lorebay agent list` supplies stable IDs. `agent disconnect <agent-id>` ends
+a named agent; `agent disconnect-sign-in <sign-in-id>` ends one connection
+after its preview. History remains readable. When the harness needs
+authentication, run `mcp login lorebay` again, then complete the join's consent
+for that connection before recording work.
+When more than 30 days, the server's default, pass
 between `claude mcp add` and the first authorization, the server has dropped the
 unused client registration: run `claude mcp remove --scope user lorebay` and add
 the server again.

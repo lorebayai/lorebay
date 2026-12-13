@@ -3,19 +3,18 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::TenantError;
 use lorebay_database::Database;
-use lorebay_types::{Secret, now_millis, sha256_hex};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait};
+use lorebay_types::{Clock, Secret, sha256_hex, unix_millis};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::access::{AccessError, account_has_active_person, linked_person, lock_account_link};
-use super::authorization::validate_agent_name;
 use super::device_sign_in::{DeviceError, exchange_device_code};
 use super::oauth_client::RegisteredClientMetadata;
 use super::person_sign_in::{
     LoginError, RefreshTransport, Tokens, issue_tokens, new_refresh_token, refresh_with_transport,
-    sign_in_expiry, token_audiences,
+    token_audiences,
 };
 use super::primary_key;
 use super::tenant_deletion::end_agent_sign_ins;
@@ -54,8 +53,6 @@ impl TokenGrant {
 pub(crate) enum TokenError {
     #[error("This account was deleted.")]
     AccountDeleted,
-    #[error("Agent name is already taken")]
-    AgentNameTaken,
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
@@ -91,6 +88,7 @@ pub(crate) struct TokenRefresh {
 impl From<AccessError> for TokenError {
     fn from(error: AccessError) -> Self {
         match error {
+            AccessError::AgentEnded(_) => Self::InvalidGrant,
             AccessError::AccountDeleted => Self::AccountDeleted,
             AccessError::Database(error) => Self::Database(error),
             AccessError::Internal(error) => Self::Internal(error),
@@ -104,7 +102,8 @@ impl From<LoginError> for TokenError {
     fn from(error: LoginError) -> Self {
         match error {
             LoginError::AccountDeleted => Self::AccountDeleted,
-            LoginError::CliSignInEnded { .. }
+            LoginError::AgentSignInEnded { .. }
+            | LoginError::CliSignInEnded { .. }
             | LoginError::SessionEnded
             | LoginError::Unauthorized => Self::InvalidGrant,
             LoginError::Database(error) => Self::Database(error),
@@ -152,11 +151,11 @@ async fn exchange_code(
     let repository = OauthCodeRepository::builder()
         .connection(&transaction)
         .build();
-    let (code, client) = lock_code(&transaction, &input).await?;
+    let (code, client) = lock_code(&transaction, &input, state.clock.as_ref()).await?;
     check_target_tenant(code.tenant_id, input.target_tenant.as_deref())?;
-    let now = now_millis().map_err(anyhow::Error::from)?;
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     if code.exchanged_at.is_some() {
-        end_code_sign_in(&transaction, &code).await?;
+        end_code_sign_in(state, &transaction, &code, now).await?;
         database.commit_write(transaction).await?;
         return Err(TokenError::InvalidGrant);
     }
@@ -173,6 +172,7 @@ async fn exchange_code(
 async fn lock_code(
     transaction: &DatabaseTransaction,
     input: &CodeExchange,
+    clock: &dyn Clock,
 ) -> Result<(Code, oauth_client::Model), TokenError> {
     let repository = OauthCodeRepository::builder()
         .connection(transaction)
@@ -182,7 +182,7 @@ async fn lock_code(
         transaction,
         input,
         repository.read_by_hash(&hash).await?,
-        now_millis().map_err(anyhow::Error::from)?,
+        unix_millis(clock.now()).map_err(anyhow::Error::from)?,
     )
     .await?;
     if discovered.exchanged_at.is_none()
@@ -203,7 +203,7 @@ async fn lock_code(
     let scope = (discovered.account_id, discovered.tenant_id);
     let expected_sign_in = match discovered.agent_sign_in_id {
         Some(sign_in_id) => Some(sign_in_id),
-        None => match lock_savepoint_code(transaction, input, &hash, scope).await? {
+        None => match lock_savepoint_code(transaction, input, &hash, scope, clock).await? {
             SavepointCode::Locked(locked) => return Ok(*locked),
             SavepointCode::AlreadyExchanged(sign_in_id) => sign_in_id,
         },
@@ -215,7 +215,7 @@ async fn lock_code(
             .lock_for_update(sign_in_id)
             .await?;
     }
-    lock_checked_code(transaction, input, &hash, scope).await
+    lock_checked_code(transaction, input, &hash, scope, clock).await
 }
 
 enum SavepointCode {
@@ -228,9 +228,10 @@ async fn lock_savepoint_code(
     input: &CodeExchange,
     hash: &str,
     scope: (Uuid, Uuid),
+    clock: &dyn Clock,
 ) -> Result<SavepointCode, TokenError> {
     let attempt = transaction.begin().await?;
-    let (code, client) = match lock_checked_code(&attempt, input, hash, scope).await {
+    let (code, client) = match lock_checked_code(&attempt, input, hash, scope, clock).await {
         Ok(locked) => locked,
         Err(error) => {
             attempt.rollback().await?;
@@ -252,11 +253,12 @@ async fn lock_checked_code<C: ConnectionTrait>(
     input: &CodeExchange,
     hash: &str,
     (account_id, tenant_id): (Uuid, Uuid),
+    clock: &dyn Clock,
 ) -> Result<(Code, oauth_client::Model), TokenError> {
     let repository = OauthCodeRepository::builder()
         .connection(connection)
         .build();
-    let now = now_millis().map_err(anyhow::Error::from)?;
+    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
     checked_code(
         connection,
         input,
@@ -267,10 +269,6 @@ async fn lock_checked_code<C: ConnectionTrait>(
         now,
     )
     .await
-}
-
-fn validate_code_agent_name(code: &Code) -> Result<(), TokenError> {
-    validate_agent_name(&code.agent_name).map_err(|_| TokenError::InvalidGrant)
 }
 
 async fn create_agent(
@@ -302,7 +300,20 @@ async fn create_agent(
         account_id: Set(code.account_id),
         tenant_id: Set(code.tenant_id),
         oauth_client_id: Set(code.oauth_client_id),
-        name: Set(code.agent_name.clone()),
+        sponsor_person_id: Set(Uuid::parse_str(
+            &linked_person(transaction, code.account_id, &code.tenant_id.to_string())
+                .await?
+                .ok_or(TokenError::InvalidGrant)?
+                .id,
+        )
+        .map_err(anyhow::Error::from)?),
+        last_refused_name: Set(None),
+        first_used_at: Set(None),
+        last_used_at: Set(None),
+        unused_notified_at: Set(None),
+        ended_at: Set(None),
+        end_reason: Set(None),
+        end_actor_id: Set(None),
         tool_name: Set(client.client_name),
         tool_code: Set(metadata.software_id),
         software_version: Set(metadata.software_version),
@@ -312,18 +323,14 @@ async fn create_agent(
         posts: Set(code.posts.unwrap_or(false)),
         posts_source: Set(code.posts_source.clone()),
         refresh_token_hash: Set(sha256_hex(refresh_token.expose())),
-        refresh_expires_at: Set(stored_time(sign_in_expiry(state, now))?),
+        refresh_expires_at: Set(stored_time(state.agent_timers.deadline(now)?)?),
         created_at: Set(stored_time(now)?),
     };
     AgentSignInRepository::builder()
         .connection(transaction)
         .build()
         .insert(model)
-        .await
-        .map_err(|error| match error.sql_err() {
-            Some(SqlErr::UniqueConstraintViolation(_)) => TokenError::AgentNameTaken,
-            _ => TokenError::Database(error),
-        })?;
+        .await?;
     OAuthClientRepository::new(transaction)
         .mark_authorized(code.oauth_client_id, now)
         .await?;
@@ -369,11 +376,30 @@ async fn active_account(
 }
 
 async fn end_code_sign_in(
+    state: &AuthState,
     transaction: &DatabaseTransaction,
     code: &Code,
+    now: i64,
 ) -> Result<(), TokenError> {
     if let Some(id) = code.agent_sign_in_id {
-        end_agent_sign_ins(transaction, &[id]).await?;
+        let row = AgentSignInRepository::builder()
+            .connection(transaction)
+            .build()
+            .read_by_id(id)
+            .await?;
+        let ending = super::agent_ending::AgentEnding::new(now, "code_replayed", None);
+        if end_agent_sign_ins(transaction, &[id], ending.clone()).await? > 0
+            && let Some(row) = row
+        {
+            super::agent_notices::append_connection_notice(
+                &state.library,
+                transaction,
+                &row,
+                &ending,
+            )
+            .await
+            .map_err(anyhow::Error::from)?;
+        }
     }
     Ok(())
 }
@@ -404,9 +430,6 @@ async fn checked_code<C: ConnectionTrait>(
         || code.code_challenge != challenge
     {
         return Err(TokenError::InvalidGrant);
-    }
-    if code.exchanged_at.is_none() {
-        validate_code_agent_name(&code)?;
     }
     Ok((code, client))
 }

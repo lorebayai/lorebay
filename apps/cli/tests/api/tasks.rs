@@ -165,9 +165,11 @@ async fn task_cancel_cancels_task_named_by_task_id() {
         expected["state"] = json!("canceled");
         expected["state_reason"] = json!("Stopped");
         expected["holder"] = serde_json::Value::Null;
+        expected["holder_id"] = serde_json::Value::Null;
         expected["ended_at"] = json!(ended);
         expected["state_changed_by"] = json!(server.username);
         expected["state_changed_agent_name"] = serde_json::Value::Null;
+        expected["state_changed_agent_id"] = serde_json::Value::Null;
         expected["state_changed_at"] = json!(ended);
         assert_eq!(after, expected);
         if mode == "json" {
@@ -274,6 +276,8 @@ async fn task_cancel_fails_with_server_error_when_task_belongs_to_another_person
 async fn task_outline_prints_checkpoints_in_time_order() {
     let (server, space, agent) = task_context().await;
     let task = create_task(&server, &space, &agent, "Checkpoints").await;
+    let first_id =
+        read_task(&server, &space, task["key"].as_str().unwrap()).await["holder_id"].clone();
     let mut contents = vec!["**First**\n- detail\tcode\u{1b}[31m\r\u{7}\u{202e}".to_owned()];
     contents.extend((2..=26).map(|number| format!("Checkpoint {number}")));
     let mut times = vec![append_checkpoint(&server, &space, &task, &agent, &contents[0]).await];
@@ -283,8 +287,10 @@ async fn task_outline_prints_checkpoints_in_time_order() {
         times.push(append_checkpoint(&server, &space, &task, &peer, content).await);
     }
     assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
+    let peer_id =
+        read_task(&server, &space, task["key"].as_str().unwrap()).await["holder_id"].clone();
     let expected: Vec<_> = contents.iter().zip(&times).enumerate().map(|(index, (content, time))|
-        json!({"time":time,"agent_name":if index == 0 { "Task agent" } else { "Continuing agent" },"content":content})).collect();
+        json!({"time":time,"agent_id":if index == 0 { &first_id } else { &peer_id },"agent_name":if index == 0 { "Task agent" } else { "Continuing agent" },"content":content})).collect();
     for mode in ["human", "json"] {
         let (first, last) = task_pages(
             &server,

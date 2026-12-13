@@ -15,6 +15,7 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(person_request()).await?;
         manager.create_table(knowledge_proposal()).await?;
+        manager.create_table(agent_approval()).await?;
         manager.create_table(assignment()).await?;
         manager.create_table(rotation()).await?;
         manager.create_table(knowledge_version()).await?;
@@ -45,7 +46,7 @@ impl MigrationTrait for Migration {
                 SpacePersonRequest::Table,
                 [
                     SpacePersonRequest::RequestedBy,
-                    SpacePersonRequest::RequesterAgentName,
+                    SpacePersonRequest::RequesterAgentId,
                 ],
             ),
         ] {
@@ -62,11 +63,17 @@ fn person_request() -> TableCreateStatement {
         .col(uuid(SpacePersonRequest::SpaceId))
         .col(big_integer(SpacePersonRequest::Number))
         .col(uuid(SpacePersonRequest::RequestedBy))
-        .col(text_null(SpacePersonRequest::RequesterAgentName))
+        .col(uuid_null(SpacePersonRequest::RequesterAgentId))
         .col(uuid_null(SpacePersonRequest::FromTaskId))
         .col(uuid_null(SpacePersonRequest::OpenTaskId))
         .col(uuid_null(SpacePersonRequest::WaitsOn))
         .col(text(SpacePersonRequest::Status))
+        .col(text(SpacePersonRequest::Kind))
+        .col(text_null(SpacePersonRequest::Cause))
+        .check((
+            "space_person_request_kind_check",
+            Expr::col(SpacePersonRequest::Kind).is_in(["knowledge", "agent_join"]),
+        ))
         .col(uuid_null(SpacePersonRequest::DecidedBy))
         .col(timestamp_with_time_zone_null(SpacePersonRequest::DecidedAt))
         .col(timestamp_with_time_zone(SpacePersonRequest::CreatedAt))
@@ -83,23 +90,8 @@ fn person_request() -> TableCreateStatement {
                 .unique()
                 .col(SpacePersonRequest::OpenTaskId),
         )
-        .check(Expr::col(SpacePersonRequest::Status).is_in(["pending", "resolved"]))
-        .check(
-            Cond::any()
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpacePersonRequest::Status).eq("pending"))
-                        .add(Expr::col(SpacePersonRequest::DecidedAt).is_null())
-                        .add(Expr::col(SpacePersonRequest::DecidedBy).is_null()),
-                )
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpacePersonRequest::Status).eq("resolved"))
-                        .add(Expr::col(SpacePersonRequest::DecidedAt).is_not_null())
-                        .add(Expr::col(SpacePersonRequest::DecidedBy).is_not_null())
-                        .add(Expr::col(SpacePersonRequest::OpenTaskId).is_null()),
-                ),
-        )
+        .check(Expr::col(SpacePersonRequest::Status).is_in(["pending", "resolved", "withdrawn"]))
+        .check(person_request_state())
         .foreign_key(
             ForeignKey::create()
                 .from(SpacePersonRequest::Table, SpacePersonRequest::SpaceId)
@@ -112,6 +104,27 @@ fn person_request() -> TableCreateStatement {
                 .on_delete(ForeignKeyAction::SetNull),
         )
         .to_owned()
+}
+
+fn person_request_state() -> Cond {
+    Cond::any()
+        .add(
+            Cond::all()
+                .add(Expr::col(SpacePersonRequest::Status).eq("pending"))
+                .add(Expr::col(SpacePersonRequest::DecidedAt).is_null())
+                .add(Expr::col(SpacePersonRequest::DecidedBy).is_null()),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(SpacePersonRequest::Status).is_in(["resolved", "withdrawn"]))
+                .add(Expr::col(SpacePersonRequest::DecidedAt).is_not_null())
+                .add(
+                    Cond::any()
+                        .add(Expr::col(SpacePersonRequest::Status).eq("withdrawn"))
+                        .add(Expr::col(SpacePersonRequest::DecidedBy).is_not_null()),
+                )
+                .add(Expr::col(SpacePersonRequest::OpenTaskId).is_null()),
+        )
 }
 
 fn assignment() -> TableCreateStatement {
@@ -170,7 +183,7 @@ fn knowledge_proposal() -> TableCreateStatement {
         .col(text_null(SpaceKnowledgeProposal::BaseDisplayName))
         .col(boolean(SpaceKnowledgeProposal::ClearDisplayName).default(false))
         .col(big_integer(SpaceKnowledgeProposal::Revision).default(1))
-        .col(text_null(SpaceKnowledgeProposal::ReviserAgentName))
+        .col(uuid_null(SpaceKnowledgeProposal::ReviserAgentId))
         .col(uuid_null(SpaceKnowledgeProposal::RevisedBy))
         .col(timestamp_with_time_zone_null(
             SpaceKnowledgeProposal::RevisedAt,
@@ -180,7 +193,7 @@ fn knowledge_proposal() -> TableCreateStatement {
         .col(text_null(SpaceKnowledgeProposal::NewSummary))
         .col(text_null(SpaceKnowledgeProposal::NewContent))
         .col(uuid(SpaceKnowledgeProposal::RequestedBy))
-        .col(text_null(SpaceKnowledgeProposal::RequesterAgentName))
+        .col(uuid_null(SpaceKnowledgeProposal::RequesterAgentId))
         .col(text(SpaceKnowledgeProposal::Status))
         .col(uuid_null(SpaceKnowledgeProposal::DecidedBy))
         .col(timestamp_with_time_zone_null(
@@ -197,7 +210,12 @@ fn knowledge_proposal() -> TableCreateStatement {
 fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
     table
         .check(Expr::col(SpaceKnowledgeProposal::Action).is_in(["create", "change", "delete"]))
-        .check(Expr::col(SpaceKnowledgeProposal::Status).is_in(["pending", "approved", "rejected"]))
+        .check(Expr::col(SpaceKnowledgeProposal::Status).is_in([
+            "pending",
+            "approved",
+            "rejected",
+            "withdrawn",
+        ]))
         .check(knowledge_proposal_action())
         .check(Expr::col(SpaceKnowledgeProposal::Revision).gte(1))
         .check(
@@ -211,7 +229,11 @@ fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
                 .add(
                     Cond::all()
                         .add(Expr::col(SpaceKnowledgeProposal::Status).ne("pending"))
-                        .add(Expr::col(SpaceKnowledgeProposal::DecidedBy).is_not_null())
+                        .add(
+                            Cond::any()
+                                .add(Expr::col(SpaceKnowledgeProposal::Status).eq("withdrawn"))
+                                .add(Expr::col(SpaceKnowledgeProposal::DecidedBy).is_not_null()),
+                        )
                         .add(Expr::col(SpaceKnowledgeProposal::DecidedAt).is_not_null()),
                 ),
         )
@@ -338,6 +360,49 @@ fn knowledge_version() -> TableCreateStatement {
                     SpaceKnowledgeVersion::PersonRequestId,
                 )
                 .to(SpacePersonRequest::Table, SpacePersonRequest::Id),
+        )
+        .to_owned()
+}
+
+fn agent_approval() -> TableCreateStatement {
+    Table::create()
+        .table(SpaceAgentApproval::Table)
+        .col(uuid(SpaceAgentApproval::Id).primary_key())
+        .col(uuid(SpaceAgentApproval::RequestId))
+        .col(uuid(SpaceAgentApproval::MemberId))
+        .col(uuid(SpaceAgentApproval::PersonId))
+        .col(text(SpaceAgentApproval::State))
+        .col(text(SpaceAgentApproval::Origin))
+        .check((
+            "space_agent_approval_origin_check",
+            Expr::col(SpaceAgentApproval::Origin).is_in(["host", "lead"]),
+        ))
+        .col(uuid_null(SpaceAgentApproval::DecidedBy))
+        .col(timestamp_with_time_zone_null(SpaceAgentApproval::DecidedAt))
+        .col(timestamp_with_time_zone(SpaceAgentApproval::CreatedAt))
+        .col(timestamp_with_time_zone(SpaceAgentApproval::UpdatedAt))
+        .check((
+            "space_agent_approval_state_check",
+            Expr::col(SpaceAgentApproval::State).is_in(["pending", "approved", "declined"]),
+        ))
+        .index(
+            Index::create()
+                .name("space_agent_approval_request_id_person_id_key")
+                .unique()
+                .col(SpaceAgentApproval::RequestId)
+                .col(SpaceAgentApproval::PersonId),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_agent_approval_request_id_fkey")
+                .from(SpaceAgentApproval::Table, SpaceAgentApproval::RequestId)
+                .to(SpacePersonRequest::Table, SpacePersonRequest::Id),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_agent_approval_member_id_fkey")
+                .from(SpaceAgentApproval::Table, SpaceAgentApproval::MemberId)
+                .to(Member::Table, Member::Id),
         )
         .to_owned()
 }

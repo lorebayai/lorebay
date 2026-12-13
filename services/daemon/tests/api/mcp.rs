@@ -7,7 +7,7 @@ use url::Url;
 
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, SESSION_HEADER, Server, Settings, TEST_PASSWORD, VERSION_HEADER,
-    mcp_call, mcp_path, mcp_request, notify_initialized, request_body,
+    list_page, mcp_call, mcp_path, mcp_request, namespace_path, notify_initialized, request_body,
 };
 
 mod tools;
@@ -333,7 +333,7 @@ async fn call_mcp_fails_when_agent_sign_in_is_expired() {
 }
 
 #[tokio::test]
-async fn call_mcp_fails_when_agent_sign_in_was_removed() {
+async fn call_mcp_fails_when_agent_is_disconnected() {
     let server = Server::start().await;
     let agent = server.authorize_agent("MCP agent").await;
     let token = agent.tokens["access_token"].as_str().unwrap();
@@ -342,7 +342,18 @@ async fn call_mcp_fails_when_agent_sign_in_was_removed() {
         mcp_call(&server, "tools/list", NEWEST_VERSION, token).await,
     )
     .await;
-    server.remove_agent_sign_ins().await;
+    let person = server.tokens().await;
+    let agents = list_page(&server, &person, &namespace_path("/agents"), &[]).await;
+    let id = agents["items"][0]["id"].as_str().unwrap();
+    let disconnected = server
+        .json(
+            Method::POST,
+            &namespace_path(&format!("/agents/{id}/disconnect")),
+            json!({"confirm":true}),
+            person["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(disconnected.status(), StatusCode::OK);
     assert_challenge(
         mcp_call(&server, "tools/list", NEWEST_VERSION, token).await,
         &server,
@@ -485,7 +496,7 @@ async fn assert_tools(version: &str, response: Response) {
         ("get_request", true),
         ("revise_request", false),
     ];
-    assert_eq!(tools.len(), expected.len());
+    assert_agent_tools(tools, expected.len());
     for (tool, (name, read_only)) in tools.iter().zip(expected) {
         assert_eq!(tool["name"], name);
         assert!(!tool["description"].as_str().unwrap().is_empty());
@@ -529,4 +540,21 @@ fn assert_request_card_metadata(resource: &Value) {
             "csp": {"resourceDomains": ["https://assets.claude.ai"]}
         })
     );
+}
+
+fn assert_agent_tools(tools: &[Value], core_count: usize) {
+    assert_eq!(tools.len(), core_count + 2);
+    assert_eq!(tools[core_count]["name"], "join_space");
+    assert_eq!(tools[core_count + 1]["name"], "get_session_start");
+    for tool in &tools[core_count..] {
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+        assert_eq!(
+            tool["inputSchema"]["properties"]["agent_id"]["format"],
+            "uuid"
+        );
+        assert_eq!(
+            tool["inputSchema"]["properties"]["session_id"]["type"],
+            "string"
+        );
+    }
 }

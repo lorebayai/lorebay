@@ -5,6 +5,11 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_names::{agent_name, agent_names};
+use super::id::{decode_task_id, encode_task_id};
+use super::key::{ItemRef, KeyKind, format_key};
+use super::space_access::{READ_ROLES, check_space};
+use super::spaces::space_identity;
 use crate::domain::stored::{valid_wire_time, wire_time};
 use crate::entity::{space_agent_file, space_task};
 use crate::operation::OperationAccess;
@@ -15,11 +20,6 @@ use crate::{
     AgentFile, AgentFileError, CallTarget, Caller, LibraryState, OperationHandle, Page,
     PageOptions, SpaceIdentity,
 };
-
-use super::id::{decode_task_id, encode_task_id};
-use super::key::{ItemRef, KeyKind, format_key};
-use super::space_access::{READ_ROLES, check_space};
-use super::spaces::space_identity;
 
 #[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -165,7 +165,11 @@ pub async fn read_space_file(
                     .await?
                     .ok_or(AgentFileError::NotFound)?;
                 Ok(AgentFileDetail {
-                    file: file_summary(file, &task)?,
+                    file: file_summary(
+                        file,
+                        &task,
+                        &agent_names(handle.transaction(), &[task.space_id]).await?,
+                    )?,
                     space: identity,
                     task: Some(task.into()),
                     attached_to: None,
@@ -178,6 +182,7 @@ pub async fn read_space_file(
 fn file_summary(
     file: space_agent_file::Model,
     task: &space_task::Model,
+    names: &HashMap<Uuid, String>,
 ) -> Result<SpaceFileSummary, AgentFileError> {
     Ok(SpaceFileSummary {
         name: format!(
@@ -187,7 +192,7 @@ fn file_summary(
         ),
         title: file.file_name.clone(),
         kind: classify_file_kind(&file.file_name).to_owned(),
-        file: file.try_into()?,
+        file: (file.clone(), agent_name(names, file.agent_id)?).try_into()?,
     })
 }
 
@@ -273,6 +278,7 @@ async fn list_file_page(
         .into_iter()
         .map(|task| (task.id, task))
         .collect();
+    let names = agent_names(handle.transaction(), &[authorized.space.id]).await?;
     let mut items = Vec::with_capacity(tasks.len());
     for (id, _) in tasks {
         let task = task_rows.get(&id).ok_or(AgentFileError::NotFound)?;
@@ -281,7 +287,7 @@ async fn list_file_page(
             files: files
                 .iter()
                 .filter(|file| file.task_id == id)
-                .map(|file| file_summary(file.clone(), task))
+                .map(|file| file_summary(file.clone(), task, &names))
                 .collect::<Result<_, _>>()?,
         });
     }

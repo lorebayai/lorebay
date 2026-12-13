@@ -14,6 +14,7 @@ pub struct Model {
     pub actor_kind: Option<String>,
     pub actor_person_id: Option<Uuid>,
     pub actor_agent_id: Option<Uuid>,
+    pub actor_sign_in_id: Option<Uuid>,
     pub actor_token_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
     pub actor_channel: Option<String>,

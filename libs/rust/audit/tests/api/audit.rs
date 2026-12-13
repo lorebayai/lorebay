@@ -633,6 +633,7 @@ fn assert_mcp_actor(entry: &AuditEntry, event: &Event) -> Result<()> {
             &entry.actor_kind,
             entry.actor_person_id,
             entry.actor_agent_id,
+            entry.actor_sign_in_id,
             entry.actor_token_id,
             &entry.actor_channel
         ),
@@ -640,10 +641,11 @@ fn assert_mcp_actor(entry: &AuditEntry, event: &Event) -> Result<()> {
             &Some(ActorKind::Agent),
             Some(actor.person_id),
             actor.agent_id,
+            actor.sign_in_id,
             actor.token_id,
             &Some(ActorChannel::Mcp)
         ),
-        "the audit entry attributes an agent's call to its sponsor and token"
+        "the audit entry attributes an agent's call to its sponsor, connection and token"
     );
     Ok(())
 }
@@ -719,6 +721,7 @@ fn attributed_task(tenant: Uuid, at: DateTime<Utc>) -> Event {
             .kind(ActorKind::Agent)
             .person_id(Uuid::now_v7())
             .agent_id(Some(Uuid::now_v7()))
+            .sign_in_id(Some(Uuid::now_v7()))
             .token_id(Some(Uuid::now_v7()))
             .channel(ActorChannel::Mcp)
             .build(),

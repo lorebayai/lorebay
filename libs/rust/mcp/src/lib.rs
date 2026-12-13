@@ -1,3 +1,4 @@
+use rmcp::model::JsonObject;
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -111,7 +112,7 @@ impl ServerHandler for McpServer {
             .tools
             .find(&request.name)
             .ok_or_else(|| ErrorData::invalid_params("Unknown tool", None))?;
-        let caller = context
+        let mut caller = context
             .extensions
             .get::<Parts>()
             .and_then(|parts| parts.extensions.get::<Caller>())
@@ -122,7 +123,7 @@ impl ServerHandler for McpServer {
         {
             return Ok(ToolError::feature_unsupported(surface).into_result().into());
         }
-        let result = match self.run(tool, caller.clone(), request).await {
+        let result = match self.run(tool, &mut caller, request).await {
             Ok(result) => result,
             Err(error) => {
                 let timed_out = error.is_timeout();
@@ -140,7 +141,15 @@ impl ServerHandler for McpServer {
                 error.into_result()
             }
         };
-        let result = self.with_arrivals(&caller, result).await?;
+        let result = if caller.agent.is_some()
+            && !matches!(
+                tool.definition.name.as_ref(),
+                "join_space" | "get_session_start"
+            ) {
+            self.with_arrivals(&caller, result).await?
+        } else {
+            result
+        };
         Ok(result.into())
     }
 
@@ -234,9 +243,24 @@ impl McpServer {
     async fn run(
         &self,
         tool: &RegisteredTool,
-        caller: Caller,
+        caller: &mut Caller,
         request: CallToolRequestParams,
     ) -> Result<CallToolResult, ToolError> {
+        let agent = selector(request.arguments.as_ref(), "agent_id")?;
+        let session = selector(request.arguments.as_ref(), "session_id")?;
+        lorebay_core::validate_agent_session_key(session)
+            .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
+        if !matches!(request.name.as_ref(), "join_space" | "get_session_start") {
+            let selected = self
+                .state
+                .select_agent(caller, agent, session)
+                .await
+                .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
+            selected
+                .agent()
+                .map_err(|error| ToolError::from_host(request.name.as_ref(), &error.into()))?;
+            *caller = selected;
+        }
         match &tool.handler {
             ToolHandler::Core(name) => {
                 if request.arguments.is_none()
@@ -247,18 +271,37 @@ impl McpServer {
                     return Err(ToolError::invalid_body());
                 }
                 let arguments =
-                    Arguments::parse(&caller, *name, &tool.definition, request.arguments)?;
-                tools::call(&self.state, &self.streams, &caller, *name, arguments).await
+                    Arguments::parse(caller, *name, &tool.definition, request.arguments)?;
+                tools::call(&self.state, &self.streams, caller, *name, arguments).await
             }
             ToolHandler::Host(host) => {
-                let arguments = Value::Object(request.arguments.unwrap_or_default());
-                (host.handler)(caller, arguments)
+                let mut values = request.arguments.unwrap_or_default();
+                if request.name.as_ref() != "get_session_start" {
+                    values.remove("agent_id");
+                    values.remove("session_id");
+                }
+                let arguments = Value::Object(values);
+                (host.handler)(caller.clone(), arguments)
                     .await
                     .map(CallToolResult::structured)
                     .map_err(|error| ToolError::from_host(&host.name, &error))
             }
         }
     }
+}
+
+fn selector<'a>(
+    arguments: Option<&'a JsonObject>,
+    name: &str,
+) -> Result<Option<&'a str>, ToolError> {
+    arguments
+        .and_then(|arguments| arguments.get(name))
+        .map(|value| {
+            value
+                .as_str()
+                .ok_or_else(|| ToolError::body_field(name, "invalid", "Expected a string."))
+        })
+        .transpose()
 }
 
 fn transport(

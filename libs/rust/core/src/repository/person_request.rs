@@ -1,4 +1,6 @@
-use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, JoinType, LockType, Query};
+use sea_orm::sea_query::{
+    CaseStatement, Expr, ExprTrait, JoinType, LockType, Query, SelectStatement,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect, RelationTrait,
@@ -7,14 +9,14 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::knowledge::keyword_condition;
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::{
-    member, space, space_knowledge as entry, space_knowledge_proposal as proposal, space_person,
+    member, space, space_agent_approval, space_knowledge as entry,
+    space_knowledge_proposal as proposal, space_person,
 };
-
-use super::knowledge::keyword_condition;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -40,6 +42,13 @@ pub(crate) struct PersonRequestAfter {
 }
 
 impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
+    pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
+        Entity::find_by_id(id).one(self.connection).await
+    }
+
     pub async fn namespace_key(
         &self,
         tenant: &str,
@@ -56,6 +65,8 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                         .column(member::Column::SpaceId)
                         .from(member::Entity)
                         .and_where(Expr::col(member::Column::AccountId).eq(stored_id(person)))
+                        .and_where(member::Column::AgentId.is_null())
+                        .and_where(member::Column::State.eq("active"))
                         .to_owned(),
                 ),
             )
@@ -87,6 +98,59 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         }
         query.one(self.connection).await
     }
+    pub async fn pending_for_departure(
+        &self,
+        tasks: &[Uuid],
+        members: &[Uuid],
+        agents: &[Uuid],
+        spaces: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        let joins = Query::select()
+            .column(space_agent_approval::Column::RequestId)
+            .from(space_agent_approval::Entity)
+            .and_where(
+                Expr::col(space_agent_approval::Column::MemberId).is_in(members.iter().copied()),
+            )
+            .to_owned();
+        Entity::find()
+            .filter(Column::Status.eq("pending"))
+            .filter(
+                Condition::any()
+                    .add(Column::FromTaskId.is_in(tasks.iter().copied()))
+                    .add(Column::Id.in_subquery(joins))
+                    .add(
+                        Condition::all()
+                            .add(Column::Kind.ne("agent_join"))
+                            .add(Column::RequesterAgentId.is_in(agents.iter().copied()))
+                            .add(Column::SpaceId.is_in(spaces.iter().copied())),
+                    ),
+            )
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn withdraw(
+        &self,
+        ids: &[Uuid],
+        actor: Option<Uuid>,
+        at: i64,
+        cause: &str,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::Status, Expr::value("withdrawn"))
+            .col_expr(Column::Cause, Expr::value(cause))
+            .col_expr(Column::OpenTaskId, Expr::value(Option::<Uuid>::None))
+            .col_expr(Column::WaitsOn, Expr::value(Option::<Uuid>::None))
+            .col_expr(Column::DecidedBy, Expr::value(actor))
+            .col_expr(Column::DecidedAt, Expr::value(stored_time(at)?))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(Column::Status.eq("pending"))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn locked_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::Id.is_in(ids.iter().copied()))
@@ -132,6 +196,22 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .one(self.connection)
             .await
     }
+    pub async fn pending_agent_approvals(
+        &self,
+        tenant: &str,
+        person: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .join(JoinType::InnerJoin, Relation::Space.def())
+            .filter(space::Column::TenantId.eq(stored_id(tenant)))
+            .filter(Column::Kind.eq("agent_join"))
+            .filter(Column::Status.eq("pending"))
+            .filter(Column::Id.in_subquery(pending_approvals(person)))
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn pending_waiting_on(
         &self,
         spaces: &[Uuid],
@@ -143,7 +223,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Entity::find()
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
             .filter(Column::Status.eq("pending"))
-            .filter(Column::WaitsOn.eq(person))
+            .filter(
+                Condition::any()
+                    .add(Column::WaitsOn.eq(person))
+                    .add(Column::Id.in_subquery(pending_approvals(person))),
+            )
             .order_by_asc(Column::Id)
             .all(self.connection)
             .await
@@ -204,6 +288,8 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .column(member::Column::SpaceId)
             .from(member::Entity)
             .and_where(Expr::col(member::Column::AccountId).eq(stored_id(person)))
+            .and_where(member::Column::AgentId.eq(stored_id(agent)))
+            .and_where(member::Column::State.eq("active"))
             .to_owned();
         let active = Query::select()
             .column(space_person::Column::Id)
@@ -216,7 +302,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .filter(space::Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::RequestedBy.eq(stored_id(person)))
             .filter(Column::RequestedBy.in_subquery(active))
-            .filter(Column::RequesterAgentName.eq(agent))
+            .filter(Column::RequesterAgentId.eq(stored_id(agent)))
             .filter(Column::Status.eq("pending"))
             .filter(Column::SpaceId.in_subquery(accessible))
             .all(self.connection)
@@ -236,4 +322,13 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .one(self.connection)
             .await
     }
+}
+
+fn pending_approvals(person: Uuid) -> SelectStatement {
+    Query::select()
+        .column(space_agent_approval::Column::RequestId)
+        .from(space_agent_approval::Entity)
+        .and_where(space_agent_approval::Column::PersonId.eq(person))
+        .and_where(space_agent_approval::Column::State.eq("pending"))
+        .to_owned()
 }

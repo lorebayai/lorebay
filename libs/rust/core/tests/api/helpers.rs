@@ -71,6 +71,26 @@ impl Fixture {
             })
             .await
             .unwrap();
+        self.join_agent(&self.agent, SPACE).await;
+    }
+
+    pub async fn agent_named(&self, sponsor: &Caller, name: &str) -> Caller {
+        let caller = Caller {
+            agent: Some(lorebay_core::AgentIdentity {
+                id: uuid::Uuid::now_v7().to_string(),
+                name: name.into(),
+            }),
+            ..sponsor.clone()
+        };
+        self.join_agent(&caller, SPACE).await;
+        caller
+    }
+
+    pub async fn join_agent(&self, caller: &Caller, space: &str) {
+        self.state
+            .run_write(async |write| admit_agent(write, caller, space).await)
+            .await
+            .unwrap();
     }
 
     pub async fn task(&self, title: &str) -> CreatedTask {
@@ -575,6 +595,33 @@ impl DatabaseTransactions for Transactions {
     }
 }
 
+pub async fn admit_agent(
+    write: &mut lorebay_core::Write<'_>,
+    caller: &Caller,
+    space: &str,
+) -> anyhow::Result<()> {
+    let target = lorebay_core::resolve_space(write.transaction(), caller, space).await?;
+    let named = caller.agent.as_ref().unwrap();
+    let code =
+        lorebay_core::agent_join_code(write.transaction(), &caller.tenant_id, &target.id).await?;
+    write
+        .begin_agent_join(caller, &target.id, &named.name)
+        .await?;
+    lorebay_core::admit_named_agent(
+        write,
+        caller,
+        lorebay_core::AgentAdmissionInput {
+            graph_changed: false,
+            agent: named.clone(),
+            code,
+            approvals: Vec::new(),
+            now: lorebay_types::now_millis()?,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
 pub async fn new_task(state: &LibraryState, caller: &Caller, title: &str) -> CreatedTask {
     let title = title.to_owned().try_into().unwrap();
     state
@@ -833,13 +880,17 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
     let (streams, directory, _service) = blob_streams(&runtime, "local").await;
     let person = Caller {
         person_id: PERSON_ID.to_owned(),
-        agent_name: None,
+        agent: None,
+        agent_sign_in_id: None,
         tenant_id: TENANT_ID.to_owned(),
         tenant_kind: TenantKind::Org,
         org_role: Some(lorebay_core::OrgRole::Member),
     };
     let agent = Caller {
-        agent_name: Some("research".to_owned()),
+        agent: Some(lorebay_core::AgentIdentity {
+            id: "019b0200-0000-7000-8000-000000000016".into(),
+            name: "research".into(),
+        }),
         ..person.clone()
     };
     let state = state(database.clone(), Gates::default());

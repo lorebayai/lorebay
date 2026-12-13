@@ -1,6 +1,8 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
+use crate::helpers::join_agent_in_space;
+use crate::helpers::named_agent_id;
 use crate::helpers::{
     NEWEST_VERSION, Server, assert_problem, authorize_for, call, call_error, call_version,
     initialize, login, request, task_key, with_message, with_millis,
@@ -84,6 +86,10 @@ async fn call_update_task_fails_when_arguments_are_invalid() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one access boundary scenario before and after explicit agent admission"
+)]
 async fn call_update_task_fails_when_task_is_outside_writable_party() {
     let first = task_key(1);
     let second = task_key(2);
@@ -116,6 +122,7 @@ async fn call_update_task_fails_when_task_is_outside_writable_party() {
         unknown
     );
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
+    join_agent_in_space(&server, &bob, &bob_agent, server.space_id(), "Bob agent").await;
     assert_eq!(
         call_error(&server, &bob_agent, "update_task", alice_close.clone()).await["code"],
         "space.permission_required"
@@ -139,11 +146,15 @@ async fn call_update_task_fails_when_task_is_outside_writable_party() {
     );
     tasks::space_member(&server, &person, Method::DELETE, "").await;
     assert_eq!(
-        call_error(&server, &bob_agent, "update_task", bob_close).await,
-        unknown
+        call_error(&server, &bob_agent, "update_task", bob_close).await["code"],
+        "agent.disconnected"
     );
     assert_eq!(tasks::read(&server, &person, &first).await, alice_original);
-    assert_eq!(tasks::read(&server, &person, &second).await, bob_original);
+    let stopped = tasks::read(&server, &person, &second).await;
+    assert_eq!(stopped["task_id"], bob_original["task_id"]);
+    assert_eq!(stopped["state"], "canceled");
+    assert_eq!(stopped["state_reason"], "sponsor_role_changed");
+    assert!(stopped["holder_id"].is_null());
     server.stop().await;
 }
 
@@ -154,6 +165,7 @@ async fn update_and_reopen(
     task: &Value,
     version: &str,
 ) {
+    let author_id = named_agent_id(server, agent).await;
     let updated = call_version(server, agent, "update_task", json!({
         "task_id":task["task_id"], "title":"Revised title", "state":"done", "result":"# Findings\nFirst result"
     }), version).await;
@@ -200,7 +212,7 @@ async fn update_and_reopen(
     let key = task["key"].as_str().unwrap();
     assert_eq!(
         with_millis(tasks::outline(server, person, key).await),
-        json!([{"time":checkpoint["time"], "agent_name":"Continuing agent", "content":"After reopening"}])
+        json!([{"time":checkpoint["time"], "agent_id":author_id,"agent_name":"Continuing agent", "content":"After reopening"}])
     );
 }
 

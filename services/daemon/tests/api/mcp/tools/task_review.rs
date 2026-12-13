@@ -9,8 +9,8 @@ use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 async fn claim_task_names_other_party_and_explains_final_states() {
     let (server, person, agent) = tasks::setup().await;
     let bob = login(&server, "bob").await;
-    let other = authorize_for(&server, &bob, "Other worker").await;
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
+    let other = authorize_for(&server, &bob, "Other worker").await;
     let task = tasks::create(&server, &agent, SPACE, "Held work").await;
     let error = refused_claim(&server, &other, &task).await;
     assert_eq!(error["code"], "task.held");
@@ -251,8 +251,8 @@ async fn release_task_records_planner_before_cross_party_claim() {
     let (server, person, agent) = tasks::setup().await;
     let peer = authorize_for(&server, &person, "Continuing agent").await;
     let bob = login(&server, "bob").await;
-    let other = authorize_for(&server, &bob, "Other worker").await;
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
+    let other = authorize_for(&server, &bob, "Other worker").await;
     let task = tasks::create(&server, &agent, SPACE, "Started work").await;
     assert!(tasks::read(&server, &person, &task_key(1)).await["planner"].is_null());
     hold(&server, &peer, &task, "claim_task").await;

@@ -2,12 +2,14 @@ use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::fmt;
 use std::result::Result;
+use std::slice::from_ref;
 use std::sync::Arc;
 
 use anyhow::Result as InterfaceResult;
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use sea_orm::DatabaseTransaction;
+use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -22,10 +24,18 @@ use crate::{
 #[builder(field_defaults(setter(into)))]
 pub struct Caller {
     pub person_id: String,
-    pub agent_name: Option<String>,
+    pub agent: Option<AgentIdentity>,
+    pub agent_sign_in_id: Option<String>,
     pub tenant_id: String,
     pub tenant_kind: TenantKind,
     pub org_role: Option<OrgRole>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder, Serialize)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentIdentity {
+    pub id: String,
+    pub name: String,
 }
 
 impl Caller {
@@ -34,7 +44,7 @@ impl Caller {
     }
 
     pub fn person(&self) -> Result<(), CallerError> {
-        if self.agent_name.is_some() {
+        if self.agent.is_some() || self.agent_sign_in_id.is_some() {
             Err(CallerError::PersonRequired)
         } else {
             Ok(())
@@ -42,7 +52,25 @@ impl Caller {
     }
 
     pub fn agent(&self) -> Result<&str, CallerError> {
-        self.agent_name.as_deref().ok_or(CallerError::AgentRequired)
+        self.agent
+            .as_ref()
+            .map(|agent| agent.id.as_str())
+            .ok_or_else(|| {
+                if self.is_agent() {
+                    CallerError::AgentNotNamed
+                } else {
+                    CallerError::AgentRequired
+                }
+            })
+    }
+    pub fn agent_id(&self) -> Option<Uuid> {
+        self.agent
+            .as_ref()
+            .and_then(|agent| Uuid::parse_str(&agent.id).ok())
+    }
+
+    pub fn is_agent(&self) -> bool {
+        self.agent.is_some() || self.agent_sign_in_id.is_some()
     }
 }
 
@@ -52,6 +80,20 @@ pub trait CallerResolver: Send + Sync {
         headers: &'a HeaderMap,
         extensions: &'a Extensions,
     ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>>;
+    fn select_agent<'a>(
+        &'a self,
+        caller: &'a Caller,
+        agent: Option<&'a str>,
+        session: Option<&'a str>,
+    ) -> BoxFuture<'a, InterfaceResult<Caller>> {
+        let _session = session;
+        Box::pin(async move {
+            if agent.is_some_and(|id| caller.agent.as_ref().is_none_or(|agent| agent.id != id)) {
+                return Err(CallerError::AgentNotFound.into());
+            }
+            Ok(caller.clone())
+        })
+    }
 }
 
 pub trait DatabaseTransactions: Send + Sync {
@@ -123,6 +165,15 @@ impl LibraryState {
         extensions: &Extensions,
     ) -> InterfaceResult<Option<Caller>> {
         self.caller.resolve(headers, extensions).await
+    }
+
+    pub async fn select_agent(
+        &self,
+        caller: &Caller,
+        agent: Option<&str>,
+        session: Option<&str>,
+    ) -> InterfaceResult<Caller> {
+        self.caller.select_agent(caller, agent, session).await
     }
 
     pub async fn run_write<T, E: From<anyhow::Error>>(
@@ -241,7 +292,7 @@ impl LibraryState {
         }
     }
 
-    async fn allow_call(
+    pub(crate) async fn allow_call(
         &self,
         transaction: &DatabaseTransaction,
         call: &CallContext<'_>,
@@ -471,6 +522,99 @@ impl Write<'_> {
         Ok(())
     }
 
+    pub async fn begin_agent_join(
+        &mut self,
+        caller: &Caller,
+        space: &str,
+        name: &str,
+    ) -> InterfaceResult<Allowance> {
+        self.begin_named_join(caller, space, name, false).await
+    }
+
+    pub async fn begin_agent_join_repeat(
+        &mut self,
+        caller: &Caller,
+        space: &str,
+        name: &str,
+    ) -> InterfaceResult<Allowance> {
+        self.begin_named_join(caller, space, name, true).await
+    }
+
+    async fn begin_named_join(
+        &mut self,
+        caller: &Caller,
+        space: &str,
+        name: &str,
+        repeat: bool,
+    ) -> InterfaceResult<Allowance> {
+        self.begin(Some(caller))?;
+        let call = CallContext {
+            caller,
+            operation: CallOperation::Write(WriteOperation::JoinSpace),
+            target: CallTarget::AgentJoin { space, name },
+        };
+        let allowance = self
+            .state
+            .caller_policy
+            .allow(self.transaction, &call)
+            .await?;
+        if !repeat
+            && !matches!(allowance, Allowance::Refused(_))
+            && let Err(error) = self
+                .allow_write(
+                    caller,
+                    WriteOperation::JoinSpace,
+                    CallTarget::Space(space),
+                    None,
+                )
+                .await?
+        {
+            return match error {
+                CallerError::Refused(refusal) => Ok(Allowance::Refused(refusal)),
+                error => Err(error.into()),
+            };
+        }
+        Ok(allowance)
+    }
+
+    pub async fn append_event(
+        &self,
+        event: &crate::Event,
+        names: &BTreeMap<Uuid, String>,
+    ) -> InterfaceResult<()> {
+        crate::keep_moment_facts(self.transaction, event, names).await?;
+        self.state
+            .events()
+            .append(self.transaction, from_ref(event))
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) fn caller(&self) -> Option<&Caller> {
+        self.caller.as_ref()
+    }
+
+    pub(crate) fn record_agent(
+        &mut self,
+        (kind, member_state): (Option<EventKind>, Option<&str>),
+        tenant: &str,
+        refs: Vec<Refs>,
+        agent: crate::AgentIdentity,
+    ) {
+        self.record(WriteOperation::JoinSpace, tenant, refs);
+        if let Some(record) = self.records.last_mut() {
+            record.event_kind = kind;
+            if let Some(state) = member_state {
+                record
+                    .metadata
+                    .insert("member_state".into(), serde_json::json!(state));
+            }
+            if let Some(caller) = record.caller.as_mut() {
+                caller.agent = Some(agent);
+            }
+        }
+    }
+
     pub fn record(&mut self, operation: WriteOperation, tenant: &str, refs: Vec<Refs>) {
         self.record_scoped(operation, WriteScope::Tenant(tenant.to_owned()), refs);
     }
@@ -488,7 +632,7 @@ impl Write<'_> {
         }
     }
 
-    pub(crate) fn record_metadata(
+    pub fn record_metadata(
         &mut self,
         operation: WriteOperation,
         tenant: &str,
@@ -608,7 +752,7 @@ impl Write<'_> {
         OperationHandle::Write(self.transaction)
     }
 
-    pub(crate) fn finish_without_record(&mut self) {
+    pub fn finish_without_record(&mut self) {
         self.progress = WriteProgress::Completed;
     }
 
@@ -636,6 +780,7 @@ pub enum WriteOperation {
     AddMember,
     AddPerson,
     ApprovePersonRequest,
+    BindAgentSession,
     ChangeKnowledgeEntry,
     ChangeMember,
     ChangePerson,
@@ -647,6 +792,7 @@ pub enum WriteOperation {
     ClaimTask,
     CompleteAgentFile,
     CreateAccount,
+    CreateAgentSignIn,
     CreateCliSignIn,
     CreateKnowledgeEntry,
     CreateSession,
@@ -654,10 +800,12 @@ pub enum WriteOperation {
     CreateSpace,
     CreateTask,
     CreateTenant,
+    DeclineAgent,
     DeleteAccount,
     DeleteAgentFile,
     DeleteCheckpoint,
     DeleteExpiredAuthorizationCodes,
+    DeleteExpiredConsentHandOffs,
     DeleteExpiredDeviceSignInRequests,
     DeleteExpiredSignIns,
     DeleteKnowledgeEntry,
@@ -665,18 +813,26 @@ pub enum WriteOperation {
     DeleteTask,
     DeleteTenant,
     DeleteUnusedClients,
+    DisconnectAgent,
+    DisconnectSignIn,
     EndAbandonedStores,
+    JoinSpace,
+    MarkUnusedAgentSignIn,
+    OkAgent,
     PassPersonRequest,
     RefuseAgentFile,
     RegisterAgentFile,
     RejectPersonRequest,
     ReleaseTask,
+    RemoveAgent,
     RemoveMember,
     RemovePerson,
     RevisePersonRequest,
     RollBackKnowledgeEntry,
+    RotateJoinCode,
     StartTask,
     SubmitPersonRequest,
+    WithdrawPersonRequest,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -715,6 +871,7 @@ enum WriteProgress {
 fn allowed(allowance: Allowance) -> Result<(), CallerError> {
     match allowance {
         Allowance::Allowed => Ok(()),
+        Allowance::Hold(_) => Err(CallerError::AgentRequired),
         Allowance::Refused(refusal) => Err(CallerError::Refused(refusal)),
     }
 }

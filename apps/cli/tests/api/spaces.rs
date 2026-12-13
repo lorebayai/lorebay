@@ -102,7 +102,9 @@ async fn space_rename_updates_name_and_summary() {
     assert_success(&human);
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
-        format!("Slug: {space}\nName: Renamed\nSummary: New summary\nRole: owner\n")
+        format!(
+            "Slug: {space}\nName: Renamed\nSummary: New summary\nRole: owner\nAgent approval required: false\nAgent role: contributor\n"
+        )
     );
     for arguments in [vec!["--name", "Final"], vec!["--summary", "Final summary"]] {
         let mut command = vec!["space", "change", &space];
@@ -114,6 +116,7 @@ async fn space_rename_updates_name_and_summary() {
     assert_eq!(body(&final_space)["name"], "Final");
     assert_eq!(body(&final_space)["summary"], "Final summary");
     assert_eq!(body(&final_space)["id"], expected["id"]);
+    assert_join_controls(&server, &space).await;
 }
 
 #[tokio::test]
@@ -225,6 +228,10 @@ async fn member_add_fails_with_server_error_when_caller_is_contributor() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "paging across space, user and stable agent rosters"
+)]
 async fn lists_return_one_page_and_preserve_roster_order() {
     let (server, people) = paging_team().await;
     let mut spaces = Vec::new();
@@ -232,7 +239,15 @@ async fn lists_return_one_page_and_preserve_roster_order() {
         spaces.push(create(&server, &format!("Space {index:02}"), "Summary").await);
     }
     server.agent("Beta").await;
-    server.agent("Alpha").await;
+    let alpha = server.agent("Alpha").await;
+    let named = server
+        .json(
+            reqwest::Method::GET,
+            "/v1/namespaces/team/session-start",
+            Value::Null,
+            alpha["access_token"].as_str(),
+        )
+        .await;
     for index in 0..24 {
         server.agent(&format!("Extra {index:02}")).await;
     }
@@ -271,7 +286,7 @@ async fn lists_return_one_page_and_preserve_roster_order() {
     assert_eq!(roster[0]["type"], "human");
     assert_eq!(
         roster[1],
-        json!({"type":"agent","username":server.username,"agent_name":"Alpha","role":"contributor"})
+        json!({"type":"agent","username":server.username,"agent_id":named["agent"]["id"],"agent_name":"Alpha","role":"contributor"})
     );
     assert_eq!(roster[2]["agent_name"], "Beta");
     for (index, member) in roster[3..27].iter().enumerate() {
@@ -425,4 +440,26 @@ async fn paging_team() -> (Server, Vec<String>) {
     server.login().await;
     server.login_as(SECOND_USERNAME).await;
     (server, people)
+}
+
+async fn assert_join_controls(server: &Server, space: &str) {
+    let prompt = server.run(&["space", "join-prompt", space, "--json"]).await;
+    assert_success(&prompt);
+    assert!(
+        body(&prompt)["prompt"]
+            .as_str()
+            .is_some_and(|prompt| prompt.contains("join_space"))
+    );
+    let rotated = server
+        .run(&["space", "rotate-join-code", space, "--json"])
+        .await;
+    assert_success(&rotated);
+    assert_ne!(body(&rotated)["join_code"], body(&prompt)["join_code"]);
+    let current = server.run(&["space", "join-prompt", space, "--json"]).await;
+    assert_success(&current);
+    assert_eq!(body(&current)["join_code"], body(&rotated)["join_code"]);
+    let changed = server
+        .run(&["space", "change", space, "--agent-ok", "true", "--json"])
+        .await;
+    assert_success(&changed);
 }

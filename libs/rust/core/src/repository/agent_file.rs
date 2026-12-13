@@ -187,6 +187,15 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             .await
     }
 
+    pub async fn completed_for_tasks(&self, tasks: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TaskId.is_in(tasks.iter().copied()))
+            .filter(Column::CompletedAt.is_not_null())
+            .order_by_asc(Column::Number)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn completed(&self, task_id: &str) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::TaskId.eq(stored_id(task_id)))

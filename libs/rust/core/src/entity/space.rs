@@ -12,6 +12,11 @@ pub struct Model {
     pub name: String,
     #[sea_orm(column_type = "Text")]
     pub summary: String,
+    #[sea_orm(column_type = "Text")]
+    pub join_code: String,
+    pub agent_ok: bool,
+    #[sea_orm(column_type = "Text")]
+    pub agent_role: String,
     pub next_task_number: i64,
     pub next_knowledge_number: i64,
     pub next_agent_file_number: i64,

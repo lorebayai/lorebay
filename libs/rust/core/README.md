@@ -1,14 +1,11 @@
 # lorebay-core
 
 Core operations for tenant people, spaces and content. With `lorebay-types`,
-`lorebay-database` and `lorebay-mcp` it forms the library: the features
-every Host shares, namely tenants, spaces, tasks, checkpoints, files,
-Knowledge entries (`path` as address, `name` as display name, tree-conflict
-checks), request batches and the MCP tools. It rotates request waiters, passes
-requests on during membership and departure writes, and serves person-only
-waiting lists and unfiltered space counts excluding Viewer spaces, request
-identities with space and source task, and task-grouped space files with file
-kinds. Hosts supply `takes_ownerless` grants; `lorebayd` is the first Host.
+`lorebay-database` and `lorebay-mcp` it forms the shared library for tenants,
+spaces, tasks, checkpoints, files, Knowledge entries and request batches.
+It rotates request waiters, handles membership departures, and serves waiting
+lists, request/task identities and grouped space files. Hosts supply
+`takes_ownerless` grants; `lorebayd` is the first Host.
 
 ## Usage
 
@@ -89,9 +86,12 @@ live stream on `TooMany`. `jobs()` includes `EventRetentionJob` (key 8), keeping
 names with `keep_moment_facts` before append (`moment_facts` serves recipients
 and audit readers) until the event is purged and unreferenced by audit.
 
-Core exports the pinned vendor table (`VENDORS`, `VendorSpec`, `VendorMark`,
-`VendorStrength` and `derive_vendor_mark`) used to classify registered OAuth
-clients as `verified`, `declared` or `self_described`.
+Core exports `VENDORS` and `derive_vendor_mark` to classify OAuth clients as
+`verified`, `declared` or `self_described`.
+`Caller` carries stable `AgentIdentity` independently of its connection.
+An agent's active space membership is capped by its sponsor's current role.
+Core owns names and work attribution without Auth tables; renames keep
+ownership. Pending joins retain approvals; departures close affected work.
 
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
 from the root, and `moon run root:crate-layers` to check crate layers. Use

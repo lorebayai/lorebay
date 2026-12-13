@@ -97,7 +97,7 @@ impl From<TokenError> for OAuthError {
             TokenError::AccountDeleted => Self::AccountDeleted,
             TokenError::Tenant(error) => error.into(),
             TokenError::Device(error) => error.into(),
-            TokenError::AgentNameTaken | TokenError::InvalidGrant => Self::InvalidGrant,
+            TokenError::InvalidGrant => Self::InvalidGrant,
             TokenError::InvalidTarget => Self::InvalidTarget,
             error => Self::internal(&error, "OAuth token operation failed"),
         }

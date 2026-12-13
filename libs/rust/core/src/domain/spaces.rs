@@ -1,4 +1,3 @@
-use super::people::people_names;
 use std::collections::HashMap;
 use std::slice::from_ref;
 
@@ -9,7 +8,23 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::stored::{require_stored_id, stored_id, stored_time, valid_wire_time};
+use super::CallerError;
+use super::id::primary_key;
+use super::pagination::{Page, PageOptions, PageSizeError};
+use super::people::people_names;
+use super::space_access::{
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, WRITE_ROLES,
+    check_space, roles_in_spaces,
+};
+use super::space_slug::{
+    SETTINGS_SLUG, checked_slug, claim_space_slug, rename_space_slug, slug_from_name,
+};
+use super::tenant_input::TENANT_SLUG_MAX_BYTES;
+use super::tenants::TenantError;
+use super::time::now_millis;
+use crate::domain::stored::{
+    require_stored_id, stored_id, stored_time, valid_wire_time, wire_time,
+};
 use crate::entity::{member, space};
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
@@ -20,20 +35,6 @@ use crate::{
     CallTarget, Caller, LibraryState, Membership, MembershipPage, MembershipPosition,
     OperationHandle, Write, WriteOperation, read_memberships, space_of_target,
 };
-
-use super::CallerError;
-use super::id::primary_key;
-use super::pagination::{Page, PageOptions, PageSizeError};
-use super::space_access::{
-    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, WRITE_ROLES,
-    check_space,
-};
-use super::space_slug::{
-    SETTINGS_SLUG, checked_slug, claim_space_slug, rename_space_slug, slug_from_name,
-};
-use super::tenant_input::TENANT_SLUG_MAX_BYTES;
-use super::tenants::TenantError;
-use super::time::now_millis;
 
 pub const SPACE_NAME_MAX_BYTES: usize = 256;
 pub const SPACE_SUMMARY_MAX_BYTES: usize = 4096;
@@ -80,6 +81,8 @@ impl SpaceError {
 pub enum SpaceInputError {
     #[error("Must not be empty.")]
     Empty(&'static str),
+    #[error("An agent joins as contributor or viewer.")]
+    InvalidAgentRole,
     #[error(
         "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit, other than {SETTINGS_SLUG}."
     )]
@@ -99,6 +102,7 @@ impl SpaceInputError {
         match self {
             Self::Empty(field) | Self::NulByte(field) | Self::TooLong(field, _) => field,
             Self::InvalidSlug | Self::SlugRequired => "slug",
+            Self::InvalidAgentRole => "agent_role",
             Self::NoChanges => "body",
         }
     }
@@ -106,7 +110,7 @@ impl SpaceInputError {
     pub const fn field_code(&self) -> &'static str {
         match self {
             Self::Empty(_) | Self::NoChanges | Self::SlugRequired => "required",
-            Self::InvalidSlug | Self::NulByte(_) => "invalid",
+            Self::InvalidAgentRole | Self::InvalidSlug | Self::NulByte(_) => "invalid",
             Self::TooLong(_, _) => "too_long",
         }
     }
@@ -117,6 +121,8 @@ pub struct NewSpace {
     name: String,
     summary: String,
     slug: String,
+    agent_ok: bool,
+    agent_role: SpaceRole,
 }
 
 impl NewSpace {
@@ -132,7 +138,21 @@ impl NewSpace {
             name,
             summary,
             slug,
+            agent_ok: false,
+            agent_role: SpaceRole::Contributor,
         })
+    }
+    pub fn agent_joining(
+        mut self,
+        approval: bool,
+        role: SpaceRole,
+    ) -> Result<Self, SpaceInputError> {
+        if !matches!(role, SpaceRole::Contributor | SpaceRole::Viewer) {
+            return Err(SpaceInputError::InvalidAgentRole);
+        }
+        self.agent_ok = approval;
+        self.agent_role = role;
+        Ok(self)
     }
 }
 
@@ -145,6 +165,8 @@ pub struct Space {
     pub summary: String,
     pub role: SpaceRole,
     pub caller_person: String,
+    pub agent_ok: bool,
+    pub agent_role: String,
 }
 
 impl From<(AuthorizedSpace, String)> for Space {
@@ -156,6 +178,8 @@ impl From<(AuthorizedSpace, String)> for Space {
             summary: authorized.space.summary,
             role: authorized.role,
             caller_person,
+            agent_ok: authorized.space.agent_ok,
+            agent_role: authorized.space.agent_role,
         }
     }
 }
@@ -183,6 +207,8 @@ pub struct SpaceChanges {
     name: Option<String>,
     summary: Option<String>,
     slug: Option<String>,
+    agent_ok: Option<bool>,
+    agent_role: Option<SpaceRole>,
 }
 
 impl SpaceChanges {
@@ -190,8 +216,15 @@ impl SpaceChanges {
         name: Option<String>,
         summary: Option<String>,
         slug: Option<String>,
+        agent_ok: Option<bool>,
+        agent_role: Option<SpaceRole>,
     ) -> Result<Self, SpaceInputError> {
-        if name.is_none() && summary.is_none() && slug.is_none() {
+        if name.is_none()
+            && summary.is_none()
+            && slug.is_none()
+            && agent_ok.is_none()
+            && agent_role.is_none()
+        {
             return Err(SpaceInputError::NoChanges);
         }
         if let Some(name) = &name {
@@ -200,11 +233,18 @@ impl SpaceChanges {
         if let Some(summary) = &summary {
             validate_field("summary", summary, SPACE_SUMMARY_MAX_BYTES)?;
         }
+        if agent_role
+            .is_some_and(|role| !matches!(role, SpaceRole::Contributor | SpaceRole::Viewer))
+        {
+            return Err(SpaceInputError::InvalidAgentRole);
+        }
         let slug = slug.map(checked_slug).transpose()?;
         Ok(Self {
             name,
             summary,
             slug,
+            agent_ok,
+            agent_role,
         })
     }
 }
@@ -297,7 +337,7 @@ pub async fn list_spaces(
                     }),
                 limit: options.page_size + 1,
             };
-            let mut memberships = read_memberships(handle, request).await?;
+            let mut memberships = caller_memberships(handle, caller, request).await?;
             let has_more = memberships.len() as u64 > options.page_size;
             memberships.truncate(options.page_size as usize);
             let next_cursor = memberships.last().filter(|_| has_more).map(|membership| {
@@ -311,6 +351,38 @@ pub async fn list_spaces(
             Ok(Page { items, next_cursor })
         })
         .await
+}
+
+async fn caller_memberships(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    request: MembershipPage<'_>,
+) -> Result<Vec<Membership>, SpaceError> {
+    if !caller.is_agent() {
+        return Ok(read_memberships(handle, request).await?);
+    }
+    let rows = MemberRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .agent_membership_page(request, caller.agent()?)
+        .await?;
+    let roles = roles_in_spaces(
+        handle.transaction(),
+        caller,
+        &rows.iter().map(|row| row.space_id).collect::<Vec<_>>(),
+    )
+    .await?;
+    let memberships = rows
+        .into_iter()
+        .filter_map(|row| {
+            roles.get(&row.space_id).map(|role| Membership {
+                space_id: row.space_id.to_string(),
+                joined_at: wire_time(row.created_at),
+                role: *role,
+            })
+        })
+        .collect();
+    Ok(memberships)
 }
 
 pub async fn read_space(
@@ -354,6 +426,12 @@ pub async fn change_space(
     }
     if let Some(summary) = changes.summary {
         model.summary = Set(summary);
+    }
+    if let Some(approval) = changes.agent_ok {
+        model.agent_ok = Set(approval);
+    }
+    if let Some(role) = changes.agent_role {
+        model.agent_role = Set(role.as_str().into());
     }
     if new_slug.is_none() && model.clone().try_into_model()? == locked.space {
         write.finish_without_record();
@@ -489,6 +567,9 @@ async fn insert_space(
             tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             name: Set(input.name.clone()),
             summary: Set(input.summary.clone()),
+            join_code: Set(Uuid::now_v7().simple().to_string()),
+            agent_ok: Set(input.agent_ok),
+            agent_role: Set(input.agent_role.as_str().to_owned()),
             next_task_number: Set(1),
             next_knowledge_number: Set(1),
             next_agent_file_number: Set(1),
@@ -509,6 +590,9 @@ async fn insert_owner(
         .connection(write.transaction())
         .build()
         .insert(member::ActiveModel {
+            agent_id: Set(None),
+            agent_name: Set(None),
+            state: Set("active".to_owned()),
             id: Set(primary_key()),
             space_id: Set(space_id),
             account_id: Set(require_stored_id(caller.person_id())?),

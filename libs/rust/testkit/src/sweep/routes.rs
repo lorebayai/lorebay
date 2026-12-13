@@ -14,6 +14,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/v1/namespaces/{namespace}/people/{person}"),
     (
         "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",
+    ),
+    (
+        "DELETE",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}",
     ),
     (
@@ -22,6 +26,18 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     ("GET", "/v1/namespaces/{namespace}"),
     ("GET", "/v1/namespaces/{namespace}/agents"),
+    ("GET", "/v1/namespaces/{namespace}/agents/{agent}"),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/agents/{agent}/session-start",
+    ),
+    ("GET", "/v1/namespaces/{namespace}/session-start"),
+    ("GET", "/v1/namespaces/{namespace}/sign-ins"),
+    ("GET", "/v1/namespaces/{namespace}/sign-ins/{sign_in}"),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/join-prompt",
+    ),
     ("GET", "/v1/namespaces/{namespace}/people"),
     ("GET", "/v1/namespaces/{namespace}/requests"),
     ("GET", "/v1/namespaces/{namespace}/requests/{request}"),
@@ -77,6 +93,17 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
         "/v1/namespaces/{namespace}/agents/{agent}/disconnect",
+    ),
+    ("POST", "/v1/namespaces/{namespace}/agents/{agent}/ok"),
+    ("POST", "/v1/namespaces/{namespace}/agents/{agent}/decline"),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect",
+    ),
+    ("POST", "/v1/namespaces/{namespace}/spaces/{space}/join"),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",
     ),
     ("POST", "/v1/namespaces/{namespace}/people"),
     ("POST", "/v1/namespaces/{namespace}/sign-ins"),
@@ -151,7 +178,9 @@ pub struct Target {
     pub file: Value,
     pub store: Value,
     pub person_id: String,
-    pub agent_name: String,
+    pub agent_id: String,
+    pub sign_in_id: String,
+    pub join_code: String,
 }
 
 impl Target {
@@ -166,7 +195,8 @@ impl Target {
             .replace("{file}", text(&self.file, "key")?)
             .replace("{member}", &self.owner.username)
             .replace("{person}", &self.person_id)
-            .replace("{agent}", &self.agent_name))
+            .replace("{agent}", &self.agent_id)
+            .replace("{sign_in}", &self.sign_in_id))
     }
 
     pub async fn snapshot(&self, server: &RunningServer) -> Result<Vec<Value>> {
@@ -205,10 +235,7 @@ pub async fn provision(
     namespace: &OrgHandle,
 ) -> Result<Target> {
     let space = provision_space(server, owner, namespace).await?;
-    let agent = server
-        .host
-        .mint_token(owner, namespace, AuthKind::AgentSignIn)
-        .await?;
+    let (agent, join_code) = provision_agent(server, owner, namespace, &space).await?;
     let task = tool(
         server,
         namespace,
@@ -234,7 +261,7 @@ pub async fn provision(
     )
     .await?;
     let (file, store) = provision_files(server, namespace, &agent, &task).await?;
-    let (person_id, agent_name) = identifiers(server, owner, namespace).await?;
+    let (person_id, agent_id, sign_in_id) = identifiers(server, owner, namespace).await?;
     Ok(Target::builder()
         .namespace(namespace.clone())
         .owner(owner.clone())
@@ -246,7 +273,9 @@ pub async fn provision(
         .file(file)
         .store(store)
         .person_id(person_id)
-        .agent_name(agent_name)
+        .agent_id(agent_id)
+        .sign_in_id(sign_in_id)
+        .join_code(join_code)
         .build())
 }
 
@@ -273,6 +302,12 @@ pub async fn namespace_routes(
                     .body(Vec::new())
             } else if method == Method::POST && template.ends_with("/people") {
                 request.json(&json!({"setup_link":"019b0200-0000-7000-8000-000000000099", "revision":1, "code":"unknown"}))
+            } else if method == Method::POST && template.ends_with("/join") {
+                request.json(&json!({"name":"foreign-agent", "code":"foreign-code"}))
+            } else if method == Method::POST
+                && (template.ends_with("/ok") || template.ends_with("/decline"))
+            {
+                request.json(&json!({"space":target.space["id"]}))
             } else if matches!(method, Method::POST | Method::PATCH | Method::PUT) {
                 request.json(&json!({}))
             } else {
@@ -405,7 +440,7 @@ async fn identifiers(
     server: &RunningServer,
     owner: &PersonHandle,
     namespace: &OrgHandle,
-) -> Result<(String, String)> {
+) -> Result<(String, String, String)> {
     let people = read(
         server,
         &format!("/v1/namespaces/{}/people", namespace.slug),
@@ -426,8 +461,44 @@ async fn identifiers(
     .await?;
     Ok((
         text(person, "id")?.to_owned(),
-        text(&agents["items"][0], "name")?.to_owned(),
+        text(&agents["items"][0], "id")?.to_owned(),
+        text(&agents["items"][0]["sign_ins"][0], "id")?.to_owned(),
     ))
+}
+
+async fn provision_agent(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    namespace: &OrgHandle,
+    space: &Value,
+) -> Result<(TokenHandle, String)> {
+    let agent = server
+        .host
+        .mint_token(owner, namespace, AuthKind::AgentSignIn)
+        .await?;
+    let prompt = read(
+        server,
+        &format!(
+            "/v1/namespaces/{}/spaces/{}/join-prompt",
+            namespace.slug,
+            text(space, "id")?
+        ),
+        &owner.browser,
+    )
+    .await?;
+    let joined = tool(
+        server,
+        namespace,
+        &agent,
+        "join_space",
+        json!({"name":"sweep-agent", "code":prompt["join_code"]}),
+    )
+    .await?;
+    ensure!(
+        joined["outcome"] == "done" && joined["join"] == "joined",
+        "fixture agent did not join: {joined}"
+    );
+    Ok((agent, text(&prompt, "join_code")?.to_owned()))
 }
 
 async fn provision_files(
@@ -464,6 +535,15 @@ async fn namespace_response(
     kind: AuthKind,
     setup_links: SetupLinks,
 ) -> Result<()> {
+    if public && *method == Method::POST && template.ends_with("/sign-ins") {
+        problem(
+            response,
+            StatusCode::METHOD_NOT_ALLOWED,
+            "validation.method_not_allowed",
+        )
+        .await?;
+        return Ok(());
+    }
     if template.ends_with("/inbox/counts") && !public {
         problem(
             response,
@@ -474,7 +554,7 @@ async fn namespace_response(
         return Ok(());
     }
     if public && kind == AuthKind::BrowserSession {
-        if template.ends_with("/sign-ins") || template.ends_with("/inbox/counts") {
+        if template.ends_with("/inbox/counts") {
             problem(response, StatusCode::NOT_FOUND, "not_found.generic").await?;
         } else {
             problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized").await?;
@@ -491,7 +571,11 @@ async fn namespace_response(
         problem(response, status, code).await?;
         return Ok(());
     }
-    if *method == Method::POST && template.ends_with("/people") && kind != AuthKind::BrowserSession
+    if *method == Method::POST
+        && kind != AuthKind::BrowserSession
+        && (template.ends_with("/people")
+            || template.ends_with("/agents/{agent}/ok")
+            || template.ends_with("/agents/{agent}/decline"))
     {
         problem(response, StatusCode::FORBIDDEN, "caller.browser_only").await?;
         return Ok(());

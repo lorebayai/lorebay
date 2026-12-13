@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::{AuthKind, OrgHandle, PersonHandle, RunningServer, TwoTenants, two_tenants};
 
-use self::routes::{Target, namespace_routes, provision, provision_space, read};
+use self::routes::{Target, namespace_routes, provision};
 
 mod mcp;
 mod routes;
@@ -29,15 +29,17 @@ pub async fn run(server: &RunningServer) -> Result<Ledger> {
     let mut ledger = Ledger::new();
     let personal_a = provision(server, &fixture.alice, &fixture.personal_a).await?;
     let personal_b = provision(server, &fixture.bob, &fixture.personal_b).await?;
-    foreign_calls(server, &personal_a, &fixture.bob, &mut ledger).await?;
-    foreign_calls(server, &personal_b, &fixture.alice, &mut ledger).await?;
+    foreign_calls(server, &personal_a, &personal_b, &mut ledger).await?;
+    foreign_calls(server, &personal_b, &personal_a, &mut ledger).await?;
     if let Some(org) = &fixture.org_a {
         let target = provision(server, &fixture.alice, org).await?;
         account::shared_org(server, &fixture, &target).await?;
-        foreign_calls(server, &target, &fixture.carol, &mut ledger).await?;
+        let outsider = provision(server, &fixture.carol, &fixture.carol.personal).await?;
+        foreign_calls(server, &target, &outsider, &mut ledger).await?;
     }
     account::accounts(server, &fixture, &mut ledger).await?;
     extra::consent(server, &fixture, &mut ledger).await?;
+    extra::hand_off(server, &fixture, &personal_a, &mut ledger).await?;
     extra::metadata(server, &fixture.personal_a, &mut ledger).await?;
     let cli = server
         .host
@@ -70,10 +72,10 @@ pub async fn host_cases(
 async fn foreign_calls(
     server: &RunningServer,
     target: &Target,
-    outsider: &PersonHandle,
+    outsider: &Target,
     ledger: &mut Ledger,
 ) -> Result<()> {
-    foreign_calls_from(server, target, outsider, &outsider.personal, ledger).await
+    foreign_calls_from(server, target, outsider, ledger).await
 }
 
 /// Sweeps both directions with CLI and agent credentials bound to their own org.
@@ -87,53 +89,48 @@ pub async fn cross_org_isolation(
     let mut ledger = Ledger::new();
     let target_a = provision(server, owner_a, org_a).await?;
     let target_b = provision(server, owner_b, org_b).await?;
-    foreign_calls_from(server, &target_a, owner_b, org_b, &mut ledger).await?;
-    foreign_calls_from(server, &target_b, owner_a, org_a, &mut ledger).await?;
+    foreign_calls_from(server, &target_a, &target_b, &mut ledger).await?;
+    foreign_calls_from(server, &target_b, &target_a, &mut ledger).await?;
     Ok(ledger)
 }
 
 pub async fn foreign_calls_from(
     server: &RunningServer,
     target: &Target,
-    outsider: &PersonHandle,
-    outsider_org: &OrgHandle,
+    outsider: &Target,
     ledger: &mut Ledger,
 ) -> Result<()> {
     let cli = server
         .host
-        .mint_token(outsider, outsider_org, AuthKind::CliDevice)
+        .mint_token(&outsider.owner, &outsider.namespace, AuthKind::CliDevice)
         .await?;
     let own = routes::read(
         server,
-        &format!("/v1/namespaces/{}", outsider_org.slug),
+        &format!("/v1/namespaces/{}", outsider.namespace.slug),
         &cli,
     )
     .await?;
     anyhow::ensure!(
-        own["id"] == outsider_org.id,
+        own["id"] == outsider.namespace.id,
         "CLI must access its bound namespace"
     );
-    let agent = server
-        .host
-        .mint_token(outsider, outsider_org, AuthKind::AgentSignIn)
-        .await?;
+    let agent = &outsider.agent;
     mcp::tool(
         server,
-        outsider_org,
-        &agent,
+        &outsider.namespace,
+        agent,
         "list_spaces",
         serde_json::json!({}),
     )
     .await?;
-    namespace_routes(server, target, &outsider.browser, ledger).await?;
+    namespace_routes(server, target, &outsider.owner.browser, ledger).await?;
     namespace_routes(server, target, &cli, ledger).await?;
-    namespace_routes(server, target, &agent, ledger).await?;
-    let space = caller_space(server, outsider, outsider_org).await?;
+    namespace_routes(server, target, agent, ledger).await?;
     mcp::tools(
         server,
         target,
-        (outsider_org, text(&space, "id")?),
-        &agent,
+        (&outsider.namespace, text(&outsider.space, "id")?),
+        agent,
         ledger,
     )
     .await?;
@@ -170,6 +167,7 @@ macro_rules! isolation_sweep {
             AddMember => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/members"),
             AddPerson => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/people"),
             ApprovePersonRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve"),
+            BindAgentSession => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             ChangeKnowledgeEntry => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}"),
             ChangeMember => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/spaces/{space}/members/{member}"),
             ChangePerson => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/people/{person}"),
@@ -181,6 +179,7 @@ macro_rules! isolation_sweep {
             ClaimTask => $crate::IsolationWriteDriver::Tool("claim_task"),
             CompleteAgentFile => $crate::IsolationWriteDriver::Case("complete_foreign_store"),
             CreateAccount => $crate::IsolationWriteDriver::Http("POST", "/v1/me/sessions"),
+            CreateAgentSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             CreateCliSignIn => $crate::IsolationWriteDriver::Http("POST", "/v1/me/device-requests/{user_code}"),
             CreateKnowledgeEntry => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),
             CreateSession => $crate::IsolationWriteDriver::Http("POST", "/v1/me/sessions"),
@@ -188,10 +187,12 @@ macro_rules! isolation_sweep {
             CreateSpace => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces"),
             CreateTask => $crate::IsolationWriteDriver::Tool("create_task"),
             CreateTenant => $crate::IsolationWriteDriver::Http("POST", "/v1/me/sessions"),
+            DeclineAgent => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeleteAccount => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             DeleteAgentFile => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeleteCheckpoint => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeleteExpiredAuthorizationCodes => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
+            DeleteExpiredConsentHandOffs => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DeleteExpiredDeviceSignInRequests => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DeleteExpiredSignIns => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DeleteKnowledgeEntry => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}"),
@@ -199,18 +200,26 @@ macro_rules! isolation_sweep {
             DeleteTask => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeleteTenant => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeleteUnusedClients => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
+            DisconnectAgent => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
+            DisconnectSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             EndAbandonedStores => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
+            JoinSpace => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
+            MarkUnusedAgentSignIn => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
+            OkAgent => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             PassPersonRequest => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             RefuseAgentFile => $crate::IsolationWriteDriver::Case("refuse_foreign_store"),
             RegisterAgentFile => $crate::IsolationWriteDriver::Tool("upload_file"),
             RejectPersonRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline"),
             ReleaseTask => $crate::IsolationWriteDriver::Tool("release_task"),
+            RemoveAgent => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             RemoveMember => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/members/{member}"),
             RemovePerson => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/people/{person}"),
             RevisePersonRequest => $crate::IsolationWriteDriver::Tool("revise_request"),
             RollBackKnowledgeEntry => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore"),
+            RotateJoinCode => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             StartTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks"),
             SubmitPersonRequest => $crate::IsolationWriteDriver::Tool("create_request"),
+            WithdrawPersonRequest => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
         }
 
         #[tokio::test]
@@ -237,17 +246,4 @@ macro_rules! isolation_sweep {
             Ok(())
         }
     };
-}
-
-async fn caller_space(
-    server: &RunningServer,
-    person: &PersonHandle,
-    namespace: &OrgHandle,
-) -> Result<Value> {
-    let path = format!("/v1/namespaces/{}/spaces", namespace.slug);
-    let page = read(server, &path, &person.browser).await?;
-    if let Some(space) = page["items"].as_array().and_then(|items| items.first()) {
-        return Ok(space.clone());
-    }
-    provision_space(server, person, namespace).await
 }

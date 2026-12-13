@@ -111,12 +111,15 @@ fn assert_listed_agent_metadata(agent: &Value, (shared, alice_only, bob_only): (
             ),
             name => panic!("unexpected agent {name}"),
         };
-    assert_eq!(agent["client_id"], *expected_client);
-    assert_eq!(agent["tool"], expected_tool);
-    assert_eq!(agent["vendor"], expected_vendor);
-    assert_eq!(agent["posts"], expected_posts);
-    assert_eq!(agent["posts_set_by"], expected_source);
-    assert!(agent["created_at"].is_string());
+    assert!(agent["id"].is_string());
+    assert_eq!(agent["state"], "connected");
+    let connection = &agent["sign_ins"][0];
+    assert_eq!(connection["client_id"], *expected_client);
+    assert_eq!(connection["tool"], expected_tool);
+    assert_eq!(connection["vendor"], expected_vendor);
+    assert_eq!(connection["posts"], expected_posts);
+    assert_eq!(connection["posts_set_by"], expected_source);
+    assert!(connection["created_at"].is_string());
 }
 
 #[tokio::test]
@@ -155,7 +158,7 @@ async fn list_agents_returns_next_page_when_cursor_is_given() {
         revoke(&server, "Agent-024", person["access_token"].as_str())
             .await
             .status(),
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     let after_deleted = list_page(
         &server,
@@ -184,7 +187,7 @@ async fn list_agents_returns_next_page_when_cursor_is_given() {
 }
 
 #[tokio::test]
-async fn revoke_agent_ends_agent_sign_in() {
+async fn disconnect_agent_ends_agent_sign_in() {
     let server = Server::start().await;
     let person = server.tokens().await;
     let name = "Build agent / home? #+%";
@@ -202,28 +205,35 @@ async fn revoke_agent_ends_agent_sign_in() {
         json!([name])
     );
     let response = revoke(&server, name, person["access_token"].as_str()).await;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert!(response.bytes().await.unwrap().is_empty());
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.json::<Value>().await.unwrap()["outcome"], "done");
     assert_problem(
         server
             .json(Method::GET, &agents_path(), Value::Null, access)
             .await,
         StatusCode::UNAUTHORIZED,
-        "auth.unauthorized",
+        "agent_sign_in.ended",
     )
     .await;
     assert_invalid_refresh(&server, &agent).await;
     assert_eq!(
         names(&list_page(&server, &person, &agents_path(), &[]).await),
-        json!([])
+        json!([name])
     );
-    assert_agent_not_found(revoke(&server, name, person["access_token"].as_str()).await).await;
+    let retained = list_page(&server, &person, &agents_path(), &[]).await;
+    assert_eq!(retained["items"][0]["state"], "disconnected");
+    assert_eq!(
+        revoke(&server, name, person["access_token"].as_str())
+            .await
+            .status(),
+        StatusCode::OK
+    );
     assert_reauthorized_agent(&server, &person, &agent, name).await;
     server.stop().await;
 }
 
 #[tokio::test]
-async fn revoke_agent_fails_when_name_is_not_utf8() {
+async fn disconnect_agent_fails_when_name_is_not_utf8() {
     let server = Server::start().await;
     let person = server.tokens().await;
     server.authorize_agent("Build agent").await;
@@ -231,7 +241,7 @@ async fn revoke_agent_fails_when_name_is_not_utf8() {
         .json(
             Method::POST,
             &format!("{}/disconnect", agent_path("%FF")),
-            Value::Null,
+            json!({"confirm":true}),
             person["access_token"].as_str(),
         )
         .await;
@@ -244,17 +254,17 @@ async fn revoke_agent_fails_when_name_is_not_utf8() {
         revoke(&server, "Build agent", person["access_token"].as_str())
             .await
             .status(),
-        StatusCode::NO_CONTENT,
+        StatusCode::OK,
     );
     assert_eq!(
         names(&list_page(&server, &person, &agents_path(), &[]).await),
-        json!([])
+        json!(["Build agent"])
     );
     server.stop().await;
 }
 
 #[tokio::test]
-async fn revoke_agent_fails_when_agent_belongs_to_another_person() {
+async fn disconnect_agent_fails_when_agent_belongs_to_another_person() {
     let server = two_people().await;
     let alice = server.tokens().await;
     let bob = login(&server, "bob").await;
@@ -285,7 +295,7 @@ async fn revoke_agent_fails_when_agent_belongs_to_another_person() {
         revoke(&server, "Alice only", alice["access_token"].as_str())
             .await
             .status(),
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     let unknown_body =
         assert_agent_not_found(revoke(&server, "Alice only", bob["access_token"].as_str()).await)
@@ -343,7 +353,7 @@ async fn list_agents_fails_when_caller_is_agent() {
 }
 
 #[tokio::test]
-async fn list_agents_omits_agent_when_agent_sign_in_has_expired() {
+async fn list_agents_retains_history_when_connection_has_expired() {
     let server =
         Server::configured(|config| config["credential_cleanup_interval_seconds"] = json!(1)).await;
     let person = server.tokens().await;
@@ -353,14 +363,14 @@ async fn list_agents_omits_agent_when_agent_sign_in_has_expired() {
         json!(["Build agent"])
     );
     server
-        .expire_oauth_credential("agent_sign_in", "refresh_expires_at")
+        .expire_oauth_credential("agent_sign_in", "last_used_at")
         .await;
     timeout(TEST_TIMEOUT, async {
-        while !list_page(&server, &person, &agents_path(), &[]).await["items"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-        {
+        loop {
+            let page = list_page(&server, &person, &agents_path(), &[]).await;
+            if page["items"][0]["sign_ins"][0]["ending"].is_object() {
+                break;
+            }
             sleep(Duration::from_millis(25)).await;
         }
     })
@@ -369,7 +379,7 @@ async fn list_agents_omits_agent_when_agent_sign_in_has_expired() {
     assert_problem(
         list_response(&agents_path(), &server, &agent.tokens, &[]).await,
         StatusCode::UNAUTHORIZED,
-        "auth.unauthorized",
+        "agent_sign_in.ended",
     )
     .await;
     assert_invalid_refresh(&server, &agent).await;
@@ -469,7 +479,7 @@ async fn call_web_api_fails_when_agent_account_was_removed() {
     assert_problem(
         list_response(&agents_path(), &server, &agent.tokens, &[]).await,
         StatusCode::UNAUTHORIZED,
-        "auth.unauthorized",
+        "agent_sign_in.ended",
     )
     .await;
     assert_invalid_refresh(&server, &agent).await;
@@ -478,12 +488,12 @@ async fn call_web_api_fails_when_agent_account_was_removed() {
     let person = server.tokens().await;
     assert_eq!(
         names(&list_page(&server, &person, &agents_path(), &[]).await),
-        json!([])
+        json!(["Build agent"])
     );
     assert_problem(
         list_response(&agents_path(), &server, &agent.tokens, &[]).await,
         StatusCode::UNAUTHORIZED,
-        "auth.unauthorized",
+        "agent_sign_in.ended",
     )
     .await;
     server.stop().await;
@@ -499,16 +509,22 @@ async fn seed_agents(server: &Server, person: &Value) {
 }
 
 async fn revoke(server: &Server, name: &str, token: Option<&str>) -> Response {
-    let mut url = Url::parse(&format!("{}{}", server.api_base(), agents_path())).unwrap();
-    url.path_segments_mut()
+    let owner = server.tokens().await;
+    let page = list_page(server, &owner, &agents_path(), &[]).await;
+    let id = page["items"]
+        .as_array()
         .unwrap()
-        .push(name)
-        .push("disconnect");
+        .iter()
+        .find(|row| row["name"] == name)
+        .and_then(|row| row["id"].as_str())
+        .unwrap_or(name);
+    let mut url = Url::parse(&format!("{}{}", server.api_base(), agents_path())).unwrap();
+    url.path_segments_mut().unwrap().push(id).push("disconnect");
     let mut request = server.client.post(url);
     if let Some(token) = token {
         request = request.bearer_auth(token);
     }
-    request.send().await.unwrap()
+    request.json(&json!({"confirm":true})).send().await.unwrap()
 }
 
 fn names(page: &Value) -> Value {
@@ -627,7 +643,7 @@ async fn assert_reauthorized_agent(
     assert_problem(
         list_response(&agents_path(), server, &revoked.tokens, &[]).await,
         StatusCode::UNAUTHORIZED,
-        "auth.unauthorized",
+        "agent_sign_in.ended",
     )
     .await;
     assert_invalid_refresh(server, revoked).await;

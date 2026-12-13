@@ -14,7 +14,9 @@ pub const TOOLS: &[&str] = &[
     "create_task",
     "get_file_url",
     "get_request",
+    "get_session_start",
     "get_task",
+    "join_space",
     "list_knowledge",
     "list_requests",
     "list_spaces",
@@ -102,6 +104,10 @@ pub async fn tools(
         ledger.insert(format!("tool {name}"));
     }
     foreign_stores(server, target, (namespace, space), outsider, ledger).await?;
+    ensure!(
+        target.snapshot(server).await? == before,
+        "foreign tools changed target state"
+    );
     let path = format!(
         "/v1/namespaces/{}/spaces/{}/files/{}/upload?store={}&offset=0",
         target.namespace.slug,
@@ -118,10 +124,6 @@ pub async fn tools(
     ensure!(
         live.status() == StatusCode::OK && live.json::<Value>().await?["received"] == 0,
         "owner store progress changed"
-    );
-    ensure!(
-        target.snapshot(server).await? == before,
-        "foreign tools changed target state"
     );
     Ok(())
 }
@@ -157,6 +159,8 @@ fn arguments(name: &str, target: &Target) -> Value {
         "create_request" => json!({"task_id":target.task["task_id"], "action":"create",
             "path":"foreign.md", "summary":"foreign proposal", "content":"foreign proposal"}),
         "get_request" => json!({"request_id":target.request["id"]}),
+        "get_session_start" => json!({"agent_id":target.agent_id}),
+        "join_space" => json!({"name":"foreign-agent", "code":target.join_code}),
         "revise_request" => json!({"request_id":target.request["id"],
             "proposal_id":target.request["proposals"][0]["id"], "content":"foreign revision"}),
         "upload_file" => json!({"task_id":target.task["task_id"], "name":"foreign.txt",
@@ -174,6 +178,16 @@ fn check_tool_result(name: &str, target: &Target, result: &Value) -> Result<()> 
         ensure!(
             rows.iter().all(|row| row["id"] != target.space["id"]),
             "foreign space listed"
+        );
+    } else if matches!(name, "get_session_start" | "join_space") {
+        let expected = if name == "get_session_start" {
+            "not_found.generic"
+        } else {
+            "space.join_code_invalid"
+        };
+        ensure!(
+            result["isError"] == true && result["structuredContent"]["code"] == expected,
+            "foreign {name}: {result}"
         );
     } else {
         ensure!(

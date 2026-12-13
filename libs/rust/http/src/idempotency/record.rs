@@ -14,7 +14,7 @@ use serde::Serialize;
 use thiserror::Error;
 use tracing::error;
 use typed_builder::TypedBuilder;
-use uuid::{Builder, Uuid};
+use uuid::Uuid;
 
 use super::IdempotencyKey;
 use crate::entity::idempotency_run::{ActiveModel, Column, Entity, Model};
@@ -120,19 +120,6 @@ pub enum IdempotencyError {
     KeyReused,
     #[error("A bulk run registers at most 1,000 items a call.")]
     TooManyItems,
-}
-
-impl IdempotencyCaller {
-    /// An agent known by its person and its name, whose sign-ins share one key space.
-    pub fn agent(person_id: Uuid, name: &str) -> Self {
-        let hash = digest(
-            &SHA256,
-            &[person_id.as_bytes().as_slice(), name.as_bytes()].concat(),
-        );
-        let mut id = [0; 16];
-        id.copy_from_slice(&hash.as_ref()[..16]);
-        Self::Agent(Builder::from_custom_bytes(id).into_uuid())
-    }
 }
 
 impl RequestDigest {

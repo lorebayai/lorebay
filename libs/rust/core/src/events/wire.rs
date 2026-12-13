@@ -11,10 +11,41 @@ use super::{Actor, ActorChannel, ActorKind, Event, OWNER_AUTHORIZED, keep_moment
 use crate::domain::role_in_space;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{space, space_person, space_tenant};
+use crate::repository::MemberRepository;
 use crate::{
     Caller, LibraryState, OperationWriteRecord, SpaceRole, WriteOperation, WriteScope, read_role,
 };
 
+/// A lead's decline of a pending agent join.
+pub const AGENT_DECLINED: EventKind = EventKind {
+    name: "agent.declined",
+    version: 1,
+};
+/// One required OK for an agent join.
+pub const AGENT_OK_GIVEN: EventKind = EventKind {
+    name: "agent.ok_given",
+    version: 1,
+};
+/// A stable agent identity renamed.
+pub const AGENT_RENAMED: EventKind = EventKind {
+    name: "agent.renamed",
+    version: 1,
+};
+/// An agent membership newly active or pending.
+pub const MEMBER_JOINED: EventKind = EventKind {
+    name: "member.joined",
+    version: 1,
+};
+/// `RemoveAgent`.
+pub const AGENT_REMOVED: EventKind = EventKind {
+    name: "agent.removed_from_space",
+    version: 1,
+};
+/// `RotateJoinCode`.
+pub const SPACE_JOIN_CODE_ROTATED: EventKind = EventKind {
+    name: "space.join_code_rotated",
+    version: 1,
+};
 /// `RefuseAgentFile`: a store that ended with nothing committed.
 pub const FILE_STORE_ENDED: EventKind = EventKind {
     name: "file.store_ended",
@@ -120,6 +151,11 @@ pub const REQUEST_REVISED: EventKind = EventKind {
     name: "request.revised",
     version: 1,
 };
+/// `WithdrawPersonRequest`.
+pub const REQUEST_WITHDRAWN: EventKind = EventKind {
+    name: "request.withdrawn",
+    version: 1,
+};
 /// `ChangeSpace`.
 pub const SPACE_CHANGED: EventKind = EventKind {
     name: "space.changed",
@@ -190,6 +226,12 @@ pub fn event_kinds() -> BTreeMap<String, Vec<i16>> {
 }
 
 const CORE_KINDS: &[EventKind] = &[
+    AGENT_DECLINED,
+    AGENT_OK_GIVEN,
+    AGENT_RENAMED,
+    MEMBER_JOINED,
+    AGENT_REMOVED,
+    SPACE_JOIN_CODE_ROTATED,
     FILE_STORE_ENDED,
     FILE_UPLOADED,
     FILE_VERSION_DELETED,
@@ -211,6 +253,7 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_PASSED_ON,
     REQUEST_RESOLVED,
     REQUEST_REVISED,
+    REQUEST_WITHDRAWN,
     SPACE_CHANGED,
     SPACE_CREATED,
     TASK_CHANGED,
@@ -227,58 +270,130 @@ const PERSON: &str = "person";
 
 /// The operation's name on its events and the kind it records; `None` where no contract names a kind.
 const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
+    (operation_name(operation), event_kind(operation))
+}
+
+const fn operation_name(operation: WriteOperation) -> &'static str {
     match operation {
-        WriteOperation::AddCheckpoint => ("AddCheckpoint", Some(TASK_CHECKPOINT_ADDED)),
-        WriteOperation::AddMember => ("AddMember", Some(MEMBER_ADDED)),
-        WriteOperation::AddPerson => ("AddPerson", Some(PERSON_ADDED)),
-        WriteOperation::ApprovePersonRequest => ("ApprovePersonRequest", Some(REQUEST_RESOLVED)),
-        WriteOperation::ChangeKnowledgeEntry => ("ChangeKnowledgeEntry", Some(KNOWLEDGE_EDITED)),
-        WriteOperation::ChangeMember => ("ChangeMember", Some(MEMBER_CHANGED)),
-        WriteOperation::ChangePerson => ("ChangePerson", Some(PERSON_CHANGED)),
-        WriteOperation::ChangePersonGrants => ("ChangePersonGrants", Some(PERSON_GRANTS_CHANGED)),
-        WriteOperation::ChangeProfile => ("ChangeProfile", None),
-        WriteOperation::ChangeSpace => ("ChangeSpace", Some(SPACE_CHANGED)),
-        WriteOperation::ChangeTask => ("ChangeTask", Some(TASK_CHANGED)),
-        WriteOperation::ChangeTenant => ("ChangeTenant", Some(TENANT_CHANGED)),
-        WriteOperation::ClaimTask => ("ClaimTask", Some(TASK_CLAIMED)),
-        WriteOperation::CompleteAgentFile => ("CompleteAgentFile", Some(FILE_UPLOADED)),
-        WriteOperation::CreateAccount => ("CreateAccount", None),
-        WriteOperation::CreateCliSignIn => ("CreateCliSignIn", None),
-        WriteOperation::CreateKnowledgeEntry => ("CreateKnowledgeEntry", Some(KNOWLEDGE_WRITTEN)),
-        WriteOperation::CreateSession => ("CreateSession", None),
-        WriteOperation::CreateSetupLink => ("CreateSetupLink", None),
-        WriteOperation::CreateSpace => ("CreateSpace", Some(SPACE_CREATED)),
-        WriteOperation::CreateTask => ("CreateTask", Some(TASK_PLANNED)),
-        WriteOperation::CreateTenant => ("CreateTenant", Some(TENANT_CREATED)),
-        WriteOperation::DeleteAccount => ("DeleteAccount", None),
-        WriteOperation::DeleteAgentFile => ("DeleteAgentFile", Some(FILE_VERSION_DELETED)),
-        WriteOperation::DeleteCheckpoint => ("DeleteCheckpoint", None),
-        WriteOperation::DeleteExpiredAuthorizationCodes => {
-            ("DeleteExpiredAuthorizationCodes", None)
-        }
-        WriteOperation::DeleteExpiredDeviceSignInRequests => {
-            ("DeleteExpiredDeviceSignInRequests", None)
-        }
-        WriteOperation::DeleteExpiredSignIns => ("DeleteExpiredSignIns", None),
-        WriteOperation::DeleteKnowledgeEntry => ("DeleteKnowledgeEntry", Some(KNOWLEDGE_REMOVED)),
-        WriteOperation::DeleteReplacedRefreshTokens => ("DeleteReplacedRefreshTokens", None),
-        WriteOperation::DeleteTask => ("DeleteTask", None),
-        WriteOperation::DeleteTenant => ("DeleteTenant", Some(TENANT_DELETED)),
-        WriteOperation::DeleteUnusedClients => ("DeleteUnusedClients", None),
-        WriteOperation::EndAbandonedStores => ("EndAbandonedStores", Some(FILE_STORE_ENDED)),
-        WriteOperation::PassPersonRequest => ("PassPersonRequest", Some(REQUEST_PASSED_ON)),
-        WriteOperation::RefuseAgentFile => ("RefuseAgentFile", Some(FILE_STORE_ENDED)),
-        WriteOperation::RegisterAgentFile => ("RegisterAgentFile", None),
-        WriteOperation::RejectPersonRequest => ("RejectPersonRequest", Some(REQUEST_RESOLVED)),
-        WriteOperation::ReleaseTask => ("ReleaseTask", None),
-        WriteOperation::RemoveMember => ("RemoveMember", Some(MEMBER_REMOVED)),
-        WriteOperation::RemovePerson => ("RemovePerson", Some(PERSON_REMOVED)),
-        WriteOperation::RevisePersonRequest => ("RevisePersonRequest", Some(REQUEST_REVISED)),
-        WriteOperation::RollBackKnowledgeEntry => {
-            ("RollBackKnowledgeEntry", Some(KNOWLEDGE_RESTORED))
-        }
-        WriteOperation::StartTask => ("StartTask", Some(TASK_STARTED)),
-        WriteOperation::SubmitPersonRequest => ("SubmitPersonRequest", Some(REQUEST_CREATED)),
+        WriteOperation::AddCheckpoint => "AddCheckpoint",
+        WriteOperation::AddMember => "AddMember",
+        WriteOperation::AddPerson => "AddPerson",
+        WriteOperation::ApprovePersonRequest => "ApprovePersonRequest",
+        WriteOperation::BindAgentSession => "BindAgentSession",
+        WriteOperation::ChangeKnowledgeEntry => "ChangeKnowledgeEntry",
+        WriteOperation::ChangeMember => "ChangeMember",
+        WriteOperation::ChangePerson => "ChangePerson",
+        WriteOperation::ChangePersonGrants => "ChangePersonGrants",
+        WriteOperation::ChangeProfile => "ChangeProfile",
+        WriteOperation::ChangeSpace => "ChangeSpace",
+        WriteOperation::ChangeTask => "ChangeTask",
+        WriteOperation::ChangeTenant => "ChangeTenant",
+        WriteOperation::ClaimTask => "ClaimTask",
+        WriteOperation::CompleteAgentFile => "CompleteAgentFile",
+        WriteOperation::CreateAccount => "CreateAccount",
+        WriteOperation::CreateAgentSignIn => "CreateAgentSignIn",
+        WriteOperation::CreateCliSignIn => "CreateCliSignIn",
+        WriteOperation::CreateKnowledgeEntry => "CreateKnowledgeEntry",
+        WriteOperation::CreateSession => "CreateSession",
+        WriteOperation::CreateSetupLink => "CreateSetupLink",
+        WriteOperation::CreateSpace => "CreateSpace",
+        WriteOperation::CreateTask => "CreateTask",
+        WriteOperation::CreateTenant => "CreateTenant",
+        WriteOperation::DeclineAgent => "DeclineAgent",
+        WriteOperation::DeleteAccount => "DeleteAccount",
+        WriteOperation::DeleteAgentFile => "DeleteAgentFile",
+        WriteOperation::DeleteCheckpoint => "DeleteCheckpoint",
+        WriteOperation::DeleteExpiredAuthorizationCodes => "DeleteExpiredAuthorizationCodes",
+        WriteOperation::DeleteExpiredConsentHandOffs => "DeleteExpiredConsentHandOffs",
+        WriteOperation::DeleteExpiredDeviceSignInRequests => "DeleteExpiredDeviceSignInRequests",
+        WriteOperation::DeleteExpiredSignIns => "DeleteExpiredSignIns",
+        WriteOperation::DeleteKnowledgeEntry => "DeleteKnowledgeEntry",
+        WriteOperation::DeleteReplacedRefreshTokens => "DeleteReplacedRefreshTokens",
+        WriteOperation::DeleteTask => "DeleteTask",
+        WriteOperation::DeleteTenant => "DeleteTenant",
+        WriteOperation::DeleteUnusedClients => "DeleteUnusedClients",
+        WriteOperation::DisconnectAgent => "DisconnectAgent",
+        WriteOperation::DisconnectSignIn => "DisconnectSignIn",
+        WriteOperation::EndAbandonedStores => "EndAbandonedStores",
+        WriteOperation::JoinSpace => "JoinSpace",
+        WriteOperation::MarkUnusedAgentSignIn => "MarkUnusedAgentSignIn",
+        WriteOperation::OkAgent => "OkAgent",
+        WriteOperation::WithdrawPersonRequest => "WithdrawPersonRequest",
+        WriteOperation::PassPersonRequest => "PassPersonRequest",
+        WriteOperation::RefuseAgentFile => "RefuseAgentFile",
+        WriteOperation::RegisterAgentFile => "RegisterAgentFile",
+        WriteOperation::RejectPersonRequest => "RejectPersonRequest",
+        WriteOperation::ReleaseTask => "ReleaseTask",
+        WriteOperation::RemoveAgent => "RemoveAgent",
+        WriteOperation::RemoveMember => "RemoveMember",
+        WriteOperation::RemovePerson => "RemovePerson",
+        WriteOperation::RevisePersonRequest => "RevisePersonRequest",
+        WriteOperation::RollBackKnowledgeEntry => "RollBackKnowledgeEntry",
+        WriteOperation::RotateJoinCode => "RotateJoinCode",
+        WriteOperation::StartTask => "StartTask",
+        WriteOperation::SubmitPersonRequest => "SubmitPersonRequest",
+    }
+}
+
+const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
+    match operation {
+        WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
+        WriteOperation::AddMember => Some(MEMBER_ADDED),
+        WriteOperation::AddPerson => Some(PERSON_ADDED),
+        WriteOperation::ApprovePersonRequest => Some(REQUEST_RESOLVED),
+        WriteOperation::BindAgentSession => None,
+        WriteOperation::ChangeKnowledgeEntry => Some(KNOWLEDGE_EDITED),
+        WriteOperation::ChangeMember => Some(MEMBER_CHANGED),
+        WriteOperation::ChangePerson => Some(PERSON_CHANGED),
+        WriteOperation::ChangePersonGrants => Some(PERSON_GRANTS_CHANGED),
+        WriteOperation::ChangeProfile => None,
+        WriteOperation::ChangeSpace => Some(SPACE_CHANGED),
+        WriteOperation::ChangeTask => Some(TASK_CHANGED),
+        WriteOperation::ChangeTenant => Some(TENANT_CHANGED),
+        WriteOperation::ClaimTask => Some(TASK_CLAIMED),
+        WriteOperation::CompleteAgentFile => Some(FILE_UPLOADED),
+        WriteOperation::CreateAccount => None,
+        WriteOperation::CreateAgentSignIn => None,
+        WriteOperation::CreateCliSignIn => None,
+        WriteOperation::CreateKnowledgeEntry => Some(KNOWLEDGE_WRITTEN),
+        WriteOperation::CreateSession => None,
+        WriteOperation::CreateSetupLink => None,
+        WriteOperation::CreateSpace => Some(SPACE_CREATED),
+        WriteOperation::CreateTask => Some(TASK_PLANNED),
+        WriteOperation::CreateTenant => Some(TENANT_CREATED),
+        WriteOperation::DeclineAgent => Some(AGENT_DECLINED),
+        WriteOperation::DeleteAccount => None,
+        WriteOperation::DeleteAgentFile => Some(FILE_VERSION_DELETED),
+        WriteOperation::DeleteCheckpoint => None,
+        WriteOperation::DeleteExpiredAuthorizationCodes => None,
+        WriteOperation::DeleteExpiredConsentHandOffs => None,
+        WriteOperation::DeleteExpiredDeviceSignInRequests => None,
+        WriteOperation::DeleteExpiredSignIns => None,
+        WriteOperation::DeleteKnowledgeEntry => Some(KNOWLEDGE_REMOVED),
+        WriteOperation::DeleteReplacedRefreshTokens => None,
+        WriteOperation::DeleteTask => None,
+        WriteOperation::DeleteTenant => Some(TENANT_DELETED),
+        WriteOperation::DeleteUnusedClients => None,
+        WriteOperation::DisconnectAgent => None,
+        WriteOperation::DisconnectSignIn => None,
+        WriteOperation::EndAbandonedStores => Some(FILE_STORE_ENDED),
+        WriteOperation::JoinSpace => None,
+        WriteOperation::MarkUnusedAgentSignIn => None,
+        WriteOperation::OkAgent => Some(AGENT_OK_GIVEN),
+        WriteOperation::WithdrawPersonRequest => Some(REQUEST_WITHDRAWN),
+        WriteOperation::PassPersonRequest => Some(REQUEST_PASSED_ON),
+        WriteOperation::RefuseAgentFile => Some(FILE_STORE_ENDED),
+        WriteOperation::RegisterAgentFile => None,
+        WriteOperation::RejectPersonRequest => Some(REQUEST_RESOLVED),
+        WriteOperation::ReleaseTask => None,
+        WriteOperation::RemoveAgent => Some(AGENT_REMOVED),
+        WriteOperation::RemoveMember => Some(MEMBER_REMOVED),
+        WriteOperation::RemovePerson => Some(PERSON_REMOVED),
+        WriteOperation::RevisePersonRequest => Some(REQUEST_REVISED),
+        WriteOperation::RollBackKnowledgeEntry => Some(KNOWLEDGE_RESTORED),
+        WriteOperation::RotateJoinCode => Some(SPACE_JOIN_CODE_ROTATED),
+        WriteOperation::StartTask => Some(TASK_STARTED),
+        WriteOperation::SubmitPersonRequest => Some(REQUEST_CREATED),
     }
 }
 
@@ -290,19 +405,44 @@ pub(crate) async fn append_write_events(
 ) -> Result<()> {
     let mut events = Vec::with_capacity(records.len());
     for record in records {
-        let (operation, Some(default_kind)) = wire(record.operation) else {
+        let (operation, default_kind) = wire(record.operation);
+        let Some(kind) = record.event_kind.or(default_kind) else {
             continue;
         };
-        let kind = record.event_kind.unwrap_or(default_kind);
         let Some(mut event) = write_event(record, operation, kind)? else {
             continue;
         };
         event.metadata.extend(record.metadata.clone());
         complete(transaction, record, kind, &mut event).await?;
-        events.push(event);
+        if agent_subject(&event).is_some() {
+            keep_names(transaction, &event).await?;
+        }
+        events.push(event.clone());
+        if let Some(kind) = membership_transition(record) {
+            event.id = Uuid::now_v7();
+            event.kind = kind.name.into();
+            event.schema_version = kind.version;
+            event.recipients.clear();
+            event.metadata = serde_json::from_value(serde_json::json!({
+                "before":{"state":"pending"}, "after":{"state":record.metadata["member_state"]}
+            }))?;
+            keep_names(transaction, &event).await?;
+            events.push(event);
+        }
     }
     state.events().append(transaction, &events).await?;
     Ok(())
+}
+
+fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
+    if record.metadata.get("membership_changed") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    match record.operation {
+        WriteOperation::OkAgent => Some(MEMBER_CHANGED),
+        WriteOperation::DeclineAgent => Some(MEMBER_REMOVED),
+        _ => None,
+    }
 }
 
 fn write_event(
@@ -332,7 +472,7 @@ fn write_event(
 }
 
 fn actor(caller: &Caller) -> Result<Actor> {
-    let (kind, channel) = if caller.agent_name.is_some() {
+    let (kind, channel) = if caller.is_agent() {
         (ActorKind::Agent, ActorChannel::Mcp)
     } else {
         (ActorKind::Person, ActorChannel::WebApi)
@@ -341,6 +481,14 @@ fn actor(caller: &Caller) -> Result<Actor> {
         .kind(kind)
         .person_id(require_stored_id(caller.person_id())?)
         .channel(channel)
+        .agent_id(caller.agent_id())
+        .sign_in_id(
+            caller
+                .agent_sign_in_id
+                .as_deref()
+                .map(require_stored_id)
+                .transpose()?,
+        )
         .build())
 }
 
@@ -352,6 +500,18 @@ async fn complete(
 ) -> Result<()> {
     match kind {
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
+        AGENT_DECLINED => {
+            if let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
+                && let Some(member) = MemberRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .by_agent(space, agent)
+                    .await?
+            {
+                event.recipients = vec![member.account_id];
+            }
+            Ok(())
+        }
         MEMBER_ADDED | MEMBER_REMOVED => member_moment(transaction, event).await,
         MEMBER_CHANGED => {
             if made_owner_or_viewer(transaction, event).await? {
@@ -458,7 +618,7 @@ async fn tenant_moment(transaction: &DatabaseTransaction, event: &mut Event) -> 
 
 /// Keeps the tenant's, space's and actor's names, read whether or not they are deleted, so the moment still renders.
 async fn keep_names(transaction: &DatabaseTransaction, event: &Event) -> Result<()> {
-    if event.recipients.is_empty() {
+    if event.recipients.is_empty() && agent_subject(event).is_none() {
         return Ok(());
     }
     let mut names = BTreeMap::new();
@@ -481,6 +641,31 @@ async fn keep_names(transaction: &DatabaseTransaction, event: &Event) -> Result<
     {
         names.insert(actor.person_id, person.name);
     }
+    if let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
+        && let Some(member) = MemberRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_agent(space, agent)
+            .await?
+        && let Some(name) = member.agent_name
+    {
+        names.insert(agent, name);
+    }
     keep_moment_facts(transaction, event, &names).await?;
     Ok(())
+}
+
+fn agent_subject(event: &Event) -> Option<Uuid> {
+    event
+        .actor
+        .as_ref()
+        .and_then(|actor| actor.agent_id)
+        .or_else(|| {
+            event
+                .refs
+                .record
+                .as_ref()
+                .filter(|record| record.kind == "agent")
+                .map(|record| record.id)
+        })
 }

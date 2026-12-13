@@ -163,7 +163,7 @@ pub async fn list_waiting_requests(
     if filters
         .kind
         .as_deref()
-        .is_some_and(|kind| kind != "proposal")
+        .is_some_and(|kind| !matches!(kind, "proposal" | "agent_join"))
         || filters
             .agent
             .as_ref()
@@ -232,6 +232,7 @@ async fn waiting_page(
     let selection = WaitingSelection {
         space: read.filters.space.as_deref(),
         agent: read.filters.agent.as_deref(),
+        kind: read.filters.kind.as_deref(),
     };
     let mut rows = repository
         .page(
@@ -298,6 +299,7 @@ async fn waiting_summary(
     (items, next_cursor): (Vec<PersonRequestListItem>, Option<String>),
 ) -> Result<WaitingRequestsPage, PersonRequestError> {
     let (total, oldest) = repository.head(selection).await?;
+    let joins = repository.join_count(selection).await?;
     let also_decide_count = repository.also_count(selection).await?;
     let (also_decide, resolved) = if read.options.cursor.is_none() {
         waiting_bands(handle, caller, (repository, selection), read, (total, now)).await?
@@ -311,7 +313,11 @@ async fn waiting_summary(
         .collect();
     Ok(WaitingRequestsPage {
         server_time: now,
-        head: Some(WaitingRequestsHead::new(total, oldest.map(wire_time))),
+        head: Some(WaitingRequestsHead::new(
+            total,
+            joins,
+            oldest.map(wire_time),
+        )),
         items,
         next_cursor,
         also_decide,
@@ -410,15 +416,15 @@ async fn waiting_bands(
 }
 
 impl WaitingRequestsHead {
-    fn new(total: u64, oldest_asked_at: Option<i64>) -> Self {
+    fn new(total: u64, joins: u64, oldest_asked_at: Option<i64>) -> Self {
         Self {
             total,
-            blocking: 0,
+            blocking: joins,
             oldest_asked_at,
             by_verb: WaitingVerbCounts {
                 answer: 0,
-                approve: 0,
-                review: total,
+                approve: joins,
+                review: total - joins,
                 decide: 0,
             },
         }

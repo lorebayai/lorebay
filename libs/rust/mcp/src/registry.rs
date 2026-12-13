@@ -39,7 +39,8 @@ impl ToolRegistry {
     pub(crate) fn new(host_tools: Vec<McpTool>) -> Result<Self> {
         let mut names = HashSet::new();
         let mut tools = Vec::new();
-        for (name, definition) in core_tools() {
+        for (name, mut definition) in core_tools() {
+            selectors(&mut definition);
             names.insert(definition.name.to_string());
             tools.push(RegisteredTool {
                 definition,
@@ -66,6 +67,9 @@ impl ToolRegistry {
                 handler: ToolHandler::Host(tool),
             });
         }
+        for tool in &mut tools {
+            selectors(&mut tool.definition);
+        }
         Ok(Self { tools })
     }
 
@@ -91,4 +95,15 @@ fn has_prefix(name: &str) -> bool {
             && prefix.bytes().all(|byte| byte.is_ascii_lowercase())
             && !rest.is_empty()
     })
+}
+
+fn selectors(tool: &mut Tool) {
+    let schema = Arc::make_mut(&mut tool.input_schema);
+    if let Some(properties) = schema
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        properties.insert("agent_id".into(),serde_json::json!({"type":"string","format":"uuid","description":"The carried agent acting for this call."}));
+        properties.insert("session_id".into(),serde_json::json!({"type":"string","description":"The caller's session binding key; omitted for the connection's session."}));
+    }
 }

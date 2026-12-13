@@ -34,6 +34,7 @@ mod members;
 mod migration;
 mod operation;
 mod org_role;
+mod problems;
 mod repository;
 mod retention;
 mod storage;
