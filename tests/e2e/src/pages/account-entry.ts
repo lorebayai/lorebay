@@ -1,0 +1,137 @@
+import { expect, type Locator, type Page } from "@playwright/test";
+
+import { at } from "../address";
+
+// Next's route announcer is an alert too, and can be empty.
+function accountAlert(page: Page): Locator {
+  return page
+    .locator('[role="alert"]:not(#__next-route-announcer__)')
+    .filter({ hasText: /\S/ });
+}
+
+/** The sign-up page. */
+export class SignUpPage {
+  constructor(
+    private readonly page: Page,
+    private readonly web: string,
+  ) {}
+
+  async open(): Promise<void> {
+    await this.page.goto(at(this.web, "sign-up").href);
+  }
+
+  /** Expects the page to take a new account: through its own form when `form`, else through the platform's hand-off. */
+  async expectOffered(form: boolean): Promise<void> {
+    await expect(
+      this.page.getByRole("heading", {
+        name: "Create your Lorebay account",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(this.createAccount()).toBeVisible();
+    if (form) {
+      await expect(
+        this.page.getByLabel("Email", { exact: true }),
+      ).toBeVisible();
+    }
+  }
+
+  /** Expects the page, rendered on the server, to take no sign-up. */
+  async expectClosed(): Promise<void> {
+    await expect(this.createAccount()).toHaveCount(0);
+    await expect(this.page.getByLabel("Email", { exact: true })).toHaveCount(0);
+  }
+
+  private createAccount() {
+    return this.page.getByRole("button", {
+      name: "Create account",
+      exact: true,
+    });
+  }
+}
+
+/** Forgot password, which takes an address and answers the same whether or not an account uses it. */
+export class ForgotPasswordPage {
+  constructor(
+    private readonly page: Page,
+    private readonly web: string,
+  ) {}
+
+  async open(): Promise<void> {
+    await this.page.goto(at(this.web, "forgot-password").href);
+  }
+
+  async request(email: string): Promise<void> {
+    await this.page.getByLabel("Email", { exact: true }).fill(email);
+    await this.page
+      .getByRole("button", { name: "Send the link", exact: true })
+      .click();
+  }
+
+  async expectReceipt(): Promise<void> {
+    await expect(this.receipt()).toBeVisible();
+  }
+
+  /** Expects a visible refusal and no receipt. */
+  async expectRefused(): Promise<void> {
+    await expect(accountAlert(this.page)).toBeVisible();
+    await expect(this.receipt()).toHaveCount(0);
+  }
+
+  async expectHandOff(): Promise<void> {
+    await expect(
+      this.page.getByRole("button", { name: "Continue", exact: true }),
+    ).toBeVisible();
+  }
+
+  private receipt() {
+    return this.page.getByText(
+      "If an account uses that address, a link is on its way.",
+      { exact: true },
+    );
+  }
+}
+
+/** The page an emailed link opens, which acts only on Confirm. */
+export class EmailLinkPage {
+  constructor(
+    private readonly page: Page,
+    private readonly web: string,
+  ) {}
+
+  async open(kind: string, code: string): Promise<void> {
+    const query = new URLSearchParams({ kind, code }).toString();
+    await this.page.goto(at(this.web, `auth/confirm?${query}`).href);
+  }
+
+  /** Expects one Confirm action, with the code gone from the address bar. */
+  async expectConfirm(): Promise<void> {
+    await expect(this.confirmButton()).toBeVisible();
+    await expect(this.page).not.toHaveURL(/[?&]code=/);
+  }
+
+  async confirm(): Promise<void> {
+    await this.confirmButton().click();
+  }
+
+  async expectExpired(): Promise<void> {
+    await expect(this.expired()).toBeVisible();
+  }
+
+  /** Expects the page to refuse: the expired-link page, or a refusal alert where the server takes no such link. */
+  async expectRefused(): Promise<void> {
+    await expect(
+      accountAlert(this.page).or(this.expired()).first(),
+    ).toBeVisible();
+  }
+
+  private confirmButton() {
+    return this.page.getByRole("button", { name: "Confirm", exact: true });
+  }
+
+  private expired() {
+    return this.page.getByText("This link expired, or was used already", {
+      exact: true,
+    });
+  }
+}

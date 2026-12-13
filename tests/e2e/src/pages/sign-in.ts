@@ -46,14 +46,46 @@ export class SignInPage {
   }
 
   async expectPasswordUnavailable(): Promise<void> {
+    await this.expectShown();
+    await expect(this.page.getByLabel("Password", { exact: true })).toHaveCount(
+      0,
+    );
+  }
+
+  /** Expects the sign-in page as it opens with no link to return to. */
+  async expectShown(): Promise<void> {
     await expect(
       this.page.getByRole("heading", {
         name: "Sign in to Lorebay",
         exact: true,
       }),
     ).toBeVisible();
-    await expect(this.page.getByLabel("Password", { exact: true })).toHaveCount(
-      0,
-    );
+  }
+
+  async openSignUp(): Promise<void> {
+    await this.signUpLink().click();
+  }
+
+  async expectNoSignUp(): Promise<void> {
+    await expect(this.signUpLink()).toHaveCount(0);
+  }
+
+  async openRecovery(): Promise<void> {
+    await this.recoveryLink().click();
+  }
+
+  async expectNoRecovery(): Promise<void> {
+    await expect(this.recoveryLink()).toHaveCount(0);
+  }
+
+  private signUpLink() {
+    return this.page.getByRole("link", { name: "Sign up", exact: true });
+  }
+
+  private recoveryLink() {
+    return this.page.getByRole("link", {
+      name: "Forgot your password?",
+      exact: true,
+    });
   }
 }

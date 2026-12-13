@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
 import type { Discovery } from "@lorebay/web/api";
 
-import { at, sameAddress } from "./address";
+import { at, isSignInFor, sameAddress } from "./address";
 import { listedCapabilities, type Capability } from "./capabilities";
 import type { CliResult } from "./cli";
 import { needs, test, type Session } from "./fixtures";
@@ -344,4 +344,25 @@ export async function openInbox(
   await page.goto(address.href);
   await page.waitForURL((url) => sameAddress(url, address));
   await expectInboxOpens(page, web, namespaceName);
+}
+
+/** Whether this server's sign-in page offers Sign up: a released page, a policy that lets people in without an invitation, and a hand-off or a form that can send its link. */
+export function signUpOffered(discovery: Discovery): boolean {
+  if (!needsAll("surface.sign_up", "sign_up")) return false;
+  // An invite-only server offers sign-up only through a setup link.
+  if (discovery.capabilities.sign_up === "invite_only") return false;
+  return (
+    needsAll("flow_modes.sign_up.run", "notifier_channels.email") ||
+    needs("flow_modes.sign_up.hosted")
+  );
+}
+
+/** Expects a signed-out browser at the Inbox, a page that needs a sign-in, to land on sign-in returning to it. */
+export async function expectSignInRequired(
+  page: Page,
+  web: string,
+): Promise<void> {
+  const address = at(web, "inbox");
+  await page.goto(address.href);
+  await page.waitForURL((url) => isSignInFor(url, web, address));
 }

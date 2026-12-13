@@ -1,0 +1,107 @@
+import { randomUUID } from "node:crypto";
+
+import { test } from "../fixtures";
+import { expectSignInRequired, needsAll, signUpOffered } from "../flows";
+import {
+  EmailLinkPage,
+  ForgotPasswordPage,
+  SignUpPage,
+} from "../pages/account-entry";
+import { SignInPage } from "../pages/sign-in";
+
+test("web/account/accounts: Sign up only where this server lets people in", async ({
+  discovery,
+  page,
+}) => {
+  if (!needsAll("surface.sign_in")) return;
+  const web = discovery.bases.web;
+  const signInPage = new SignInPage(page, web);
+  const signUpPage = new SignUpPage(page, web);
+  await signInPage.open();
+  await signInPage.expectShown();
+  if (signUpOffered(discovery)) {
+    await test.step("the sign-in page links to Sign up, which takes a new account", async () => {
+      await signInPage.openSignUp();
+      await signUpPage.expectOffered(test.needs("flow_modes.sign_up.run"));
+    });
+  } else {
+    await test.step("the sign-in page offers no Sign up, and its address takes no sign-up", async () => {
+      await signInPage.expectNoSignUp();
+      await signUpPage.open();
+      await signUpPage.expectClosed();
+    });
+  }
+});
+
+test("web/account/accounts: Ask for a password reset only where the account store offers it", async ({
+  discovery,
+  page,
+}) => {
+  if (!needsAll("surface.sign_in")) return;
+  const web = discovery.bases.web;
+  const signInPage = new SignInPage(page, web);
+  const recovery = new ForgotPasswordPage(page, web);
+  const email = `nobody-${randomUUID()}@example.com`;
+  if (!test.needs("surface.recovery")) {
+    await test.step("the sign-in page offers no Forgot your password?", async () => {
+      await signInPage.open();
+      await signInPage.expectShown();
+      await signInPage.expectNoRecovery();
+    });
+    return;
+  }
+  if (!test.needs("account.recovery")) {
+    // TODO(#675): expect no "Forgot your password?" link and no form at its address.
+    await test.step("a reset request where the account store offers none sends no link", async () => {
+      await recovery.open();
+      await recovery.request(email);
+      await recovery.expectRefused();
+    });
+    return;
+  }
+  await test.step("the sign-in page links to Forgot password", async () => {
+    await signInPage.open();
+    await signInPage.openRecovery();
+  });
+  if (test.needs("flow_modes.recovery.hosted")) {
+    await test.step("Forgot password hands off to the platform", async () => {
+      await recovery.expectHandOff();
+    });
+  } else if (needsAll("flow_modes.recovery.run", "notifier_channels.email")) {
+    await test.step("a request answers the same whether or not an account uses the address", async () => {
+      await recovery.request(email);
+      await recovery.expectReceipt();
+    });
+  }
+});
+
+test("web/account/accounts: Act on an emailed link only after Confirm", async ({
+  discovery,
+  page,
+}) => {
+  if (!needsAll("surface.sign_in")) return;
+  const web = discovery.bases.web;
+  const link = new EmailLinkPage(page, web);
+
+  await test.step("an emailed link's page asks to Confirm and drops the code from the address", async () => {
+    await link.open("sign_up", randomUUID());
+    await link.expectConfirm();
+  });
+
+  await test.step("confirming an unknown code is refused and signs no one in", async () => {
+    await link.confirm();
+    if (
+      needsAll(
+        "surface.sign_up",
+        "sign_up",
+        "flow_modes.sign_up.run",
+        "notifier_channels.email",
+      )
+    ) {
+      await link.expectExpired();
+    } else {
+      await link.expectRefused();
+    }
+    await expectSignInRequired(page, web);
+  });
+});
