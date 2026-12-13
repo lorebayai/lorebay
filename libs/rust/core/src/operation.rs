@@ -34,6 +34,8 @@ pub struct Caller {
     pub tenant_id: String,
     pub tenant_kind: TenantKind,
     pub org_role: Option<OrgRole>,
+    #[builder(default = None)]
+    pub channel: Option<crate::ActorChannel>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder, Serialize)]

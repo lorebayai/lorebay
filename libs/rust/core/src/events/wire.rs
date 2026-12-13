@@ -472,11 +472,12 @@ fn write_event(
 }
 
 fn actor(caller: &Caller) -> Result<Actor> {
-    let (kind, channel) = if caller.is_agent() {
+    let (kind, default_channel) = if caller.is_agent() {
         (ActorKind::Agent, ActorChannel::Mcp)
     } else {
         (ActorKind::Person, ActorChannel::WebApi)
     };
+    let channel = caller.channel.unwrap_or(default_channel);
     Ok(Actor::builder()
         .kind(kind)
         .person_id(require_stored_id(caller.person_id())?)

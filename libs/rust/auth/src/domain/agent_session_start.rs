@@ -137,6 +137,7 @@ async fn discover_agent_caller_in(
         .org_role(caller.org_role)
         .agent_sign_in_id(id)
         .agent(caller.agent.clone())
+        .channel(caller.channel)
         .build();
     Ok((row, agent_caller))
 }

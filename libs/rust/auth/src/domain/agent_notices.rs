@@ -65,7 +65,7 @@ pub(super) async fn new_connection(
         .actor(Some(
             Actor::builder()
                 .kind(ActorKind::Agent)
-                .channel(ActorChannel::Mcp)
+                .channel(caller.channel.unwrap_or(ActorChannel::Mcp))
                 .person_id(person_id)
                 .agent_id(Some(agent.id))
                 .sign_in_id(Some(connection.id))

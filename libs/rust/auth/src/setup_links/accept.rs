@@ -165,6 +165,7 @@ async fn read_context(
             agent_sign_in_id: None,
             tenant_id: tenant.id,
             tenant_kind: TenantKind::Org,
+            channel: Some(lorebay_core::ActorChannel::WebApi),
         })
         .build())
 }

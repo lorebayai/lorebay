@@ -235,7 +235,16 @@ pub(crate) async fn authenticate(
         return Ok(None);
     }
     match load_verified_caller(access, extensions.get::<TargetNamespace>(), verified).await {
-        Ok(caller) => Ok(Some(caller)),
+        Ok(mut caller) => {
+            if let VerifiedCaller::Agent(agent) = &mut caller {
+                agent.channel = Some(if surface == MCP_SURFACE {
+                    lorebay_core::ActorChannel::Mcp
+                } else {
+                    lorebay_core::ActorChannel::WebApi
+                });
+            }
+            Ok(Some(caller))
+        }
         Err(error) => map_verification_refusal(error),
     }
 }

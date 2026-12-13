@@ -66,6 +66,10 @@ impl VerifiedCaller {
                 Self::Agent(caller) => caller.tenant_id.clone(),
                 Self::Person(caller) => caller.tenant_id.clone(),
             },
+            channel: match self {
+                Self::Agent(caller) => caller.channel,
+                Self::Person(_) => Some(lorebay_core::ActorChannel::WebApi),
+            },
         }
     }
 
