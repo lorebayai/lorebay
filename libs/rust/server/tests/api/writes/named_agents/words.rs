@@ -110,6 +110,7 @@ async fn word_case(empty: bool) {
     allowed_departures(addresses, (&alice, &token), (&prompt, id)).await;
     let (multi, beta_id, gamma_id) =
         two_agents(addresses, &alice, &prompt, "Many tool", ("Beta", "Gamma")).await;
+    assert_narrow_own_status(addresses, &alice, &prompt, (&beta_id, &gamma_id)).await;
     create_selected_space(addresses.0, &multi, &beta_id, &gamma_id).await;
     let (partial, delta_id, _) = two_agents(
         addresses,
@@ -549,7 +550,7 @@ async fn two_agents(
 ) -> (String, String, String) {
     let token = connection(addresses, alice, prompt, tool).await;
     let first_agent = join(addresses.0, &token, prompt, first, 200).await;
-    let second_id = confirm_extra_agent(addresses, &token, prompt, second).await;
+    let second_id = confirm_connection(addresses, &token, prompt, second, None).await;
     (
         token,
         first_agent["agent"]["id"].as_str().unwrap().to_owned(),
@@ -557,11 +558,12 @@ async fn two_agents(
     )
 }
 
-async fn confirm_extra_agent(
+async fn confirm_connection(
     addresses: (SocketAddr, SocketAddr),
     token: &str,
     prompt: &Value,
     name: &str,
+    agent_id: Option<&str>,
 ) -> String {
     let pending = join(addresses.0, token, prompt, name, 202).await;
     let short = pending["short_link"]
@@ -579,11 +581,16 @@ async fn confirm_extra_agent(
         200,
     )
     .await;
+    let mut body =
+        json!({"request":request["request"],"decision":"connect","name":name,"posts":false});
+    if let Some(agent_id) = agent_id {
+        body["agent"] = json!(agent_id);
+    }
     let confirmed = json_call(
         addresses.1,
         ("POST", "/v1/namespaces/team/sign-ins"),
         &browser,
-        json!({"request":request["request"],"decision":"connect","name":name,"posts":false}),
+        body,
         200,
     )
     .await;
@@ -591,6 +598,58 @@ async fn confirm_extra_agent(
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+async fn assert_narrow_own_status(
+    addresses: (SocketAddr, SocketAddr),
+    alice: &str,
+    prompt: &Value,
+    (beta_id, gamma_id): (&str, &str),
+) {
+    let before = json_call(
+        addresses.0,
+        ("GET", &format!("/api/v1/namespaces/team/agents/{beta_id}")),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let x_id = before["sign_ins"][0]["id"].as_str().unwrap();
+    let second = connection(addresses, alice, prompt, "Many tool").await;
+    join(addresses.0, &second, prompt, "Beta", 409).await;
+    confirm_connection(addresses, &second, prompt, "Beta", Some(beta_id)).await;
+    let own = json_call(
+        addresses.0,
+        ("GET", &format!("/api/v1/namespaces/team/agents/{beta_id}")),
+        &second,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(own["sign_ins"].as_array().unwrap().len(), 1, "{own}");
+    let serialized = own.to_string();
+    assert!(!serialized.contains(x_id), "{own}");
+    assert!(!serialized.contains(gamma_id), "{own}");
+    assert!(!serialized.contains("Gamma"), "{own}");
+    json_call(
+        addresses.0,
+        ("GET", &format!("/api/v1/namespaces/team/agents/{gamma_id}")),
+        &second,
+        Value::Null,
+        404,
+    )
+    .await;
+    let full = json_call(
+        addresses.0,
+        ("GET", &format!("/api/v1/namespaces/team/agents/{beta_id}")),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(full["sign_ins"].as_array().unwrap().len(), 2, "{full}");
+    assert!(full.to_string().contains(x_id), "{full}");
+    assert!(full.to_string().contains(gamma_id), "{full}");
 }
 
 async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, default: &str) {
@@ -795,7 +854,7 @@ async fn assert_shared_disconnect_races(
         ("Shared one", "Shared two"),
     )
     .await;
-    confirm_extra_agent(addresses, &shared, prompt, "Shared three").await;
+    confirm_connection(addresses, &shared, prompt, "Shared three", None).await;
     let bound = mcp(
         public,
         &shared,

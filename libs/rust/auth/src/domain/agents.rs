@@ -313,10 +313,23 @@ pub(crate) async fn read_agent(
         .into_iter()
         .find(|row| can_manage || row.sponsor_person_id.to_string() == person.person_id)
         .ok_or(AgentError::NotFound)?;
-    let facts = facts_for_agents(&transaction, row.tenant_id, from_ref(&row)).await?;
+    let mut facts = facts_for_agents(&transaction, row.tenant_id, from_ref(&row)).await?;
+    if let VerifiedCaller::Agent(agent_caller) = caller {
+        filter_facts_for_own_connection(&mut facts, row.id, &agent_caller.agent_sign_in_id);
+    }
     let result = project_agent(row, &facts, projection_time(state)?)?;
     transaction.commit().await?;
     Ok(result)
+}
+
+fn filter_facts_for_own_connection(facts: &mut AgentFacts, agent_id: Uuid, sign_in_id: &str) {
+    facts
+        .connections
+        .retain(|(row, _)| row.id.to_string() == sign_in_id);
+    facts.links.retain(|link| {
+        link.agent_id == agent_id && link.agent_sign_in_id.to_string() == sign_in_id
+    });
+    facts.agents.retain(|agent| agent.id == agent_id);
 }
 
 pub(crate) async fn list_sign_ins(
