@@ -1073,7 +1073,35 @@ fn assert_warn_diagnostic(
 
 async fn assert_invalid_sign_in_env_and_file_fallbacks() {
     assert_null_negative_wrong_type_fallback().await;
+    assert_out_of_range_sign_in_fallbacks().await;
     assert_malformed_and_env_precedence().await;
+}
+
+async fn assert_default_rate_limit_twenty(server: &Server) {
+    let client = server.register_client("FallbackShared").await;
+    let session = server
+        .create_session(
+            "127.0.0.1",
+            Some(DEVICE_A),
+            None,
+            json!({"method": "password", "login": "alice", "password": TEST_PASSWORD}),
+        )
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    let bearer = session["access_token"].as_str().unwrap();
+    for _ in 0..20 {
+        let ok = send_consent_for(server, bearer, &client).await;
+        assert_eq!(ok.status(), StatusCode::CREATED);
+    }
+    let limited = send_consent_for(server, bearer, &client).await;
+    assert_problem(
+        limited,
+        StatusCode::TOO_MANY_REQUESTS,
+        "agent_sign_in.too_many_connects",
+    )
+    .await;
 }
 
 async fn assert_null_negative_wrong_type_fallback() {
@@ -1102,30 +1130,68 @@ async fn assert_null_negative_wrong_type_fallback() {
         "expected a positive integer",
         "20",
     );
-    let client = server.register_client("FallbackShared").await;
-    let session = server
-        .create_session(
-            "127.0.0.1",
-            Some(DEVICE_A),
-            None,
-            json!({"method": "password", "login": "alice", "password": TEST_PASSWORD}),
-        )
-        .await
-        .json::<Value>()
-        .await
-        .unwrap();
-    let bearer = session["access_token"].as_str().unwrap();
-    for _ in 0..20 {
-        let ok = send_consent_for(&server, bearer, &client).await;
-        assert_eq!(ok.status(), StatusCode::CREATED);
-    }
-    let limited = send_consent_for(&server, bearer, &client).await;
-    assert_problem(
-        limited,
-        StatusCode::TOO_MANY_REQUESTS,
-        "agent_sign_in.too_many_connects",
+    assert_default_rate_limit_twenty(&server).await;
+    server.stop().await;
+}
+
+async fn assert_out_of_range_sign_in_fallbacks() {
+    assert_zero_sign_in_fallbacks().await;
+    assert_over_max_retention_fallback().await;
+}
+
+fn assert_out_of_range_warns(events: &[HashMap<String, String>]) {
+    assert_warn_diagnostic(
+        events,
+        "timers.sign_in_retention",
+        "expected a whole duration from 1s to 3650d",
+        "30d",
+    );
+    assert_warn_diagnostic(events, "identity.agent_sign_in_limit", "must be >= 1", "25");
+    assert_warn_diagnostic(
+        events,
+        "identity.agent_sign_in_rate_limit",
+        "must be >= 1",
+        "20",
+    );
+}
+
+async fn assert_zero_sign_in_fallbacks() {
+    let mut server =
+        Server::configured_with_env(&[("LOREBAY__TIMERS__SIGN_IN_RETENTION", "0s")], |config| {
+            config["identity"]["agent_sign_in_limit"] = json!(0);
+            config["identity"]["agent_sign_in_rate_limit"] = json!(0);
+        })
+        .await;
+    let events = server.startup_diagnostics().await;
+    assert_out_of_range_warns(&events);
+    assert_default_rate_limit_twenty(&server).await;
+    server.stop().await;
+}
+
+async fn assert_over_max_retention_fallback() {
+    let mut server = Server::configured_with_env(
+        &[("LOREBAY__TIMERS__SIGN_IN_RETENTION", "3651d")],
+        |config| {
+            config["identity"]["agent_sign_in_limit"] = json!(0);
+            config["identity"]["agent_sign_in_rate_limit"] = json!(0);
+        },
     )
     .await;
+    let events = server.startup_diagnostics().await;
+    assert_out_of_range_warns(&events);
+    let _ = server.authorize_agent("MaxRange-1").await;
+    let person = server.tokens().await;
+    let sid = disconnect_first_sign_in(&server, &person).await;
+    sleep(Duration::from_millis(1_100)).await;
+    let kept = request(
+        &server,
+        &person,
+        Method::GET,
+        &namespace_path(&format!("/sign-ins/{sid}")),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(kept.status(), StatusCode::OK);
     server.stop().await;
 }
 
