@@ -44,12 +44,13 @@ async fn join_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::R
                 .route("join_space")
                 .tenant_id(Some(Uuid::parse_str(&caller.tenant_id)?))
                 .build();
-            join_space_key(&caller, &input, key, call, state.clock.now()).map_err(failure)
+            join_space_key(&caller, &input, key, call, state.clock.now())
+                .map_err(|error| failure(state, error))
         })
         .transpose()?;
     let result = lorebay_auth::join_space_as_caller(state, &caller, input, keyed)
         .await
-        .map_err(failure)?;
+        .map_err(|error| failure(state, error))?;
     Ok(serde_json::to_value(result)?)
 }
 
@@ -59,7 +60,7 @@ fn start_tool(state: AuthState) -> McpTool {
         .input_schema(json!({"type":"object","properties":{"agent_id":{"type":"string","format":"uuid"},"session_id":{"type":"string"}},"additionalProperties":false}).as_object().cloned().unwrap_or_default())
         .handler(Arc::new(move |caller:Caller,value:Value|{let state=state.clone();async move {
             let args:StartArguments=serde_json::from_value(value).map_err(invalid_input)?;
-            lorebay_auth::get_session_start(&state,&caller,args.agent_id.as_deref(),args.session_id.as_deref()).await.map_err(failure)
+            lorebay_auth::get_session_start(&state,&caller,args.agent_id.as_deref(),args.session_id.as_deref()).await.map_err(|error| failure(&state, error))
         }.boxed()})).build()
 }
 
@@ -81,11 +82,13 @@ struct StartArguments {
     session_id: Option<String>,
 }
 
-fn failure(error: NamedAgentError) -> anyhow::Error {
+fn failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
     if is_database_timeout(&error) {
         return error.into();
     }
-    McpToolFailure::from(lorebay_problem::Problem::from(error)).into()
+    let mut problem = lorebay_problem::Problem::from(error);
+    lorebay_http::fill_server_problem_detail(&mut problem, &state.library.settings().server_name);
+    McpToolFailure::from(problem).into()
 }
 
 fn invalid_input(error: serde_json::Error) -> anyhow::Error {

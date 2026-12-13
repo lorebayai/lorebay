@@ -2,25 +2,27 @@ use axum::extract::FromRequestParts;
 use axum::http::Request;
 use axum::response::Response;
 use futures_util::future::BoxFuture;
-use lorebay_auth::{AgentCaller, JoinSpaceInput, VerifiedCaller};
+use lorebay_auth::{AgentCaller, JoinSpaceInput, NamedAgentError, VerifiedCaller};
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_types::Parts;
 use std::slice::from_ref;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use lorebay_core::{
-    AllowAll, Allowance, CallContext, CallTarget, Caller, CallerPolicy, NewSpace, PageOptions,
-    SpaceJoinPrompt, SpaceRole, WaitingRequestFilters, WriteOperation, create_space_as_owner,
-    get_space_join_prompt, list_waiting_requests, read_person_request_by_id, read_space,
-    rotate_space_join_code,
+    AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, NewSpace,
+    PageOptions, SpaceJoinPrompt, SpaceRole, WaitingRequestFilters, WriteOperation,
+    create_space_as_owner, get_space_join_prompt, list_waiting_requests, read_person_request_by_id,
+    read_space, rotate_space_join_code,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
+use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 
 use super::helpers::{
@@ -140,7 +142,29 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
         vendor_continuations(&auth, (&person, &browser), &prompt).await?;
         session_work_pages(&harness, &auth, &person, &parts).await?;
         let caller = agent_caller(&auth, token(&second)?).await?;
-        lorebay_auth::delete_org_tenant(&auth, None, &org.to_string()).await?;
+        if db.observer.is_some() {
+            let policy = Arc::new(TaskReadPolicy::default());
+            policy.hold_list_spaces.store(true, Ordering::SeqCst);
+            let mut paused = auth.clone();
+            paused.library = harness.state_with_policy(policy.clone())?.library;
+            let entered = policy.entered_list_spaces.notified();
+            tokio::pin!(entered);
+            let lib_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
+            let id = alpha.to_owned();
+            let task = tokio::spawn(async move {
+                lorebay_auth::get_session_start(&paused, &lib_caller, Some(&id), None).await
+            });
+            timeout(Duration::from_secs(10), entered).await?;
+            lorebay_auth::delete_org_tenant(&auth, None, &org.to_string()).await?;
+            policy.resume_list_spaces.notify_one();
+            let refused = timeout(Duration::from_secs(10), task)
+                .await??
+                .err()
+                .context("deleted tenant session start")?;
+            assert_generic_not_found(&lorebay_problem::Problem::from(refused));
+        } else {
+            lorebay_auth::delete_org_tenant(&auth, None, &org.to_string()).await?;
+        }
         let refused = lorebay_auth::join_space(
             &auth,
             &caller,
@@ -155,6 +179,14 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
         .await
         .err()
         .context("deleted tenant join")?;
+        let NamedAgentError::Membership(ref membership) = refused else {
+            anyhow::bail!("expected Core membership refusal, got {refused:?}");
+        };
+        assert_generic_not_found(
+            &membership
+                .problem()
+                .context("Core membership error must map deleted tenant to public problem")?,
+        );
         let problem = lorebay_problem::Problem::from(refused);
         assert_eq!(
             (
@@ -185,12 +217,40 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
     .await
 }
 
+fn problem_code(error: NamedAgentError) -> &'static str {
+    lorebay_problem::Problem::from(error).code.code
+}
+
+fn assert_generic_not_found(problem: &lorebay_problem::Problem) {
+    assert_eq!(
+        (
+            problem.code.code,
+            problem.code.status,
+            problem.code.exit_code
+        ),
+        ("not_found.generic", 404, 4)
+    );
+    assert_eq!(problem.detail, "It doesn't exist or you don't have access.");
+}
+
+fn assert_sponsor_not_member(body: &Value) -> Result<()> {
+    assert_eq!(body["code"], "space.sponsor_not_member");
+    assert_eq!(body["exit_code"], 1);
+    let detail = body["detail"].as_str().context("sponsor recovery")?;
+    assert!(detail.contains("add them back"));
+    assert!(!detail.contains("removed"));
+    Ok(())
+}
+
 // Arc shares the mutable policy log and refusal across every call in this scenario.
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct TaskReadPolicy {
     calls: Arc<Mutex<Vec<String>>>,
     refuse: Arc<Mutex<Option<String>>>,
+    hold_list_spaces: Arc<AtomicBool>,
+    entered_list_spaces: Arc<Notify>,
+    resume_list_spaces: Arc<Notify>,
 }
 
 impl CallerPolicy for TaskReadPolicy {
@@ -208,6 +268,12 @@ impl CallerPolicy for TaskReadPolicy {
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
         Box::pin(async move {
+            if call.operation == CallOperation::Read("list_spaces")
+                && self.hold_list_spaces.swap(false, Ordering::SeqCst)
+            {
+                self.entered_list_spaces.notify_one();
+                self.resume_list_spaces.notified().await;
+            }
             if let CallTarget::Object(lorebay_core::TargetKind::Task, id) = call.target {
                 self.calls
                     .lock()
@@ -832,11 +898,12 @@ async fn assert_multiple_agents(
     assert_binding_limits(auth, &caller, alpha, beta).await?;
     let foreign = uuid::Uuid::now_v7().to_string();
     assert_eq!(
-        lorebay_auth::get_session_start(auth, &caller, Some(&foreign), Some("window-a"))
-            .await
-            .err()
-            .context("uncarried agent must be refused")?
-            .code(),
+        problem_code(
+            lorebay_auth::get_session_start(auth, &caller, Some(&foreign), Some("window-a"))
+                .await
+                .err()
+                .context("uncarried agent must be refused")?
+        ),
         "not_found.generic"
     );
 
@@ -878,7 +945,7 @@ async fn assert_binding_limits(
     let refusal = lorebay_auth::get_session_start(&auth, caller, Some(alpha), Some(&too_long))
         .await
         .err()
-        .map(|error| error.code());
+        .map(problem_code);
     assert_eq!(
         (
             evicted.get("agent").is_none(),
@@ -918,7 +985,7 @@ async fn rename_preserves_work(
             StatusCode::NOT_FOUND,
         ),
     ] {
-        response_json(
+        let body = response_json(
             auth_request(
                 auth,
                 Method::POST,
@@ -930,6 +997,9 @@ async fn rename_preserves_work(
             status,
         )
         .await?;
+        if status == StatusCode::NOT_FOUND {
+            assert_eq!(body["code"], "not_found.generic");
+        }
     }
     start(auth, token(first)?, &format!("/agents/{alpha}")).await?;
     let caller = super::helpers::resolve_agent(parts, token(first)?)
@@ -1017,6 +1087,14 @@ async fn rename_preserves_work(
     .await?;
     assert_eq!(refused["code"], "validation.failed");
     assert_eq!(refused["exit_code"], 2);
+    assert_eq!(
+        refused["errors"],
+        json!([{
+            "field": "code",
+            "code": "invalid",
+            "detail": "This agent has not joined that space. Use the code of a space it has joined."
+        }])
+    );
     harness.take_records();
     response_json(
         auth_request(
@@ -1178,11 +1256,12 @@ async fn assert_connection_controls(
     let isolated = lorebay_auth::get_session_start(auth, &caller, None, Some("window-b")).await?;
     assert_eq!(isolated["agent"]["id"], alpha);
     assert_eq!(
-        lorebay_auth::get_session_start(auth, &caller, beta["id"].as_str(), Some("window-b"))
-            .await
-            .err()
-            .context("uncarried agent must be refused")?
-            .code(),
+        problem_code(
+            lorebay_auth::get_session_start(auth, &caller, beta["id"].as_str(), Some("window-b"))
+                .await
+                .err()
+                .context("uncarried agent must be refused")?
+        ),
         "not_found.generic"
     );
     let protected = format!(
@@ -1563,7 +1642,7 @@ async fn concurrent_first_joins_and_last_connections_preserve_one_identity() -> 
             (&second, &first, b, a)
         };
         let named = serde_json::to_value(accepted?)?;
-        assert_eq!(refused.unwrap_err().code(), "agent.name_taken");
+        assert_eq!(problem_code(refused.unwrap_err()), "agent.name_taken");
         assert!(
             start(&auth, token(loser)?, "")
                 .await?
@@ -1802,12 +1881,16 @@ async fn removed_membership_refuses_rename(
         lorebay_core::remove_agent(&auth.library, owner, &prompt.space.id, agent, true).await?;
         lorebay_auth::join_space(auth, &caller, input, None).await
     };
-    assert_eq!(
+    let problem = lorebay_problem::Problem::from(
         result
             .err()
-            .context("removed agent must not be re-admitted by rename")?
-            .code(),
-        "validation.failed"
+            .context("removed agent must not be re-admitted by rename")?,
+    );
+    assert_eq!(problem.code.code, "validation.failed");
+    assert_eq!(problem.errors.len(), 1);
+    assert_eq!(
+        (&*problem.errors[0].field, &*problem.errors[0].code),
+        ("code", "invalid")
     );
     let roster = lorebay_core::list_space_members(
         &auth.library,
@@ -1892,11 +1975,12 @@ async fn host_departure_serializes_join(
         .await?;
     auth.library.finish_write(held, &outcome.records).await?;
     assert_eq!(
-        worker
-            .await?
-            .err()
-            .context("removed Host must refuse the join")?
-            .code(),
+        problem_code(
+            worker
+                .await?
+                .err()
+                .context("removed Host must refuse the join")?
+        ),
         "access.role_not_allowed"
     );
     assert!(start(auth, token(&tool)?, "").await?.get("agent").is_none());
@@ -1999,7 +2083,7 @@ async fn named_and_connection_departure(
         .await
         .err()
         .context("deleted account must refuse graph control")?;
-    assert_eq!(refused.code(), "caller.account_deleted");
+    assert_eq!(problem_code(refused), "caller.account_deleted");
     Ok(())
 }
 
@@ -2841,6 +2925,16 @@ async fn lead_approval_departure(
     let owner = token_caller(auth, token(person)?, "org-a").await?;
     let eve = cli_sign_in(auth, "eve").await?;
     let sponsor = token_caller(auth, token(&eve)?, "org-a").await?;
+    let tool = connection(auth, token(&eve)?, "Lead approval tool").await?;
+    let not_member = join(
+        auth,
+        token(&tool)?,
+        (&team.space.id, &team.join_code),
+        "Lead-checked agent",
+        StatusCode::FORBIDDEN,
+    )
+    .await?;
+    assert_sponsor_not_member(&not_member)?;
     lorebay_core::add_space_member(
         &auth.library,
         &owner,
@@ -2881,7 +2975,6 @@ async fn lead_approval_departure(
             Some(team.space.id.clone()),
         )))?
         .library;
-    let tool = connection(auth, token(&eve)?, "Lead approval tool").await?;
     let pending = join(
         auth,
         token(&tool)?,
@@ -2989,14 +3082,7 @@ async fn lead_approval_departure(
         StatusCode::FORBIDDEN,
     )
     .await?;
-    assert_eq!(refused["code"], "space.sponsor_removed");
-    assert_eq!(refused["exit_code"], 1);
-    assert!(
-        refused["detail"]
-            .as_str()
-            .context("sponsor recovery")?
-            .contains("add them back")
-    );
+    assert_sponsor_not_member(&refused)?;
     assert_eq!(start(auth, token(&tool)?, "").await?["agent"]["id"], id);
     assert!(sponsor.person_id != owner.person_id);
     Ok(())

@@ -175,8 +175,8 @@ async fn remove_member_ends_sign_ins_only_in_that_org() -> Result<()> {
         let second = setup_ended_worker(&auth_a, &parts_a, token(&bob_a)?, "Second worker").await?;
         harness.apply_users(org_a, "org-a", &["alice"]).await?;
 
-        assert_removal_moment(&auth_a, org_a, &named, None).await?;
-        assert_removal_moment(&auth_a, org_a, &second, None).await?;
+        assert_removal_moment(&auth_a, org_a, &named, None, "removed").await?;
+        assert_removal_moment(&auth_a, org_a, &second, None, "removed").await?;
 
         assert_cli_ended_http(
             &auth_a,
@@ -255,6 +255,7 @@ async fn assert_removal_moment(
     tenant: Uuid,
     named: &Caller,
     actor: Option<Uuid>,
+    reason: &str,
 ) -> Result<()> {
     let endings = wait_for_events(auth.database.connection(), 1, |event| {
         event.kind == "agent.disconnected"
@@ -280,14 +281,7 @@ async fn assert_removal_moment(
     );
     let agent = Uuid::parse_str(named.agent()?)?;
     assert_eq!(event.refs.record.as_ref().context("agent ref")?.id, agent);
-    assert_eq!(
-        event.metadata["reason"],
-        if actor == Some(sponsor) {
-            "account_deleted"
-        } else {
-            "removed"
-        }
-    );
+    assert_eq!(event.metadata["reason"], reason);
     assert_eq!(event.actor.as_ref().map(|actor| actor.person_id), actor);
     let names = lorebay_core::moment_facts(
         auth.database.connection(),
@@ -1121,12 +1115,7 @@ async fn assert_s1_post_deletion_api(
 async fn retained_org_history(auth: &AuthState, setup: &S1Setup) -> Result<()> {
     let caller = super::tokens::token_caller(auth, &setup.bob_cli_token, "org-a").await?;
     let namespace = lorebay_core::read_namespace(&auth.library, &caller, "org-a").await?;
-    assert!(
-        namespace
-            .permissions
-            .iter()
-            .any(|permission| permission == "manage_agents")
-    );
+    assert!(namespace.permissions.iter().any(|p| p == "manage_agents"));
     let agent = response_json(
         auth_request(
             auth,
@@ -1147,7 +1136,14 @@ async fn retained_org_history(auth: &AuthState, setup: &S1Setup) -> Result<()> {
         id: setup.alice_agent_id.clone(),
         name: "s1-agent".into(),
     });
-    assert_removal_moment(auth, setup.org_a, &departed, Some(setup.person_a)).await?;
+    assert_removal_moment(
+        auth,
+        setup.org_a,
+        &departed,
+        Some(setup.person_a),
+        "account_deleted",
+    )
+    .await?;
     assert_eq!(agent["sponsor"], setup.person_a.to_string());
     let connection = response_json(
         auth_request(
@@ -2034,10 +2030,6 @@ async fn assert_alice_removed_state(
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one Admin removal, refusal rollback and retained event scenario"
-)]
 async fn people_admin_remove_person_locks_auth_credentials_before_core_removal_and_rolls_back_on_refusal()
 -> Result<()> {
     with_database(async |db| {
@@ -2047,17 +2039,6 @@ async fn people_admin_remove_person_locks_auth_credentials_before_core_removal_a
         let named = resolve_agent(&parts, token(&alice.agent)?)
             .await?
             .context("named worker")?;
-        let tx = state.database.begin_write().await?;
-        tx.execute(
-            Query::update()
-                .table(Alias::new("account_person"))
-                .value(Alias::new("role"), "admin")
-                .and_where(
-                    Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(&bob_caller.person_id)?),
-                ),
-        )
-        .await?;
-        state.database.commit_write(tx).await?;
 
         // Entitlements refusal in Core rolls back Auth credential ending.
         let refused_state = harness.with_entitlements(&state, Arc::new(RefuseRemovePerson))?;
@@ -2074,7 +2055,7 @@ async fn people_admin_remove_person_locks_auth_credentials_before_core_removal_a
         assert!(resolve_agent(&parts, token(&alice.agent)?).await?.is_some());
 
         let state_bg = state.clone();
-        let alice_bearer = token(&bob.cli)?.to_owned();
+        let alice_bearer = token(&alice.cli)?.to_owned();
         let path = format!("/namespaces/org-a/people/{alice_person}");
         assert_core_and_cleanup_run_while_waiting_on_auth(
             db,
@@ -2100,11 +2081,62 @@ async fn people_admin_remove_person_locks_auth_credentials_before_core_removal_a
         )
         .await?;
 
+        assert_removal_moment(&state, org_a, &named, Some(alice_person), "removed").await?;
+        assert_alice_removed_state(&state, &parts, &alice, &bob, &bob_caller).await
+    })
+    .await?;
+    assert_admin_remove_person_interleaving().await
+}
+
+async fn assert_admin_remove_person_interleaving() -> Result<()> {
+    with_database(async |db| {
+        let (harness, org_a, state, parts, alice, bob, bob_caller, sid) =
+            setup_removal_interleaving(db).await?;
+        let alice_person = person_id_in(&harness, org_a, "alice").await?;
+        let named = resolve_agent(&parts, token(&alice.agent)?)
+            .await?
+            .context("named worker")?;
+        let tx = state.database.begin_write().await?;
+        tx.execute(
+            Query::update()
+                .table(Alias::new("account_person"))
+                .value(Alias::new("role"), "admin")
+                .and_where(
+                    Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(&bob_caller.person_id)?),
+                ),
+        )
+        .await?;
+        state.database.commit_write(tx).await?;
+        let (state_bg, bob_bearer, path) = (
+            state.clone(),
+            token(&bob.cli)?.to_owned(),
+            format!("/namespaces/org-a/people/{alice_person}"),
+        );
+        assert_core_and_cleanup_run_while_waiting_on_auth(
+            db,
+            &state,
+            &bob_caller,
+            sid,
+            move || async move {
+                let res = auth_request(
+                    &state_bg,
+                    Method::DELETE,
+                    &path,
+                    json!({}),
+                    Some(&bob_bearer),
+                )
+                .await?;
+                anyhow::ensure!(res.status() == StatusCode::OK, "status: {}", res.status());
+                Ok(())
+            },
+        )
+        .await?;
         assert_removal_moment(
             &state,
             org_a,
             &named,
             Some(Uuid::parse_str(&bob_caller.person_id)?),
+            "removed",
         )
         .await?;
         assert_alice_removed_state(&state, &parts, &alice, &bob, &bob_caller).await

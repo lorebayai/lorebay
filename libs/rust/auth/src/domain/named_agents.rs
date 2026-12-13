@@ -155,34 +155,6 @@ pub struct AgentControl {
     pub effects: Option<lorebay_core::AgentDeparture>,
 }
 
-impl NamedAgentError {
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::Caller(error) => error.code(),
-            Self::Database(_) | Self::Internal(_) => "server.internal",
-            Self::Ended => "agent_sign_in.ended",
-            Self::Idempotency(error) => match error {
-                IdempotencyError::InProgress => "idempotency.in_progress",
-                IdempotencyError::KeyExpired => "idempotency.key_expired",
-                IdempotencyError::KeyReused => "idempotency.key_reused",
-                _ => "server.internal",
-            },
-            Self::InvalidName(_) | Self::InvalidSession => "validation.failed",
-            Self::Membership(error) => error
-                .problem()
-                .map_or("server.internal", |problem| problem.code.code),
-            Self::NameTaken => "agent.name_taken",
-            Self::NotFound => "not_found.generic",
-            Self::OnlyOne => "agent_sign_in.only_one",
-            Self::SponsorRequired => "caller.person_only",
-            Self::Space(error) => error
-                .problem()
-                .map_or_else(|| error.code(), |problem| problem.code.code),
-            Self::VendorMismatch => "agent.name_other_vendor",
-        }
-    }
-}
-
 pub(crate) async fn selected_agent(
     database: &DatabaseConnection,
     tenant: &str,

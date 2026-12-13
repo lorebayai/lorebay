@@ -46,6 +46,7 @@ mod named_agents;
 mod request_departure;
 
 const POLICY_REFUSED_DETAIL: &str = "Policy refused this write.";
+pub(super) const PRIVATE_SESSION_POLICY_CAUSE: &str = "private session policy cause";
 
 #[derive(Default)]
 struct TestCallerPolicy {
@@ -55,6 +56,7 @@ struct TestCallerPolicy {
     join: Mutex<Option<Allowance>>,
     slow_agent_write: AtomicBool,
     deny_session_work: AtomicBool,
+    fail_session_spaces: AtomicBool,
 }
 
 impl CallerPolicy for TestCallerPolicy {
@@ -92,6 +94,11 @@ impl CallerPolicy for TestCallerPolicy {
         }
         if call.operation == CallOperation::Write(WriteOperation::ChangePerson) {
             self.change_person_asks.fetch_add(1, Ordering::SeqCst);
+        }
+        if self.fail_session_spaces.load(Ordering::SeqCst)
+            && call.operation == CallOperation::Read("list_spaces")
+        {
+            return ready(Err(anyhow::anyhow!(PRIVATE_SESSION_POLICY_CAUSE))).boxed();
         }
         if (self.deny_get_knowledge.load(Ordering::SeqCst)
             && call.operation == CallOperation::Read("get_knowledge"))

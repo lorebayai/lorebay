@@ -74,17 +74,27 @@ impl AgentMembershipError {
                         problem
                     })
             }
-            Self::NotJoined => Some(refusal(
-                "validation.failed",
-                422,
-                "Validation failed",
-                2,
-                self.to_string(),
-            )),
-            Self::SponsorRemoved => Some(refusal(
-                "space.sponsor_removed",
+            Self::NotJoined => {
+                let mut problem = refusal(
+                    "validation.failed",
+                    422,
+                    "Validation failed",
+                    2,
+                    self.to_string(),
+                );
+                problem.errors.push(
+                    InvalidField::builder()
+                        .field("code")
+                        .code("invalid")
+                        .detail(self.to_string())
+                        .build(),
+                );
+                Some(problem)
+            }
+            Self::SponsorNotMember => Some(refusal(
+                "space.sponsor_not_member",
                 403,
-                "Sponsor removed",
+                "Sponsor not a member",
                 1,
                 self.to_string(),
             )),

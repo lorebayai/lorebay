@@ -39,8 +39,8 @@ pub enum AgentMembershipError {
     PermissionRequired,
     #[error(transparent)]
     Space(#[from] SpaceAccessError),
-    #[error("Your sponsor was removed from this space. An owner or admin can add them back.")]
-    SponsorRemoved,
+    #[error("Your sponsor isn't in this space. An owner or admin can add them back.")]
+    SponsorNotMember,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -90,7 +90,7 @@ pub async fn space_for_join(
         .ok_or(AgentMembershipError::InvalidCode)?;
     read_role(transaction, caller.person_id(), &found.id.to_string())
         .await?
-        .ok_or(AgentMembershipError::SponsorRemoved)?;
+        .ok_or(AgentMembershipError::SponsorNotMember)?;
     Ok(found.id.to_string())
 }
 
@@ -207,7 +207,7 @@ pub async fn admit_named_agent(
         .await?;
     read_role(write.transaction(), caller.person_id(), &found)
         .await?
-        .ok_or(AgentMembershipError::SponsorRemoved)?;
+        .ok_or(AgentMembershipError::SponsorNotMember)?;
     let role = SpaceRole::try_from(space.agent_role.as_str()).map_err(anyhow::Error::from)?;
     let agent = require_stored_id(&input.agent.id)?;
     let existing = MemberRepository::builder()
@@ -274,7 +274,7 @@ pub async fn rename_agent_memberships(
         .ok_or(AgentMembershipError::InvalidCode)?;
     read_role(transaction, caller.person_id(), &found)
         .await?
-        .ok_or(AgentMembershipError::SponsorRemoved)?;
+        .ok_or(AgentMembershipError::SponsorNotMember)?;
     let agent = require_stored_id(&input.agent.id)?;
     let member = members
         .by_agent(space.id, agent)

@@ -6,7 +6,7 @@ use lorebay_core::{Allowance, Refusal, RefusalKind};
 use serde_json::{Value, json};
 use url::{Url, form_urlencoded};
 
-use super::{TestCallerPolicy, signed_in_server};
+use super::{PRIVATE_SESSION_POLICY_CAUSE, TestCallerPolicy, signed_in_server};
 use crate::auth_boundary::{
     CREDENTIAL_CHALLENGE, CREDENTIAL_REDIRECT, CREDENTIAL_VERIFIER, SESSION_DEVICE, mounted_body,
     mounted_request,
@@ -68,9 +68,7 @@ async fn tool_timeouts(
             json!({"agent_id":joined["agent"]["id"],"session_id":"timeout-session"}),
         ),
     ] {
-        let payload = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}).to_string();
-        let response = mounted_request(addresses.0, ("POST", "/mcp/team", Some(&token),
-            "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Protocol-Version: 2025-03-26\r\nMcp-Method: tools/call\r\n", &payload)).await;
+        let response = mcp_tool_call(addresses.0, &token, name, arguments).await;
         responses.push((name, response));
     }
     policy.slow_agent_write.store(false, Ordering::SeqCst);
@@ -83,6 +81,25 @@ async fn tool_timeouts(
     for (_, response) in responses {
         assert_eq!(mounted_body(&response, 503)["code"], "server.timeout");
     }
+    policy.fail_session_spaces.store(true, Ordering::SeqCst);
+    let failed = mcp_tool_call(
+        addresses.0,
+        &token,
+        "get_session_start",
+        json!({"agent_id": joined["agent"]["id"]}),
+    )
+    .await;
+    policy.fail_session_spaces.store(false, Ordering::SeqCst);
+    let body = mounted_body(&failed, 200);
+    assert_eq!(body["result"]["isError"], true, "{body}");
+    let structured = &body["result"]["structuredContent"];
+    assert_eq!(structured["code"], "server.internal", "{body}");
+    assert_eq!(
+        structured["message"], "Something went wrong on Lorebay. Try again.",
+        "{body}"
+    );
+    assert_eq!(structured["errors"], json!([]), "{body}");
+    assert!(!failed.contains(PRIVATE_SESSION_POLICY_CAUSE), "{failed}");
     policy.deny_session_work.store(true, Ordering::SeqCst);
     let refused = json_call(
         addresses.0,
@@ -94,6 +111,12 @@ async fn tool_timeouts(
     .await;
     assert_eq!(refused["code"], "test.policy_refused");
     policy.deny_session_work.store(false, Ordering::SeqCst);
+}
+
+async fn mcp_tool_call(public: SocketAddr, token: &str, name: &str, arguments: Value) -> String {
+    let payload = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}).to_string();
+    mounted_request(public, ("POST", "/mcp/team", Some(token),
+        "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Protocol-Version: 2025-03-26\r\nMcp-Method: tools/call\r\n", &payload)).await
 }
 
 async fn refused_continuations(
