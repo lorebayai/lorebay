@@ -1532,7 +1532,7 @@ async fn control_connection(
         AgentSignInRepository::builder()
             .connection(write.transaction())
             .build()
-            .read_by_id(require_stored_id(control.id)?)
+            .read_by_id(stored_id(control.id).ok_or(NamedAgentError::NotFound)?)
             .await?
             .filter(|row| {
                 row.tenant_id == tenant
@@ -1750,7 +1750,7 @@ async fn sponsored_control_owner(
         .build()
         .by_ids(
             require_stored_id(&caller.tenant_id)?,
-            &[require_stored_id(id)?],
+            &[stored_id(id).ok_or(NamedAgentError::NotFound)?],
         )
         .await?
         .into_iter()

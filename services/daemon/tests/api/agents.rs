@@ -9,7 +9,8 @@ use crate::authorization::read_request;
 use crate::helpers::{
     AuthorizedAgent, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_TIMEOUT, agent_path,
     agents_path, assert_problem, authorize_for, authorize_for_client, authorize_for_client_with,
-    list_page, list_response, login, named_agent_id, namespace_path, two_people, walk,
+    create_space, list_page, list_response, login, named_agent_id, namespace_path, two_people,
+    walk,
 };
 
 #[tokio::test]
@@ -250,6 +251,24 @@ async fn disconnect_agent_fails_when_name_is_not_utf8() {
         )
         .await;
     assert_agent_not_found(response).await;
+    let sp = create_space(&server, &person, "S", "S").await;
+    let sid = sp["id"].as_str().unwrap();
+    let tok = person["access_token"].as_str();
+    for id in ["not-a-uuid", "00000000000000000000000000000001"] {
+        let rm = namespace_path(&format!("/spaces/{sid}/agents/{id}"));
+        let si = namespace_path(&format!("/sign-ins/{id}/disconnect"));
+        let ad = format!("{}/disconnect", agent_path(id));
+        for c in [false, true] {
+            let (b, sb) = (
+                json!({"confirm": c}),
+                json!({"confirm": c, "sponsor": "alice"}),
+            );
+            assert_agent_not_found(server.json(Method::POST, &ad, sb.clone(), tok).await).await;
+            assert_agent_not_found(server.json(Method::POST, &si, b.clone(), tok).await).await;
+            assert_agent_not_found(server.json(Method::DELETE, &rm, b, tok).await).await;
+            assert_agent_not_found(server.json(Method::DELETE, &rm, sb, tok).await).await;
+        }
+    }
     assert_eq!(
         names(&list_page(&server, &person, &agents_path(), &[]).await),
         json!(["Build agent"])

@@ -167,6 +167,13 @@ async fn agent_disconnect_fails_with_server_error_when_agent_is_unknown() {
                 .is_empty()
         );
     }
+    for id in ["not-a-uuid", "00000000000000000000000000000001"] {
+        for sub in ["disconnect", "disconnect-sign-in"] {
+            let out = server.run(&["agent", sub, id, "--yes", "--json"]).await;
+            assert_eq!(out.status.code(), Some(4), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("not_found.generic"));
+        }
+    }
     let list = server.run(&["agent", "list", "--json"]).await;
     assert_success(&list);
     assert_eq!(list_items(&list)[0]["name"], "Keep me");

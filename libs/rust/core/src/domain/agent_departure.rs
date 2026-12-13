@@ -6,7 +6,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 
 use super::agent_members::AgentMembershipError;
-use super::stored::{require_stored_id, stored_time};
+use super::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{member, space_person_request, space_task};
 use crate::operation::object_refs;
 use crate::repository::{
@@ -525,7 +525,10 @@ async fn locked_removal_target(
     let member = MemberRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_agent(authorized.space.id, require_stored_id(agent)?)
+        .by_agent(
+            authorized.space.id,
+            stored_id(agent).ok_or(AgentMembershipError::NotFound)?,
+        )
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
     if member.account_id.to_string() != caller.person_id
@@ -546,6 +549,7 @@ async fn locked_sponsored_removal(
     agent: &str,
     sponsor: &str,
 ) -> Result<(super::SpaceIdentity, member::Model), AgentMembershipError> {
+    let agent = stored_id(agent).ok_or(AgentMembershipError::NotFound)?;
     write
         .access()
         .handle()
@@ -565,7 +569,7 @@ async fn locked_sponsored_removal(
         .build();
     repo.lock_space(&space.id.to_string()).await?;
     let member = repo
-        .by_agent(space.id, require_stored_id(agent)?)
+        .by_agent(space.id, agent)
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
     let person = crate::person_by_id(
