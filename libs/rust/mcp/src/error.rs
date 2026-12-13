@@ -1,6 +1,7 @@
 use std::error::Error;
 
-use axum::http::{HeaderValue, header};
+use axum::Json;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AgentFileError, AgentFileTextError, KnowledgeError, KnowledgeInputError, PageSizeError,
@@ -11,7 +12,7 @@ use lorebay_http::{
     IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
     SERVER_TIMEOUT, VALIDATION_FAILED,
 };
-use lorebay_problem::{ABOUT_BLANK, ProblemDetails};
+use lorebay_problem::{ABOUT_BLANK, PROBLEM_JSON, ProblemDetails, ProblemDocument};
 use lorebay_types::Surface;
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
@@ -27,6 +28,15 @@ pub(super) struct ToolError {
 impl ToolError {
     pub fn is_timeout(&self) -> bool {
         self.code == SERVER_TIMEOUT.code
+    }
+
+    pub fn with_notice(mut self, notice: String) -> Self {
+        self.message = notice;
+        self
+    }
+
+    pub fn timeout_notice(&self) -> Option<&str> {
+        (self.message != SERVER_TIMEOUT.title).then_some(self.message.as_str())
     }
 
     pub fn internal() -> Self {
@@ -307,6 +317,22 @@ impl From<TaskChangeError> for ToolError {
 
 pub(super) fn not_found_response() -> Response {
     problem_response(404, "Not found", "not_found.generic")
+}
+
+pub(super) fn timeout_notice_response(detail: String) -> Response {
+    let body = ProblemDocument::builder()
+        .kind(ABOUT_BLANK)
+        .title(SERVER_TIMEOUT.title)
+        .status(SERVER_TIMEOUT.status)
+        .code(SERVER_TIMEOUT.code)
+        .detail(detail)
+        .exit_code(SERVER_TIMEOUT.exit_code)
+        .build();
+    let headers = [
+        (header::CONTENT_TYPE, PROBLEM_JSON),
+        (header::RETRY_AFTER, "1"),
+    ];
+    (StatusCode::SERVICE_UNAVAILABLE, headers, Json(body)).into_response()
 }
 
 pub(super) fn timeout_response() -> Response {

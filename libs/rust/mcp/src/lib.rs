@@ -1,7 +1,7 @@
 use rmcp::model::JsonObject;
 use std::borrow::Cow;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result};
 use axum::Json;
@@ -30,7 +30,7 @@ use lorebay_core::{
 use lorebay_types::Released;
 
 use arguments::Arguments;
-use error::{ToolError, timeout_response};
+use error::{ToolError, timeout_notice_response, timeout_response};
 use registry::{RegisteredTool, ToolHandler, ToolRegistry};
 
 pub use address::verify_call;
@@ -133,6 +133,10 @@ impl ServerHandler for McpServer {
                         .get::<Parts>()
                         .and_then(|parts| parts.extensions.get::<PoolTimeout>())
                 {
+                    if let Some(n) = error.timeout_notice() {
+                        *timeout.1.lock().unwrap_or_else(PoisonError::into_inner) =
+                            Some(n.to_owned());
+                    }
                     timeout.0.store(true, Ordering::Relaxed);
                 }
                 if timed_out {
@@ -274,6 +278,9 @@ impl McpServer {
         let result = self.run_selected(tool, caller, request).await;
         match (result, notice) {
             (Ok(result), Some(notice)) => Ok(with_departure_notice(result, notice.sentence)),
+            (Err(error), Some(notice)) if error.is_timeout() => {
+                Err(error.with_notice(notice.sentence))
+            }
             (Err(error), Some(notice)) => {
                 Ok(with_departure_notice(error.into_result(), notice.sentence))
             }
@@ -405,18 +412,23 @@ async fn serve(state: &McpState, mut request: Request) -> Response {
     {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let timeout = PoolTimeout(Arc::new(AtomicBool::new(false)));
+    let timeout = PoolTimeout::default();
     request.extensions_mut().insert(timeout.clone());
     let response = state.transport.handle(request).await.into_response();
     if timeout.0.load(Ordering::Relaxed) {
-        timeout_response()
+        let notice = timeout
+            .1
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        notice.map_or_else(timeout_response, timeout_notice_response)
     } else {
         response
     }
 }
 
-#[derive(Clone)]
-struct PoolTimeout(Arc<AtomicBool>);
+#[derive(Clone, Default)]
+struct PoolTimeout(Arc<AtomicBool>, Arc<Mutex<Option<String>>>);
 
 mod address;
 mod arguments;

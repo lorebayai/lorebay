@@ -79,8 +79,7 @@ async fn tool_timeouts(
     assert!(
         responses
             .iter()
-            .all(|(_, response)| response.starts_with("HTTP/1.1 503 ")),
-        "{responses:?}"
+            .all(|(_, r)| r.starts_with("HTTP/1.1 503 "))
     );
     for (_, response) in responses {
         assert_eq!(mounted_body(&response, 503)["code"], "server.timeout");
@@ -115,6 +114,31 @@ async fn tool_timeouts(
     .await;
     assert_eq!(refused["code"], "test.policy_refused");
     policy.deny_session_work.store(false, Ordering::SeqCst);
+    assert_noticed_timeout((addresses.0, person, &token), (prompt, &joined), policy).await;
+}
+
+async fn assert_noticed_timeout(
+    (public, person, tok): (SocketAddr, &str, &str),
+    (prompt, joined): (&Value, &Value),
+    policy: &TestCallerPolicy,
+) {
+    let sp = prompt["space"]["id"].as_str().unwrap();
+    let wk = joined["agent"]["id"].as_str().unwrap();
+    let rm = format!("/api/v1/namespaces/team/spaces/{sp}/agents/{wk}");
+    let ok = json!({"confirm": true});
+    json_call(public, ("DELETE", &rm), person, ok, 200).await;
+    policy.slow_agent_write.store(true, Ordering::SeqCst);
+    let res = mcp_tool_call(public, tok, "create_space", json!({"name": "Slow"})).await;
+    policy.slow_agent_write.store(false, Ordering::SeqCst);
+    assert!(res.starts_with("HTTP/1.1 503 "), "{res}");
+    assert!(res.to_ascii_lowercase().contains("\r\nretry-after:"));
+    let body = mounted_body(&res, 503);
+    assert_eq!(body["code"], "server.timeout", "{body}");
+    let d = body["detail"].as_str().unwrap();
+    assert!(d.contains("disconnected Timeout worker"));
+    assert!(!res.contains("sqlite") && !res.contains(PRIVATE_SESSION_POLICY_CAUSE));
+    let ss = "/api/v1/namespaces/team/session-start";
+    assert!(json_call(public, ("GET", ss), tok, Value::Null, 200).await["notice"].is_null());
 }
 
 async fn assert_internal_mcp_failure(
