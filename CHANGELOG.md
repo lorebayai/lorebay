@@ -693,7 +693,23 @@ that depends on a crate under `libs/rust/` can observe.
   `disconnect_sign_in`, `POST /oauth/token`, and bearer verification.
   `lorebay-server` adds `sign_in_retention` to `Timers` and wires the shared
   `Clock` into `MemoryRateLimitStore` and `RetentionJob`. `lorebay-config` adds
-  `ConfigDiagnostic` and `DiagnosticLevel`.
+  `ConfigDiagnostic`, `DiagnosticLevel`, and `FieldPresence` (`Absent` /
+  `Present(Value)`) so parsers distinguish omitted keys from explicit `null`
+  values.
+- `lorebay-http` adds `RateLimitStore::hit_in_transaction`,
+  `RateLimitStore::release_reservation`, `TransactionHit`, and
+  `RateLimitReservation`. `hit_in_transaction` defaults to `None` so callers
+  fall back to `RateLimitStore::hit`; `DatabaseRateLimitStore` counts inside
+  the supplied transaction (where rollback undoes the hit), while
+  `MemoryRateLimitStore` returns a `RateLimitReservation` so callers can undo
+  that debit on transaction rollback without disturbing concurrent starts or
+  rolled windows.
+- `lorebay-types` adds `retention_cutoff_millis` for inclusive millisecond
+  cutoff computation, shared by `RetentionJob` (millisecond cutoff precision)
+  and sign-in retention reads.
+- `lorebay-core` adds `Write::begin_agent_join_cancel` to attribute fresh
+  hand-off cancellations to their verified caller without policy or entitlement
+  checks.
 - **Breaking:** `lorebay-http` removes `Envelope` and `Meta`. `lorebay-problem`
   removes `ProblemDetails`, `FieldError`, `BodyRejection`, and `invalid_json`.
   For MCP 404, 500, and 503 refusals, `lorebay-mcp`'s `transport_routes()`,
