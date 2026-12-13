@@ -22,7 +22,7 @@ The journeys and the story sweep run in Playwright's Chromium, installed
 once:
 
 ```bash
-pnpm --filter @lorebay/e2e exec playwright install chromium
+moon run tests/e2e:install-chromium
 ```
 
 The journeys build `lorebayd`, the CLI and `@lorebay/app` and start the

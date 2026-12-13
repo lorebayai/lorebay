@@ -7,7 +7,7 @@ import type { Org, Person, Target } from "../target";
 /** The bootstrap org every journey on this target works in. */
 export const org = { slug: "journeys", name: "Journeys" } as const;
 
-/** People in the users file; each journey takes fresh ones, a retry too. */
+/** People in the users file; each journey takes fresh ones. */
 export const poolSize = 48;
 
 /** The variable naming the run's folder, which the global setup writes and workers read. */

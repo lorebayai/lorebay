@@ -3,7 +3,8 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "src/stories",
   fullyParallel: true,
-  forbidOnly: !!process.env.CI,
+  // The nightly runs moon with CI unset, so GITHUB_ACTIONS marks a CI run too.
+  forbidOnly: !!(process.env.CI || process.env.GITHUB_ACTIONS),
   reporter: "dot",
   projects: [
     {

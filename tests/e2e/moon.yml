@@ -20,3 +20,10 @@ tasks:
       # The installed browser sits outside moon's hash, so a cached pass proves nothing.
       cache: false
       runInCI: false
+  install-chromium:
+    toolchains: ["javascript", "node", "typescript"]
+    command: "playwright install chromium"
+    options:
+      # It installs a browser outside the workspace, so there is nothing to cache.
+      cache: false
+      runInCI: false

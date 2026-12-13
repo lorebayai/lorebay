@@ -20,13 +20,13 @@ export function coreConfig({ core, host, specs }: CoreConfigOptions) {
     fullyParallel: true,
     // A journey signs people in through the pages, the CLI and the consent page, which outlasts the 30-second default.
     timeout: 120_000,
-    forbidOnly: !!process.env.CI,
-    retries: process.env.CI ? 1 : 0,
+    // The nightly runs moon with CI unset, so GITHUB_ACTIONS marks a CI run too.
+    forbidOnly: !!(process.env.CI || process.env.GITHUB_ACTIONS),
     reporter: [
       ["list"],
       [fileURLToPath(new URL("reporter.ts", import.meta.url))],
     ],
-    use: { ...devices["Desktop Chrome"], trace: "on-first-retry" },
+    use: { ...devices["Desktop Chrome"], trace: "retain-on-failure" },
     projects: [
       {
         name: "core",

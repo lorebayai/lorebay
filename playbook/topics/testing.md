@@ -114,6 +114,8 @@ web, the CLI or MCP.
   `@lorebay/e2e`; it must not rewrite a Core journey.
 - A journey asserts what the user sees, with role, label and text locators
   and Playwright's auto-waiting assertions (`await expect(...)`).
+- A journey fails when any page it opens reports a content-security-policy
+  violation.
 - Contract details, such as error codes and edge cases, belong to integration
   tests. A journey verifies that the feature works for the user.
 - A journey reaches its server only through the Journey target its Host
@@ -136,15 +138,18 @@ web, the CLI or MCP.
 - A Host's suite builds its config with `coreConfig({ core, host, specs })`:
   project `core` runs `@lorebay/e2e`'s journeys against the `core` target,
   and project `host` runs the Host's own journeys in `specs` against `host`.
-- The journeys run nightly. Their moon tasks set `runInCI: false`, which
-  keeps them out of pull request CI.
+- A nightly workflow runs the journeys against `lorebayd` with
+  `@lorebay/app`, once on SQLite and once on Postgres, and the story sweep.
+  Their moon tasks set `runInCI: false`, which keeps them out of pull
+  request CI.
 - `@lorebay/e2e` also holds the story sweep, which opens every story of the
   `@lorebay/ui` and `@lorebay/web` Storybooks in Chromium, in the light and
   dark themes, and fails on horizontal overflow, a console error or an axe
   violation. Its moon task builds both Storybooks and also sets
   `runInCI: false`; run it by hand with `moon run tests/e2e:story-sweep`.
-- CI retries a failed journey once and records a trace of the retry. A
-  journey that passes only on retry is flaky; fix it.
+- A journey runs once, with no retry, and keeps a trace when it fails. A
+  journey that fails with no cause in the change it runs on is flaky; delete
+  it in a commit of its own.
 
 ## Unit tests
 

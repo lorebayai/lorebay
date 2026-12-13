@@ -1,11 +1,12 @@
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
+  browserSignInNeeds,
   cliRecord,
   cliRefusal,
+  cliSignInNeeds,
   needsWithRefusals,
   personAt,
-  signInNeeds,
   spaceWith,
   toolRefusal,
   toolWrite,
@@ -16,44 +17,36 @@ import { SignInPage } from "../pages/sign-in";
 
 test("core/spaces/spaces: Give each person the right Space role", async ({
   target,
-  browser,
   discovery,
   page,
   signIn,
   connect,
 }) => {
   const org = await target.makeOrg(2);
-  if (
-    !(await needsWithRefusals(
-      { discovery, page, org },
-      ...signInNeeds,
-      "surface.web_api",
-      ...agentNeeds,
-    ))
-  ) {
-    return;
-  }
-
+  const surfaces = { discovery, page, org };
   const owner = personAt(org, 0);
-  const member = personAt(org, 1);
-
-  await test.step("a wrong password is refused on the sign-in page", async () => {
-    const context = await browser.newContext();
-    try {
-      const signInPage = new SignInPage(
-        await context.newPage(),
-        discovery.bases.web,
-      );
+  const browserSignInAvailable = await needsWithRefusals(
+    surfaces,
+    ...browserSignInNeeds,
+  );
+  if (browserSignInAvailable) {
+    await test.step("a wrong password is refused on the sign-in page", async () => {
+      const signInPage = new SignInPage(page, discovery.bases.web);
       await signInPage.open();
       await signInPage.submit(owner.username, `${owner.password}-wrong`);
       await signInPage.expectWrongCredentials();
-    } finally {
-      await context.close();
-    }
-  });
+    });
+  }
 
+  const remainingSurfacesAvailable = await needsWithRefusals(
+    surfaces,
+    ...new Set([...cliSignInNeeds, "surface.web_api", ...agentNeeds] as const),
+  );
+  if (!browserSignInAvailable || !remainingSurfacesAvailable) return;
+
+  const member = personAt(org, 1);
   const owners = await signIn(org, owner);
-  const members = await test.step("the CLI signs in with a device code", () =>
+  const members = await test.step("the member signs in on the web", () =>
     signIn(org, member));
   const { space, reviewer } =
     await test.step("a viewer joins the Space and connects Reviewer", async () => {

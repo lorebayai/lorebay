@@ -289,8 +289,9 @@ export default async function startLorebayd(): Promise<() => Promise<void>> {
     await writeFile(
       config,
       JSON.stringify({
+        // An empty value, as a CI matrix sets for SQLite, picks SQLite too.
         database_url:
-          process.env.DATABASE_URL ??
+          process.env.DATABASE_URL ||
           `sqlite:${join(folder, "lorebay.sqlite3")}`,
         data_directory: join(folder, "data"),
         users_file: users,

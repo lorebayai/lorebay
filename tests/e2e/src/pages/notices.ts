@@ -1,0 +1,21 @@
+import { expect, type Page } from "@playwright/test";
+
+/** Expects the link notice a signed-in person gets at an address whose page this server's web doesn't show. */
+export async function expectLinkNotice(page: Page): Promise<void> {
+  await expect(
+    page.getByText("This server's web doesn't show this page.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+}
+
+/** Expects the generic page, which never says whether an address exists or the reader can't open it. */
+export async function expectGenericPage(page: Page): Promise<void> {
+  await expect(
+    page.getByRole("heading", {
+      level: 1,
+      name: "This doesn’t exist or you don’t have access",
+      exact: true,
+    }),
+  ).toBeVisible();
+}

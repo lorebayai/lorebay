@@ -7,7 +7,6 @@ import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import {
   test as base,
   expect,
-  type Browser,
   type BrowserContext,
   type Page,
 } from "@playwright/test";
@@ -27,7 +26,7 @@ export interface TargetOptions {
   target: Target;
 }
 
-/** A person signed in through the product: a page with their browser state, and their CLI. */
+/** A person signed in through the product: a page with their browser state, and their CLI, which signs in on its first command. */
 export interface Session {
   readonly page: Page;
   readonly cli: Cli;
@@ -35,14 +34,12 @@ export interface Session {
 
 type StorageState = Awaited<ReturnType<BrowserContext["storageState"]>>;
 
-interface SignedIn {
-  readonly storageState: StorageState;
-  readonly home: string;
-}
-
 interface SignIns {
   readonly folder: string;
-  readonly people: Map<string, Promise<SignedIn>>;
+  /** Each person's browser state. */
+  readonly people: Map<string, Promise<StorageState>>;
+  /** Each person's CLI home, signed in on its first command. */
+  readonly clis: Map<string, Promise<string>>;
 }
 
 interface WorkerFixtures {
@@ -52,10 +49,14 @@ interface WorkerFixtures {
 }
 
 interface TestFixtures {
-  /** Signs the person in once per worker, then opens a page with their browser state. */
+  /** Signs the person in once per worker, then opens a page with their browser state; their CLI signs in on its first command. */
   signIn: (org: Org, person: Person) => Promise<Session>;
   /** Connects a tool named `tool` for the person through the consent page. */
   connect: (org: Org, person: Person, tool: string) => Promise<Agent>;
+  /** Opens a browser context the test watches for policy violations and closes, from `storageState` when given. */
+  openContext: (storageState?: StorageState) => Promise<BrowserContext>;
+  /** Content-security-policy violations the test's browser contexts reported; the test fails on any. */
+  policyViolations: string[];
   expectedListed: undefined;
 }
 
@@ -73,7 +74,8 @@ export function needs(capability: Capability): boolean {
   return false;
 }
 
-function cliSetup(target: Target, home: string): CliSetup {
+/** The CLI under test with `home` as its home folder, trusting the target's authority. */
+export function cliSetup(target: Target, home: string): CliSetup {
   return {
     executable: target.cli,
     home,
@@ -81,27 +83,53 @@ function cliSetup(target: Target, home: string): CliSetup {
   };
 }
 
-async function signInOnce(
-  browser: Browser,
+type OpenContext = TestFixtures["openContext"];
+
+// Playwright surfaces Chromium's content-security-policy reports only as console messages.
+function watchPolicy(context: BrowserContext, violations: string[]): void {
+  context.on("console", (message) => {
+    const text = message.text();
+    if (/content security policy/i.test(text)) violations.push(text);
+  });
+}
+
+async function browserSignIn(
+  openContext: OpenContext,
+  web: string,
+  person: Person,
+): Promise<StorageState> {
+  const context = await openContext();
+  const page = await context.newPage();
+  await new SignInPage(page, web).signIn(person.username, person.password);
+  const storageState = await context.storageState();
+  await context.close();
+  return storageState;
+}
+
+async function cliSignIn(
+  openContext: OpenContext,
   web: string,
   target: Target,
   org: Org,
-  person: Person,
+  storageState: StorageState,
   home: string,
-): Promise<SignedIn> {
-  const context = await browser.newContext();
-  try {
-    const page = await context.newPage();
-    await new SignInPage(page, web).signIn(person.username, person.password);
-    // The sign-in destination can redirect again after the URL first changes.
-    const codePage = await context.newPage();
-    await logIn(cliSetup(target, home), web, (code) =>
-      new CliCodePage(codePage, web).confirm(code, org.name),
-    );
-    return { storageState: await context.storageState(), home };
-  } finally {
-    await context.close();
-  }
+): Promise<string> {
+  const context = await openContext(storageState);
+  const codePage = await context.newPage();
+  await logIn(cliSetup(target, home), web, (code) =>
+    new CliCodePage(codePage, web).confirm(code, org.name),
+  );
+  await context.close();
+  return home;
+}
+
+// The CLI signs in only when a journey first runs it, so a journey that uses only the browser needs no CLI sign-in.
+function lazyCli(target: Target, home: () => Promise<string>): Cli {
+  return {
+    async run(...args) {
+      return cliFor(cliSetup(target, await home())).run(...args);
+    },
+  };
 }
 
 const extended = base.extend<TestFixtures, TargetOptions & WorkerFixtures>({
@@ -167,7 +195,7 @@ const extended = base.extend<TestFixtures, TargetOptions & WorkerFixtures>({
     async ({}, use) => {
       const folder = await mkdtemp(join(tmpdir(), "lorebay-e2e-"));
       try {
-        await use({ folder, people: new Map() });
+        await use({ folder, people: new Map(), clis: new Map() });
       } finally {
         await rm(folder, { recursive: true, force: true });
       }
@@ -188,26 +216,50 @@ const extended = base.extend<TestFixtures, TargetOptions & WorkerFixtures>({
     },
     { auto: true },
   ],
-  signIn: async ({ browser, discovery, target, signIns }, use) => {
+  policyViolations: [
+    async ({ context }, use) => {
+      const violations: string[] = [];
+      watchPolicy(context, violations);
+      await use(violations);
+      expect(violations).toEqual([]);
+    },
+    { auto: true },
+  ],
+  openContext: async ({ browser, policyViolations }, use) => {
     const contexts: BrowserContext[] = [];
+    await use(async (storageState) => {
+      const context = await browser.newContext(
+        storageState ? { storageState } : {},
+      );
+      watchPolicy(context, policyViolations);
+      contexts.push(context);
+      return context;
+    });
+    await Promise.all(contexts.map((context) => context.close()));
+  },
+  signIn: async ({ discovery, target, signIns, openContext }, use) => {
+    const web = discovery.bases.web;
     await use(async (org, person) => {
       const key = `${org.slug}/${person.username}`;
       let signedIn = signIns.people.get(key);
       if (!signedIn) {
-        signedIn = mkdtemp(join(signIns.folder, "home-")).then((home) =>
-          signInOnce(browser, discovery.bases.web, target, org, person, home),
-        );
+        signedIn = browserSignIn(openContext, web, person);
         signIns.people.set(key, signedIn);
       }
-      const { storageState, home } = await signedIn;
-      const context = await browser.newContext({ storageState });
-      contexts.push(context);
-      return {
-        page: await context.newPage(),
-        cli: cliFor(cliSetup(target, home)),
+      const storageState = await signedIn;
+      const home = () => {
+        let cli = signIns.clis.get(key);
+        if (!cli) {
+          cli = mkdtemp(join(signIns.folder, "home-")).then((folder) =>
+            cliSignIn(openContext, web, target, org, storageState, folder),
+          );
+          signIns.clis.set(key, cli);
+        }
+        return cli;
       };
+      const context = await openContext(storageState);
+      return { page: await context.newPage(), cli: lazyCli(target, home) };
     });
-    await Promise.all(contexts.map((context) => context.close()));
   },
   connect: async ({ signIn, discovery }, use) => {
     await use(async (org, person, tool) => {
