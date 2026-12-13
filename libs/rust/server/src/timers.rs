@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use lorebay_config::{ConfigDiagnostic, DiagnosticLevel, SectionsError};
+use lorebay_config::{ConfigDiagnostic, DiagnosticLevel, FieldPresence, SectionsError};
 use serde::{Deserialize, Deserializer, de::Error};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -111,7 +111,7 @@ struct RawTimers {
     sign_in_unused: Duration,
     #[serde(deserialize_with = "duration")]
     sign_in_disconnect: Duration,
-    sign_in_retention: Option<Value>,
+    sign_in_retention: FieldPresence,
     #[serde(deserialize_with = "duration")]
     oauth_client_unused: Duration,
 }
@@ -128,7 +128,7 @@ impl Default for RawTimers {
             digest: base.digest,
             sign_in_unused: base.sign_in_unused,
             sign_in_disconnect: base.sign_in_disconnect,
-            sign_in_retention: None,
+            sign_in_retention: FieldPresence::Absent,
             oauth_client_unused: base.oauth_client_unused,
         }
     }
@@ -138,18 +138,18 @@ impl From<RawTimers> for Timers {
     fn from(raw: RawTimers) -> Self {
         let mut diagnostics = Vec::new();
         let sign_in_retention = match raw.sign_in_retention {
-            None => {
+            FieldPresence::Absent => {
                 diagnostics.push(omitted_retention_diagnostic());
                 DEFAULT_SIGN_IN_RETENTION
             }
-            Some(Value::String(text)) => match parse_duration(&text) {
+            FieldPresence::Present(Value::String(text)) => match parse_duration(&text) {
                 Ok(parsed) => parsed,
                 Err(reason) => {
                     diagnostics.push(invalid_retention_diagnostic(reason));
                     DEFAULT_SIGN_IN_RETENTION
                 }
             },
-            Some(_) => {
+            FieldPresence::Present(_) => {
                 diagnostics.push(invalid_retention_diagnostic(
                     "expected a whole duration from 1s to 3650d",
                 ));

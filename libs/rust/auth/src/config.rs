@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-use lorebay_config::{ConfigDiagnostic, DiagnosticLevel, SectionsError};
+use lorebay_config::{ConfigDiagnostic, DiagnosticLevel, FieldPresence, SectionsError};
 use lorebay_types::Secret;
 use serde::Deserialize;
 use serde_json::Value;
@@ -234,8 +234,8 @@ struct RawConfig {
     device_verification_rate_window_seconds: u64,
     sign_up: SignUpMode,
     issuers: Vec<IssuerConfig>,
-    agent_sign_in_limit: Option<Value>,
-    agent_sign_in_rate_limit: Option<Value>,
+    agent_sign_in_limit: FieldPresence,
+    agent_sign_in_rate_limit: FieldPresence,
 }
 
 impl Default for RawConfig {
@@ -259,8 +259,8 @@ impl Default for RawConfig {
             device_verification_rate_window_seconds: base.device_verification_rate_window_seconds,
             sign_up: base.sign_up,
             issuers: base.issuers,
-            agent_sign_in_limit: None,
-            agent_sign_in_rate_limit: None,
+            agent_sign_in_limit: FieldPresence::Absent,
+            agent_sign_in_rate_limit: FieldPresence::Absent,
         }
     }
 }
@@ -316,11 +316,11 @@ fn omitted_diagnostic(key: &'static str, default: u32) -> ConfigDiagnostic {
 
 fn parse_positive_u32(
     key: &'static str,
-    raw: Option<Value>,
+    raw: FieldPresence,
     default: u32,
     diagnostics: &mut Vec<ConfigDiagnostic>,
 ) -> u32 {
-    let Some(value) = raw else {
+    let FieldPresence::Present(value) = raw else {
         diagnostics.push(omitted_diagnostic(key, default));
         return default;
     };

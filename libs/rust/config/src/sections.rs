@@ -39,6 +39,21 @@ pub enum DiagnosticLevel {
     Warn,
 }
 
+/// Distinguishes an omitted key from an explicit value, including JSON `null`.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum FieldPresence {
+    #[default]
+    Absent,
+    Present(Value),
+}
+
+impl<'de> Deserialize<'de> for FieldPresence {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Option::<Value>::deserialize(deserializer)
+            .map(|value| Self::Present(value.unwrap_or(Value::Null)))
+    }
+}
+
 /// A structured startup diagnostic produced when a configuration key is defaulted.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
