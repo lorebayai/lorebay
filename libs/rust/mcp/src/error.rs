@@ -31,6 +31,10 @@ impl ToolError {
         self.code == SERVER_TIMEOUT.code
     }
 
+    pub fn repeats_notice(&self, notice: &str) -> bool {
+        notice.is_empty() || self.message == notice || self.message.starts_with(notice)
+    }
+
     pub fn with_notice(mut self, notice: String) -> Self {
         self.notice = Some(notice);
         self

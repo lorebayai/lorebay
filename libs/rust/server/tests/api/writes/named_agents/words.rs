@@ -451,6 +451,9 @@ async fn allowed_departures(
     refused_join_notice(addresses.0, token, prompt).await;
     join(addresses.0, token, prompt, "Alpha", 200).await;
     remove(addresses.0, person, prompt, id).await;
+    refused_mcp_join_notice(addresses.0, token).await;
+    join(addresses.0, token, prompt, "Alpha", 200).await;
+    remove(addresses.0, person, prompt, id).await;
     let host = mcp(addresses.0, token, "ref_spaces", json!({})).await;
     assert_eq!(host["structuredContent"]["code"], "agent.no_space");
     assert!(host["structuredContent"]["notice"].is_string());
@@ -522,6 +525,36 @@ async fn renamed_departure(public: SocketAddr, token: &str, prompt: &Value, id: 
     }
     let joined = join(public, token, prompt, "Alpha", 200).await;
     assert!(joined.get("notice").is_none());
+}
+
+async fn refused_mcp_join_notice(public: SocketAddr, token: &str) {
+    for first in [true, false] {
+        let refused_mcp = mcp(
+            public,
+            token,
+            "join_space",
+            json!({"name":"Alpha", "code":"invalid-code"}),
+        )
+        .await;
+        assert_eq!(refused_mcp["isError"], true, "{refused_mcp}");
+        assert_eq!(
+            refused_mcp["structuredContent"]["code"],
+            "space.join_code_invalid"
+        );
+        assert_eq!(
+            refused_mcp["structuredContent"]
+                .get("notice")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.contains("disconnected Alpha")),
+            first,
+            "{refused_mcp}"
+        );
+        assert_eq!(
+            refused_mcp["content"].as_array().unwrap().len(),
+            if first { 2 } else { 1 },
+            "{refused_mcp}"
+        );
+    }
 }
 
 async fn refused_join_notice(public: SocketAddr, token: &str, prompt: &Value) {
@@ -758,11 +791,28 @@ async fn assert_sponsor_removal_repeats(
             refused["structuredContent"]["code"], "space.sponsor_removed",
             "{refused}"
         );
-        let msg = refused["structuredContent"]["message"].as_str().unwrap();
+        let sc = &refused["structuredContent"];
+        assert!(sc.get("notice").is_none(), "{refused}");
+        let msg = sc["message"].as_str().unwrap();
+        let notice_text = sc.get("notice").and_then(Value::as_str).unwrap_or("");
         assert_eq!(
-            msg.matches("alice was removed from Bob room.").count(),
+            msg.matches("alice was removed from Bob room.").count()
+                + notice_text
+                    .matches("alice was removed from Bob room.")
+                    .count(),
             1,
-            "{msg}"
+            "{refused}"
+        );
+        let blocks = refused["content"].as_array().unwrap();
+        assert_eq!(blocks.len(), 1, "{refused}");
+        assert_eq!(
+            blocks[0]["text"]
+                .as_str()
+                .unwrap()
+                .matches("alice was removed from Bob room.")
+                .count(),
+            1,
+            "{refused}"
         );
     }
     let http_path = format!("/api/v1/namespaces/team/spaces/{slug}/join");

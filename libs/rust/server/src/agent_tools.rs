@@ -93,7 +93,9 @@ fn failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
     let mut problem = lorebay_problem::Problem::from(error);
     lorebay_http::fill_server_problem_detail(&mut problem, &state.library.settings().server_name);
     let mut failure = McpToolFailure::from(problem);
-    failure.notice = notice;
+    failure.notice = notice.filter(|sentence| {
+        !sentence.is_empty() && failure.detail != *sentence && !failure.detail.starts_with(sentence)
+    });
     failure.into()
 }
 

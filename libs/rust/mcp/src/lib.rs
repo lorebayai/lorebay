@@ -283,6 +283,7 @@ impl McpServer {
                 None => Ok(result),
             },
             Err(mut error) => match notice.or_else(|| error.take_notice()) {
+                Some(notice) if error.repeats_notice(&notice) => Err(error),
                 Some(notice) if error.is_timeout() => Err(error.with_notice(notice)),
                 Some(notice) => Ok(with_departure_notice(error.into_result(), notice)),
                 None => Err(error),
