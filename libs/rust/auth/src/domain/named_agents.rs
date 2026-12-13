@@ -357,6 +357,32 @@ pub fn create_space_key(
     )
 }
 
+pub(crate) fn disconnect_sign_in_key(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    (tenant_id, sign_in_id): (&str, &str),
+    request: &impl Serialize,
+    key: IdempotencyKey,
+) -> Result<KeyedWrite, NamedAgentError> {
+    let person = caller
+        .person()
+        .map_err(|_| NamedAgentError::SponsorRequired)?;
+    let object_id = stored_id(sign_in_id).ok_or(NamedAgentError::NotFound)?;
+    let call = RouteCall::builder()
+        .method("POST")
+        .route("/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect")
+        .tenant_id(Some(require_stored_id(tenant_id)?))
+        .object_ids(vec![object_id])
+        .build();
+    build_keyed_write(
+        IdempotencyCaller::Account(require_stored_id(&person.account_id)?),
+        request,
+        key,
+        call,
+        state.clock.now(),
+    )
+}
+
 fn build_keyed_write(
     caller: IdempotencyCaller,
     request: &impl Serialize,
@@ -816,7 +842,37 @@ pub async fn disconnect_sign_in(
     id: &str,
     confirm: bool,
 ) -> Result<AgentControl, NamedAgentError> {
-    run_control(state, caller, id, confirm, ControlSubject::SignIn).await
+    run_control(
+        state,
+        caller,
+        ControlSpec {
+            id,
+            confirm,
+            subject: ControlSubject::SignIn,
+            keyed: None,
+        },
+    )
+    .await
+}
+
+pub(crate) async fn disconnect_sign_in_keyed(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    id: &str,
+    confirm: bool,
+    keyed: Option<&KeyedWrite>,
+) -> Result<AgentControl, NamedAgentError> {
+    run_control(
+        state,
+        caller,
+        ControlSpec {
+            id,
+            confirm,
+            subject: ControlSubject::SignIn,
+            keyed,
+        },
+    )
+    .await
 }
 
 pub async fn disconnect_agent(
@@ -825,7 +881,17 @@ pub async fn disconnect_agent(
     id: &str,
     confirm: bool,
 ) -> Result<AgentControl, NamedAgentError> {
-    run_control(state, caller, id, confirm, ControlSubject::Agent(None)).await
+    run_control(
+        state,
+        caller,
+        ControlSpec {
+            id,
+            confirm,
+            subject: ControlSubject::Agent(None),
+            keyed: None,
+        },
+    )
+    .await
 }
 
 /// Disconnects a named agent selected by its sponsor; naming a sponsor requires manage_agents.
@@ -836,7 +902,17 @@ pub async fn disconnect_agent_for_sponsor(
     confirm: bool,
     sponsor: Option<&str>,
 ) -> Result<AgentControl, NamedAgentError> {
-    run_control(state, caller, id, confirm, ControlSubject::Agent(sponsor)).await
+    run_control(
+        state,
+        caller,
+        ControlSpec {
+            id,
+            confirm,
+            subject: ControlSubject::Agent(sponsor),
+            keyed: None,
+        },
+    )
+    .await
 }
 
 const HAND_OFF_ALLOCATION_ATTEMPTS: usize = 4;
@@ -1313,6 +1389,7 @@ async fn locked_graph(
                 requested,
                 &state.agent_timers,
                 &state.library.settings().server_words,
+                state.clock.as_ref(),
             )
             .await?
             .into());
@@ -1827,19 +1904,25 @@ struct ControlTarget<'a> {
     now: i64,
 }
 
+#[derive(Clone, Copy)]
+struct ControlSpec<'a> {
+    id: &'a str,
+    confirm: bool,
+    subject: ControlSubject<'a>,
+    keyed: Option<&'a KeyedWrite>,
+}
+
 async fn run_control(
     state: &AuthState,
     caller: &VerifiedCaller,
-    id: &str,
-    confirm: bool,
-    subject: ControlSubject<'_>,
+    spec: ControlSpec<'_>,
 ) -> Result<AgentControl, NamedAgentError> {
     caller
         .person()
         .map_err(|_| NamedAgentError::SponsorRequired)?;
     let mut current_caller = caller.library_caller();
     loop {
-        match try_run_control(state, (caller, &current_caller), id, confirm, subject).await? {
+        match try_run_control(state, (caller, &current_caller), spec).await? {
             Ok(control) => return Ok(control),
             Err(role) => current_caller.org_role = role,
         }
@@ -1849,39 +1932,31 @@ async fn run_control(
 async fn try_run_control(
     state: &AuthState,
     (caller, current_caller): (&VerifiedCaller, &Caller),
-    id: &str,
-    confirm: bool,
-    subject: ControlSubject<'_>,
+    spec: ControlSpec<'_>,
 ) -> Result<Result<AgentControl, Option<lorebay_core::OrgRole>>, NamedAgentError> {
     let transaction = state.database.begin_write().await?;
-    let operation = match subject {
+    let operation = match spec.subject {
         ControlSubject::Agent(_) => WriteOperation::DisconnectAgent,
         ControlSubject::SignIn => WriteOperation::DisconnectSignIn,
     };
     let attempt = state
         .library
         .run_write_in_transaction(&transaction, async |write| {
+            let (run, recorded) = claim_control_write(write.transaction(), spec.keyed).await?;
             write
                 .begin_operation(current_caller, operation, lorebay_core::CallTarget::None)
                 .await??;
-            let (account, sponsor, rows) =
-                locked_control_rows(state, write, (caller, current_caller), id, subject).await?;
-            let target = ControlTarget {
-                id,
-                account: &account,
-                sponsor: &sponsor,
-                confirm,
-                now: unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
-            };
-            match subject {
-                ControlSubject::Agent(_) => {
-                    control_agent(write, current_caller, &rows, target).await
-                }
-                ControlSubject::SignIn => {
-                    control_connection(write, current_caller, &rows, target).await
-                }
+            if let Some(outcome) = recorded {
+                return replay_control_connection(
+                    write,
+                    (caller, current_caller),
+                    spec.id,
+                    spec.confirm,
+                    outcome,
+                )
+                .await;
             }
-            .map_err(RoleRefreshStep::Failed)
+            execute_control_write(state, write, (caller, current_caller), spec, run).await
         })
         .await;
     finish_role_refresh_attempt(
@@ -1893,7 +1968,124 @@ async fn try_run_control(
     .await
 }
 
+async fn execute_control_write(
+    state: &AuthState,
+    write: &mut Write<'_>,
+    (caller, current_caller): (&VerifiedCaller, &Caller),
+    spec: ControlSpec<'_>,
+    run: Option<FreshRun>,
+) -> Result<AgentControl, RoleRefreshStep> {
+    let (account, sponsor, rows) = locked_control_rows(
+        state,
+        write,
+        (caller, current_caller),
+        spec.id,
+        spec.subject,
+    )
+    .await?;
+    let target = ControlTarget {
+        id: spec.id,
+        account: &account,
+        sponsor: &sponsor,
+        confirm: spec.confirm,
+        now: unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
+    };
+    let control = match spec.subject {
+        ControlSubject::Agent(_) => control_agent(write, current_caller, &rows, target).await,
+        ControlSubject::SignIn => {
+            control_connection(state, write, current_caller, &rows, target).await
+        }
+    }
+    .map_err(RoleRefreshStep::Failed)?;
+    record_control_outcome(write.transaction(), run, &control)
+        .await
+        .map_err(RoleRefreshStep::Failed)?;
+    Ok(control)
+}
+
+async fn claim_control_write(
+    transaction: &DatabaseTransaction,
+    keyed: Option<&KeyedWrite>,
+) -> Result<(Option<FreshRun>, Option<RecordedOutcome>), RoleRefreshStep> {
+    let Some(write) = keyed else {
+        return Ok((None, None));
+    };
+    match claim_write(transaction, write)
+        .await
+        .map_err(NamedAgentError::from)?
+    {
+        Claim::Fresh(run) => Ok((Some(run), None)),
+        Claim::Recorded(outcome) => Ok((None, Some(outcome))),
+    }
+}
+
+async fn record_control_outcome(
+    transaction: &DatabaseTransaction,
+    run: Option<FreshRun>,
+    control: &AgentControl,
+) -> Result<(), NamedAgentError> {
+    let Some(run) = run else {
+        return Ok(());
+    };
+    let result_ids = control
+        .agents
+        .iter()
+        .map(|agent| require_stored_id(&agent.id))
+        .collect::<Result<Vec<_>, _>>()?;
+    run.record(
+        transaction,
+        &RecordedOutcome {
+            status: 200,
+            result_ids,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+async fn replay_control_connection(
+    write: &mut lorebay_core::Write<'_>,
+    (caller, current_caller): (&VerifiedCaller, &Caller),
+    id: &str,
+    confirm: bool,
+    outcome: RecordedOutcome,
+) -> Result<AgentControl, RoleRefreshStep> {
+    let person = caller
+        .person()
+        .map_err(|_| NamedAgentError::SponsorRequired)?;
+    let _ = locked_sponsor_graph(
+        write.transaction(),
+        current_caller,
+        &person.account_id,
+        &person.person_id,
+    )
+    .await?;
+    let tenant = require_stored_id(&current_caller.tenant_id).map_err(NamedAgentError::from)?;
+    let agents = if outcome.result_ids.is_empty() {
+        Vec::new()
+    } else {
+        let found = AgentRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .by_ids(tenant, &outcome.result_ids)
+            .await?;
+        outcome
+            .result_ids
+            .iter()
+            .filter_map(|agent_id| found.iter().find(|row| row.id == *agent_id).map(identity))
+            .collect()
+    };
+    write.finish_without_record();
+    Ok(AgentControl {
+        outcome: if confirm { "done" } else { "preview" }.into(),
+        agents,
+        connections: vec![id.into()],
+        effects: None,
+    })
+}
+
 async fn control_connection(
+    state: &AuthState,
     write: &mut Write<'_>,
     caller: &Caller,
     rows: &[agent_sign_in::Model],
@@ -1918,6 +2110,10 @@ async fn control_connection(
             .ok_or(NamedAgentError::NotFound)?
     };
     let target = &found;
+    let cutoff = state.agent_timers.retention_cutoff(state.clock.as_ref())?;
+    if target.ended_at.is_some_and(|at| wire_time(at) < cutoff) {
+        return Err(NamedAgentError::NotFound);
+    }
     let carried = carried_agents(write.transaction(), target.tenant_id, target.id).await?;
     if target.ended_at.is_none() && control.confirm {
         protect_last_connection(write.transaction(), target, &carried, rows, control.now).await?;

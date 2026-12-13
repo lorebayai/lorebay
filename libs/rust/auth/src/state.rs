@@ -8,7 +8,7 @@ use lorebay_config::SectionsError;
 use lorebay_core::LibraryState;
 use lorebay_database::Database;
 use lorebay_storage::{BlobStore, ErasureRegistry};
-use lorebay_types::{Bases, Clock, Parts};
+use lorebay_types::{Bases, Clock, Parts, unix_millis};
 use typed_builder::TypedBuilder;
 
 use crate::rate_limit::FixedRateLimit;
@@ -55,6 +55,12 @@ impl AgentSignInTimers {
         last_use
             .checked_add(i64::try_from(self.disconnect.as_millis())?)
             .context("agent inactivity deadline overflow")
+    }
+
+    pub(crate) fn retention_cutoff(&self, clock: &dyn Clock) -> Result<i64> {
+        let now = unix_millis(clock.now())?;
+        let retention = i64::try_from(self.retention.as_millis())?;
+        Ok(now.saturating_sub(retention))
     }
 }
 

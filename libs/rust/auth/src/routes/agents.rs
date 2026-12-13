@@ -36,7 +36,7 @@ pub(crate) struct JoinPath {
     space: String,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ControlRequest {
@@ -285,19 +285,50 @@ pub(crate) async fn disconnect(
     }))
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect",operation_id="disconnect_sign_in",params(("namespace"=String,Path),("sign_in"=String,Path)),request_body=ControlRequest,responses((status=200,body=AgentControlResponse)))]
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect",
+    operation_id = "disconnect_sign_in",
+    params(("namespace" = String, Path), ("sign_in" = String, Path)),
+    request_body = ControlRequest,
+    responses(
+        (status = 200, body = AgentControlResponse),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "idempotency.in_progress; server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+    )
+)]
 pub(crate) async fn disconnect_sign_in(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     Path((namespace, sign_in)): Path<(String, String)>,
+    key: Option<IdempotencyKey>,
     Json(input): Json<ControlRequest>,
 ) -> Result<Json<AgentControlResponse>, AuthProblem> {
-    read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
+    let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
+    let keyed = key
+        .map(|key| {
+            named_agents::disconnect_sign_in_key(
+                &state,
+                &caller,
+                (&tenant.id, &sign_in),
+                &input,
+                key,
+            )
+        })
+        .transpose()
+        .map_err(named_problem)?;
     Ok(Json(
-        named_agents::disconnect_sign_in(&state, &caller, &sign_in, input.confirm)
-            .await
-            .map_err(named_problem)?
-            .into(),
+        named_agents::disconnect_sign_in_keyed(
+            &state,
+            &caller,
+            &sign_in,
+            input.confirm,
+            keyed.as_ref(),
+        )
+        .await
+        .map_err(named_problem)?
+        .into(),
     ))
 }
 

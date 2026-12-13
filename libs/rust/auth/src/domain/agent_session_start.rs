@@ -158,6 +158,7 @@ async fn connection_caller(
             &row,
             &state.agent_timers,
             &state.library.settings().server_words,
+            state.clock.as_ref(),
         )
         .await;
         transaction.commit().await?;

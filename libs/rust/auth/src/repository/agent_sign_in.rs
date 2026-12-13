@@ -28,14 +28,20 @@ pub(crate) struct AgentSignInRepository<'a, C> {
 impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
     pub async fn list(
         &self,
-        account_id: &str,
-        tenant_id: &str,
+        (account_id, tenant_id): (&str, &str),
         after: Option<&str>,
+        cutoff: i64,
         limit: u64,
     ) -> Result<Vec<(Model, Option<oauth_client::Model>)>, DbErr> {
+        let cutoff = stored_time(cutoff)?;
         let mut query = Entity::find()
             .filter(Column::AccountId.eq(stored_id(account_id)))
-            .filter(Column::TenantId.eq(stored_id(tenant_id)));
+            .filter(Column::TenantId.eq(stored_id(tenant_id)))
+            .filter(
+                Condition::any()
+                    .add(Column::EndedAt.is_null())
+                    .add(Column::EndedAt.gte(cutoff)),
+            );
         if let Some(name) = after {
             query = query.filter(Column::Id.gt(stored_id(name)));
         }
