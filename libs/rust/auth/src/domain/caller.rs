@@ -68,7 +68,7 @@ impl VerifiedCaller {
             },
             channel: match self {
                 Self::Agent(caller) => caller.channel,
-                Self::Person(_) => Some(lorebay_core::ActorChannel::WebApi),
+                Self::Person(caller) => caller.channel.or(Some(lorebay_core::ActorChannel::WebApi)),
             },
         }
     }

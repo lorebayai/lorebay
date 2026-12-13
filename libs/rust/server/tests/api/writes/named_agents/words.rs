@@ -1,20 +1,23 @@
+use std::mem::take;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
-use std::sync::{Arc, OnceLock};
-
 use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{
-    Caller, LibraryState, PageOptions, Refusal, RefusalKind, ServerWordPlace, ServerWords,
-    list_spaces,
+    ActorChannel, Caller, ChangeConsumer, Event, LibraryState, PageOptions, Refusal, RefusalKind,
+    ServerWordPlace, ServerWords, list_spaces,
 };
 use lorebay_mcp::{McpTool, McpToolFailure};
 use lorebay_web_api::WebApiState;
+use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use tokio::time::timeout;
+use uuid::Uuid;
 
 use super::{browser_session, connection, join, json_call};
 use crate::auth_boundary::{mounted_body, mounted_request};
@@ -24,6 +27,34 @@ use crate::writes::{TestCallerPolicy, expect_json, signed_in_server};
 
 mod entitlements;
 use entitlements::ConfirmedCreate;
+
+#[derive(Default)]
+struct EventRecorder(Mutex<Vec<Event>>);
+
+impl EventRecorder {
+    fn take(&self) -> Vec<Event> {
+        take(&mut *self.0.lock().unwrap())
+    }
+}
+
+impl ChangeConsumer for EventRecorder {
+    fn name(&self) -> &str {
+        "words_event_recorder"
+    }
+
+    fn in_write<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        events: &'a [Event],
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        let result = self
+            .0
+            .lock()
+            .map(|mut recorded| recorded.extend_from_slice(events))
+            .map_err(|error| anyhow::anyhow!("{error}"));
+        Box::pin(ready(result))
+    }
+}
 
 #[tokio::test]
 async fn server_words_replace_agent_instructions_and_can_suppress_them() {
@@ -49,12 +80,14 @@ async fn word_case(empty: bool) {
     let spaces_library = library.clone();
     let policy = Arc::new(TestCallerPolicy::default());
     let entitlements = Arc::new(ConfirmedCreate::default());
+    let recorder = Arc::new(EventRecorder::default());
     let fail_extension_timeout = Arc::new(AtomicBool::new(false));
     let (serving, (public, internal, _)) = serve(
         users_file_builder(fixture.config.clone())
             .server_words(words(empty))
             .caller_policy(policy.clone())
             .entitlements(entitlements.clone())
+            .on_change(vec![recorder.clone()])
             .mcp_tools(vec![spaces_tool(
                 spaces_library,
                 fail_extension_timeout.clone(),
@@ -114,7 +147,7 @@ async fn word_case(empty: bool) {
     allowed_departures(addresses, (&alice, &token), (&prompt, id)).await;
     let (multi, beta_id, gamma_id) =
         two_agents(addresses, &alice, &prompt, "Many tool", ("Beta", "Gamma")).await;
-    assert_narrow_own_status(addresses, &alice, &prompt, (&beta_id, &gamma_id)).await;
+    assert_narrow_own_status(addresses, &alice, &prompt, (&beta_id, &gamma_id), &recorder).await;
     create_selected_space(addresses.0, &multi, &beta_id, &gamma_id).await;
     let (partial, delta_id, _) = two_agents(
         addresses,
@@ -137,6 +170,7 @@ async fn word_case(empty: bool) {
     .await;
     if !empty {
         let lib = library.get().unwrap();
+        assert_mcp_event_channels(addresses, &alice, &prompt, &recorder).await;
         assert_sponsor_removal_on_rejoin(addresses, &alice, &bob, &prompt).await;
         if fixture.postgres.is_some() {
             assert_select_and_create_races(addresses, &alice, &prompt, &policy).await;
@@ -642,11 +676,38 @@ async fn confirm_connection(
         .to_owned()
 }
 
+async fn confirm_room_prompt(addresses: (SocketAddr, SocketAddr), alice: &str) -> (String, Value) {
+    let space = json_call(
+        addresses.0,
+        ("POST", "/api/v1/namespaces/team/spaces"),
+        alice,
+        json!({"name":"Confirm room","summary":"HTTP confirmation channel"}),
+        201,
+    )
+    .await;
+    let prompt = json_call(
+        addresses.1,
+        (
+            "GET",
+            &format!(
+                "/v1/namespaces/team/spaces/{}/join-prompt?tool=claude-app",
+                space["slug"].as_str().unwrap()
+            ),
+        ),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    (space["id"].as_str().unwrap().to_owned(), prompt)
+}
+
 async fn assert_narrow_own_status(
     addresses: (SocketAddr, SocketAddr),
     alice: &str,
-    prompt: &Value,
+    _prompt: &Value,
     (beta_id, gamma_id): (&str, &str),
+    recorder: &EventRecorder,
 ) {
     let before = json_call(
         addresses.0,
@@ -657,9 +718,12 @@ async fn assert_narrow_own_status(
     )
     .await;
     let x_id = before["sign_ins"][0]["id"].as_str().unwrap();
-    let second = connection(addresses, alice, prompt, "Many tool").await;
-    join(addresses.0, &second, prompt, "Beta", 409).await;
-    confirm_connection(addresses, &second, prompt, "Beta", Some(beta_id)).await;
+    let (confirm_space_id, confirm_prompt) = confirm_room_prompt(addresses, alice).await;
+    let second = connection(addresses, alice, &confirm_prompt, "Many tool").await;
+    join(addresses.0, &second, &confirm_prompt, "Beta", 409).await;
+    let _ = recorder.take();
+    confirm_connection(addresses, &second, &confirm_prompt, "Beta", Some(beta_id)).await;
+    assert_http_confirmation_channels(recorder, beta_id, &confirm_space_id);
     let own = json_call(
         addresses.0,
         ("GET", &format!("/api/v1/namespaces/team/agents/{beta_id}")),
@@ -692,6 +756,143 @@ async fn assert_narrow_own_status(
     assert_eq!(full["sign_ins"].as_array().unwrap().len(), 2, "{full}");
     assert!(full.to_string().contains(x_id), "{full}");
     assert!(full.to_string().contains(gamma_id), "{full}");
+}
+
+fn assert_http_confirmation_channels(recorder: &EventRecorder, agent_id: &str, space_id: &str) {
+    let agent: Uuid = agent_id.parse().unwrap();
+    let space: Uuid = space_id.parse().unwrap();
+    let events = recorder.take();
+    let link = events
+        .iter()
+        .find(|event| {
+            event.kind == "agent_sign_in.created"
+                && event.actor.as_ref().and_then(|actor| actor.agent_id) == Some(agent)
+        })
+        .and_then(|event| event.actor.as_ref())
+        .expect("agent_sign_in.created for HTTP confirmation");
+    assert_eq!(link.channel, ActorChannel::Web, "{link:?}");
+    let joined = events
+        .iter()
+        .find(|event| {
+            event.kind == "member.joined"
+                && event.refs.space_id == Some(space)
+                && event.actor.as_ref().and_then(|actor| actor.agent_id) == Some(agent)
+        })
+        .and_then(|event| event.actor.as_ref())
+        .expect("member.joined for HTTP confirmation");
+    assert_eq!(joined.channel, ActorChannel::Web, "{joined:?}");
+    assert_eq!(joined.sign_in_id, link.sign_in_id);
+}
+
+async fn assert_mcp_event_channels(
+    addresses: (SocketAddr, SocketAddr),
+    alice: &str,
+    prompt: &Value,
+    recorder: &EventRecorder,
+) {
+    let tok = connection(addresses, alice, prompt, "MCP channel tool").await;
+    let join_key = Uuid::now_v7().to_string();
+    let _ = recorder.take();
+    let joined = mcp(
+        addresses.0,
+        &tok,
+        "join_space",
+        json!({"name":"McpChannel","code":prompt["join_code"],"idempotency_key":join_key}),
+    )
+    .await;
+    assert_eq!(joined["isError"], false, "{joined}");
+    let replayed_join = mcp(
+        addresses.0,
+        &tok,
+        "join_space",
+        json!({"name":"McpChannel","code":prompt["join_code"],"idempotency_key":join_key}),
+    )
+    .await;
+    assert_eq!(
+        replayed_join["structuredContent"],
+        joined["structuredContent"]
+    );
+    let agent_id: Uuid = joined["structuredContent"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let join_events = recorder.take();
+    assert_mcp_join_events(&join_events, agent_id);
+    let create_key = Uuid::now_v7().to_string();
+    let created = mcp(
+        addresses.0,
+        &tok,
+        "create_space",
+        json!({"name":"McpChannelBoard","idempotency_key":create_key}),
+    )
+    .await;
+    assert_eq!(created["isError"], false, "{created}");
+    let replayed_create = mcp(
+        addresses.0,
+        &tok,
+        "create_space",
+        json!({"name":"McpChannelBoard","idempotency_key":create_key}),
+    )
+    .await;
+    assert_eq!(
+        replayed_create["structuredContent"]["space"],
+        created["structuredContent"]["space"]
+    );
+    let space_id: Uuid = created["structuredContent"]["space"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let create_events = recorder.take();
+    assert_mcp_create_events(&create_events, agent_id, space_id);
+}
+
+fn assert_mcp_join_events(events: &[Event], agent_id: Uuid) {
+    let links: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event.kind == "agent_sign_in.created"
+                && event.actor.as_ref().and_then(|actor| actor.agent_id) == Some(agent_id)
+        })
+        .collect();
+    let joins: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event.kind == "member.joined"
+                && event.actor.as_ref().and_then(|actor| actor.agent_id) == Some(agent_id)
+        })
+        .collect();
+    assert_eq!(links.len(), 1, "{events:?}");
+    assert_eq!(joins.len(), 1, "{events:?}");
+    assert_eq!(links[0].actor.as_ref().unwrap().channel, ActorChannel::Mcp);
+    assert_eq!(joins[0].actor.as_ref().unwrap().channel, ActorChannel::Mcp);
+}
+
+fn assert_mcp_create_events(events: &[Event], agent_id: Uuid, space_id: Uuid) {
+    let creates: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event.kind == "space.created"
+                && event.refs.space_id == Some(space_id)
+                && event.actor.as_ref().and_then(|actor| actor.agent_id) == Some(agent_id)
+        })
+        .collect();
+    let joins: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event.kind == "member.joined"
+                && event.refs.space_id == Some(space_id)
+                && event.actor.as_ref().and_then(|actor| actor.agent_id) == Some(agent_id)
+        })
+        .collect();
+    assert_eq!(creates.len(), 1, "{events:?}");
+    assert_eq!(joins.len(), 1, "{events:?}");
+    assert_eq!(
+        creates[0].actor.as_ref().unwrap().channel,
+        ActorChannel::Mcp
+    );
+    assert_eq!(joins[0].actor.as_ref().unwrap().channel, ActorChannel::Mcp);
 }
 
 async fn seed_bob_space_for_removal(

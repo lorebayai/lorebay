@@ -73,6 +73,8 @@ pub struct PersonCaller {
     pub tenant_kind: TenantKind,
     pub org_role: Option<OrgRole>,
     pub sign_in: PersonSignIn,
+    #[builder(default = None)]
+    pub channel: Option<lorebay_core::ActorChannel>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

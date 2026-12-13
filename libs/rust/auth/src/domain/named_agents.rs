@@ -3,10 +3,10 @@ use std::time::SystemTime;
 
 use aws_lc_rs::rand;
 use lorebay_core::{
-    AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller, CallerError,
-    CreatedAgentSpace, NewSpace, SpaceError, TenantError, Write, WriteOperation, admit_named_agent,
-    create_begun_space_for_agent, read_space, rename_agent_memberships, space_for_join,
-    tenants_by_id,
+    ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller,
+    CallerError, CreatedAgentSpace, NewSpace, SpaceError, TenantError, Write, WriteOperation,
+    admit_named_agent, create_begun_space_for_agent, read_space, rename_agent_memberships,
+    space_for_join, tenants_by_id,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -23,8 +23,8 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::access::{
-    AccessError, AgentCaller, AgentTenantLock, active_linked_person, ended_sign_in_error,
-    link_org_role, lock_agent_graph,
+    AccessError, AgentCaller, AgentTenantLock, PersonCaller, PersonSignIn, active_linked_person,
+    ended_sign_in_error, link_org_role, lock_agent_graph,
 };
 use super::agent_ending::{AgentEnding, agent_disconnected_sentence};
 use super::agent_session_start::discover_agent_caller;
@@ -1221,7 +1221,7 @@ async fn consume_hand_off(
 
 async fn prepare_hand_off(
     transaction: &DatabaseTransaction,
-    person: &super::access::PersonCaller,
+    person: &PersonCaller,
     discovered: &consent_hand_off::Model,
 ) -> Result<(AgentCaller, JoinSpaceInput), NamedAgentError> {
     let connection = AgentSignInRepository::builder()
@@ -1230,6 +1230,10 @@ async fn prepare_hand_off(
         .read_by_id(discovered.agent_sign_in_id)
         .await?
         .ok_or(NamedAgentError::NotFound)?;
+    let channel = person.channel.unwrap_or(match person.sign_in {
+        PersonSignIn::Session(_) => ActorChannel::Web,
+        PersonSignIn::Cli(_) => ActorChannel::Cli,
+    });
     let agent_caller = AgentCaller::builder()
         .tenant_id(person.tenant_id.clone())
         .account_id(person.account_id.clone())
@@ -1238,6 +1242,7 @@ async fn prepare_hand_off(
         .org_role(person.org_role)
         .agent_sign_in_id(connection.id.to_string())
         .agent(None)
+        .channel(Some(channel))
         .build();
     let code = lorebay_core::agent_join_code(
         transaction,
