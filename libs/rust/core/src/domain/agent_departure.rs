@@ -10,8 +10,8 @@ use super::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{member, space_person_request, space_task};
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, PersonRequestRepository,
-    SpaceRepository, TaskRepository,
+    KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, PersonRepository,
+    PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{Caller, SpaceAccessError, Write};
 
@@ -504,17 +504,14 @@ async fn locked_removal_target(
         super::space_access::READ_ROLES,
     )
     .await?;
-    SpaceRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_by_id(&discovered.space.id.to_string())
-        .await?
-        .ok_or(AgentMembershipError::NotFound)?;
-    MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_space(&discovered.space.id.to_string())
-        .await?;
+    let agent_id = stored_id(agent).ok_or(AgentMembershipError::NotFound)?;
+    let member = lock_agent_space_member(
+        write.transaction(),
+        &caller.tenant_id,
+        discovered.space.id,
+        agent_id,
+    )
+    .await?;
     let authorized = super::space_access::check_space(
         write.access(),
         caller,
@@ -522,15 +519,7 @@ async fn locked_removal_target(
         super::space_access::READ_ROLES,
     )
     .await?;
-    let member = MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_agent(
-            authorized.space.id,
-            stored_id(agent).ok_or(AgentMembershipError::NotFound)?,
-        )
-        .await?
-        .ok_or(AgentMembershipError::NotFound)?;
+    let member = member.ok_or(AgentMembershipError::NotFound)?;
     if member.account_id.to_string() != caller.person_id
         && !matches!(
             authorized.role,
@@ -540,6 +529,30 @@ async fn locked_removal_target(
         return Err(crate::SpaceAccessError::PermissionRequired.into());
     }
     Ok((authorized.into(), member))
+}
+
+async fn lock_agent_space_member(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    space_id: uuid::Uuid,
+    agent_id: uuid::Uuid,
+) -> Result<Option<member::Model>, AgentMembershipError> {
+    let repo = MemberRepository::builder().connection(transaction).build();
+    if let Some(preview) = repo.by_agent(space_id, agent_id).await? {
+        PersonRepository::builder()
+            .connection(transaction)
+            .build()
+            .lock_by_id(tenant_id, &preview.account_id.to_string())
+            .await?;
+    }
+    SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_by_id(&space_id.to_string())
+        .await?
+        .ok_or(AgentMembershipError::NotFound)?;
+    repo.lock_space(&space_id.to_string()).await?;
+    Ok(repo.by_agent(space_id, agent_id).await?)
 }
 
 async fn locked_sponsored_removal(
@@ -558,18 +571,7 @@ async fn locked_sponsored_removal(
         .map_err(SpaceAccessError::from)?;
     let (space, _) = super::space_access::tenant_space(write.transaction(), caller, space).await?;
     write.access().check_space(&space.id.to_string())?;
-    SpaceRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_by_id(&space.id.to_string())
-        .await?
-        .ok_or(AgentMembershipError::NotFound)?;
-    let repo = MemberRepository::builder()
-        .connection(write.transaction())
-        .build();
-    repo.lock_space(&space.id.to_string()).await?;
-    let member = repo
-        .by_agent(space.id, agent)
+    let member = lock_agent_space_member(write.transaction(), &caller.tenant_id, space.id, agent)
         .await?
         .ok_or(AgentMembershipError::NotFound)?;
     let person = crate::person_by_id(

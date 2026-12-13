@@ -16,8 +16,8 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, Page, PageOptions, SpaceAccessError,
-    SpaceReference, SpaceRole, WriteOperation, active_person_by_username, depart_sponsored_agents,
-    lock_tenant_for_write, require_live_tenant, resolve_space,
+    SpaceReference, SpaceRole, WriteOperation, depart_sponsored_agents, lock_tenant_for_write,
+    require_live_tenant, resolve_space,
 };
 
 #[derive(Debug, Error)]
@@ -400,15 +400,17 @@ async fn mutation_target(
     lock_tenant_for_write(transaction, &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
+    let target_person = PersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_active_by_username(&caller.tenant_id, username)
+        .await?;
     let authorized = check_locked_space(transaction, caller, slug).await?;
-    let account = active_person_by_username(transaction, &caller.tenant_id, username)
-        .await
-        .map_err(SpaceAccessError::from)?
-        .ok_or(SpaceMemberError::NotFound)?;
+    let account = target_person.ok_or(SpaceMemberError::NotFound)?;
     let target = MemberRepository::builder()
         .connection(transaction)
         .build()
-        .by_space_and_account(&authorized.space.id, &account.id)
+        .by_space_and_account(&authorized.space.id, &account.id.to_string())
         .await?
         .ok_or(SpaceMemberError::NotFound)?;
     let target_role = SpaceRole::try_from(target.role.as_str())

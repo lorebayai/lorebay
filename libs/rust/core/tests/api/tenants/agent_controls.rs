@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::{Context, Result};
 use lorebay_core::{
     AgentIdentity, Caller, CreatedTask, NewKnowledgeEntry, NewSpace, PersonDetails,
@@ -8,9 +10,10 @@ use lorebay_core::{
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use tokio::time::sleep;
 use uuid::Uuid;
 
-use crate::helpers::{Fixture, SPACE, target, title};
+use crate::helpers::{Fixture, Gates, Pause, SPACE, page, target, title};
 
 #[expect(
     clippy::too_many_lines,
@@ -143,6 +146,7 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
         serde_json::json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0})
     );
     assert_departure_once(fixture, &other.slug).await?;
+    assert_concurrent_last_two_space_removal(fixture).await?;
     assert_sponsor_departure_words(fixture).await?;
     fixture.join_agent(&peer, SPACE).await;
     pending_join_survives_demotion(fixture, &peer).await?;
@@ -423,5 +427,64 @@ async fn assert_sponsor_departure_words(fixture: &Fixture) -> Result<()> {
             .context("temporary space owner")?;
     lorebay_core::remove_space_member(state, &fixture.person, SPACE, &observer_person.username)
         .await?;
+    Ok(())
+}
+
+async fn assert_concurrent_last_two_space_removal(fixture: &Fixture) -> Result<()> {
+    let state = &fixture.state;
+    let first_space = create_space_as_owner(
+        state,
+        &fixture.person,
+        NewSpace::new("Race A".into(), "First race space".into(), None)?,
+    )
+    .await?;
+    let second_space = create_space_as_owner(
+        state,
+        &fixture.person,
+        NewSpace::new("Race B".into(), "Second race space".into(), None)?,
+    )
+    .await?;
+    let agent = Caller {
+        agent: Some(AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Two-space racer".into(),
+        }),
+        ..fixture.person.clone()
+    };
+    fixture.join_agent(&agent, &first_space.slug).await;
+    fixture.join_agent(&agent, &second_space.slug).await;
+    let held = Pause::default();
+    let paused = fixture.state_with(Gates {
+        before_commit: Some(held.gate()),
+        ..Gates::default()
+    });
+    let actor = fixture.person.clone();
+    let agent_id = agent.agent()?.to_owned();
+    let slug_a = first_space.slug.clone();
+    let removing_a =
+        tokio::spawn(async move { remove_agent(&paused, &actor, &slug_a, &agent_id, true).await });
+    held.reached().await;
+    let other = state.clone();
+    let actor_b = fixture.person.clone();
+    let agent_id_b = agent.agent()?.to_owned();
+    let slug_b = second_space.slug.clone();
+    let removing_b =
+        tokio::spawn(
+            async move { remove_agent(&other, &actor_b, &slug_b, &agent_id_b, true).await },
+        );
+    sleep(Duration::from_millis(150)).await;
+    held.release();
+    removing_a.await??;
+    removing_b.await??;
+    let first = lorebay_core::list_spaces(state, &agent, page())
+        .await
+        .err()
+        .context("expected departure refusal")?;
+    assert_eq!(first.code(), "agent.disconnected");
+    let second = lorebay_core::list_spaces(state, &agent, page())
+        .await
+        .err()
+        .context("expected no-space refusal")?;
+    assert_eq!(second.code(), "agent.no_space");
     Ok(())
 }
