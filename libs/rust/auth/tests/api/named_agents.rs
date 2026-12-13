@@ -27,7 +27,7 @@ use typed_builder::TypedBuilder;
 
 use super::helpers::{
     AuthHarness, auth_request, cli_sign_in, create_browser_session, past_org_id,
-    register_and_authorize, response_json, token, wait_for_events, with_database,
+    register_and_authorize, response_json, token, token_sid, wait_for_events, with_database,
 };
 use super::tokens::{exchange_code_response, token_caller};
 
@@ -144,6 +144,7 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
             "additional connection and rename must each record their graph changes"
         );
         assert_connection_controls(&auth, &person, (&first, &second), alpha).await?;
+        assert_nested_agent_db_order(&auth, (&person, &browser), &prompt).await?;
         shared_only_and_no_space(&auth, (&person, &browser), (&second, alpha), &prompt).await?;
         vendor_continuations(&auth, (&person, &browser), &prompt).await?;
         session_work_pages(&harness, &auth, &person, &parts).await?;
@@ -1165,6 +1166,29 @@ async fn reconnect_shared_agent(
     .await?;
     let answer = confirm(auth, token(browser)?, &waiting, "connect").await?;
     assert_eq!(answer["join"]["agent"]["id"], beta);
+    Ok(())
+}
+
+async fn assert_nested_agent_db_order(
+    auth: &lorebay_auth::AuthState,
+    (person, browser): (&Value, &Value),
+    prompt: &SpaceJoinPrompt,
+) -> Result<()> {
+    let conn = connection(auth, token(person)?, "Order tool").await?;
+    let space = (prompt.space.id.as_str(), prompt.join_code.as_str());
+    join(auth, token(&conn)?, space, "bravo", StatusCode::OK).await?;
+    let wait = join(auth, token(&conn)?, space, "Ágata", StatusCode::ACCEPTED).await?;
+    confirm(auth, token(browser)?, &wait, "connect").await?;
+    let path = format!("/namespaces/org-a/sign-ins/{}", token_sid(&conn)?);
+    let res = auth_request(auth, Method::GET, &path, Value::Null, Some(token(person)?)).await?;
+    let detail = response_json(res, StatusCode::OK).await?;
+    let agents = detail["agents"].as_array().context("agents")?;
+    let got: Vec<_> = agents.iter().filter_map(|r| r["name"].as_str()).collect();
+    let mut exp = ["Ágata", "bravo"];
+    if auth.database.connection().get_database_backend() != sea_orm::DbBackend::Postgres {
+        exp.reverse();
+    }
+    assert_eq!(got, exp);
     Ok(())
 }
 

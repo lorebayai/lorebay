@@ -131,12 +131,11 @@ async fn facts_for_connections(
     let mut agent_ids = links.iter().map(|link| link.agent_id).collect::<Vec<_>>();
     agent_ids.sort_unstable();
     agent_ids.dedup();
-    let mut agents = AgentRepository::builder()
+    let agents = AgentRepository::builder()
         .connection(transaction)
         .build()
         .by_ids(tenant, &agent_ids)
         .await?;
-    agents.sort_by(|a, b| (&a.name_key, a.id).cmp(&(&b.name_key, b.id)));
     Ok(AgentFacts {
         agents,
         connections,

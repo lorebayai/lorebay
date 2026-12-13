@@ -51,6 +51,7 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::NameKey)
             .order_by_asc(Column::Id)
             .all(self.connection)
             .await
