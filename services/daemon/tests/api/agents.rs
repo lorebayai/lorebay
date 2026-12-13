@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -6,6 +5,7 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use url::Url;
+use uuid::Uuid;
 
 use crate::authorization::read_request;
 use crate::helpers::{
@@ -211,11 +211,17 @@ async fn assert_sign_in_cursors(server: &Server, person: &Value, bob: &Value) {
     let rest_items = rest["items"].as_array().unwrap();
     assert_eq!(rest_items.len(), 100);
     assert_eq!(rest.get("next_cursor"), Some(&Value::Null));
-    let mut seen = BTreeSet::new();
-    for item in first_items.iter().chain(rest_items.iter()) {
-        assert!(seen.insert(item["id"].as_str().unwrap().to_owned()));
-    }
-    assert_eq!(seen.len(), 101);
+    let ids: Vec<Uuid> = first_items
+        .iter()
+        .chain(rest_items.iter())
+        .map(|item| {
+            let raw = item["id"].as_str().unwrap();
+            let id = Uuid::parse_str(raw).unwrap();
+            assert_eq!(raw, id.to_string());
+            id
+        })
+        .collect();
+    assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
     for (caller, bad_cursor) in [(bob, cursor), (person, "YWdlbnRzLXYx")] {
         let error = assert_problem(
             list_response(&sign_ins_path, server, caller, &[("cursor", bad_cursor)]).await,
