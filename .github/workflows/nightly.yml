@@ -67,11 +67,12 @@ jobs:
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
           save-if: "false"
+      # packages.microsoft.com intermittently answers 403, which fails apt-get update; nothing here installs from it.
+      - name: Drop Microsoft Source
+        shell: bash
+        run: (grep -rlZF packages.microsoft.com /etc/apt/sources.list.d || test $? -eq 1) | xargs -0r sudo rm -f --
       - name: Install Chromium
-        run: |
-          # packages.microsoft.com intermittently answers 403, which fails apt-get update; nothing here installs from it.
-          grep -rlZF packages.microsoft.com /etc/apt/sources.list.d | xargs -0r sudo rm -f
-          moon run tests/e2e:install-chromium -- --with-deps
+        run: moon run tests/e2e:install-chromium -- --with-deps
       - name: Create Own Database
         if: matrix.database == 'postgres'
         run: docker exec ${{ job.services.postgres.id }} createdb -U lorebay_test own
@@ -103,11 +104,12 @@ jobs:
         uses: moonrepo/setup-toolchain@v0.6.5
         with:
           moon-version: 2.6.5
+      # packages.microsoft.com intermittently answers 403, which fails apt-get update; nothing here installs from it.
+      - name: Drop Microsoft Source
+        shell: bash
+        run: (grep -rlZF packages.microsoft.com /etc/apt/sources.list.d || test $? -eq 1) | xargs -0r sudo rm -f --
       - name: Install Chromium
-        run: |
-          # packages.microsoft.com intermittently answers 403, which fails apt-get update; nothing here installs from it.
-          grep -rlZF packages.microsoft.com /etc/apt/sources.list.d | xargs -0r sudo rm -f
-          moon run tests/e2e:install-chromium -- --with-deps
+        run: moon run tests/e2e:install-chromium -- --with-deps
       - name: Run Story Sweep
         run: moon run tests/e2e:story-sweep -- --shard=${{ matrix.shard }}/4
       - name: Upload Test Results
