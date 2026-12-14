@@ -249,8 +249,6 @@ that depends on a crate under `libs/rust/` can observe.
   structured checkpoints through HTTP, MCP and `lorebay task outline`.
   Failed-task retry prompts use the latest checkpoint's non-blank body,
   falling back to that checkpoint's headline.
-
-
 - **Breaking:** `list_spaces` orders spaces by name in collated byte order
   with `space.id` tiebreak (`CURSOR_VERSION = 2`), instead of membership
   creation order. Removed `seen_state`, `knowledge_search`, `knowledge_view`,
@@ -798,8 +796,6 @@ that depends on a crate under `libs/rust/` can observe.
   `id`, `at`, `agent`, `headline`, `body`, `steps` and `chapter`;
   `CheckpointAdded` exposes `task_id`, `key`, `title` and `checkpoint`.
   `Task` and `TaskSummary` add `Option<LatestCheckpoint>`.
-
-
 - **Breaking:** `lorebay-server` removes unserved surfaces from Core's release
   table: `home`, `feed`, `activity`, `overview`, `live_view`, `goal_page`,
   `goals_timeline`, `goal_check_forms`, `copy_done_condition`,

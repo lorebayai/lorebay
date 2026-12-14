@@ -481,6 +481,20 @@ async fn add_checkpoint_succeeds_when_task_was_created_by_another_agent_of_same_
     let task = create(&server, &agent, SPACE, "Shared party").await;
     let second = authorize_for(&server, &person, "Other agent").await;
     let author_id = named_agent_id(&server, &second).await;
+    assert_problem(
+        checkpoint_request(
+            &server,
+            &second,
+            SPACE,
+            task["task_id"].as_str().unwrap(),
+            "Before claim",
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "task.not_holder",
+    )
+    .await;
+    assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
     let claimed = request(
         &server,
         &second,
