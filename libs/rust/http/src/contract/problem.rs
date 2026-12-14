@@ -308,7 +308,9 @@ fn render_problem(mut response: Response, settings: &ProblemSettings) -> Respons
     }
 
     *response.status_mut() = status;
-    *response.body_mut() = Json(problem.document(exit_codes)).into_response().into_body();
+    *response.body_mut() = Json(problem.document(exit_codes))
+        .into_response()
+        .into_body();
     let headers = response.headers_mut();
     headers.remove(CONTENT_LENGTH);
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));

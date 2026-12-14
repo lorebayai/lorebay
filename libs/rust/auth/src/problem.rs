@@ -108,7 +108,9 @@ impl AuthProblem {
         let formatted_retry_at = retry_at.0.to_rfc3339_opts(SecondsFormat::Millis, true);
         Problem::builder()
             .code(SIGN_IN_LOCKED)
-            .detail(format!("Too many tries. Try again at {formatted_retry_at}."))
+            .detail(format!(
+                "Too many tries. Try again at {formatted_retry_at}."
+            ))
             .retry_after(Some(retry_after))
             .retry_at(Some(formatted_retry_at.into_boxed_str()))
             .build()
@@ -327,8 +329,12 @@ impl IntoResponse for AuthProblem {
         } else {
             problem.document(ExitCodes::Include)
         };
-        let mut response =
-            (status, [(header::CONTENT_TYPE, PROBLEM_JSON)], Json(document)).into_response();
+        let mut response = (
+            status,
+            [(header::CONTENT_TYPE, PROBLEM_JSON)],
+            Json(document),
+        )
+            .into_response();
         if let Some(delay) = delay {
             let seconds = delay.as_nanos().div_ceil(SECOND.as_nanos()).max(1);
             if let Ok(value) = seconds.to_string().parse() {
