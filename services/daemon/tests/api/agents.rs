@@ -2241,8 +2241,8 @@ async fn get_agent_prompt_renders_prompts_and_selects_latest_space() {
     let cli = server.tokens().await;
     let web = create_password_session_ok(&server, DEVICE_A).await;
     let bob = login(&server, "bob").await;
-    let space_a = create_space(&server, &cli, "Space A", "First space").await;
-    let space_b = create_space(&server, &cli, "Space B", "Second space").await;
+    let space_a = create_space(&server, &cli, "Space A").await;
+    let space_b = create_space(&server, &cli, "Space B").await;
     let join_code_a = space_join_code(&server, &cli, "space-a").await;
     let zero = authorize_only(&server, &cli, "Prompt Bot").await;
     join_agent_in_space(&server, &cli, &zero, "space-a", "Prompt Bot").await;
@@ -2909,7 +2909,7 @@ async fn assert_inaccessible_retry_and_bad_queries(
     (cli, bob): (&Value, &Value),
     agent_id: &str,
 ) {
-    let bob_space = create_space(server, bob, "Bob Hidden", "Private").await;
+    let bob_space = create_space(server, bob, "Bob Hidden").await;
     let bob_slug = bob_space["slug"].as_str().unwrap();
     let bob_agent = authorize_only(server, bob, "Bob Bot").await;
     join_agent_in_space(server, bob, &bob_agent, bob_slug, "Bob Bot").await;

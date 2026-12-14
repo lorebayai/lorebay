@@ -605,7 +605,7 @@ async fn open_space_prompt(
         public,
         ("POST", "/api/v1/namespaces/team/spaces"),
         sponsor,
-        json!({"name": name, "summary": "Admission test"}),
+        json!({"name": name}),
         201,
     )
     .await;
