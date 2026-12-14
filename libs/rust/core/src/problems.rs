@@ -85,22 +85,19 @@ impl AgentMembershipError {
                         problem
                     })
             }
-            Self::NotJoined => {
-                let mut problem = refusal(
-                    "validation.failed",
-                    422,
-                    "Validation failed",
-                    2,
-                    self.to_string(),
-                );
-                problem.errors.push(
-                    InvalidField::builder()
-                        .field("code")
-                        .code("invalid")
-                        .detail(self.to_string())
-                        .build(),
-                );
-                Some(problem)
+            Self::NotJoined => Some(join_validation("code", "invalid", self.to_string())),
+            Self::NotWaiting(detail) => Some(refusal(
+                "agent.not_waiting",
+                409,
+                "Agent not waiting",
+                1,
+                detail.clone(),
+            )),
+            Self::SeveralWaiting(detail) => {
+                Some(join_validation("space", "required", detail.clone()))
+            }
+            Self::AmbiguousAgent(detail) => {
+                Some(join_validation("agent", "ambiguous", detail.clone()))
             }
             Self::SponsorNotMember => Some(refusal(
                 "space.sponsor_not_member",
@@ -126,6 +123,24 @@ impl AgentMembershipError {
             _ => None,
         }
     }
+}
+
+fn join_validation(field: &'static str, code: &'static str, detail: String) -> Problem {
+    let mut problem = refusal(
+        "validation.failed",
+        422,
+        "Validation failed",
+        2,
+        detail.clone(),
+    );
+    problem.errors.push(
+        InvalidField::builder()
+            .field(field)
+            .code(code)
+            .detail(detail)
+            .build(),
+    );
+    problem
 }
 
 fn refusal(
