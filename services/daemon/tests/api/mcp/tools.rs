@@ -6,9 +6,9 @@ use crate::helpers::join_agent_in_space;
 use crate::helpers::named_agent_id;
 use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, TEST_USERNAME, assert_problem, authorize_for, call, call_error,
-    call_version, create_password_session_ok, create_space, initialize, invoke_at, list_page,
-    list_response, login, millis, namespace_path, namespace_space_path, request, task_key,
-    two_people, with_message, with_millis,
+    call_version, create_password_session_ok, create_space, create_space_with_slug, initialize,
+    invoke_at, list_page, list_response, login, millis, namespace_path, namespace_space_path,
+    request, task_key, two_people, with_message, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -157,31 +157,22 @@ async fn assert_list_spaces_q(server: &Server, person: &Value, agent: &Value) {
 }
 
 async fn assert_mcp_q_tie_and_byte_order(server: &Server, person: &Value, agent: &Value) {
-    let mut tie_ids = Vec::new();
+    let mut ties = Vec::new();
     for slug in ["tie-mcp-a", "tie-mcp-b"] {
-        let created = request(
-            server,
-            person,
-            Method::POST,
-            &namespace_path("/spaces"),
-            json!({"name": "Tie mcp", "summary": "Tie", "slug": slug}),
-        )
-        .await;
-        assert_eq!(created.status(), StatusCode::CREATED);
-        tie_ids.push(
-            created.json::<Value>().await.unwrap()["id"]
-                .as_str()
-                .unwrap()
-                .to_owned(),
-        );
+        let created = create_space_with_slug(server, person, "Tie mcp", "Tie", slug).await;
+        ties.push((created["id"].as_str().unwrap().to_owned(), slug));
         join_agent_in_space(server, person, agent, slug, "Research agent").await;
     }
-    tie_ids.sort();
-    create_space(server, person, "alpha mcp", "Lowercase").await;
+    ties.sort_by(|left, right| left.0.cmp(&right.0));
+    let alpha = create_space(server, person, "alpha mcp", "Lowercase").await;
     join_agent_in_space(server, person, agent, "alpha-mcp", "Research agent").await;
-    let mut seen = Vec::new();
+    let expected = [
+        (ties[0].0.as_str(), ties[0].1),
+        (ties[1].0.as_str(), ties[1].1),
+        (alpha["id"].as_str().unwrap(), "alpha-mcp"),
+    ];
     let mut cursor: Option<String> = None;
-    loop {
+    for (index, &(expected_id, expected_slug)) in expected.iter().enumerate() {
         let mut args = json!({"q": "mcp", "page_size": 1});
         if let Some(cursor) = cursor.as_deref() {
             args["cursor"] = json!(cursor);
@@ -189,20 +180,15 @@ async fn assert_mcp_q_tie_and_byte_order(server: &Server, person: &Value, agent:
         let page = call(server, agent, "list_spaces", args).await;
         let rows = page["data"].as_array().unwrap();
         assert_eq!(rows.len(), 1);
-        seen.push((
-            rows[0]["id"].as_str().unwrap().to_owned(),
-            rows[0]["slug"].as_str().unwrap().to_owned(),
-        ));
-        cursor = page["meta"]["next_cursor"].as_str().map(str::to_owned);
-        if cursor.is_none() {
-            break;
-        }
+        assert_eq!(rows[0]["id"], expected_id);
+        assert_eq!(rows[0]["slug"], expected_slug);
+        cursor = if index + 1 < expected.len() {
+            Some(page["meta"]["next_cursor"].as_str().unwrap().to_owned())
+        } else {
+            assert_eq!(page["meta"], json!({}));
+            None
+        };
     }
-    assert_eq!(seen.len(), 3);
-    assert_eq!(seen[0].0, tie_ids[0]);
-    assert_eq!(seen[1].0, tie_ids[1]);
-    assert_ne!(seen[0].1, seen[1].1);
-    assert_eq!(seen[2].1, "alpha-mcp");
 }
 
 async fn assert_space_cursor_isolation(server: &Server, person: &Value, agent: &Value) {

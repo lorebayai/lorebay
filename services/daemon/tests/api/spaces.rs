@@ -5,8 +5,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::{
-    REDIRECT_URI, Server, assert_problem, authorize_for_client, create_space, list_page,
-    list_response, login, namespace_path, namespace_space_path, request, two_people, walk,
+    REDIRECT_URI, Server, assert_problem, authorize_for_client, create_space,
+    create_space_with_slug, list_page, list_response, login, namespace_path, namespace_space_path,
+    request, two_people, walk,
 };
 
 fn zero_counts(people: u64, agents: u64) -> Value {
@@ -277,25 +278,6 @@ async fn seed_alice_spaces(server: &Server, alice: &Value) -> (Vec<Value>, Vec<V
     (expected, filtered_expected)
 }
 
-async fn create_space_with_slug(
-    server: &Server,
-    tokens: &Value,
-    name: &str,
-    summary: &str,
-    slug: &str,
-) -> Value {
-    let response = request(
-        server,
-        tokens,
-        Method::POST,
-        &namespace_path("/spaces"),
-        json!({"name": name, "summary": summary, "slug": slug}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    response.json().await.unwrap()
-}
-
 async fn assert_bob_and_limits(server: &Server, path: &str, alice: &Value, bob: &Value) {
     let bob_spaces = list_page(server, bob, path, &[]).await;
     assert_eq!(bob_spaces["items"].as_array().unwrap().len(), 1);
@@ -333,8 +315,9 @@ async fn assert_q_filtering(
     assert!(tie_ids[0] < tie_ids[1], "{tie_ids:?}");
     assert_ne!(expected[2]["slug"], expected[3]["slug"]);
     assert_eq!(expected[4]["name"], "alpha research");
+    assert_eq!(expected.len(), 5);
     for (tokens, role) in [(alice, "owner"), (agent, "contributor")] {
-        let mut wanted: Vec<_> = expected
+        let wanted: Vec<_> = expected
             .iter()
             .cloned()
             .map(|mut space| {
@@ -346,24 +329,24 @@ async fn assert_q_filtering(
             list_page(server, tokens, path, &[("q", "research alpha lab")]).await["items"],
             json!([wanted[0].clone()])
         );
-        let mut seen = Vec::new();
         let mut cursor: Option<String> = None;
-        loop {
+        for (index, row) in wanted.iter().enumerate() {
             let mut query = vec![("q", "research"), ("limit", "1")];
             if let Some(cursor) = cursor.as_deref() {
                 query.push(("cursor", cursor));
             }
             let page = list_page(server, tokens, path, &query).await;
-            let items = page["items"].as_array().unwrap();
-            assert_eq!(items.len(), 1);
-            seen.push(items[0].clone());
-            cursor = page["next_cursor"].as_str().map(str::to_owned);
-            if cursor.is_none() {
-                break;
-            }
+            assert_eq!(page["items"], json!([row]));
+            cursor = if index + 1 < wanted.len() {
+                Some(page["next_cursor"].as_str().unwrap().to_owned())
+            } else {
+                assert_eq!(
+                    page.as_object().unwrap().get("next_cursor"),
+                    Some(&Value::Null)
+                );
+                None
+            };
         }
-        assert_eq!(seen, wanted);
-        wanted.clear();
     }
 }
 

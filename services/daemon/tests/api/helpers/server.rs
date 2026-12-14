@@ -537,20 +537,39 @@ pub async fn two_people() -> Server {
 }
 
 pub async fn create_space(server: &Server, tokens: &Value, name: &str, summary: &str) -> Value {
+    let space = create_space_body(server, tokens, json!({"name": name, "summary": summary})).await;
+    server
+        .space_id
+        .get_or_init(|| space["id"].as_str().unwrap().to_owned());
+    space
+}
+
+pub async fn create_space_with_slug(
+    server: &Server,
+    tokens: &Value,
+    name: &str,
+    summary: &str,
+    slug: &str,
+) -> Value {
+    create_space_body(
+        server,
+        tokens,
+        json!({"name": name, "summary": summary, "slug": slug}),
+    )
+    .await
+}
+
+async fn create_space_body(server: &Server, tokens: &Value, body: Value) -> Value {
     let response = request(
         server,
         tokens,
         Method::POST,
         &namespace_path("/spaces"),
-        json!({"name": name, "summary": summary}),
+        body,
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
-    let space: Value = response.json().await.unwrap();
-    server
-        .space_id
-        .get_or_init(|| space["id"].as_str().unwrap().to_owned());
-    space
+    response.json().await.unwrap()
 }
 
 pub async fn list_page(

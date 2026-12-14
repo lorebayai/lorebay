@@ -87,7 +87,7 @@ async fn create_task_takes_next_key_in_space() {
     assert_ne!(second["task_id"], third["task_id"]);
     let other = create(&server, &agent, "other", "Other first").await;
     assert_eq!(other["key"], task_key(1));
-    assert_listed_task_counts(&server, &person, 3, 1).await;
+    assert_space_task_counts(&server, &person, 3, 1).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(
         directory,
@@ -103,11 +103,11 @@ async fn create_task_takes_next_key_in_space() {
         task_key(2)
     );
     let person = server.tokens().await;
-    assert_listed_task_counts(&server, &person, 4, 2).await;
+    assert_space_task_counts(&server, &person, 4, 2).await;
     server.stop().await;
 }
 
-async fn assert_listed_task_counts(server: &Server, person: &Value, team: u64, other: u64) {
+async fn assert_space_task_counts(server: &Server, person: &Value, team: u64, other: u64) {
     let page = list_page(server, person, &namespace_path("/spaces"), &[]).await;
     let by_slug: HashMap<&str, u64> = page["items"]
         .as_array()
@@ -122,6 +122,14 @@ async fn assert_listed_task_counts(server: &Server, person: &Value, team: u64, o
         .collect();
     assert_eq!(by_slug[SPACE], team);
     assert_eq!(by_slug["other"], other);
+    assert_eq!(
+        list_page(server, person, &namespace_space_path(SPACE), &[]).await["counts"]["tasks"],
+        team
+    );
+    assert_eq!(
+        list_page(server, person, &namespace_space_path("other"), &[]).await["counts"]["tasks"],
+        other
+    );
 }
 
 #[tokio::test]
