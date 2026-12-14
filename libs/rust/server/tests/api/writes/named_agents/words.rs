@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::{browser_session, connection, join, json_call};
+use super::{browser_session, connection, join, join_body, json_call};
 use crate::auth_boundary::{mounted_body, mounted_request};
 use crate::helpers::{Fixture, sign_in_config, users_file_builder, write_users_file};
 use crate::listeners::{configure, serve};
@@ -667,7 +667,11 @@ async fn confirm_connection(
     name: &str,
     agent_id: Option<&str>,
 ) -> String {
-    let pending = join(addresses.0, token, prompt, name, 202).await;
+    let mut body = json!({"name":name,"code":prompt["join_code"]});
+    if agent_id.is_none() {
+        body["new_agent"] = json!(true);
+    }
+    let pending = join_body(addresses.0, token, prompt, body, 202).await;
     let short = pending["short_link"]
         .as_str()
         .unwrap()

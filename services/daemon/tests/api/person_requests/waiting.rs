@@ -47,6 +47,7 @@ async fn waiting_requests_count_batches_and_keep_namespace_counts_when_filtered(
             .iter()
             .any(|row| row["id"] == own_owner["id"])
     );
+    assert_agent_waiting(&server, &alice, &alice_agent).await;
     space_member(&server, &bob, Method::PATCH, "viewer").await;
     let viewer = list_page(&server, &bob, &path, &[]).await;
     assert_eq!(viewer["head"]["total"], 0);
@@ -54,6 +55,48 @@ async fn waiting_requests_count_batches_and_keep_namespace_counts_when_filtered(
     assert_eq!(viewer["items"], json!([]));
     assert_eq!(viewer["resolved"], json!([]));
     server.stop().await;
+}
+
+async fn assert_agent_waiting(server: &Server, alice: &Value, alice_agent: &Value) {
+    let own_first = submit(server, alice_agent, creation("Agent-own-first")).await;
+    assert_eq!(own_first["waits_on"]["name"], "alice");
+    let own_party = submit(server, alice_agent, creation("Agent-own-party")).await;
+    assert_eq!(own_party["waits_on"]["name"], "bob");
+    create_space(server, alice, "Third", "Elsewhere").await;
+    let tern = authorize_for(server, alice, "Tern").await;
+    body(
+        request(
+            server,
+            &tern,
+            Method::POST,
+            &format!("{}/knowledge/propose", namespace_space_path("third")),
+            json!({"proposals":[creation("Third-request")]}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let start = list_page(server, alice_agent, &namespace_path("/session-start"), &[]).await;
+    let waiting = &start["waiting"];
+    let items = waiting["items"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|item| item["request"]["requested_by"] == "bob"
+                && item["request"]["requester_agent_name"] == "Harbor")
+    );
+    assert!(
+        !items
+            .iter()
+            .any(|item| item["request_id"] == own_party["id"])
+    );
+    assert_eq!(waiting["elsewhere"], 1);
+    assert!(
+        waiting["text"]
+            .as_str()
+            .unwrap()
+            .contains("1 more request waits on you in a space Harbor hasn't joined. Read them")
+    );
 }
 
 async fn assert_waiting_filters(server: &Server, alice: &Value, bob: &Value, cursor: &str) {

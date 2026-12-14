@@ -914,7 +914,7 @@ async fn admission_sources(harness: &InboxHarness, space: &str) -> Result<(Strin
         browser,
     )
     .await?;
-    assert_eq!(declined["state"], "declined");
+    assert_eq!(declined["outcome"], "done");
     removal_sources(harness, &caller, space, &id).await?;
     lorebay_core::rotate_space_join_code(state, &owner, &created.space.id).await?;
     Ok((id, pending))

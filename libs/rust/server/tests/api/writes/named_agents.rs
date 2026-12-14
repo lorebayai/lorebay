@@ -305,7 +305,8 @@ async fn refused_second_agent(
 ) {
     let token = connection(addresses, person, prompt, "Consent policy tool").await;
     join(addresses.0, &token, prompt, "Carried worker", 200).await;
-    let waiting = join(addresses.0, &token, prompt, "Refused second", 202).await;
+    let body = json!({"name":"Refused second","code":prompt["join_code"],"new_agent":true});
+    let waiting = join_body(addresses.0, &token, prompt, body.clone(), 202).await;
     let short = waiting["short_link"]
         .as_str()
         .unwrap()
@@ -339,7 +340,7 @@ async fn refused_second_agent(
         .find(|r| r["name"] == "Refused second")
         .unwrap();
     *policy.join.lock().unwrap() = None;
-    let retry = join(addresses.0, &token, prompt, "Refused second", 202).await;
+    let retry = join_body(addresses.0, &token, prompt, body, 202).await;
     let short = retry["short_link"]
         .as_str()
         .unwrap()
@@ -506,18 +507,28 @@ async fn required_approvals(
     let other = connection(addresses, alice, prompt, "Declined tool").await;
     let pending = join(public, &other, prompt, "Declined worker", 202).await;
     let decline = format!(
-        "/v1/namespaces/team/agents/{}/decline",
+        "/api/v1/namespaces/team/agents/{}/decline",
         pending["agent"]["id"].as_str().unwrap()
     );
     let declined = json_call(
-        internal,
+        public,
         ("POST", &decline),
-        &alice_browser,
+        alice,
         json!({"space":prompt["space"]["id"]}),
         200,
     )
     .await;
-    assert_eq!(declined["state"], "declined");
+    assert_eq!(declined["outcome"], "done");
+    assert_eq!(declined["agent"]["id"], pending["agent"]["id"]);
+    let refused = json_call(
+        public,
+        ("POST", &decline),
+        &token,
+        json!({"space":prompt["space"]["id"]}),
+        403,
+    )
+    .await;
+    assert_eq!(refused["code"], "caller.person_only");
     let refused = json_call(
         public,
         ("GET", &format!("{path}/tasks")),
@@ -934,4 +945,18 @@ async fn join(public: SocketAddr, token: &str, prompt: &Value, name: &str, statu
         (name, prompt["join_code"].as_str().unwrap(), status),
     )
     .await
+}
+
+async fn join_body(
+    public: SocketAddr,
+    token: &str,
+    prompt: &Value,
+    body: Value,
+    status: u16,
+) -> Value {
+    let path = format!(
+        "/api/v1/namespaces/team/spaces/{}/join",
+        prompt["space"]["id"].as_str().unwrap()
+    );
+    json_call(public, ("POST", &path), token, body, status).await
 }

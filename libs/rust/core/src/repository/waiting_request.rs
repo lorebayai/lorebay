@@ -45,7 +45,7 @@ pub(crate) struct WaitingSelection<'a> {
     pub space: Option<&'a str>,
     pub agent: Option<&'a str>,
     pub kind: Option<&'a str>,
-    #[builder(default)]
+    #[builder(default = None)]
     pub reach: Option<SpaceReach<'a>>,
 }
 

@@ -4246,7 +4246,7 @@ async fn handoff_request_id(
     let wait = auth_json(
         auth,
         (Method::POST, &join_path),
-        json!({"name": name, "code": prompt.join_code}),
+        json!({"name": name, "code": prompt.join_code, "new_agent": true}),
         Some(token(agent_tok)?),
         StatusCode::ACCEPTED,
     )

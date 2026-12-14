@@ -277,6 +277,14 @@ async fn call_create_task_returns_task_id_and_key() {
         &[],
     )
     .await;
+    let unnamed = call_error(
+        &server,
+        &agent,
+        "join_space",
+        json!({"code":prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(unnamed["code"], "agent.not_named");
     let joined = call(
         &server,
         &agent,
@@ -286,6 +294,15 @@ async fn call_create_task_returns_task_id_and_key() {
     .await;
     assert_eq!(joined["outcome"], "done");
     assert_eq!(joined["join"], "joined");
+    let rejoined = call(
+        &server,
+        &agent,
+        "join_space",
+        json!({"code":prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(rejoined["outcome"], "done");
+    assert_eq!(rejoined["agent"]["name"], "Research agent");
     let title = "Research #K-999";
     let created = call(
         &server,
@@ -350,13 +367,17 @@ async fn assert_multi_agent_selection(
         );
         assert_eq!(refused["errors"], json!([]));
     }
-    let waiting = call(
+    let refused = call_error(
         server,
         agent,
         "join_space",
         json!({"name":"Second carried identity","code":prompt["join_code"]}),
     )
     .await;
+    assert_eq!(refused["code"], "agent.sign_in_has_agent");
+    let second =
+        json!({"name":"Second carried identity","code":prompt["join_code"],"new_agent":true});
+    let waiting = call(server, agent, "join_space", second.clone()).await;
     let short = waiting["short_link"]
         .as_str()
         .unwrap()
@@ -378,6 +399,18 @@ async fn assert_multi_agent_selection(
     let accepted = server.internal(Method::POST, "/v1/namespaces/team/sign-ins", "127.0.0.1")
         .bearer_auth(person["access_token"].as_str().unwrap()).json(&json!({"request":resolved["request"],"decision":"connect","name":"Second carried identity","posts":false})).send().await.unwrap();
     assert_eq!(accepted.status(), StatusCode::OK);
+    let unnamed = call_error(
+        server,
+        agent,
+        "join_space",
+        json!({"code":prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(unnamed["code"], "agent.not_named");
+    assert_eq!(
+        call(server, agent, "join_space", second).await["outcome"],
+        "done"
+    );
     assert_eq!(
         call(server, agent, "get_session_start", json!({})).await["agents"]
             .as_array()
@@ -963,7 +996,7 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
         created["space"]["address"]
             .as_str()
             .unwrap()
-            .ends_with("/team/spaces/agent-planning")
+            .ends_with("/team/agent-planning")
     );
     assert!(created["space"]["short_link"].is_null());
     assert!(

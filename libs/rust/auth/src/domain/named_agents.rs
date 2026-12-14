@@ -152,7 +152,7 @@ impl From<lorebay_core::PersonRequestError> for NamedAgentError {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct JoinSpaceInput {
-    #[builder(default, setter(strip_option))]
+    #[builder(default = None, setter(strip_option))]
     pub name: Option<String>,
     #[serde(rename = "code")]
     pub join_code: String,
