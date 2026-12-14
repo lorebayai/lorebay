@@ -6,8 +6,8 @@ use aws_lc_rs::rand;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller,
     CallerError, CreatedAgentSpace, NewSpace, SpaceError, TenantError, Write, WriteOperation,
-    admit_named_agent, and_list, create_begun_space_for_agent, read_space, rename_agent_memberships,
-    space_address, space_for_join,
+    admit_named_agent, and_list, create_begun_space_for_agent, read_space,
+    rename_agent_memberships, space_address, space_for_join,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -1438,7 +1438,7 @@ async fn run_join(
         prepare_join(write, &library_caller, space, &input.name, keyed).await?;
     let (rows, _) =
         locked_graph(state, write.transaction(), &caller, AgentTenantLock::Write).await?;
-    // Entitlements can lock Host rows before the graph. Retry the whole write if its name was stale.
+    // Host policy can lock rows before the graph. Retry the write if the agent was renamed.
     if let Some(inferred) = inferred
         && let Some(name) = refreshed_carried_name(write.transaction(), &caller, inferred).await?
     {

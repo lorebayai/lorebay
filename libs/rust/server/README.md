@@ -23,9 +23,8 @@ before serving. `mcp_server_name` sets the MCP name (default `Lorebay`).
 
 `run()` parses `serve` or `allowlist add|remove <address>`; `build()` does not.
 Hosts pass `.command(ServerCommand)`; `try_parse_from` returns clap errors.
-`.server_words(ServerWords)` overrides or suppresses five places: first-space
-next steps, no-space refusals, chat connect lines, sponsor-only controls and
-who can bring an org-departed sponsor back. Missing entries use Core's words.
+`.server_words(ServerWords)` overrides or suppresses Core's words at each
+`ServerWordPlace`, such as the Inbox tail; missing entries use Core's words.
 
 Register a host migrator with `.migrations(HostMigrations::of::<M>())`, using
 `HostMigrations` from `lorebay-database`. The unit value `OssMigrator`
