@@ -201,7 +201,7 @@ async fn assert_own_agent_filters(server: &Server, alice: &Value) {
     )
     .await;
     assert_eq!(names(&both), json!(["Alice only", "Shared name"]));
-    let searched = list_page(server, alice, &agents_path(), &[("q", "  SHARED ")]).await;
+    let searched = list_page(server, alice, &agents_path(), &[("q", "  SHARED NA ")]).await;
     assert_eq!(names(&searched), json!(["Shared name"]));
     for never_emitted in ["blocked", "quiet"] {
         let empty = list_page(server, alice, &agents_path(), &[("status", never_emitted)]).await;
