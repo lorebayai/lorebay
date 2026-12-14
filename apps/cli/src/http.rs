@@ -622,7 +622,7 @@ fn server_url(text: &str) -> Result<Url> {
     Ok(url)
 }
 
-fn invalid_response() -> Failure {
+pub(crate) fn invalid_response() -> Failure {
     Failure::local(CLI_CONNECTION, "The server returned an invalid response.")
 }
 

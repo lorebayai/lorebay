@@ -1,7 +1,7 @@
 use std::process::Output;
 
 use serde_json::{Value, json};
-use tokio::time::{Duration, Instant, sleep};
+use tokio::time::{Duration, Instant, sleep, timeout};
 
 use crate::helpers::{
     SECOND_USERNAME, Server, WAIT, assert_success, assert_usage, body, create, create_entry,
@@ -46,7 +46,7 @@ async fn audit_list_reads_filters_exports_and_refuses() {
 async fn seed_audit_world(server: &Server) {
     let space = create(server, "Audit visible").await;
     create_entry(server, &space, "Visible.md", "Visible entry", "Body").await;
-    let agent = server.agent("Audit agent").await;
+    let agent = server.agent("Audit\u{1b}agent").await;
     create_task(server, &space, &agent, "Audited task").await;
     for index in 0..26 {
         let changed = server
@@ -136,7 +136,7 @@ async fn assert_audit_pages(server: &Server, first: &Output) {
     assert!(last.stderr.is_empty());
     let text = String::from_utf8_lossy(&last.stdout);
     assert!(!text.contains("private spaces"));
-    assert!(text.contains(&format!("Audit agent ({})", server.username)));
+    assert!(text.contains(&format!("Audit\\u{{1b}}agent ({})", server.username)));
     assert!(
         text.contains("Audited task") && text.contains("T-1"),
         "{text}"
@@ -195,6 +195,14 @@ async fn assert_audit_filters(server: &Server) {
         .await;
     assert_success(&filtered);
     assert_eq!(list_items(&filtered), lines);
+    let second_person = server
+        .run(&["audit", "list", "--person", SECOND_USERNAME, "--json"])
+        .await;
+    assert_success(&second_person);
+    assert_eq!(
+        list_items(&second_person),
+        vec![json!({"hidden":{"events":3,"private_spaces":2}})]
+    );
     assert_audit_filter_hint(server, date).await;
 }
 
@@ -243,6 +251,22 @@ async fn assert_audit_filter_hint(server: &Server, date: &str) {
     );
     let last = run_list_hint(server, &hint).await;
     assert_success(&last);
+    let people_tasks = server
+        .run(&[
+            "audit",
+            "list",
+            "--kind",
+            "task.started",
+            "--actor",
+            "people",
+            "--json",
+        ])
+        .await;
+    assert_success(&people_tasks);
+    assert_eq!(
+        list_items(&people_tasks),
+        vec![json!({"hidden":{"events":0,"private_spaces":0}})]
+    );
 }
 
 #[expect(
@@ -261,6 +285,8 @@ async fn assert_audit_csv(server: &Server, first: &Output) {
     let all = server.run(&["audit", "list", "--csv"]).await;
     assert_success(&all);
     assert!(all.stdout.starts_with(CSV_HEADER.as_bytes()));
+    assert!(!all.stdout.contains(&0x1b));
+    assert!(String::from_utf8_lossy(&all.stdout).contains("Audit\\u{1b}agent"));
     let items = list_items(first);
     let hidden = &items.last().unwrap()["hidden"];
     assert_eq!(
@@ -305,15 +331,12 @@ async fn assert_audit_csv(server: &Server, first: &Output) {
 )]
 async fn assert_audit_refusals(server: &Server) {
     for csv in [false, true] {
-        let mut args = vec!["audit", "list"];
-        if csv {
-            args.push("--csv");
-        }
-        // CSV conflicts with --json, so read the equivalent single-line human failure.
-        if !csv {
-            args.push("--json");
-        }
-        let refused = server.run_as(SECOND_USERNAME, &args).await;
+        let args: &[&str] = if csv {
+            &["audit", "list", "--csv"]
+        } else {
+            &["audit", "list", "--json"]
+        };
+        let refused = server.run_as(SECOND_USERNAME, args).await;
         assert_eq!(refused.status.code(), Some(1));
         assert!(refused.stdout.is_empty());
         if csv {
@@ -344,16 +367,18 @@ async fn assert_audit_refusals(server: &Server) {
             "validation.failed"
         );
     }
-    for args in [
-        vec!["audit", "list", "--csv", "--json"],
-        vec!["--json", "audit", "list", "--csv"],
-    ] {
-        assert_usage(&server.run(&args).await);
-    }
+    assert_usage(&server.run(&["audit", "list", "--csv", "--json"]).await);
+    assert_usage(&server.run(&["--json", "audit", "list", "--csv"]).await);
     let output = server
         .run(&["audit", "list", "--csv", "--after", "tok"])
         .await;
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).starts_with("cli.usage (exit 2):"));
+    let mut command = server.cli(&["audit", "list", "--csv"]);
+    command.env("TMPDIR", server.directory.path().join("missing-tmp"));
+    let spool_failed = timeout(WAIT, command.output()).await.unwrap().unwrap();
+    assert_eq!(spool_failed.status.code(), Some(2));
+    assert!(spool_failed.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&spool_failed.stderr).starts_with("cli.usage (exit 2):"));
 }

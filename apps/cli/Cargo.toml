@@ -30,8 +30,8 @@ uuid = { workspace = true, features = ["serde"] }
 webbrowser.workspace = true
 
 [dev-dependencies]
-sea-orm = { workspace = true, features = ["runtime-tokio", "sqlx-postgres", "sqlx-sqlite"] }
 lorebay-testkit.workspace = true
+sea-orm = { workspace = true, features = ["runtime-tokio", "sqlx-postgres", "sqlx-sqlite"] }
 tokio = { workspace = true, features = ["io-util", "net", "process", "sync"] }
 
 [[test]]

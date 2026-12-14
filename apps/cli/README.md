@@ -2,7 +2,6 @@
 
 The command-line client for people using Lorebay.
 ## Usage
-
 On Linux, get `lorebay` from a release, as the
 [root README](../../README.md#getting-started) shows; elsewhere, install it
 with Cargo at the server's release tag:

@@ -1,4 +1,5 @@
-use std::io::{self, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::str;
 
 use reqwest::header::HeaderMap;
 use serde_json::{Value, json};
@@ -8,12 +9,12 @@ use url::form_urlencoded;
 use crate::addressing;
 use crate::args::{AuditActorFilter, AuditCommand};
 use crate::constants::{
-    AUDIT_GROUP, AUDIT_LOG_SURFACE, CLI_CONNECTION, CLI_USAGE, HIDDEN_EVENTS_HEADER,
-    HIDDEN_PRIVATE_SPACES_HEADER, NAMESPACES,
+    AUDIT_GROUP, AUDIT_LOG_SURFACE, CLI_USAGE, HIDDEN_EVENTS_HEADER, HIDDEN_PRIVATE_SPACES_HEADER,
+    NAMESPACES,
 };
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
-use crate::http::Http;
+use crate::http::{self, Http};
 use crate::output::{self, Outcome};
 
 use super::{Listing, api_path, display_field, display_value, page_outcome, read_page};
@@ -58,10 +59,12 @@ pub(super) async fn run(command: AuditCommand, store: &Store, json: bool) -> Res
     let body = read_page(&session, &page, &listing).await?;
     let mut outcome = page_outcome(&listing, &body)?;
     if let Some(hidden) = body.get("hidden").filter(|value| value.is_object()) {
-        let events = hidden["events"].as_u64().ok_or_else(invalid_response)?;
+        let events = hidden["events"]
+            .as_u64()
+            .ok_or_else(http::invalid_response)?;
         let spaces = hidden["private_spaces"]
             .as_u64()
-            .ok_or_else(invalid_response)?;
+            .ok_or_else(http::invalid_response)?;
         if let Value::Array(items) = &mut outcome.body {
             items.push(json!({"hidden": hidden}));
         }
@@ -138,27 +141,32 @@ fn parse_hidden_header(headers: &HeaderMap, name: &str) -> Result<u64> {
         .get(name)
         .and_then(|value| value.to_str().ok())
         .filter(|raw| !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit()))
-        .ok_or_else(invalid_response)?;
-    raw.parse().map_err(|_| invalid_response())
+        .ok_or_else(http::invalid_response)?;
+    raw.parse().map_err(|_| http::invalid_response())
 }
 
 async fn export(mut response: reqwest::Response) -> Result<Outcome> {
     let events = parse_hidden_header(response.headers(), HIDDEN_EVENTS_HEADER)?;
     let spaces = parse_hidden_header(response.headers(), HIDDEN_PRIVATE_SPACES_HEADER)?;
     let expected = response.content_length();
-    let mut spool = NamedTempFile::new()?;
+    let mut spool = NamedTempFile::new().map_err(spool_error)?;
     let mut length = 0;
     while let Some(bytes) = response.chunk().await.map_err(Failure::connection)? {
-        spool.write_all(&bytes)?;
+        spool.write_all(&bytes).map_err(spool_error)?;
         length += bytes.len() as u64;
     }
     if expected.is_some_and(|expected| expected != length) {
-        return Err(invalid_response());
+        return Err(http::invalid_response());
     }
-    spool.flush()?;
-    spool.seek(SeekFrom::Start(0))?;
+    spool.flush().map_err(spool_error)?;
+    spool.seek(SeekFrom::Start(0)).map_err(spool_error)?;
+    read_utf8_spool(&mut spool, |_| Ok(()))?;
+    spool.seek(SeekFrom::Start(0)).map_err(spool_error)?;
     let mut stdout = io::stdout().lock();
-    io::copy(&mut spool, &mut stdout)?;
+    read_utf8_spool(&mut spool, |chunk| {
+        stdout.write_all(output::csv(chunk).as_bytes())?;
+        Ok(())
+    })?;
     stdout.flush()?;
     if events > 0 {
         output::hint(&format_hidden_count(events, spaces))?;
@@ -166,8 +174,45 @@ async fn export(mut response: reqwest::Response) -> Result<Outcome> {
     Ok(Outcome::streamed())
 }
 
-fn invalid_response() -> Failure {
-    Failure::local(CLI_CONNECTION, "The server returned an invalid response.")
+fn read_utf8_spool(
+    spool: &mut impl Read,
+    mut on_chunk: impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    let mut buffer = [0_u8; 8192];
+    let mut pending = 0;
+    loop {
+        let read = spool.read(&mut buffer[pending..]).map_err(spool_error)?;
+        let filled = pending + read;
+        if filled == 0 {
+            return Ok(());
+        }
+        match str::from_utf8(&buffer[..filled]) {
+            Ok(text) => {
+                on_chunk(text)?;
+                pending = 0;
+            }
+            Err(error) if error.error_len().is_some() || read == 0 => {
+                return Err(http::invalid_response());
+            }
+            Err(error) => {
+                let valid = str::from_utf8(&buffer[..error.valid_up_to()])
+                    .map_err(|_| http::invalid_response())?;
+                on_chunk(valid)?;
+                pending = filled - error.valid_up_to();
+                buffer.copy_within(error.valid_up_to()..filled, 0);
+            }
+        }
+        if read == 0 {
+            return Ok(());
+        }
+    }
+}
+
+fn spool_error(error: io::Error) -> Failure {
+    Failure::local(
+        CLI_USAGE,
+        format!("Could not spool the CSV response: {error}"),
+    )
 }
 
 fn audit_field(item: &Value, field: &str) -> String {

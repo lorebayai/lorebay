@@ -242,16 +242,12 @@ pub(crate) fn confirm(action: &str, target: &str) -> Result<()> {
     }
 }
 
+pub(crate) fn csv(text: &str) -> String {
+    escape(text, &['\r', '\n', '\t'])
+}
+
 pub(crate) fn safe(text: &str) -> String {
-    text.chars()
-        .flat_map(|c| {
-            if is_terminal_control(c) {
-                c.escape_default().collect::<Vec<_>>()
-            } else {
-                vec![c]
-            }
-        })
-        .collect()
+    escape(text, &[])
 }
 
 pub(crate) fn shell_word(text: &str) -> String {
@@ -322,16 +318,20 @@ fn shared(human: impl Render + 'static) -> Arc<dyn Render> {
     Arc::new(human)
 }
 
-fn multiline(text: &str) -> String {
+fn escape(text: &str, keep: &[char]) -> String {
     text.chars()
         .flat_map(|c| {
-            if is_terminal_control(c) && !matches!(c, '\n' | '\t') {
+            if is_terminal_control(c) && !keep.contains(&c) {
                 c.escape_default().collect::<Vec<_>>()
             } else {
                 vec![c]
             }
         })
         .collect()
+}
+
+fn multiline(text: &str) -> String {
+    escape(text, &['\n', '\t'])
 }
 
 fn is_terminal_control(c: char) -> bool {
