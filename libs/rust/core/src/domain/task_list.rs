@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::iter::empty;
 
 use lorebay_types::{CursorBinding, SortKey};
-use sea_orm::{ConnectionTrait, DbErr};
+use sea_orm::ConnectionTrait;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;

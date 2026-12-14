@@ -51,21 +51,28 @@ pub struct SpaceMember {
     pub agent_id: Option<String>,
 }
 
-/// The kind of membership to include in a space roster.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SpaceMemberKind {
-    Agent,
-    #[serde(rename = "human")]
-    Person,
-}
-
 /// `added` is false when the person was already in the space; the call then changed nothing.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct MemberAddition {
     pub member: SpaceMember,
     pub added: bool,
+}
+
+/// The kind of membership to include in a space roster.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SpaceMemberKind {
+    Agent,
+    Person,
+}
+
+impl SpaceMemberKind {
+    fn roster_kind(self) -> RosterKind {
+        match self {
+            Self::Agent => RosterKind::Agent,
+            Self::Person => RosterKind::Person,
+        }
+    }
 }
 
 pub async fn read_role(
@@ -110,6 +117,7 @@ pub async fn list_space_members_by_kind(
     options: PageOptions,
     kind: Option<SpaceMemberKind>,
 ) -> Result<Page<SpaceMember>, SpaceMemberError> {
+    let kind = kind.map(SpaceMemberKind::roster_kind);
     state
         .run_read(
             caller,
@@ -131,7 +139,7 @@ pub async fn list_space_members_by_kind(
                         RosterQuery::builder()
                             .tenant(caller.tenant_id.as_str())
                             .space_id(authorized.space.id.as_str())
-                            .kind(kind.map(SpaceMemberKind::as_str))
+                            .kind(kind.map(RosterKind::as_str))
                             .after(after.as_ref())
                             .limit(options.page_size + 1)
                             .build(),
@@ -351,8 +359,8 @@ fn space_member_from_record(record: MemberRecord) -> Result<SpaceMember, DbErr> 
     let mut role = SpaceRole::try_from(record.role.as_str())
         .map_err(|error| DbErr::Type(error.to_string()))?;
     if matches!(
-        SpaceMemberKind::try_from(record.kind.as_str())?,
-        SpaceMemberKind::Agent
+        RosterKind::try_from(record.kind.as_str())?,
+        RosterKind::Agent
     ) {
         role = role.for_agent();
     }
@@ -395,7 +403,7 @@ fn person_member(username: &str, name: String, role: SpaceRole) -> SpaceMember {
 fn roster_after(
     binding: &CursorBinding,
     options: &PageOptions,
-    kind: Option<SpaceMemberKind>,
+    kind: Option<RosterKind>,
 ) -> Result<Option<RosterAfter>, SpaceMemberError> {
     let Some(position) = decode_keyset(
         binding,
@@ -412,7 +420,7 @@ fn roster_after(
         serde_json::from_str(&value).map_err(|_| SpaceMemberError::InvalidCursor)?;
     if position.username.is_empty()
         || kind.is_some_and(|kind| position.kind != kind)
-        || position.kind == SpaceMemberKind::Person && !position.agent_name.is_empty()
+        || position.kind == RosterKind::Person && !position.agent_name.is_empty()
     {
         return Err(SpaceMemberError::InvalidCursor);
     }
@@ -425,7 +433,7 @@ fn roster_cursor(
 ) -> Result<String, SpaceMemberError> {
     let position = RosterPosition::builder()
         .username(&record.username)
-        .kind(SpaceMemberKind::try_from(record.kind.as_str())?)
+        .kind(RosterKind::try_from(record.kind.as_str())?)
         .agent_name(record.agent_name.as_deref().unwrap_or_default())
         .build();
     let value = serde_json::to_string(&position).map_err(anyhow::Error::from)?;
@@ -526,15 +534,23 @@ async fn check_role(
     Ok(AuthorizedSpace { space, role })
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum RosterKind {
+    Agent,
+    #[serde(rename = "human")]
+    Person,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct RosterPosition {
     username: String,
-    kind: SpaceMemberKind,
+    kind: RosterKind,
     agent_name: String,
 }
 
-impl TryFrom<&str> for SpaceMemberKind {
+impl TryFrom<&str> for RosterKind {
     type Error = DbErr;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
@@ -546,7 +562,7 @@ impl TryFrom<&str> for SpaceMemberKind {
     }
 }
 
-impl SpaceMemberKind {
+impl RosterKind {
     fn as_str(self) -> &'static str {
         match self {
             Self::Agent => "agent",

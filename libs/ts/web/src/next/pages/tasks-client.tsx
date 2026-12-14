@@ -2,16 +2,8 @@
 
 import type { FilterField } from "@lorebay/ui/filter-bar";
 import { useRouter } from "next/navigation";
-import {
-  startTransition,
-  useOptimistic,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import type { z } from "zod";
+import { startTransition, useOptimistic, useRef, useState } from "react";
 
-import type { getSpace } from "../../api/objects";
 import {
   listTasks,
   taskGroupNames,
@@ -43,7 +35,7 @@ import { useTasksPhone } from "./tasks-loading";
 type Option = { value: string; label?: string };
 type Paging = { kind: "loading" | "failed" | "offline"; group: TaskGroup };
 type TaskWindow = {
-  source: { answer: TasksAnswer | undefined };
+  source: { answer: TasksAnswer };
   rows: TaskSummary[];
   cursors: Partial<Record<TaskGroup, string | null>>;
   counts: Partial<Record<TaskGroup, number>>;
@@ -51,19 +43,16 @@ type TaskWindow = {
   paging?: Paging;
 };
 
-function initialWindow(
-  first: TasksAnswer | undefined,
-  now: number,
-): TaskWindow {
+function initialWindow(first: TasksAnswer, now: number): TaskWindow {
   const counts: TaskWindow["counts"] = {};
   const cursors: TaskWindow["cursors"] = {};
-  for (const { group, count, next_cursor } of first?.groups ?? []) {
+  for (const { group, count, next_cursor } of first.groups ?? []) {
     counts[viewGroup(group)] = count;
     cursors[viewGroup(group)] = next_cursor;
   }
   return {
     source: { answer: first },
-    rows: first?.items ?? [],
+    rows: first.items,
     counts,
     cursors,
     now,
@@ -170,15 +159,6 @@ function taskFilters(
   ];
 }
 
-function subscribeOnline(notify: () => void) {
-  window.addEventListener("online", notify);
-  window.addEventListener("offline", notify);
-  return () => {
-    window.removeEventListener("online", notify);
-    window.removeEventListener("offline", notify);
-  };
-}
-
 const keywordLimit = 200;
 const keywordCharacter = /\P{White_Space}/u;
 const noop = () => {};
@@ -194,20 +174,14 @@ export function TasksClient({
 }: {
   scene: SceneNavigation;
   webBase: string;
-  role: z.output<typeof getSpace.answer>["role"];
   reader: string;
   query: TasksQuery;
-  first?: TasksAnswer;
+  first: TasksAnswer;
   readAt: number;
   people: readonly Option[];
 }) {
   const router = useRouter();
   const phone = useTasksPhone();
-  const online = useSyncExternalStore(
-    subscribeOnline,
-    () => navigator.onLine,
-    () => true,
-  );
   const [optimistic, showQuery] = useOptimistic(query);
   const [searchDraft, setSearchDraft] = useState({
     source: optimistic.q,
@@ -304,13 +278,7 @@ export function TasksClient({
 
   const { paging, cursors, counts, rows, now } = current;
   const loading = paging?.kind === "loading" ? paging.group : undefined;
-  const state = first
-    ? paging?.kind === "offline"
-      ? "offline"
-      : "ready"
-    : online
-      ? "error"
-      : "offline-empty";
+  const state = paging?.kind === "offline" ? "offline" : "ready";
   return (
     <TasksListView
       {...scene}

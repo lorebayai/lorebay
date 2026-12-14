@@ -419,6 +419,7 @@ function PagedRows({
   rows,
   row,
   phone,
+  pageSource,
   reviewFold,
   total,
   more,
@@ -429,6 +430,7 @@ function PagedRows({
   rows: readonly Task[];
   row: (task: Task) => ReactNode;
   phone: boolean;
+  pageSource?: object;
   reviewFold?: { defaultOpen?: boolean };
   total?: number;
   more?: boolean;
@@ -436,7 +438,8 @@ function PagedRows({
   failed?: boolean;
   onNext?: () => void;
 }) {
-  const [requestedPage, setRequestedPage] = useState(0);
+  const [request, setRequest] = useState({ source: pageSource, page: 0 });
+  const requestedPage = request.source === pageSource ? request.page : 0;
   const prefix = reviewFold ? 2 : 0;
   const tail = rows.slice(prefix);
   const current = Math.min(
@@ -445,36 +448,36 @@ function PagedRows({
   );
   const start = current * 20;
   const next = start + 20;
-  const count = total ?? tail.length;
+  const count = Math.max(total ?? 0, tail.length);
   const nextLoaded = next < tail.length;
   const size = phone ? "touch" : "lg";
   const content = (
     <>
       {[...rows.slice(0, prefix), ...tail.slice(start, next)].map(row)}
-      {count > 20 && (
+      {(count > 20 || more) && (
         <nav className={css.pager} aria-label="Task group pages">
           <Button
             size={size}
             disabled={!current}
             focusableWhenDisabled
             onClick={() => {
-              setRequestedPage(current - 1);
+              setRequest({ source: pageSource, page: current - 1 });
             }}
           >
             Previous
           </Button>
           <span role="status">
-            {failed && !nextLoaded
+            {failed && requestedPage > current && !nextLoaded
               ? "Couldn't load more tasks."
               : `${String(start + 1)}–${String(Math.min(next, tail.length))} of ${String(count)}`}
           </span>
           <Button
             size={size}
-            disabled={next >= count || (!nextLoaded && !more)}
+            disabled={!nextLoaded && !more}
             focusableWhenDisabled
             loading={loading && !nextLoaded}
             onClick={() => {
-              setRequestedPage(current + 1);
+              setRequest({ source: pageSource, page: current + 1 });
               if (!nextLoaded) onNext?.();
             }}
           >
@@ -637,7 +640,11 @@ function ScopedTasksList(props: TasksListViewProps) {
   const selected = sidePanel
     ? undefined
     : tasks.find(({ key }) => key === address.record && canOpen(key));
-  const search = served ? "" : address.query.trim().toLocaleLowerCase();
+  const search = address.query.trim().toLocaleLowerCase();
+  const servedSearch =
+    served && /\P{White_Space}/u.test(address.query)
+      ? address.query
+      : undefined;
   const goalKeys = goalFilterKeys(tasks);
   const group = address.filters.group?.at(-1);
   const activeGroupShortcut =
@@ -649,9 +656,10 @@ function ScopedTasksList(props: TasksListViewProps) {
     : orderedTasks(tasks, address, reader);
   const folded = ordered.filter(({ key }) => foldedResults.includes(key));
   const groupCounts = order.flatMap((key) => {
-    const number =
-      served?.counts[key] ??
-      ordered.filter(({ group }) => group === key).length;
+    const loaded = (served ? tasks : ordered).filter(
+      ({ group }) => group === key,
+    ).length;
+    const number = Math.max(served?.counts[key] ?? 0, loaded);
     return number ? [{ key, number }] : [];
   });
   function setGroup(group: TaskGroup) {
@@ -987,11 +995,12 @@ function ScopedTasksList(props: TasksListViewProps) {
     const [first] = items;
     if (!first && !(key === "review" && foldedGroup)) return null;
     const total = served?.counts[key];
-    const count = total ?? items.length;
+    const count = Math.max(total ?? 0, items.length);
     const paging = {
       rows: items,
       row,
       phone,
+      pageSource: served?.counts,
       total,
       more: served?.more.has(key),
       loading: served?.loading === key,
@@ -1002,7 +1011,13 @@ function ScopedTasksList(props: TasksListViewProps) {
           served.onMore(key);
         }),
     };
-    if (first && key === "canceled" && group !== "Canceled" && !search)
+    const shortcutOpen = group === groupNames[key];
+    const stateSelected = Boolean(
+      served && address.filters.status?.includes(key),
+    );
+    const searchOpen = served ? !!servedSearch : key === "canceled" && !!search;
+    const defaultOpen = shortcutOpen || stateSelected || searchOpen;
+    if (first && key === "canceled" && !defaultOpen)
       return (
         <TaskFold
           key={key}
@@ -1015,7 +1030,8 @@ function ScopedTasksList(props: TasksListViewProps) {
         </TaskFold>
       );
     if (first && (key === "planned" || key === "done")) {
-      const burst = key === "planned" ? items.find((task) => task.burst) : null;
+      const burst =
+        !served && key === "planned" ? items.find((task) => task.burst) : null;
       if (burst) {
         const batch = tasks.filter(
           (task) =>
@@ -1037,13 +1053,16 @@ function ScopedTasksList(props: TasksListViewProps) {
           </Group>
         );
       }
-      const shortcutOpen = group === groupNames[key];
       return (
         <TaskFold
-          key={served && shortcutOpen ? viewStateKey(key, group) : key}
+          key={
+            served && defaultOpen
+              ? JSON.stringify([key, shortcutOpen, stateSelected, servedSearch])
+              : key
+          }
           label={`${String(count)} ${key}`}
           leading={<TaskMark task={first} />}
-          defaultOpen={shortcutOpen}
+          defaultOpen={defaultOpen}
         >
           <RowGroup>
             <PagedRows {...paging} />
@@ -1060,7 +1079,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         <Group
           key={key}
           title={groupNames[key]}
-          count={total ?? review.length}
+          count={Math.max(total ?? 0, review.length)}
           headingDetail={oldestWait(review)}
         >
           {foldedGroup}

@@ -210,6 +210,10 @@ async fn add_checkpoint_keeps_times_increasing_when_appended_concurrently() {
     .await;
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario compares the complete serialized task lists"
+)]
 async fn assert_checkpoint_task_lists(fixture: &helpers::Fixture, latest: &LatestCheckpoint) {
     let grouped = list_task_groups(
         &fixture.state,

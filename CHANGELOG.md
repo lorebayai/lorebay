@@ -909,7 +909,13 @@ that depends on a crate under `libs/rust/` can observe.
   `SpaceInputError::TooLong` is removed. The `space` table's `summary`
   column becomes the nullable `about`, at most 120 characters.
 - `PageQuery::limit_or` gives a list its own default limit.
-- **Breaking:** `lorebay_core::Task` and `TaskSummary` gain public fields.
+- `lorebay-core` adds `list_task_groups` and the `TaskGroupQuery`,
+  `TaskGroups`, `TaskGroupPage`, `TaskGroup` and `TaskGroupError` types
+  for grouped paging. It exposes `DONE_WINDOW_MS` for the Done window.
+- `lorebay-core` adds `list_space_members_by_kind` and `SpaceMemberKind`
+  to filter a roster before paging.
+- **Breaking:** `lorebay_core::Task` and `TaskSummary` add `group`.
+  `TaskSummary` also adds `state_changed_at`.
 - **Breaking:** `lorebay_core::SpaceMember` gains the public `name` field.
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`
   and `lorebay_jobs::jobs`. `lorebay-auth` adds `agent_sign_in_limit` and

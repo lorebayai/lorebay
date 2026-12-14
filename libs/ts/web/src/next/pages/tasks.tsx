@@ -131,7 +131,6 @@ export default async function TasksPage({
           spaceSlug: space.slug,
           navigation,
         }}
-        role={space.role}
         reader={space.caller_person}
         query={query}
         first={answer}
