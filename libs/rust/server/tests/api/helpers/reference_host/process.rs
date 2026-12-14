@@ -141,7 +141,7 @@ impl Process {
             .no_proxy()
             .timeout(Duration::from_secs(1))
             .build()?;
-        timeout(STARTUP_TIMEOUT, async {
+        timeout(TIMEOUT.max(STARTUP_TIMEOUT), async {
             loop {
                 if let Ok(response) = client.get(format!("{}/readyz", self.internal)).send().await
                     && response.status().is_success()
@@ -169,7 +169,8 @@ async fn spawn_child(
 ) -> Result<(Child, JoinHandle<()>, SocketAddr, String)> {
     let mut child = child_command(executable, config).spawn()?;
     let mut lines = BufReader::new(child.stdout.take().context("child stdout")?).lines();
-    let (address, internal) = timeout(STARTUP_TIMEOUT, read_addresses(&mut lines)).await??;
+    let (address, internal) =
+        timeout(TIMEOUT.max(STARTUP_TIMEOUT), read_addresses(&mut lines)).await??;
     let logs = tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
     Ok((child, logs, address, internal))
 }

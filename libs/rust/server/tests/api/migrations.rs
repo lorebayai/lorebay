@@ -23,11 +23,10 @@ use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+use crate::STARTUP_TIMEOUT;
 use crate::helpers::{
     Fixture as ServerFixture, TEST_HASH_KEY, users_file_builder, write_users_file,
 };
-
-const WAIT: Duration = Duration::from_secs(10);
 
 #[tokio::test]
 async fn postgres_schema_uses_uuid_and_timestamptz() {
@@ -121,7 +120,7 @@ async fn one_migration_lock_one_ordered_run() {
         }
         holder.close().await.unwrap();
         for start in starting {
-            timeout(WAIT, start).await.unwrap().unwrap();
+            timeout(STARTUP_TIMEOUT, start).await.unwrap().unwrap();
         }
         assert_eq!(
             versions(&fixture.database, "lorebay_migration").await.len(),
@@ -341,7 +340,7 @@ async fn connect(url: &str) -> DatabaseConnection {
     options
         .max_connections(1)
         .sqlx_logging(false)
-        .map_sqlx_sqlite_opts(|options| options.foreign_keys(true).busy_timeout(WAIT));
+        .map_sqlx_sqlite_opts(|options| options.foreign_keys(true).busy_timeout(STARTUP_TIMEOUT));
     Database::connect(options).await.unwrap()
 }
 
@@ -383,7 +382,7 @@ async fn versions(database: &DatabaseConnection, history: &str) -> BTreeSet<Stri
 }
 
 async fn wait_for_migrations(database: &DatabaseConnection) {
-    timeout(WAIT, async {
+    timeout(STARTUP_TIMEOUT, async {
         loop {
             let waiting = database
                 .query_all(

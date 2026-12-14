@@ -442,7 +442,7 @@ impl WriteBoundary {
     }
 
     pub async fn wait(&self, count: usize) -> Result<()> {
-        timeout(Duration::from_secs(5), async {
+        timeout(STARTUP_TIMEOUT, async {
             loop {
                 let entered = self.entered.notified();
                 if self.calls.load(Ordering::Acquire) >= count {
@@ -702,7 +702,7 @@ pub async fn wait_for_database_lock_waiters(
     matches: impl Fn(&[String]) -> bool,
 ) -> Result<()> {
     let mut last = Vec::new();
-    timeout(Duration::from_secs(5), async {
+    timeout(STARTUP_TIMEOUT, async {
         loop {
             let waiting = database
                 .query_all(
@@ -836,7 +836,7 @@ impl<S: Subscriber> Layer<S> for SettingsGate {
                     .released
                     .lock()
                     .unwrap()
-                    .recv_timeout(Duration::from_secs(10))
+                    .recv_timeout(STARTUP_TIMEOUT)
                     .is_ok()
         {
             self.passed.store(true, Ordering::Release);
