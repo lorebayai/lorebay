@@ -218,7 +218,9 @@ async fn read_acceptance(
     state: &AuthState,
     key: Option<IdempotencyKey>,
 ) -> Result<Acceptance, ProblemResponse> {
-    let request: AcceptRequest = read_json(request, state).await?;
+    let request: AcceptRequest = read_json(request, state)
+        .await
+        .map_err(AuthProblem::into_problem)?;
     let link = request.setup_link.ok_or_else(|| {
         field_problem(
             "setup_link",

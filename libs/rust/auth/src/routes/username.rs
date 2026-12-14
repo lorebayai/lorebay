@@ -15,8 +15,8 @@ use crate::domain::profile::{ProfileChange, ProfileError, change_profile, read_p
 use crate::me::AccountRecord;
 use crate::oauth::no_store_headers;
 use crate::problem::{
-    AuthProblem, AuthProblemBody, PROFILE_USERNAME_FIXED, field_problem, internal_problem,
-    not_found_problem, read_json,
+    AuthProblem, PROFILE_USERNAME_FIXED, field_problem, internal_problem, not_found_problem,
+    read_json,
 };
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
@@ -39,7 +39,7 @@ pub(crate) struct AcceptUsernameRequest {
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "profile.username_fixed; tenant.slug_taken. tenant.slug_taken includes a suggestion.", body = AuthProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "profile.username_fixed; tenant.slug_taken. tenant.slug_taken includes a suggestion.", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),

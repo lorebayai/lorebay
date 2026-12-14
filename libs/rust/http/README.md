@@ -2,7 +2,9 @@
 
 `lorebay-http` exports HTTP serving, readiness probes and Web API contracts.
 Its Web API contract layer provides Hosts with list pages, problem responses,
-route limits, listener layers, and full and public OpenAPI documents. Hosts
+route limits, listener layers, and full and public OpenAPI documents.
+`without_exit_codes`, or `omit_exit_codes` on one method, leaves `exit_code`
+out of the problems of routes only the web calls. Hosts
 use `idempotency_layer` to read idempotency headers
 and `claim_write` to record or replay committed writes. `register_bulk_run`
 registers a bulk run's items, and `claim_item` records or replays their writes.

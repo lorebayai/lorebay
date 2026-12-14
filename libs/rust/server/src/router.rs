@@ -5,11 +5,12 @@ use std::sync::atomic::AtomicBool;
 use axum::Router;
 use axum::extract::Request;
 use axum::http::{StatusCode, Uri};
+use axum::middleware::map_response;
 use axum::response::IntoResponse;
 use lorebay_auth::{MCP_SURFACE, WEB_API_SURFACE};
 use lorebay_http::{
     Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, ProblemSettings, apply_limits,
-    apply_listener, apply_problems, openapi_route,
+    apply_listener, apply_problems, omit_exit_codes, openapi_route, without_exit_codes,
 };
 use lorebay_jobs::ProcessRole;
 use lorebay_problem::{ExitCodes, Problem};
@@ -376,30 +377,40 @@ fn finish(router: Router, ready: Arc<AtomicBool>) -> Router {
     router.merge(health::routes(ready).method_not_allowed_fallback(fallback::method_not_allowed))
 }
 
+// Only the web calls these routes, so their problems carry no `exit_code`; the link read is a command's.
 fn internal_auth_routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .merge(Router::new().nest(
             "/v1",
-            gate(
+            without_exit_codes(gate(
                 lorebay_auth::session_routes(),
                 state,
                 Surface("sign_in"),
                 None,
-            ),
+            )),
         ))
         .merge(Router::new().nest(
             "/v1",
-            gate(
+            without_exit_codes(gate(
                 lorebay_auth::cli_sign_in_routes(),
                 state,
                 Surface("cli_sign_in"),
                 Some(WEB_API_SURFACE),
-            ),
+            )),
+        ))
+        .merge(Router::new().nest(
+            "/v1",
+            without_exit_codes(gate(
+                lorebay_auth::consent_request_routes(),
+                state,
+                Surface("oauth"),
+                Some(WEB_API_SURFACE),
+            )),
         ))
         .merge(Router::new().nest(
             "/v1",
             gate(
-                lorebay_auth::consent_request_routes(),
+                lorebay_auth::link_routes(),
                 state,
                 Surface("oauth"),
                 Some(WEB_API_SURFACE),
@@ -412,6 +423,7 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
                 state,
                 Surface("oauth"),
                 Some(WEB_API_SURFACE),
-            ),
+            )
+            .layer(map_response(omit_exit_codes)),
         )
 }

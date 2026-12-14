@@ -117,11 +117,19 @@ where
             "/me/sign-in-requests/{request}",
             get(authorization::get_hand_off_request),
         )
-        .route(
-            "/namespaces/{namespace}/links/{token}",
-            get(authorization::get_link),
-        )
         .layer(idempotency_layer())
+}
+
+/// The link read, a command's route that Hosts mount apart from the consent reads.
+pub fn link_routes<S>() -> Router<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new().route(
+        "/namespaces/{namespace}/links/{token}",
+        get(authorization::get_link),
+    )
 }
 
 mod agents;

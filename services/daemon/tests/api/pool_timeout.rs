@@ -54,8 +54,9 @@ async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres(
     while let Some(response) = blockers.join_next().await {
         assert_eq!(response.unwrap().status(), StatusCode::OK);
     }
-    for response in responses {
-        assert_timeout(response.unwrap()).await;
+    let exit_codes = [json!(8), json!(8), json!(8), json!(8), Value::Null];
+    for (response, exit_code) in responses.into_iter().zip(exit_codes) {
+        assert_timeout(response.unwrap(), exit_code).await;
     }
     let response = request(
         &server,
@@ -71,7 +72,7 @@ async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres(
     server.stop().await;
 }
 
-async fn assert_timeout(response: Response) {
+async fn assert_timeout(response: Response, exit_code: Value) {
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.headers()["retry-after"], "1");
     let problem = assert_problem(
@@ -85,7 +86,7 @@ async fn assert_timeout(response: Response) {
         problem["detail"],
         "lorebayd is busy. Try again in a moment."
     );
-    assert_eq!(problem["exit_code"], 8);
+    assert_eq!(problem["exit_code"], exit_code);
 }
 
 async fn authenticated_operations(

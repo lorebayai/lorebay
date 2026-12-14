@@ -665,6 +665,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
+- Confirming a suggested username on the first sign-in page goes on to the
+  sign-in's destination instead of reporting a failure: the web reads the
+  account inside the answer. Refusals from routes only the web calls, the
+  Internal sign-in, CLI sign-in approval and consent routes, carry no
+  `exit_code`, their 405, body and release-gate refusals included; routes a
+  command reaches keep it.
 - Unreleased Web API routes return `agent_sign_in.ended` for an agent
   whose sponsor left or was removed, replacing `server.internal`.
 - Named-agent joins, renames and lead decisions emit their specified audit
@@ -2562,6 +2568,16 @@ Version 0.1.0, the first version, not yet tagged.
   input. The entity, crate-layer and request-card checks and the journeys,
   which build `lorebayd`, the CLI and `@lorebay/app`, move to the root
   project, which a Host doesn't list.
+- **Breaking:** `lorebay-auth`'s `consent_request_routes()` no longer serves
+  `GET /namespaces/{namespace}/links/{token}`; Hosts mount the new
+  `link_routes()` for it. `lorebay-problem` adds `retry_at` to `Problem` and
+  `ProblemDocument`, and every auth refusal, `sign_in.locked`,
+  `agent_sign_in.too_many_connects` and `tenant.slug_taken` included, renders
+  through `apply_problems`.
+  `Problem` now exceeds Clippy's `result_large_err` threshold, so functions
+  returning `Result<_, Problem>` may need an `allow` or `expect`.
+  `lorebay-http` adds `without_exit_codes` and `omit_exit_codes`, and
+  `apply_problems` honors an `ExitCodes` response extension over its setting.
 
 ## 0.1.4
 

@@ -21,9 +21,7 @@ use crate::domain::session::{
 };
 use crate::hosted::{DeviceHeaders, HostedSessionError, start_hosted_session};
 use crate::oauth::no_store_headers;
-use crate::problem::{
-    AuthProblem, AuthProblemBody, field_problem, internal_problem, read_json, require_non_empty,
-};
+use crate::problem::{AuthProblem, field_problem, internal_problem, read_json, require_non_empty};
 
 const CLIENT_AGENT_HEADER: &str = "Lorebay-Client-Agent";
 const DEVICE_HEADER: &str = "Lorebay-Device";
@@ -128,7 +126,7 @@ impl From<HostedSessionError> for AuthProblem {
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 429, description = "sign_in.locked. retry_at gives the time password sign-in can be retried.", body = AuthProblemBody, content_type = "application/problem+json",
+        (status = 429, description = "sign_in.locked. retry_at gives the time password sign-in can be retried.", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))
         ),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),

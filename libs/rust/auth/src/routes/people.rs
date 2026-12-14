@@ -17,7 +17,8 @@ use crate::domain::caller::VerifiedCaller;
 use crate::domain::people_admin::{self, ChangePersonBody, PeopleError, PeopleTarget};
 use crate::domain::stored::stored_id;
 use crate::problem::{
-    internal, not_found, person_only, person_problem, read_json, refused, tenant_problem,
+    AuthProblem, internal, not_found, person_only, person_problem, read_json, refused,
+    tenant_problem,
 };
 use crate::{AuthState, OrgRole};
 
@@ -103,7 +104,9 @@ pub(crate) async fn change(
         .map_err(tenant_problem)?;
     let caller = caller.person().map_err(|_| person_only())?;
     let person_id = stored_id(&path.person).ok_or_else(not_found)?;
-    let object: Map<String, Value> = read_json(request, &state).await?;
+    let object: Map<String, Value> = read_json(request, &state)
+        .await
+        .map_err(AuthProblem::into_problem)?;
     let body = validate_patch_body(object, namespace.kind)?;
     let target = PeopleTarget::builder()
         .namespace(namespace)

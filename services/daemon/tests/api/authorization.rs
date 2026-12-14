@@ -876,7 +876,6 @@ async fn assert_invalid_code(response: Response, field: &str, code: Option<&str>
     assert!(!response.headers().contains_key("location"));
     let problem = response.json::<Value>().await.unwrap();
     assert_eq!(problem["code"], "validation.failed");
-    assert_eq!(problem["exit_code"], 2);
     assert_eq!(problem["errors"][0]["field"], field);
     if let Some(code) = code {
         assert_eq!(problem["errors"][0]["code"], code);
@@ -1432,7 +1431,7 @@ async fn assert_consent_unreleased(server: Server, input: Value, session: Value)
             let problem = response.json::<Value>().await.unwrap();
             assert_eq!(problem["code"], code);
             if expected == StatusCode::NOT_IMPLEMENTED {
-                assert_eq!(problem["exit_code"], 7);
+                assert_eq!(problem["exit_code"], Value::Null);
             }
         }
     }
@@ -1666,7 +1665,7 @@ async fn assert_429_too_many_connects(response: Response, expected_phrase: &str)
         "agent_sign_in.too_many_connects",
     )
     .await;
-    assert_eq!(body["exit_code"], 1);
+    assert_eq!(body["exit_code"], Value::Null);
     let retry_at_str = body["retry_at"].as_str().expect("retry_at string");
     let retry_at = chrono::DateTime::parse_from_rfc3339(retry_at_str)
         .expect("valid RFC3339 retry_at")

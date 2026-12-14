@@ -158,9 +158,9 @@ export const acceptUsername = {
   method: "POST",
   path: "/v1/me/username/accept",
   input: z.object({ username: z.string() }),
-  answer: profile.extend({
+  answer: z.object({
     outcome: done,
-    username_confirmed: z.literal(true),
+    account: profile.extend({ username_confirmed: z.literal(true) }),
   }),
   surface: "sign_in",
   caller: "web_session",

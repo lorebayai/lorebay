@@ -17,7 +17,7 @@ use crate::domain::device_sign_in::{
 use crate::domain::session::retry_at;
 use crate::oauth::no_store_headers;
 use crate::problem::{
-    AuthProblem, AuthProblemBody, internal_problem, not_found_problem, read_json, require_non_empty,
+    AuthProblem, internal_problem, not_found_problem, read_json, require_non_empty,
 };
 use crate::rate_limit::RateLimitError;
 
@@ -45,7 +45,7 @@ pub(crate) struct DeviceDecisionRequest {
         (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only or a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic for an unknown, expired or already decided request", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 429, description = "sign_in.locked. retry_at gives the time verification can be retried.", body = AuthProblemBody, content_type = "application/problem+json",
+        (status = 429, description = "sign_in.locked. retry_at gives the time verification can be retried.", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))
         ),
         (status = 500, description = "server.internal", body = Object, content_type = "application/problem+json"),
@@ -94,7 +94,7 @@ pub(crate) async fn read(
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed for an empty namespace, a missing namespace when confirming with several active namespaces, or malformed idempotency headers", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 429, description = "sign_in.locked. retry_at gives the time verification can be retried.", body = AuthProblemBody, content_type = "application/problem+json",
+        (status = 429, description = "sign_in.locked. retry_at gives the time verification can be retried.", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))
         ),
         (status = 500, description = "server.internal", body = Object, content_type = "application/problem+json"),
