@@ -123,13 +123,15 @@ impl RateLimitStore for MemoryRateLimitStore {
         window: Duration,
         limit: &'a AttemptLimit,
     ) -> Option<BoxFuture<'a, Result<TransactionHit>>> {
+        if limit.wait.is_some() {
+            return None;
+        }
         Some(Box::pin(async move {
             let (decision, window_started_at) = self.record_hit(key, window, limit)?;
             let reservation = RateLimitReservation::builder()
                 .key(key.to_owned())
                 .window_started_at(SystemTime::from(window_started_at))
                 .attempts_limit(limit.attempts)
-                .has_wait(limit.wait.is_some())
                 .build();
             Ok(TransactionHit::builder()
                 .decision(decision)
@@ -149,9 +151,7 @@ impl RateLimitStore for MemoryRateLimitStore {
                 && entry.window_started_at == reserved_window
             {
                 entry.attempts = entry.attempts.saturating_sub(1);
-                if !reservation.has_wait
-                    && entry.attempts <= u64::from(reservation.attempts_limit.get())
-                {
+                if entry.attempts <= u64::from(reservation.attempts_limit.get()) {
                     entry.wait_until = None;
                 }
                 entry.attempts == 0

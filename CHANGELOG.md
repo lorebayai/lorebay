@@ -701,9 +701,10 @@ that depends on a crate under `libs/rust/` can observe.
   `RateLimitReservation`. `hit_in_transaction` defaults to `None` so callers
   fall back to `RateLimitStore::hit`; `DatabaseRateLimitStore` counts inside
   the supplied transaction (where rollback undoes the hit), while
-  `MemoryRateLimitStore` returns a `RateLimitReservation` so callers can undo
-  that debit on transaction rollback without disturbing concurrent starts or
-  rolled windows.
+  `MemoryRateLimitStore` supports transactional reservations only for
+  fixed-window limits (`wait: None`, returning `None` for wait-based limits)
+  and returns a `RateLimitReservation` so callers can undo that debit on
+  transaction rollback without disturbing concurrent starts or rolled windows.
 - `lorebay-types` adds `retention_cutoff_millis` for inclusive millisecond
   cutoff computation, shared by `RetentionJob` (millisecond cutoff precision)
   and sign-in retention reads.

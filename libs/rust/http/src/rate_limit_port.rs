@@ -27,8 +27,11 @@ pub trait RateLimitStore: Send + Sync {
 
     /// Counts one attempt inside an existing write transaction when supported by this store.
     ///
-    /// Stores that cannot participate in the database transaction return a reservation token so
-    /// callers can release the debit if the transaction rolls back.
+    /// Returns `None` when the store does not support transactional reservations for `limit` (for
+    /// example, [`MemoryRateLimitStore`] supports only fixed-window limits with `wait: None` and
+    /// returns `None` for wait-based limits). Stores that cannot participate in the database
+    /// transaction return a reservation token so callers can release the debit if the transaction
+    /// rolls back.
     fn hit_in_transaction<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,
@@ -73,8 +76,6 @@ pub struct RateLimitReservation {
     pub key: String,
     pub window_started_at: SystemTime,
     pub attempts_limit: NonZeroU32,
-    #[builder(default = false)]
-    pub has_wait: bool,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
