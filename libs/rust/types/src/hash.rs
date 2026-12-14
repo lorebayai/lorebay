@@ -22,7 +22,7 @@ pub enum HashKeyError {
 pub struct LimiterKey(String);
 
 impl HashKey {
-    pub fn from_bytes(bytes: &[u8]) -> Self {
+    fn from_bytes(bytes: &[u8]) -> Self {
         Self(hmac::Key::new(hmac::HMAC_SHA256, bytes))
     }
 

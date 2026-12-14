@@ -222,7 +222,6 @@ impl StartRequest {
         description = "Supply content and encoding together for an inline upload. Encoding is utf-8 or base64. The decoded bytes must match size and fit within 1 MiB. Capture defaults to false. Evidence copies are unavailable."
     ),
     responses(
-        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 201, description = "An open store for a streamed upload, or the completed file for inline content.", body = StartAnswer),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
@@ -235,6 +234,7 @@ impl StartRequest {
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "file.too_large; validation.failed (file metadata, inline content, or malformed Idempotency-Key or Idempotency-Item)", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; storage.keys_unavailable", body = ProblemDocument, content_type = "application/problem+json",

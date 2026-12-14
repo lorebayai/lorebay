@@ -33,11 +33,11 @@ pub(crate) fn library_state(
         settings,
         LibraryInterfaces::builder()
             .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
-            .rate_limits(Some(
+            .rate_limits(
                 parts
                     .get::<Arc<dyn RateLimitStore>>()
                     .context("missing RateLimitStore")?,
-            ))
+            )
             .hash_key(
                 parts
                     .get::<Arc<Identity>>()

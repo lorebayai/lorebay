@@ -14,10 +14,12 @@ that depends on a crate under `libs/rust/` can observe.
   `/v1/openapi.json` omits it. CLI and agent tokens use `POST /oauth/token`
   alone.
 - Each named agent has a budget of 60 writes per minute across sign-ins,
-  channels and Postgres replicas. Further writes return `429
-  agent.too_many_writes`, `Retry-After` and `exit_code: 1` (CLI exits 1),
-  leaving no record or event. Reads, other agents, people and recorded
-  idempotent retries remain available. One file upload counts once.
+  channels and Postgres replicas. Further writes answer `429
+  agent.too_many_writes` with `Retry-After` and `exit_code: 1` over HTTP (CLI
+  exits 1), or a tool error carrying `agent.too_many_writes` and the retry
+  sentence over MCP, leaving no record or event. Reads, other agents, people
+  and recorded idempotent retries remain available. One file upload counts
+  once.
 - `GET /v1/namespaces/{namespace}/tasks` lists the reader's agents' working
   and waiting tasks across readable spaces, with each task's current space.
 - `GET /v1/namespaces/{namespace}/spaces` and MCP `list_spaces` accept `q`,
@@ -845,9 +847,11 @@ that depends on a crate under `libs/rust/` can observe.
   `LibraryState::new` returns `anyhow::Result` so random-key failures
   propagate. An absent `hash_key` defaults to a random key; an absent store
   defaults to `MemoryRateLimitStore` over `clock`. `LibraryState::finish_write`
-  takes an `Option<RateLimitReservation>` after its records. `HashKey` and
-  `LimiterKey` move from `lorebay-auth` to `lorebay-types`; `HashKey::random`
-  returns `Result`. `lorebay-server` forwards its shared store, clock and key.
+  takes an `Option<RateLimitReservation>` after its records. `lorebay-types`
+  adds `HashKey` (`from_hex`, `random`, `limiter_key`, `keyed_hash`),
+  `HashKeyError` and `LimiterKey` (`as_str`); `lorebay-auth` adds
+  `Identity::hash_key`. `lorebay-server` forwards its shared store, clock and
+  key.
 - **Breaking:** `lorebay-server` removes unserved surfaces from Core's release
   table: `home`, `feed`, `activity`, `overview`, `live_view`, `goal_page`,
   `goals_timeline`, `goal_check_forms`, `copy_done_condition`,

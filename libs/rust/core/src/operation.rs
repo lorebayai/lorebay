@@ -560,7 +560,7 @@ impl fmt::Debug for LibraryState {
 pub struct LibraryInterfaces {
     #[builder(default = Arc::new(SystemClock))]
     pub clock: Arc<dyn Clock>,
-    #[builder(default = None)]
+    #[builder(default = None, setter(strip_option))]
     pub rate_limits: Option<Arc<dyn RateLimitStore>>,
     #[builder(default = None, setter(strip_option))]
     pub hash_key: Option<HashKey>,

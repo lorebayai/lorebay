@@ -496,8 +496,7 @@ pub(crate) async fn disconnect_sign_in(
     ))
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/join",operation_id="join_space",params(("namespace"=String,Path),("space"=String,Path)),request_body=JoinRequest,responses(
-        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),(status=200,body=JoinResponse),(status=202,body=JoinResponse)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/join",operation_id="join_space",params(("namespace"=String,Path),("space"=String,Path)),request_body=JoinRequest,responses((status=200,body=JoinResponse),(status=202,body=JoinResponse),(status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))))]
 pub(crate) async fn join(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
