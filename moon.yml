@@ -24,6 +24,16 @@ tasks:
       prettier --check .
       eslint --max-warnings 0 .
       lychee --offline '**/*.md'
+      for package in \
+        @aws-sdk/client-kms \
+        @azure/keyvault-keys \
+        @google-cloud/kms \
+        node-vault; do
+        if grep -qE "^[[:space:]]+'?/?${package}@" pnpm-lock.yaml; then
+          printf 'Key-management service npm SDK in pnpm-lock.yaml: %s\n' "$package" >&2
+          exit 1
+        fi
+      done
     deps: ["@lorebay/ui:tokens", "@lorebay/app:typegen"]
     options:
       cache: false
