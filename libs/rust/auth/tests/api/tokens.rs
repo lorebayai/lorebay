@@ -1192,14 +1192,7 @@ async fn assert_bound_cli_and_device_refreshes(
     org_a: Uuid,
 ) -> Result<Value> {
     let refreshed_1 = response_json(
-        auth_request(
-            auth_b,
-            Method::POST,
-            "/oauth/token",
-            json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token": cli_refresh }),
-            None,
-        )
-        .await?,
+        refresh_oauth_response(auth_b, "lorebay-cli", cli_refresh).await?,
         StatusCode::OK,
     )
     .await?;
@@ -1280,12 +1273,12 @@ async fn assert_bound_after_removal_from_b(
         .context("expected verified token when absent from B")?;
     assert_eq!(verified.tenant, Some(org_a.to_string()));
     let refreshed_web = response_json(
-        auth_request(
+        refresh_oauth_response(
             auth_b,
-            Method::POST,
-            "/oauth/token",
-            json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token": tokens_a["refresh_token"] }),
-            None,
+            "lorebay-cli",
+            tokens_a["refresh_token"]
+                .as_str()
+                .context("missing refresh_token")?,
         )
         .await?,
         StatusCode::OK,
@@ -1668,10 +1661,12 @@ async fn cleanup_and_delete_account_sessions_serialize_without_deadlock() -> Res
             refresh_web_response(&auth, &b0).await?.status(),
             StatusCode::UNAUTHORIZED
         );
-        assert_eq!(
-            refresh_web_response(&auth, &b1).await?.status(),
-            StatusCode::UNAUTHORIZED
-        );
+        let ended = response_json(
+            refresh_web_response(&auth, &b1).await?,
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        assert_eq!(ended["code"], "session.ended");
         assert_oauth_invalid_grant(refresh_oauth_response(&auth, "lorebay-cli", &c0).await?)
             .await?;
         assert_oauth_invalid_grant(refresh_oauth_response(&auth, "lorebay-cli", &c1).await?).await

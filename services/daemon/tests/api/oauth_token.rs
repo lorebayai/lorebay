@@ -362,14 +362,14 @@ async fn refresh_token_ends_person_sign_in_when_refreshes_race() {
     let server = Server::start().await;
     let tokens = server.tokens().await;
     let refresh = tokens["refresh_token"].as_str().unwrap();
-    let (web, oauth) = tokio::join!(
+    let (first, second) = tokio::join!(
         server.refresh_oauth(CLI_CLIENT, refresh),
         server.refresh_oauth(CLI_CLIENT, refresh),
     );
-    assert_eq!(web.status(), StatusCode::OK);
-    let web_tokens = web.json::<Value>().await.unwrap();
-    let renewed = assert_tokens(oauth).await;
-    assert_eq!(web_tokens["refresh_token"], renewed["refresh_token"]);
+    assert_eq!(first.status(), StatusCode::OK);
+    let first_tokens = first.json::<Value>().await.unwrap();
+    let renewed = assert_tokens(second).await;
+    assert_eq!(first_tokens["refresh_token"], renewed["refresh_token"]);
     server.age_rotated_at(refresh).await;
     assert_eq!(
         server.refresh(refresh).await.status(),

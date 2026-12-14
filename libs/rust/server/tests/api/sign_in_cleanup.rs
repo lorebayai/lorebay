@@ -36,9 +36,9 @@ use uuid::Uuid;
 
 use crate::auth_boundary::{
     CREDENTIAL_REDIRECT, CREDENTIAL_VERIFIER, Mounted, PASSWORD, PEOPLE, SESSION_DEVICE,
-    credential_authorization, credential_body, credential_holder, credential_observer,
-    credential_request, credential_request_with_device, credential_tables, hold_row, log_in,
-    with_auth, with_mounted_users,
+    credential_authorization, credential_body, credential_grant_refusal, credential_holder,
+    credential_observer, credential_request, credential_request_with_device, credential_tables,
+    hold_row, log_in, with_auth, with_mounted_users,
 };
 use crate::helpers::{
     Fixture, Records, TestUsersFileAccountMap, WriteBoundary, recording_library,
@@ -344,7 +344,12 @@ async fn seed_cli_rows(auth: &AuthState) -> Result<(String, String, String, Stri
         cli_login(auth).await?,
         cli_login(auth).await?,
     );
-    let cli_idle = refresh_cli(auth, cli_idle_initial["refresh_token"].as_str().unwrap()).await?;
+    let cli_idle = refresh_oauth(
+        auth,
+        "lorebay-cli",
+        cli_idle_initial["refresh_token"].as_str().unwrap(),
+    )
+    .await?;
     let cli_expired_refresh = cli_expired["refresh_token"].as_str().unwrap().to_owned();
     set_time_by_hash(
         auth,
@@ -353,8 +358,17 @@ async fn seed_cli_rows(auth: &AuthState) -> Result<(String, String, String, Stri
         epoch_time()?,
     )
     .await?;
-    let pre_expired = credential_body(credential_request(auth, (Method::POST, "/oauth/token", json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":&cli_expired_refresh}), None)).await?, StatusCode::BAD_REQUEST).await?;
-    assert_eq!(pre_expired["error"], "invalid_grant");
+    credential_grant_refusal(
+        auth,
+        json!({
+            "grant_type": "refresh_token",
+            "client_id": "lorebay-cli",
+            "refresh_token": &cli_expired_refresh,
+        }),
+        StatusCode::BAD_REQUEST,
+        "invalid_grant",
+    )
+    .await?;
     let idle_at = timestamp_from(auth.clock.now() - 90 * DAY)?;
     let cli_idle_access = cli_idle["access_token"].as_str().unwrap().to_owned();
     let cli_idle_refresh = cli_idle["refresh_token"].as_str().unwrap().to_owned();
@@ -396,8 +410,17 @@ async fn assert_cli_tombstones(
             .contains("ended after 90 days unused")
     );
     for refresh_token in [cli_idle, cli_expired] {
-        let refused = credential_body(credential_request(auth, (Method::POST, "/oauth/token", json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":refresh_token}), None)).await?, StatusCode::BAD_REQUEST).await?;
-        assert_eq!(refused["error"], "invalid_grant");
+        credential_grant_refusal(
+            auth,
+            json!({
+                "grant_type": "refresh_token",
+                "client_id": "lorebay-cli",
+                "refresh_token": refresh_token,
+            }),
+            StatusCode::BAD_REQUEST,
+            "invalid_grant",
+        )
+        .await?;
     }
     Ok(())
 }
@@ -409,7 +432,7 @@ async fn seed_batched_cli_history(auth: &AuthState) -> Result<()> {
         .to_owned();
     let mut hashes = Vec::with_capacity(BATCH_OVERFLOW_REFRESHES);
     for _ in 0..BATCH_OVERFLOW_REFRESHES {
-        let next = refresh_cli(auth, &current).await?;
+        let next = refresh_oauth(auth, "lorebay-cli", &current).await?;
         hashes.push(sha256_hex(&current));
         current = next["refresh_token"].as_str().unwrap().to_owned();
     }
@@ -616,7 +639,7 @@ fn assert_member_records(
 
 async fn assert_future_rows_work(auth: &AuthState, future: &FutureRows) -> Result<()> {
     exchange_code(auth, &future.code_client, &future.code).await?;
-    refresh_cli(auth, &future.cli_refresh).await?;
+    refresh_oauth(auth, "lorebay-cli", &future.cli_refresh).await?;
     refresh_oauth(auth, &future.agent_client, &future.agent_refresh).await?;
 
     let bearer = log_in(auth).await?;
@@ -916,25 +939,21 @@ async fn assert_parent_history_renewal_lock(
         operation_count(records, WriteOperation::DeleteReplacedRefreshTokens),
         0
     );
-    let grace = credential_body(
-        credential_request(
-            auth,
-            (
-                Method::POST,
-                "/oauth/token",
-                json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token": &initial }),
-                None,
-            ),
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await?;
+    let grace = refresh_oauth(auth, "lorebay-cli", &initial).await?;
     assert_eq!(grace["refresh_token"], current);
     age_rotated_at(auth, &initial).await?;
     for refresh_token in [&initial, &current] {
-        let refused = credential_body(credential_request(auth, (Method::POST, "/oauth/token", json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":refresh_token}), None)).await?, StatusCode::BAD_REQUEST).await?;
-        assert_eq!(refused["error"], "invalid_grant");
+        credential_grant_refusal(
+            auth,
+            json!({
+                "grant_type": "refresh_token",
+                "client_id": "lorebay-cli",
+                "refresh_token": refresh_token,
+            }),
+            StatusCode::BAD_REQUEST,
+            "invalid_grant",
+        )
+        .await?;
     }
     Ok(())
 }
@@ -1006,7 +1025,7 @@ async fn hold_idle_cli_parent(
         .as_str()
         .unwrap()
         .to_owned();
-    let current = refresh_cli(auth, &initial).await?["refresh_token"]
+    let current = refresh_oauth(auth, "lorebay-cli", &initial).await?["refresh_token"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -1224,10 +1243,6 @@ async fn refresh_session(auth: &AuthState, token: &str, expected: StatusCode) ->
 
 async fn cli_login(auth: &AuthState) -> Result<Value> {
     cli_credentials(auth, "alice").await
-}
-
-async fn refresh_cli(auth: &AuthState, refresh_token: &str) -> Result<Value> {
-    refresh_oauth(auth, "lorebay-cli", refresh_token).await
 }
 
 async fn refresh_oauth(auth: &AuthState, client: &str, refresh_token: &str) -> Result<Value> {

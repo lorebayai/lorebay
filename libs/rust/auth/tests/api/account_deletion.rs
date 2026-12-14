@@ -40,6 +40,7 @@ use super::helpers::{
     token, token_sid, until, verify_token, wait_for_database_lock_waiters, wait_for_events,
     with_database,
 };
+use super::tokens::refresh_oauth_response;
 
 const LONG_WAIT: Duration = Duration::from_secs(10);
 const WAKE_WAIT: Duration = Duration::from_secs(5);
@@ -202,14 +203,7 @@ async fn remove_member_ends_sign_ins_only_in_that_org() -> Result<()> {
         )
         .await?;
         let refreshed = response_json(
-            auth_request(
-                &auth_b,
-                Method::POST,
-                "/oauth/token",
-                json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token": refresh(&bob_b)? }),
-                None,
-            )
-            .await?,
+            refresh_oauth_response(&auth_b, "lorebay-cli", refresh(&bob_b)?).await?,
             StatusCode::OK,
         )
         .await?;
@@ -1347,7 +1341,11 @@ async fn assert_s5_auth_refusals(creds: &OrgCreds, session: &Value) -> Result<()
         err.downcast_ref::<CallerError>(),
         Some(CallerError::AccountDeleted)
     ));
-    let deleted = response_json(auth_request(&creds.state, Method::POST, "/oauth/token", json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":refresh(&creds.alice.cli)?}), None).await?, StatusCode::BAD_REQUEST).await?;
+    let deleted = response_json(
+        refresh_oauth_response(&creds.state, "lorebay-cli", refresh(&creds.alice.cli)?).await?,
+        StatusCode::BAD_REQUEST,
+    )
+    .await?;
     assert_eq!(deleted["error"], "invalid_grant");
     assert_eq!(deleted["error_description"], "This account was deleted.");
     assert_auth_deleted(
@@ -1561,14 +1559,7 @@ async fn assert_ended_org_cli_erased(creds: &OrgCreds, ended_cli: &Value) -> Res
     .await?;
     assert_eq!(access_after["code"], "auth.unauthorized");
     let refresh_after = response_json(
-        auth_request(
-            &creds.state,
-            Method::POST,
-            "/oauth/token",
-            json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token": refresh(ended_cli)? }),
-            None,
-        )
-        .await?,
+        refresh_oauth_response(&creds.state, "lorebay-cli", refresh(ended_cli)?).await?,
         StatusCode::BAD_REQUEST,
     )
     .await?;
@@ -1624,14 +1615,7 @@ async fn assert_org_a_grants_ended(
     (code_client, pending_code): (&str, &str),
 ) -> Result<()> {
     let cli_refresh_err = response_json(
-        auth_request(
-            &creds.state,
-            Method::POST,
-            "/oauth/token",
-            json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token": refresh(&creds.alice.cli)? }),
-            None,
-        )
-        .await?,
+        refresh_oauth_response(&creds.state, "lorebay-cli", refresh(&creds.alice.cli)?).await?,
         StatusCode::BAD_REQUEST,
     )
     .await?;
@@ -1698,14 +1682,7 @@ async fn assert_org_b_live(creds: &OrgCreds) -> Result<()> {
         )
         .await?;
         response_json(
-            auth_request(
-                &creds.state,
-                Method::POST,
-                "/oauth/token",
-                json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token": refresh(&user.cli)? }),
-                None,
-            )
-            .await?,
+            refresh_oauth_response(&creds.state, "lorebay-cli", refresh(&user.cli)?).await?,
             StatusCode::OK,
         )
         .await?;

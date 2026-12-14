@@ -13,10 +13,10 @@ people (CLI on Public, browser on Internal; Personal first, then orgs by join
 time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
 (`setup_link`+`revision`; email/code). `session_routes()` exports Internal
 `POST /me/username/accept`, `POST /me/sessions`, `POST /me/sessions/refresh` and
-`GET /me/setup-links/by-code` behind `sign_in`. Session `method`: `password` or
-`hosted`. Hosted sign-in returns a live recorded session or creates one from an
-outside bearer token. First use needs the earliest timed `amr` entry or
-`auth_time` within the past 24 hours or up to 60 seconds ahead.
+`GET /me/setup-links/by-code` behind `sign_in` (`?code=` needs no caller).
+Session `method`: `password`/`hosted`. Hosted sign-in returns a live recorded
+session or creates one from an outside bearer token. First use needs the
+earliest timed `amr` or `auth_time` in the past 24h or up to 60s ahead.
 `consent_request_routes()` exports Internal-only consent reads, `link_routes()`
 the link read; `consent_decision_route()` supplies the consent POST at
 `/namespaces/{namespace}/sign-ins`, separately gated from connection reads.

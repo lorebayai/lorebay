@@ -236,10 +236,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 - **Breaking:** remove `POST /v1/sign-in/refresh` from both listeners, where
   it answers `404 not_found.generic`. Browser sessions refresh through Internal
-  `POST /v1/me/sessions/refresh`; CLI and
-  agent sign-ins refresh through `POST /oauth/token`. Ended browser sessions
-  keep their current refresh-token hash and answer `401 session.ended` until
-  the ended row is erased, with deleted-account refusals taking precedence.
+  `POST /v1/me/sessions/refresh`; CLI and agent sign-ins refresh through
+  `POST /oauth/token`. Ended browser sessions keep their current
+  refresh-token hash and answer `401 session.ended` until the ended row is
+  erased, with deleted-account refusals taking precedence.
 - **Breaking:** MCP refusals carry `detail` and field errors with `detail`,
   without `message` or `exit_code`. Argument refusals use `validation.failed`;
   missing or inaccessible objects use `not_found.generic` with a detail

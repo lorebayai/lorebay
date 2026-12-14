@@ -17,6 +17,8 @@ use crate::helpers::{
 };
 use crate::oauth_token::assert_oauth_error;
 
+const REMOVED_REFRESH_PATH: &str = "/v1/sign-in/refresh";
+
 #[tokio::test]
 async fn log_in_returns_access_and_refresh_tokens_when_password_matches() {
     let server = Server::start().await;
@@ -1117,8 +1119,8 @@ async fn assert_refresh_route_visibility(server: &Server) {
     let cli = server.tokens().await;
     for (internal, path) in [
         (false, "/v1/me/sessions/refresh"),
-        (false, "/v1/sign-in/refresh"),
-        (true, "/v1/sign-in/refresh"),
+        (false, REMOVED_REFRESH_PATH),
+        (true, REMOVED_REFRESH_PATH),
     ] {
         let request = if internal {
             server.internal(Method::POST, path, "127.0.0.1")
@@ -1151,9 +1153,8 @@ async fn assert_refresh_openapi(server: &Server) {
     assert_eq!(public.status(), StatusCode::OK);
     let public: Value = public.json().await.unwrap();
     assert!(public["paths"].get("/v1/me/sessions/refresh").is_none());
-    let removed = ["/v1/sign-in", "refresh"].join("/");
     for document in [&internal, &public] {
-        assert!(document["paths"].get(&removed).is_none());
+        assert!(document["paths"].get(REMOVED_REFRESH_PATH).is_none());
     }
     for schema in ["RefreshRequest", "TokenResponse"] {
         assert!(public["components"]["schemas"].get(schema).is_none());

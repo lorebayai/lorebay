@@ -2203,7 +2203,10 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
         let (refused, renewed_late) =
             race_paused_refresh_with_rotation(&auth, &refresh_late, RotationTiming::PastWindow)
                 .await?;
-        assert_eq!(credential_body(refused, StatusCode::BAD_REQUEST).await?["error"], "invalid_grant");
+        assert_eq!(
+            credential_body(refused, StatusCode::BAD_REQUEST).await?["error"],
+            "invalid_grant"
+        );
         credential_body(
             request(
                 &auth,
@@ -2215,18 +2218,15 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
             StatusCode::UNAUTHORIZED,
         )
         .await?;
-        credential_body(
-            credential_request(
-                &auth,
-                (
-                    Method::POST,
-                    "/oauth/token",
-                    json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token": renewed_late["refresh_token"] }),
-                    None,
-                ),
-            )
-            .await?,
+        credential_grant_refusal(
+            &auth,
+            json!({
+                "grant_type": "refresh_token",
+                "client_id": "lorebay-cli",
+                "refresh_token": renewed_late["refresh_token"],
+            }),
             StatusCode::BAD_REQUEST,
+            "invalid_grant",
         )
         .await?;
         Ok(())
@@ -2428,7 +2428,7 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
     fixture.close().await;
 }
 
-async fn credential_grant_refusal(
+pub(super) async fn credential_grant_refusal(
     auth: &AuthState,
     input: Value,
     status: StatusCode,
