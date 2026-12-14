@@ -6,14 +6,13 @@ use std::sync::Arc;
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
     Event, EventError, EventLog, EventWake, FactsReader, Position, RecordRef, Refs,
-    fact_purge_functions, hold_moment_facts, keep_moment_facts, moment_facts, read_events,
+    hold_moment_facts, keep_moment_facts, moment_facts, read_events,
 };
 use lorebay_storage::{
-    Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeRequest, Scope,
-    ScopeKind, erase, purge_functions,
+    Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Scope, ScopeKind, erase,
+    purge_functions,
 };
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use sea_orm::{ConnectionTrait, DbErr};
+use sea_orm::DbErr;
 use uuid::Uuid;
 
 use super::harness::{
@@ -148,11 +147,7 @@ async fn moment_facts_filters_erased_and_removed_scopes_with_ancestors() {
         .await;
         keep_and_append(db, &ev_b, &named(&[(space_b, "Deleted Space")])).await;
 
-        let registry = ErasureRegistry::new(
-            [purge_functions(), fact_purge_functions()].concat(),
-            Vec::new(),
-        )
-        .unwrap();
+        let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
         let removals = [
             erasure(ScopeKind::Record, task_a, Some(space_a), ErasureCause::Removal),
             erasure(ScopeKind::File, file_a, Some(space_a), ErasureCause::Erasure),
@@ -175,10 +170,6 @@ async fn moment_facts_filters_erased_and_removed_scopes_with_ancestors() {
         let space_erasure = [erasure(ScopeKind::Space, space_a, None, ErasureCause::Erasure)];
         apply_erasures(db, &registry, &space_erasure).await;
         assert!(read(db, &tenant_audit(), &[ev_a.id]).await.is_empty());
-
-        run_space_erasure_purge(db, space_a).await;
-        assert!(!has_fact_row(db, ev_a.id).await);
-        assert!(has_fact_row(db, ev_b.id).await);
     })
     .await;
 }
@@ -203,48 +194,6 @@ async fn apply_erasures(db: &EventsDatabase, registry: &ErasureRegistry, erasure
         })
         .await
         .unwrap();
-}
-
-async fn run_space_erasure_purge(db: &EventsDatabase, space_id: Uuid) {
-    let purges = fact_purge_functions();
-    let space_purge = purges
-        .iter()
-        .find(|f| f.scope_kind() == ScopeKind::Space && f.cause() == ErasureCause::Erasure)
-        .unwrap();
-    let space_scope = Scope::builder().kind(ScopeKind::Space).id(space_id).build();
-    db.database
-        .write(async |tx| -> Result<(), IoError> {
-            space_purge
-                .purge(
-                    tx,
-                    &PurgeRequest::builder()
-                        .scope(&space_scope)
-                        .from(None)
-                        .to(None)
-                        .class(PurgeClass::Hour)
-                        .build(),
-                )
-                .await
-                .map_err(IoError::other)?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-}
-
-async fn has_fact_row(db: &EventsDatabase, event_id: Uuid) -> bool {
-    db.database
-        .connection()
-        .query_one(
-            &Query::select()
-                .column(Alias::new("event_id"))
-                .from(Alias::new("moment_fact"))
-                .and_where(Expr::col(Alias::new("event_id")).eq(event_id))
-                .to_owned(),
-        )
-        .await
-        .unwrap()
-        .is_some()
 }
 
 fn annual_plans() -> Names {

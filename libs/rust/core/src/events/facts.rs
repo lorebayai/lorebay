@@ -1,17 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use futures_util::FutureExt;
-use futures_util::future::BoxFuture;
-use lorebay_storage::{
-    ErasureCause, KeyRange, PurgeFunction, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError,
-    covering_tombstones,
-};
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set,
+    QuerySelect, Set,
 };
 use serde_json::{Value, from_value, to_value};
 use uuid::Uuid;
@@ -130,21 +124,6 @@ pub async fn hold_moment_facts(
     Ok(())
 }
 
-/// Returns purge functions scrubbing retained moment facts when a scope is erased or removed.
-#[must_use]
-pub fn fact_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
-    FACT_PURGE_SPECS
-        .iter()
-        .map(|&(name, scope_kind, cause)| {
-            Arc::new(FactPurge {
-                name,
-                scope_kind,
-                cause,
-            }) as Arc<dyn PurgeFunction>
-        })
-        .collect()
-}
-
 pub(crate) fn push_fact_key_scopes(id: Uuid, scopes: &mut Vec<Scope>) {
     for kind in [
         ScopeKind::Record,
@@ -157,61 +136,7 @@ pub(crate) fn push_fact_key_scopes(id: Uuid, scopes: &mut Vec<Scope>) {
     }
 }
 
-const FACT_PURGE_SPECS: &[(&str, ScopeKind, ErasureCause)] = &[
-    (
-        "core.moment_facts.tenant.erasure",
-        ScopeKind::Tenant,
-        ErasureCause::Erasure,
-    ),
-    (
-        "core.moment_facts.tenant.removal",
-        ScopeKind::Tenant,
-        ErasureCause::Removal,
-    ),
-    (
-        "core.moment_facts.account.erasure",
-        ScopeKind::Account,
-        ErasureCause::Erasure,
-    ),
-    (
-        "core.moment_facts.account.removal",
-        ScopeKind::Account,
-        ErasureCause::Removal,
-    ),
-    (
-        "core.moment_facts.space.erasure",
-        ScopeKind::Space,
-        ErasureCause::Erasure,
-    ),
-    (
-        "core.moment_facts.space.removal",
-        ScopeKind::Space,
-        ErasureCause::Removal,
-    ),
-    (
-        "core.moment_facts.record.erasure",
-        ScopeKind::Record,
-        ErasureCause::Erasure,
-    ),
-    (
-        "core.moment_facts.record.removal",
-        ScopeKind::Record,
-        ErasureCause::Removal,
-    ),
-    (
-        "core.moment_facts.file.erasure",
-        ScopeKind::File,
-        ErasureCause::Erasure,
-    ),
-    (
-        "core.moment_facts.file.removal",
-        ScopeKind::File,
-        ErasureCause::Removal,
-    ),
-];
-
 const READ_CHUNK: usize = 500;
-const FACT_PURGE_LIMIT: u64 = 500;
 
 struct EventMeta {
     account_id: Option<Uuid>,
@@ -439,146 +364,6 @@ fn scrub_row_names(
             erased.contains(space_id) || erased.contains(task_id)
         })
     });
-}
-
-struct FactPurge {
-    name: &'static str,
-    scope_kind: ScopeKind,
-    cause: ErasureCause,
-}
-
-impl PurgeFunction for FactPurge {
-    fn name(&self) -> &'static str {
-        self.name
-    }
-    fn scope_kind(&self) -> ScopeKind {
-        self.scope_kind
-    }
-    fn cause(&self) -> ErasureCause {
-        self.cause
-    }
-    fn split<'a>(
-        &'a self,
-        _tx: &'a DatabaseTransaction,
-        _scope: &'a Scope,
-        _after: Option<&'a str>,
-        _limit: u64,
-    ) -> BoxFuture<'a, Result<Vec<KeyRange>, StorageError>> {
-        async { Ok(Vec::new()) }.boxed()
-    }
-    fn replay<'a>(
-        &'a self,
-        _tx: &'a DatabaseTransaction,
-        _part: &'a Value,
-    ) -> BoxFuture<'a, Result<(), StorageError>> {
-        async { Ok(()) }.boxed()
-    }
-    fn purge<'a>(
-        &'a self,
-        tx: &'a DatabaseTransaction,
-        request: &'a PurgeRequest<'a>,
-    ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
-        purge_facts_step(tx, request).boxed()
-    }
-}
-
-async fn purge_facts_step(
-    tx: &DatabaseTransaction,
-    request: &PurgeRequest<'_>,
-) -> Result<PurgeStep, StorageError> {
-    let from = request
-        .from
-        .map(Uuid::parse_str)
-        .transpose()
-        .map_err(|error| StorageError::Other(error.into()))?;
-    let to = request
-        .to
-        .map(Uuid::parse_str)
-        .transpose()
-        .map_err(|error| StorageError::Other(error.into()))?;
-    let mut query = Entity::find()
-        .order_by_asc(Column::EventId)
-        .limit(FACT_PURGE_LIMIT);
-    if let Some(after) = from {
-        query = query.filter(Column::EventId.gt(after));
-    }
-    if let Some(until) = to {
-        query = query.filter(Column::EventId.lte(until));
-    }
-    match request.scope.kind {
-        ScopeKind::Tenant => query = query.filter(Column::TenantId.eq(request.scope.id)),
-        ScopeKind::Account => query = query.filter(Column::AccountId.eq(request.scope.id)),
-        _ => {}
-    }
-    let rows = query
-        .all(tx)
-        .await
-        .map_err(|error| StorageError::Other(error.into()))?;
-    let done = (rows.len() as u64) < FACT_PURGE_LIMIT;
-    let last_key = rows.last().map(|row| row.event_id.to_string());
-    apply_fact_purge_batch(tx, request.scope, &rows)
-        .await
-        .map_err(|error| StorageError::Other(error.into()))?;
-    Ok(PurgeStep { done, last_key })
-}
-
-async fn apply_fact_purge_batch(
-    tx: &DatabaseTransaction,
-    scope: &Scope,
-    rows: &[Model],
-) -> Result<(), DbErr> {
-    if rows.is_empty() {
-        return Ok(());
-    }
-    if matches!(scope.kind, ScopeKind::Tenant | ScopeKind::Account) {
-        let ids: Vec<Uuid> = rows.iter().map(|row| row.event_id).collect();
-        Entity::delete_many()
-            .filter(Column::EventId.is_in(ids))
-            .exec(tx)
-            .await?;
-        return Ok(());
-    }
-    let ev_ids: Vec<Uuid> = rows.iter().map(|row| row.event_id).collect();
-    let event_meta = load_event_meta(tx, &ev_ids).await?;
-    let mut decoded = Vec::with_capacity(rows.len());
-    for row in rows {
-        let names: BTreeMap<Uuid, String> = from_value(row.names.clone()).map_err(json_error)?;
-        decoded.push((row.clone(), names));
-    }
-    let file_parents = load_file_parents(tx, &decoded, &event_meta).await?;
-    let erased = HashSet::from([scope.id]);
-    let now = Utc::now().fixed_offset();
-    let mut delete_ids = Vec::new();
-    for (row, mut names) in decoded {
-        let before_len = names.len();
-        scrub_row_names(
-            &row,
-            event_meta.get(&row.event_id),
-            &file_parents,
-            &erased,
-            &mut names,
-        );
-        if names.is_empty() {
-            delete_ids.push(row.event_id);
-        } else if names.len() != before_len {
-            Entity::update_many()
-                .col_expr(
-                    Column::Names,
-                    Expr::value(to_value(&names).map_err(json_error)?),
-                )
-                .col_expr(Column::UpdatedAt, Expr::value(now))
-                .filter(Column::EventId.eq(row.event_id))
-                .exec(tx)
-                .await?;
-        }
-    }
-    if !delete_ids.is_empty() {
-        Entity::delete_many()
-            .filter(Column::EventId.is_in(delete_ids))
-            .exec(tx)
-            .await?;
-    }
-    Ok(())
 }
 
 fn permits(reader: &FactsReader, row: &Model) -> Result<bool, DbErr> {

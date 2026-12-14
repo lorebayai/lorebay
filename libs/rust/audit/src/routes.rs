@@ -474,15 +474,18 @@ struct MediaRange<'a> {
 }
 
 fn json_specificity(range: &MediaRange<'_>) -> Option<(u8, usize)> {
-    if !range.params.is_empty() {
-        return None;
+    for &(key, value) in &range.params {
+        if !key.eq_ignore_ascii_case("charset") || !value.eq_ignore_ascii_case("utf-8") {
+            return None;
+        }
     }
+    let param_count = range.params.len();
     if range.media.eq_ignore_ascii_case("application/json") {
-        Some((3, 0))
+        Some((3, param_count))
     } else if range.media.eq_ignore_ascii_case("application/*") {
-        Some((2, 0))
+        Some((2, param_count))
     } else if range.media == "*/*" {
-        Some((1, 0))
+        Some((1, param_count))
     } else {
         None
     }

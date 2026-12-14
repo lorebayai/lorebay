@@ -11,7 +11,7 @@ use lorebay_auth::{AuthState, WEB_API_SURFACE, caller_resolver, state as auth_st
 use lorebay_core::{
     Actor, ActorChannel, ActorKind, Caller, CallerResolver, Event, EventLog, EventWake,
     FactsReader, OrgRole, RecordRef, Refs, TaskTarget, TenantKind, delete_agent_file, delete_task,
-    fact_purge_functions, keep_moment_facts, moment_facts, remove_person,
+    keep_moment_facts, moment_facts, remove_person,
 };
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_http::ListenerKind;
@@ -739,11 +739,7 @@ async fn append_with_library(
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
     let db = Database::connect(&options).await.unwrap();
     let log = EventLog::new(Vec::new(), EventWake::default());
-    let registry = ErasureRegistry::new(
-        [purge_functions(), fact_purge_functions()].concat(),
-        Vec::new(),
-    )
-    .unwrap();
+    let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
     db.write(async |tx| {
         if let Some(record_id) = erased_record {
             let erasure = Erasure::builder()
@@ -845,11 +841,7 @@ pub async fn erase_scope_in_host(
     let options =
         DatabaseOptions::from_url(world.fixture.config.database_url.clone().unwrap()).unwrap();
     let db = Database::connect(&options).await.unwrap();
-    let registry = ErasureRegistry::new(
-        [purge_functions(), fact_purge_functions()].concat(),
-        Vec::new(),
-    )
-    .unwrap();
+    let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
     let tenant_id = Uuid::parse_str(&world.tenant_id).unwrap();
     let target_id = Uuid::parse_str(id).unwrap();
     db.write(async |tx| {

@@ -41,6 +41,7 @@ const CSV_HEADER: &[&str] = &[
 pub async fn assert_csv_negotiation_and_guards(world: &AuditedWorld) {
     for accept in [
         "Accept: application/json, text/csv;q=0\r\n",
+        "Accept: application/json;charset=utf-8, text/csv;q=0.5\r\n",
         "Accept: */*, text/csv;q=0\r\n",
         "Accept: text/*;q=1, text/csv;q=0., application/json;q=0.5\r\n",
         "Accept: text/csv;charset=utf-8;q=0, text/csv;q=1, application/json;q=0.5\r\n",

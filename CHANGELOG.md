@@ -779,10 +779,10 @@ that depends on a crate under `libs/rust/` can observe.
   `OperationWriteRecord` (Hosts without extra facts can pass
   `fact_names: Default::default()`), adds `check_audit_read`,
   `check_audit_export_write`, `active_member_space_subquery`,
-  `read_audit_names`, `fact_purge_functions`, `TARGET_PUBLIC_ID`,
+  `read_audit_names`, `TARGET_PUBLIC_ID`,
   `AuditContext`, `AuditNamesRequest`, `AuditNames`, and `AuditTargetName`, and
   retains non-erased deletable target display names and task public IDs in
-  moment facts and event metadata while purging covered retained names upon
+  moment facts and event metadata while filtering covered retained names upon
   erasure or removal. `lorebay-auth` adds `audit_agent_names`, and
   `lorebay-database` exports `cursor_timestamp`.
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`

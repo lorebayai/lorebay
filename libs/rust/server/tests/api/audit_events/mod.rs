@@ -5,12 +5,11 @@ mod support;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
-use sea_orm::{AccessMode, ConnectionTrait, DatabaseTransaction, IsolationLevel, TransactionTrait};
+use sea_orm::sea_query::LockType;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::auth_boundary::mounted_body;
+use crate::auth_boundary::{hold_row, mounted_body};
 use crate::helpers::browser_session;
 use crate::listeners::serve;
 
@@ -350,7 +349,20 @@ async fn assert_validation_and_policy_refusals(world: &AuditedWorld) {
 }
 
 async fn assert_policy_refusals(world: &AuditedWorld) {
-    let lock_tx = hold_tenant_write_lock(world).await;
+    let lock_tx = if world.fixture.postgres.is_some() {
+        Some(
+            hold_row(
+                world.auth.database.connection(),
+                "space_tenant",
+                ("id", Uuid::parse_str(&world.tenant_id).unwrap()),
+                LockType::Update,
+            )
+            .await
+            .unwrap(),
+        )
+    } else {
+        None
+    };
     world.policy.refuse_reads.store(true, Ordering::SeqCst);
     for accept in ["", "Accept: text/csv\r\n"] {
         let refused_raw = timeout(
@@ -388,31 +400,6 @@ async fn assert_policy_refusals(world: &AuditedWorld) {
     }
 
     assert_no_export_recorded_after_refusal(world).await;
-}
-
-async fn hold_tenant_write_lock(world: &AuditedWorld) -> Option<DatabaseTransaction> {
-    world.fixture.postgres.as_ref()?;
-    let tx = world
-        .auth
-        .database
-        .connection()
-        .begin_with_config(
-            Some(IsolationLevel::ReadCommitted),
-            Some(AccessMode::ReadWrite),
-        )
-        .await
-        .unwrap();
-    let tenant_uuid = Uuid::parse_str(&world.tenant_id).unwrap();
-    tx.query_all(
-        Query::select()
-            .column(Alias::new("id"))
-            .from(Alias::new("space_tenant"))
-            .and_where(Expr::col(Alias::new("id")).eq(tenant_uuid))
-            .lock(LockType::Update),
-    )
-    .await
-    .unwrap();
-    Some(tx)
 }
 
 async fn assert_no_export_recorded_after_refusal(world: &AuditedWorld) {
