@@ -14,7 +14,7 @@ use lorebay_types::{
     CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, encode_keyset_cursor, sha256_hex,
     unix_millis,
 };
-use sea_orm::{DatabaseTransaction, DbErr, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, TransactionTrait};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -453,6 +453,22 @@ fn projection_time(state: &AuthState) -> Result<(i64, i64), DbErr> {
         i64::try_from(state.agent_timers.unused.as_millis())
             .map_err(|error| DbErr::Custom(error.to_string()))?,
     ))
+}
+
+/// Reads agent IDs and names in one tenant without touching short-lived sign-in rows.
+pub async fn audit_agent_names(
+    connection: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    agent_ids: &[Uuid],
+) -> Result<HashMap<Uuid, String>, DbErr> {
+    Ok(AgentRepository::builder()
+        .connection(connection)
+        .build()
+        .by_ids(tenant_id, agent_ids)
+        .await?
+        .into_iter()
+        .map(|agent| (agent.id, agent.name))
+        .collect())
 }
 
 /// Reads live tool identities without updating activity or storing a tool preference.

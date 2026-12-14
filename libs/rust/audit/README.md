@@ -2,10 +2,13 @@
 
 `lorebay-audit` lets a Host record tenant changes with `AuditConsumer`.
 The Host's `AuditGate` decides whether audit was enabled when an event
-occurred. The consumer keeps one entry per eligible event in `audit_event`,
-none under a deleted tenant, account, space, record or file, and
-`list_audit_entries` reads a tenant's entries newest first up to a limit.
-The crate provides a 400-day retention rule based on when events occurred.
+occurred. `AuditConsumer` keeps one entry per eligible event in `audit_event`,
+none under a deleted tenant, account, space, record or file. `list_audit_entries`
+and `count_hidden_audit_entries` read filtered entries through `AuditQuery`,
+newest first. `routes()` and `openapi()` serve
+`GET /v1/namespaces/{namespace}/audit-events` as keyset-paginated JSON or
+streamed `text/csv` exports. The crate provides a 400-day retention rule based
+on when events occurred.
 
 ## Usage
 
@@ -25,9 +28,12 @@ uses the crate directly enables its database backend (`sqlite` or
 `postgres`) on `lorebay-core` and `lorebay-database`. Apply the Core event,
 Storage, Jobs, and Audit migrations before registering the consumer.
 
-`consumers(entitlements, kinds)` records the Host-supplied complete
+`event_kinds()` returns `audit_log.exported` (v1) for the Host's consumer kinds
+map. `consumers(entitlements, kinds)` records the Host-supplied complete
 event-kind map, gated by `Entitlements::audit_enabled`; `lorebay-server`
-registers it. A Host that uses the crate directly constructs
+registers it and mounts `routes()` under `audit_log`. CSV export writes
+`audit_log.exported` with its actor and tenant moment facts before starting the
+snapshot read. A Host that uses the crate directly constructs
 `AuditConsumer::new` with the Host's historical `AuditGate` and the map of
 event kinds and schema versions to record, every deletion kind included.
 Before accepting writes, register it with Core's `register_positions` and

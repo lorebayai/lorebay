@@ -1,9 +1,12 @@
+use std::cmp::Ord;
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{ActorChannel, ActorKind};
+use sea_orm::sea_query::{Asterisk, Expr, ExprTrait, Func};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Select,
 };
 use serde_json::{Value, from_value};
 use typed_builder::TypedBuilder;
@@ -34,6 +37,78 @@ pub struct AuditEntry {
     pub codes: BTreeMap<String, String>,
     pub is_deletion: bool,
     pub occurred_at: DateTime<Utc>,
+}
+
+/// Keyset position for descending `(occurred_at, event_id)` pagination.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AuditCursor {
+    pub occurred_at: DateTime<Utc>,
+    pub event_id: Uuid,
+}
+
+/// Upper time boundary for an audit query.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AuditUpperBound {
+    /// Strict upper bound (`occurred_at < bound`).
+    Exclusive(DateTime<Utc>),
+    /// Inclusive upper bound (`occurred_at <= bound`).
+    Inclusive(DateTime<Utc>),
+}
+
+impl AuditUpperBound {
+    /// Covers the whole millisecond when a caller gives a millisecond-precision `to` filter.
+    #[must_use]
+    pub fn inclusive_millisecond(time: DateTime<Utc>) -> Self {
+        time.checked_add_signed(TimeDelta::milliseconds(1))
+            .map_or(Self::Inclusive(time), Self::Exclusive)
+    }
+}
+
+impl From<DateTime<Utc>> for AuditUpperBound {
+    fn from(time: DateTime<Utc>) -> Self {
+        Self::Inclusive(time)
+    }
+}
+
+/// Filters and keyset window for reading one tenant's audit entries.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AuditQuery<'a> {
+    pub tenant_id: Uuid,
+    #[builder(default = None)]
+    pub actor_kind: Option<ActorKind>,
+    /// `Some(None)` denotes an unresolved username filter that matches zero entries.
+    #[builder(default = None)]
+    pub actor_person_id: Option<Option<Uuid>>,
+    #[builder(default = &[])]
+    pub kinds: &'a [String],
+    #[builder(default = None)]
+    pub from: Option<DateTime<Utc>>,
+    #[builder(default = None)]
+    pub to: Option<AuditUpperBound>,
+    /// `None` reads all tenant entries; `Some(ids)` keeps `space_id IS NULL OR space_id IN (ids)`.
+    #[builder(default = None)]
+    pub visible_spaces: Option<&'a [Uuid]>,
+    #[builder(default = None)]
+    pub after: Option<AuditCursor>,
+    pub limit: u64,
+}
+
+/// One page of audit entries and the keyset position of its last item when more exist.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AuditPage {
+    pub items: Vec<AuditEntry>,
+    pub next: Option<AuditCursor>,
+}
+
+/// Counts of matching entries hidden in spaces the caller is not an active member of.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct HiddenAuditCounts {
+    pub events: u64,
+    pub private_spaces: u64,
 }
 
 impl TryFrom<Model> for AuditEntry {
@@ -72,29 +147,122 @@ impl TryFrom<Model> for AuditEntry {
     }
 }
 
-/// A tenant's entries, newest first, at most `limit`.
-///
-/// Before serving or exporting this trusted read's raw entries, the Host must enforce org-admin
-/// access and show entries in or about Private spaces only as counts to readers with neither
-/// membership in those spaces nor Reach.
+/// Reads a tenant's filtered audit entries newest first with descending `(occurred_at, event_id)` keyset paging.
 pub async fn list_audit_entries(
     connection: &impl ConnectionTrait,
-    tenant_id: Uuid,
-    limit: u64,
-) -> Result<Vec<AuditEntry>, DbErr> {
-    Entity::find()
-        .filter(Column::TenantId.eq(tenant_id))
+    query: &AuditQuery<'_>,
+) -> Result<AuditPage, DbErr> {
+    if query.limit == 0 || matches!(query.actor_person_id, Some(None)) {
+        return Ok(AuditPage {
+            items: Vec::new(),
+            next: None,
+        });
+    }
+    let mut select = filtered_select(query);
+    if let Some(visible) = query.visible_spaces {
+        select = if visible.is_empty() {
+            select.filter(Column::SpaceId.is_null())
+        } else {
+            select.filter(
+                Condition::any()
+                    .add(Column::SpaceId.is_null())
+                    .add(Column::SpaceId.is_in(visible.iter().copied())),
+            )
+        };
+    }
+    if let Some(after) = &query.after {
+        let columns = Expr::tuple([Expr::col(Column::OccurredAt), Expr::col(Column::EventId)]);
+        let values = Expr::tuple([
+            Expr::val(after.occurred_at.fixed_offset()),
+            Expr::val(after.event_id),
+        ]);
+        select = select.filter(columns.lt(values));
+    }
+    let fetch_limit = Ord::min(query.limit, MAX_SQL_LIMIT - 1).saturating_add(1);
+    let mut rows = select
         .order_by_desc(Column::OccurredAt)
         .order_by_desc(Column::EventId)
-        .limit(limit.min(MAX_SQL_LIMIT))
+        .limit(fetch_limit)
         .all(connection)
-        .await?
+        .await?;
+    let page_limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
+    let has_more = rows.len() > page_limit;
+    rows.truncate(page_limit);
+    let items: Vec<AuditEntry> = rows
         .into_iter()
         .map(AuditEntry::try_from)
-        .collect()
+        .collect::<Result<_, _>>()?;
+    let next = has_more
+        .then(|| {
+            items.last().map(|entry| AuditCursor {
+                occurred_at: entry.occurred_at,
+                event_id: entry.event_id,
+            })
+        })
+        .flatten();
+    Ok(AuditPage { items, next })
+}
+
+/// Counts matching entries in spaces outside `query.visible_spaces`.
+pub async fn count_hidden_audit_entries(
+    connection: &impl ConnectionTrait,
+    query: &AuditQuery<'_>,
+) -> Result<HiddenAuditCounts, DbErr> {
+    let Some(visible) = query.visible_spaces else {
+        return Ok(HiddenAuditCounts::default());
+    };
+    if matches!(query.actor_person_id, Some(None)) {
+        return Ok(HiddenAuditCounts::default());
+    }
+    let mut select = filtered_select(query).filter(Column::SpaceId.is_not_null());
+    if !visible.is_empty() {
+        select = select.filter(Column::SpaceId.is_not_in(visible.iter().copied()));
+    }
+    let (events, private_spaces): (i64, i64) = select
+        .select_only()
+        .expr(Func::count(Expr::col(Asterisk)))
+        .expr(Func::count_distinct(Expr::col(Column::SpaceId)))
+        .into_tuple()
+        .one(connection)
+        .await?
+        .unwrap_or((0, 0));
+    Ok(HiddenAuditCounts {
+        events: u64::try_from(Ord::max(events, 0)).unwrap_or(0),
+        private_spaces: u64::try_from(Ord::max(private_spaces, 0)).unwrap_or(0),
+    })
 }
 
 const MAX_SQL_LIMIT: u64 = i64::MAX as u64;
+
+fn filtered_select(query: &AuditQuery<'_>) -> Select<Entity> {
+    let mut select = Entity::find().filter(Column::TenantId.eq(query.tenant_id));
+    if let Some(kind) = &query.actor_kind {
+        let value = match kind {
+            ActorKind::Agent => "agent",
+            ActorKind::Person => "person",
+        };
+        select = select.filter(Column::ActorKind.eq(value));
+    }
+    if let Some(Some(person_id)) = query.actor_person_id {
+        select = select.filter(Column::ActorPersonId.eq(person_id));
+    }
+    if !query.kinds.is_empty() {
+        select = select.filter(Column::Kind.is_in(query.kinds.iter().cloned()));
+    }
+    if let Some(from) = query.from {
+        select = select.filter(Column::OccurredAt.gte(from.fixed_offset()));
+    }
+    match query.to {
+        Some(AuditUpperBound::Exclusive(to)) => {
+            select = select.filter(Column::OccurredAt.lt(to.fixed_offset()));
+        }
+        Some(AuditUpperBound::Inclusive(to)) => {
+            select = select.filter(Column::OccurredAt.lte(to.fixed_offset()));
+        }
+        None => {}
+    }
+    select
+}
 
 fn json_error(error: serde_json::Error) -> DbErr {
     DbErr::Json(error.to_string())

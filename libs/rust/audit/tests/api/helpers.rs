@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::{BoxFuture, ready};
-use lorebay_audit::{AUDIT_RETENTION, AuditGate, list_audit_entries};
+use lorebay_audit::{AUDIT_RETENTION, AuditEntry, AuditGate, AuditQuery, list_audit_entries};
 use lorebay_core::{
     ChangeConsumer, Event, EventLog, EventRetentionJob, EventWake, FactsReader, LogConsumerJob,
     Position, moment_facts, read_events,
@@ -247,13 +247,29 @@ async fn record_witnesses(
         let witness = event("task.created", "CreateTask", Some(tenant), at);
         append(&fixture.database, wake.clone(), from_ref(&witness)).await?;
         eventually(WAIT, async || {
-            list_audit_entries(fixture.database.connection(), tenant, u64::MAX)
+            tenant_audit_entries(fixture.database.connection(), tenant, u64::MAX)
                 .await
                 .is_ok_and(|entries| entries.iter().any(|entry| entry.event_id == witness.id))
         })
         .await?;
     }
     Ok(())
+}
+
+pub(super) async fn tenant_audit_entries(
+    connection: &sea_orm::DatabaseConnection,
+    tenant_id: Uuid,
+    limit: u64,
+) -> Result<Vec<AuditEntry>> {
+    Ok(list_audit_entries(
+        connection,
+        &AuditQuery::builder()
+            .tenant_id(tenant_id)
+            .limit(limit)
+            .build(),
+    )
+    .await?
+    .items)
 }
 
 async fn sweep_events_until(

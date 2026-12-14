@@ -10,18 +10,27 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+axum = { workspace = true, features = ["query"] }
+bytes.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
+http.workspace = true
+lorebay-auth.workspace = true
 lorebay-core.workspace = true
 lorebay-database.workspace = true
+lorebay-http.workspace = true
 lorebay-jobs.workspace = true
+lorebay-problem.workspace = true
 lorebay-storage.workspace = true
 lorebay-types.workspace = true
 sea-orm = { workspace = true, features = ["macros", "runtime-tokio", "with-chrono", "with-json", "with-uuid"] }
 sea-orm-migration = { workspace = true, features = ["runtime-tokio", "with-chrono", "with-json", "with-uuid"] }
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 typed-builder.workspace = true
+utoipa.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

@@ -308,6 +308,7 @@ async fn assert_openapi(address: SocketAddr) {
     assert_list_openapi(&document);
     assert_device_openapi(&document);
     assert_join_prompt_openapi(&document);
+    assert_audit_events_openapi(&document);
     assert_spaces_openapi(&document);
     assert_agents_list_openapi(&document);
     let public_response = request(address, "GET", "/v1/openapi.json", "").await;
@@ -528,6 +529,42 @@ fn assert_agents_list_schemas(document: &Value, operation: &Value) {
     let space_schema = resolve_schema(document, &item["properties"]["spaces"]["items"]);
     let role_schema = resolve_schema(document, &space_schema["properties"]["role"]);
     assert_eq!(role_schema["enum"], json!(["contributor", "viewer"]));
+}
+
+fn assert_audit_events_openapi(document: &Value) {
+    let operation = &document["paths"]["/v1/namespaces/{namespace}/audit-events"]["get"];
+    assert_eq!(operation["operationId"], "list_audit_events");
+    let params = operation["parameters"].as_array().unwrap();
+    for name in [
+        "namespace",
+        "limit",
+        "cursor",
+        "person",
+        "kind",
+        "actor",
+        "from",
+        "to",
+    ] {
+        assert!(
+            params.iter().any(|parameter| parameter["name"] == name),
+            "missing parameter {name}: {operation}"
+        );
+    }
+    let page_ref = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+        .as_str()
+        .unwrap();
+    let page = document
+        .pointer(page_ref.strip_prefix('#').unwrap())
+        .unwrap();
+    let page_required = page["required"].as_array().unwrap();
+    assert!(page_required.contains(&json!("items")));
+    assert!(page_required.contains(&json!("next_cursor")));
+    assert!(!page_required.contains(&json!("hidden")));
+    assert!(
+        operation["responses"]["200"]["content"]
+            .get("text/csv")
+            .is_some()
+    );
 }
 
 fn assert_join_prompt_openapi(document: &Value) {

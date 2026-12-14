@@ -7,9 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_audit::{
-    AUDIT_CONSUMER, AuditConsumer, AuditEntry, AuditGate, list_audit_entries, retention_rules,
-};
+use lorebay_audit::{AUDIT_CONSUMER, AuditConsumer, AuditEntry, AuditGate, retention_rules};
 use lorebay_core::{
     APPLY_FAILED, Actor, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, EventLog,
     EventWake, HandlerFailure, Hint, LogHandler, Position, RecordRef, Refs, Scope,
@@ -24,7 +22,7 @@ use uuid::Uuid;
 
 use crate::helpers::{
     FixedGate, TestDatabase, WAIT, append, audit_facts_through_retention, event, eventually,
-    harbor_names, test_database,
+    harbor_names, tenant_audit_entries, test_database,
 };
 use crate::recording_bus::RecordingBus;
 
@@ -160,7 +158,7 @@ async fn audit_rebuilds_hints_from_stored_entries_after_peer_drains() -> Result<
         gate.calls()?.into_iter().eq(decisions),
         "recovery does not ask today's gate to reconstruct history"
     );
-    let entries = list_audit_entries(database.connection(), tenant, 10).await?;
+    let entries = tenant_audit_entries(database.connection(), tenant, 10).await?;
     assert_eq!(entry_ids(&entries), [accepted[1].id, accepted[0].id]);
     Ok(())
 }
@@ -225,7 +223,7 @@ async fn audit_records_only_tenants_with_audit_on() -> Result<()> {
     );
     assert_created_entry(&entries[0], &created)?;
     assert!(
-        list_audit_entries(fixture.database.connection(), tenant_b, 10)
+        tenant_audit_entries(fixture.database.connection(), tenant_b, 10)
             .await?
             .is_empty(),
         "tenants with audit off have no entries for their events"
@@ -382,7 +380,7 @@ async fn audit_retention_deletes_entries_past_occurrence_window() -> Result<()> 
 
     let connection = fixture.database.connection();
     assert_eq!(
-        entry_ids(&list_audit_entries(connection, tenant, u64::MAX).await?),
+        entry_ids(&tenant_audit_entries(connection, tenant, u64::MAX).await?),
         expected,
         "events on both sides of the retention window were recorded together"
     );
@@ -394,7 +392,7 @@ async fn audit_retention_deletes_entries_past_occurrence_window() -> Result<()> 
     )
     .await?;
     let swept = eventually(WAIT, async || {
-        list_audit_entries(connection, tenant, u64::MAX)
+        tenant_audit_entries(connection, tenant, u64::MAX)
             .await
             .is_ok_and(|entries| entry_ids(&entries) == survivors)
     })
@@ -404,7 +402,7 @@ async fn audit_retention_deletes_entries_past_occurrence_window() -> Result<()> 
         "retention waits for the occurrence window even when every entry was just recorded",
     )?;
     assert_eq!(
-        entry_ids(&list_audit_entries(connection, tenant, u64::MAX).await?),
+        entry_ids(&tenant_audit_entries(connection, tenant, u64::MAX).await?),
         survivors,
         "the sweep removes only the expired event and keeps the rest of the timeline"
     );
@@ -516,7 +514,7 @@ async fn assert_audit_rollback(
         matches!(rolled_back, Err(WriteError::Operation(error)) if error.to_string() == "rollback after applying the audit entry")
     );
     assert!(
-        list_audit_entries(database.connection(), tenant, 10)
+        tenant_audit_entries(database.connection(), tenant, 10)
             .await?
             .is_empty()
             && recording.pending(database).await?.is_empty()
@@ -547,7 +545,7 @@ async fn assert_audit_duplicate(
         "an idempotent audit replay queues no ordinary hint"
     );
     assert_eq!(
-        entry_ids(&list_audit_entries(database.connection(), tenant, 10).await?),
+        entry_ids(&tenant_audit_entries(database.connection(), tenant, 10).await?),
         [event.id],
         "the original entry remains visible"
     );
@@ -686,7 +684,7 @@ async fn assert_replay_and_limit(
         "a tenant replay requires a gate decision to distinguish incomplete input from audit being off"
     );
     assert_eq!(
-        entry_ids(&list_audit_entries(connection, tenant, u64::MAX).await?),
+        entry_ids(&tenant_audit_entries(connection, tenant, u64::MAX).await?),
         expected,
         "rejecting incomplete replay data preserves the audit trail"
     );
@@ -706,12 +704,12 @@ async fn assert_replay_and_limit(
         "a replay completes when its audit entry already exists"
     );
     assert_eq!(
-        entry_ids(&list_audit_entries(connection, tenant, u64::MAX).await?),
+        entry_ids(&tenant_audit_entries(connection, tenant, u64::MAX).await?),
         expected,
         "reprocessing the same event leaves the timeline intact"
     );
     assert_eq!(
-        entry_ids(&list_audit_entries(connection, tenant, 1).await?),
+        entry_ids(&tenant_audit_entries(connection, tenant, 1).await?),
         expected[..1],
         "a bounded audit read keeps the newest entries first"
     );
@@ -769,18 +767,20 @@ async fn project(
     append(database, wake.clone(), events).await?;
     let connection = database.connection();
     assert!(
-        list_audit_entries(connection, tenant, 10).await?.is_empty(),
+        tenant_audit_entries(connection, tenant, 10)
+            .await?
+            .is_empty(),
         "the append commits independently of audit projection"
     );
     let runner = fixture.run(consumer, wake, Utc::now()).await?;
     let appeared = eventually(WAIT, async || {
-        list_audit_entries(connection, tenant, 10)
+        tenant_audit_entries(connection, tenant, 10)
             .await
             .is_ok_and(|entries| entries.iter().any(|entry| entry.event_id == expected))
     })
     .await;
     runner.stop().await;
-    let entries = list_audit_entries(connection, tenant, 10).await?;
+    let entries = tenant_audit_entries(connection, tenant, 10).await?;
     assert!(
         appeared.is_ok(),
         "a committed event with audit enabled appears in the tenant's audit log"

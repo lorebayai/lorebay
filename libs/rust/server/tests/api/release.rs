@@ -323,6 +323,7 @@ async fn unreleased_surface_answers_not_released() {
     let mut fixture = Fixture::new().await;
     let token = sign_in(&mut fixture).await;
     fixture.config.release.insert("mcp".into(), false);
+    fixture.config.release.insert("audit_log".into(), false);
     let host = HostRoute::builder()
         .listener(Listener::Public)
         .path("/v1/ref")
@@ -346,6 +347,7 @@ async fn unreleased_surface_answers_not_released() {
     for (method, path, feature) in [
         ("GET", "/mcp/team", "mcp"),
         ("GET", "/api/v1/ref/closed", "personal_spaces"),
+        ("GET", "/api/v1/namespaces/team/audit-events", "audit_log"),
     ] {
         let response = call(&router, method, path, None).await;
         assert_unsupported(response, feature).await;
@@ -761,6 +763,7 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
     drop(open);
     fixture.config.release.insert("web_api".into(), false);
     fixture.config.release.insert("mcp".into(), false);
+    fixture.config.release.insert("audit_log".into(), false);
     let router = users_file_builder(fixture.config.clone())
         .build()
         .await
@@ -770,6 +773,7 @@ async fn unreleased_surface_verifies_a_sent_credential_first() {
         ("POST", "/api/v1/sign-in"),
         ("GET", "/api/v1/namespaces"),
         ("POST", "/api/v1/namespaces/team/preview-grants"),
+        ("GET", "/api/v1/namespaces/team/audit-events"),
     ] {
         assert_unsupported(call(&router, method, path, None).await, "web_api").await;
         for (cred, expected_code, expected_detail) in [

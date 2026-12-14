@@ -37,6 +37,12 @@ that depends on a crate under `libs/rust/` can observe.
   applying Rust's `to_lowercase` and mapping final sigma `ς` to medial sigma
   `σ` in both the stored name and query), `role`, repeatable `person_id`, and
   `sort` (`name` or `role`).
+- Organization admins can read `GET /v1/namespaces/{namespace}/audit-events`
+  with `person`, `kind`, `actor`, `from`, `to`, `limit`, and `cursor` filters,
+  including historical entries kept while audit recording is turned off, with
+  non-member spaces summarized in `hidden` on the first page. Sending
+  `Accept: text/csv` streams the filtered view as CSV and records an
+  `audit_log.exported` event before reading.
 - **Breaking:** Agent records include `disconnected`, with who disconnected
   the agent, why and when. An ended link between an agent and a connection
   keeps who ended the link after the agent comes back through another
@@ -759,6 +765,12 @@ that depends on a crate under `libs/rust/` can observe.
   `σ` in both the stored name and query. `restore_person` resets
   `space_person.created_at` (returned as `added_at` on people lists and
   `joined_at` on `GET /v1/namespaces`) on rejoin.
+- **Breaking:** `lorebay-audit` replaces the positional arguments of
+  `list_audit_entries` with `AuditQuery`, adds `AuditUpperBound`,
+  `count_hidden_audit_entries`, `HiddenAuditCounts`, `event_kinds`, `routes`,
+  and `openapi`. `lorebay-core` adds `read_audit_context`, `read_audit_names`,
+  `AuditContext`, `AuditNamesRequest`, `AuditNames`, and `AuditTargetName`.
+  `lorebay-auth` adds `audit_agent_names`.
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`
   and `lorebay_jobs::jobs`. `lorebay-auth` adds `agent_sign_in_limit` and
   `agent_sign_in_rate_limit` to `Config`, adds `retention` (`30d` default) to

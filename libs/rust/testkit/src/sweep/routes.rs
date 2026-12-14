@@ -8,8 +8,8 @@ use crate::{AuthKind, OrgHandle, PersonHandle, RunningServer, SetupLinks, TokenH
 use super::mcp::tool;
 use super::{Ledger, record, text};
 
-// Audited against auth::routes, web_api::routes and file_routes. The dynamic
-// OpenAPI gate below catches documented additions missing from this table.
+// Audited against auth::routes, audit::routes, web_api::routes and file_routes.
+// The dynamic OpenAPI gate below catches documented additions missing from this table.
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/v1/namespaces/{namespace}/people/{person}"),
     (
@@ -31,6 +31,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "GET",
         "/v1/namespaces/{namespace}/agents/{agent}/session-start",
     ),
+    ("GET", "/v1/namespaces/{namespace}/audit-events"),
     ("GET", "/v1/namespaces/{namespace}/session-start"),
     ("GET", "/v1/namespaces/{namespace}/sign-ins"),
     ("GET", "/v1/namespaces/{namespace}/sign-ins/{sign_in}"),
