@@ -1883,7 +1883,11 @@ async fn credential_step_removing(
     let actor = auth.clone();
     let (method, path, body, token) = call;
     let is_oauth = path == "/oauth/token";
-    let link_mode = if path.ends_with("/disconnect") {
+    // First authorization_code exchange locks the account link FOR NO KEY UPDATE to serialize the live cap.
+    let is_first_code_exchange = is_oauth
+        && body.get("grant_type").and_then(Value::as_str) == Some("authorization_code")
+        && expected == StatusCode::OK;
+    let link_mode = if path.ends_with("/disconnect") || is_first_code_exchange {
         "FOR NO KEY UPDATE"
     } else {
         "FOR SHARE"
