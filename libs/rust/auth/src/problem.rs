@@ -17,12 +17,10 @@ use lorebay_http::{
     payload_too_large, prepend_problem_notice, server_internal, server_timeout,
     unsupported_media_type, validation_failed,
 };
-use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemDocument};
-use serde::Serialize;
+use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem};
 use serde::de::DeserializeOwned;
 use typed_builder::TypedBuilder;
 use url::Position;
-use utoipa::ToSchema;
 
 use crate::domain::access::AccessError;
 use crate::domain::authorization::AuthorizationError;
@@ -77,23 +75,16 @@ impl AuthProblem {
         } else {
             format!("{limit} tool connections")
         };
-        Self::builder()
-            .inner(
-                AuthProblemInner::builder()
-                    .problem(
-                        Problem::builder()
-                            .code(AGENT_SIGN_IN_TOO_MANY_CONNECTS)
-                            .detail(format!(
-                                "You've started {connections} this hour. \
-                                 Try again at {formatted_retry_at}."
-                            ))
-                            .retry_after(Some(retry_after))
-                            .build(),
-                    )
-                    .retry_at(Some(retry_at))
-                    .build(),
-            )
+        Problem::builder()
+            .code(AGENT_SIGN_IN_TOO_MANY_CONNECTS)
+            .detail(format!(
+                "You've started {connections} this hour. \
+                 Try again at {formatted_retry_at}."
+            ))
+            .retry_after(Some(retry_after))
+            .retry_at(Some(formatted_retry_at.into_boxed_str()))
             .build()
+            .into()
     }
 
     pub(crate) fn browser_only(state: &AuthState) -> Self {
@@ -115,51 +106,29 @@ impl AuthProblem {
 
     pub(crate) fn locked(retry_after: Duration, retry_at: ApiTime) -> Self {
         let formatted_retry_at = retry_at.0.to_rfc3339_opts(SecondsFormat::Millis, true);
-        Self::builder()
-            .inner(
-                AuthProblemInner::builder()
-                    .problem(
-                        Problem::builder()
-                            .code(SIGN_IN_LOCKED)
-                            .detail(format!(
-                                "Too many tries. Try again at {formatted_retry_at}."
-                            ))
-                            .retry_after(Some(retry_after))
-                            .build(),
-                    )
-                    .retry_at(Some(retry_at))
-                    .build(),
-            )
+        Problem::builder()
+            .code(SIGN_IN_LOCKED)
+            .detail(format!("Too many tries. Try again at {formatted_retry_at}."))
+            .retry_after(Some(retry_after))
+            .retry_at(Some(formatted_retry_at.into_boxed_str()))
             .build()
+            .into()
     }
 
     pub(crate) fn slug_taken(detail: impl Into<String>, suggestion: String) -> Self {
-        Self::builder()
-            .inner(
-                AuthProblemInner::builder()
-                    .problem(
-                        Problem::builder()
-                            .code(TENANT_SLUG_TAKEN)
-                            .detail(detail)
-                            .build(),
-                    )
-                    .retry_at(None)
-                    .suggestion(Some(suggestion))
-                    .build(),
-            )
+        Problem::builder()
+            .code(TENANT_SLUG_TAKEN)
+            .detail(detail)
+            .suggestion(Some(suggestion.into_boxed_str()))
             .build()
+            .into()
     }
 }
 
 impl From<Problem> for AuthProblem {
     fn from(problem: Problem) -> Self {
         Self::builder()
-            .inner(
-                AuthProblemInner::builder()
-                    .problem(problem)
-                    .retry_at(None)
-                    .build(),
-            )
+            .inner(AuthProblemInner::builder().problem(problem).build())
             .build()
     }
 }
@@ -345,18 +314,12 @@ impl From<SessionError> for AuthProblem {
 
 impl IntoResponse for AuthProblem {
     fn into_response(self) -> Response {
-        let AuthProblemInner {
-            problem,
-            retry_at,
-            suggestion,
-            notice,
-        } = *self.inner;
+        let AuthProblemInner { problem, notice } = *self.inner;
         let status =
             StatusCode::from_u16(problem.code.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         let delay = problem
             .retry_after
             .or((status == StatusCode::SERVICE_UNAVAILABLE).then_some(SECOND));
-        let has_extra_fields = retry_at.is_some() || suggestion.is_some();
         let document = if let Some(sentence) = notice.as_deref() {
             let mut rendered = problem.clone();
             prepend_problem_notice(&mut rendered, sentence);
@@ -364,13 +327,8 @@ impl IntoResponse for AuthProblem {
         } else {
             problem.document(ExitCodes::Include)
         };
-        let body = AuthProblemBody::builder()
-            .document(document)
-            .retry_at(retry_at)
-            .suggestion(suggestion)
-            .build();
         let mut response =
-            (status, [(header::CONTENT_TYPE, PROBLEM_JSON)], Json(body)).into_response();
+            (status, [(header::CONTENT_TYPE, PROBLEM_JSON)], Json(document)).into_response();
         if let Some(delay) = delay {
             let seconds = delay.as_nanos().div_ceil(SECOND.as_nanos()).max(1);
             if let Ok(value) = seconds.to_string().parse() {
@@ -382,12 +340,9 @@ impl IntoResponse for AuthProblem {
                 .headers_mut()
                 .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
-        // The shared renderer only carries the base problem fields.
-        if !has_extra_fields {
-            response.extensions_mut().insert(Box::new(problem));
-            if let Some(sentence) = notice {
-                response.extensions_mut().insert(ProblemNotice(sentence));
-            }
+        response.extensions_mut().insert(Box::new(problem));
+        if let Some(sentence) = notice {
+            response.extensions_mut().insert(ProblemNotice(sentence));
         }
         response
     }
@@ -641,24 +596,8 @@ const TENANT_SLUG_TAKEN: ErrorCode = ErrorCode {
 #[builder(field_defaults(setter(into)))]
 struct AuthProblemInner {
     problem: Problem,
-    retry_at: Option<ApiTime>,
-    #[builder(default = None)]
-    suggestion: Option<String>,
     #[builder(default = None)]
     notice: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct AuthProblemBody {
-    #[serde(flatten)]
-    document: ProblemDocument,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    retry_at: Option<ApiTime>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    suggestion: Option<String>,
 }
 
 fn account_deleted() -> Problem {

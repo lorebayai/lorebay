@@ -17,8 +17,8 @@ time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
 `hosted`. Hosted sign-in returns a live recorded session or creates one from an
 outside bearer token. First use needs the earliest timed `amr` entry or
 `auth_time` within the past 24 hours or up to 60 seconds ahead.
-`consent_request_routes()` exports Internal-only consent reads;
-`consent_decision_route()` supplies their POST at
+`consent_request_routes()` exports Internal-only consent reads, `link_routes()`
+the link read; `consent_decision_route()` supplies the consent POST at
 `/namespaces/{namespace}/sign-ins`, separately gated from connection reads.
 `cli_sign_in_routes()` serves Internal `GET`/`POST` device approval at
 `/me/device-requests/{user_code}` behind `cli_sign_in`. `oauth_routes()` serves
