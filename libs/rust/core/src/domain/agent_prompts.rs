@@ -352,7 +352,7 @@ fn extract_retry_context(
         result,
         checkpoint,
         &["last next step", "next step", "next"],
-        false,
+        Prefer::Checkpoint,
     )
     .or_else(|| {
         checkpoint
@@ -365,7 +365,7 @@ fn extract_retry_context(
         result,
         checkpoint,
         &["what it needs", "needs", "open"],
-        true,
+        Prefer::Result,
     )
     .or_else(|| {
         state_reason
@@ -377,11 +377,17 @@ fn extract_retry_context(
     (next_step, what_it_needs)
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Prefer {
+    Checkpoint,
+    Result,
+}
+
 fn latest_labeled_section(
     result: (&str, Option<DateTimeWithTimeZone>),
     checkpoint: Option<(&str, DateTimeWithTimeZone)>,
     labels: &[&str],
-    result_first: bool,
+    prefer: Prefer,
 ) -> Option<String> {
     let result_step = extract_labeled_section(result.0, labels);
     let checkpoint_step = checkpoint.and_then(|(text, _)| extract_labeled_section(text, labels));
@@ -389,17 +395,14 @@ fn latest_labeled_section(
         (Some(res_step), Some(cp_step)) => {
             let prefer_result = match (result.1, checkpoint.map(|(_, at)| at)) {
                 (Some(res_at), Some(cp_at)) => res_at >= cp_at,
-                _ => result_first,
+                _ => matches!(prefer, Prefer::Result),
             };
             Some(if prefer_result { res_step } else { cp_step })
         }
-        (res, cp) => {
-            if result_first {
-                res.or(cp)
-            } else {
-                cp.or(res)
-            }
-        }
+        (res, cp) => match prefer {
+            Prefer::Checkpoint => cp.or(res),
+            Prefer::Result => res.or(cp),
+        },
     }
 }
 

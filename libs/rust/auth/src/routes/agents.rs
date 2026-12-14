@@ -725,22 +725,6 @@ pub(crate) struct GetAgentQuery {
     sponsor: Option<String>,
 }
 
-#[expect(
-    dead_code,
-    reason = "used only by utoipa IntoParams; prompt extracts raw query pairs"
-)]
-#[derive(Clone, Debug, Default, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub(crate) struct GetAgentPromptQuery {
-    /// Prompt kind (`stop`, `follow_up`, `retry`, or `rename`).
-    #[param(required = true, inline, value_type = AgentPromptKind)]
-    kind: Option<String>,
-    /// Failed task ID or key; required when `kind` is `retry` and ignored otherwise.
-    task: Option<String>,
-    /// New agent name; required when `kind` is `rename` and ignored otherwise.
-    name: Option<String>,
-}
-
 #[utoipa::path(
     get,
     path = "/v1/namespaces/{namespace}/agents/{agent}",
@@ -799,7 +783,9 @@ pub(crate) async fn read(
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("agent" = String, Path, description = "The agent's ID or name"),
-        GetAgentPromptQuery,
+        ("kind" = inline(AgentPromptKind), Query, description = "Prompt kind (`stop`, `follow_up`, `retry`, or `rename`)."),
+        ("task" = Option<String>, Query, description = "Failed task ID or key; required when `kind` is `retry` and ignored otherwise."),
+        ("name" = Option<String>, Query, description = "New agent name; required when `kind` is `rename` and ignored otherwise."),
     ),
     responses(
         (status = 200, body = AgentPromptResponse),

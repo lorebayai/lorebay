@@ -660,19 +660,16 @@ async fn admit_intervening_space(
         ),
     )
     .await;
-    if response.starts_with("HTTP/1.1 202 ") {
-        let ok = json_call(
-            internal,
-            ("POST", &format!("/v1/namespaces/team/agents/{agent_id}/ok")),
-            sponsor_browser,
-            json!({"space": space_b_id}),
-            200,
-        )
-        .await;
-        assert_eq!(ok["state"], "active");
-    } else {
-        assert!(response.starts_with("HTTP/1.1 201 "), "{response}");
-    }
+    assert!(response.starts_with("HTTP/1.1 202 "), "{response}");
+    let ok = json_call(
+        internal,
+        ("POST", &format!("/v1/namespaces/team/agents/{agent_id}/ok")),
+        sponsor_browser,
+        json!({"space": space_b_id}),
+        200,
+    )
+    .await;
+    assert_eq!(ok["state"], "active");
     *policy.join.lock().unwrap() = Some(Allowance::Hold(vec![host.to_owned()]));
     (
         space_b_id,
