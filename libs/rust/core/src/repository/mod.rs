@@ -16,7 +16,9 @@ pub(crate) use person_request::{
 };
 pub(crate) use space::SpaceRepository;
 pub(crate) use space_slug::SpaceSlugRepository;
-pub(crate) use task::{TaskAfter, TaskListFilter, TaskRepository};
+pub(crate) use task::{
+    NamespaceTaskAfter, NamespaceTaskQuery, TaskAfter, TaskListFilter, TaskRepository,
+};
 pub(crate) use task_result::TaskResultRepository;
 pub(crate) use tenant::TenantRepository;
 pub(crate) use tenant_slug::TenantSlugRepository;

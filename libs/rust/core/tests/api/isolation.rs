@@ -4,7 +4,7 @@ use lorebay_core::{
     Caller, CheckpointContent, CreatedTask, NewTenant, PersonDetails, PersonGrantChanges,
     TaskInclude, TaskRead, TenantDetails, TenantKind, add_checkpoint, add_person,
     change_person_grants, create_tenant, delete_agent_file, delete_checkpoint, delete_task,
-    delete_tenant, person_by_id, read_task, tenants_by_id,
+    delete_tenant, list_namespace_tasks, person_by_id, read_task, tenants_by_id,
 };
 use sea_orm::TransactionTrait;
 use uuid::Uuid;
@@ -31,6 +31,13 @@ async fn isolation(fixture: &Fixture) {
     let other = other_tenant(fixture).await;
     let agent = fixture.agent_named(&other, "other-agent").await;
     let task = new_task(&fixture.state, &agent, "Other tenant task").await;
+    assert!(
+        list_namespace_tasks(&fixture.state, &fixture.person, page())
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
     let checkpoint = fixture
         .state
         .run_write(async |write| {

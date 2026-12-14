@@ -15,10 +15,10 @@ use lorebay_core::{
     SpaceInputError, SpaceRole, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind,
     TenantSlug, Write, WriteOperation, WriteScope, add_person, add_space_member, change_person,
     change_person_as, change_space, change_tenant, create_space_as_owner, create_tenant,
-    default_entitlements, delete_tenant, list_spaces, lock_tenant_for_rename, people_in_tenant,
-    person_by_id, read_namespace, read_role, read_space, release_tenant_slug_reservations,
-    remove_person, remove_person_as, resolve_space, tenant_slug_availability, tenants_by_id,
-    tenants_by_slug, tenants_without_creator,
+    default_entitlements, delete_tenant, list_namespace_tasks, list_spaces, lock_tenant_for_rename,
+    people_in_tenant, person_by_id, read_namespace, read_role, read_space,
+    release_tenant_slug_reservations, remove_person, remove_person_as, resolve_space,
+    tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
 };
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::RESERVED_WORDS;
@@ -1478,6 +1478,9 @@ async fn assert_removed_space_refused(
     .context("removed caller must not create a space")?;
     assert!(matches!(error, SpaceError::Tenant(TenantError::NotFound)));
     assert_eq!(error.code(), "not_found.generic");
+    assert!(
+        matches!(list_namespace_tasks(state, caller, page()).await, Err(e) if e.code() == "not_found.generic")
+    );
     let committed = records.lock().map_err(|e| anyhow::anyhow!("{e}"))?;
     assert_eq!(committed.len(), before);
     Ok(())
@@ -1935,6 +1938,9 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
     tx.commit().await?;
     assert!(
         matches!(list_spaces(state, person, page(), None).await, Err(e) if e.code() == missing)
+    );
+    assert!(
+        matches!(list_namespace_tasks(state, person, page()).await, Err(e) if e.code() == missing)
     );
     assert!(matches!(read_space(state, person, SPACE).await, Err(e) if e.code() == missing));
     read_space(state, &foreign, SPACE).await?;

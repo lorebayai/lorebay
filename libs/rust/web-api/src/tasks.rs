@@ -4,9 +4,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
     AgentFile, AgentFileRole, Checkpoint, CheckpointAdded, CheckpointContent, CreatedTask,
-    SpaceIdentity, TaskChanges, TaskFilters, TaskInclude, TaskKeyword, TaskRead, TaskResult,
-    TaskResultVersion, TaskState, TaskSummary, TaskTarget, TaskTitle, add_checkpoint, change_task,
-    claim_task, create_task, list_tasks, plan_task, read_outline, read_task,
+    NamespaceTaskSummary, SpaceIdentity, TaskChanges, TaskFilters, TaskInclude, TaskKeyword,
+    TaskRead, TaskResult, TaskResultVersion, TaskState, TaskSummary, TaskTarget, TaskTitle,
+    add_checkpoint, change_task, claim_task, create_task, list_namespace_tasks, list_tasks,
+    plan_task, read_outline, read_task,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -21,6 +22,14 @@ use crate::pagination::{api_page, page_options};
 use crate::problems::{ApiProblem, text_problem};
 use crate::spaces::SpacePath;
 use crate::times::{api_time, optional_time};
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct NamespaceTaskSummaryResponse {
+    space: TaskSpaceResponse,
+    #[serde(flatten)]
+    summary: TaskSummaryResponse,
+}
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -428,6 +437,17 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
     }
 }
 
+impl TryFrom<NamespaceTaskSummary> for NamespaceTaskSummaryResponse {
+    type Error = ApiProblem;
+
+    fn try_from(task: NamespaceTaskSummary) -> Result<Self, Self::Error> {
+        Ok(Self {
+            space: task.space.into(),
+            summary: task.summary.try_into()?,
+        })
+    }
+}
+
 impl From<SpaceIdentity> for TaskSpaceResponse {
     fn from(space: SpaceIdentity) -> Self {
         Self {
@@ -524,6 +544,38 @@ impl TryFrom<AgentFile> for AgentFileResponse {
             .completed_at(api_time(file.completed_at)?)
             .build())
     }
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/tasks",
+    operation_id = "list_namespace_tasks",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        PageQuery,
+    ),
+    responses(
+        (status = 200, body = Page<NamespaceTaskSummaryResponse>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended; agent_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "agent.no_space; agent.disconnected; agent.declined; agent.join_waiting; space.sponsor_removed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn list_namespace<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    page: PageQuery,
+) -> Result<Json<Page<NamespaceTaskSummaryResponse>>, ApiProblem> {
+    let page = list_namespace_tasks(state.library(), &caller, page_options(&page)).await?;
+    Ok(Json(api_page(page)?))
 }
 
 #[utoipa::path(
@@ -930,6 +982,7 @@ pub(crate) async fn cancel<S: WebApiState>(
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .route("/namespaces/{namespace}/tasks", get(list_namespace::<S>))
         .route(
             "/namespaces/{namespace}/spaces/{space}/tasks",
             get(list::<S>).post(create::<S>),

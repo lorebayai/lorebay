@@ -9,15 +9,13 @@ use uuid::Uuid;
 
 use crate::domain::stored::{valid_wire_time, wire_time};
 use crate::entity::space_person_request;
-use crate::repository::{
-    PersonRepository, WaitingAfter, WaitingRequestRepository, WaitingSelection,
-};
+use crate::repository::{WaitingAfter, WaitingRequestRepository, WaitingSelection};
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests};
-use super::space_access::SpaceAccessError;
+use super::space_access::check_active_person;
 use super::time::now_millis;
 use super::{PageOptions, PersonRequestError, PersonRequestListItem};
 
@@ -101,7 +99,7 @@ pub async fn count_waiting_requests(
     caller.person()?;
     state
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {
-            check_waiting_person(handle, caller).await?;
+            check_active_person(handle, caller).await?;
             Ok(
                 count_waiting_requests_in_spaces(handle.transaction(), caller)
                     .await?
@@ -124,24 +122,6 @@ pub(crate) async fn count_waiting_requests_in_spaces(
         .build()
         .counts()
         .await?)
-}
-
-pub(super) async fn check_waiting_person(
-    handle: OperationHandle<'_>,
-    caller: &Caller,
-) -> Result<(), PersonRequestError> {
-    handle
-        .check_live_tenant(&caller.tenant_id)
-        .await
-        .map_err(SpaceAccessError::from)?;
-    PersonRepository::builder()
-        .connection(handle.transaction())
-        .build()
-        .by_id(&caller.tenant_id, caller.person_id())
-        .await?
-        .filter(|person| person.removed_at.is_none())
-        .ok_or(PersonRequestError::NotFound)?;
-    Ok(())
 }
 
 pub async fn list_waiting_requests(
@@ -193,7 +173,7 @@ pub async fn list_waiting_requests(
     };
     state
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {
-            check_waiting_person(handle, caller).await?;
+            check_active_person(handle, caller).await?;
             waiting_page(
                 handle,
                 caller,
