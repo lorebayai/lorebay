@@ -1,5 +1,5 @@
 use std::sync::mpsc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use anyhow::Result;
 use lorebay_core::{
@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::STARTUP_TIMEOUT;
 use crate::helpers::{
     Fixture, WriteBoundary, seed_library, settings_starter, sign_in, start_then_stop,
     wait_for_database_lock_waiters,
@@ -133,7 +134,7 @@ async fn concurrent_starts_insert_one_settings_row_after_migration() -> Result<(
         )
     });
     for _ in 0..2 {
-        received.recv_timeout(Duration::from_secs(10))??;
+        received.recv_timeout(STARTUP_TIMEOUT)??;
     }
     let gate = block_initializers(&database).await?;
     for (release, _) in &starting {
@@ -147,7 +148,7 @@ async fn concurrent_starts_insert_one_settings_row_after_migration() -> Result<(
     assert!(starting.iter().all(|(_, task)| !task.is_finished()));
     gate.rollback().await?;
     for _ in 0..2 {
-        received.recv_timeout(Duration::from_secs(10))??;
+        received.recv_timeout(STARTUP_TIMEOUT)??;
     }
     for (_, task) in starting {
         task.join()

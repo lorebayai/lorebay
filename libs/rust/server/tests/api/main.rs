@@ -13,6 +13,7 @@ use listeners::{configure, request, request_headers, serve};
 
 const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 mod audit_events;
 mod auth_boundary;

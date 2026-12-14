@@ -29,10 +29,11 @@ use tokio::time::{Instant, sleep, timeout};
 use url::{Position, Url};
 use uuid::Uuid;
 
+use crate::STARTUP_TIMEOUT;
 use crate::auth_boundary::{mounted_body, mounted_upload};
 use crate::helpers::{
     ConfigurableReadPolicy, Fixture, ReadPause, browser_session, host_job, join_space_agent,
-    json_call, mcp_tool_call, oauth_agent_connection, seed_library, sign_in_config,
+    json_call, mcp_tool_call, oauth_agent_connection, seed_library, sign_in_with,
     users_file_builder, write_users_file,
 };
 use crate::listeners::{configure, request_headers, serve};
@@ -115,7 +116,6 @@ pub async fn start_audited_server() -> AuditedWorld {
         "users.json",
         &["alice", "bob", "carol", "dave"],
     ));
-    let [alice, bob, carol, dave] = sign_in_users(&fixture.config).await;
     let pause = Arc::new(ReadPause::default());
     let policy = Arc::new(
         ConfigurableReadPolicy::new(
@@ -128,6 +128,7 @@ pub async fn start_audited_server() -> AuditedWorld {
     );
     let (serving, public, internal, auth, web_caller) =
         serve_with_auth(&fixture.config, policy.clone()).await;
+    let [alice, bob, carol, dave] = sign_in_users(&auth).await;
     let ns = json_get(internal, "/v1/namespaces/team", &alice).await;
     let people = json_get(internal, "/v1/namespaces/team/people", &alice).await;
     let [alice_id, bob_id, carol_id, dave_id] =
@@ -186,16 +187,19 @@ async fn serve_with_auth(
             )]),
     )
     .await;
-    let (auth, web_caller) = timeout(WAIT_TIMEOUT, receive_auth).await.unwrap().unwrap();
+    let (auth, web_caller) = timeout(STARTUP_TIMEOUT, receive_auth)
+        .await
+        .unwrap()
+        .unwrap();
     (serving, public.unwrap(), internal, auth, web_caller)
 }
 
-async fn sign_in_users(config: &ServerConfig) -> [String; 4] {
+async fn sign_in_users(auth: &AuthState) -> [String; 4] {
     [
-        sign_in_config(config.clone(), "alice").await.unwrap(),
-        sign_in_config(config.clone(), "bob").await.unwrap(),
-        sign_in_config(config.clone(), "carol").await.unwrap(),
-        sign_in_config(config.clone(), "dave").await.unwrap(),
+        sign_in_with(auth, "alice").await.unwrap(),
+        sign_in_with(auth, "bob").await.unwrap(),
+        sign_in_with(auth, "carol").await.unwrap(),
+        sign_in_with(auth, "dave").await.unwrap(),
     ]
 }
 

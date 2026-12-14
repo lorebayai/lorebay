@@ -55,6 +55,7 @@ use tracing_subscriber::{Layer, registry::LookupSpan};
 use url::{Position, Url, form_urlencoded};
 use uuid::Uuid;
 
+use crate::STARTUP_TIMEOUT;
 use crate::helpers::{
     Commit, Fixture, RecordingAccountMap, Records, TestUsersFileAccountMap, WriteBoundary,
     assert_sqlite_busy, host_job, observed_library, public_listener, recording_library,
@@ -260,8 +261,8 @@ pub(super) async fn with_mounted_users(
             .with_subscriber(dispatch),
     );
     let result = async {
-        let (auth, parts) = receive_auth.await?;
-        let (public, internal, _) = timeout(Duration::from_secs(10), listening).await??;
+        let (auth, parts) = timeout(STARTUP_TIMEOUT, receive_auth).await??;
+        let (public, internal, _) = timeout(STARTUP_TIMEOUT, listening).await??;
         let public = public.context("Public listener missing")?;
         run(Mounted {
             auth,
