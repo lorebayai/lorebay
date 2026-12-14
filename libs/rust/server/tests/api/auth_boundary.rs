@@ -1665,6 +1665,9 @@ async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() 
             .finish_write(transaction, &outcome.records)
             .await?;
         syncing.await??;
+        assert_eq!(outcome.value.tenant_id, original.tenant_id);
+        assert_eq!(outcome.value.id, original.id);
+        assert_eq!(outcome.value.name, original.name);
         assert!(outcome.value.created_at >= original.created_at);
         assert_eq!(
             active_synced_person_created_at(&auth, &original).await?,
