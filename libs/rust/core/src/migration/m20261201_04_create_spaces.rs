@@ -98,6 +98,7 @@ fn member() -> TableCreateStatement {
             Expr::col(Member::State).is_in(["active", "pending", "declined", "removed"]),
         ))
         .col(text(Member::Role))
+        .col(timestamp_with_time_zone_null(Member::AdmittedAt))
         .col(timestamp_with_time_zone_null(Member::RemovedAt))
         .col(text_null(Member::RemovedCause))
         .col(text_null(Member::RemovedActorName))

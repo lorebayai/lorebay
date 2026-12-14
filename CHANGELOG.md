@@ -769,8 +769,9 @@ that depends on a crate under `libs/rust/` can observe.
   warn and are ignored unless the Host registers the surface.
 - **Breaking:** `lorebay_core::migrations()` and `lorebay_auth::migrations()`
   fold `m20261212_10_agent_departures`, `m20261213_01_agent_sign_in_index`,
-  `m20261213_02_agent_sign_in_ended_at_idx` and
-  `m20261214_11_person_name_folded` into their create migrations;
+  `m20261213_02_agent_sign_in_ended_at_idx`,
+  `m20261214_01_member_admitted_at` and `m20261214_11_person_name_folded` into
+  their create migrations;
   databases recording those versions refuse startup. The first OSS migration
   creates Postgres extension `pg_trgm`, requiring extension privileges in the
   target schema.

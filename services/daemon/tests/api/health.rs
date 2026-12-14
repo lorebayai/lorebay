@@ -494,7 +494,7 @@ async fn assert_migration_histories(path: &Path) {
 }
 
 fn expected_migrations() -> Vec<String> {
-    let mut expected = [
+    [
         "01_create_tenancy",
         "02_create_accounts",
         "03_create_agents",
@@ -514,9 +514,7 @@ fn expected_migrations() -> Vec<String> {
         "18_create_server",
     ]
     .map(|suffix| format!("m20261201_{suffix}"))
-    .to_vec();
-    expected.push("m20261214_01_member_admitted_at".to_owned());
-    expected
+    .to_vec()
 }
 
 async fn write_migration_histories(directory: &Path, histories: &[(&str, &str)]) {
