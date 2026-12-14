@@ -63,7 +63,6 @@ function goalMark(goal?: GoalListGoal) {
 }
 const aliases: Readonly<Record<string, string>> = {
   filtered: "search",
-  "private-confirm": "owner-join",
   join: "open-space",
   phone: "default",
 };
