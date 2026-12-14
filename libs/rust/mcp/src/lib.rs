@@ -583,10 +583,7 @@ async fn serve(state: &McpState, mut request: Request) -> Response {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        let host = &state.library.settings().server_name;
-        notice.map_or_else(timeout_response, |notice| {
-            timeout_notice_response(host, notice)
-        })
+        notice.map_or_else(timeout_response, timeout_notice_response)
     } else {
         response
     }

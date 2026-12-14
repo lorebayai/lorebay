@@ -19,7 +19,7 @@ async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
     let path = format!("{}/knowledge", namespace_space_path(server.space_id()));
     let mut arguments = json!({"space_id":server.space_id(), "page_size":1});
     let first = call(&server, &agent, "list_knowledge", arguments.clone()).await;
-    let web = list_page(&server, &person, &path, &[("limit", "1")]).await;
+    let web = list_page(&server, &agent, &path, &[("limit", "1")]).await;
     assert_eq!(
         (&first["data"], &first["meta"]["next_cursor"]),
         (&web["items"], &web["next_cursor"])
@@ -41,7 +41,7 @@ async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
         json!({"space_id":server.space_id(), "prefix":"Team/"}),
     )
     .await;
-    let web = list_page(&server, &person, &path, &[("prefix", "Team/")]).await;
+    let web = list_page(&server, &agent, &path, &[("prefix", "Team/")]).await;
     assert_eq!(
         (&nested["data"], &nested["meta"]["next_cursor"]),
         (&web["items"], &web["next_cursor"])

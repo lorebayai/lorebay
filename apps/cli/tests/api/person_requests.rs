@@ -135,7 +135,7 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
 }
 
 #[tokio::test]
-async fn person_request_change_proposes_old_version_as_rollback() {
+async fn person_request_change_proposes_prior_version_as_rollback() {
     for name in [
         "guide#review.md",
         "guides/.#K-1",
@@ -178,9 +178,9 @@ async fn person_request_change_proposes_old_version_as_rollback() {
         )
         .await;
         contributor(&server, &space).await;
-        let (old, person_request) =
+        let (prior, person_request) =
             propose_rollback(&server, &space, current["path"].as_str().unwrap()).await;
-        assert_proposal_snapshot(&person_request, &old, &current);
+        assert_proposal_snapshot(&person_request, &prior, &current);
         assert_eq!(
             show_entry(&server, &space, &knowledge_key(1)).await,
             current
@@ -189,8 +189,8 @@ async fn person_request_change_proposes_old_version_as_rollback() {
         let restored = show_entry(&server, &space, &knowledge_key(1)).await;
         assert_eq!(restored["version"], 4);
         assert_eq!(restored["path"], name);
-        assert_eq!(restored["summary"], old["summary"]);
-        assert_eq!(restored["content"], old["content"]);
+        assert_eq!(restored["summary"], prior["summary"]);
+        assert_eq!(restored["content"], prior["content"]);
         assert_eq!(
             read_entry_version(&server, &space, &knowledge_key(1), 3).await,
             current
@@ -641,7 +641,7 @@ async fn person_request_approve_fails_with_server_error_when_contributor_approve
     );
 }
 
-fn assert_proposal_snapshot(person_request: &Value, old: &Value, current: &Value) {
+fn assert_proposal_snapshot(person_request: &Value, prior: &Value, current: &Value) {
     assert_eq!(person_request["status"], "pending");
     assert_eq!(person_request["proposals"][0]["action"], "change");
     assert_eq!(
@@ -651,11 +651,11 @@ fn assert_proposal_snapshot(person_request: &Value, old: &Value, current: &Value
     assert_eq!(person_request["proposals"][0]["new_path"], Value::Null);
     assert_eq!(
         person_request["proposals"][0]["new_summary"],
-        old["summary"]
+        prior["summary"]
     );
     assert_eq!(
         person_request["proposals"][0]["new_content"],
-        old["content"]
+        prior["content"]
     );
     assert_eq!(
         person_request["proposals"][0]["base_version"],

@@ -113,8 +113,8 @@ async fn journal_reapply_restores_a_lost_erasure() {
     let wrapped = wrapped_version_key(&fixture, &keys, &scopes).await;
     let second = scope();
     let erasures = version_erasures(&scopes, second);
-    let old = database_now(&fixture.db.database).await - Duration::from_secs(60);
-    set_mark(&fixture.db.database, old).await;
+    let prior = database_now(&fixture.db.database).await - Duration::from_secs(60);
+    set_mark(&fixture.db.database, prior).await;
     let parts = parts();
     let (record, original_time) = erase_and_lose(
         &fixture,
@@ -130,12 +130,12 @@ async fn journal_reapply_restores_a_lost_erasure() {
         .unwrap()
         .entries
         .remove(0);
-    set_mark(&fixture.db.database, old).await;
+    set_mark(&fixture.db.database, prior).await;
     keys.for_read(&chain(&scopes)).await.unwrap();
     let deleter = journal_store(&service, None, Some(&bucket)).await;
     deleter.delete(&entry.name).await.unwrap();
     assert_eq!(store.list_journal("", None).await.unwrap().entries.len(), 1);
-    assert_unregistered_replay_is_refused(&fixture, &*store, old).await;
+    assert_unregistered_replay_is_refused(&fixture, &*store, prior).await;
     assert_eq!(
         reapply_journal(&fixture.db.runtime, &*store, &fixture.registry)
             .await
@@ -148,8 +148,8 @@ async fn journal_reapply_restores_a_lost_erasure() {
     };
     assert_eq!(erased, version);
     assert_replayed(&fixture, &record, &erasures, original_time, &parts).await;
-    assert_mark_advanced(&fixture.db.database, old).await;
-    assert_replay_is_idempotent(&fixture, &*store, old).await;
+    assert_mark_advanced(&fixture.db.database, prior).await;
+    assert_replay_is_idempotent(&fixture, &*store, prior).await;
     fixture.db.close().await;
 }
 
@@ -164,20 +164,20 @@ async fn journal_mark_older_than_41_days_is_refused() {
         .await
         .unwrap();
     lose_entry(&fixture.db.database, &record, &[(erased, None)]).await;
-    let old = database_now(&fixture.db.database).await - 41 * DAY - Duration::from_secs(60);
-    set_mark(&fixture.db.database, old).await;
+    let aged = database_now(&fixture.db.database).await - 41 * DAY - Duration::from_secs(60);
+    set_mark(&fixture.db.database, aged).await;
     let error = reapply_journal(&fixture.db.runtime, &*store, &fixture.registry)
         .await
         .unwrap_err();
-    let StorageError::JournalMarkTooOld { mark: refused } = error else {
+    let StorageError::JournalMarkExpired { mark: refused } = error else {
         panic!("{error:?}")
     };
-    assert_eq!(refused, old);
+    assert_eq!(refused, aged);
     assert_eq!(
         count(&fixture.db.database, "erasure_entries", None).await,
         0
     );
-    assert_eq!(mark(&fixture.db.database).await, old);
+    assert_eq!(mark(&fixture.db.database).await, aged);
     set_mark(
         &fixture.db.database,
         database_now(&fixture.db.database).await - 40 * DAY,
@@ -216,8 +216,8 @@ async fn journal_bucket_without_compliance_lock_offers_no_journal() {
         store.list_journal("", None).await,
         Err(StorageError::Unsupported(_))
     ));
-    let old = database_now(&fixture.db.database).await - Duration::from_secs(60);
-    set_mark(&fixture.db.database, old).await;
+    let prior = database_now(&fixture.db.database).await - Duration::from_secs(60);
+    set_mark(&fixture.db.database, prior).await;
     let record = fixture.erase(scope(), PurgeClass::Hour).await;
     journal_entry(&fixture.db.runtime, &*store, &record)
         .await
@@ -228,7 +228,7 @@ async fn journal_bucket_without_compliance_lock_offers_no_journal() {
         .await;
     until(async || purged(&fixture.db.database, record.tombstone_ids[0]).await).await;
     runner.stop().await;
-    assert_mark_advanced(&fixture.db.database, old).await;
+    assert_mark_advanced(&fixture.db.database, prior).await;
     let ancient = database_now(&fixture.db.database).await - 50 * DAY;
     set_mark(&fixture.db.database, ancient).await;
     assert_eq!(
@@ -475,15 +475,15 @@ async fn key_row(db: &DatabaseConnection, scope: Scope) -> QueryResult {
     .unwrap()
 }
 
-async fn assert_mark_advanced(db: &DatabaseConnection, old: SystemTime) {
+async fn assert_mark_advanced(db: &DatabaseConnection, prior: SystemTime) {
     let current = mark(db).await;
-    assert!(current > old);
+    assert!(current > prior);
     assert!(current <= database_now(db).await - MARK_LAG);
 }
 
-async fn assert_replay_is_idempotent(fixture: &Fixture, store: &dyn BlobStore, old: SystemTime) {
+async fn assert_replay_is_idempotent(fixture: &Fixture, store: &dyn BlobStore, prior: SystemTime) {
     let before = mark(&fixture.db.database).await;
-    set_mark(&fixture.db.database, old).await;
+    set_mark(&fixture.db.database, prior).await;
     assert_eq!(
         reapply_journal(&fixture.db.runtime, store, &fixture.registry)
             .await
@@ -523,7 +523,7 @@ async fn erase_and_lose(
 async fn assert_unregistered_replay_is_refused(
     fixture: &Fixture,
     store: &dyn BlobStore,
-    old: SystemTime,
+    prior: SystemTime,
 ) {
     for (functions, expected) in [
         (
@@ -552,7 +552,7 @@ async fn assert_unregistered_replay_is_refused(
             0
         );
         assert_eq!(count(&fixture.db.database, "purge_rows", None).await, 0);
-        assert_eq!(mark(&fixture.db.database).await, old);
+        assert_eq!(mark(&fixture.db.database).await, prior);
         assert!(fixture.records.replayed.lock().unwrap().is_empty());
     }
 }

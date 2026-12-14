@@ -348,7 +348,7 @@ async fn key_is_not_made_under_an_erased_scope() {
     keys.for_write(&chain(&sibling)).await.unwrap();
     keys.for_read(&chain(&sibling)).await.unwrap();
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
-    assert_tombstone_refuses_old_key(&fixture, &keys, &scopes, wrapped).await;
+    assert_tombstone_refuses_prior_key(&fixture, &keys, &scopes, wrapped).await;
     let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
     let (_directory, blobs) = local_store("lorebay").await;
     let job = PurgeJob::new(
@@ -454,7 +454,7 @@ async fn assert_erased_root_evicts_cache(
     };
     assert_eq!(scope, root);
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
-    // Restoring an old database image is the only way to expose an incorrectly retained cached key.
+    // Restoring an earlier database image is the only way to expose an incorrectly retained cached key.
     let tx = write_tx(&fixture.database).await;
     tx.execute(
         Query::update()
@@ -723,7 +723,7 @@ async fn stored_wrap(fixture: &KeyDatabase, scope: Scope) -> Option<Vec<u8>> {
 }
 
 #[expect(clippy::panic, reason = "unexpected key releases fail the scenario")]
-async fn assert_tombstone_refuses_old_key(
+async fn assert_tombstone_refuses_prior_key(
     fixture: &KeyDatabase,
     keys: &ScopeKeys,
     scopes: &[Scope],
@@ -889,7 +889,7 @@ async fn key_creation_rechecks_ancestor_tombstones_in_write() {
     let scopes = version_scopes();
     let keys = ScopeKeys::new(fixture.runtime.clone(), fixture.provider(), clock.clone());
     keys.for_write(&chain(&scopes)).await.unwrap();
-    let old = stored_wrap(&fixture, scopes[1]).await;
+    let prior = stored_wrap(&fixture, scopes[1]).await;
     let gate = Gate::new();
     let provider = Arc::new(CountingProvider {
         gate: Some(gate.clone()),
@@ -906,7 +906,7 @@ async fn key_creation_rechecks_ancestor_tombstones_in_write() {
     tx.execute(
         Query::update()
             .table(Alias::new("scope_keys"))
-            .value(Alias::new("wrapped_key"), old)
+            .value(Alias::new("wrapped_key"), prior)
             .and_where(Expr::col(Alias::new("scope_id")).eq(scopes[1].id)),
     )
     .await

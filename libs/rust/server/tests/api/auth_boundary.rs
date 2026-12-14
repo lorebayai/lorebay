@@ -2120,8 +2120,8 @@ async fn race_paused_refresh_with_rotation(
     )
     .await;
     if timing == RotationTiming::PastWindow && winner.is_ok() {
-        let old = refresh.as_str().context("missing refresh str")?;
-        age_rotated_at(auth, old).await?;
+        let prior = refresh.as_str().context("missing refresh str")?;
+        age_rotated_at(auth, prior).await?;
     }
     let _ = release.send(());
     let resumed = spawn_blocking(move || {
@@ -2982,7 +2982,8 @@ fn assert_mounted_mcp_tenant_refusal(response: &str) {
             "title": "Not found",
             "status": 404,
             "code": "not_found.generic",
-            "errors": []
+            "detail": "The path doesn't exist or you don't have access.",
+            "exit_code": 4
         }),
     );
 }

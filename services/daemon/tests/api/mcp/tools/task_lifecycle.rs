@@ -179,7 +179,7 @@ async fn claim_task_moves_planned_task_and_release_restores_planner() {
 }
 
 #[tokio::test]
-async fn claim_task_takes_over_and_old_holder_completes_upload() {
+async fn claim_task_takes_over_and_prior_holder_completes_upload() {
     let (server, person, agent) = tasks::setup().await;
     let peer = authorize_for(&server, &person, "Continuing agent").await;
     let task = call(

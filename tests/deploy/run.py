@@ -213,7 +213,7 @@ class Suite:
                 timeout=5,
             )
             if result.returncode == 0:
-                require(json.loads(result.stdout)["data"] == "ok", "Unexpected readiness response")
+                require(json.loads(result.stdout)["status"] == "ok", "Unexpected readiness response")
                 return
             time.sleep(1)
         raise RuntimeError("HTTPS readiness did not arrive")
@@ -1349,7 +1349,7 @@ class Suite:
             time.sleep(1)
         require(result.returncode == 0, "Alpine archive readiness failed")
         result = self.execute(name, "curl", "-fsS", "http://127.0.0.1:8080/readyz")
-        require(json.loads(result.stdout)["data"] == "ok", "Alpine HTTP readiness failed")
+        require(json.loads(result.stdout)["status"] == "ok", "Alpine HTTP readiness failed")
         client = self.container("archive-journeys", self.client_image, "--network", "container:" + name)
         self.prepare_client(client)
         self.drive("journeys", client=client, origin="http://127.0.0.1:8080", journey_people=self.journey_people)

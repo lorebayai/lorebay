@@ -35,8 +35,8 @@ Call `publish` inside the write transaction and `drain` with `Duration::ZERO`
 after commit. Each call to `drain` waits for delivery to the bus through its
 original cutoff. Cancelling the call allows a claim already in progress to
 finish and leaves later claims for another drain. Register `LiveOutboxJob`
-on work processes to drain rows at least one second old once per second.
-`announce` and `wake` deliver presence and wake messages directly.
+on work processes to drain rows created at least one second ago, once per
+second. `announce` and `wake` deliver presence and wake messages directly.
 
 Start one `Hub` per serving process with the bus and local `EventWake`.
 Startup waits for the subscription and returns an error if stopped first.
@@ -50,5 +50,5 @@ for any number of switcher spaces in the resync.
 To turn Core events into scoped hints, construct `LiveHintConsumer` with the
 bus and the event kinds and schema versions it reads. Register its position
 before accepting writes and run it with `LogConsumerJob`.
-When the oldest pending event is more than one second old, the consumer
+When the oldest pending event is past one second, the consumer
 skips to the log head and resyncs all authorized stream scopes.

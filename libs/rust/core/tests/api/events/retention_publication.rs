@@ -20,9 +20,9 @@ use super::{empty_log, ids, park_unsupported, replay_recorder};
 async fn retention_keeps_source_until_live_publication_recovers() {
     on_both_backends(async |db| {
         let now = Utc::now();
-        let old = now - TimeDelta::days(100);
-        let floor = append_background(db, old).await;
-        let target = scoped_event(old);
+        let aged = now - TimeDelta::days(100);
+        let floor = append_background(db, aged).await;
+        let target = scoped_event(aged);
         let fresh = event(KIND, now);
         let pause = Arc::new(CommitPause::new(CommitResult::Fail));
         let first = Arc::new(Recorder {
@@ -63,9 +63,9 @@ async fn retention_keeps_source_until_live_publication_recovers() {
 async fn retention_keeps_source_until_final_parked_publication_recovers() {
     on_both_backends(async |db| {
         let now = Utc::now();
-        let old = now - TimeDelta::days(100);
-        append_background(db, old).await;
-        let mut target = scoped_event(old);
+        let aged = now - TimeDelta::days(100);
+        append_background(db, aged).await;
+        let mut target = scoped_event(aged);
         target.schema_version = 2;
         let fresh = event(KIND, now);
         let first = Arc::new(Recorder::new("parked_replay", 907));
@@ -73,7 +73,7 @@ async fn retention_keeps_source_until_final_parked_publication_recovers() {
         append(&db.database, &empty_log(), &[target.clone(), fresh.clone()])
             .await
             .unwrap();
-        let original = start_at(db, first, old).await;
+        let original = start_at(db, first, aged).await;
         assert!(
             wait_effects(db, "parked_replay", 1).await,
             "the consumer parks the old event and applies the later event"
@@ -85,16 +85,16 @@ async fn retention_keeps_source_until_final_parked_publication_recovers() {
             pause: Some(pause.clone()),
             ..replay_recorder()
         });
-        let runner = start_at(db, replay, old).await;
+        let runner = start_at(db, replay, aged).await;
         let reached = pause.reached().await;
         pause.stop(runner).await;
         assert!(
-            reached && applied_park(db, target.id, old).await,
+            reached && applied_park(db, target.id, aged).await,
             "parked completion is old enough for cleanup and its publication is interrupted"
         );
         assert!(
             retained(db, now, &[target.id, fresh.id]).await
-                && applied_park(db, target.id, old).await,
+                && applied_park(db, target.id, aged).await,
             "retention holds both the source and completed park while final publication is pending"
         );
         let sentinel = recover(db, replay_recorder(), &target).await;
@@ -113,9 +113,9 @@ async fn retention_keeps_source_until_final_parked_publication_recovers() {
 async fn live_publication_retries_without_restarting_or_blocking_later_work() {
     on_both_backends(async |db| {
         let now = Utc::now();
-        let old = now - TimeDelta::days(100);
-        let floor = append_background(db, old).await;
-        let mut target = scoped_event(old);
+        let aged = now - TimeDelta::days(100);
+        let floor = append_background(db, aged).await;
+        let mut target = scoped_event(aged);
         target.recipients = vec![Uuid::from_u128(10), Uuid::from_u128(20)];
         let recent = event(KIND, now);
         let pause = Arc::new(CommitPause::new(CommitResult::FailFirst));
@@ -127,7 +127,7 @@ async fn live_publication_retries_without_restarting_or_blocking_later_work() {
             ..Recorder::new("recover_live", 925)
         });
         register(db, consumer.clone()).await;
-        let (runner, finished) = start_observed_at(db, consumer, old).await;
+        let (runner, finished) = start_observed_at(db, consumer, aged).await;
         append(&db.database, &empty_log(), from_ref(&target))
             .await
             .unwrap();
@@ -232,13 +232,13 @@ async fn takeover_retries_publication_before_applying_fresh_work() {
         let failed_twice = pause.resync_failed().await && pause.resync_failed().await;
         let no_fresh_effect = db.effects("recover_successor").await.unwrap().is_empty();
         pause.allow_resync();
-        let old_scope = timeout(RECOVERY_WAIT, received.recv()).await
+        let prior_scope = timeout(RECOVERY_WAIT, received.recv()).await
             .is_ok_and(|value| value == Some(vec![scope(&target)]));
         let continued = wait_effects(db, "recover_successor", 1).await;
         let restarted = timeout(Duration::ZERO, finished.notified()).await.is_ok();
         runner.stop().await;
         assert!(
-            failed_twice && no_fresh_effect && old_scope && continued && !restarted,
+            failed_twice && no_fresh_effect && prior_scope && continued && !restarted,
             "the successor retries under one epoch and resyncs the inherited scope before applying the committed fresh event"
         );
     })
@@ -269,14 +269,14 @@ async fn takeover_recovers_inherited_park_before_replay_or_fresh_effects() {
         let no_later_effects = db.effects("park_takeover_successor").await.unwrap().is_empty();
         let pending = parked_events(db.database.connection(), "parked_replay").await.unwrap();
         pause.allow_resync();
-        let old_scope = timeout(RECOVERY_WAIT, received.recv()).await
+        let prior_scope = timeout(RECOVERY_WAIT, received.recv()).await
             .is_ok_and(|value| value == Some(vec![scope(&target)]));
         let continued = wait_effects(db, "park_takeover_successor", 2).await;
         let restarted = timeout(Duration::ZERO, finished.notified()).await.is_ok();
         runner.stop().await;
         let effects = db.effects("park_takeover_successor").await.unwrap();
         assert!(
-            failed_twice && no_later_effects && old_scope && !restarted
+            failed_twice && no_later_effects && prior_scope && !restarted
                 && matches!(pending.as_slice(), [row] if row.attempts == 0 && row.applied_at.is_none()),
             "inherited replay publication gates all new effects without restarting the successor or counting a failed application"
         );
@@ -314,16 +314,16 @@ async fn leave_partial_park_unpublished(
 async fn parked_publication_recovers_partial_and_final_gaps_in_one_lease() {
     on_both_backends(async |db| {
         let now = Utc::now();
-        let old = now - TimeDelta::days(100);
-        let complete = replay_input(old, false);
-        let partial = replay_input(old, true);
+        let aged = now - TimeDelta::days(100);
+        let complete = replay_input(aged, false);
+        let partial = replay_input(aged, true);
         let fresh = event(KIND, now);
         park_both(db, [&complete, &partial], &fresh).await;
 
         let (resyncs, mut received) = unbounded_channel();
         let pause = Arc::new(CommitPause::new(CommitResult::Fail));
         let consumer = blocked_replay(&partial, pause.clone(), resyncs);
-        let (runner, finished) = start_observed_at(db, Arc::new(consumer), old).await;
+        let (runner, finished) = start_observed_at(db, Arc::new(consumer), aged).await;
         drain_while_publishing(db, &pause).await;
         assert!(
             pause.resync_failed().await,
@@ -402,8 +402,8 @@ async fn park_both(db: &EventsDatabase, parked: [&Event; 2], fresh: &Event) {
     );
 }
 
-fn replay_input(old: DateTime<Utc>, fan_out: bool) -> Event {
-    let mut event = scoped_event(old);
+fn replay_input(aged: DateTime<Utc>, fan_out: bool) -> Event {
+    let mut event = scoped_event(aged);
     event.schema_version = 2;
     if fan_out {
         event.recipients = vec![Uuid::from_u128(10), Uuid::from_u128(20)];
@@ -472,8 +472,8 @@ fn scope(event: &Event) -> Scope {
     (event.tenant_id.unwrap(), event.refs.space_id)
 }
 
-async fn append_background(db: &EventsDatabase, old: DateTime<Utc>) -> Uuid {
-    let background: Vec<_> = (0..150).map(|_| event(KIND, old)).collect();
+async fn append_background(db: &EventsDatabase, aged: DateTime<Utc>) -> Uuid {
+    let background: Vec<_> = (0..150).map(|_| event(KIND, aged)).collect();
     append(&db.database, &empty_log(), &background)
         .await
         .unwrap();

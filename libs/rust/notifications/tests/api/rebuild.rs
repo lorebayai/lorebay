@@ -58,7 +58,7 @@ async fn rebuild_rewrites_inbox_without_email() -> Result<()> {
             None,
         )?;
         let worker = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
-        let (old, mut ends) = run_observed(db, active).await?;
+        let (retired, mut ends) = run_observed(db, active).await?;
         let before = read_before_rebuild(db, &fixture, &notifier, &applied).await?;
 
         let building = fixture.rebuild(db).await?;
@@ -81,7 +81,7 @@ async fn rebuild_rewrites_inbox_without_email() -> Result<()> {
         let fourth = append_positioned(&db.database, &fixture.events[3..]).await?;
         assert_fenced(db, ends, &fourth[0], building.name(), &notifier).await?;
         rebuilding.stop().await;
-        old.stop().await;
+        retired.stop().await;
         worker.stop().await;
         assert_cleaned_up(db, &fixture, &before).await
     })
@@ -776,7 +776,7 @@ async fn assert_fenced(
         "the switched instance owes one email for a later event"
     );
     assert!(
-        position(db, &old_consumer()).await? < Some(fourth.position)
+        position(db, &retired_consumer()).await? < Some(fourth.position)
             && !stored_events(db, 1).await?.contains(&fourth.id),
         "the retired instance writes nothing for a later event"
     );
@@ -834,8 +834,13 @@ fn scheduling_settings(directory: Directory, clock: Arc<TestClock>) -> PipelineS
 async fn sweep_retired(db: &TestDatabase, fixture: &Fixture) -> Result<()> {
     let job = NotificationRetentionJob::new(fixture.bus.clone(), fixture.clock());
     let jobs = JobRunner::start(db.runner_settings(), vec![Arc::new(job)]).await?;
-    let removed =
-        until(async || Ok(position(db, &old_consumer()).await?.is_none().then_some(()))).await;
+    let removed = until(async || {
+        Ok(position(db, &retired_consumer())
+            .await?
+            .is_none()
+            .then_some(()))
+    })
+    .await;
     jobs.stop().await;
     removed.context("retention removes the retired instance's position")
 }
@@ -894,7 +899,7 @@ async fn position(db: &TestDatabase, consumer: &str) -> Result<Option<Position>>
     Ok(applied_position(db.database.connection(), consumer).await?)
 }
 
-fn old_consumer() -> String {
+fn retired_consumer() -> String {
     instance(1, InstanceRole::Active).consumer()
 }
 

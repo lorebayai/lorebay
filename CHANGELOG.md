@@ -172,6 +172,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** `/healthz` and ready `/readyz` probes answer `{"status":"ok"}`
+  instead of `{"data":"ok","meta":{}}`. MCP HTTP 404, 503, and 500 refusals
+  answer `application/problem+json` `ProblemDocument` bodies with `detail` and
+  `exit_code` (and `Retry-After: 1` on `503`), rendered via
+  `lorebay_http::apply_problems`. List cursors use the keyset format across
+  every Web API, auth, and MCP list and bind Core cursors to the calling
+  agent, sign-in, or person.
 - **Breaking:** `agent_sign_in.ended` and `agent.disconnected` answer with
   a message for the cause. Manual disconnections give the actor and time in
   `HH:MM UTC` and explain how the sponsor can reconnect the tool or rejoin
@@ -657,6 +664,19 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-http` removes `Envelope` and `Meta`. `lorebay-problem`
+  removes `ProblemDetails`, `FieldError`, `BodyRejection`, and `invalid_json`.
+  For MCP 404, 500, and 503 refusals, `lorebay-mcp`'s `transport_routes()`,
+  `metadata_routes()`, and `verify_call` leave problem rendering to the Host;
+  Hosts mounting those routers or returning `verify_call` refusals must wrap
+  them with `lorebay_http::apply_problems` using `ProblemSettings` with the
+  Host name and `ExitCodes::Include`. `lorebay-types` removes `encode_cursor`
+  and `decode_cursor`, and `lorebay-core` and `lorebay-auth` unify all list
+  cursors on `encode_keyset_cursor` / `decode_keyset_cursor` (lists migrated
+  from `encode_cursor` reject tokens in that format) with caller-principal
+  binding (`agent`, `agent_sign_in`, or `person`) for Core lists.
+  `lorebay-storage` renames `StorageError::JournalMarkTooOld` to
+  `StorageError::JournalMarkExpired`.
 - **Breaking:** `CallerError::AgentDisconnected` carries its sentence, and
   `CallerError::AgentSignInEnded` gains `sentence`.
 - **Breaking:** `caller_resolver` requires `AgentSignInTimers` in `Parts`.
@@ -1800,13 +1820,12 @@ that depends on a crate under `libs/rust/` can observe.
   `Clock` when controlling time; clones share counters. Use disjoint key
   prefixes for independent limits and `address_key` for IPv4 and IPv6 /64
   peer grouping.
-- The foundation crates export `now_millis` in `lorebay-types`,
-  `ProblemDetails`, `FieldError` and `invalid_json` in `lorebay-problem`,
-  envelopes, list queries, readiness probes and HTTP serving in `lorebay-http`,
-  connection and migration helpers and `begin_read` in `lorebay-database`,
-  and local file listing and URL signature helpers in `lorebay-storage`.
-  Enable `sqlite` and/or `postgres` on `lorebay-database` for the backends
-  the Host uses.
+- The foundation crates export `now_millis` in `lorebay-types`, problem
+  types in `lorebay-problem`, list queries, readiness probes and HTTP
+  serving in `lorebay-http`, connection and migration helpers and
+  `begin_read` in `lorebay-database`, and local file listing and URL
+  signature helpers in `lorebay-storage`. Enable `sqlite` and/or `postgres`
+  on `lorebay-database` for the backends the Host uses.
 - **Breaking:** `lorebay-http`: the Web API contract layer: `Page`, `PageQuery`,
   `ApiTime`, `ProblemResponse` with the router's codes and `apply_problems`,
   `apply_limits` with `RouteLimits`, `apply_listener` with `ClientIp`, and

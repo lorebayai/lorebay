@@ -1,10 +1,11 @@
-use lorebay_types::{decode_cursor, encode_cursor, now_millis};
+use lorebay_types::{CursorBinding, SortKey, now_millis};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::request_routing::pass_ineligible_requests;
 use crate::domain::role_in_space;
 use crate::domain::stored::{require_stored_id, stored_time};
@@ -95,12 +96,16 @@ pub async fn list_space_members(
             async |handle| {
                 let transaction = handle.transaction();
                 let authorized = check_space(transaction, caller, slug, READ_ROLES).await?;
-                let version = format!("members-v2:{slug}");
-                let after = options
-                    .cursor
-                    .map(|cursor| {
-                        let value = decode_cursor(&version, caller.person_id(), &cursor)
-                            .ok_or(SpaceMemberError::InvalidCursor)?;
+                let binding = cursor_binding(format!("members:{slug}"), 2, caller);
+                let after = match decode_keyset(
+                    &binding,
+                    options.cursor.as_deref(),
+                    SpaceMemberError::InvalidCursor,
+                )? {
+                    Some(position) => {
+                        let SortKey::Text(value) = position.sort_key else {
+                            return Err(SpaceMemberError::InvalidCursor);
+                        };
                         let position: RosterPosition = serde_json::from_str(&value)
                             .map_err(|_| SpaceMemberError::InvalidCursor)?;
                         if position.username.is_empty()
@@ -109,9 +114,10 @@ pub async fn list_space_members(
                         {
                             return Err(SpaceMemberError::InvalidCursor);
                         }
-                        Ok(RosterAfter::from(&position))
-                    })
-                    .transpose()?;
+                        Some(RosterAfter::from(&position))
+                    }
+                    None => None,
+                };
                 let mut records = MemberRepository::builder()
                     .connection(transaction)
                     .build()
@@ -127,7 +133,7 @@ pub async fn list_space_members(
                 let next_cursor = records
                     .last()
                     .filter(|_| has_more)
-                    .map(|record| roster_cursor(record, &version, caller.person_id()))
+                    .map(|record| roster_cursor(record, &binding))
                     .transpose()?;
                 let items = records
                     .into_iter()
@@ -378,8 +384,7 @@ fn member_addition(username: &str, role: SpaceRole, added: bool) -> MemberAdditi
 
 fn roster_cursor(
     record: &MemberRecord,
-    version: &str,
-    account_id: &str,
+    binding: &CursorBinding,
 ) -> Result<String, SpaceMemberError> {
     let position = RosterPosition::builder()
         .username(&record.username)
@@ -387,7 +392,7 @@ fn roster_cursor(
         .agent_name(record.agent_name.as_deref().unwrap_or_default())
         .build();
     let value = serde_json::to_string(&position).map_err(anyhow::Error::from)?;
-    Ok(encode_cursor(version, account_id, &value))
+    Ok(encode_keyset(binding, SortKey::Text(value), Uuid::nil()))
 }
 
 async fn mutation_target(

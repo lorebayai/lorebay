@@ -6,7 +6,7 @@ use crate::helpers::{
     SECOND_USERNAME, Server, assert_cancelled, assert_changed_history, assert_content_file_limits,
     assert_empty_knowledge_search, assert_foreign_knowledge_id, assert_history_pages,
     assert_key_deletion, assert_key_history, assert_keyword_conflict, assert_knowledge_error,
-    assert_knowledge_prefix_pages, assert_old_knowledge_version, assert_other_content_sources,
+    assert_knowledge_prefix_pages, assert_other_content_sources, assert_prior_knowledge_version,
     assert_rollback_content, assert_rollback_refusals, assert_single_knowledge_entry,
     assert_success, assert_usage, assert_version_usage, assert_viewer_reads_history,
     assert_viewer_reads_knowledge, body, confirm_deletion, content_input, create_entry,
@@ -579,7 +579,7 @@ async fn knowledge_show_reads_key_form_as_key() {
 }
 
 #[tokio::test]
-async fn knowledge_show_prints_old_version() {
+async fn knowledge_show_prints_prior_version() {
     let key = knowledge_key(1);
     let (server, space) = knowledge_context().await;
     let name = "guides/'quoted' ?#&%+\u{00e9}.md";
@@ -608,11 +608,11 @@ async fn knowledge_show_prints_old_version() {
     assert_eq!(read_entry_version(&server, &space, &key, 1).await, original);
     assert_eq!(show_entry(&server, &space, &key).await, changed);
 
-    assert_old_knowledge_version(&server, &space, original, changed).await;
+    assert_prior_knowledge_version(&server, &space, original, changed).await;
 }
 
 #[tokio::test]
-async fn knowledge_rollback_restores_old_content() {
+async fn knowledge_rollback_restores_prior_content() {
     let (server, space) = knowledge_context().await;
     let content = "# First\n\ttext";
     let original = create_entry(&server, &space, "guide.md", "First summary", content).await;

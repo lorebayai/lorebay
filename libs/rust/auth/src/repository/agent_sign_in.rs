@@ -99,7 +99,9 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         let now = stored_time(now)?;
         let mut model = row.clone().into_active_model();
         model.first_used_at = Set(Some(row.first_used_at.unwrap_or(now)));
-        model.last_used_at = Set(Some(row.last_used_at.map_or(now, |old| old.max(now))));
+        model.last_used_at = Set(Some(
+            row.last_used_at.map_or(now, |existing| existing.max(now)),
+        ));
         model.unused_notified_at = Set(None);
         model.refresh_expires_at = Set(stored_time(expires_at)?);
         model.update(self.connection).await?;

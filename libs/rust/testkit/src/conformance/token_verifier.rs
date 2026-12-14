@@ -69,9 +69,9 @@ macro_rules! conformance_token_verifier {
                     let driver = &Scenario { port };
                     let claims = driver.claims("alice", "password").await?;
                     let hosted = driver.issuer()?;
-                    let old = driver.sign_outside(&claims)?;
+                    let prior = driver.sign_outside(&claims)?;
                     let before_record = Instant::now();
-                    driver.record(&old, driver.device()).await?;
+                    driver.record(&prior, driver.device()).await?;
                     let after_record = Instant::now();
                     let before = hosted.requests();
                     let new = driver.new_signing_key("rotated")?;
@@ -79,20 +79,20 @@ macro_rules! conformance_token_verifier {
                     let rotated = new.sign(&claims)?;
                     assert!(driver.verify(&rotated).await?.is_some());
                     assert_eq!(hosted.requests(), before + 1);
-                    assert!(driver.verify(&old).await?.is_some(), "a previously accepted token stays valid after its key leaves JWKS");
+                    assert!(driver.verify(&prior).await?.is_some(), "a previously accepted token stays valid after its key leaves JWKS");
                     let retention = Duration::from_secs(driver.state().config.access_token_lifetime_seconds)
                         .saturating_add(JWKS_CACHE_TTL);
                     let before_expiry = before_record + retention - RETENTION_MARGIN;
                     pause();
                     advance(before_expiry.saturating_duration_since(Instant::now())).await;
                     resume();
-                    assert!(driver.verify(&old).await?.is_some());
+                    assert!(driver.verify(&prior).await?.is_some());
                     pause();
                     let after_expiry = after_record + retention + EXPIRY_MARGIN;
                     advance(after_expiry.saturating_duration_since(Instant::now())).await;
                     resume();
                     assert!(
-                        driver.verify(&old).await?.is_none(),
+                        driver.verify(&prior).await?.is_none(),
                         "withdrawn key expires from its last publication, even after other keys are refetched"
                     );
                     assert!(driver.verify(&rotated).await?.is_some());

@@ -54,7 +54,7 @@ pub(crate) async fn read(
     caller: PersonAccount,
 ) -> Result<Json<AccountRecord>, AuthProblem> {
     let id = caller.account_id;
-    // One snapshot prevents a concurrent rename from pairing the new name with the old username.
+    // One snapshot prevents a concurrent rename from pairing the new name with the prior username.
     let transaction = begin_read(state.database.connection())
         .await
         .map_err(|error| internal_problem(&error, "profile read"))?;

@@ -3,7 +3,7 @@
 /// Seed `alice` and `bob` with password `test-password`, no enrolled second step, and, for hosted
 /// profiles, email addresses `<username>@example.com`. The read-only profile needs bootstrap org
 /// `test-org`; the hosted profile starts without it and permits creating it through `create_org`.
-/// The factory keeps the database, temporary files, and server alive and joins the server at the end.
+/// The factory keeps the database, per-scenario files, and server alive and joins the server at the end.
 ///
 /// Common primitives (async methods return `anyhow::Result`):
 /// - `state() -> &AuthState`, `account_store() -> Arc<dyn AccountStore>`;
@@ -668,10 +668,10 @@ macro_rules! __account_hosted_scenarios {
                 let view = driver.read_link(code).await?;
                 assert_eq!(view, json!({"id": link.id, "revision": 2, "expires_at": driver.time_json(driver.now().timestamp() + 3600)?,
                     "names_address": true, "tenant": {"id": org, "name": OFFERED_ORG, "slug": OFFERED_ORG}, "role": "admin"}));
-                let old = driver.accept_link(
+                let prior = driver.accept_link(
                     &session, OFFERED_ORG, json!({"setup_link": link.id, "revision": 1}),
                 ).await?;
-                driver.assert_problem(old, StatusCode::CONFLICT, "person.setup_link_changed").await?;
+                driver.assert_problem(prior, StatusCode::CONFLICT, "person.setup_link_changed").await?;
                 assert!(driver.people_in(&org.to_string()).await?.is_empty());
                 let accepted = driver.accept_link(
                     &session, OFFERED_ORG, json!({"setup_link": link.id, "revision": 2}),

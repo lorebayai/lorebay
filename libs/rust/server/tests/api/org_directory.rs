@@ -42,7 +42,7 @@ async fn first_start_creates_the_org_with_a_generated_id() {
 }
 
 #[tokio::test]
-async fn restart_with_new_org_slug_releases_old_slug() {
+async fn restart_with_new_org_slug_releases_prior_slug() {
     let mut fixture = Fixture::new().await;
     fixture.config.org.name = Some("Acme".into());
     fixture.config.org.slug = Some("acme".into());

@@ -329,7 +329,7 @@ async fn revise_request_reports_taken_create_name_through_mcp() {
 }
 
 #[tokio::test]
-async fn direct_knowledge_writes_refuse_old_version_and_apply_nothing() {
+async fn direct_knowledge_writes_refuse_prior_version_and_apply_nothing() {
     let (server, person) = setup().await;
     seed(&server, &person, "Guide").await;
     let current = change_entry(

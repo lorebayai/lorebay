@@ -97,7 +97,7 @@ impl OrphanScan {
         objects: Vec<BlobObject>,
         prefix: &str,
     ) -> Result<(), StorageError> {
-        let old: Vec<_> = objects
+        let aged: Vec<_> = objects
             .into_iter()
             .filter(|object| {
                 object.location.starts_with(prefix)
@@ -114,9 +114,9 @@ impl OrphanScan {
             return Ok(());
         }
         let named = context
-            .step(self.named(context.database().connection(), &old))
+            .step(self.named(context.database().connection(), &aged))
             .await?;
-        for location in old.iter().filter(|location| !named.contains(*location)) {
+        for location in aged.iter().filter(|location| !named.contains(*location)) {
             if context.is_stopping() {
                 break;
             }

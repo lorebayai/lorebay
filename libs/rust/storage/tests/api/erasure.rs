@@ -689,14 +689,14 @@ async fn assert_publish_waits_and_read_escapes_snapshot(fixture: &Fixture, keys:
         panic!("expected a publish to observe the erasure it waited for")
     };
     assert_eq!(erased, scopes[2]);
-    let old: Option<Vec<u8>> = snapshot
+    let prior: Option<Vec<u8>> = snapshot
         .query_one(&query)
         .await
         .unwrap()
         .unwrap()
         .try_get("", "wrapped_key")
         .unwrap();
-    assert_eq!(old, before);
+    assert_eq!(prior, before);
     let Err(StorageError::ScopeErased(erased)) = keys.for_read(&chain(&scopes)).await else {
         panic!("expected fresh keys outside the older content snapshot")
     };

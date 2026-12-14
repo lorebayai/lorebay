@@ -76,10 +76,10 @@ async fn moment_facts_answers_recipients_and_audit_readers() {
 async fn event_retention_keeps_facts_when_held() {
     on_both_backends(async |db| {
         let now = Utc::now();
-        let old = now - TimeDelta::days(91);
+        let aged = now - TimeDelta::days(91);
         let consumer = Arc::new(Recorder::new("facts_retention", 935));
         register(db, consumer.clone()).await;
-        let [released, held, recent, newest] = [old, old, now, now].map(|at| event(KIND, at));
+        let [released, held, recent, newest] = [aged, aged, now, now].map(|at| event(KIND, at));
         for moment in [&released, &held, &recent] {
             keep_and_append(db, moment, &annual_plans()).await;
         }

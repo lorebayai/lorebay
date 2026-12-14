@@ -7,7 +7,8 @@ use url::Url;
 
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, SESSION_HEADER, Server, Settings, TEST_PASSWORD, VERSION_HEADER,
-    list_page, mcp_call, mcp_path, mcp_request, namespace_path, notify_initialized, request_body,
+    assert_problem, list_page, mcp_call, mcp_path, mcp_request, namespace_path, notify_initialized,
+    request_body,
 };
 
 mod tools;
@@ -72,7 +73,32 @@ async fn call_mcp_fails_with_authorization_challenge_when_token_is_missing() {
         response.json::<Value>().await.unwrap(),
         json!({"resource":"http://127.0.0.2/mcp/team", "authorization_servers":[format!("{}/api",server.public_url)], "bearer_methods_supported":["header"]})
     );
+    assert_invalid_slug_not_found(&server).await;
     server.stop().await;
+}
+
+async fn assert_invalid_slug_not_found(server: &Server) {
+    for (method, path) in [
+        (Method::POST, "/mcp/Bad_Slug"),
+        (
+            Method::GET,
+            "/.well-known/oauth-protected-resource/mcp/Bad_Slug",
+        ),
+    ] {
+        let response = server
+            .client
+            .request(method, format!("http://{}{path}", server.address))
+            .header("host", "127.0.0.2")
+            .send()
+            .await
+            .unwrap();
+        let body = assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+        assert_eq!(
+            body["detail"],
+            "The path doesn't exist or you don't have access."
+        );
+        assert_eq!(body["exit_code"], 4);
+    }
 }
 
 #[tokio::test]

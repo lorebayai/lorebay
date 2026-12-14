@@ -309,16 +309,16 @@ pub(super) async fn publish_position(database: &Database, taken: &Taken) -> Resu
     database
         .write(async |transaction| {
             let through = taken.applied;
-            let (old_event, old_recipient) = unzip_fan_out(taken.published.fan_out);
+            let (prior_event, prior_recipient) = unzip_fan_out(taken.published.fan_out);
             let (event, recipient) = unzip_fan_out(through.fan_out);
             let updated = Entity::update_many()
                 .filter(applied_at(taken))
                 .filter(Column::PublishedXid.eq(taken.published.position.xid))
                 .filter(Column::PublishedSeq.eq(taken.published.position.seq))
-                .filter(nullable_uuid(Column::PublishedFanOutEventId, old_event))
+                .filter(nullable_uuid(Column::PublishedFanOutEventId, prior_event))
                 .filter(nullable_uuid(
                     Column::PublishedFanOutRecipientId,
-                    old_recipient,
+                    prior_recipient,
                 ))
                 .col_expr(Column::PublishedXid, Expr::val(through.position.xid))
                 .col_expr(Column::PublishedSeq, Expr::val(through.position.seq))

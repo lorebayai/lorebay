@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 
-use lorebay_types::{decode_cursor, encode_cursor, sha256_hex};
+use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::agent_names::agent_names;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
+use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::space_access::{READ_ROLES, SpaceRole, check_space, roles_in_spaces};
 use super::spaces::SpaceIdentity;
@@ -132,17 +133,22 @@ pub async fn list_person_requests(
     let keyword = filters.keyword.as_ref().map(TaskKeyword::as_str);
     let scope =
         serde_json::to_string(&(space, filters.status, keyword)).map_err(anyhow::Error::from)?;
-    let version = format!("requests-v2:{}", sha256_hex(&scope));
-    let after = options
-        .cursor
-        .as_ref()
-        .map(|cursor| {
-            decode_cursor(&version, caller.person_id(), cursor)
-                .and_then(|value| serde_json::from_str::<PersonRequestAfter>(&value).ok())
+    let binding = cursor_binding(format!("requests:{}", sha256_hex(&scope)), 2, caller);
+    let after = match decode_keyset(
+        &binding,
+        options.cursor.as_deref(),
+        PersonRequestError::InvalidCursor,
+    )? {
+        Some(position) => match position.sort_key {
+            SortKey::Text(value) => serde_json::from_str::<PersonRequestAfter>(&value)
+                .ok()
                 .filter(|value| value.number > 0 && valid_wire_time(value.created_at))
-                .ok_or(PersonRequestError::InvalidCursor)
-        })
-        .transpose()?;
+                .map(Some)
+                .ok_or(PersonRequestError::InvalidCursor)?,
+            _ => return Err(PersonRequestError::InvalidCursor),
+        },
+        None => None,
+    };
     state
         .run_read(
             caller,
@@ -167,7 +173,7 @@ pub async fn list_person_requests(
                 let next_cursor = rows
                     .last()
                     .filter(|_| more)
-                    .map(|row| request_cursor(&version, caller, row))
+                    .map(|row| request_cursor(&binding, row))
                     .transpose()?;
                 Ok(Page {
                     items: project_requests(handle, caller, &rows, RequestProjectionMode::Summary)
@@ -531,8 +537,7 @@ fn proposal_action(action: &str) -> Result<PersonRequestAction, PersonRequestErr
 }
 
 fn request_cursor(
-    version: &str,
-    caller: &Caller,
+    binding: &CursorBinding,
     row: &space_person_request::Model,
 ) -> Result<String, PersonRequestError> {
     let position = serde_json::to_string(&PersonRequestAfter {
@@ -540,7 +545,7 @@ fn request_cursor(
         number: row.number,
     })
     .map_err(anyhow::Error::from)?;
-    Ok(encode_cursor(version, caller.person_id(), &position))
+    Ok(encode_keyset(binding, SortKey::Text(position), row.id))
 }
 
 type ProjectionContext = (

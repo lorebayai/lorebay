@@ -38,7 +38,7 @@ Host-only `delete_tenant` takes an `ErasureRegistry` as its entry's sole
 operation, erases the tenant's root scope key and re-erases deleted tenants;
 `delete_personal_namespace` also frees its slugs for account deletion. Tenant
 slugs use the shared reserved list and resolve only while current. Org renames
-release old slugs at commit; Personal renames reserve old usernames without
+release prior slugs at commit; Personal renames reserve prior usernames without
 resolution until Auth finishes profile propagation. Hosts pass the actual
 `TenantKind` to `change_tenant`. Names take at most 100 characters. Core's
 `migrations()` returns its create migrations. Hosts get `OssMigrator` from

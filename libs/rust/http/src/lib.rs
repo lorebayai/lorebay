@@ -2,7 +2,6 @@
 
 pub use config::*;
 pub use contract::*;
-pub use envelope::*;
 pub use idempotency::*;
 pub use migration::*;
 pub use rate_limit::*;
@@ -18,7 +17,6 @@ mod contract;
     reason = "sea-orm-cli emits columns in database order"
 )]
 mod entity;
-mod envelope;
 mod idempotency;
 mod migration;
 mod rate_limit;

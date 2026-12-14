@@ -21,7 +21,7 @@ pub struct PostgresDatabase {
     lease: Lease,
 }
 
-/// A path for a new SQLite file in a temporary folder, which drop removes.
+/// A path for a new SQLite file in a scratch folder, which drop removes.
 #[derive(Debug)]
 pub struct SqliteFile {
     _directory: TempDir,

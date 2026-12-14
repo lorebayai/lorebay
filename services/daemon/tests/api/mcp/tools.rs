@@ -7,8 +7,8 @@ use crate::helpers::named_agent_id;
 use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, TEST_USERNAME, assert_problem, authorize_for, call, call_error,
     call_version, create_password_session_ok, create_space, initialize, invoke_at, list_page,
-    login, millis, namespace_path, namespace_space_path, request, task_key, two_people,
-    with_message, with_millis,
+    list_response, login, millis, namespace_path, namespace_space_path, request, task_key,
+    two_people, with_message, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -93,6 +93,7 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
     assert_eq!(rows.len(), 3);
     rows.sort_by_key(Value::to_string);
     assert_eq!(rows, vec![json!("second"), json!("team"), json!("third")]);
+    assert_space_cursor_isolation(&server, &person, &agent).await;
     assert_agent_creation(&server, &person, &agent).await;
     for arguments in [
         json!({"page_size":0}),
@@ -108,6 +109,36 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
         );
     }
     server.stop().await;
+}
+
+async fn assert_space_cursor_isolation(server: &Server, person: &Value, agent: &Value) {
+    let first = call(server, agent, "list_spaces", json!({"page_size":1})).await;
+    let agent_cursor = first["meta"]["next_cursor"].as_str().unwrap();
+    let other_agent = authorize_for(server, person, "Other research agent").await;
+    assert_eq!(
+        call_error(
+            server,
+            &other_agent,
+            "list_spaces",
+            json!({"cursor":agent_cursor})
+        )
+        .await["code"],
+        "request.invalid_query"
+    );
+    for caller in [&other_agent, person] {
+        assert_problem(
+            list_response(
+                &namespace_path("/spaces"),
+                server,
+                caller,
+                &[("cursor", agent_cursor)],
+            )
+            .await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
 }
 
 #[tokio::test]
@@ -634,7 +665,7 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
 
 #[tokio::test]
 async fn call_get_task_returns_outline_page_when_requested() {
-    let (server, person, agent) = tasks::setup().await;
+    let (server, _person, agent) = tasks::setup().await;
     let author_id = named_agent_id(&server, &agent).await;
     let task = tasks::create(&server, &agent, SPACE, "Paged checkpoints").await;
     let mut expected = Vec::new();
@@ -654,7 +685,7 @@ async fn call_get_task_returns_outline_page_when_requested() {
         }
         let web = list_page(
             &server,
-            &person,
+            &agent,
             &format!(
                 "{}/tasks/{}",
                 namespace_space_path(server.space_id()),
