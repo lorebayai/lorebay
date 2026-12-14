@@ -235,7 +235,7 @@ pub async fn create_space(public: SocketAddr, token: &str, name: &str) -> Value 
         public,
         ("POST", "/api/v1/namespaces/team/spaces"),
         token,
-        json!({"name": name, "summary": "audit test"}),
+        json!({"name": name}),
         201,
     )
     .await
