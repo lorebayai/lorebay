@@ -636,30 +636,6 @@ pub async fn resolve_waiting_agent_join(
         .await
 }
 
-pub async fn count_agent_waiting_requests(
-    state: &LibraryState,
-    caller: &Caller,
-) -> Result<u64, AgentMembershipError> {
-    let agent = caller.agent()?;
-    state
-        .run_read(
-            caller,
-            "get_session_start",
-            CallTarget::None,
-            async |handle| {
-                Ok::<_, AgentMembershipError>(
-                    PersonRequestRepository::builder()
-                        .connection(handle.transaction())
-                        .build()
-                        .asked_by_agent(&caller.tenant_id, caller.person_id(), agent)
-                        .await?
-                        .len() as u64,
-                )
-            },
-        )
-        .await
-}
-
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct WaitingJoinScope {

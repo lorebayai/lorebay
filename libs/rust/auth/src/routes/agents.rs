@@ -172,6 +172,8 @@ pub(crate) struct NamedStartResponse {
     agent: NamedAgentResponse,
     sponsor: NamedAgentResponse,
     binding: SessionBindingResponse,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waiting: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     waiting_count: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
