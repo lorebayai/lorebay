@@ -553,6 +553,20 @@ async fn assert_people_find_and_ids(
     let member_caller = login(server, "user-00").await;
     let member_view = list_page(server, &member_caller, &namespace_path("/people"), &[]).await;
     assert_eq!(member_view["total"], 26);
+    let admin = login(server, "user-24").await;
+    rename_person(server, &admin, &ids["user-03"], "Élodie").await;
+    for query in ["élodie", "ÉLODIE", "élod"] {
+        let matched = list_page(
+            server,
+            owner,
+            &namespace_path("/people"),
+            &[("find", query)],
+        )
+        .await;
+        assert_eq!(matched["total"], 1, "find={query}");
+        assert_eq!(matched["items"][0]["id"], ids["user-03"], "find={query}");
+        assert_eq!(matched["items"][0]["name"], "Élodie", "find={query}");
+    }
 }
 
 async fn assert_people_id_subsets(server: &Server, owner: &Value, ids: &BTreeMap<String, String>) {

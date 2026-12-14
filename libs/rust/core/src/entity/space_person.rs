@@ -22,6 +22,8 @@ pub struct Model {
     pub left: bool,
     #[sea_orm(column_type = "Text", nullable)]
     pub takes_ownerless: Option<String>,
+    #[sea_orm(column_type = "Text")]
+    pub name_folded: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

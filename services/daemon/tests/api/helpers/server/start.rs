@@ -227,19 +227,28 @@ impl DaemonHost {
             .expr(Expr::col(Alias::new("id")))
             .expr(Expr::value(username))
             .expr(Expr::value(username))
+            .expr(Expr::value(username.to_lowercase()))
             .expr(Expr::value(Utc::now().fixed_offset()))
             .expr(Expr::value(false))
             .from(Alias::new("space_tenant"))
             .and_where(Expr::col(Alias::new("slug")).eq("team"))
             .to_owned();
+        let columns = [
+            "id",
+            "tenant_id",
+            "username",
+            "name",
+            "name_folded",
+            "created_at",
+            "left",
+        ]
+        .map(Alias::new);
+        let role = if role == "owner" { "admin" } else { "member" };
         transaction
             .execute(
                 &Query::insert()
                     .into_table(Alias::new("space_person"))
-                    .columns(
-                        ["id", "tenant_id", "username", "name", "created_at", "left"]
-                            .map(Alias::new),
-                    )
+                    .columns(columns)
                     .select_from(select)?
                     .to_owned(),
             )
@@ -248,11 +257,7 @@ impl DaemonHost {
             .expr(Expr::value(Uuid::parse_str(account)?))
             .expr(Expr::col(Alias::new("id")))
             .expr(Expr::value(person))
-            .expr(Expr::value(if role == "owner" {
-                "admin"
-            } else {
-                "member"
-            }))
+            .expr(Expr::value(role))
             .from_subquery(tenant, Alias::new("org"))
             .to_owned();
         transaction

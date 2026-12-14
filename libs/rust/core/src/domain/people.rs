@@ -616,6 +616,7 @@ async fn add_person_in_tenant(
         id: require_stored_id(id)?,
         tenant_id: require_stored_id(tenant)?,
         username: input.username,
+        name_folded: input.name.to_lowercase(),
         name: input.name,
         created_at: stored_time(now_millis()?)?,
         removed_at: None,
@@ -718,6 +719,7 @@ async fn change_person_in_tenant(
     } else {
         let mut model = person.into_active_model();
         model.username = Set(change.details.username);
+        model.name_folded = Set(change.details.name.to_lowercase());
         model.name = Set(change.details.name);
         repository
             .update(model)

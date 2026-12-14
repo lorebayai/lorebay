@@ -6,6 +6,7 @@ pub(super) enum SpacePerson {
     Id,
     Left,
     Name,
+    NameFolded,
     RemovedAt,
     Table,
     TakesOwnerless,

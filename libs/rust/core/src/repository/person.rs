@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    CaseStatement, Condition, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LockType, OnConflict,
+    CaseStatement, Condition, Expr, ExprTrait, Func, JoinType, LikeExpr, LockType, OnConflict,
     Order, Query, SelectStatement, SimpleExpr,
 };
 use sea_orm::{
@@ -16,7 +16,7 @@ use crate::domain::stored::stored_id;
 use crate::entity::space_person::{ActiveModel, Column, Entity, Model};
 use crate::{OrgRole, PeopleSort};
 
-use super::knowledge::{collated, keyword_condition};
+use super::knowledge::collated;
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -260,11 +260,14 @@ fn base_people_query(backend: DbBackend, request: &PeopleQuery<'_>) -> SelectSta
         condition = condition.add(Expr::col((Entity, Column::RemovedAt)).is_null());
     }
     if let Some(find) = request.find {
-        condition = condition.add(keyword_condition(
-            backend,
-            find,
-            [(Entity, Column::Name).into_column_ref()],
-        ));
+        let escaped = find
+            .to_lowercase()
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pattern = LikeExpr::new(format!("%{escaped}%")).escape('\\');
+        condition =
+            condition.add(collated(backend, Expr::col((Entity, Column::NameFolded))).like(pattern));
     }
     if let Some(role) = request.role {
         condition = condition.add(Expr::col((Roles::Table, Roles::Role)).eq(role.as_str()));
