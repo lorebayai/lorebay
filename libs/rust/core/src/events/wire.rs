@@ -1,16 +1,20 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use anyhow::{Context, Result};
 use chrono::Utc;
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::{Actor, ActorChannel, ActorKind, Event, OWNER_AUTHORIZED, keep_moment_facts};
+use crate::domain::display_name_or_derived;
 use crate::domain::role_in_space;
 use crate::domain::stored::require_stored_id;
-use crate::entity::{space, space_person, space_tenant};
+use crate::entity::{
+    space, space_agent_file, space_knowledge, space_person, space_task, space_tenant,
+};
 use crate::repository::MemberRepository;
 use crate::{
     Caller, LibraryState, OperationWriteRecord, SpaceRole, WriteOperation, WriteScope, read_role,
@@ -414,8 +418,8 @@ pub(crate) async fn append_write_events(
         };
         event.metadata.extend(record.metadata.clone());
         complete(transaction, record, kind, &mut event).await?;
-        if agent_subject(&event).is_some() || kind.name == SPACE_JOIN_CODE_ROTATED.name {
-            keep_names(transaction, &event).await?;
+        if event.tenant_id.is_some() {
+            keep_names(transaction, &event, &record.fact_names).await?;
         }
         events.push(event.clone());
         if let Some(kind) = membership_transition(record) {
@@ -426,7 +430,7 @@ pub(crate) async fn append_write_events(
             event.metadata = serde_json::from_value(serde_json::json!({
                 "before":{"state":"pending"}, "after":{"state":record.metadata["member_state"]}
             }))?;
-            keep_names(transaction, &event).await?;
+            keep_names(transaction, &event, &record.fact_names).await?;
             events.push(event);
         }
     }
@@ -530,7 +534,6 @@ async fn complete(
                 .and_then(Value::as_str)
             {
                 event.recipients = vec![Uuid::parse_str(person)?];
-                keep_names(transaction, event).await?;
             }
             Ok(())
         }
@@ -579,6 +582,7 @@ async fn made_owner_or_viewer(transaction: &DatabaseTransaction, event: &Event) 
 
 /// Makes the member's person the moment's recipient and keeps its names; an agent member has none.
 async fn member_moment(transaction: &DatabaseTransaction, event: &mut Event) -> Result<()> {
+    let _ = transaction;
     event.recipients = event
         .refs
         .record
@@ -586,7 +590,7 @@ async fn member_moment(transaction: &DatabaseTransaction, event: &mut Event) -> 
         .filter(|record| record.kind == PERSON)
         .map(|record| record.id)
         .collect();
-    keep_names(transaction, event).await
+    Ok(())
 }
 
 /// Makes the person the moment's recipient and keeps its names. Answers whether the person left.
@@ -602,7 +606,6 @@ async fn person_moment(transaction: &DatabaseTransaction, event: &mut Event) -> 
         .await?
         .context("an added or removed person's row exists")?;
     event.recipients = vec![person_id];
-    keep_names(transaction, event).await?;
     Ok(person.left)
 }
 
@@ -616,19 +619,49 @@ async fn tenant_moment(transaction: &DatabaseTransaction, event: &mut Event) -> 
         .into_tuple()
         .all(transaction)
         .await?;
-    keep_names(transaction, event).await
+    Ok(())
 }
 
-/// Keeps the tenant's, space's and actor's names, read whether or not they are deleted, so the moment still renders.
-async fn keep_names(transaction: &DatabaseTransaction, event: &Event) -> Result<()> {
-    if event.recipients.is_empty()
-        && agent_subject(event).is_none()
-        && event.kind != SPACE_JOIN_CODE_ROTATED.name
-    {
+/// Keeps the tenant's, space's, actor's, and non-erased target names so the moment still renders.
+async fn keep_names(
+    transaction: &DatabaseTransaction,
+    event: &Event,
+    fact_names: &BTreeMap<Uuid, String>,
+) -> Result<()> {
+    let erased = erased_scopes_for_event(transaction, event).await?;
+    if event.tenant_id.is_some_and(|id| erased.contains(&id)) {
         return Ok(());
     }
     let mut names = BTreeMap::new();
+    keep_scope_names(transaction, event, &erased, &mut names).await?;
+    let space_erased = event.refs.space_id.is_some_and(|id| erased.contains(&id));
+    if !space_erased {
+        for reference in [&event.refs.record, &event.refs.outermost]
+            .into_iter()
+            .flatten()
+        {
+            if !erased.contains(&reference.id) {
+                keep_reference_name(transaction, reference, &mut names).await?;
+            }
+        }
+        for (id, name) in fact_names {
+            if !erased.contains(id) {
+                names.entry(*id).or_insert_with(|| name.clone());
+            }
+        }
+    }
+    keep_moment_facts(transaction, event, &names).await?;
+    Ok(())
+}
+
+async fn keep_scope_names(
+    transaction: &DatabaseTransaction,
+    event: &Event,
+    erased: &HashSet<Uuid>,
+    names: &mut BTreeMap<Uuid, String>,
+) -> Result<()> {
     if let Some(tenant_id) = event.tenant_id
+        && !erased.contains(&tenant_id)
         && let Some(tenant) = space_tenant::Entity::find_by_id(tenant_id)
             .one(transaction)
             .await?
@@ -636,11 +669,13 @@ async fn keep_names(transaction: &DatabaseTransaction, event: &Event) -> Result<
         names.insert(tenant_id, tenant.name);
     }
     if let Some(space_id) = event.refs.space_id
+        && !erased.contains(&space_id)
         && let Some(space) = space::Entity::find_by_id(space_id).one(transaction).await?
     {
         names.insert(space_id, space.name);
     }
     if let Some(actor) = &event.actor
+        && !erased.contains(&actor.person_id)
         && let Some(person) = space_person::Entity::find_by_id(actor.person_id)
             .one(transaction)
             .await?
@@ -648,6 +683,8 @@ async fn keep_names(transaction: &DatabaseTransaction, event: &Event) -> Result<
         names.insert(actor.person_id, person.name);
     }
     if let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
+        && !erased.contains(&space)
+        && !erased.contains(&agent)
         && let Some(member) = MemberRepository::builder()
             .connection(transaction)
             .build()
@@ -657,7 +694,114 @@ async fn keep_names(transaction: &DatabaseTransaction, event: &Event) -> Result<
     {
         names.insert(agent, name);
     }
-    keep_moment_facts(transaction, event, &names).await?;
+    Ok(())
+}
+
+async fn erased_scopes_for_event(
+    transaction: &DatabaseTransaction,
+    event: &Event,
+) -> Result<HashSet<Uuid>> {
+    let mut scopes = Vec::new();
+    if let Some(tenant_id) = event.tenant_id {
+        scopes.push(Scope {
+            kind: ScopeKind::Tenant,
+            id: tenant_id,
+        });
+    }
+    if let Some(space_id) = event.refs.space_id {
+        scopes.push(Scope {
+            kind: ScopeKind::Space,
+            id: space_id,
+        });
+    }
+    if let Some(actor) = &event.actor {
+        scopes.push(Scope {
+            kind: ScopeKind::Record,
+            id: actor.person_id,
+        });
+        if let Some(agent_id) = actor.agent_id {
+            scopes.push(Scope {
+                kind: ScopeKind::Record,
+                id: agent_id,
+            });
+        }
+    }
+    for reference in [&event.refs.record, &event.refs.outermost]
+        .into_iter()
+        .flatten()
+    {
+        scopes.push(Scope {
+            kind: ScopeKind::Record,
+            id: reference.id,
+        });
+    }
+    let tombstones = covering_tombstones(transaction, &scopes).await?;
+    Ok(tombstones
+        .into_iter()
+        .filter(|tombstone| tombstone.cause == ErasureCause::Erasure)
+        .map(|tombstone| tombstone.scope.id)
+        .collect())
+}
+
+async fn keep_reference_name(
+    transaction: &DatabaseTransaction,
+    reference: &super::RecordRef,
+    names: &mut BTreeMap<Uuid, String>,
+) -> Result<()> {
+    match reference.kind.as_str() {
+        "task" => {
+            if let Some(task) = space_task::Entity::find_by_id(reference.id)
+                .one(transaction)
+                .await?
+            {
+                names.insert(reference.id, task.title);
+            }
+        }
+        "file" => {
+            if let Some(file) = space_agent_file::Entity::find_by_id(reference.id)
+                .one(transaction)
+                .await?
+            {
+                names.insert(reference.id, file.file_name);
+            }
+        }
+        "knowledge" => {
+            if let Some(entry) = space_knowledge::Entity::find_by_id(reference.id)
+                .one(transaction)
+                .await?
+            {
+                names.insert(
+                    reference.id,
+                    display_name_or_derived(&entry.path, entry.display_name.as_deref()),
+                );
+            }
+        }
+        "person" => {
+            if let Some(person) = space_person::Entity::find_by_id(reference.id)
+                .one(transaction)
+                .await?
+            {
+                names.insert(reference.id, person.name);
+            }
+        }
+        "space" => {
+            if let Some(space) = space::Entity::find_by_id(reference.id)
+                .one(transaction)
+                .await?
+            {
+                names.insert(reference.id, space.name);
+            }
+        }
+        "tenant" => {
+            if let Some(tenant) = space_tenant::Entity::find_by_id(reference.id)
+                .one(transaction)
+                .await?
+            {
+                names.insert(reference.id, tenant.name);
+            }
+        }
+        _ => {}
+    }
     Ok(())
 }
 

@@ -266,6 +266,9 @@ fn present_target(
         return None;
     };
     let live = core_names.targets.get(&id);
+    let public_id = live
+        .and_then(|target| target.public_id.clone())
+        .unwrap_or_else(|| id.to_string());
     let key = entry
         .target_key
         .clone()
@@ -290,14 +293,33 @@ fn present_target(
     let short_link = entry
         .target_token
         .as_deref()
-        .map(|token| format!("{}/c/{token}", web_base.trim_end_matches('/')));
+        .and_then(|token| target_short_link(web_base, kind, token));
     Some(AuditTarget {
         kind: kind.clone(),
-        id: id.to_string(),
+        id: public_id,
         key,
         name,
         short_link,
     })
+}
+
+fn target_short_link(web_base: &str, kind: &str, token: &str) -> Option<String> {
+    let prefix = match kind {
+        "consent" => "c",
+        "file" => "f",
+        "goal" => "g",
+        "knowledge" => "k",
+        "suggestion" => "n",
+        "request" => "r",
+        "space" => "s",
+        "task" => "t",
+        "step_up" => "u",
+        _ => return None,
+    };
+    Some(format!(
+        "{}/{prefix}/{token}",
+        web_base.trim_end_matches('/')
+    ))
 }
 
 fn present_space(

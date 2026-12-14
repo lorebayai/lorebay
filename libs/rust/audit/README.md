@@ -3,9 +3,9 @@
 `lorebay-audit` lets a Host record tenant changes with `AuditConsumer`.
 The Host's `AuditGate` decides whether audit was enabled when an event
 occurred. `AuditConsumer` keeps one entry per eligible event in `audit_event`,
-none under a deleted tenant, account, space, record or file. `list_audit_entries`
-and `count_hidden_audit_entries` read filtered entries through `AuditQuery`,
-newest first. `routes()` and `openapi()` serve
+none under a deleted tenant, account, space, record or file.
+`list_audit_entries` and `count_hidden_audit_entries` read filtered entries
+through `AuditQuery`, newest first. `routes()` and `openapi()` serve
 `GET /v1/namespaces/{namespace}/audit-events` as keyset-paginated JSON or
 streamed `text/csv` exports. The crate provides a 400-day retention rule based
 on when events occurred.
@@ -44,11 +44,12 @@ calling `lorebay_jobs::jobs`.
 
 Use `AuditConsumer::with_bus` to publish a tenant hint for each new audit
 entry in the same transaction. The consumer drains after commit and rebuilds
-resync hints from stored entries when recovering publication. Each entry
-holds its moment's facts until the entry expires. The audit handler uses
-library version 5. All holders sharing a consumer position
-must use the same bus configuration. For the built-in adapters and their
-migration and job setup, see [Live usage](../live/README.md#usage).
+entries when recovering publication. Each entry holds its moment's facts until
+the entry expires. The audit handler uses library version 6; deploy or start
+version-6 workers holding the position before enabling new event producers such
+as `audit_log.exported`. All holders sharing a consumer position must use the
+same bus configuration. For the built-in adapters and their migration and job
+setup, see [Live usage](../live/README.md#usage).
 
 ## Invariants
 

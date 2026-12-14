@@ -818,6 +818,19 @@ impl Write<'_> {
         }
     }
 
+    pub(crate) fn record_with_names(
+        &mut self,
+        operation: WriteOperation,
+        tenant: &str,
+        refs: Vec<Refs>,
+        fact_names: BTreeMap<Uuid, String>,
+    ) {
+        self.record(operation, tenant, refs);
+        if let Some(record) = self.records.last_mut() {
+            record.fact_names = fact_names;
+        }
+    }
+
     pub(crate) fn begin_person_grants(
         &mut self,
         tenant: &str,
@@ -861,6 +874,7 @@ impl Write<'_> {
             space_id,
             refs,
             metadata: BTreeMap::new(),
+            fact_names: BTreeMap::new(),
         });
         self.progress = WriteProgress::Completed;
     }

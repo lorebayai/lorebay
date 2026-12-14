@@ -629,7 +629,7 @@ fn unknown_entry(error: KnowledgeError) -> KnowledgeError {
     }
 }
 
-pub(super) fn display_name_or_derived(path: &str, display_name: Option<&str>) -> String {
+pub(crate) fn display_name_or_derived(path: &str, display_name: Option<&str>) -> String {
     display_name
         .map(str::to_owned)
         .unwrap_or_else(|| super::knowledge_input::derive_knowledge_display_name(path))

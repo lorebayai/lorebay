@@ -1821,6 +1821,7 @@ impl DatabaseTransactions for RecordingTransactions {
                     space_id: record.space_id.clone(),
                     refs: record.refs.to_vec(),
                     metadata: record.metadata.clone(),
+                    fact_names: Default::default(),
                 })
                 .collect();
             self.records

@@ -10,15 +10,19 @@ use chrono::{DateTime, Utc};
 use futures_util::stream::unfold;
 use lorebay_auth::{AuthProblem, AuthState, VerifiedCaller};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, AuditContext, Event, EventError, Refs, keep_moment_facts,
+    Actor, ActorChannel, ActorKind, AuditContext, Caller, Event, EventError, Refs,
+    SpaceAccessError, active_member_space_subquery, check_audit_export_write, check_audit_read,
+    keep_moment_facts,
 };
 use lorebay_database::{WriteError, begin_read, is_database_timeout};
 use lorebay_http::{server_internal, server_timeout};
+use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 use uuid::Uuid;
 
 use crate::present::{AuditActor, AuditEventItem, hydrate_audit_items, item_occurred_at_string};
+use crate::routes::space_problem;
 use crate::{AuditCursor, AuditQuery, AuditUpperBound, list_audit_entries};
 
 /// Event kind emitted when a caller exports an organization's audit log as CSV.
@@ -35,74 +39,98 @@ pub fn event_kinds() -> BTreeMap<String, Vec<i16>> {
 }
 
 pub(crate) struct CsvFilter {
+    pub person: Option<String>,
     pub actor_kind: Option<ActorKind>,
-    pub kinds: Vec<String>,
+    pub kinds: Option<Vec<String>>,
     pub from: Option<DateTime<Utc>>,
     pub to: Option<DateTime<Utc>>,
 }
 
-pub(crate) async fn record_export_event(
+pub(crate) async fn csv_export_response(
     auth: &AuthState,
     caller: &VerifiedCaller,
-    context: &AuditContext,
-) -> Result<(), AuthProblem> {
-    let channel = caller
-        .library_caller()
-        .channel
-        .unwrap_or(ActorChannel::WebApi);
-    let event = Event::builder()
-        .id(Uuid::now_v7())
-        .kind(AUDIT_LOG_EXPORTED_KIND)
-        .schema_version(AUDIT_LOG_EXPORTED_VERSION)
-        .operation("ExportAuditEvents")
-        .occurred_at(Utc::now())
-        .tenant_id(Some(context.tenant_id))
-        .actor(Some(
-            Actor::builder()
-                .kind(ActorKind::Person)
-                .channel(channel)
-                .person_id(context.caller_person_id)
-                .build(),
-        ))
-        .refs(Refs::default())
-        .build();
-    let names = BTreeMap::from([
-        (context.tenant_id, context.tenant_name.clone()),
-        (context.caller_person_id, context.caller_name.clone()),
-    ]);
+    namespace: &str,
+    filter: CsvFilter,
+) -> Result<Response, AuthProblem> {
+    let refreshed = record_export_event(auth, caller, namespace, filter.person.as_deref()).await?;
+    let tx = begin_read(auth.database.connection())
+        .await
+        .map_err(|error| read_problem(&error, "begin audit CSV export read"))?;
+    let context = match check_audit_read(
+        &auth.library,
+        &tx,
+        &refreshed,
+        namespace,
+        filter.person.as_deref(),
+    )
+    .await
+    {
+        Ok(context) => context,
+        Err(error) => {
+            let _ = tx.rollback().await;
+            return Err(space_problem(error));
+        }
+    };
+    let visible_spaces = active_member_space_subquery(context.tenant_id, context.caller_person_id);
+    Ok(build_csv_response(tx, context, visible_spaces, filter))
+}
+
+async fn record_export_event(
+    auth: &AuthState,
+    caller: &VerifiedCaller,
+    namespace: &str,
+    person_filter: Option<&str>,
+) -> Result<Caller, AuthProblem> {
+    let raw_caller = caller.library_caller();
     auth.database
         .write(async |tx| {
+            let (refreshed, context) =
+                check_audit_export_write(&auth.library, tx, &raw_caller, namespace, person_filter)
+                    .await
+                    .map_err(ExportWriteError::Access)?;
+            let channel = refreshed.channel.unwrap_or(ActorChannel::WebApi);
+            let event = Event::builder()
+                .id(Uuid::now_v7())
+                .kind(AUDIT_LOG_EXPORTED_KIND)
+                .schema_version(AUDIT_LOG_EXPORTED_VERSION)
+                .operation("ExportAuditEvents")
+                .occurred_at(Utc::now())
+                .tenant_id(Some(context.tenant_id))
+                .actor(Some(
+                    Actor::builder()
+                        .kind(ActorKind::Person)
+                        .channel(channel)
+                        .person_id(context.caller_person_id)
+                        .build(),
+                ))
+                .refs(Refs::default())
+                .build();
+            let names = BTreeMap::from([
+                (context.tenant_id, context.tenant_name),
+                (context.caller_person_id, context.caller_name),
+            ]);
             keep_moment_facts(tx, &event, &names).await?;
             auth.library
                 .events()
                 .append(tx, &[event])
                 .await
                 .map_err(ExportWriteError::Event)?;
-            Ok::<_, ExportWriteError>(())
+            Ok::<_, ExportWriteError>(refreshed)
         })
         .await
         .map_err(write_problem)
 }
 
-pub(crate) async fn csv_stream_response(
-    auth: &AuthState,
+fn build_csv_response(
+    tx: DatabaseTransaction,
     context: AuditContext,
+    visible_spaces: SelectStatement,
     filter: CsvFilter,
-) -> Result<Response, AuthProblem> {
-    let tx = begin_read(auth.database.connection())
-        .await
-        .map_err(|error| {
-            if is_database_timeout(&error) {
-                tracing::warn!(%error, "begin audit CSV export read timed out");
-                AuthProblem::from(server_timeout())
-            } else {
-                tracing::error!(%error, "begin audit CSV export read failed");
-                AuthProblem::from(server_internal())
-            }
-        })?;
+) -> Response {
     let state = CsvStreamState {
         tx: Some(tx),
         context,
+        visible_spaces,
         filter,
         cursor: None,
         header_sent: false,
@@ -130,7 +158,7 @@ pub(crate) async fn csv_stream_response(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("sandbox"),
     );
-    Ok((StatusCode::OK, headers, Body::from_stream(stream)).into_response())
+    (StatusCode::OK, headers, Body::from_stream(stream)).into_response()
 }
 
 const CSV_BATCH_SIZE: u64 = 100;
@@ -138,6 +166,8 @@ const CSV_HEADER: &str = "event_id,occurred_at,kind,actor_kind,actor_person_id,a
 
 #[derive(Debug, Error)]
 enum ExportWriteError {
+    #[error(transparent)]
+    Access(#[from] SpaceAccessError),
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
@@ -148,6 +178,7 @@ enum ExportWriteError {
 struct CsvStreamState {
     tx: Option<DatabaseTransaction>,
     context: AuditContext,
+    visible_spaces: SelectStatement,
     filter: CsvFilter,
     cursor: Option<AuditCursor>,
     header_sent: bool,
@@ -172,10 +203,10 @@ async fn next_csv_chunk(
         tenant_id: state.context.tenant_id,
         actor_kind: state.filter.actor_kind.clone(),
         actor_person_id: state.context.filter_person_id,
-        kinds: &state.filter.kinds,
+        kinds: state.filter.kinds.as_deref(),
         from: state.filter.from,
         to: state.filter.to.map(AuditUpperBound::inclusive_millisecond),
-        visible_spaces: Some(&state.context.member_space_ids),
+        visible_spaces: Some(&state.visible_spaces),
         after: state.cursor.clone(),
         limit: CSV_BATCH_SIZE,
     };
@@ -187,11 +218,7 @@ async fn next_csv_chunk(
             } else {
                 state.cursor = next;
             }
-            if bytes.is_empty() {
-                None
-            } else {
-                Some((Ok(bytes), state))
-            }
+            (!bytes.is_empty()).then_some((Ok(bytes), state))
         }
         Err(error) => {
             tracing::error!(%error, "audit CSV export batch failed");
@@ -325,6 +352,16 @@ fn push_csv_field(out: &mut String, value: &str) {
     }
 }
 
+fn read_problem(error: &DbErr, operation: &'static str) -> AuthProblem {
+    if is_database_timeout(error) {
+        tracing::warn!(%error, "{operation} timed out");
+        server_timeout().into()
+    } else {
+        tracing::error!(%error, "{operation} failed");
+        server_internal().into()
+    }
+}
+
 fn write_problem(error: WriteError<ExportWriteError>) -> AuthProblem {
     match error {
         WriteError::Timeout(error) => {
@@ -335,6 +372,7 @@ fn write_problem(error: WriteError<ExportWriteError>) -> AuthProblem {
             tracing::error!(%error, "record audit export event failed");
             server_internal().into()
         }
+        WriteError::Operation(ExportWriteError::Access(error)) => space_problem(error),
         WriteError::Operation(error) => {
             tracing::error!(%error, "record audit export event failed");
             server_internal().into()

@@ -766,11 +766,19 @@ that depends on a crate under `libs/rust/` can observe.
   `space_person.created_at` (returned as `added_at` on people lists and
   `joined_at` on `GET /v1/namespaces`) on rejoin.
 - **Breaking:** `lorebay-audit` replaces the positional arguments of
-  `list_audit_entries` with `AuditQuery`, adds `AuditUpperBound`,
-  `count_hidden_audit_entries`, `HiddenAuditCounts`, `event_kinds`, `routes`,
-  and `openapi`. `lorebay-core` adds `read_audit_context`, `read_audit_names`,
-  `AuditContext`, `AuditNamesRequest`, `AuditNames`, and `AuditTargetName`.
-  `lorebay-auth` adds `audit_agent_names`.
+  `list_audit_entries` with `AuditQuery` and changes its return value from
+  `Vec<AuditEntry>` to `AuditPage { items, next }` (`Option<AuditCursor>`), adds
+  `AuditUpperBound`, `count_hidden_audit_entries`, `HiddenAuditCounts`,
+  `event_kinds`, `routes`, and `openapi`, and raises `AUDIT_HANDLER_VERSION`
+  from `5` to `6`. Direct Hosts constructing `AuditConsumer::new` must merge
+  `lorebay_audit::event_kinds()` alongside `lorebay_core::event_kinds()` and
+  start version-6 workers before enabling export writes so `audit_log.exported`
+  entries are retained. `lorebay-core` adds `check_audit_read`,
+  `check_audit_export_write`, `active_member_space_subquery`,
+  `read_audit_names`, `AuditContext`, `AuditNamesRequest`, `AuditNames`, and
+  `AuditTargetName`, and retains non-erased deletable target display names in
+  moment facts. `lorebay-auth` adds `audit_agent_names`, and `lorebay-database`
+  exports `cursor_timestamp`.
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`
   and `lorebay_jobs::jobs`. `lorebay-auth` adds `agent_sign_in_limit` and
   `agent_sign_in_rate_limit` to `Config`, adds `retention` (`30d` default) to

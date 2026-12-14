@@ -1,9 +1,9 @@
 use std::cmp::Ord;
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Utc};
 use lorebay_core::{ActorChannel, ActorKind};
-use sea_orm::sea_query::{Asterisk, Expr, ExprTrait, Func};
+use sea_orm::sea_query::{Asterisk, Expr, ExprTrait, Func, SelectStatement};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Select,
@@ -60,15 +60,17 @@ impl AuditUpperBound {
     /// Covers the whole millisecond when a caller gives a millisecond-precision `to` filter.
     #[must_use]
     pub fn inclusive_millisecond(time: DateTime<Utc>) -> Self {
-        time.checked_add_signed(TimeDelta::milliseconds(1))
-            .map_or(Self::Inclusive(time), Self::Exclusive)
+        match time.checked_add_signed(TimeDelta::milliseconds(1)) {
+            Some(next) if next.year() <= 9999 => Self::Exclusive(next),
+            _ => Self::Inclusive(max_four_digit_year_micro()),
+        }
     }
 }
 
-impl From<DateTime<Utc>> for AuditUpperBound {
-    fn from(time: DateTime<Utc>) -> Self {
-        Self::Inclusive(time)
-    }
+fn max_four_digit_year_micro() -> DateTime<Utc> {
+    NaiveDate::from_ymd_opt(9999, 12, 31)
+        .and_then(|date| date.and_hms_micro_opt(23, 59, 59, 999_999))
+        .map_or(DateTime::<Utc>::MAX_UTC, |dt| dt.and_utc())
 }
 
 /// Filters and keyset window for reading one tenant's audit entries.
@@ -81,15 +83,16 @@ pub struct AuditQuery<'a> {
     /// `Some(None)` denotes an unresolved username filter that matches zero entries.
     #[builder(default = None)]
     pub actor_person_id: Option<Option<Uuid>>,
-    #[builder(default = &[])]
-    pub kinds: &'a [String],
+    /// `None` matches any kind; `Some(&[])` matches zero entries.
+    #[builder(default = None)]
+    pub kinds: Option<&'a [String]>,
     #[builder(default = None)]
     pub from: Option<DateTime<Utc>>,
     #[builder(default = None)]
     pub to: Option<AuditUpperBound>,
-    /// `None` reads all tenant entries; `Some(ids)` keeps `space_id IS NULL OR space_id IN (ids)`.
+    /// `None` reads all tenant entries; `Some(subquery)` keeps `space_id IS NULL OR space_id IN (subquery)`.
     #[builder(default = None)]
-    pub visible_spaces: Option<&'a [Uuid]>,
+    pub visible_spaces: Option<&'a SelectStatement>,
     #[builder(default = None)]
     pub after: Option<AuditCursor>,
     pub limit: u64,
@@ -152,7 +155,7 @@ pub async fn list_audit_entries(
     connection: &impl ConnectionTrait,
     query: &AuditQuery<'_>,
 ) -> Result<AuditPage, DbErr> {
-    if query.limit == 0 || matches!(query.actor_person_id, Some(None)) {
+    if query.limit == 0 || empty_filter_match(query) {
         return Ok(AuditPage {
             items: Vec::new(),
             next: None,
@@ -160,15 +163,11 @@ pub async fn list_audit_entries(
     }
     let mut select = filtered_select(query);
     if let Some(visible) = query.visible_spaces {
-        select = if visible.is_empty() {
-            select.filter(Column::SpaceId.is_null())
-        } else {
-            select.filter(
-                Condition::any()
-                    .add(Column::SpaceId.is_null())
-                    .add(Column::SpaceId.is_in(visible.iter().copied())),
-            )
-        };
+        select = select.filter(
+            Condition::any()
+                .add(Column::SpaceId.is_null())
+                .add(Column::SpaceId.in_subquery(visible.clone())),
+        );
     }
     if let Some(after) = &query.after {
         let columns = Expr::tuple([Expr::col(Column::OccurredAt), Expr::col(Column::EventId)]);
@@ -211,13 +210,12 @@ pub async fn count_hidden_audit_entries(
     let Some(visible) = query.visible_spaces else {
         return Ok(HiddenAuditCounts::default());
     };
-    if matches!(query.actor_person_id, Some(None)) {
+    if empty_filter_match(query) {
         return Ok(HiddenAuditCounts::default());
     }
-    let mut select = filtered_select(query).filter(Column::SpaceId.is_not_null());
-    if !visible.is_empty() {
-        select = select.filter(Column::SpaceId.is_not_in(visible.iter().copied()));
-    }
+    let select = filtered_select(query)
+        .filter(Column::SpaceId.is_not_null())
+        .filter(Column::SpaceId.not_in_subquery(visible.clone()));
     let (events, private_spaces): (i64, i64) = select
         .select_only()
         .expr(Func::count(Expr::col(Asterisk)))
@@ -246,8 +244,8 @@ fn filtered_select(query: &AuditQuery<'_>) -> Select<Entity> {
     if let Some(Some(person_id)) = query.actor_person_id {
         select = select.filter(Column::ActorPersonId.eq(person_id));
     }
-    if !query.kinds.is_empty() {
-        select = select.filter(Column::Kind.is_in(query.kinds.iter().cloned()));
+    if let Some(kinds) = possible_kinds(query.kinds) {
+        select = select.filter(Column::Kind.is_in(kinds));
     }
     if let Some(from) = query.from {
         select = select.filter(Column::OccurredAt.gte(from.fixed_offset()));
@@ -264,6 +262,61 @@ fn filtered_select(query: &AuditQuery<'_>) -> Select<Entity> {
     select
 }
 
+fn empty_filter_match(query: &AuditQuery<'_>) -> bool {
+    matches!(query.actor_person_id, Some(None))
+        || possible_kinds(query.kinds).is_some_and(|kinds| kinds.is_empty())
+}
+
+fn possible_kinds(kinds: Option<&[String]>) -> Option<Vec<String>> {
+    kinds.map(|values| {
+        values
+            .iter()
+            .filter(|kind| is_possible_kind(kind))
+            .cloned()
+            .collect()
+    })
+}
+
+pub(crate) fn is_possible_kind(kind: &str) -> bool {
+    !kind.is_empty() && kind.trim() == kind && !kind.contains('\0')
+}
+
 fn json_error(error: serde_json::Error) -> DbErr {
     DbErr::Json(error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::{DatabaseBackend, QueryTrait, sea_query};
+
+    use super::*;
+
+    #[test]
+    fn visibility_and_hidden_subquery_binds_remain_constant() {
+        let tenant = Uuid::now_v7();
+        let mut subquery = sea_query::Query::select();
+        subquery
+            .column(Column::SpaceId)
+            .from(Entity)
+            .and_where(Column::TenantId.eq(tenant));
+        let query = AuditQuery {
+            tenant_id: tenant,
+            visible_spaces: Some(&subquery),
+            limit: 50,
+            ..AuditQuery::default()
+        };
+        let visible_sql = filtered_select(&query)
+            .filter(
+                Condition::any()
+                    .add(Column::SpaceId.is_null())
+                    .add(Column::SpaceId.in_subquery(subquery.clone())),
+            )
+            .build(DatabaseBackend::Postgres);
+        let hidden_sql = filtered_select(&query)
+            .filter(Column::SpaceId.is_not_null())
+            .filter(Column::SpaceId.not_in_subquery(subquery))
+            .build(DatabaseBackend::Postgres);
+        assert_eq!(visible_sql.values.unwrap().0.len(), 2);
+        assert_eq!(hidden_sql.values.unwrap().0.len(), 2);
+    }
 }

@@ -2979,7 +2979,7 @@ async fn join_mounted_agent(
     );
 }
 
-async fn mounted_upload(
+pub(crate) async fn mounted_upload(
     address: SocketAddr,
     agent: &str,
     file: &Value,

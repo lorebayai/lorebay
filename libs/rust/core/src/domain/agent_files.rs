@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
 use lorebay_storage::{PurgeClass, StorageError, record_bytes};
@@ -207,10 +208,12 @@ pub async fn delete_agent_file(
         )
         .await?;
     }
-    write.record(
+    let fact_names = BTreeMap::from([(file.id, file.file_name.clone()), (task.id, task.title)]);
+    write.record_with_names(
         WriteOperation::DeleteAgentFile,
         &caller.tenant_id,
         vec![refs],
+        fact_names,
     );
     Ok(())
 }

@@ -1,30 +1,34 @@
 use std::error::Error;
-use std::time::SystemTime;
 
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{FromRef, FromRequestParts, Path, Query, State};
 use axum::http::header::{ACCEPT, CACHE_CONTROL};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderValue};
+use axum::http::{HeaderMap, HeaderValue, Method};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{MethodFilter, on};
 use axum::{Json, Router};
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_auth::{AuthProblem, AuthState, VerifiedCaller};
-use lorebay_core::{ActorKind, AuditContext, SpaceAccessError, TenantError, read_audit_context};
-use lorebay_database::{begin_read, is_database_timeout};
-use lorebay_http::{
-    ApiTime, PageQuery, ProblemResponse, invalid_cursor, malformed, server_internal,
-    server_timeout, set_openapi_bearer_auth, validation_failed,
+use lorebay_core::{
+    ActorKind, AuditContext, SpaceAccessError, TenantError, active_member_space_subquery,
+    check_audit_read,
 };
-use lorebay_problem::{InvalidField, ProblemDocument};
+use lorebay_database::{begin_read, cursor_timestamp, is_database_timeout};
+use lorebay_http::{
+    ApiTime, NOT_FOUND_GENERIC, PageQuery, ProblemResponse, invalid_cursor, malformed,
+    method_not_allowed, server_internal, server_timeout, set_openapi_bearer_auth,
+    validation_failed,
+};
+use lorebay_problem::{InvalidField, Problem, ProblemDocument};
 use lorebay_types::{CursorBinding, KeysetPosition, SortKey, encode_keyset_cursor};
 use serde::Deserialize;
 use serde::de::value::{Error as DeError, StrDeserializer};
 use utoipa::openapi::OpenApi as Document;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 
-use crate::export::{CsvFilter, csv_stream_response, record_export_event};
+use crate::entries::is_possible_kind;
+use crate::export::{CsvFilter, csv_export_response};
 use crate::present::{
     AuditActor, AuditEventItem, AuditEventsPage, AuditNamedId, AuditSpace, AuditTarget,
     HiddenAuditEvents, hydrate_audit_items,
@@ -41,7 +45,7 @@ where
 {
     Router::new().route(
         "/namespaces/{namespace}/audit-events",
-        get(list_audit_events),
+        on(MethodFilter::GET, list_audit_events),
     )
 }
 
@@ -98,7 +102,7 @@ struct AuditEventsQueryParams {
 
 struct ParsedQuery {
     person: Option<String>,
-    kinds: Vec<String>,
+    kinds: Option<Vec<String>>,
     actor: Option<AuditActorQuery>,
     from: Option<DateTime<Utc>>,
     to: Option<DateTime<Utc>>,
@@ -113,24 +117,10 @@ impl ParsedQuery {
     }
 }
 
-struct AuditEventsQuery {
-    page: PageQuery,
-    filters: ParsedQuery,
-}
-
-impl<S: Send + Sync> FromRequestParts<S> for AuditEventsQuery {
-    type Rejection = Response;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let page = PageQuery::from_request_parts(parts, state)
-            .await
-            .map_err(IntoResponse::into_response)?;
-        let Query(pairs) = Query::<Vec<(String, String)>>::from_request_parts(parts, state)
-            .await
-            .map_err(|_: QueryRejection| ProblemResponse::from(malformed()).into_response())?;
-        let filters = parse_query(pairs).map_err(IntoResponse::into_response)?;
-        Ok(Self { page, filters })
-    }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AuditRepresentation {
+    Csv,
+    Json,
 }
 
 #[utoipa::path(
@@ -145,95 +135,137 @@ impl<S: Send + Sync> FromRequestParts<S> for AuditEventsQuery {
     responses(
         (
             status = 200,
-            description = "Filtered audit log page (JSON) or full export (CSV when Accept includes text/csv)",
+            description = "Filtered audit log page (JSON) or full export (CSV when Accept prefers text/csv)",
             content(
                 (AuditEventsPage = "application/json"),
                 (String = "text/csv"),
             )
         ),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = Object, content_type = "application/problem+json"),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (
+            status = 401,
+            description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; agent_sign_in.ended; session.ended",
+            body = ProblemDocument,
+            content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))
+        ),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 405, description = "validation.method_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 500, description = "server.internal", body = Object, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = Object, content_type = "application/problem+json"),
+        (
+            status = 503,
+            description = "server.timeout",
+            body = ProblemDocument,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))
+        ),
     ),
 )]
 async fn list_audit_events(
     State(auth): State<AuthState>,
     caller: VerifiedCaller,
     path: Result<Path<String>, PathRejection>,
-    AuditEventsQuery { page, filters }: AuditEventsQuery,
-    headers: HeaderMap,
+    mut parts: Parts,
 ) -> Result<Response, Response> {
+    if parts.method != Method::GET {
+        return Err(
+            ProblemResponse::from(method_not_allowed(parts.uri.path(), &parts.method))
+                .into_response(),
+        );
+    }
     caller
         .person()
         .map_err(|error| AuthProblem::from(error).into_response())?;
     let Path(namespace) =
         path.map_err(|_| AuthProblem::from(TenantError::NotFound).into_response())?;
-    let context = read_audit_context(
-        &auth.library,
-        &caller.library_caller(),
-        &namespace,
-        filters.person.as_deref(),
-    )
-    .await
-    .map_err(|error| space_problem(error).into_response())?;
+    let representation = select_representation(&parts.headers);
+    let Query(pairs) = Query::<Vec<(String, String)>>::from_request_parts(&mut parts, &())
+        .await
+        .map_err(|_: QueryRejection| ProblemResponse::from(malformed()).into_response())?;
+    let filters = parse_query(pairs).map_err(IntoResponse::into_response)?;
 
-    if asks_for_csv(&headers) {
-        record_export_event(&auth, &caller, &context)
-            .await
-            .map_err(IntoResponse::into_response)?;
+    if representation == AuditRepresentation::Csv {
+        let actor_kind = filters.actor_kind();
         let filter = CsvFilter {
-            actor_kind: filters.actor_kind(),
+            person: filters.person,
+            actor_kind,
             kinds: filters.kinds,
             from: filters.from,
             to: filters.to,
         };
-        return csv_stream_response(&auth, context, filter)
+        return csv_export_response(&auth, &caller, &namespace, filter)
             .await
             .map_err(IntoResponse::into_response);
     }
 
-    json_page_response(&auth, &context, &page, &filters).await
+    let page = PageQuery::from_request_parts(&mut parts, &())
+        .await
+        .map_err(IntoResponse::into_response)?;
+    json_page_response(&auth, &caller, &namespace, &page, &filters).await
 }
 
 async fn json_page_response(
     auth: &AuthState,
-    context: &AuditContext,
+    caller: &VerifiedCaller,
+    namespace: &str,
     page: &PageQuery,
     query: &ParsedQuery,
 ) -> Result<Response, Response> {
-    let binding = cursor_binding(context, query).map_err(IntoResponse::into_response)?;
-    let after = decode_cursor(page, &binding).map_err(IntoResponse::into_response)?;
     let tx = begin_read(auth.database.connection())
         .await
         .map_err(|error| internal(&error, "begin audit read").into_response())?;
-    let audit_query = AuditQuery {
-        tenant_id: context.tenant_id,
-        actor_kind: query.actor_kind(),
-        actor_person_id: context.filter_person_id,
-        kinds: &query.kinds,
-        from: query.from,
-        to: query.to.map(AuditUpperBound::inclusive_millisecond),
-        visible_spaces: Some(&context.member_space_ids),
-        after: after.clone(),
-        limit: u64::from(page.limit()),
+    let result = match check_audit_read(
+        &auth.library,
+        &tx,
+        &caller.library_caller(),
+        namespace,
+        query.person.as_deref(),
+    )
+    .await
+    {
+        Ok(context) => read_authorized_page(&tx, &context, page, query).await,
+        Err(error) => Err(space_problem(error).into_response()),
     };
-    let result = read_json_page(&tx, context, &audit_query, after.is_none(), &binding).await;
     if let Err(error) = tx.commit().await
         && result.is_ok()
     {
         return Err(internal(&error, "finish audit read").into_response());
     }
-    let body = result.map_err(IntoResponse::into_response)?;
+    let body = result?;
     Ok((
         [(CACHE_CONTROL, HeaderValue::from_static("private, no-store"))],
         Json(body),
     )
         .into_response())
+}
+
+async fn read_authorized_page(
+    tx: &sea_orm::DatabaseTransaction,
+    context: &AuditContext,
+    page: &PageQuery,
+    query: &ParsedQuery,
+) -> Result<AuditEventsPage, Response> {
+    let binding = cursor_binding(context, query).map_err(IntoResponse::into_response)?;
+    let after = decode_cursor(page, &binding).map_err(IntoResponse::into_response)?;
+    let visible = active_member_space_subquery(context.tenant_id, context.caller_person_id);
+    let audit_query = AuditQuery {
+        tenant_id: context.tenant_id,
+        actor_kind: query.actor_kind(),
+        actor_person_id: context.filter_person_id,
+        kinds: query.kinds.as_deref(),
+        from: query.from,
+        to: query.to.map(AuditUpperBound::inclusive_millisecond),
+        visible_spaces: Some(&visible),
+        after: after.clone(),
+        limit: u64::from(page.limit()),
+    };
+    read_json_page(tx, context, &audit_query, after.is_none(), &binding)
+        .await
+        .map_err(IntoResponse::into_response)
 }
 
 async fn read_json_page(
@@ -264,7 +296,7 @@ async fn read_json_page(
         encode_keyset_cursor(
             binding,
             &KeysetPosition {
-                sort_key: SortKey::Time(SystemTime::from(cursor.occurred_at)),
+                sort_key: SortKey::Time(cursor.occurred_at.into()),
                 id: cursor.event_id,
             },
         )
@@ -276,9 +308,10 @@ async fn read_json_page(
     })
 }
 
-fn parse_query(pairs: Vec<(String, String)>) -> Result<ParsedQuery, AuthProblem> {
+fn parse_query(pairs: Vec<(String, String)>) -> Result<ParsedQuery, ProblemResponse> {
     let mut person = None;
     let mut kinds = Vec::new();
+    let mut saw_kind = false;
     let mut actor = None;
     let mut from = None;
     let mut to = None;
@@ -286,7 +319,12 @@ fn parse_query(pairs: Vec<(String, String)>) -> Result<ParsedQuery, AuthProblem>
     for (name, value) in pairs {
         match name.as_str() {
             "person" => person = Some(value),
-            "kind" => kinds.push(value),
+            "kind" => {
+                saw_kind = true;
+                if is_possible_kind(&value) {
+                    kinds.push(value);
+                }
+            }
             "actor" => match value.as_str() {
                 "people" => actor = Some(AuditActorQuery::People),
                 "agents" => actor = Some(AuditActorQuery::Agents),
@@ -295,20 +333,8 @@ fn parse_query(pairs: Vec<(String, String)>) -> Result<ParsedQuery, AuthProblem>
                     "Send `people` or `agents` for actor.",
                 )),
             },
-            "from" => match parse_api_time(&value) {
-                Ok(time) => from = Some(time),
-                Err(()) => errors.push(invalid_field(
-                    "from",
-                    "Send an RFC 3339 time in UTC with Z and milliseconds.",
-                )),
-            },
-            "to" => match parse_api_time(&value) {
-                Ok(time) => to = Some(time),
-                Err(()) => errors.push(invalid_field(
-                    "to",
-                    "Send an RFC 3339 time in UTC with Z and milliseconds.",
-                )),
-            },
+            "from" => from = parse_time_field("from", &value, &mut errors),
+            "to" => to = parse_time_field("to", &value, &mut errors),
             _ => {}
         }
     }
@@ -321,8 +347,13 @@ fn parse_query(pairs: Vec<(String, String)>) -> Result<ParsedQuery, AuthProblem>
         ));
     }
     if !errors.is_empty() {
-        return Err(validation_failed(errors).into());
+        return Err(ProblemResponse::from(validation_failed(errors)));
     }
+    let kinds = saw_kind.then(|| {
+        kinds.sort_unstable();
+        kinds.dedup();
+        kinds
+    });
     Ok(ParsedQuery {
         person,
         kinds,
@@ -330,6 +361,23 @@ fn parse_query(pairs: Vec<(String, String)>) -> Result<ParsedQuery, AuthProblem>
         from,
         to,
     })
+}
+
+fn parse_time_field(
+    field: &'static str,
+    value: &str,
+    errors: &mut Vec<InvalidField>,
+) -> Option<DateTime<Utc>> {
+    match parse_api_time(value) {
+        Ok(time) => Some(time),
+        Err(()) => {
+            errors.push(invalid_field(
+                field,
+                "Send an RFC 3339 time in UTC with Z and milliseconds.",
+            ));
+            None
+        }
+    }
 }
 
 fn parse_api_time(value: &str) -> Result<DateTime<Utc>, ()> {
@@ -351,9 +399,6 @@ fn cursor_binding(
     context: &AuditContext,
     query: &ParsedQuery,
 ) -> Result<CursorBinding, AuthProblem> {
-    let mut kinds = query.kinds.clone();
-    kinds.sort_unstable();
-    kinds.dedup();
     let actor = query.actor.map(|kind| match kind {
         AuditActorQuery::Agents => "agents",
         AuditActorQuery::People => "people",
@@ -367,7 +412,7 @@ fn cursor_binding(
     let list = serde_json::to_string(&(
         context.tenant_id,
         query.person.as_deref(),
-        kinds,
+        query.kinds.as_deref(),
         actor,
         from,
         to,
@@ -389,26 +434,127 @@ fn decode_cursor(
     };
     match position.sort_key {
         SortKey::Time(time) => Ok(Some(AuditCursor {
-            occurred_at: DateTime::<Utc>::from(time),
+            occurred_at: cursor_timestamp(time).ok_or_else(invalid_cursor)?,
             event_id: position.id,
         })),
         _ => Err(invalid_cursor()),
     }
 }
 
-fn asks_for_csv(headers: &HeaderMap) -> bool {
-    headers
-        .get_all(ACCEPT)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
-        .filter_map(|range| range.split(';').next())
-        .any(|range| range.trim().eq_ignore_ascii_case("text/csv"))
+fn select_representation(headers: &HeaderMap) -> AuditRepresentation {
+    let mut best_json: Option<(u8, u16)> = None;
+    let mut best_csv: Option<(u8, u16)> = None;
+    for value in headers.get_all(ACCEPT) {
+        let Ok(raw) = value.to_str() else {
+            continue;
+        };
+        for item in raw.split(',') {
+            let Some((media, q)) = parse_media_range(item) else {
+                continue;
+            };
+            let (json_spec, csv_spec) = if media.eq_ignore_ascii_case("application/json") {
+                (3, 0)
+            } else if media.eq_ignore_ascii_case("text/csv") {
+                (0, 3)
+            } else if media.eq_ignore_ascii_case("application/*") {
+                (2, 0)
+            } else if media.eq_ignore_ascii_case("text/*") {
+                (0, 2)
+            } else if media == "*/*" {
+                (1, 1)
+            } else {
+                (0, 0)
+            };
+            update_best(&mut best_json, json_spec, q);
+            update_best(&mut best_csv, csv_spec, q);
+        }
+    }
+    let json_q = best_json.map_or(0, |(_, q)| q);
+    let csv_q = best_csv.map_or(0, |(_, q)| q);
+    if csv_q > 0 && csv_q > json_q {
+        AuditRepresentation::Csv
+    } else {
+        AuditRepresentation::Json
+    }
 }
 
-fn space_problem(error: SpaceAccessError) -> AuthProblem {
-    if let Some(problem) = error.problem() {
-        return problem.into();
+fn parse_media_range(item: &str) -> Option<(&str, u16)> {
+    let mut parts = item.split(';');
+    let media = parts.next()?.trim();
+    if media.is_empty() {
+        return None;
+    }
+    let mut q = 1000_u16;
+    for param in parts {
+        if let Some((key, value)) = param.split_once('=')
+            && key.trim().eq_ignore_ascii_case("q")
+        {
+            q = parse_qvalue(value.trim())?;
+            break;
+        }
+    }
+    Some((media, q))
+}
+
+fn parse_qvalue(value: &str) -> Option<u16> {
+    if value == "1" {
+        return Some(1000);
+    }
+    if value == "0" {
+        return Some(0);
+    }
+    if let Some(frac) = value.strip_prefix("0.")
+        && !frac.is_empty()
+        && frac.len() <= 3
+        && frac.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        let mut factor = 100_u16;
+        let mut total = 0_u16;
+        for byte in frac.bytes() {
+            total += u16::from(byte - b'0') * factor;
+            factor /= 10;
+        }
+        return Some(total);
+    }
+    if let Some(frac) = value.strip_prefix("1.")
+        && !frac.is_empty()
+        && frac.len() <= 3
+        && frac.bytes().all(|byte| byte == b'0')
+    {
+        return Some(1000);
+    }
+    None
+}
+
+fn update_best(best: &mut Option<(u8, u16)>, spec: u8, q: u16) {
+    if spec == 0 {
+        return;
+    }
+    let replace = match *best {
+        None => true,
+        Some((prev_spec, prev_q)) => spec > prev_spec || (spec == prev_spec && q > prev_q),
+    };
+    if replace {
+        *best = Some((spec, q));
+    }
+}
+
+pub(crate) fn space_problem(error: SpaceAccessError) -> AuthProblem {
+    if let Some(mut problem) = error.problem() {
+        return match error {
+            SpaceAccessError::PermissionRequired => {
+                problem.detail = "Only organization admins can read the audit log.".into();
+                problem.into()
+            }
+            SpaceAccessError::Tenant(TenantError::NotFound) | SpaceAccessError::NotFound => {
+                Problem::builder()
+                    .code(NOT_FOUND_GENERIC)
+                    .detail("It doesn't exist or you don't have access.")
+                    .build()
+                    .into()
+            }
+            _ => problem.into(),
+        };
     }
     match error {
         SpaceAccessError::Tenant(error) => error.into(),
@@ -423,5 +569,43 @@ fn internal(error: &(dyn Error + 'static), operation: &'static str) -> AuthProbl
     } else {
         tracing::error!(%error, "{operation} failed");
         server_internal().into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn accept(value: &str) -> AuditRepresentation {
+        let mut headers = HeaderMap::new();
+        headers.insert(ACCEPT, HeaderValue::from_str(value).unwrap());
+        select_representation(&headers)
+    }
+
+    #[test]
+    fn accept_negotiation_respects_weights_and_specificity() {
+        assert_eq!(
+            select_representation(&HeaderMap::new()),
+            AuditRepresentation::Json
+        );
+        assert_eq!(accept("text/csv"), AuditRepresentation::Csv);
+        assert_eq!(accept("TEXT/CSV;q=1.0"), AuditRepresentation::Csv);
+        assert_eq!(
+            accept("application/json, text/csv;q=0"),
+            AuditRepresentation::Json
+        );
+        assert_eq!(accept("*/*, text/csv;q=0"), AuditRepresentation::Json);
+        assert_eq!(
+            accept("text/csv, application/json;q=0.5"),
+            AuditRepresentation::Csv
+        );
+        assert_eq!(
+            accept("application/json;q=0.8, text/csv"),
+            AuditRepresentation::Csv
+        );
+        assert_eq!(
+            accept("application/json, text/csv"),
+            AuditRepresentation::Json
+        );
     }
 }

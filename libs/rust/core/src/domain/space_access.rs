@@ -164,7 +164,7 @@ pub async fn resolve_caller_namespace(
         .await
 }
 
-pub(super) async fn namespace_at(
+async fn namespace_at(
     state: &LibraryState,
     caller: &Caller,
     slug: &str,

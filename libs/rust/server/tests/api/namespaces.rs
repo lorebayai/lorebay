@@ -1,17 +1,13 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
-use futures_util::FutureExt;
-use futures_util::future::{BoxFuture, ready};
-use lorebay_core::{
-    AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, Refusal, RefusalKind,
-};
-use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::helpers::{Fixture, network_cli_credentials, users_file_builder, write_users_file};
+use crate::helpers::{
+    ConfigurableReadPolicy, Fixture, network_cli_credentials, users_file_builder, write_users_file,
+};
 use crate::listeners::{configure, request, request_headers, serve};
 use crate::writes::promote_admin;
 
@@ -28,52 +24,18 @@ const ADMIN: &[&str] = &[
 ];
 const NARROWED: &[&str] = &["read_tenant", "read_content", "test.review"];
 
-#[derive(Default)]
-struct NamespacePolicy {
-    narrowed: AtomicBool,
-    refused: AtomicBool,
-}
-
-impl CallerPolicy for NamespacePolicy {
-    fn permissions<'a>(
-        &'a self,
-        transaction: &'a DatabaseTransaction,
-        caller: &'a Caller,
-    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
-        if self.narrowed.load(Ordering::SeqCst) {
-            return ready(Ok(NARROWED.iter().map(|name| (*name).to_owned()).collect())).boxed();
-        }
-        AllowAll.permissions(transaction, caller)
-    }
-
-    fn allow<'a>(
-        &'a self,
-        _transaction: &'a DatabaseTransaction,
-        call: &'a CallContext<'a>,
-    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
-        let answer = if self.refused.load(Ordering::SeqCst) {
-            match call.operation {
-                CallOperation::Read("get_namespace") => Allowance::Refused(
-                    Refusal::builder()
-                        .kind(RefusalKind::Rule)
-                        .code("test.namespace_refused")
-                        .sentence("This namespace read is refused.")
-                        .build(),
-                ),
-                CallOperation::Read("list_agents") => Allowance::Refused(
-                    Refusal::builder()
-                        .kind(RefusalKind::Rule)
-                        .code("test.agents_list_refused")
-                        .sentence("This agent list read is refused.")
-                        .build(),
-                ),
-                _ => Allowance::Allowed,
-            }
-        } else {
-            Allowance::Allowed
-        };
-        ready(Ok(answer)).boxed()
-    }
+fn namespace_policy() -> ConfigurableReadPolicy {
+    ConfigurableReadPolicy::new(
+        "get_namespace",
+        "test.namespace_refused",
+        "This namespace read is refused.",
+        NARROWED.to_vec(),
+    )
+    .with_refusal(
+        "list_agents",
+        "test.agents_list_refused",
+        "This agent list read is refused.",
+    )
 }
 
 #[tokio::test]
@@ -88,7 +50,7 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     fixture.config.bases.web = Some(WEB_BASE.into());
     fixture.config.bases.api = Some("https://lorebay.test:8444/api".into());
     fixture.config.bases.mcp = Some("https://lorebay.test:8445/mcp".into());
-    let policy = Arc::new(NamespacePolicy::default());
+    let policy = Arc::new(namespace_policy());
     let (serving, (public, internal, _)) =
         serve(users_file_builder(fixture.config.clone()).caller_policy(policy.clone())).await;
     let token = sign_in(&fixture, public.unwrap(), internal).await;
@@ -105,7 +67,7 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     assert_eq!(answer["person_id"], alice["id"]);
     create_team_space(internal, &token).await;
     assert_openapi(internal).await;
-    policy.narrowed.store(true, Ordering::SeqCst);
+    policy.override_permissions.store(true, Ordering::SeqCst);
     let narrowed = get(internal, "/v1/namespaces/team", &token).await;
     assert_namespace(&narrowed, "team", NARROWED);
     for key in ["id", "slug", "name", "kind", "address", "role", "person_id"] {
@@ -119,8 +81,12 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     fixture.close().await;
 }
 
-async fn assert_agents_list_policy(internal: SocketAddr, policy: &NamespacePolicy, token: &str) {
-    policy.refused.store(true, Ordering::SeqCst);
+async fn assert_agents_list_policy(
+    internal: SocketAddr,
+    policy: &ConfigurableReadPolicy,
+    token: &str,
+) {
+    policy.refuse_reads.store(true, Ordering::SeqCst);
     let refusal = request_headers(
         internal,
         "GET",
@@ -146,7 +112,7 @@ async fn assert_agents_list_policy(internal: SocketAddr, policy: &NamespacePolic
         body(&list_refusal)["detail"],
         "This agent list read is refused."
     );
-    policy.refused.store(false, Ordering::SeqCst);
+    policy.refuse_reads.store(false, Ordering::SeqCst);
     let role_refusal = request_headers(
         internal,
         "GET",
@@ -224,13 +190,13 @@ fn assert_namespace(answer: &Value, slug: &str, expected: &[&str]) {
 
 async fn assert_renamed_slug(
     fixture: &Fixture,
-    policy: Arc<NamespacePolicy>,
+    policy: Arc<ConfigurableReadPolicy>,
     token: &str,
     original: &Value,
 ) {
     let mut config = fixture.config.clone();
     config.org.slug = Some("acme".into());
-    policy.refused.store(false, Ordering::SeqCst);
+    policy.refuse_reads.store(false, Ordering::SeqCst);
     let (serving, (_, internal, _)) = serve(users_file_builder(config).caller_policy(policy)).await;
     let prior = request_headers(
         internal,
@@ -564,6 +530,24 @@ fn assert_audit_events_openapi(document: &Value) {
         operation["responses"]["200"]["content"]
             .get("text/csv")
             .is_some()
+    );
+    let responses = &operation["responses"];
+    for status in [
+        "400", "401", "402", "403", "404", "405", "422", "500", "501", "503",
+    ] {
+        assert_eq!(
+            responses[status]["content"]["application/problem+json"]["schema"]["$ref"],
+            "#/components/schemas/ProblemDocument",
+            "audit-events status {status}: {operation}"
+        );
+    }
+    assert!(
+        responses["401"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("agent_sign_in.ended"),
+        "audit-events 401 description: {}",
+        responses["401"]["description"]
     );
 }
 

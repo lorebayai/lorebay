@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fmt::Debug;
 use std::fs;
+use std::future::ready;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -16,8 +17,9 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{AuthState, Config as IdentityConfig, UsersFileAccountMap, hash_password};
 use lorebay_core::{
-    Caller, CallerPolicy, CallerResolver, DatabaseTransactions, LibraryInterfaces, LibrarySettings,
-    LibraryState, NewTenant, OperationWriteRecord, WriteRecord, WriteScope, create_tenant,
+    AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, CallerResolver,
+    DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState, NewTenant,
+    OperationWriteRecord, Refusal, RefusalKind, WriteRecord, WriteScope, create_tenant,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
@@ -44,9 +46,12 @@ use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use url::{Url, form_urlencoded};
+
 use crate::auth_boundary::{
-    SESSION_DEVICE, credential_body, credential_request, credential_request_with_device,
-    mounted_body, mounted_request, mounted_request_at,
+    CREDENTIAL_CHALLENGE, CREDENTIAL_REDIRECT, CREDENTIAL_VERIFIER, SESSION_DEVICE,
+    credential_body, credential_request, credential_request_with_device, mounted_body,
+    mounted_request, mounted_request_at,
 };
 
 pub mod reference_host;
@@ -589,6 +594,7 @@ impl DatabaseTransactions for Transactions {
                         space_id: record.space_id.clone(),
                         refs: record.refs.to_vec(),
                         metadata: record.metadata.clone(),
+                        fact_names: Default::default(),
                     })
                     .collect(),
             );
@@ -929,4 +935,296 @@ async fn approval_namespace(auth: &AuthState, bearer: &str, path: &str) -> Resul
         .as_str()
         .context("missing namespace slug")?;
     Ok(namespace.to_owned())
+}
+
+#[derive(Default)]
+pub struct ReadPause {
+    pub armed: AtomicBool,
+    pub entered: Notify,
+    pub release: Notify,
+}
+
+impl ReadPause {
+    pub fn arm(&self) {
+        self.armed.store(true, Ordering::SeqCst);
+    }
+}
+
+pub struct ConfigurableReadPolicy {
+    pub override_permissions: AtomicBool,
+    pub permissions: Vec<&'static str>,
+    pub refuse_reads: AtomicBool,
+    pub operation: &'static str,
+    pub refusals: Vec<(&'static str, &'static str, &'static str)>,
+    pub pause: Option<Arc<ReadPause>>,
+}
+
+impl ConfigurableReadPolicy {
+    pub fn new(
+        operation: &'static str,
+        refusal_code: &'static str,
+        refusal_sentence: &'static str,
+        permissions: Vec<&'static str>,
+    ) -> Self {
+        Self {
+            override_permissions: AtomicBool::new(false),
+            permissions,
+            refuse_reads: AtomicBool::new(false),
+            operation,
+            refusals: vec![(operation, refusal_code, refusal_sentence)],
+            pause: None,
+        }
+    }
+
+    pub fn with_refusal(
+        mut self,
+        operation: &'static str,
+        code: &'static str,
+        sentence: &'static str,
+    ) -> Self {
+        self.refusals.push((operation, code, sentence));
+        self
+    }
+
+    pub fn with_pause(mut self, pause: Arc<ReadPause>) -> Self {
+        self.pause = Some(pause);
+        self
+    }
+}
+
+impl CallerPolicy for ConfigurableReadPolicy {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        if self.override_permissions.load(Ordering::SeqCst) {
+            let names = self
+                .permissions
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect();
+            return ready(Ok(names)).boxed();
+        }
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        let operation = self.operation;
+        let refusal = self
+            .refusals
+            .iter()
+            .find(|(name, _, _)| call.operation == CallOperation::Read(name))
+            .filter(|_| self.refuse_reads.load(Ordering::SeqCst))
+            .copied();
+        let pause = if call.operation == CallOperation::Read(operation) {
+            self.pause.clone()
+        } else {
+            None
+        };
+        Box::pin(async move {
+            if let Some(gate) = pause
+                && gate.armed.swap(false, Ordering::SeqCst)
+            {
+                gate.entered.notify_one();
+                gate.release.notified().await;
+            }
+            Ok(if let Some((_, code, sentence)) = refusal {
+                Allowance::Refused(
+                    Refusal::builder()
+                        .kind(RefusalKind::Rule)
+                        .code(code)
+                        .sentence(sentence)
+                        .build(),
+                )
+            } else {
+                Allowance::Allowed
+            })
+        })
+    }
+}
+
+pub async fn browser_session(internal: SocketAddr, username: &str) -> String {
+    let headers = format!(
+        "Content-Type: application/json\r\nLorebay-Device: {SESSION_DEVICE}\r\nLorebay-Client-Address: 127.0.0.1\r\n"
+    );
+    let body = json!({"method": "password", "login": username, "password": "test-password"});
+    let session = mounted_body(
+        &mounted_request(
+            internal,
+            ("POST", "/v1/me/sessions", None, &headers, &body.to_string()),
+        )
+        .await,
+        201,
+    );
+    session["access_token"].as_str().unwrap().to_owned()
+}
+
+pub async fn oauth_agent_connection(
+    (public, internal): (SocketAddr, SocketAddr),
+    person: &str,
+    prompt: &Value,
+    name: &str,
+) -> String {
+    let client = register_oauth_client(public, name).await;
+    let code = consent_oauth_code(
+        internal,
+        person,
+        &client,
+        prompt["mcp_address"].as_str().unwrap(),
+    )
+    .await;
+    exchange_oauth_code(public, &client, &code).await
+}
+
+pub async fn register_oauth_client(public: SocketAddr, name: &str) -> String {
+    let registered = json_call(
+        public,
+        ("POST", "/api/oauth/register"),
+        "",
+        json!({
+            "client_name": name,
+            "redirect_uris": [CREDENTIAL_REDIRECT],
+            "token_endpoint_auth_method": "none"
+        }),
+        201,
+    )
+    .await;
+    registered["client_id"].as_str().unwrap().to_owned()
+}
+
+pub async fn consent_oauth_code(
+    internal: SocketAddr,
+    person: &str,
+    client: &str,
+    resource: &str,
+) -> String {
+    let consent = json_call(
+        internal,
+        ("POST", "/v1/namespaces/team/sign-ins"),
+        person,
+        json!({
+            "request": {
+                "client_id": client,
+                "redirect_uri": CREDENTIAL_REDIRECT,
+                "response_type": "code",
+                "code_challenge": CREDENTIAL_CHALLENGE,
+                "code_challenge_method": "S256",
+                "resource": resource
+            },
+            "decision": "connect",
+            "posts": false
+        }),
+        201,
+    )
+    .await;
+    let redirect = Url::parse(consent["redirect"].as_str().unwrap()).unwrap();
+    redirect
+        .query_pairs()
+        .find(|(key, _)| key == "code")
+        .unwrap()
+        .1
+        .into_owned()
+}
+
+pub async fn exchange_oauth_code(public: SocketAddr, client: &str, code: &str) -> String {
+    let form = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("grant_type", "authorization_code"),
+            ("client_id", client),
+            ("code", code),
+            ("redirect_uri", CREDENTIAL_REDIRECT),
+            ("code_verifier", CREDENTIAL_VERIFIER),
+        ])
+        .finish();
+    let tokens = mounted_body(
+        &mounted_request(
+            public,
+            (
+                "POST",
+                "/api/oauth/token",
+                None,
+                "Content-Type: application/x-www-form-urlencoded\r\n",
+                &form,
+            ),
+        )
+        .await,
+        200,
+    );
+    tokens["access_token"].as_str().unwrap().to_owned()
+}
+
+pub async fn join_space_agent(
+    public: SocketAddr,
+    token: &str,
+    space_id: &str,
+    join: (&str, &str, u16),
+) -> Value {
+    let (name, join_code, status) = join;
+    let path = format!("/api/v1/namespaces/team/spaces/{space_id}/join");
+    json_call(
+        public,
+        ("POST", &path),
+        token,
+        json!({"name": name, "code": join_code}),
+        status,
+    )
+    .await
+}
+
+pub async fn json_call(
+    address: SocketAddr,
+    target: (&str, &str),
+    token: &str,
+    body: Value,
+    status: u16,
+) -> Value {
+    let bearer = (!token.is_empty()).then_some(token);
+    let payload = if Value::is_null(&body) {
+        String::new()
+    } else {
+        body.to_string()
+    };
+    let response = mounted_request(
+        address,
+        (
+            target.0,
+            target.1,
+            bearer,
+            "Content-Type: application/json\r\n",
+            &payload,
+        ),
+    )
+    .await;
+    assert!(
+        response.starts_with(&format!("HTTP/1.1 {status} ")),
+        "{} {}: {response}",
+        target.0,
+        target.1
+    );
+    mounted_body(&response, status)
+}
+
+pub async fn mcp_tool_call(
+    public: SocketAddr,
+    token: &str,
+    name: &str,
+    arguments: Value,
+) -> String {
+    let payload = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}).to_string();
+    mounted_request(
+        public,
+        (
+            "POST",
+            "/mcp/team",
+            Some(token),
+            "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Protocol-Version: 2025-03-26\r\nMcp-Method: tools/call\r\n",
+            &payload,
+        ),
+    )
+    .await
 }

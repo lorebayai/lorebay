@@ -5,14 +5,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use lorebay_core::{Allowance, Refusal, RefusalKind};
 use serde_json::{Value, json};
-use url::{Url, form_urlencoded};
 
 use super::{PRIVATE_SESSION_POLICY_CAUSE, TestCallerPolicy, signed_in_server};
-use crate::auth_boundary::{
-    CREDENTIAL_CHALLENGE, CREDENTIAL_REDIRECT, CREDENTIAL_VERIFIER, SESSION_DEVICE, mounted_body,
-    mounted_request,
+use crate::auth_boundary::{mounted_body, mounted_request};
+use crate::helpers::{
+    Fixture, browser_session, join_space_agent, json_call, mcp_tool_call,
+    oauth_agent_connection as connection, sign_in_config, users_file_builder,
 };
-use crate::helpers::{Fixture, sign_in_config, users_file_builder};
 use crate::listeners::{configure, serve};
 
 #[tokio::test]
@@ -215,12 +214,6 @@ async fn assert_internal_mcp_failure(
         !response.contains(PRIVATE_SESSION_POLICY_CAUSE),
         "{response}"
     );
-}
-
-async fn mcp_tool_call(public: SocketAddr, token: &str, name: &str, arguments: Value) -> String {
-    let payload = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}).to_string();
-    mounted_request(public, ("POST", "/mcp/team", Some(token),
-        "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMcp-Protocol-Version: 2025-03-26\r\nMcp-Method: tools/call\r\n", &payload)).await
 }
 
 async fn refused_continuations(
@@ -703,109 +696,12 @@ async fn approval_disconnect_race(
     assert_eq!(ended["code"], "agent_sign_in.ended");
 }
 
-async fn browser_session(internal: SocketAddr, username: &str) -> String {
-    let headers = format!(
-        "Content-Type: application/json\r\nLorebay-Device: {SESSION_DEVICE}\r\nLorebay-Client-Address: 127.0.0.1\r\n"
-    );
-    let body = json!({"method":"password","login":username,"password":"test-password"});
-    let session = mounted_body(
-        &mounted_request(
-            internal,
-            ("POST", "/v1/me/sessions", None, &headers, &body.to_string()),
-        )
-        .await,
-        201,
-    );
-    session["access_token"].as_str().unwrap().to_owned()
-}
-
-async fn connection(
-    addresses: (SocketAddr, SocketAddr),
-    person: &str,
-    prompt: &Value,
-    name: &str,
-) -> String {
-    let (public, internal) = addresses;
-    let registered = json_call(public, ("POST", "/api/oauth/register"), "", json!({"client_name":name,"redirect_uris":[CREDENTIAL_REDIRECT],"token_endpoint_auth_method":"none"}), 201).await;
-    let client = registered["client_id"].as_str().unwrap();
-    let consent = json_call(internal, ("POST", "/v1/namespaces/team/sign-ins"), person, json!({"request":{"client_id":client,"redirect_uri":CREDENTIAL_REDIRECT,"response_type":"code","code_challenge":CREDENTIAL_CHALLENGE,"code_challenge_method":"S256","resource":prompt["mcp_address"]},"decision":"connect","posts":false}), 201).await;
-    let redirect = Url::parse(consent["redirect"].as_str().unwrap()).unwrap();
-    let code = redirect
-        .query_pairs()
-        .find(|(key, _)| key == "code")
-        .unwrap()
-        .1
-        .into_owned();
-    let form = form_urlencoded::Serializer::new(String::new())
-        .extend_pairs([
-            ("grant_type", "authorization_code"),
-            ("client_id", client),
-            ("code", &code),
-            ("redirect_uri", CREDENTIAL_REDIRECT),
-            ("code_verifier", CREDENTIAL_VERIFIER),
-        ])
-        .finish();
-    let tokens = mounted_body(
-        &mounted_request(
-            public,
-            (
-                "POST",
-                "/api/oauth/token",
-                None,
-                "Content-Type: application/x-www-form-urlencoded\r\n",
-                &form,
-            ),
-        )
-        .await,
-        200,
-    );
-    tokens["access_token"].as_str().unwrap().to_owned()
-}
-
 async fn join(public: SocketAddr, token: &str, prompt: &Value, name: &str, status: u16) -> Value {
-    let path = format!(
-        "/api/v1/namespaces/team/spaces/{}/join",
-        prompt["space"]["id"].as_str().unwrap()
-    );
-    json_call(
+    join_space_agent(
         public,
-        ("POST", &path),
         token,
-        json!({"name":name,"code":prompt["join_code"]}),
-        status,
+        prompt["space"]["id"].as_str().unwrap(),
+        (name, prompt["join_code"].as_str().unwrap(), status),
     )
     .await
-}
-
-async fn json_call(
-    address: SocketAddr,
-    target: (&str, &str),
-    token: &str,
-    body: Value,
-    status: u16,
-) -> Value {
-    let bearer = (!token.is_empty()).then_some(token);
-    let payload = if body.is_null() {
-        String::new()
-    } else {
-        body.to_string()
-    };
-    let response = mounted_request(
-        address,
-        (
-            target.0,
-            target.1,
-            bearer,
-            "Content-Type: application/json\r\n",
-            &payload,
-        ),
-    )
-    .await;
-    assert!(
-        response.starts_with(&format!("HTTP/1.1 {status} ")),
-        "{} {}: {response}",
-        target.0,
-        target.1
-    );
-    mounted_body(&response, status)
 }

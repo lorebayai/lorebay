@@ -65,13 +65,14 @@ fn sort_value(key: &SortKey) -> Result<Value, DbErr> {
     Ok(match key {
         SortKey::Integer(value) => (*value).into(),
         SortKey::Text(value) => value.clone().into(),
-        SortKey::Time(value) => timestamp(*value)
+        SortKey::Time(value) => cursor_timestamp(*value)
             .ok_or_else(|| DbErr::Custom("page timestamp is out of range".into()))?
             .into(),
     })
 }
 
-fn timestamp(value: SystemTime) -> Option<DateTime<Utc>> {
+/// Converts a system timestamp into Chrono UTC when representable.
+pub fn cursor_timestamp(value: SystemTime) -> Option<DateTime<Utc>> {
     match value.duration_since(UNIX_EPOCH) {
         Ok(duration) => {
             DateTime::UNIX_EPOCH.checked_add_signed(TimeDelta::from_std(duration).ok()?)
