@@ -5,7 +5,7 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::*;
-use super::index;
+use super::{index, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -171,6 +171,12 @@ fn account() -> TableCreateStatement {
         .col(uuid(Account::NamespaceTenantId))
         .col(text(Account::Name))
         .col(text_null(Account::Email))
+        .check((
+            "account_email_check",
+            Expr::col(Account::Email)
+                .is_null()
+                .or(length(Account::Email).between(1, 254)),
+        ))
         .col(text_null(Account::EmailKey))
         .col(timestamp_with_time_zone_null(Account::EmailVerifiedAt))
         .col(timestamp_with_time_zone_null(Account::UsernameConfirmedAt))
@@ -430,10 +436,4 @@ fn device() -> TableCreateStatement {
                 .to(Account::Table, Account::Id),
         )
         .to_owned()
-}
-
-fn length(column: impl IntoColumnRef) -> Expr {
-    Func::cust(Alias::new("length"))
-        .arg(Expr::col(column))
-        .into()
 }

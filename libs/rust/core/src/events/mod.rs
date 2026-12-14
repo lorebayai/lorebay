@@ -11,11 +11,6 @@ pub use wake::*;
 pub use wire::*;
 
 mod consumer;
-#[expect(
-    clippy::arbitrary_source_item_ordering,
-    reason = "sea-orm-cli emits columns in database order"
-)]
-mod entity;
 mod error;
 mod event;
 mod facts;

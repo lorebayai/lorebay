@@ -73,6 +73,36 @@ tasks:
     args: ["--check"]
     options:
       runInCI: true
+  generate-entities-http:
+    toolchains: ["system"]
+    command: "bash ci/generate-entities.sh http"
+    inputs:
+      - "@group(entities)"
+      - "libs/rust/http/entity-tables.txt"
+      - "libs/rust/http/src/entity/**/*"
+    options:
+      cache: false
+      runInCI: false
+  entities-check-http:
+    extends: "generate-entities-http"
+    args: ["--check"]
+    options:
+      runInCI: true
+  generate-entities-jobs:
+    toolchains: ["system"]
+    command: "bash ci/generate-entities.sh jobs"
+    inputs:
+      - "@group(entities)"
+      - "libs/rust/jobs/entity-tables.txt"
+      - "libs/rust/jobs/src/entity/**/*"
+    options:
+      cache: false
+      runInCI: false
+  entities-check-jobs:
+    extends: "generate-entities-jobs"
+    args: ["--check"]
+    options:
+      runInCI: true
   generate-entities-auth:
     toolchains: ["system"]
     command: "bash ci/generate-entities.sh auth"

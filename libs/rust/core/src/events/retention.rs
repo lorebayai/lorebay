@@ -18,14 +18,14 @@ use tracing::error;
 use uuid::Uuid;
 
 use super::Position;
-use super::entity::{
+use super::log::committed_prefix;
+use super::positions::lock_retention;
+use crate::entity::{
     consumer_position::{Column as ConsumerColumn, Entity as ConsumerPosition},
     event::{Column as EventColumn, Entity as Events},
     moment_fact::{Column as FactColumn, Entity as MomentFacts},
     parked_event::{Column as ParkedColumn, Entity as ParkedEvents},
 };
-use super::log::committed_prefix;
-use super::positions::lock_retention;
 
 /// Events are kept at least this long, the Inbox's window.
 pub const EVENT_RETENTION: Duration = Duration::from_secs(90 * 24 * 3_600);

@@ -6,6 +6,7 @@ use sea_orm_migration::schema::{
 use sea_orm_migration::sea_orm::DbBackend;
 
 use super::identifiers::*;
+use super::length;
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -25,7 +26,7 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
     if backend == DbBackend::Postgres {
         path_key.extra("COLLATE \"C\"");
     }
-    Table::create()
+    let mut table = Table::create()
         .table(SpaceKnowledge::Table)
         .col(uuid(SpaceKnowledge::Id).primary_key())
         .col(uuid(SpaceKnowledge::SpaceId))
@@ -74,5 +75,21 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
                 .from(SpaceKnowledge::Table, SpaceKnowledge::SpaceId)
                 .to(Space::Table, Space::Id),
         )
-        .to_owned()
+        .to_owned();
+    knowledge_text_checks(&mut table);
+    table
+}
+
+fn knowledge_text_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_knowledge_path_check",
+            length(SpaceKnowledge::Path).between(1, 200),
+        ))
+        .check((
+            "space_knowledge_display_name_check",
+            Expr::col(SpaceKnowledge::DisplayName)
+                .is_null()
+                .or(length(SpaceKnowledge::DisplayName).between(1, 200)),
+        ));
 }

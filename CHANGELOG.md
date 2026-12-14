@@ -767,6 +767,13 @@ that depends on a crate under `libs/rust/` can observe.
   `pins`, `board`, `goal_map`, `returned_failed`, `target_readings` and
   `opened_signal`. Discovery omits them; their `release.<surface>` overrides
   warn and are ignored unless the Host registers the surface.
+- **Breaking:** `lorebay_core::migrations()` and `lorebay_auth::migrations()`
+  fold `m20261212_10_agent_departures`, `m20261213_01_agent_sign_in_index`,
+  `m20261213_02_agent_sign_in_ended_at_idx` and
+  `m20261214_11_person_name_folded` into their create migrations;
+  databases recording those versions refuse startup. The first OSS migration
+  creates Postgres extension `pg_trgm`, requiring extension privileges in the
+  target schema.
 - **Breaking:** `lorebay-core` adds `SpaceNamespace`, `SpaceRoleCounts`,
   `SpaceCounts`, and required public fields `namespace`, `about`, `counts`,
   and `created_at` on `Space`, adds `q: Option<&TaskKeyword>` to

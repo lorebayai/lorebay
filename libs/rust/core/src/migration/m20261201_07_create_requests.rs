@@ -5,7 +5,7 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::*;
-use super::index;
+use super::{index, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -70,6 +70,18 @@ fn person_request() -> TableCreateStatement {
         .col(text(SpacePersonRequest::Status))
         .col(text(SpacePersonRequest::Kind))
         .col(text_null(SpacePersonRequest::Cause))
+        .check((
+            "space_person_request_cause_check",
+            Expr::col(SpacePersonRequest::Cause).is_in([
+                "agent_disconnected",
+                "agent_removed",
+                "person_left",
+                "person_removed",
+                "sponsor_left",
+                "sponsor_removed",
+                "sponsor_role_changed",
+            ]),
+        ))
         .check((
             "space_person_request_kind_check",
             Expr::col(SpacePersonRequest::Kind).is_in(["knowledge", "agent_join"]),
@@ -189,7 +201,19 @@ fn knowledge_proposal() -> TableCreateStatement {
             SpaceKnowledgeProposal::RevisedAt,
         ))
         .col(text_null(SpaceKnowledgeProposal::NewPath))
+        .check((
+            "space_knowledge_proposal_new_path_check",
+            Expr::col(SpaceKnowledgeProposal::NewPath)
+                .is_null()
+                .or(length(SpaceKnowledgeProposal::NewPath).between(1, 200)),
+        ))
         .col(text_null(SpaceKnowledgeProposal::NewDisplayName))
+        .check((
+            "space_knowledge_proposal_new_display_name_check",
+            Expr::col(SpaceKnowledgeProposal::NewDisplayName)
+                .is_null()
+                .or(length(SpaceKnowledgeProposal::NewDisplayName).between(1, 200)),
+        ))
         .col(text_null(SpaceKnowledgeProposal::NewSummary))
         .col(text_null(SpaceKnowledgeProposal::NewContent))
         .col(uuid(SpaceKnowledgeProposal::RequestedBy))
@@ -200,6 +224,12 @@ fn knowledge_proposal() -> TableCreateStatement {
             SpaceKnowledgeProposal::DecidedAt,
         ))
         .col(text_null(SpaceKnowledgeProposal::RejectReason))
+        .check((
+            "space_knowledge_proposal_reject_reason_check",
+            Expr::col(SpaceKnowledgeProposal::RejectReason)
+                .is_null()
+                .or(length(SpaceKnowledgeProposal::RejectReason).between(1, 2000)),
+        ))
         .col(timestamp_with_time_zone(SpaceKnowledgeProposal::CreatedAt))
         .to_owned();
     knowledge_proposal_checks(&mut table);
@@ -209,6 +239,18 @@ fn knowledge_proposal() -> TableCreateStatement {
 
 fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
     table
+        .check((
+            "space_knowledge_proposal_base_path_check",
+            Expr::col(SpaceKnowledgeProposal::BasePath)
+                .is_null()
+                .or(length(SpaceKnowledgeProposal::BasePath).between(1, 200)),
+        ))
+        .check((
+            "space_knowledge_proposal_base_display_name_check",
+            Expr::col(SpaceKnowledgeProposal::BaseDisplayName)
+                .is_null()
+                .or(length(SpaceKnowledgeProposal::BaseDisplayName).between(1, 200)),
+        ))
         .check(Expr::col(SpaceKnowledgeProposal::Action).is_in(["create", "change", "delete"]))
         .check(Expr::col(SpaceKnowledgeProposal::Status).is_in([
             "pending",

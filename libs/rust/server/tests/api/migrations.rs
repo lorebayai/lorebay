@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 use std::env;
+use std::fs;
+use std::path::Path;
 use std::time::Duration;
 
 use chrono::Utc;
@@ -36,6 +38,17 @@ async fn postgres_schema_uses_uuid_and_timestamptz() {
     migrate(&fixture.database, OssMigrator, HostMigrations::default())
         .await
         .unwrap();
+    let extension = fixture
+        .database
+        .query_one(
+            Query::select()
+                .column(Alias::new("extname"))
+                .from(Alias::new("pg_extension"))
+                .and_where(Expr::col(Alias::new("extname")).eq("pg_trgm")),
+        )
+        .await
+        .unwrap();
+    assert!(extension.is_some(), "OSS migrations create pg_trgm");
     let columns = fixture
         .database
         .query_all(
@@ -112,7 +125,7 @@ async fn one_migration_lock_one_ordered_run() {
         }
         assert_eq!(
             versions(&fixture.database, "lorebay_migration").await.len(),
-            22
+            18
         );
         assert_eq!(
             versions(&fixture.database, "ref_migration").await,
@@ -217,7 +230,7 @@ async fn builder_applies_host_migrations_before_serving() {
     .await
     .unwrap();
     assert_eq!(versions(&database, "ref_migration").await.len(), 2);
-    assert_eq!(versions(&database, "lorebay_migration").await.len(), 22);
+    assert_eq!(versions(&database, "lorebay_migration").await.len(), 18);
     database.close().await.unwrap();
     drop(router);
 }
@@ -463,7 +476,7 @@ impl MigrationTrait for First {
             assert!(manager.has_table(table).await?);
         }
         let connection = manager.get_connection();
-        assert_eq!(versions_on_transaction(connection).await?.len(), 22);
+        assert_eq!(versions_on_transaction(connection).await?.len(), 18);
         manager
             .create_table(
                 Table::create()
@@ -534,10 +547,24 @@ async fn oss_migrations_create_exactly_the_listed_tables() {
         .await
         .unwrap();
     let mut actual = tables(&database).await;
-    actual.remove("lorebay_migration");
     actual.remove("sqlite_sequence");
+    let mut expected = BTreeSet::from(["lorebay_migration".to_owned()]);
+    let libraries = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    for entry in fs::read_dir(libraries).unwrap() {
+        let inventory = entry.unwrap().path().join("entity-tables.txt");
+        if inventory.is_file() {
+            expected.extend(
+                fs::read_to_string(inventory)
+                    .unwrap()
+                    .lines()
+                    .map(str::to_owned),
+            );
+        }
+    }
+    assert_eq!(actual, expected);
+    expected.remove("lorebay_migration");
     assert_eq!(
-        actual,
+        expected,
         OSS_TABLES.iter().map(|table| (*table).to_owned()).collect()
     );
     let tenant_id = Uuid::now_v7();

@@ -5,7 +5,7 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::*;
-use super::index;
+use super::{index, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -22,48 +22,54 @@ impl MigrationTrait for Migration {
         manager.create_table(oauth_code()).await?;
         manager.create_table(refresh_token_history()).await?;
         manager.create_table(token_signing_key()).await?;
-        manager
-            .create_index(index(
+        for definition in [
+            index(
+                "agent_sign_in_account_tenant_id_idx",
+                AgentSignIn::Table,
+                [
+                    AgentSignIn::AccountId,
+                    AgentSignIn::TenantId,
+                    AgentSignIn::Id,
+                ],
+            ),
+            index(
+                "agent_sign_in_ended_at_idx",
+                AgentSignIn::Table,
+                [AgentSignIn::EndedAt],
+            ),
+            index(
                 "oauth_code_oauth_client_id_idx",
                 OauthCode::Table,
                 [OauthCode::OauthClientId],
-            ))
-            .await?;
-        manager
-            .create_index(index(
+            ),
+            index(
                 "refresh_token_history_agent",
                 RefreshTokenHistory::Table,
                 [RefreshTokenHistory::AgentSignInId],
-            ))
-            .await?;
-        manager
-            .create_index(index(
+            ),
+            index(
                 "refresh_token_history_sign_in",
                 RefreshTokenHistory::Table,
                 [RefreshTokenHistory::PersonSignInId],
-            ))
-            .await?;
-        manager
-            .create_index(index(
+            ),
+            index(
                 "refresh_token_history_session_id_idx",
                 RefreshTokenHistory::Table,
                 [RefreshTokenHistory::SessionId],
-            ))
-            .await?;
-        manager
-            .create_index(index(
+            ),
+            index(
                 "refresh_token_history_expiry",
                 RefreshTokenHistory::Table,
                 [RefreshTokenHistory::ExpiresAt],
-            ))
-            .await?;
-        manager
-            .create_index(index(
+            ),
+            index(
                 "refresh_token_history_rotated_at_idx",
                 RefreshTokenHistory::Table,
                 [RefreshTokenHistory::RotatedAt],
-            ))
-            .await?;
+            ),
+        ] {
+            manager.create_index(definition).await?;
+        }
         Ok(())
     }
 }
@@ -91,6 +97,12 @@ fn agent_sign_in() -> TableCreateStatement {
         .col(uuid(AgentSignIn::OauthClientId))
         .col(uuid(AgentSignIn::SponsorPersonId))
         .col(text_null(AgentSignIn::LastRefusedName))
+        .check((
+            "agent_sign_in_last_refused_name_check",
+            Expr::col(AgentSignIn::LastRefusedName)
+                .is_null()
+                .or(length(AgentSignIn::LastRefusedName).between(1, 100)),
+        ))
         .col(timestamp_with_time_zone_null(AgentSignIn::FirstUsedAt))
         .col(timestamp_with_time_zone_null(AgentSignIn::LastUsedAt))
         .col(timestamp_with_time_zone_null(AgentSignIn::UnusedNotifiedAt))
@@ -147,7 +159,17 @@ fn agent_sign_in_ending() -> Cond {
         .add(
             Expr::col(AgentSignIn::EndedAt)
                 .is_not_null()
-                .and(Expr::col(AgentSignIn::EndReason).is_not_null()),
+                .and(Expr::col(AgentSignIn::EndReason).is_not_null())
+                .and(Expr::col(AgentSignIn::EndReason).is_in([
+                    "account_deleted",
+                    "agent_disconnected",
+                    "code_replayed",
+                    "disconnected",
+                    "left",
+                    "refresh_reused",
+                    "removed",
+                    "unused",
+                ])),
         )
 }
 
@@ -396,6 +418,10 @@ fn agent_session() -> TableCreateStatement {
         .col(uuid(AgentSession::TenantId))
         .col(uuid(AgentSession::AgentSignInId))
         .col(text(AgentSession::SessionKey))
+        .check((
+            "agent_session_session_key_check",
+            length(AgentSession::SessionKey).lte(256),
+        ))
         .col(uuid(AgentSession::AgentId))
         .col(timestamp_with_time_zone(AgentSession::UpdatedAt))
         .col(timestamp_with_time_zone(AgentSession::CreatedAt))
@@ -433,6 +459,10 @@ fn consent_hand_off() -> TableCreateStatement {
         .col(uuid_null(ConsentHandOff::AgentId))
         .col(uuid(ConsentHandOff::SpaceId))
         .col(text(ConsentHandOff::Name))
+        .check((
+            "consent_hand_off_name_check",
+            length(ConsentHandOff::Name).between(1, 100),
+        ))
         .col(text(ConsentHandOff::Kind))
         .col(text_null(ConsentHandOff::Decision))
         .col(timestamp_with_time_zone(ConsentHandOff::CreatedAt))
