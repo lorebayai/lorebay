@@ -1,5 +1,5 @@
 use sea_orm::ActiveValue::{Set, Unchanged};
-use sea_orm::sea_query::LockType;
+use sea_orm::sea_query::{LockType, Query, SelectStatement};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QuerySelect,
@@ -118,4 +118,13 @@ impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
         }
         query.one(self.connection).await
     }
+}
+
+pub(crate) fn tenant_roles_select(tenant_id: Uuid) -> SelectStatement {
+    Query::select()
+        .column(Column::PersonId)
+        .column(Column::Role)
+        .from(Entity)
+        .and_where(Column::TenantId.eq(tenant_id))
+        .to_owned()
 }

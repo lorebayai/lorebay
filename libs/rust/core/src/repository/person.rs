@@ -1,15 +1,71 @@
 use std::collections::{BTreeSet, HashSet};
 
-use sea_orm::sea_query::{LockType, OnConflict};
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::{
+    CaseStatement, Condition, Expr, ExprTrait, Func, JoinType, LikeExpr, LockType, OnConflict,
+    Order, Query, SelectStatement, SimpleExpr,
+};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Select,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, DeriveIden, EntityTrait,
+    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::person_name_search_key;
 use crate::domain::stored::stored_id;
 use crate::entity::space_person::{ActiveModel, Column, Entity, Model};
+use crate::{OrgRole, PeopleSort};
+
+use super::knowledge::collated;
+
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PersonListRow {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub username: String,
+    pub name: String,
+    pub created_at: DateTimeWithTimeZone,
+    pub removed_at: Option<DateTimeWithTimeZone>,
+    pub left: bool,
+    pub takes_ownerless: Option<String>,
+    pub role: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum PeopleAfter {
+    Name { name: String, id: Uuid },
+    Role { rank: i32, name: String, id: Uuid },
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PeopleQuery<'a> {
+    pub tenant: &'a str,
+    pub former: bool,
+    pub find: Option<&'a str>,
+    pub role: Option<OrgRole>,
+    pub person_ids: Option<&'a BTreeSet<Uuid>>,
+    pub sort: PeopleSort,
+    pub after: Option<PeopleAfter>,
+    pub limit: u64,
+    pub role_source: SelectStatement,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PersonQueryPage {
+    pub items: Vec<PersonListRow>,
+    pub total: u64,
+}
+
+#[derive(DeriveIden)]
+enum Roles {
+    PersonId,
+    Role,
+    Table,
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -89,23 +145,35 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
             .await
     }
 
-    pub async fn list_active(
-        &self,
-        tenant: &str,
-        after: Option<&str>,
-        limit: u64,
-    ) -> Result<Vec<Model>, DbErr> {
-        let mut query = Entity::find()
-            .filter(Column::TenantId.eq(stored_id(tenant)))
-            .filter(Column::RemovedAt.is_null());
-        if let Some(after) = after {
-            query = query.filter(Column::Username.gt(after));
+    pub async fn query_page(&self, request: PeopleQuery<'_>) -> Result<PersonQueryPage, DbErr> {
+        if request.person_ids.is_some_and(BTreeSet::is_empty)
+            || request.find.is_some_and(|find| find.contains('\0'))
+        {
+            return Ok(PersonQueryPage::builder()
+                .items(Vec::new())
+                .total(0_u64)
+                .build());
         }
-        query
-            .order_by_asc(Column::Username)
-            .limit(limit)
-            .all(self.connection)
-            .await
+        let backend = self.connection.get_database_backend();
+        let base = base_people_query(backend, &request);
+        let mut count_query = base.clone();
+        count_query.expr(Func::count(Expr::col((Entity, Column::Id))));
+        let count: i64 = self
+            .connection
+            .query_one(&count_query)
+            .await?
+            .ok_or_else(|| DbErr::Custom("people list requires a count".into()))?
+            .try_get_by_index(0)?;
+        let total = u64::try_from(count).map_err(|error| DbErr::Custom(error.to_string()))?;
+        let page_query = build_page_query(base, backend, request);
+        let items = self
+            .connection
+            .query_all(&page_query)
+            .await?
+            .iter()
+            .map(|row| PersonListRow::from_query_result(row, ""))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(PersonQueryPage::builder().items(items).total(total).build())
     }
 
     pub async fn share_ids(&self, tenant: &str, ids: &[String]) -> Result<Vec<Model>, DbErr> {
@@ -177,4 +245,95 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
     }
+}
+
+fn base_people_query(backend: DbBackend, request: &PeopleQuery<'_>) -> SelectStatement {
+    let mut query = Query::select();
+    query.from(Entity).join_subquery(
+        JoinType::LeftJoin,
+        request.role_source.clone(),
+        Roles::Table,
+        Expr::col((Entity, Column::Id)).eq(Expr::col((Roles::Table, Roles::PersonId))),
+    );
+    let mut condition =
+        Condition::all().add(Expr::col((Entity, Column::TenantId)).eq(stored_id(request.tenant)));
+    if !request.former {
+        condition = condition.add(Expr::col((Entity, Column::RemovedAt)).is_null());
+    }
+    if let Some(find) = request.find {
+        let escaped = person_name_search_key(find)
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pattern = LikeExpr::new(format!("%{escaped}%")).escape('\\');
+        condition =
+            condition.add(collated(backend, Expr::col((Entity, Column::NameFolded))).like(pattern));
+    }
+    if let Some(role) = request.role {
+        condition = condition.add(Expr::col((Roles::Table, Roles::Role)).eq(role.as_str()));
+    }
+    if let Some(person_ids) = request.person_ids {
+        condition =
+            condition.add(Expr::col((Entity, Column::Id)).is_in(person_ids.iter().copied()));
+    }
+    query.cond_where(condition);
+    query
+}
+
+fn build_page_query(
+    mut query: SelectStatement,
+    backend: DbBackend,
+    request: PeopleQuery<'_>,
+) -> SelectStatement {
+    query
+        .column((Entity, Column::Id))
+        .column((Entity, Column::TenantId))
+        .column((Entity, Column::Username))
+        .column((Entity, Column::Name))
+        .column((Entity, Column::CreatedAt))
+        .column((Entity, Column::RemovedAt))
+        .column((Entity, Column::Left))
+        .column((Entity, Column::TakesOwnerless))
+        .column((Roles::Table, Roles::Role));
+    if let Some(after) = request.after {
+        query.cond_where(after_condition(backend, after));
+    }
+    let name_expr = collated(backend, Expr::col((Entity, Column::Name)));
+    if request.sort == PeopleSort::Role {
+        query.order_by_expr(role_rank_expr(), Order::Asc);
+    }
+    query
+        .order_by_expr(name_expr, Order::Asc)
+        .order_by((Entity, Column::Id), Order::Asc)
+        .limit(request.limit);
+    query
+}
+
+fn role_rank_expr() -> SimpleExpr {
+    CaseStatement::new()
+        .case(Expr::col((Roles::Table, Roles::Role)).eq("admin"), 0)
+        .case(Expr::col((Roles::Table, Roles::Role)).eq("member"), 1)
+        .finally(2)
+        .into()
+}
+
+fn after_condition(backend: DbBackend, after: PeopleAfter) -> Condition {
+    let name_expr = collated(backend, Expr::col((Entity, Column::Name)));
+    let id_expr = Expr::col((Entity, Column::Id));
+    match after {
+        PeopleAfter::Name { name, id } => name_after_condition(name_expr, id_expr, name, id),
+        PeopleAfter::Role { rank, name, id } => {
+            let rank_expr = role_rank_expr();
+            let name_after = name_after_condition(name_expr, id_expr, name, id);
+            Condition::any()
+                .add(rank_expr.clone().gt(rank))
+                .add(Condition::all().add(rank_expr.eq(rank)).add(name_after))
+        }
+    }
+}
+
+fn name_after_condition(name_expr: Expr, id_expr: Expr, name: String, id: Uuid) -> Condition {
+    Condition::any()
+        .add(name_expr.clone().gt(name.as_str()))
+        .add(Condition::all().add(name_expr.eq(name)).add(id_expr.gt(id)))
 }

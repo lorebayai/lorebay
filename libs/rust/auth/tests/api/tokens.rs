@@ -2995,7 +2995,7 @@ async fn assert_invitation_existing(
     .await?;
     assert_eq!(restored.id, added.id);
     assert_eq!(restored.name, added.name);
-    assert_eq!(restored.created_at, added.created_at);
+    assert!(restored.created_at >= added.created_at);
     assert_eq!(restored.removed_at, None);
     Ok(())
 }
@@ -3605,20 +3605,35 @@ async fn assert_org_restore(
         role: OrgRole::Admin,
         ..join.clone()
     };
+    sleep(Duration::from_millis(2)).await;
     let restored = add_org_person(auth, returning).await?;
     assert_eq!(restored.id, added.id);
     assert_eq!(restored.name, added.name);
-    assert_eq!(restored.created_at, added.created_at);
+    assert!(restored.created_at > added.created_at);
     assert_eq!(restored.removed_at, None);
     assert_single_org_add(harness, &join.caller);
+    assert_restored_bob_timestamps(auth, browser, join, &added.id, restored.created_at).await
+}
+
+async fn assert_restored_bob_timestamps(
+    auth: &AuthState,
+    browser: &str,
+    join: &OrgPersonJoin,
+    bob_id: &str,
+    created_at: i64,
+) -> Result<()> {
+    let expected_added_at = serde_json::to_value(ApiTime(
+        DateTime::from_timestamp_millis(created_at).context("restored created_at")?,
+    ))?;
     let people = org_people(auth, browser, "org-a").await?;
     let bob = people["items"]
         .as_array()
         .context("org people")?
         .iter()
-        .find(|person| person["id"] == added.id)
+        .find(|person| person["id"] == bob_id)
         .context("restored Bob")?;
     assert_eq!(bob["username"], "bob");
+    assert_eq!(bob["added_at"], expected_added_at);
     let session = create_browser_session(auth, "bob").await?;
     let namespaces = response_json(
         auth_request(
@@ -3639,6 +3654,7 @@ async fn assert_org_restore(
         .find(|item| item["id"] == join.tenant_id.to_string())
         .context("restored org membership")?;
     assert_eq!(org["role"], "admin");
+    assert_eq!(org["joined_at"], expected_added_at);
     Ok(())
 }
 

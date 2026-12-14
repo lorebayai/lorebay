@@ -1,23 +1,275 @@
+use std::collections::BTreeSet;
+
 use axum::Json;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, State};
-use lorebay_core::{PageOptions, read_namespace};
-use lorebay_http::{Page, PageQuery, ProblemResponse};
-use lorebay_problem::ProblemDocument;
+use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
+use lorebay_core::{
+    MAX_PEOPLE_FILTER_IDS, OrgRole, PageOptions, PeopleListOptions, PeopleSort, read_namespace,
+};
+use lorebay_http::{
+    ApiTime, PageQuery, ProblemResponse, malformed, server_internal, validation_failed,
+};
+use lorebay_problem::{InvalidField, ProblemDocument};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
-use utoipa::ToSchema;
+use utoipa::openapi::{ObjectBuilder, RefOr, Schema, SchemaFormat, Type};
+use utoipa::{IntoParams, PartialSchema, ToSchema};
+use uuid::Uuid;
 
 use crate::AuthState;
 use crate::domain::caller::VerifiedCaller;
-use crate::domain::list_users;
+use crate::domain::stored::stored_id;
+use crate::domain::{DirectoryPerson, list_users};
+use crate::me::namespaces::NamespaceListRole;
 use crate::problem::{not_found, person_problem, tenant_problem};
+
+use super::people::{invalid_field, optional_time, required_time};
+
+#[derive(Clone, Debug)]
+pub(crate) struct CanonicalUuidParam;
+
+impl PartialSchema for CanonicalUuidParam {
+    fn schema() -> RefOr<Schema> {
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .format(Some(SchemaFormat::Custom("uuid".into())))
+            .pattern(Some(
+                "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            ))
+            .into()
+    }
+}
+
+impl ToSchema for CanonicalUuidParam {}
+
+#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+#[expect(dead_code, reason = "utoipa query parameter schema")]
+pub(crate) enum PeopleSortParam {
+    Name,
+    Role,
+}
+
+#[derive(Clone, Debug, IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
+#[builder(field_defaults(setter(into)))]
+#[expect(dead_code, reason = "utoipa parameter schema for PeopleListQuery")]
+pub(crate) struct PeopleListParams {
+    /// Substring match against display name.
+    #[builder(default = None)]
+    find: Option<String>,
+    /// Include former members who left or were removed.
+    #[param(required = false)]
+    #[builder(default = None)]
+    former: Option<bool>,
+    /// Filter to specific person IDs (repeatable, 1 to 100 canonical lowercase hyphenated UUIDs).
+    #[param(required = false, inline, min_items = 1, max_items = 100)]
+    #[builder(default = None)]
+    person_id: Option<Vec<CanonicalUuidParam>>,
+    /// Filter by org role.
+    #[param(inline)]
+    #[builder(default = None)]
+    role: Option<NamespaceListRole>,
+    /// Order by `name` (default) or `role`.
+    #[param(inline)]
+    #[builder(default = None)]
+    sort: Option<PeopleSortParam>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PeopleListQuery {
+    find: Option<String>,
+    former: bool,
+    page: PageQuery,
+    person_ids: Option<BTreeSet<Uuid>>,
+    role: Option<OrgRole>,
+    sort: PeopleSort,
+}
+
+impl PeopleListQuery {
+    fn into_options(self) -> PeopleListOptions {
+        PeopleListOptions::builder()
+            .former(self.former)
+            .find(self.find)
+            .role(self.role)
+            .person_ids(self.person_ids)
+            .sort(self.sort)
+            .page(
+                PageOptions::builder()
+                    .page_size(u64::from(self.page.limit()))
+                    .cursor(self.page.cursor().map(str::to_owned))
+                    .build(),
+            )
+            .build()
+    }
+}
+
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct PeopleQueryBuilder {
+    #[builder(default = Vec::new())]
+    errors: Vec<InvalidField>,
+    #[builder(default = None)]
+    find: Option<String>,
+    #[builder(default = None)]
+    former: Option<bool>,
+    #[builder(default = 0)]
+    person_id_count: usize,
+    #[builder(default = BTreeSet::new())]
+    person_ids: BTreeSet<Uuid>,
+    #[builder(default = None)]
+    role: Option<OrgRole>,
+    #[builder(default = None)]
+    sort: Option<PeopleSort>,
+    #[builder(default = false)]
+    too_many_ids: bool,
+}
+
+impl PeopleQueryBuilder {
+    fn push(&mut self, name: &str, value: String) {
+        match name {
+            "former" => self.push_former(&value),
+            "find" if self.find.is_some() => self.push_duplicate("find"),
+            "find" => self.find = Some(value),
+            "role" => self.push_role(&value),
+            "sort" => self.push_sort(&value),
+            "person_id" => self.push_person_id(&value),
+            _ => {}
+        }
+    }
+
+    fn push_duplicate(&mut self, field: &str) {
+        self.errors.push(invalid_field(
+            field,
+            "invalid",
+            format!("Send `{field}` once."),
+        ));
+    }
+
+    fn push_former(&mut self, value: &str) {
+        if self.former.is_some() {
+            return self.push_duplicate("former");
+        }
+        match value {
+            "true" => self.former = Some(true),
+            "false" => self.former = Some(false),
+            _ => self.errors.push(invalid_field(
+                "former",
+                "invalid",
+                "Send `true` or `false`.",
+            )),
+        }
+    }
+
+    fn push_role(&mut self, value: &str) {
+        if self.role.is_some() {
+            return self.push_duplicate("role");
+        }
+        match OrgRole::parse(value) {
+            Some(role) => self.role = Some(role),
+            None => self.errors.push(invalid_field(
+                "role",
+                "invalid",
+                "Send `admin` or `member`.",
+            )),
+        }
+    }
+
+    fn push_sort(&mut self, value: &str) {
+        if self.sort.is_some() {
+            return self.push_duplicate("sort");
+        }
+        match value {
+            "name" => self.sort = Some(PeopleSort::Name),
+            "role" => self.sort = Some(PeopleSort::Role),
+            _ => self
+                .errors
+                .push(invalid_field("sort", "invalid", "Send `name` or `role`.")),
+        }
+    }
+
+    fn push_person_id(&mut self, value: &str) {
+        self.person_id_count += 1;
+        if self.person_id_count > MAX_PEOPLE_FILTER_IDS {
+            if !self.too_many_ids {
+                self.too_many_ids = true;
+                self.errors.push(invalid_field(
+                    "person_id",
+                    "too_many",
+                    "Send at most 100 `person_id` values.",
+                ));
+            }
+            return;
+        }
+        match stored_id(value) {
+            Some(id) => {
+                self.person_ids.insert(id);
+            }
+            None => self.errors.push(invalid_field(
+                "person_id",
+                "invalid",
+                "Send each `person_id` as a UUID.",
+            )),
+        }
+    }
+
+    fn finish(self, page: PageQuery) -> Result<PeopleListQuery, ProblemResponse> {
+        if !self.errors.is_empty() {
+            return Err(validation_failed(self.errors).into());
+        }
+        Ok(PeopleListQuery {
+            find: self.find,
+            former: self.former.unwrap_or(false),
+            page,
+            person_ids: (self.person_id_count > 0).then_some(self.person_ids),
+            role: self.role,
+            sort: self.sort.unwrap_or_default(),
+        })
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for PeopleListQuery {
+    type Rejection = ProblemResponse;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let page = PageQuery::from_request_parts(parts, state).await?;
+        let Query(values) = Query::<Vec<(String, String)>>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| ProblemResponse::from(malformed()))?;
+        let mut builder = PeopleQueryBuilder::builder().build();
+        for (name, value) in values {
+            builder.push(&name, value);
+        }
+        builder.finish(page)
+    }
+}
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct UserResponse {
+pub(crate) struct PersonListItem {
     id: String,
     username: String,
+    name: String,
+    #[schema(required = true)]
+    role: Option<NamespaceListRole>,
+    added_at: ApiTime,
+    #[schema(required = true)]
+    removed_at: Option<ApiTime>,
+    #[schema(required = true)]
+    left: Option<bool>,
+    agents: u64,
+    #[schema(required = true)]
+    photo: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PeoplePage {
+    items: Vec<PersonListItem>,
+    total: u64,
+    #[schema(required = true)]
+    next_cursor: Option<String>,
 }
 
 #[utoipa::path(
@@ -27,9 +279,10 @@ pub(crate) struct UserResponse {
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         PageQuery,
+        PeopleListParams,
     ),
     responses(
-        (status = 200, body = Page<UserResponse>),
+        (status = 200, body = PeoplePage),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
@@ -45,35 +298,53 @@ pub(crate) async fn list(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     path: Result<Path<String>, PathRejection>,
-    page: Result<PageQuery, ProblemResponse>,
-) -> Result<Json<Page<UserResponse>>, ProblemResponse> {
+    query: Result<PeopleListQuery, ProblemResponse>,
+) -> Result<Json<PeoplePage>, ProblemResponse> {
     let Path(namespace) = path.map_err(|_| not_found())?;
     read_namespace(&state.library, &caller.library_caller(), &namespace)
         .await
         .map_err(tenant_problem)?;
-    let page = page?;
-    let options = PageOptions::builder()
-        .page_size(u64::from(page.limit()))
-        .cursor(page.cursor().map(str::to_owned))
-        .build();
-    let users = list_users(&state.library, &caller, options)
+    let query = query?;
+    let users = list_users(&state, &caller, query.into_options())
         .await
         .map_err(person_problem)?;
+    let items = users
+        .items
+        .into_iter()
+        .map(person_list_item)
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(Json(
-        Page::builder()
-            .items(
-                users
-                    .items
-                    .into_iter()
-                    .map(|person| {
-                        UserResponse::builder()
-                            .id(person.id)
-                            .username(person.username)
-                            .build()
-                    })
-                    .collect::<Vec<_>>(),
-            )
+        PeoplePage::builder()
+            .items(items)
+            .total(users.total)
             .next_cursor(users.next_cursor)
             .build(),
     ))
+}
+
+fn person_list_item(item: DirectoryPerson) -> Result<PersonListItem, ProblemResponse> {
+    let role = item
+        .role
+        .as_deref()
+        .map(|value| {
+            OrgRole::parse(value)
+                .map(NamespaceListRole::from)
+                .ok_or_else(|| {
+                    tracing::error!(role = value, "stored account_person role is invalid");
+                    ProblemResponse::from(server_internal())
+                })
+        })
+        .transpose()?;
+    let left = item.person.removed_at.map(|_| item.person.left);
+    Ok(PersonListItem::builder()
+        .id(item.person.id)
+        .username(item.person.username)
+        .name(item.person.name)
+        .role(role)
+        .added_at(required_time(item.person.created_at)?)
+        .removed_at(optional_time(item.person.removed_at)?)
+        .left(left)
+        .agents(item.agents)
+        .photo(None)
+        .build())
 }

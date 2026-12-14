@@ -52,7 +52,7 @@ a host with no Core change passes an empty collection. File and task deletions
 record durable bytes rows; storage jobs purge them. Records carry the target
 scope and per-object containment; no-ops give none. File rows keep real refs.
 
-People retain their first-added time and historical names after removal.
+People retain historical names after removal; rejoining resets `created_at`.
 Only active usernames are unique in a tenant. Rejoining the same person ID
 and name preserves that history, takes the username the Host passes and
 clears `left`; administrative removal sets it false. Username filters

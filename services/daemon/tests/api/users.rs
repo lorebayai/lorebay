@@ -3,6 +3,9 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::{DateTime, SecondsFormat, Utc};
 use reqwest::{Method, StatusCode};
 use sea_orm::prelude::Uuid;
 use sea_orm::sea_query::{Alias, Asterisk, ColumnDef, Expr, ExprTrait, Func, Query, Table};
@@ -15,9 +18,10 @@ use tokio::time::{sleep, timeout};
 use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
 
 use super::helpers::{
-    DEVICE_A, PKCE_CHALLENGE, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, assert_problem,
-    authorize_for, call, create_space, list, list_page, list_response, login, namespace_path,
-    namespace_space_path, request, task_key, walk, write_users,
+    DEVICE_A, PKCE_CHALLENGE, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, agent_path,
+    assert_problem, authorize_for, call, create_password_session_ok, create_space, list, list_page,
+    list_response, login, named_agent_id, namespace_path, namespace_space_path,
+    promote_person_admin, request, task_key, walk, write_users,
 };
 
 #[tokio::test]
@@ -64,19 +68,10 @@ async fn list_users_returns_every_username() {
     assert_eq!(list_items.len(), names.len());
     let mut ids = BTreeMap::new();
     for (item, username) in list_items.iter().zip(&names) {
+        assert_person_item(item, (username, username, Some("member"), 0, false));
         let id = item["id"].as_str().unwrap();
-        assert!(
-            Uuid::parse_str(id).is_ok(),
-            "expected UUID id for {username}: {item}"
-        );
-        assert_eq!(item["username"], *username);
         ids.insert(username.clone(), id.to_owned());
     }
-    let expected: Vec<_> = names
-        .iter()
-        .map(|username| json!({"id": ids[username], "username": username}))
-        .collect();
-    assert_eq!(list_items, expected);
     assert_eq!(
         list(&server, &owner, &namespace_path("/people"))
             .await
@@ -85,26 +80,75 @@ async fn list_users_returns_every_username() {
             .len(),
         25
     );
-    let response = list_response(
-        &namespace_path("/people"),
+    let page_7 = list_page(
         &server,
         &owner,
+        &namespace_path("/people"),
+        &[("limit", "7")],
+    )
+    .await;
+    assert_eq!(page_7["total"], 26);
+    assert!(page_7["next_cursor"].as_str().is_some());
+    let full = list_page(
+        &server,
+        &owner,
+        &namespace_path("/people"),
         &[("limit", "100")],
     )
     .await;
     assert_eq!(
-        response.json::<Value>().await.unwrap(),
-        json!({"items":expected,"next_cursor":null})
+        full,
+        json!({"items": list_items, "total": 26, "next_cursor": null})
     );
-    assert_user_cursors(&server, &owner).await;
+    assert_user_cursors(&server, &owner, &ids).await;
+    assert_people_filters_and_sort(&server, &owner, &ids).await;
+    assert_alice_only_after_restart(server, &ids).await;
+}
+
+async fn assert_alice_only_after_restart(server: Server, ids: &BTreeMap<String, String>) {
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &[("alice", TEST_PASSWORD)]).await;
     let owner = server.tokens().await;
-    assert_eq!(
-        walk(&server, &owner, &namespace_path("/people"), "1", 99).await,
-        vec![json!({"id": ids["alice"], "username": "alice"})]
+    let after = list_page(&server, &owner, &namespace_path("/people"), &[]).await;
+    assert_eq!(after["total"], 1);
+    assert_eq!(after["next_cursor"], Value::Null);
+    let after_items = after["items"].as_array().unwrap();
+    assert_eq!(after_items.len(), 1);
+    assert_eq!(after_items[0]["id"], ids["alice"]);
+    assert_person_item(
+        &after_items[0],
+        ("alice", "alice", Some("member"), 1, false),
     );
     server.stop().await;
+}
+
+fn assert_person_item(
+    item: &Value,
+    (username, name, role, agents, former): (&str, &str, Option<&str>, u64, bool),
+) {
+    let map = item.as_object().unwrap();
+    assert_eq!(map.len(), 9, "{item}");
+    assert!(Uuid::parse_str(item["id"].as_str().unwrap()).is_ok());
+    assert_eq!(item["username"], username);
+    assert_eq!(item["name"], name);
+    assert_eq!(item["role"], role.map_or(Value::Null, Value::from));
+    assert_rfc3339_millis(item["added_at"].as_str().unwrap());
+    assert_eq!(item["agents"], agents);
+    assert_eq!(item["photo"], Value::Null);
+    assert!(!map.contains_key("email"));
+    assert!(!map.contains_key("takes_ownerless"));
+    if former {
+        assert_rfc3339_millis(item["removed_at"].as_str().unwrap());
+        assert_eq!(item["left"], false);
+    } else {
+        assert_eq!(item["removed_at"], Value::Null);
+        assert_eq!(item["left"], Value::Null);
+    }
+}
+
+fn assert_rfc3339_millis(raw: &str) {
+    let parsed: DateTime<Utc> = DateTime::parse_from_rfc3339(raw).unwrap().into();
+    assert_eq!(raw, parsed.to_rfc3339_opts(SecondsFormat::Millis, true));
 }
 
 #[tokio::test]
@@ -176,13 +220,21 @@ async fn assert_agent_namespaces_refused(server: &Server, agent_tokens: &Value) 
     assert_eq!(body["exit_code"], 1);
 }
 
-async fn assert_user_cursors(server: &Server, owner: &Value) {
-    let response =
-        list_response(&namespace_path("/people"), server, owner, &[("limit", "1")]).await;
-    let page = response.json::<Value>().await.unwrap();
+async fn assert_user_cursors(server: &Server, owner: &Value, ids: &BTreeMap<String, String>) {
+    let page = list_page(server, owner, &namespace_path("/people"), &[("limit", "1")]).await;
     let cursor = page["next_cursor"].as_str().unwrap();
+    let role_page = list_page(
+        server,
+        owner,
+        &namespace_path("/people"),
+        &[("limit", "1"), ("sort", "role")],
+    )
+    .await;
+    let role_cursor = role_page["next_cursor"].as_str().unwrap();
+    let nul_name_cursor = with_cursor_key(cursor, "sa\0b");
+    let nul_role_cursor = with_cursor_key(role_cursor, "s0:a\0b");
     let other = login(server, "user-00").await;
-    assert_problem(
+    assert_validation_error(
         list_response(
             &namespace_path("/people"),
             server,
@@ -190,19 +242,21 @@ async fn assert_user_cursors(server: &Server, owner: &Value) {
             &[("cursor", cursor)],
         )
         .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
+        "cursor",
     )
     .await;
-    for query in [
-        [("limit", "0")],
-        [("limit", "101")],
-        [("cursor", "invalid")],
-    ] {
-        assert_problem(
+    let too_many: Vec<(&str, &str)> = vec![("person_id", ids["alice"].as_str()); 101];
+    assert_validation_error(
+        list_response(&namespace_path("/people"), server, owner, &too_many).await,
+        "person_id",
+    )
+    .await;
+    for (query, field) in
+        invalid_people_queries(cursor, &nul_name_cursor, &nul_role_cursor, &ids["alice"])
+    {
+        assert_validation_error(
             list_response(&namespace_path("/people"), server, owner, &query).await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
+            field,
         )
         .await;
     }
@@ -212,6 +266,391 @@ async fn assert_user_cursors(server: &Server, owner: &Value) {
         "auth.unauthorized",
     )
     .await;
+}
+
+fn invalid_people_queries<'a>(
+    cursor: &'a str,
+    nul_name_cursor: &'a str,
+    nul_role_cursor: &'a str,
+    alice_id: &'a str,
+) -> Vec<(Vec<(&'a str, &'a str)>, &'static str)> {
+    vec![
+        (vec![("limit", "0")], "limit"),
+        (vec![("limit", "101")], "limit"),
+        (vec![("cursor", "invalid")], "cursor"),
+        (vec![("cursor", nul_name_cursor)], "cursor"),
+        (
+            vec![("cursor", nul_role_cursor), ("sort", "role")],
+            "cursor",
+        ),
+        (vec![("former", "maybe")], "former"),
+        (vec![("role", "owner")], "role"),
+        (vec![("sort", "added")], "sort"),
+        (vec![("person_id", "not-a-uuid")], "person_id"),
+        (vec![("role", "admin"), ("role", "member")], "role"),
+        (vec![("sort", "name"), ("sort", "role")], "sort"),
+        (vec![("former", "true"), ("former", "false")], "former"),
+        (vec![("find", "a"), ("find", "b")], "find"),
+        (vec![("cursor", cursor), ("role", "member")], "cursor"),
+        (vec![("cursor", cursor), ("sort", "role")], "cursor"),
+        (vec![("cursor", cursor), ("former", "true")], "cursor"),
+        (vec![("cursor", cursor), ("find", "alice")], "cursor"),
+        (vec![("cursor", cursor), ("person_id", alice_id)], "cursor"),
+    ]
+}
+
+fn with_cursor_key(cursor: &str, key: &str) -> String {
+    let decoded = String::from_utf8(URL_SAFE_NO_PAD.decode(cursor).unwrap()).unwrap();
+    let parts: Vec<&str> = decoded.splitn(4, '\n').collect();
+    assert_eq!(parts.len(), 4);
+    URL_SAFE_NO_PAD.encode(format!("{}\n{}\n{}\n{key}", parts[0], parts[1], parts[2]))
+}
+
+async fn assert_validation_error(response: reqwest::Response, field: &str) {
+    let problem = assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["exit_code"], 2, "{problem}");
+    assert_eq!(problem["errors"][0]["field"], field, "{problem}");
+}
+
+async fn assert_people_filters_and_sort(
+    server: &Server,
+    owner: &Value,
+    ids: &BTreeMap<String, String>,
+) {
+    promote_person_admin(&server.directory, &ids["user-24"]).await;
+    let admin = login(server, "user-24").await;
+    rename_person(server, &admin, &ids["user-24"], "Mo Zedpha").await;
+    rename_person(server, &admin, &ids["user-01"], "Beta").await;
+    rename_person(server, &admin, &ids["user-02"], "Beta").await;
+    let _live = server.authorize_agent("Alice live agent").await;
+    let stopped = server.authorize_agent("Alice stopped agent").await;
+    let stopped_id = named_agent_id(server, &stopped.tokens).await;
+    let disconnect = request(
+        server,
+        owner,
+        Method::POST,
+        &agent_path(&format!("{stopped_id}/disconnect")),
+        json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(disconnect.status(), StatusCode::OK);
+    assert_people_sort_and_roles(server, owner, ids).await;
+    assert_people_tie_and_role_cursors(server, owner, ids).await;
+    assert_people_find_and_ids(server, owner, ids).await;
+}
+
+async fn rename_person(server: &Server, admin: &Value, person_id: &str, name: &str) {
+    let response = request(
+        server,
+        admin,
+        Method::PATCH,
+        &namespace_path(&format!("/people/{person_id}")),
+        json!({"name": name}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+async fn assert_people_sort_and_roles(
+    server: &Server,
+    owner: &Value,
+    ids: &BTreeMap<String, String>,
+) {
+    let (tie_first, tie_second) = ordered_tie_pair(ids);
+    let by_name = list_page(
+        server,
+        owner,
+        &namespace_path("/people"),
+        &[("limit", "100")],
+    )
+    .await;
+    assert_eq!(by_name["total"], 26);
+    assert_eq!(by_name.get("next_cursor"), Some(&Value::Null));
+    assert_eq!(by_name["items"].as_array().unwrap().len(), 26);
+    assert_ordered_prefix(
+        by_name["items"].as_array().unwrap(),
+        &[
+            (tie_first.0, "Beta", Some("member"), 0),
+            (tie_second.0, "Beta", Some("member"), 0),
+            ("user-24", "Mo Zedpha", Some("admin"), 0),
+            ("alice", "alice", Some("member"), 1),
+        ],
+    );
+    assert_eq!(by_name["items"][0]["id"], tie_first.1);
+    assert_eq!(by_name["items"][1]["id"], tie_second.1);
+    let by_role = walk_with_query(
+        server,
+        owner,
+        &namespace_path("/people"),
+        &[("limit", "2"), ("sort", "role")],
+        (2, 26),
+    )
+    .await;
+    assert_eq!(by_role.len(), 26);
+    assert_ordered_prefix(
+        &by_role,
+        &[
+            ("user-24", "Mo Zedpha", Some("admin"), 0),
+            (tie_first.0, "Beta", Some("member"), 0),
+            (tie_second.0, "Beta", Some("member"), 0),
+            ("alice", "alice", Some("member"), 1),
+        ],
+    );
+    assert_people_role_filters(server, owner, &ids["user-24"]).await;
+}
+
+async fn assert_people_role_filters(server: &Server, owner: &Value, admin_id: &str) {
+    let admins = list_page(
+        server,
+        owner,
+        &namespace_path("/people"),
+        &[("role", "admin")],
+    )
+    .await;
+    assert_eq!(admins["total"], 1);
+    assert_eq!(admins["items"].as_array().unwrap().len(), 1);
+    assert_eq!(admins["items"][0]["id"], admin_id);
+    let members = walk_with_query(
+        server,
+        owner,
+        &namespace_path("/people"),
+        &[("limit", "10"), ("role", "member")],
+        (10, 25),
+    )
+    .await;
+    assert_eq!(members.len(), 25);
+    assert_personal_people(server).await;
+}
+
+fn assert_ordered_prefix(items: &[Value], expected: &[(&str, &str, Option<&str>, u64)]) {
+    assert!(items.len() >= expected.len());
+    for (item, (username, name, role, agents)) in items.iter().zip(expected) {
+        assert_person_item(item, (username, name, *role, *agents, false));
+    }
+}
+
+fn ordered_tie_pair(
+    ids: &BTreeMap<String, String>,
+) -> ((&'static str, &str), (&'static str, &str)) {
+    let first = ("user-01", ids["user-01"].as_str());
+    let second = ("user-02", ids["user-02"].as_str());
+    if first.1 <= second.1 {
+        (first, second)
+    } else {
+        (second, first)
+    }
+}
+
+async fn assert_people_tie_and_role_cursors(
+    server: &Server,
+    owner: &Value,
+    ids: &BTreeMap<String, String>,
+) {
+    let (tie_first, tie_second) = ordered_tie_pair(ids);
+    let base = [
+        ("person_id", ids["user-01"].as_str()),
+        ("person_id", ids["user-02"].as_str()),
+        ("person_id", ids["user-24"].as_str()),
+        ("limit", "1"),
+    ];
+    let mut name_query = base.to_vec();
+    name_query.push(("sort", "name"));
+    let by_name = walk_with_query(
+        server,
+        owner,
+        &namespace_path("/people"),
+        &name_query,
+        (1, 3),
+    )
+    .await;
+    let name_ids: Vec<_> = by_name
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        name_ids,
+        vec![tie_first.1, tie_second.1, ids["user-24"].as_str()]
+    );
+
+    let mut role_query = base.to_vec();
+    role_query.push(("sort", "role"));
+    let by_role = walk_with_query(
+        server,
+        owner,
+        &namespace_path("/people"),
+        &role_query,
+        (1, 3),
+    )
+    .await;
+    let role_ids: Vec<_> = by_role
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        role_ids,
+        vec![ids["user-24"].as_str(), tie_first.1, tie_second.1]
+    );
+}
+
+async fn assert_personal_people(server: &Server) {
+    let browser = create_password_session_ok(server, DEVICE_A).await;
+    let personal_resp = server
+        .internal(Method::GET, "/v1/namespaces/alice/people", "127.0.0.1")
+        .bearer_auth(browser["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(personal_resp.status(), StatusCode::OK);
+    let personal = personal_resp.json::<Value>().await.unwrap();
+    assert_eq!(personal["total"], 1);
+    assert_person_item(&personal["items"][0], ("alice", "alice", None, 0, false));
+    let personal_admin_resp = server
+        .internal(
+            Method::GET,
+            "/v1/namespaces/alice/people?role=admin",
+            "127.0.0.1",
+        )
+        .bearer_auth(browser["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(personal_admin_resp.status(), StatusCode::OK);
+    let personal_admin = personal_admin_resp.json::<Value>().await.unwrap();
+    assert_eq!(personal_admin["total"], 0);
+    assert_eq!(personal_admin["items"], json!([]));
+}
+
+async fn assert_people_find_and_ids(
+    server: &Server,
+    owner: &Value,
+    ids: &BTreeMap<String, String>,
+) {
+    let found = list_page(
+        server,
+        owner,
+        &namespace_path("/people"),
+        &[("find", "zeD")],
+    )
+    .await;
+    assert_eq!(found["total"], 1);
+    assert_eq!(found["items"][0]["id"], ids["user-24"]);
+    for query in [
+        &[("find", "user-24")][..],
+        &[("find", "\0")][..],
+        &[("find", "pha\0junk")][..],
+    ] {
+        let empty = list_page(server, owner, &namespace_path("/people"), query).await;
+        assert_eq!(empty, json!({"items": [], "total": 0, "next_cursor": null}));
+    }
+    let blank_find = list_page(server, owner, &namespace_path("/people"), &[("find", "  ")]).await;
+    assert_eq!(blank_find["total"], 26);
+    assert_people_id_subsets(server, owner, ids).await;
+    let member_caller = login(server, "user-00").await;
+    let member_view = list_page(server, &member_caller, &namespace_path("/people"), &[]).await;
+    assert_eq!(member_view["total"], 26);
+    let admin = login(server, "user-24").await;
+    for (name, queries) in [
+        ("Élodie", &["élodie", "ÉLODIE", "élod"][..]),
+        ("ΝΙΚΟΣ", &["Σ", "σ", "ς"][..]),
+    ] {
+        rename_person(server, &admin, &ids["user-03"], name).await;
+        for query in queries {
+            let matched = list_page(
+                server,
+                owner,
+                &namespace_path("/people"),
+                &[("find", *query)],
+            )
+            .await;
+            assert_eq!(matched["total"], 1, "name={name} find={query}");
+            assert_eq!(
+                matched["items"][0]["id"], ids["user-03"],
+                "name={name} find={query}"
+            );
+            assert_eq!(
+                matched["items"][0]["name"], name,
+                "name={name} find={query}"
+            );
+        }
+    }
+}
+
+async fn assert_people_id_subsets(server: &Server, owner: &Value, ids: &BTreeMap<String, String>) {
+    let mut hundred = vec![("person_id", ids["user-24"].as_str()); 99];
+    hundred.push(("person_id", ids["alice"].as_str()));
+    let subset = list_page(server, owner, &namespace_path("/people"), &hundred).await;
+    assert_eq!(subset["total"], 2);
+    let subset_ids: Vec<_> = subset["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        subset_ids,
+        vec![ids["user-24"].as_str(), ids["alice"].as_str()]
+    );
+    let disjoint = list_page(
+        server,
+        owner,
+        &namespace_path("/people"),
+        &[("person_id", &ids["alice"]), ("role", "admin")],
+    )
+    .await;
+    assert_eq!(
+        disjoint,
+        json!({"items": [], "total": 0, "next_cursor": null})
+    );
+    let subset_member = list_page(
+        server,
+        owner,
+        &namespace_path("/people"),
+        &[
+            ("person_id", &ids["user-24"]),
+            ("person_id", &ids["user-01"]),
+            ("role", "member"),
+        ],
+    )
+    .await;
+    assert_eq!(subset_member["total"], 1);
+    assert_eq!(subset_member["items"][0]["id"], ids["user-01"]);
+}
+
+async fn walk_with_query(
+    server: &Server,
+    tokens: &Value,
+    path: &str,
+    base_query: &[(&str, &str)],
+    (limit, expected_total): (usize, u64),
+) -> Vec<Value> {
+    let mut rows = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut query = base_query.to_vec();
+        if let Some(cursor) = &cursor {
+            query.push(("cursor", cursor));
+        }
+        let page = list_page(server, tokens, path, &query).await;
+        assert_eq!(page["total"], expected_total);
+        let items = page["items"].as_array().unwrap();
+        assert!(items.len() <= limit);
+        rows.extend(items.iter().cloned());
+        assert!(rows.len() <= expected_total as usize);
+        if rows.len() == expected_total as usize {
+            assert_eq!(page.get("next_cursor"), Some(&Value::Null));
+            break;
+        }
+        assert_eq!(items.len(), limit);
+        let next = page.get("next_cursor").and_then(Value::as_str).unwrap();
+        assert_ne!(cursor.as_deref(), Some(next));
+        cursor = Some(next.to_owned());
+    }
+    rows
 }
 
 #[tokio::test]
@@ -228,18 +667,14 @@ async fn sync_people_keeps_prior_work_when_user_is_removed_and_readded() {
     assert_eq!(listed.len(), 2);
     let alice_id = listed[0]["id"].as_str().unwrap().to_owned();
     let bob_id = listed[1]["id"].as_str().unwrap().to_owned();
-    assert!(Uuid::parse_str(&alice_id).is_ok());
-    assert!(Uuid::parse_str(&bob_id).is_ok());
-    assert_eq!(
-        listed,
-        vec![
-            json!({"id": alice_id, "username": "alice"}),
-            json!({"id": bob_id, "username": "bob"}),
-        ]
-    );
+    let initial_bob_added_at = listed[1]["added_at"].as_str().unwrap().to_owned();
+    assert_person_item(&listed[0], ("alice", "alice", Some("member"), 0, false));
+    assert_person_item(&listed[1], ("bob", "bob", Some("member"), 0, false));
     space_member(&server, &owner, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
     let agent = authorize_for(&server, &bob, "Bob agent").await;
+    let listed = walk(&server, &owner, &people, "1", 99).await;
+    assert_person_item(&listed[1], ("bob", "bob", Some("member"), 1, false));
     assert_people_write_refusals(&server, (&owner, &bob, &agent), (&people, &bob_id), &listed)
         .await;
     let task = create(&server, &agent, SPACE, "Historical work").await;
@@ -253,6 +688,7 @@ async fn sync_people_keeps_prior_work_when_user_is_removed_and_readded() {
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &users[..1]).await;
     let owner = server.tokens().await;
+    assert_removed_bob_people(&server, &owner, &people).await;
     let historical = read(&server, &owner, &task_key(1)).await;
     assert_eq!(historical["person"], "bob");
     assert_eq!(historical["agent_name"], "Bob agent");
@@ -262,7 +698,8 @@ async fn sync_people_keeps_prior_work_when_user_is_removed_and_readded() {
     assert_historical_task(&server, &owner, &task).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &users).await;
-    assert_readded_bob_cancels_prior_task(&server, &people, &task, &bob_id).await;
+    assert_readded_bob_cancels_prior_task(&server, &people, &task, &bob_id, &initial_bob_added_at)
+        .await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(
         directory,
@@ -273,19 +710,32 @@ async fn sync_people_keeps_prior_work_when_user_is_removed_and_readded() {
     server.stop().await;
 }
 
+async fn assert_removed_bob_people(server: &Server, owner: &Value, people: &str) {
+    assert_eq!(list_page(server, owner, people, &[]).await["total"], 1);
+    assert_eq!(
+        list_page(server, owner, people, &[("former", "false")]).await["total"],
+        1
+    );
+    let with_former = list_page(server, owner, people, &[("former", "true")]).await;
+    assert_eq!(with_former["total"], 2);
+    let former_items = with_former["items"].as_array().unwrap();
+    assert_person_item(
+        &former_items[0],
+        ("alice", "alice", Some("member"), 0, false),
+    );
+    assert_person_item(&former_items[1], ("bob", "bob", Some("member"), 0, true));
+}
+
 async fn assert_renamed_robert(server: &Server, people: &str, alice_id: &str, bob_id: &str) {
     let owner = server.tokens().await;
     let _robert = login(server, "robert").await;
     let listed = walk(server, &owner, people, "1", 99).await;
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0]["id"], alice_id);
+    assert_person_item(&listed[0], ("alice", "alice", Some("member"), 1, false));
     let robert_id = listed[1]["id"].as_str().unwrap();
     assert_ne!(robert_id, bob_id);
-    assert_eq!(
-        listed,
-        vec![
-            json!({"id": alice_id, "username": "alice"}),
-            json!({"id": robert_id, "username": "robert"}),
-        ]
-    );
+    assert_person_item(&listed[1], ("robert", "robert", Some("member"), 0, false));
 }
 
 async fn assert_readded_bob_cancels_prior_task(
@@ -293,6 +743,7 @@ async fn assert_readded_bob_cancels_prior_task(
     people: &str,
     task: &Value,
     bob_id: &str,
+    initial_bob_added_at: &str,
 ) {
     let owner = server.tokens().await;
     let bob = login(server, "bob").await;
@@ -319,7 +770,13 @@ async fn assert_readded_bob_cancels_prior_task(
     assert_eq!(retained["state"], "canceled");
     let listed = walk(server, &owner, people, "1", 99).await;
     assert_eq!(listed.len(), 2);
-    assert!(listed.contains(&json!({"id": bob_id, "username": "bob"})));
+    let rejoined_bob = listed.iter().find(|item| item["id"] == bob_id).unwrap();
+    assert_person_item(rejoined_bob, ("bob", "bob", Some("member"), 0, false));
+    assert!(
+        rejoined_bob["added_at"].as_str().unwrap() > initial_bob_added_at,
+        "rejoin added_at {} should advance past {initial_bob_added_at}",
+        rejoined_bob["added_at"]
+    );
 }
 
 async fn assert_people_write_refusals(

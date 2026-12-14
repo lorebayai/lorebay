@@ -13,7 +13,7 @@ use crate::helpers::{
     agent_path, agents_path, assert_problem, authorize_for, authorize_for_client,
     authorize_for_client_with, call_version, create_space, decode_claims, exchange_client_with,
     initialize, join_agent_in_space, list_page, list_response, login, named_agent_id,
-    namespace_path, namespace_space_path, request, two_people, walk,
+    namespace_path, namespace_space_path, promote_person_admin, request, two_people, walk,
 };
 use crate::tasks::helpers as tasks;
 
@@ -1205,9 +1205,6 @@ async fn assert_private_reads_only_rows(server: &Server, alice: &Value, alice_vi
 }
 
 async fn grant_org_admin(server: &Server, person: &Value) {
-    use sea_orm::ConnectionTrait;
-    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-    use uuid::Uuid;
     let people = list_page(server, person, &namespace_path("/people"), &[]).await;
     let id = people["items"]
         .as_array()
@@ -1217,19 +1214,7 @@ async fn grant_org_admin(server: &Server, person: &Value) {
         .unwrap()["id"]
         .as_str()
         .unwrap();
-    // The Users file fixture provisions no org admin, so this role cannot be granted through its API.
-    let database = server.directory.open_database().await;
-    database
-        .execute(
-            &Query::update()
-                .table(Alias::new("account_person"))
-                .value(Alias::new("role"), "admin")
-                .and_where(Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(id).unwrap()))
-                .to_owned(),
-        )
-        .await
-        .unwrap();
-    database.close().await.unwrap();
+    promote_person_admin(&server.directory, id).await;
 }
 
 #[tokio::test]

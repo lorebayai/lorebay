@@ -519,6 +519,7 @@ fn expected_migrations() -> Vec<String> {
         "m20261212_10_agent_departures".to_owned(),
         "m20261213_01_agent_sign_in_index".to_owned(),
         "m20261213_02_agent_sign_in_ended_at_idx".to_owned(),
+        "m20261214_11_person_name_folded".to_owned(),
     ]);
     expected
 }

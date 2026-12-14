@@ -453,8 +453,7 @@ async fn account_writes_lock_account_then_tenant_then_link() {
                 lorebay_core::person_by_id(auth.database.connection(), &tenant, &original.id)
                     .await?
                     .unwrap();
-            assert_eq!(person.removed_at.is_some(), removing);
-            assert_eq!(person.created_at, original.created_at);
+            assert_member_sync_result(removing, &person, &original);
             assert_eq!(person.name, original.name);
             assert_eq!(
                 assert_account_rows(&auth, "alice").await?,
@@ -1374,7 +1373,7 @@ async fn remove_and_restore(
         .into_iter()
         .find(|person| person.id == caller.person_id)
         .context("missing restored person")?;
-    assert_eq!(restored.created_at, created_at);
+    assert!(restored.created_at >= created_at);
     assert_eq!(restored.name, "Historical Alice");
     assert!(!restored.left);
     assert!(restored.removed_at.is_none());
@@ -1447,7 +1446,8 @@ async fn sync_people_removes_by_link_and_restores_the_linked_person_among_userna
         let mut config = fixture.config.clone();
         config.users_file = Some(fixture.directory.path().join("users.json"));
         start_then_stop(config).await?;
-        assert_sync_keeps_person(&auth, &original).await?;
+        let restored_at = active_synced_person_created_at(&auth, &original).await?;
+        assert!(restored_at > original.created_at);
         assert_sync_history(&auth, &unlinked, &unlinked).await?;
         assert_sync_access(&auth, &caller, &space.slug, &token, None).await?;
         assert_cli_removed_problem(&auth, &token).await?;
@@ -1524,7 +1524,10 @@ async fn assert_unlinked_alice_survives_sync(
         .await?
         .unwrap();
     assert!(active.removed_at.is_none());
-    assert_sync_keeps_person(auth, &namesake).await?;
+    assert_eq!(
+        active_synced_person_created_at(auth, &namesake).await?,
+        namesake.created_at
+    );
     assert_sync_history(auth, original, removed).await?;
     auth.library
         .run_write(async |write| lorebay_core::remove_person(write, tenant, id).await)
@@ -1662,7 +1665,14 @@ async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() 
             .finish_write(transaction, &outcome.records)
             .await?;
         syncing.await??;
-        assert_sync_keeps_person(&auth, &original).await?;
+        assert_eq!(outcome.value.tenant_id, original.tenant_id);
+        assert_eq!(outcome.value.id, original.id);
+        assert_eq!(outcome.value.name, original.name);
+        assert!(outcome.value.created_at >= original.created_at);
+        assert_eq!(
+            active_synced_person_created_at(&auth, &original).await?,
+            outcome.value.created_at
+        );
         let committed = records.lock().unwrap().clone();
         assert_eq!(committed.len(), 1);
         assert!(committed[0].is_empty());
@@ -1691,19 +1701,34 @@ async fn add_org_alice(
     .await
 }
 
-async fn assert_sync_keeps_person(auth: &AuthState, person: &lorebay_core::Person) -> Result<()> {
+fn assert_member_sync_result(
+    removing: bool,
+    person: &lorebay_core::Person,
+    original: &lorebay_core::Person,
+) {
+    assert_eq!(person.removed_at.is_some(), removing);
+    if removing {
+        assert_eq!(person.created_at, original.created_at);
+    } else {
+        assert!(person.created_at >= original.created_at);
+    }
+}
+
+async fn active_synced_person_created_at(
+    auth: &AuthState,
+    expected: &lorebay_core::Person,
+) -> Result<i64> {
     let active = lorebay_core::active_person_by_username(
         auth.database.connection(),
-        &person.tenant_id,
+        &expected.tenant_id,
         "alice",
     )
     .await?
     .context("missing active identity")?;
-    assert_eq!(active.id, person.id);
-    assert_eq!(active.name, person.name);
+    assert_eq!(active.id, expected.id);
+    assert_eq!(active.name, expected.name);
     assert!(active.removed_at.is_none());
-    assert_eq!(active.created_at, person.created_at);
-    Ok(())
+    Ok(active.created_at)
 }
 
 async fn sync_against_writer(

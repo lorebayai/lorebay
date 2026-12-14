@@ -648,6 +648,114 @@ fn assert_list_openapi(document: &Value) {
         document["components"]["schemas"]["NamespaceListRole"]["enum"],
         json!(["admin", "member"])
     );
+    assert_people_openapi(document);
+}
+
+fn assert_people_openapi(document: &Value) {
+    let people_op = &document["paths"]["/v1/namespaces/{namespace}/people"]["get"];
+    let params = people_op["parameters"].as_array().unwrap();
+    let param = |name: &str| {
+        params
+            .iter()
+            .find(|param| param["name"] == name)
+            .unwrap_or_else(|| panic!("missing param {name}: {params:?}"))
+    };
+    for name in [
+        "namespace",
+        "limit",
+        "cursor",
+        "former",
+        "find",
+        "role",
+        "person_id",
+        "sort",
+    ] {
+        let p = param(name);
+        if name == "namespace" {
+            assert_eq!(p["in"], "path");
+        } else {
+            assert_eq!(p["in"], "query", "{p}");
+        }
+    }
+    assert_people_query_schemas(document, &param);
+    assert_people_response_schema(document, people_op);
+}
+
+fn assert_people_response_schema(document: &Value, people_op: &Value) {
+    let people_page_ref =
+        people_op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+            .as_str()
+            .unwrap();
+    let people_page = document
+        .pointer(people_page_ref.strip_prefix('#').unwrap())
+        .unwrap();
+    let people_page_req = people_page["required"].as_array().unwrap();
+    for field in ["items", "total", "next_cursor"] {
+        assert!(
+            people_page_req.contains(&json!(field)),
+            "{field}: {people_page}"
+        );
+    }
+    assert_eq!(people_page["properties"]["total"]["type"], "integer");
+    let person_item = resolve_schema(document, &people_page["properties"]["items"]["items"]);
+    let person_req = person_item["required"].as_array().unwrap();
+    for field in [
+        "id",
+        "username",
+        "name",
+        "role",
+        "added_at",
+        "removed_at",
+        "left",
+        "agents",
+        "photo",
+    ] {
+        assert!(person_req.contains(&json!(field)), "{field}: {person_item}");
+    }
+    assert_eq!(
+        resolve_schema(document, &person_item["properties"]["added_at"])["format"],
+        "date-time"
+    );
+    assert_eq!(person_item["properties"]["agents"]["type"], "integer");
+    assert!(
+        person_item["properties"]["photo"]
+            .to_string()
+            .contains("null"),
+        "{person_item}"
+    );
+}
+
+fn assert_people_query_schemas<'a>(document: &'a Value, param: &impl Fn(&str) -> &'a Value) {
+    let former = param("former");
+    assert_ne!(former["required"], json!(true));
+    assert_eq!(
+        resolve_schema(document, &former["schema"])["type"],
+        "boolean"
+    );
+    let find = param("find");
+    assert_eq!(resolve_schema(document, &find["schema"])["type"], "string");
+    let role = param("role");
+    assert_eq!(
+        resolve_schema(document, &role["schema"])["enum"],
+        json!(["admin", "member"])
+    );
+    let sort = param("sort");
+    assert_eq!(
+        resolve_schema(document, &sort["schema"])["enum"],
+        json!(["name", "role"])
+    );
+    let person_id = param("person_id");
+    assert_ne!(person_id["required"], json!(true));
+    let style = person_id["style"].as_str().unwrap_or("form");
+    assert_eq!(style, "form");
+    assert_ne!(person_id["explode"], json!(false));
+    let pid_schema = resolve_schema(document, &person_id["schema"]);
+    assert_eq!(pid_schema["type"], "array", "{pid_schema}");
+    assert_eq!(pid_schema["minItems"], 1, "{pid_schema}");
+    assert_eq!(pid_schema["maxItems"], 100, "{pid_schema}");
+    let item_schema = resolve_schema(document, &pid_schema["items"]);
+    assert_eq!(item_schema["type"], "string", "{item_schema}");
+    assert_eq!(item_schema["format"], "uuid", "{item_schema}");
 }
 
 fn resolve_schema<'a>(document: &'a Value, schema: &'a Value) -> &'a Value {

@@ -1,6 +1,9 @@
-use sea_orm::sea_query::Expr;
+use std::collections::HashMap;
+
+use sea_orm::sea_query::{Expr, Func};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -59,6 +62,34 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
 
     pub async fn by_ids_by_name(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         self.query_by_ids(tenant, ids, true).await
+    }
+
+    pub async fn sponsored_counts(
+        &self,
+        tenant: Uuid,
+        sponsors: &[Uuid],
+    ) -> Result<HashMap<Uuid, u64>, DbErr> {
+        if sponsors.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows = Entity::find()
+            .select_only()
+            .column(Column::SponsorPersonId)
+            .column_as(Expr::from(Func::count(Expr::col(Column::Id))), "count")
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SponsorPersonId.is_in(sponsors.iter().copied()))
+            .filter(Column::DisconnectedAt.is_null())
+            .group_by(Column::SponsorPersonId)
+            .into_tuple::<(Uuid, i64)>()
+            .all(self.connection)
+            .await?;
+        rows.into_iter()
+            .map(|(sponsor, count)| {
+                u64::try_from(count)
+                    .map(|count| (sponsor, count))
+                    .map_err(|error| DbErr::Custom(error.to_string()))
+            })
+            .collect()
     }
 
     async fn query_by_ids(
