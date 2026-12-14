@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, HashSet};
 use std::str::from_utf8;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use lorebay_core::{Caller, SpaceAccessError, check_audit_read};
 use lorebay_database::begin_read;
+use reqwest::{Client, StatusCode};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream};
@@ -339,6 +341,7 @@ pub async fn assert_demoted_export_refused(world: &AuditedWorld, dave_before: &C
     )
     .await;
     assert_demoted_checks(world, dave_before).await;
+    assert_export_access_loss(world).await;
 }
 
 async fn assert_demoted_checks(world: &AuditedWorld, dave_before: &Caller) {
@@ -366,6 +369,31 @@ async fn assert_demoted_checks(world: &AuditedWorld, dave_before: &Caller) {
             .iter()
             .any(|item| item["actor"]["person"]["id"] == world.dave_id),
         "demoted export must not write audit_log.exported: {exports}"
+    );
+}
+
+async fn assert_export_access_loss(world: &AuditedWorld) {
+    let response = Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(format!(
+            "http://{}/v1/namespaces/team/audit-events",
+            world.internal
+        ))
+        .bearer_auth(&world.alice)
+        .header("Accept", "text/csv")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    world.policy.refuse_reads.store(true, Ordering::SeqCst);
+    let body = timeout(Duration::from_secs(10), response.bytes()).await;
+    world.policy.refuse_reads.store(false, Ordering::SeqCst);
+    assert!(
+        body.expect("access-loss body read must finish within ten seconds")
+            .is_err(),
+        "losing access after CSV headers must fail the body read"
     );
 }
 

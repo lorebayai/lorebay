@@ -229,9 +229,12 @@ async fn next_csv_chunk(
             state.cursor = next;
             (!bytes.is_empty()).then_some((Ok(bytes), state))
         }
-        Err(ExportError::Access(_)) => None,
         Err(error) => {
-            tracing::error!(%error, "audit CSV export batch failed");
+            if matches!(&error, ExportError::Access(_)) {
+                tracing::warn!(%error, "audit CSV export access lost");
+            } else {
+                tracing::error!(%error, "audit CSV export batch failed");
+            }
             state.finished = true;
             Some((Err(io::Error::other(error)), state))
         }
