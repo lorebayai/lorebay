@@ -2,6 +2,7 @@ use std::future::ready;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::extract::OriginalUri;
 use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
@@ -264,6 +265,19 @@ pub fn fill_server_problem_detail(problem: &mut Problem, host: &str) {
     }
 }
 
+/// Leaves `exit_code` out of every problem `router` answers, its 405s included; wrap it in `apply_problems`.
+pub fn without_exit_codes<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Router<S> {
+    router
+        .method_not_allowed_fallback(method_not_allowed_problem)
+        .layer(map_response(omit_exit_codes))
+}
+
+/// Marks `response` so `apply_problems` renders its problem without `exit_code`; use it with `map_response`.
+pub async fn omit_exit_codes(mut response: Response) -> Response {
+    response.extensions_mut().insert(ExitCodes::Omit);
+    response
+}
+
 const KILOBYTE: usize = 1_000;
 const MEGABYTE: usize = 1_000_000;
 const MEBIBYTE: usize = 1_048_576;
@@ -280,6 +294,10 @@ fn render_problem(mut response: Response, settings: &ProblemSettings) -> Respons
         return response;
     };
     let notice = response.extensions_mut().remove::<ProblemNotice>();
+    let exit_codes = response
+        .extensions_mut()
+        .remove::<ExitCodes>()
+        .unwrap_or(settings.exit_codes);
     let (status, mut problem) = match problem_status(problem.code) {
         Some(status) => (status, *problem),
         None => (StatusCode::INTERNAL_SERVER_ERROR, server_internal()),
@@ -290,9 +308,7 @@ fn render_problem(mut response: Response, settings: &ProblemSettings) -> Respons
     }
 
     *response.status_mut() = status;
-    *response.body_mut() = Json(problem.document(settings.exit_codes))
-        .into_response()
-        .into_body();
+    *response.body_mut() = Json(problem.document(exit_codes)).into_response().into_body();
     let headers = response.headers_mut();
     headers.remove(CONTENT_LENGTH);
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
@@ -306,6 +322,13 @@ fn render_problem(mut response: Response, settings: &ProblemSettings) -> Respons
         }
     }
     response
+}
+
+async fn method_not_allowed_problem(
+    OriginalUri(uri): OriginalUri,
+    method: Method,
+) -> ProblemResponse {
+    method_not_allowed(uri.path(), &method).into()
 }
 
 fn byte_size(limit: usize) -> String {
