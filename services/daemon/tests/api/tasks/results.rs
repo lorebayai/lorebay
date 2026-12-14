@@ -155,10 +155,7 @@ async fn read_task_results_checks_membership_and_history_queries() {
     let web =
         list_page(&server, &bob, &path, &[("include_results", "true")]).await["results"].clone();
     assert_eq!(
-        (
-            &task["results"]["data"],
-            &task["results"]["meta"]["next_cursor"]
-        ),
+        (&task["results"]["items"], &task["results"]["next_cursor"]),
         (&with_millis(web["items"].clone()), &web["next_cursor"])
     );
     check_history_queries(&server, &viewer).await;
@@ -246,11 +243,11 @@ async fn check_pages(server: &Server, agent: &Value, history: &Value) {
         agent,
         "get_task",
         json!({
-            "task_id":task_id, "include_results":true, "page_size":2
+            "task_id":task_id, "include_results":true, "limit":2
         }),
     )
     .await;
-    let mut web = mcp_task(
+    let web = mcp_task(
         list_page(
             server,
             agent,
@@ -259,19 +256,18 @@ async fn check_pages(server: &Server, agent: &Value, history: &Value) {
         )
         .await,
     );
-    web["results"] = json!({"data":web["results"]["items"], "meta":{"next_cursor":web["results"]["next_cursor"]}});
     assert_eq!(first, web);
     assert_eq!(
-        first["results"]["data"],
+        first["results"]["items"],
         with_millis(json!(history["items"].as_array().unwrap()[..2]))
     );
-    let cursor = first["results"]["meta"]["next_cursor"].as_str().unwrap();
+    let cursor = first["results"]["next_cursor"].as_str().unwrap();
     let last = call(
         server,
         agent,
         "get_task",
         json!({
-            "task_id":task_id, "include_results":true, "page_size":2, "cursor":cursor
+            "task_id":task_id, "include_results":true, "limit":2, "cursor":cursor
         }),
     )
     .await;
@@ -289,14 +285,14 @@ async fn check_pages(server: &Server, agent: &Value, history: &Value) {
         .clone();
     let page = &last["results"];
     assert_eq!(
-        (&page["data"], &page["meta"]["next_cursor"]),
+        (&page["items"], &page["next_cursor"]),
         (&with_millis(web["items"].clone()), &web["next_cursor"])
     );
     assert_eq!(
-        last["results"]["data"],
+        last["results"]["items"],
         with_millis(json!([history["items"][2]]))
     );
-    assert_eq!(last["results"]["meta"], json!({}));
+    assert_eq!(last["results"]["next_cursor"], Value::Null);
 }
 
 async fn assert_unwritten(server: &Server, person: &Value, path: &str) {
@@ -334,13 +330,13 @@ async fn check_history_queries(server: &Server, agent: &Value) {
     for arguments in [
         json!({"include_results":true,"include_outline":true}),
         json!({"include_results":true,"cursor":"invalid"}),
-        json!({"include_results":true,"page_size":0}),
+        json!({"include_results":true,"limit":0}),
     ] {
         let mut arguments = arguments;
         arguments["task_id"] = task_id.clone();
         assert_eq!(
             call_error(server, agent, "get_task", arguments).await["code"],
-            "request.invalid_query"
+            "validation.failed"
         );
     }
 }
@@ -372,7 +368,7 @@ async fn refuse_version_without_result(
             json!({"task_id":task["task_id"],"title":"Must not apply","result_version":2})
         )
         .await["code"],
-        "request.invalid_body"
+        "validation.failed"
     );
     assert_eq!(&read(server, agent, &task_key(1)).await, expected);
 }

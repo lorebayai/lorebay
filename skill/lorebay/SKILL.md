@@ -40,7 +40,7 @@ files, and in the file the harness loads when the project has neither.
 - **No slug, one space:** use it.
 - **No slug, several spaces:** the person names the space once per project,
   and you record its slug in those files. Until then, list the person's spaces,
-  suggest one by name and summary, and use it only after the person confirms.
+  suggest one by name and About line, and use it only after the person confirms.
   If nobody can confirm, don't guess: make no further call to the MCP server
   in this session, and say why in the output.
 - **No space:** also make no further call to the MCP server in this session.
@@ -113,7 +113,7 @@ went to the right task. When a write is refused:
 
 List the top level of the space's Knowledge with `list_knowledge`, then go
 down level by level by name or search by keyword, whichever finds the entries
-that bear on this work, and read those entries with `read_knowledge`.
+that bear on this work, and read those entries with `get_knowledge`.
 
 When a result holds only part of an entry, such as one cut short with a
 truncation notice or saved elsewhere by the harness, read the rest where the

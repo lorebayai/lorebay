@@ -165,7 +165,7 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
             json!({"space_id":server.space_id(),"status":"pending"}),
         )
         .await;
-        assert_eq!(listed["data"][0]["proposals"][0]["outdated"], true);
+        assert_eq!(listed["items"][0]["proposals"][0]["outdated"], true);
         refuse_outdated(&server, &person, &key).await;
         assert_eq!(entry(&server, &person, &knowledge_key(1)).await, current);
         assert_eq!(read(&server, &person, &key).await, outdated);
@@ -477,7 +477,7 @@ async fn assert_list_attribution(server: &Server, peer: &Value, third: &Value) {
         json!({"space_id":server.space_id()}),
     )
     .await;
-    assert!(listed["data"][0].get("was_outdated").is_none());
+    assert!(listed["items"][0].get("was_outdated").is_none());
     for field in [
         "revision",
         "outdated",
@@ -487,7 +487,7 @@ async fn assert_list_attribution(server: &Server, peer: &Value, third: &Value) {
         "revised_at",
     ] {
         assert_eq!(
-            listed["data"][0]["proposals"][0][field],
+            listed["items"][0]["proposals"][0][field],
             third["proposals"][0][field]
         );
     }

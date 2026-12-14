@@ -157,13 +157,13 @@ async fn knowledge_identification_keeps_foreign_namespace_entries_unreachable() 
         call_error(
             &server,
             &agent,
-            "read_knowledge",
+            "get_knowledge",
             json!({"entry_id":foreign})
         )
         .await["code"],
-        "knowledge.not_found"
+        "not_found.generic"
     );
-    assert_eq!(call_error(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"change","target_entry_id":foreign,"content":"Forbidden"})).await["code"], "knowledge.not_found");
+    assert_eq!(call_error(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"change","target_entry_id":foreign,"content":"Forbidden"})).await["code"], "not_found.generic");
     assert_eq!(
         internal_record(
             &server,

@@ -8,7 +8,7 @@ use crate::helpers::{
     DEVICE_A, NEWEST_VERSION, TEST_USERNAME, assert_problem, authorize_for, call, call_error,
     call_version, create_password_session_ok, create_space, create_space_with_slug, initialize,
     invoke_at, list_page, list_response, login, millis, namespace_path, namespace_space_path,
-    request, task_key, two_people, with_message, with_millis,
+    request, task_key, two_people, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -41,12 +41,11 @@ async fn call_create_task_fails_with_error_result_when_argument_is_unknown() {
         let mut arguments = body.clone();
         arguments["space_id"] = json!(server.space_id());
         let error = call_error(&server, &agent, "create_task", arguments).await;
-        assert_eq!(error["code"], "request.invalid_body");
-        assert_eq!(error["message"], "Bad Request");
+        assert_eq!(error["code"], "validation.failed");
         let response = request(&server, &agent, Method::POST, &tasks_path(), body).await;
         let problem = assert_problem(response, status, code).await;
         if status == StatusCode::UNPROCESSABLE_ENTITY {
-            assert_eq!(with_message(&problem["errors"]), error["errors"]);
+            assert_eq!(problem["errors"], error["errors"]);
         } else {
             assert!(!error["errors"].as_array().unwrap().is_empty());
         }
@@ -67,7 +66,7 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
     join_agent_in_space(&server, &person, &agent, "second", "Research agent").await;
     join_agent_in_space(&server, &person, &agent, "third", "Research agent").await;
     let mut rows = Vec::new();
-    let mut arguments = json!({"page_size":1});
+    let mut arguments = json!({"limit":1});
     loop {
         let page = call(&server, &agent, "list_spaces", arguments.clone()).await;
         let mut query = vec![("limit", "1")];
@@ -76,13 +75,13 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
         }
         let web = list_page(&server, &agent, &namespace_path("/spaces"), &query).await;
         assert_eq!(
-            (&page["data"], &page["meta"]["next_cursor"]),
+            (&page["items"], &page["next_cursor"]),
             (&with_millis(web["items"].clone()), &web["next_cursor"])
         );
-        assert_eq!(page["data"][0]["role"], "contributor");
-        assert_eq!(page["data"][0]["caller_person"], "alice");
-        rows.push(page["data"][0]["slug"].clone());
-        if let Some(cursor) = page["meta"]["next_cursor"].as_str() {
+        assert_eq!(page["items"][0]["role"], "contributor");
+        assert_eq!(page["items"][0]["caller_person"], "alice");
+        rows.push(page["items"][0]["slug"].clone());
+        if let Some(cursor) = page["next_cursor"].as_str() {
             assert_ne!(arguments["cursor"], cursor);
             arguments["cursor"] = json!(cursor);
         } else {
@@ -101,25 +100,27 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
 
 async fn assert_list_spaces_invalid_arguments(server: &Server, agent: &Value) {
     let bad_q = call_error(server, agent, "list_spaces", json!({"q":123})).await;
-    assert_eq!(bad_q["code"], "request.invalid_query");
+    assert_eq!(bad_q["code"], "validation.failed");
     assert_eq!(bad_q["errors"][0]["field"], "q");
     assert_eq!(bad_q["errors"][0]["code"], "invalid");
     assert!(
-        bad_q["errors"][0]["message"]
+        bad_q["errors"][0]["detail"]
             .as_str()
             .unwrap()
             .contains("string"),
         "{bad_q}"
     );
     let unknown = call_error(server, agent, "list_spaces", json!({"unknown":1})).await;
-    assert_eq!(unknown["code"], "request.invalid_body");
+    assert_eq!(unknown["code"], "validation.failed");
     assert_eq!(unknown["errors"][0]["field"], "unknown");
     let too_long = "a".repeat(201);
+    let old = call_error(server, agent, "list_spaces", json!({"page_size":1})).await;
+    assert_eq!(old["errors"][0]["field"], "page_size");
     for arguments in [
-        json!({"page_size":0}),
-        json!({"page_size":101}),
-        json!({"page_size":-1}),
-        json!({"page_size":1.5}),
+        json!({"limit":0}),
+        json!({"limit":101}),
+        json!({"limit":-1}),
+        json!({"limit":1.5}),
         json!({"cursor":false}),
         json!({"cursor":"invalid"}),
         json!({"q":""}),
@@ -129,29 +130,48 @@ async fn assert_list_spaces_invalid_arguments(server: &Server, agent: &Value) {
     ] {
         assert_eq!(
             call_error(server, agent, "list_spaces", arguments).await["code"],
-            "request.invalid_query"
+            "validation.failed"
+        );
+    }
+    let error = call_error(
+        server,
+        agent,
+        "list_tasks",
+        json!({
+            "space_id":server.space_id(), "unknown":"private-sentinel", "agent":5, "state":"bogus"
+        }),
+    )
+    .await;
+    assert_eq!(error["errors"].as_array().unwrap().len(), 3);
+    for field in ["unknown", "agent", "state"] {
+        assert!(
+            error["errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["field"] == field && entry["code"] == "invalid")
         );
     }
 }
 
 async fn assert_list_spaces_q(server: &Server, person: &Value, agent: &Value) {
     let filtered = call(server, agent, "list_spaces", json!({"q":"sec"})).await;
-    assert_eq!(filtered["data"].as_array().unwrap().len(), 1);
-    assert_eq!(filtered["data"][0]["slug"], "second");
-    assert!(filtered["meta"]["next_cursor"].is_null());
+    assert_eq!(filtered["items"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["items"][0]["slug"], "second");
+    assert!(filtered["next_cursor"].is_null());
     let empty = call(server, agent, "list_spaces", json!({"q":"nomatch"})).await;
-    assert_eq!(empty["data"], json!([]));
-    assert!(empty["meta"]["next_cursor"].is_null());
-    let first_page = call(server, agent, "list_spaces", json!({"page_size":1})).await;
+    assert_eq!(empty["items"], json!([]));
+    assert!(empty["next_cursor"].is_null());
+    let first_page = call(server, agent, "list_spaces", json!({"limit":1})).await;
     assert_eq!(
         call_error(
             server,
             agent,
             "list_spaces",
-            json!({"q":"sec","cursor":first_page["meta"]["next_cursor"]})
+            json!({"q":"sec","cursor":first_page["next_cursor"]})
         )
         .await["code"],
-        "request.invalid_query"
+        "validation.failed"
     );
     assert_mcp_q_tie_and_byte_order(server, person, agent).await;
 }
@@ -173,27 +193,27 @@ async fn assert_mcp_q_tie_and_byte_order(server: &Server, person: &Value, agent:
     ];
     let mut cursor: Option<String> = None;
     for (index, &(expected_id, expected_slug)) in expected.iter().enumerate() {
-        let mut args = json!({"q": "mcp", "page_size": 1});
+        let mut args = json!({"q": "mcp", "limit": 1});
         if let Some(cursor) = cursor.as_deref() {
             args["cursor"] = json!(cursor);
         }
         let page = call(server, agent, "list_spaces", args).await;
-        let rows = page["data"].as_array().unwrap();
+        let rows = page["items"].as_array().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["id"], expected_id);
         assert_eq!(rows[0]["slug"], expected_slug);
         cursor = if index + 1 < expected.len() {
-            Some(page["meta"]["next_cursor"].as_str().unwrap().to_owned())
+            Some(page["next_cursor"].as_str().unwrap().to_owned())
         } else {
-            assert_eq!(page["meta"], json!({}));
+            assert_eq!(page["next_cursor"], Value::Null);
             None
         };
     }
 }
 
 async fn assert_space_cursor_isolation(server: &Server, person: &Value, agent: &Value) {
-    let first = call(server, agent, "list_spaces", json!({"page_size":1})).await;
-    let agent_cursor = first["meta"]["next_cursor"].as_str().unwrap();
+    let first = call(server, agent, "list_spaces", json!({"limit":1})).await;
+    let agent_cursor = first["next_cursor"].as_str().unwrap();
     let other_agent = authorize_for(server, person, "Other research agent").await;
     assert_eq!(
         call_error(
@@ -203,7 +223,7 @@ async fn assert_space_cursor_isolation(server: &Server, person: &Value, agent: &
             json!({"cursor":agent_cursor})
         )
         .await["code"],
-        "request.invalid_query"
+        "validation.failed"
     );
     for caller in [&other_agent, person] {
         assert_problem(
@@ -325,7 +345,7 @@ async fn assert_multi_agent_selection(
         let refused = call_error(server, agent, tool, json!({"agent_id":foreign_id})).await;
         assert_eq!(refused["code"], "not_found.generic");
         assert_eq!(
-            refused["message"],
+            refused["detail"],
             "It doesn't exist or you don't have access."
         );
         assert_eq!(refused["errors"], json!([]));
@@ -388,7 +408,7 @@ async fn assert_multi_agent_selection(
         json!([{"field":"session_id","code":"too_long","detail":"A session key must be at most 256 UTF-8 bytes."}])
     );
     assert_eq!(
-        refused["message"],
+        refused["detail"],
         "A session key must be at most 256 UTF-8 bytes."
     );
     let refused = call_error(
@@ -584,7 +604,7 @@ async fn call_add_checkpoint_fails_when_content_is_invalid() {
             json!({"task_id":task["task_id"], "content":content}),
         )
         .await;
-        assert_eq!(error["code"], "request.invalid_body");
+        assert_eq!(error["code"], "validation.failed");
         let response = tasks::checkpoint_request(
             &server,
             &agent,
@@ -599,7 +619,7 @@ async fn call_add_checkpoint_fails_when_content_is_invalid() {
             "validation.failed",
         )
         .await;
-        assert_eq!(with_message(&problem["errors"]), error["errors"]);
+        assert_eq!(problem["errors"], error["errors"]);
     }
     assert_eq!(
         tasks::outline(&server, &person, &task_key(1)).await,
@@ -622,7 +642,11 @@ async fn call_add_checkpoint_fails_when_task_id_does_not_exist() {
         json!({"task_id":"unknown", "content":"Forbidden"}),
     )
     .await;
-    assert_eq!(unknown["code"], "task.not_found");
+    assert_eq!(unknown["code"], "not_found.generic");
+    assert_eq!(
+        unknown["detail"],
+        "This task doesn't exist or you don't have access."
+    );
     for id in [
         task_key(1),
         task["task_id"].as_str().unwrap().to_uppercase(),
@@ -665,7 +689,7 @@ async fn call_add_checkpoint_fails_when_task_belongs_to_another_party() {
     let arguments = json!({"task_id":task["task_id"], "content":"Forbidden"});
     assert_eq!(
         call_error(&server, &bob_agent, "add_checkpoint", arguments.clone()).await["code"],
-        "task.not_found"
+        "not_found.generic"
     );
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
     join_agent_in_space(&server, &bob, &bob_agent, server.space_id(), "Bob agent").await;
@@ -702,31 +726,38 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
     for title in ["First", "Second", "Third"] {
         tasks::create(&server, &agent, SPACE, title).await;
     }
-    let mut arguments = json!({"space_id":server.space_id(), "page_size":1});
+    for index in 4..=26 {
+        tasks::create(&server, &agent, SPACE, &format!("Task {index}")).await;
+    }
+    let mut arguments = json!({"space_id":server.space_id()});
     let mut rows = Vec::new();
     loop {
         let page = call(&server, &agent, "list_tasks", arguments.clone()).await;
-        rows.extend(page["data"].as_array().unwrap().iter().cloned());
-        let mut query = vec![("limit", "1")];
+        rows.extend(page["items"].as_array().unwrap().iter().cloned());
+        let expected = if arguments["cursor"].is_null() { 25 } else { 1 };
+        assert_eq!(page["items"].as_array().unwrap().len(), expected);
+        let mut query = vec![("limit", "25")];
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
         let path = format!("{}/tasks", namespace_space_path(server.space_id()));
         let web = with_millis(list_page(&server, &agent, &path, &query).await);
         assert_eq!(
-            (&page["data"], &page["meta"]["next_cursor"]),
+            (&page["items"], &page["next_cursor"]),
             (&web["items"], &web["next_cursor"])
         );
-        if let Some(cursor) = page["meta"]["next_cursor"].as_str() {
+        if let Some(cursor) = page["next_cursor"].as_str() {
             arguments["cursor"] = json!(cursor);
         } else {
+            assert_eq!(page.get("next_cursor"), Some(&Value::Null));
             break;
         }
-        assert!(rows.len() < 3);
+        assert!(rows.len() < 26);
     }
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 26);
     assert_eq!(
         rows.iter()
+            .skip(23)
             .map(|row| row["title"].as_str().unwrap())
             .collect::<Vec<_>>(),
         ["Third", "Second", "First"]
@@ -735,7 +766,7 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
         &server,
         &agent,
         "add_checkpoint",
-        json!({"task_id":rows[0]["task_id"], "content":"Recovered ID"}),
+        json!({"task_id":rows[23]["task_id"], "content":"Recovered ID"}),
     )
     .await;
     assert_eq!(checkpoint["task_title"], "Third");
@@ -758,7 +789,7 @@ async fn call_get_task_returns_outline_page_when_requested() {
             json!({"time":millis(&added["time"]), "agent_id":author_id,"agent_name":"Research agent", "content":content}),
         );
     }
-    let mut arguments = json!({"task_id":task["task_id"], "include_outline":true, "page_size":2});
+    let mut arguments = json!({"task_id":task["task_id"], "include_outline":true, "limit":2});
     let mut rows = Vec::new();
     loop {
         let page = call(&server, &agent, "get_task", arguments.clone()).await;
@@ -777,11 +808,9 @@ async fn call_get_task_returns_outline_page_when_requested() {
             &query,
         )
         .await;
-        let mut mcp = page.clone();
-        mcp["outline"] = json!({"items":page["outline"]["data"], "next_cursor":page["outline"]["meta"]["next_cursor"]});
-        assert_eq!(mcp, tasks::mcp_task(web));
-        rows.extend(page["outline"]["data"].as_array().unwrap().iter().cloned());
-        if let Some(cursor) = page["outline"]["meta"]["next_cursor"].as_str() {
+        assert_eq!(page, tasks::mcp_task(web));
+        rows.extend(page["outline"]["items"].as_array().unwrap().iter().cloned());
+        if let Some(cursor) = page["outline"]["next_cursor"].as_str() {
             arguments["cursor"] = json!(cursor);
         } else {
             break;
@@ -789,15 +818,15 @@ async fn call_get_task_returns_outline_page_when_requested() {
         assert!(rows.len() < 5);
     }
     assert_eq!(rows, expected);
-    for field in ["page_size", "cursor"] {
+    for field in ["limit", "cursor"] {
         let mut arguments = json!({"task_id":task["task_id"]});
-        arguments[field] = if field == "page_size" {
+        arguments[field] = if field == "limit" {
             json!(1)
         } else {
             json!("invalid")
         };
         let error = call_error(&server, &agent, "get_task", arguments).await;
-        assert_eq!(error["code"], "request.invalid_query");
+        assert_eq!(error["code"], "validation.failed");
         assert_eq!(error["errors"][0]["field"], field);
     }
     server.stop().await;
@@ -1030,7 +1059,7 @@ async fn assert_create_validation_and_unicode(server: &Server, person: &Value, a
     assert_create_unknown_field_name_cap(server, agent).await;
     assert_eq!(
         call_error(server, agent, "add_checkpoint", json!([])).await["code"],
-        "request.invalid_body"
+        "validation.failed"
     );
     assert_eq!(
         list_page(server, person, &namespace_path("/spaces"), &[]).await["items"]
@@ -1060,7 +1089,7 @@ async fn assert_create_validation_and_unicode(server: &Server, person: &Value, a
 fn create_invalid_cases() -> [(Value, &'static str, &'static str); 16] {
     [
         (json!([]), "body", "invalid"),
-        (Value::Null, "body", "invalid"),
+        (Value::Null, "name", "required"),
         (
             json!({"name":"Bad session","session_id":123}),
             "session_id",
@@ -1127,7 +1156,7 @@ async fn assert_create_invalid_cases(server: &Server, agent: &Value) {
         if expected_reason != "too_long" && arguments.get("slug") != Some(&json!("settings")) {
             assert!(detail.contains(expected_field), "{rejected}");
         }
-        assert!(rejected["message"].is_string(), "{rejected}");
+        assert!(rejected["detail"].is_string(), "{rejected}");
     }
 }
 
@@ -1137,8 +1166,8 @@ async fn assert_create_multi_error(server: &Server, agent: &Value) {
             json!({"extra": true, "slug": 7}),
             vec![
                 ("extra", "invalid"),
-                ("name", "required"),
                 ("slug", "invalid"),
+                ("name", "required"),
             ],
         ),
         (
@@ -1147,8 +1176,8 @@ async fn assert_create_multi_error(server: &Server, agent: &Value) {
                 ("session_id", "invalid"),
                 ("agent_id", "invalid"),
                 ("extra", "invalid"),
-                ("name", "required"),
                 ("slug", "invalid"),
+                ("name", "required"),
             ],
         ),
         (
@@ -1243,7 +1272,7 @@ async fn assert_create_unknown_field_name_cap(server: &Server, agent: &Value) {
             "{rejected}"
         );
         assert_eq!(
-            rejected["message"],
+            rejected["detail"],
             format!("Unknown argument `{field}`."),
             "{rejected}"
         );

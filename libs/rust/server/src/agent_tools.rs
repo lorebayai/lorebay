@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use futures_util::FutureExt;
 use lorebay_auth::{AuthState, JoinSpaceInput, NamedAgentError, create_space_key, join_space_key};
-use lorebay_core::Caller;
+use lorebay_core::{Caller, TenantKind};
 use lorebay_http::{IdempotencyKey, RouteCall, validation_failed};
 use lorebay_mcp::{McpTool, McpToolFailure};
 use lorebay_problem::InvalidField;
@@ -38,10 +38,11 @@ async fn join_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::R
         .idempotency_key
         .map(|key| {
             let key = IdempotencyKey::parse_any(&key).ok_or_else(|| {
-                McpToolFailure::builder()
-                    .code("validation.failed")
-                    .detail("idempotency_key must be a UUID.")
-                    .build()
+                validation_failure(vec![invalid_field(
+                    "idempotency_key",
+                    "invalid",
+                    "`idempotency_key` must be a UUID.",
+                )])
             })?;
             let call = RouteCall::builder()
                 .method("tools/call")
@@ -98,12 +99,12 @@ fn failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
     failure.into()
 }
 
-fn invalid_input(error: serde_json::Error) -> anyhow::Error {
-    McpToolFailure::builder()
-        .code("request.invalid_body")
-        .detail(error.to_string())
-        .build()
-        .into()
+fn invalid_input(_error: serde_json::Error) -> anyhow::Error {
+    validation_failure(vec![invalid_field(
+        "body",
+        "invalid",
+        "`body` must be a JSON object.",
+    )])
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -172,6 +173,13 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
                 error.to_string(),
             )])
         })?;
+    if args.visibility.is_some() && caller.tenant_kind == TenantKind::Personal {
+        return Err(validation_failure(vec![invalid_field(
+            "visibility",
+            "invalid",
+            "Spaces in a Personal namespace don't have visibility.",
+        )]));
+    }
     if args.visibility.is_some() {
         return Err(McpToolFailure::from(lorebay_http::feature_unsupported("visibility")).into());
     }

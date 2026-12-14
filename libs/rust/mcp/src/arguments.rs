@@ -1,20 +1,26 @@
+use std::borrow::Cow;
+
 use rmcp::model::{JsonObject, Tool};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use lorebay_core::{
-    CallTarget, Caller, PageOptions, PageSizeError, TaskChanges, TaskFilters, TaskInclude,
-    TaskKeyword, TaskResult, TaskState, TaskStateError, TaskTitle, WriteOperation,
+    CallTarget, Caller, PageOptions, TaskChanges, TaskFilters, TaskInclude, TaskKeyword,
+    TaskResult, TaskState, TaskStateError, TaskTitle, WriteOperation,
 };
-use lorebay_http::KeyedWrite;
+use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
+use lorebay_problem::InvalidField;
 
-use crate::catalog::ToolName;
-use crate::error::{ToolError, invalid_query};
+use crate::error::ToolError;
 use crate::idempotency::{WriteCall, keyed_write, take_key};
 
 mod files;
 mod knowledge;
+
+const MAX_UNKNOWN_FIELDS: usize = 16;
+const MAX_UNKNOWN_FIELD_NAME_BYTES: usize = 64;
+const UNKNOWN_FIELD_ELLIPSIS: &str = "...";
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -26,45 +32,11 @@ pub(crate) struct Arguments {
 impl Arguments {
     pub fn parse(
         caller: &Caller,
-        tool_name: ToolName,
         tool: &Tool,
         values: Option<JsonObject>,
     ) -> Result<Self, ToolError> {
         let mut values = values.unwrap_or_default();
         let key = take_key(tool, &mut values)?;
-        let properties = tool.input_schema["properties"]
-            .as_object()
-            .ok_or_else(ToolError::internal)?;
-        let mut errors = Vec::new();
-        for (name, value) in &values {
-            if let Some(message) = argument_error(name, value, properties.get(name)) {
-                match name.as_str() {
-                    "page_size" | "cursor" if properties.contains_key(name) => {
-                        return Err(invalid_query(name));
-                    }
-                    "include_outline" | "include_results" if properties.contains_key(name) => {
-                        return Err(invalid_query("query"));
-                    }
-                    "q" if tool_name == ToolName::ListSpaces => {
-                        return Err(ToolError::query_field("q", "invalid", &message));
-                    }
-                    _ if tool_name == ToolName::ListTasks => {
-                        return Err(invalid_query("query"));
-                    }
-                    _ => errors.push(json!({"field":name, "code":"invalid", "message":message})),
-                }
-            }
-        }
-        if let Some(required) = tool.input_schema["required"].as_array() {
-            for name in required.iter().filter_map(Value::as_str) {
-                if !values.contains_key(name) {
-                    errors.push(required_field(name));
-                }
-            }
-        }
-        if !errors.is_empty() {
-            return Err(ToolError::body_fields(errors));
-        }
         let keyed = key
             .map(|key| keyed_write(caller, tool, key, &values))
             .transpose()?;
@@ -91,7 +63,7 @@ impl Arguments {
             .and_then(Value::as_str)
             .map(str::to_owned)
             .ok_or_else(|| {
-                ToolError::body_field(name, "required", &format!("`{name}` is required."))
+                ToolError::validation_field(name, "required", &format!("`{name}` is required."))
             })
     }
 
@@ -100,7 +72,7 @@ impl Arguments {
             .get(name)
             .and_then(Value::as_u64)
             .ok_or_else(|| {
-                ToolError::body_field(
+                ToolError::validation_field(
                     name,
                     "invalid",
                     &format!("`{name}` must be an unsigned integer."),
@@ -113,30 +85,41 @@ impl Arguments {
     }
 
     pub fn page(&self) -> Result<PageOptions, ToolError> {
-        PageOptions::new(
-            self.values
-                .get(PageSizeError::FIELD)
-                .and_then(Value::as_u64),
-            self.cursor(),
-        )
-        .map_err(|_| invalid_query(PageSizeError::FIELD))
+        let limit = self
+            .values
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(u64::from(DEFAULT_PAGE_LIMIT));
+        PageOptions::new(Some(limit), self.cursor()).map_err(|_| ToolError::invalid_limit())
     }
 
     pub fn include(&self) -> Result<Option<TaskInclude>, ToolError> {
         if self.enabled("include_results") {
             if self.enabled("include_outline") {
-                return Err(invalid_query("query"));
+                return Err(ToolError::validation_field(
+                    "include_outline",
+                    "invalid",
+                    "Choose only one of `include_outline` and `include_results`.",
+                ));
             }
             return self.page().map(TaskInclude::Results).map(Some);
         }
         if self.enabled("include_outline") {
             return self.page().map(TaskInclude::Outline).map(Some);
         }
-        if self.values.contains_key("page_size") {
-            return Err(invalid_query("page_size"));
+        if self.values.contains_key("limit") {
+            return Err(ToolError::validation_field(
+                "limit",
+                "invalid",
+                "`limit` requires `include_outline` or `include_results`.",
+            ));
         }
         if self.values.contains_key("cursor") {
-            return Err(invalid_query("cursor"));
+            return Err(ToolError::validation_field(
+                "cursor",
+                "invalid",
+                "`cursor` requires `include_outline` or `include_results`.",
+            ));
         }
         Ok(None)
     }
@@ -148,7 +131,7 @@ impl Arguments {
             .transpose()
             .map_err(|error| ToolError::task_text("title", error))?;
         let state = self.state().map_err(|error| {
-            ToolError::body_field(
+            ToolError::validation_field(
                 TaskStateError::FIELD,
                 TaskStateError::FIELD_CODE,
                 &error.to_string(),
@@ -174,12 +157,12 @@ impl Arguments {
         self.optional_string("q")
             .map(TaskKeyword::try_from)
             .transpose()
-            .map_err(|error| ToolError::keyword("q", error))
+            .map_err(|error| ToolError::task_text("q", error))
     }
 
     pub fn tasks(&self) -> Result<(PageOptions, TaskFilters), ToolError> {
         let state = self.state().map_err(|error| {
-            ToolError::query_field(
+            ToolError::validation_field(
                 TaskStateError::FIELD,
                 TaskStateError::FIELD_CODE,
                 &error.to_string(),
@@ -189,7 +172,7 @@ impl Arguments {
             .optional_string("keyword")
             .map(TaskKeyword::try_from)
             .transpose()
-            .map_err(|error| ToolError::keyword("keyword", error))?;
+            .map_err(|error| ToolError::task_text("keyword", error))?;
         let filters = TaskFilters {
             person: self.optional_string("person"),
             agent: self.optional_string("agent"),
@@ -199,7 +182,7 @@ impl Arguments {
             keyword,
         };
         filters.validate().map_err(|error| {
-            ToolError::query_field(error.field(), "invalid", &error.to_string())
+            ToolError::validation_field(error.field(), "invalid", &error.to_string())
         })?;
         Ok((self.page()?, filters))
     }
@@ -242,7 +225,7 @@ impl Arguments {
             .map(required_field)
             .collect();
         if !errors.is_empty() {
-            return Err(ToolError::body_fields(errors));
+            return Err(ToolError::validation_fields(errors));
         }
         Ok(())
     }
@@ -253,13 +236,15 @@ impl Arguments {
             .copied()
             .filter(|name| self.values.contains_key(*name))
             .map(|name| {
-                json!({
-                    "field":name, "code":"invalid", "message":format!("`{name}` is not accepted.")
-                })
+                InvalidField::builder()
+                    .field(name)
+                    .code("invalid")
+                    .detail(format!("`{name}` is not accepted."))
+                    .build()
             })
             .collect();
         if !errors.is_empty() {
-            return Err(ToolError::body_fields(errors));
+            return Err(ToolError::validation_fields(errors));
         }
         Ok(())
     }
@@ -272,31 +257,158 @@ impl Arguments {
     }
 }
 
-fn argument_error(name: &str, value: &Value, schema: Option<&Value>) -> Option<String> {
-    let Some(schema) = schema else {
-        return Some(format!("`{name}` is not accepted."));
-    };
-    let (valid, expected) = match schema["type"].as_str() {
-        Some("string") => (value.is_string(), "a string"),
-        Some("boolean") => (value.is_boolean(), "a boolean"),
-        Some("integer") => (value.as_u64().is_some(), "an integer"),
-        _ if schema["type"]
-            .as_array()
-            .is_some_and(|types| types == &[json!("string"), json!("null")]) =>
+pub(crate) fn validate_schema(tool: &Tool, values: Option<&JsonObject>) -> Result<(), ToolError> {
+    let empty = JsonObject::new();
+    let values = values.unwrap_or(&empty);
+    let properties = tool.input_schema["properties"]
+        .as_object()
+        .ok_or_else(ToolError::internal)?;
+    let mut errors = unknown_fields(values, properties);
+    for (name, value) in values {
+        if let Some(schema) = properties.get(name)
+            && let Some(detail) = argument_error(name, value, schema)
         {
-            (value.is_string() || value.is_null(), "a string or null")
+            errors.push(
+                InvalidField::builder()
+                    .field(name)
+                    .code("invalid")
+                    .detail(detail)
+                    .build(),
+            );
         }
-        _ if name == "result_version" => (
-            value.is_null() || value.as_i64().is_some_and(|version| version > 0),
-            "a positive integer or null",
-        ),
-        _ => (false, "a valid value"),
-    };
-    (!valid).then(|| format!("`{name}` must be {expected}."))
+    }
+    if let Some(required) = tool.input_schema.get("required").and_then(Value::as_array) {
+        errors.extend(
+            required
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|name| !values.contains_key(*name))
+                .map(required_field),
+        );
+    }
+    if !errors.is_empty() {
+        return Err(ToolError::validation_fields(errors));
+    }
+    Ok(())
 }
 
-fn required_field(name: &str) -> Value {
-    json!({"field":name, "code":"required", "message":format!("`{name}` is required.")})
+fn unknown_fields(values: &JsonObject, properties: &JsonObject) -> Vec<InvalidField> {
+    let mut errors = Vec::new();
+    let mut omitted = 0usize;
+    for key in values.keys().filter(|key| !properties.contains_key(*key)) {
+        if errors.len() < MAX_UNKNOWN_FIELDS {
+            let truncated = truncate_field_name(key);
+            let detail = format!("Unknown argument `{truncated}`.");
+            errors.push(
+                InvalidField::builder()
+                    .field(truncated)
+                    .code("invalid")
+                    .detail(detail)
+                    .build(),
+            );
+        } else {
+            omitted += 1;
+        }
+    }
+    if omitted > 0 {
+        let suffix = if omitted == 1 { "" } else { "s" };
+        errors.push(
+            InvalidField::builder()
+                .field("arguments")
+                .code("invalid")
+                .detail(format!("{omitted} more unknown argument{suffix} omitted."))
+                .build(),
+        );
+    }
+    errors
+}
+
+fn truncate_field_name(name: &str) -> Cow<'_, str> {
+    if name.len() <= MAX_UNKNOWN_FIELD_NAME_BYTES {
+        return Cow::Borrowed(name);
+    }
+    let limit = MAX_UNKNOWN_FIELD_NAME_BYTES.saturating_sub(UNKNOWN_FIELD_ELLIPSIS.len());
+    let end = name.floor_char_boundary(limit);
+    Cow::Owned(format!("{}{UNKNOWN_FIELD_ELLIPSIS}", &name[..end]))
+}
+
+fn argument_error(name: &str, value: &Value, schema: &Value) -> Option<String> {
+    let nullable = schema["type"]
+        .as_array()
+        .is_some_and(|types| types.contains(&json!("null")));
+    if nullable && value.is_null() {
+        return None;
+    }
+    let kind = schema["type"]
+        .as_str()
+        .or_else(|| schema["type"][0].as_str());
+    let (valid, expected) = match kind {
+        Some("string") => (value.is_string(), "a string"),
+        Some("boolean") => (value.is_boolean(), "a boolean"),
+        Some("integer") => (value.is_i64() || value.is_u64(), "an integer"),
+        _ => (false, "a valid value"),
+    };
+    let range_error = integer_error(name, value, schema, nullable);
+    if !valid {
+        let suffix = if nullable { " or null" } else { "" };
+        return Some(
+            range_error.unwrap_or_else(|| format!("`{name}` must be {expected}{suffix}.")),
+        );
+    }
+    if let Some(options) = schema["enum"].as_array()
+        && !options.contains(value)
+    {
+        let list = options
+            .iter()
+            .map(|option| format!("`{}`", option.as_str().unwrap_or_default()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Some(format!("`{name}` must be one of {list}."));
+    }
+    if range_error.is_some() {
+        return range_error;
+    }
+    if name == "idempotency_key"
+        && !value
+            .as_str()
+            .is_some_and(|key| IdempotencyKey::parse_any(key).is_some())
+    {
+        return Some(format!("`{name}` must be a UUID."));
+    }
+    None
+}
+
+fn integer_error(name: &str, value: &Value, schema: &Value, nullable: bool) -> Option<String> {
+    let minimum = schema["minimum"].as_i64();
+    let maximum = schema["maximum"].as_i64();
+    if minimum.is_none() && maximum.is_none() {
+        return None;
+    }
+    let integer = value
+        .as_i64()
+        .map(i128::from)
+        .or_else(|| value.as_u64().map(i128::from));
+    let valid = integer.is_some_and(|integer| {
+        minimum.is_none_or(|min| integer >= i128::from(min))
+            && maximum.is_none_or(|max| integer <= i128::from(max))
+    });
+    if valid {
+        return None;
+    }
+    let expected = match (minimum, maximum) {
+        (Some(1), Some(i64::MAX)) if nullable => "a positive integer or null".to_owned(),
+        (Some(min), Some(max)) => format!("an integer from {min} to {max}"),
+        _ => "an integer".to_owned(),
+    };
+    Some(format!("`{name}` must be {expected}."))
+}
+
+fn required_field(name: &str) -> InvalidField {
+    InvalidField::builder()
+        .field(name)
+        .code("required")
+        .detail(format!("`{name}` is required."))
+        .build()
 }
 
 // Tools take the ID alone, so an ordinary slug or a key is emptied and finds nothing.

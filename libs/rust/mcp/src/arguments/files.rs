@@ -30,7 +30,7 @@ impl Arguments {
         let role = match self.optional_string("role").as_deref() {
             None => AgentFileRole::default(),
             Some(role) => AgentFileRole::try_from(role).map_err(|_| {
-                ToolError::body_field(
+                ToolError::validation_field(
                     "role",
                     "invalid",
                     "`role` must be one of `requested`, `supporting`.",
@@ -64,24 +64,24 @@ impl Arguments {
             (None, None) => return Ok(None),
             (Some(content), Some("utf-8")) => content.into_bytes(),
             (Some(content), Some("base64")) => BASE64_STANDARD.decode(content).map_err(|_| {
-                ToolError::body_field("content", "invalid", "Expected base64 bytes.")
+                ToolError::validation_field("content", "invalid", "Expected base64 bytes.")
             })?,
             (None, Some(_)) => {
-                return Err(ToolError::body_field(
+                return Err(ToolError::validation_field(
                     "content",
                     "required",
                     "Content is required with encoding.",
                 ));
             }
             (Some(_), None) => {
-                return Err(ToolError::body_field(
+                return Err(ToolError::validation_field(
                     "encoding",
                     "required",
                     "Encoding is required with content.",
                 ));
             }
             (Some(_), Some(_)) => {
-                return Err(ToolError::body_field(
+                return Err(ToolError::validation_field(
                     "encoding",
                     "invalid",
                     "Expected utf-8 or base64.",
@@ -89,14 +89,14 @@ impl Arguments {
             }
         };
         if bytes.len() as u64 > INLINE_STORE_LIMIT {
-            return Err(ToolError::body_field(
+            return Err(ToolError::validation_field(
                 "content",
                 "too_large",
                 "Content is at most 1 MiB. Leave it out and send the bytes to the upload address.",
             ));
         }
         if bytes.len() as u64 != size {
-            return Err(ToolError::body_field(
+            return Err(ToolError::validation_field(
                 "content",
                 "invalid",
                 "Decoded content must match size.",

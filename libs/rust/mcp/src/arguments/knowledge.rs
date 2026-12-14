@@ -1,18 +1,26 @@
 use lorebay_core::{
-    KnowledgeChanges, KnowledgeFilters, KnowledgeTarget, NewKnowledgeEntry, PersonRequestContent,
-    PersonRequestFilters, PersonRequestStatus,
+    KnowledgeChanges, KnowledgeError, KnowledgeFilters, KnowledgeTarget, NewKnowledgeEntry,
+    PersonRequestContent, PersonRequestFilters, PersonRequestStatus,
 };
 
 use super::Arguments;
-use crate::error::{ToolError, invalid_query};
+use crate::error::ToolError;
 
 impl Arguments {
     pub fn knowledge_filters(&self) -> Result<KnowledgeFilters, ToolError> {
-        KnowledgeFilters::new(
-            self.optional_string("prefix"),
-            self.optional_string("keyword"),
-        )
-        .map_err(Into::into)
+        let prefix = self.optional_string("prefix");
+        let keyword = self.optional_string("keyword");
+        let field = if prefix.is_some() && keyword.is_none() {
+            "prefix"
+        } else {
+            "keyword"
+        };
+        KnowledgeFilters::new(prefix, keyword).map_err(|error| match error {
+            KnowledgeError::InvalidFilter => {
+                ToolError::validation_field(field, "invalid", &error.to_string())
+            }
+            error => error.into(),
+        })
     }
 
     /// `None` when the call names the entry by its space and name.
@@ -22,7 +30,7 @@ impl Arguments {
             return Ok(Some(entry_id));
         }
         if !self.contains("space_id") && !self.contains("path") {
-            return Err(ToolError::body_field(
+            return Err(ToolError::validation_field(
                 "entry_id",
                 "required",
                 "Provide `entry_id`, or `space_id` with `path`.",
@@ -42,7 +50,13 @@ impl Arguments {
             .as_deref()
             .map(PersonRequestStatus::try_from)
             .transpose()
-            .map_err(|_| invalid_query("status"))?;
+            .map_err(|_| {
+                ToolError::validation_field(
+                    "status",
+                    "invalid",
+                    "`status` must be one of `pending`, `resolved`.",
+                )
+            })?;
         PersonRequestFilters::new(status, self.optional_string("keyword")).map_err(Into::into)
     }
 
@@ -70,7 +84,7 @@ impl Arguments {
                 self.refuse_fields(&["path", "name", "summary", "content"])?;
                 Ok(PersonRequestContent::Delete(self.person_request_target()?))
             }
-            _ => Err(ToolError::body_field(
+            _ => Err(ToolError::validation_field(
                 "action",
                 "invalid",
                 "`action` must be one of `change`, `create`, `delete`.",
@@ -92,7 +106,7 @@ impl Arguments {
 
     fn person_request_target(&self) -> Result<KnowledgeTarget, ToolError> {
         if self.contains("target_path") == self.contains("target_entry_id") {
-            return Err(ToolError::body_field(
+            return Err(ToolError::validation_field(
                 "target_entry_id",
                 "invalid",
                 "Provide exactly one of `target_path` and `target_entry_id`.",

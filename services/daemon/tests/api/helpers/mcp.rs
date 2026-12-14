@@ -85,7 +85,17 @@ pub async fn call_version(
 pub async fn call_error(server: &Server, tokens: &Value, name: &str, arguments: Value) -> Value {
     let result = invoke(server, tokens, name, arguments, NEWEST_VERSION).await;
     assert_eq!(result["isError"], true, "{result}");
-    result["structuredContent"].clone()
+    let error = &result["structuredContent"];
+    assert!(error["detail"].is_string(), "{error}");
+    assert!(error.get("message").is_none(), "{error}");
+    assert!(error.get("exit_code").is_none(), "{error}");
+    let code = error["code"].as_str().unwrap();
+    assert!(!code.starts_with("request.invalid_"), "{error}");
+    assert!(
+        !code.ends_with(".not_found") && !code.ends_with("_not_found"),
+        "{error}"
+    );
+    error.clone()
 }
 
 pub async fn invoke(
@@ -142,6 +152,13 @@ pub async fn invoke_at(
         && matches!(name, "create_request" | "get_request" | "revise_request")
     {
         assert!(structured_record["space"].is_object());
+    }
+    if result["isError"] == false && name == "list_requests" {
+        for item in structured_record["items"].as_array().unwrap() {
+            for field in ["id", "slug", "name"] {
+                assert!(item["space"][field].is_string(), "{item}");
+            }
+        }
     }
     assert_eq!(text_record, structured_record);
     if version == NEWEST_VERSION {

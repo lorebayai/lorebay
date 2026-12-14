@@ -2,14 +2,14 @@ use std::error::Error;
 
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    AgentFileError, AgentFileTextError, KnowledgeError, KnowledgeInputError, PageSizeError,
-    PersonRequestError, SpaceError, TaskChangeError, TaskError, TaskTextError,
+    AgentFileError, AgentFileTextError, KnowledgeError, KnowledgeInputError, PersonRequestError,
+    SpaceError, TaskChangeError, TaskError, TaskTextError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
     IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
-    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SERVER_TIMEOUT, VALIDATION_FAILED,
-    server_timeout, validation_failed,
+    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SERVER_TIMEOUT, server_timeout,
+    validation_failed,
 };
 use lorebay_problem::{InvalidField, Problem};
 use lorebay_types::Surface;
@@ -19,8 +19,8 @@ use serde_json::{Value, json};
 #[derive(Debug)]
 pub(super) struct ToolError {
     code: String,
-    message: String,
-    errors: Vec<Value>,
+    detail: String,
+    errors: Vec<InvalidField>,
     suggestion: Option<String>,
     notice: Option<String>,
 }
@@ -31,7 +31,7 @@ impl ToolError {
     }
 
     pub fn repeats_notice(&self, notice: &str) -> bool {
-        notice.is_empty() || self.message == notice || self.message.starts_with(notice)
+        notice.is_empty() || self.detail == notice || self.detail.starts_with(notice)
     }
 
     pub fn with_notice(mut self, notice: String) -> Self {
@@ -60,8 +60,8 @@ impl ToolError {
         if let Some(error) = error.downcast_ref::<crate::McpToolFailure>() {
             return Self {
                 code: error.code.clone(),
-                message: error.detail.clone(),
-                errors: problem_fields(&error.errors),
+                detail: error.detail.clone(),
+                errors: error.errors.clone(),
                 suggestion: None,
                 notice: error.notice.clone(),
             };
@@ -70,7 +70,7 @@ impl ToolError {
             return Self::from_space(error);
         }
         if let Some(error) = error.downcast_ref::<lorebay_core::SpaceInputError>() {
-            return Self::body_field(error.field(), error.field_code(), &error.to_string());
+            return Self::validation_field(error.field(), error.field_code(), &error.to_string());
         }
         if let Some(error) = error.downcast_ref::<lorebay_core::CallerError>() {
             return Self::from_caller(error);
@@ -84,23 +84,23 @@ impl ToolError {
     }
 
     pub fn invalid_body() -> Self {
-        Self::body_field(
-            "body",
-            "invalid",
-            "Expected a JSON object with the required fields.",
-        )
+        Self::validation_field("body", "invalid", "`body` must be a JSON object.")
     }
 
     pub fn invalid_key(field: &str) -> Self {
-        Self {
-            code: VALIDATION_FAILED.code.into(),
-            message: VALIDATION_FAILED.title.to_owned(),
-            suggestion: None,
-            notice: None,
-            errors: vec![
-                json!({"field":field, "code":"invalid", "message":format!("`{field}` must be a UUID.")}),
-            ],
-        }
+        Self::validation_field(field, "invalid", &format!("`{field}` must be a UUID."))
+    }
+
+    pub fn invalid_limit() -> Self {
+        Self::validation_field(
+            "limit",
+            "invalid",
+            "`limit` must be an integer from 1 to 100.",
+        )
+    }
+
+    pub fn invalid_cursor() -> Self {
+        Self::validation_field("cursor", "invalid", "Send a cursor this list returned.")
     }
 
     pub fn validation_fields(errors: Vec<InvalidField>) -> Self {
@@ -110,42 +110,25 @@ impl ToolError {
         }
         Self {
             code: problem.code.code.into(),
-            message: problem.detail,
-            errors: problem_fields(&problem.errors),
+            detail: problem.detail,
+            errors: problem.errors,
             suggestion: None,
             notice: None,
         }
     }
 
-    pub fn body_field(field: &str, code: &str, message: &str) -> Self {
-        Self::field("request.invalid_body", field, code, message)
-    }
-
-    pub fn body_fields(errors: Vec<Value>) -> Self {
-        Self {
-            code: "request.invalid_body".into(),
-            message: "Bad Request".to_owned(),
-            errors,
-            suggestion: None,
-            notice: None,
-        }
-    }
-
-    pub fn query_field(field: &str, code: &str, message: &str) -> Self {
-        Self::field("request.invalid_query", field, code, message)
+    pub fn validation_field(field: &str, code: &str, detail: &str) -> Self {
+        Self::validation_fields(vec![
+            InvalidField::builder()
+                .field(field)
+                .code(code)
+                .detail(detail)
+                .build(),
+        ])
     }
 
     pub fn task_text(field: &str, error: TaskTextError) -> Self {
-        Self::body_field(field, task_text_code(&error), &error.to_string())
-    }
-
-    pub fn keyword(field: &str, error: TaskTextError) -> Self {
-        Self::field(
-            "request.invalid_query",
-            field,
-            task_text_code(&error),
-            &error.to_string(),
-        )
+        Self::validation_field(field, task_text_code(&error), &error.to_string())
     }
 
     pub fn agent_file_text(field: &str, error: AgentFileTextError) -> Self {
@@ -156,31 +139,21 @@ impl ToolError {
             }
             _ => "invalid",
         };
-        Self::body_field(field, code, &error.to_string())
+        Self::validation_field(field, code, &error.to_string())
     }
 
     pub fn into_result(self) -> CallToolResult {
-        let mut value = json!({"code": self.code, "message": self.message, "errors": self.errors});
+        let mut value = json!({"code": self.code, "detail": self.detail, "errors": problem_fields(&self.errors)});
         if let Some(suggestion) = self.suggestion {
             value["suggestion"] = json!(suggestion);
         }
         CallToolResult::structured_error(value)
     }
 
-    fn field(problem: &'static str, field: &str, code: &str, message: &str) -> Self {
-        Self {
-            code: problem.into(),
-            message: "Bad Request".to_owned(),
-            suggestion: None,
-            notice: None,
-            errors: vec![json!({"field": field, "code": code, "message": message})],
-        }
-    }
-
-    fn operation(code: impl Into<String>, message: String) -> Self {
+    fn operation(code: impl Into<String>, detail: String) -> Self {
         Self {
             code: code.into(),
-            message,
+            detail,
             errors: Vec::new(),
             suggestion: None,
             notice: None,
@@ -191,8 +164,8 @@ impl ToolError {
         let problem = error.problem();
         Self {
             code: problem.code.code.into(),
-            message: problem.detail,
-            errors: problem_fields(&problem.errors),
+            detail: problem.detail,
+            errors: problem.errors,
             suggestion: None,
             notice: None,
         }
@@ -206,15 +179,15 @@ impl ToolError {
                 Self::from_caller(error)
             }
             SpaceError::Input(error) => {
-                Self::body_field(error.field(), error.field_code(), &error.to_string())
+                Self::validation_field(error.field(), error.field_code(), &error.to_string())
             }
             SpaceError::SlugTaken { suggestion, .. } => {
                 let mut problem = Self::operation(error.code(), error.to_string());
                 problem.suggestion = Some(suggestion.clone());
                 problem
             }
-            SpaceError::InvalidCursor => invalid_query("cursor"),
-            SpaceError::InvalidPageSize(_) => invalid_query(PageSizeError::FIELD),
+            SpaceError::InvalidCursor => Self::invalid_cursor(),
+            SpaceError::InvalidPageSize(_) => Self::invalid_limit(),
             error => Self::from_operation(error.code(), error),
         }
     }
@@ -222,6 +195,9 @@ impl ToolError {
     fn from_operation(code: &'static str, error: &(dyn Error + 'static)) -> Self {
         if code == "server.internal" {
             return Self::unexpected(error);
+        }
+        if code.ends_with(".not_found") || code.ends_with("_not_found") {
+            return Self::operation(NOT_FOUND_GENERIC.code, not_found_detail(code, error));
         }
         Self::operation(code, error.to_string())
     }
@@ -273,7 +249,7 @@ impl From<AgentFileError> for ToolError {
                 error.code(),
                 format!("{error}. The server holds {received} bytes."),
             ),
-            AgentFileError::SentBelowReceived { received } => Self::body_field(
+            AgentFileError::SentBelowReceived { received } => Self::validation_field(
                 "sent",
                 "invalid",
                 &format!("{error}. The server holds {received} bytes."),
@@ -285,7 +261,7 @@ impl From<AgentFileError> for ToolError {
 
 impl From<KnowledgeInputError> for ToolError {
     fn from(error: KnowledgeInputError) -> Self {
-        Self::body_field(error.field(), "invalid", &error.to_string())
+        Self::validation_field(error.field(), "invalid", &error.to_string())
     }
 }
 
@@ -293,8 +269,11 @@ impl From<KnowledgeError> for ToolError {
     fn from(error: KnowledgeError) -> Self {
         match error {
             KnowledgeError::Input(error) => error.into(),
-            KnowledgeError::InvalidCursor => invalid_query("cursor"),
-            KnowledgeError::InvalidPageSize(_) => invalid_query(PageSizeError::FIELD),
+            KnowledgeError::InvalidFilter => {
+                Self::validation_field("keyword", "invalid", &error.to_string())
+            }
+            KnowledgeError::InvalidCursor => Self::invalid_cursor(),
+            KnowledgeError::InvalidPageSize(_) => Self::invalid_limit(),
             error => Self::from_operation(error.code(), &error),
         }
     }
@@ -305,9 +284,11 @@ impl From<PersonRequestError> for ToolError {
         match error {
             PersonRequestError::Input(error) => error.into(),
             PersonRequestError::Knowledge(error) => error.into(),
-            PersonRequestError::InvalidCursor => invalid_query("cursor"),
-            PersonRequestError::InvalidFilter => invalid_query("keyword"),
-            PersonRequestError::InvalidPageSize(_) => invalid_query(PageSizeError::FIELD),
+            PersonRequestError::InvalidCursor => Self::invalid_cursor(),
+            PersonRequestError::InvalidFilter => {
+                Self::validation_field("keyword", "invalid", &error.to_string())
+            }
+            PersonRequestError::InvalidPageSize(_) => Self::invalid_limit(),
             error => Self::from_operation(error.code(), &error),
         }
     }
@@ -323,10 +304,10 @@ impl From<TaskError> for ToolError {
     fn from(error: TaskError) -> Self {
         match error {
             TaskError::Filter(error) => {
-                Self::query_field(error.field(), "invalid", &error.to_string())
+                Self::validation_field(error.field(), "invalid", &error.to_string())
             }
-            TaskError::InvalidCursor => invalid_query("cursor"),
-            TaskError::InvalidPageSize(_) => invalid_query(PageSizeError::FIELD),
+            TaskError::InvalidCursor => Self::invalid_cursor(),
+            TaskError::InvalidPageSize(_) => Self::invalid_limit(),
             TaskError::NoChanges(error) => error.into(),
             error => Self::from_operation(error.code(), &error),
         }
@@ -335,7 +316,7 @@ impl From<TaskError> for ToolError {
 
 impl From<TaskChangeError> for ToolError {
     fn from(error: TaskChangeError) -> Self {
-        Self::body_field(
+        Self::validation_field(
             TaskChangeError::FIELD,
             TaskChangeError::FIELD_CODE,
             &error.to_string(),
@@ -363,8 +344,19 @@ pub(super) fn timeout_response() -> Response {
     ProblemResponse::from(server_timeout()).into_response()
 }
 
-pub(super) fn invalid_query(field: &str) -> ToolError {
-    ToolError::query_field(field, PageSizeError::FIELD_CODE, &PageSizeError.to_string())
+fn not_found_detail(code: &str, error: &(dyn Error + 'static)) -> String {
+    let object = match code {
+        "space.not_found" => "space",
+        "task.not_found" => "task",
+        "checkpoint.not_found" => "checkpoint",
+        "knowledge.not_found" => "knowledge entry",
+        "knowledge.version_not_found" => "knowledge version",
+        "person_request.not_found" => "request",
+        "agent_file.not_found" => "file",
+        "person.not_found" => "person",
+        _ => return error.to_string(),
+    };
+    format!("This {object} doesn't exist or you don't have access.")
 }
 
 fn task_text_code(error: &TaskTextError) -> &'static str {

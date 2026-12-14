@@ -518,7 +518,7 @@ async fn assert_tools(version: &str, response: Response) {
         ("upload_file", false),
         ("get_file_url", true),
         ("list_knowledge", true),
-        ("read_knowledge", true),
+        ("get_knowledge", true),
         ("create_request", false),
         ("list_requests", true),
         ("get_request", true),
@@ -552,6 +552,18 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
         name == "update_task"
     );
     assert_eq!(tool["annotations"]["openWorldHint"], false);
+    if matches!(
+        name,
+        "list_spaces" | "list_tasks" | "list_knowledge" | "list_requests" | "get_task"
+    ) {
+        let properties = &tool["inputSchema"]["properties"];
+        assert_eq!(
+            properties["limit"],
+            json!({"type":"integer", "minimum":1, "maximum":100, "default":25})
+        );
+        assert_eq!(properties["cursor"]["type"], "string");
+        assert!(properties.get("page_size").is_none());
+    }
     if name == "list_spaces" {
         assert_eq!(
             tool["inputSchema"]["properties"]["q"],
@@ -559,7 +571,10 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
         );
         assert_eq!(tool["inputSchema"]["required"], json!([]));
     }
-    if matches!(name, "create_request" | "get_request" | "revise_request") {
+    if matches!(
+        name,
+        "create_request" | "get_request" | "revise_request" | "list_requests"
+    ) {
         assert_eq!(
             tool["_meta"]["ui"],
             json!({"resourceUri": REQUEST_CARD_URI})
