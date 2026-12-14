@@ -68,7 +68,10 @@ jobs:
             ~/.cache/lorebay/entity-tools-postgres-build
           save-if: "false"
       - name: Install Chromium
-        run: moon run tests/e2e:install-chromium -- --with-deps
+        run: |
+          # packages.microsoft.com intermittently answers 403, which fails apt-get update; nothing here installs from it.
+          grep -rlZF packages.microsoft.com /etc/apt/sources.list.d | xargs -0r sudo rm -f
+          moon run tests/e2e:install-chromium -- --with-deps
       - name: Create Own Database
         if: matrix.database == 'postgres'
         run: docker exec ${{ job.services.postgres.id }} createdb -U lorebay_test own
@@ -78,7 +81,7 @@ jobs:
           LOREBAY_E2E_OWN_DATABASE_URL: ${{ matrix.own-database-url }}
         run: moon run root:journeys
       - name: Upload Test Results
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: journeys-${{ matrix.database }}
@@ -86,8 +89,13 @@ jobs:
           retention-days: 7
 
   story-sweep:
+    name: story-sweep (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -96,13 +104,16 @@ jobs:
         with:
           moon-version: 2.6.5
       - name: Install Chromium
-        run: moon run tests/e2e:install-chromium -- --with-deps
+        run: |
+          # packages.microsoft.com intermittently answers 403, which fails apt-get update; nothing here installs from it.
+          grep -rlZF packages.microsoft.com /etc/apt/sources.list.d | xargs -0r sudo rm -f
+          moon run tests/e2e:install-chromium -- --with-deps
       - name: Run Story Sweep
-        run: moon run tests/e2e:story-sweep
+        run: moon run tests/e2e:story-sweep -- --shard=${{ matrix.shard }}/4
       - name: Upload Test Results
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: story-sweep
+          name: story-sweep-${{ matrix.shard }}
           path: tests/e2e/test-results/
           retention-days: 7
