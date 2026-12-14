@@ -48,6 +48,9 @@ pub struct Problem {
     pub retry_after: Option<Duration>,
     #[builder(default = None)]
     pub suggestion: Option<Box<str>>,
+    /// When the caller may retry, as an RFC 3339 UTC time with milliseconds.
+    #[builder(default = None)]
+    pub retry_at: Option<Box<str>>,
 }
 
 /// The JSON body of a problem response.
@@ -69,6 +72,9 @@ pub struct ProblemDocument {
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggestion: Option<Box<str>>,
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_at: Option<Box<str>>,
 }
 
 /// The JSON members for one invalid input field.
@@ -90,6 +96,7 @@ impl Problem {
             code: self.code.code.into(),
             detail: self.detail.clone(),
             suggestion: self.suggestion.clone(),
+            retry_at: self.retry_at.clone(),
             errors: self
                 .errors
                 .iter()
