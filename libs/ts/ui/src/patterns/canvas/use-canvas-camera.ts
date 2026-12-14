@@ -23,7 +23,7 @@ type CameraSettings = {
   onLevel: (level: number) => void;
   insets: Insets;
   home: Home;
-  /** Span used to determine whether the live edge is onscreen. */
+  /** Span that determines whether the live edge is onscreen. */
   live: string;
   onFrame?: (camera: Camera) => void;
   onNow?: () => void;
