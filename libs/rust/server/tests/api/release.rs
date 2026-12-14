@@ -59,6 +59,7 @@ async fn default_release_set_holds_released_surfaces() {
         .collect::<BTreeMap<_, _>>();
     assert_eq!(actual, expected);
     for overrides in [
+        json!({"figures": true}),
         json!({"previews": true}),
         json!({"rich_previews": true}),
         json!({"previews": true, "rich_previews": true}),
@@ -237,7 +238,7 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     opened_signal live presence short_links focused_view step_up namespace_page
     namespace_settings members audit_log admin_links my_agents agent_view
     agent_registry connector search_by_key search_by_name
-    comments pins figures target_readings returned_failed space_pages
+    comments pins target_readings returned_failed space_pages
     live_view overview files_page activity space_settings goal_page
     achievement_requests board goal_check_forms copy_done_condition goal_map
     goals_timeline suggestions template_suggestions space_order
@@ -247,7 +248,7 @@ pub(super) const DEFAULT_OFF_SURFACES: &str = "sign_in_security account_deletion
 const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
     previews rich_previews seen_state knowledge_search file_search space_looks
-    knowledge_view library_view web_uploads trim";
+    knowledge_view library_view web_uploads trim figures";
 
 fn configuration_sources(fixture: &Fixture, release: Value) -> SectionSources {
     configuration_values(fixture, json!({"release": release}))

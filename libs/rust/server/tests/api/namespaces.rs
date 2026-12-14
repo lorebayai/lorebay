@@ -51,16 +51,24 @@ impl CallerPolicy for NamespacePolicy {
         _transaction: &'a DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
-        let answer = if self.refused.load(Ordering::SeqCst)
-            && call.operation == CallOperation::Read("get_namespace")
-        {
-            Allowance::Refused(
-                Refusal::builder()
-                    .kind(RefusalKind::Rule)
-                    .code("test.namespace_refused")
-                    .sentence("This namespace read is refused.")
-                    .build(),
-            )
+        let answer = if self.refused.load(Ordering::SeqCst) {
+            match call.operation {
+                CallOperation::Read("get_namespace") => Allowance::Refused(
+                    Refusal::builder()
+                        .kind(RefusalKind::Rule)
+                        .code("test.namespace_refused")
+                        .sentence("This namespace read is refused.")
+                        .build(),
+                ),
+                CallOperation::Read("list_agents") => Allowance::Refused(
+                    Refusal::builder()
+                        .kind(RefusalKind::Rule)
+                        .code("test.agents_list_refused")
+                        .sentence("This agent list read is refused.")
+                        .build(),
+                ),
+                _ => Allowance::Allowed,
+            }
         } else {
             Allowance::Allowed
         };
@@ -104,6 +112,14 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
         assert_eq!(answer[key], narrowed[key]);
     }
     assert_unknown_namespaces(internal, &token).await;
+    assert_agents_list_policy(internal, &policy, &token).await;
+    serving.abort();
+    let _ = serving.await;
+    assert_renamed_slug(&fixture, policy, &token, &answer).await;
+    fixture.close().await;
+}
+
+async fn assert_agents_list_policy(internal: SocketAddr, policy: &NamespacePolicy, token: &str) {
     policy.refused.store(true, Ordering::SeqCst);
     let refusal = request_headers(
         internal,
@@ -116,10 +132,31 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     assert!(refusal.starts_with("HTTP/1.1 403"), "{refusal}");
     assert_eq!(body(&refusal)["code"], "test.namespace_refused");
     assert_eq!(body(&refusal)["detail"], "This namespace read is refused.");
-    serving.abort();
-    let _ = serving.await;
-    assert_renamed_slug(&fixture, policy, &token, &answer).await;
-    fixture.close().await;
+    let list_refusal = request_headers(
+        internal,
+        "GET",
+        "/v1/namespaces/team/agents?all=true",
+        "",
+        &format!("Authorization: Bearer {token}\r\n"),
+    )
+    .await;
+    assert!(list_refusal.starts_with("HTTP/1.1 403"), "{list_refusal}");
+    assert_eq!(body(&list_refusal)["code"], "test.agents_list_refused");
+    assert_eq!(
+        body(&list_refusal)["detail"],
+        "This agent list read is refused."
+    );
+    policy.refused.store(false, Ordering::SeqCst);
+    let role_refusal = request_headers(
+        internal,
+        "GET",
+        "/v1/namespaces/team/agents?all=true",
+        "",
+        &format!("Authorization: Bearer {token}\r\n"),
+    )
+    .await;
+    assert!(role_refusal.starts_with("HTTP/1.1 403"), "{role_refusal}");
+    assert_eq!(body(&role_refusal)["code"], "access.role_not_allowed");
 }
 
 async fn assert_unknown_namespaces(internal: SocketAddr, token: &str) {
@@ -272,6 +309,7 @@ async fn assert_openapi(address: SocketAddr) {
     assert_device_openapi(&document);
     assert_join_prompt_openapi(&document);
     assert_spaces_openapi(&document);
+    assert_agents_list_openapi(&document);
     let public_response = request(address, "GET", "/v1/openapi.json", "").await;
     assert!(
         public_response.starts_with("HTTP/1.1 200"),
@@ -381,6 +419,115 @@ fn assert_space_nested_openapi(schemas: &Value) {
                 .contains(&json!(field))
         );
     }
+}
+
+fn assert_agents_list_openapi(document: &Value) {
+    let operation = &document["paths"]["/v1/namespaces/{namespace}/agents"]["get"];
+    let parameters = operation["parameters"].as_array().unwrap();
+    for name in [
+        "namespace",
+        "limit",
+        "cursor",
+        "all",
+        "sponsor",
+        "status",
+        "connection",
+        "vendor",
+        "space",
+        "q",
+        "sort",
+    ] {
+        assert!(
+            parameters.iter().any(|parameter| parameter["name"] == name),
+            "missing parameter {name}: {parameters:?}"
+        );
+    }
+    for array_param in ["status", "connection", "vendor", "space"] {
+        let param = parameters
+            .iter()
+            .find(|parameter| parameter["name"] == array_param)
+            .unwrap();
+        assert_ne!(
+            param.get("required").and_then(Value::as_bool),
+            Some(true),
+            "{param}"
+        );
+        assert_eq!(param["style"], "form", "{param}");
+        assert_eq!(param["explode"], true, "{param}");
+        let schema = resolve_schema(document, &param["schema"]);
+        assert_eq!(schema["type"], "array", "{param}");
+        let items = resolve_schema(document, &schema["items"]);
+        assert_eq!(items["type"], "string", "{items}");
+        if matches!(array_param, "status" | "connection") {
+            assert!(items["enum"].is_array(), "{items}");
+        }
+    }
+    let sort_param = parameters
+        .iter()
+        .find(|parameter| parameter["name"] == "sort")
+        .unwrap();
+    assert_ne!(
+        sort_param.get("required").and_then(Value::as_bool),
+        Some(true),
+        "{sort_param}"
+    );
+    let sort_schema = resolve_schema(document, &sort_param["schema"]);
+    assert_eq!(sort_schema["enum"], json!(["attention", "name"]));
+    assert_eq!(
+        operation["responses"]["403"]["description"],
+        "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule"
+    );
+    assert_eq!(
+        operation["responses"]["422"]["description"],
+        "validation.failed"
+    );
+    assert_agents_list_schemas(document, operation);
+}
+
+fn assert_agents_list_schemas(document: &Value, operation: &Value) {
+    let page = resolve_schema(
+        document,
+        &operation["responses"]["200"]["content"]["application/json"]["schema"],
+    );
+    for field in ["items", "next_cursor"] {
+        assert!(page["required"].as_array().unwrap().contains(&json!(field)));
+    }
+    assert!(page["properties"]["counts"].is_object());
+    assert!(page["properties"]["total"].is_object());
+    let item = resolve_schema(document, &page["properties"]["items"]["items"]);
+    for field in [
+        "id",
+        "name",
+        "state",
+        "status",
+        "connection",
+        "spaces",
+        "private_spaces",
+        "current_task",
+        "last_task_at",
+        "joined_at",
+        "awaiting_first_space",
+        "sponsor",
+        "vendor",
+        "sign_ins",
+    ] {
+        assert!(
+            item["required"].as_array().unwrap().contains(&json!(field)),
+            "missing required {field}: {item}"
+        );
+    }
+    for conditional in ["sponsor_name", "last_used_at"] {
+        assert!(item["properties"][conditional].is_object());
+        assert!(
+            !item["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(conditional))
+        );
+    }
+    let space_schema = resolve_schema(document, &item["properties"]["spaces"]["items"]);
+    let role_schema = resolve_schema(document, &space_schema["properties"]["role"]);
+    assert_eq!(role_schema["enum"], json!(["contributor", "viewer"]));
 }
 
 fn assert_join_prompt_openapi(document: &Value) {

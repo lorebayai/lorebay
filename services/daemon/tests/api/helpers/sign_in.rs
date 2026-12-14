@@ -425,13 +425,13 @@ pub async fn authorize_for_client(
     authorize_for_client_with(server, client, person, REDIRECT_URI, Some(false)).await
 }
 
-pub async fn authorize_for_client_with(
+pub async fn exchange_client_with(
     server: &Server,
     client: &str,
     person: &Value,
     redirect_uri: &str,
     posts: Option<bool>,
-) -> AuthorizedAgent {
+) -> Value {
     let code = server
         .approve_code_with(
             client,
@@ -442,7 +442,17 @@ pub async fn authorize_for_client_with(
         .await;
     let response = server.exchange_code_at(client, &code, redirect_uri).await;
     assert_eq!(response.status(), StatusCode::OK);
-    let tokens = response.json::<Value>().await.unwrap();
+    response.json::<Value>().await.unwrap()
+}
+
+pub async fn authorize_for_client_with(
+    server: &Server,
+    client: &str,
+    person: &Value,
+    redirect_uri: &str,
+    posts: Option<bool>,
+) -> AuthorizedAgent {
+    let tokens = exchange_client_with(server, client, person, redirect_uri, posts).await;
     join_authorized_agent(server, person, &tokens).await;
     AuthorizedAgent::builder()
         .client_id(client)

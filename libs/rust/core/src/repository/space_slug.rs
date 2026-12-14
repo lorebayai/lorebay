@@ -23,6 +23,9 @@ impl<C: ConnectionTrait> SpaceSlugRepository<'_, C> {
     }
 
     pub async fn by_slugs(&self, tenant: &str, slugs: &[String]) -> Result<Vec<Model>, DbErr> {
+        if slugs.is_empty() {
+            return Ok(Vec::new());
+        }
         Entity::find()
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::Slug.is_in(slugs.iter().cloned()))
@@ -39,6 +42,9 @@ impl<C: ConnectionTrait> SpaceSlugRepository<'_, C> {
     }
 
     pub async fn current_of(&self, spaces: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if spaces.is_empty() {
+            return Ok(Vec::new());
+        }
         Entity::find()
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
             .filter(Column::RetainedAt.is_null())

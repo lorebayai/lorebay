@@ -232,6 +232,31 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .all(self.connection)
             .await
     }
+
+    pub async fn pending_for_agents(
+        &self,
+        spaces: &[Uuid],
+        agents: &[Uuid],
+        ids: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        if spaces.is_empty() || (agents.is_empty() && ids.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let mut condition = Condition::any();
+        if !agents.is_empty() {
+            condition = condition.add(Column::RequesterAgentId.is_in(agents.iter().copied()));
+        }
+        if !ids.is_empty() {
+            condition = condition.add(Column::Id.is_in(ids.iter().copied()));
+        }
+        Entity::find()
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::Status.eq("pending"))
+            .filter(condition)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
     pub async fn list(&self, request: PersonRequestListRequest<'_>) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find().filter(Column::SpaceId.eq(stored_id(request.space)));
         if let Some(status) = request.status {

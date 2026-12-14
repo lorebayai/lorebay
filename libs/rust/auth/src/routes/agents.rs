@@ -1,23 +1,26 @@
 use axum::{
     Json,
-    extract::{Path, Query, State, rejection::PathRejection},
-    http::StatusCode,
+    extract::{FromRequestParts, Path, Query, State, rejection::PathRejection},
+    http::{StatusCode, request::Parts},
 };
 use lorebay_core::{PageOptions, SpaceError, resolve_caller_namespace as read_namespace};
-use lorebay_http::{IdempotencyKey, Page, PageQuery, RouteCall};
+use lorebay_http::{IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall, malformed};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::AuthState;
-use crate::domain::agents::{self, Agent, AgentError};
+use crate::domain::agents::{
+    self, Agent, AgentConnection, AgentError, AgentListOptions, AgentListPage, AgentSort,
+    AgentStatus,
+};
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::named_agents::{self, AgentControl, JoinSpaceInput, NamedAgentError, NamedJoin};
 use crate::problem::{
-    AuthProblem, SPACE_SLUG_TAKEN, field_problem, idempotency_problem, internal_problem,
-    not_found_problem,
+    AuthProblem, SPACE_SLUG_TAKEN, field_problem, idempotency_problem, internal_problem, not_found,
+    not_found_problem, tenant_problem,
 };
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -228,23 +231,148 @@ impl From<lorebay_core::AgentAdmission> for AdmissionResponse {
     }
 }
 
-#[utoipa::path(get,path="/v1/namespaces/{namespace}/agents",operation_id="list_agents",params(("namespace"=String,Path),PageQuery),responses((status=200,body=Page<Agent>)))]
+#[derive(Clone, Debug, Default, IntoParams, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[into_params(parameter_in = Query)]
+pub(crate) struct ListAgentsQuery {
+    #[param(required = false)]
+    all: bool,
+    sponsor: Option<String>,
+    #[param(required = false, style = Form, explode = true, value_type = Vec<AgentStatus>)]
+    status: Vec<String>,
+    #[param(required = false, style = Form, explode = true, value_type = Vec<AgentConnection>)]
+    connection: Vec<String>,
+    #[param(required = false, style = Form, explode = true)]
+    vendor: Vec<String>,
+    #[param(required = false, style = Form, explode = true)]
+    space: Vec<String>,
+    q: Option<String>,
+    #[param(inline, value_type = Option<AgentSort>)]
+    sort: Option<String>,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for ListAgentsQuery {
+    type Rejection = ProblemResponse;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let Query(values) = Query::<Vec<(String, String)>>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| ProblemResponse::from(malformed()))?;
+        let mut query = Self::default();
+        let mut seen_all = false;
+        let mut seen_sponsor = false;
+        let mut seen_q = false;
+        let mut seen_sort = false;
+        for (name, value) in values {
+            match name.as_str() {
+                "all" => {
+                    if seen_all {
+                        return Err(single_value_problem("all"));
+                    }
+                    seen_all = true;
+                    query.all = match value.as_str() {
+                        "true" => true,
+                        "false" => false,
+                        _ => {
+                            return Err(
+                                field_problem("all", "invalid", "Send `true` or `false`.").into()
+                            );
+                        }
+                    };
+                }
+                "sponsor" => {
+                    if seen_sponsor {
+                        return Err(single_value_problem("sponsor"));
+                    }
+                    seen_sponsor = true;
+                    query.sponsor = Some(value);
+                }
+                "status" => query.status.push(value),
+                "connection" => query.connection.push(value),
+                "vendor" => query.vendor.push(value),
+                "space" => query.space.push(value),
+                "q" => {
+                    if seen_q {
+                        return Err(single_value_problem("q"));
+                    }
+                    seen_q = true;
+                    query.q = Some(value);
+                }
+                "sort" => {
+                    if seen_sort {
+                        return Err(single_value_problem("sort"));
+                    }
+                    seen_sort = true;
+                    query.sort = Some(value);
+                }
+                _ => {}
+            }
+        }
+        Ok(query)
+    }
+}
+
+fn single_value_problem(field: &str) -> ProblemResponse {
+    field_problem(field, "invalid", format!("Send one `{field}` value.")).into()
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/agents",
+    operation_id = "list_agents",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        PageQuery,
+        ListAgentsQuery,
+    ),
+    responses(
+        (status = 200, body = AgentListPage),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
 pub(crate) async fn list(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
-    Path(namespace): Path<String>,
-    page: PageQuery,
-) -> Result<Json<Page<Agent>>, AuthProblem> {
-    read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
-    let listed = agents::list(&state, &caller, agent_page(page))
+    path: Result<Path<String>, PathRejection>,
+    page: Result<PageQuery, ProblemResponse>,
+    query: Result<ListAgentsQuery, ProblemResponse>,
+) -> Result<Json<AgentListPage>, ProblemResponse> {
+    let Path(namespace) = path.map_err(|_| not_found())?;
+    let namespace = read_namespace(&state.library, &caller.library_caller(), &namespace)
         .await
-        .map_err(agent_problem)?;
-    Ok(Json(
-        Page::builder()
-            .items(listed.items)
-            .next_cursor(listed.next_cursor)
-            .build(),
-    ))
+        .map_err(tenant_problem)?;
+    let _ = caller
+        .person()
+        .map_err(|error| AuthProblem::from(error).into_problem())?;
+    let page = page?;
+    let query = query?;
+    let can_manage = namespace
+        .permissions
+        .iter()
+        .any(|permission| permission == "manage_agents");
+    let options = AgentListOptions::builder()
+        .page(agent_page(page))
+        .all(query.all)
+        .sponsor(query.sponsor)
+        .status(query.status)
+        .connection(query.connection)
+        .vendor(query.vendor)
+        .space(query.space)
+        .q(query.q)
+        .sort(query.sort)
+        .build();
+    let listed = agents::list(&state, &caller, options, (can_manage, &namespace.name))
+        .await
+        .map_err(|error| agent_problem(error).into_problem())?;
+    Ok(Json(listed))
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
@@ -665,8 +793,13 @@ fn agent_page(page: PageQuery) -> PageOptions {
 fn agent_problem(error: AgentError) -> AuthProblem {
     match error {
         AgentError::Caller(error) => error.into(),
+        AgentError::LibraryCaller(error) => error.into(),
+        AgentError::Tenant(error) => error.into(),
         AgentError::InvalidCursor => {
             field_problem("cursor", "invalid", "Send a cursor this list returned.").into()
+        }
+        AgentError::InvalidFilter { field, detail } => {
+            field_problem(field, "invalid", detail).into()
         }
         AgentError::NotFound => not_found_problem().into(),
         error => internal_problem(&error, "agent read failed").into(),
