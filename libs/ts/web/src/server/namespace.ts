@@ -50,7 +50,7 @@ export async function collectNamespaces(
   return namespaces;
 }
 
-/** Returns the personal start address when the viewer no longer belongs to the namespace. */
+/** Returns the personal start address when the viewer is not in the namespace. */
 export async function lostNamespaceMove(lost: string): Promise<string | null> {
   return lostAddress(
     await readNamespaces(),

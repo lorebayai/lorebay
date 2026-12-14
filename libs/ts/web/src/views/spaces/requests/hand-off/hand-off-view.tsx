@@ -207,7 +207,7 @@ export function RequestManagementForm({
 }: RequestManagementProps) {
   const [person, setPerson] = useState<{
     id: string;
-    legacy: boolean;
+    bareId: boolean;
   } | null>();
   const [day, setDay] = useState(initialDay ?? days[0] ?? "");
   const [reason, setReason] = useState("");
@@ -218,13 +218,13 @@ export function RequestManagementForm({
   const choices = recipientChoices(eligible);
   const explicit = choices.find(({ id }) => id === person?.id);
   const fallback =
-    person === undefined || person?.legacy ? eligible[0] : undefined;
+    person === undefined || person?.bareId ? eligible[0] : undefined;
   if (!explicit && fallback && typeof fallback !== "string")
-    setPerson({ id: fallback.id, legacy: false });
+    setPerson({ id: fallback.id, bareId: false });
   const recipient =
     explicit ??
-    (person === undefined || person?.legacy ? choices[0] : undefined);
-  if (transfer && !suspended && person && !explicit && !person.legacy)
+    (person === undefined || person?.bareId ? choices[0] : undefined);
+  if (transfer && !suspended && person && !explicit && !person.bareId)
     setPerson(null);
   const action = mode === "hand-off" ? transfer : undefined;
   const reassign = action?.intent === "reassign" ? action : undefined;
@@ -318,7 +318,7 @@ export function RequestManagementForm({
             fullWidth={Boolean(reassign)}
             empty="Choose a person"
             onChange={(id) => {
-              setPerson({ id, legacy: eligible.includes(id) });
+              setPerson({ id, bareId: eligible.includes(id) });
             }}
           />
           <label className={css.field}>

@@ -33,6 +33,8 @@ jobs:
           # moon refuses runInCI: false tasks while CI is set.
           CI: ""
         run: moon run services/daemon:deny apps/cli:deny
+      - name: Check Ring Ban
+        run: bash ci/check-ring-ban.sh
 
   format:
     runs-on: ubuntu-latest

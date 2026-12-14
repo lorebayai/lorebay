@@ -2838,8 +2838,8 @@ function SpaceStoryRouteBody({
   const [, org, slug = "", section, id, subview, ...tail] = url.pathname
     .replace(/\/$/u, "")
     .split("/");
-  const legacySlug = historicalSpaceSlugs[slug];
-  const canonicalSlug = legacySlug ?? slug;
+  const priorSlug = historicalSpaceSlugs[slug];
+  const canonicalSlug = priorSlug ?? slug;
   const edited =
     suppliedSpace ??
     (session.settings && settingsSpaceContext(session.settings));

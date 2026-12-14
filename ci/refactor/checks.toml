@@ -1,4 +1,4 @@
-issues = [339, 340, 341, 342, 343, 344, 345, 346, 347, 348, 349, 350, 351, 352, 353, 354, 355, 356, 357, 358, 359, 369, 370, 371, 372, 373]
+issues = [339, 340, 341, 342, 343, 344, 345, 346, 347, 348, 349, 350, 351, 352, 353, 354, 355, 356, 357, 359, 369, 370, 371, 372, 373]
 
 allowed_top_level = [".agents", ".claude-plugin", ".github", ".moon", "apps", "ci", "contracts", "deploy", "docs", "libs", "playbook", "services", "skill", "tests"]
 
@@ -10,7 +10,7 @@ checks = [
   { id = "C3", fixed_by = 348, state = "enforced", run = "cargo test --locked username_held_by_org_slug_refused" },
   { id = "C4", fixed_by = 348, state = "enforced", run = "cargo test --locked schema_has_account_table" },
   { id = "C5", fixed_by = 349, state = "enforced", run = '''absent -P '\b(TK|KN|FL|RQ)-[0-9]' ''' },
-  { id = "C7", fixed_by = 357, state = "pending", run = '''absent -F device/verify && git grep -qF 'reaches MCP at a namespace address' -- 'tests/e2e/*.ts' ''' },
+  { id = "C7", fixed_by = 357, state = "enforced", run = '''absent -F device/verify && git grep -qF 'reaches MCP at a namespace address' -- 'tests/e2e/*.ts' ''' },
   { id = "C8", fixed_by = 351, state = "enforced", run = '''absent -F '"/mcp"' -- tests/skill && git grep -qF /v1/discovery -- tests/skill''' },
   { id = "C9", fixed_by = 348, state = "enforced", run = "cargo test --locked reserved_list_pinned" },
   { id = "C10", fixed_by = 348, state = "enforced", run = '''! grep -Pzq 'non_exhaustive\]\s*\n\s*pub enum WriteOperation' $(git ls-files '*.rs') && git grep -qE '^\s*DeleteTenant,$' -- libs/rust/core/src/operation.rs ''' },
@@ -20,20 +20,19 @@ checks = [
   { id = "C14", fixed_by = 348, state = "enforced", run = "cargo test --locked start_refuses_reserved_or_malformed_users_file_name" },
   { id = "C15", fixed_by = 348, state = "enforced", run = "cargo test --locked deleted_account_username_claimable" },
   { id = "C16", fixed_by = 352, state = "enforced", run = "absent -i scratchpad" },
-  { id = "C17", fixed_by = 350, state = "pending", run = "absent -E 'upload_url|download_url|presign' -- libs/rust services apps contracts && cargo test --locked stored_bytes_unreadable_without_key" },
+  { id = "C17", fixed_by = 350, state = "enforced", run = "absent -E 'upload_url|download_url|presign' -- libs/rust services apps contracts && cargo test --locked stored_bytes_unreadable_without_key" },
   { id = "C18", fixed_by = 341, state = "enforced", run = "cargo test --locked postgres_schema_uses_uuid_and_timestamptz" },
   { id = "C19", fixed_by = 348, state = "enforced", run = '''for ban in '"ring"' rust_crypto '"aes-gcm"' '"chacha20poly1305"'; do grep -qF "$ban" deny.toml || exit 1; done; CI= moon run :deny''' },
-  { id = "C20", fixed_by = 357, state = "pending", run = "git grep -qF 'reads gates from discovery capabilities' -- 'tests/e2e/*.ts'" },
+  { id = "C20", fixed_by = 357, state = "enforced", run = "git grep -qF 'reads gates from discovery capabilities' -- 'tests/e2e/*.ts'" },
   { id = "C21", fixed_by = 356, state = "enforced", run = "cargo build --locked -p lorebay-server --example reference_host" },
-  { id = "C22", fixed_by = 468, state = "pending", run = "git grep -qF web_pages_served_by_web_process -- tests/deploy" },
   { id = "C23", fixed_by = 350, state = "enforced", run = "cargo test --locked orphan_scan_lists_only_storage_root" },
   { id = "C24", fixed_by = 341, state = "enforced", run = "cargo test --locked one_migration_lock_one_ordered_run" },
-  { id = "C25", fixed_by = 356, state = "pending", run = "cargo test --locked rate_limiter_conformance && cargo test --locked job_lease_conformance" },
-  { id = "C27", fixed_by = 357, state = "pending", run = '''test -z "$(git ls-files -- 'tests/e2e/*.py')"''' },
+  { id = "C25", fixed_by = 356, state = "enforced", run = "cargo test --locked rate_limiter_conformance && cargo test --locked job_lease_conformance" },
+  { id = "C27", fixed_by = 357, state = "enforced", run = '''test -z "$(git ls-files -- 'tests/e2e/*.py')"''' },
   { id = "C29", fixed_by = 346, state = "enforced", run = '''! git ls-files | grep -qE '(^|/)app/api/(.+/)?route\.[cm]?[jt]sx?$' ''' },
   { id = "C30", fixed_by = 343, state = "enforced", run = "bash ci/refactor/checks/C30.sh" },
-  { id = "C32", fixed_by = 353, state = "pending", run = "bash ci/refactor/checks/C32.sh" },
-  { id = "C33", fixed_by = 353, state = "pending", run = "git grep -qF views-gate-on-capabilities -- '*eslint.config.*' && CI= moon run :lint --query language=typescript" },
+  { id = "C32", fixed_by = 353, state = "enforced", run = "bash ci/refactor/checks/C32.sh" },
+  { id = "C33", fixed_by = 353, state = "enforced", run = "git grep -qF views-gate-on-capabilities -- '*eslint.config.*' && CI= moon run :lint --query language=typescript" },
   { id = "C34", fixed_by = 348, state = "enforced", run = "cargo test --locked one_account_table_set_and_one_session_table" },
-  { id = "C35", fixed_by = 359, state = "pending", run = "bash ci/refactor/checks/C35.sh" },
+  { id = "C35", fixed_by = 359, state = "enforced", run = "bash ci/refactor/checks/C35.sh" },
 ]

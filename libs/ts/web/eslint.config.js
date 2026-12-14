@@ -32,6 +32,116 @@ const noWindowMessage = [
   selector,
   message: "The web takes no message events.",
 }));
+const discoveryImportMessage =
+  "Views gate on capabilities and released surfaces; import only type Surface or type Capabilities from api or api/discovery.";
+const editionDecisionMessage =
+  "Views must not branch on edition; edition is a display label only.";
+const comparisonOps = new Set([
+  "==",
+  "===",
+  "!=",
+  "!==",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "in",
+]);
+
+function isDecisionPosition(node) {
+  let current = node;
+  while (current.parent) {
+    const parent = current.parent;
+    if (
+      parent.type === "ChainExpression" ||
+      parent.type === "TSAsExpression" ||
+      parent.type === "TSSatisfiesExpression" ||
+      parent.type === "TSNonNullExpression" ||
+      (parent.type === "LogicalExpression" && parent.right === current) ||
+      (parent.type === "UnaryExpression" && parent.operator === "!")
+    ) {
+      current = parent;
+      continue;
+    }
+    return (
+      (parent.type === "IfStatement" && parent.test === current) ||
+      (parent.type === "ConditionalExpression" && parent.test === current) ||
+      (parent.type === "SwitchStatement" && parent.discriminant === current) ||
+      (parent.type === "LogicalExpression" && parent.left === current) ||
+      (parent.type === "BinaryExpression" &&
+        comparisonOps.has(parent.operator) &&
+        (parent.left === current || parent.right === current))
+    );
+  }
+  return false;
+}
+
+const viewsGateOnCapabilities = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Refuse disallowed discovery imports and decision-position edition reads in shared views.",
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      ImportDeclaration(node) {
+        if (!/\/api(?:\/discovery|\/index)?$/u.test(node.source.value)) return;
+        for (const spec of node.specifiers) {
+          const allowed =
+            spec.type === "ImportSpecifier" &&
+            (node.importKind === "type" || spec.importKind === "type") &&
+            spec.imported.type === "Identifier" &&
+            (spec.imported.name === "Surface" ||
+              spec.imported.name === "Capabilities");
+          if (!allowed) {
+            context.report({ node: spec, message: discoveryImportMessage });
+          }
+        }
+      },
+      MemberExpression(node) {
+        const isEdition =
+          (!node.computed &&
+            node.property.type === "Identifier" &&
+            node.property.name === "edition") ||
+          (node.computed &&
+            node.property.type === "Literal" &&
+            node.property.value === "edition");
+        if (isEdition && isDecisionPosition(node)) {
+          context.report({ node, message: editionDecisionMessage });
+        }
+      },
+      "ObjectPattern > Property"(node) {
+        const isEdition =
+          (!node.computed &&
+            node.key.type === "Identifier" &&
+            node.key.name === "edition") ||
+          (node.computed &&
+            node.key.type === "Literal" &&
+            node.key.value === "edition");
+        if (!isEdition) return;
+        const target =
+          node.value.type === "AssignmentPattern"
+            ? node.value.left
+            : node.value;
+        if (target.type !== "Identifier") return;
+        const scope = context.sourceCode.getScope(node);
+        const variable = scope.set.get(target.name);
+        if (!variable) return;
+        for (const ref of variable.references) {
+          if (!ref.init && isDecisionPosition(ref.identifier)) {
+            context.report({
+              node: ref.identifier,
+              message: editionDecisionMessage,
+            });
+          }
+        }
+      },
+    };
+  },
+};
 
 export default defineConfig([
   { ignores: ["storybook-static/**"] },
@@ -96,5 +206,15 @@ export default defineConfig([
   {
     files: ["src/server/config.ts", "src/next/instrumentation.ts"],
     rules: { "no-restricted-properties": "off" },
+  },
+  {
+    files: ["src/views/**", "src/shell/**"],
+    ignores: ["**/*.stories.tsx"],
+    plugins: {
+      lorebay: {
+        rules: { "views-gate-on-capabilities": viewsGateOnCapabilities },
+      },
+    },
+    rules: { "lorebay/views-gate-on-capabilities": "error" },
   },
 ]);
