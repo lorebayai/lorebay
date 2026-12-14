@@ -1,3 +1,4 @@
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -10,6 +11,7 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::stored::require_stored_id;
 use crate::repository::{
     CheckpointRepository, MemberRepository, PersonRequestRepository, TaskRepository,
+    TaskResultRepository,
 };
 use crate::{CallTarget, Caller, CallerError, LibraryState, TenantError};
 
@@ -280,9 +282,19 @@ async fn build_retry_prompt(
         .build()
         .latest_content_for_task(task.id)
         .await?;
+    let result_at = TaskResultRepository::builder()
+        .connection(tx)
+        .build()
+        .list(&task.id.to_string(), None, 1)
+        .await?
+        .into_iter()
+        .next()
+        .map(|row| row.created_at);
     let (next_step, what_it_needs) = extract_retry_context(
-        &task.result,
-        checkpoint.as_deref(),
+        (&task.result, result_at),
+        checkpoint
+            .as_ref()
+            .map(|(content, created_at)| (content.as_str(), *created_at)),
         task.state_reason.as_deref(),
     );
     let key = format_key(KeyKind::Task, task.number);
@@ -332,29 +344,63 @@ async fn build_rename_prompt(
 }
 
 fn extract_retry_context(
-    result: &str,
-    checkpoint: Option<&str>,
+    result: (&str, Option<DateTimeWithTimeZone>),
+    checkpoint: Option<(&str, DateTimeWithTimeZone)>,
     state_reason: Option<&str>,
 ) -> (String, String) {
-    let checkpoint_text = checkpoint.unwrap_or_default();
-    let next_step =
-        extract_labeled_section(checkpoint_text, &["last next step", "next step", "next"])
-            .or_else(|| extract_labeled_section(result, &["last next step", "next step", "next"]))
-            .or_else(|| {
-                let trimmed = checkpoint_text.trim();
-                (!trimmed.is_empty()).then(|| trimmed.to_owned())
-            })
-            .unwrap_or_else(|| "none recorded".to_owned());
-    let what_it_needs = extract_labeled_section(result, &["what it needs", "needs", "open"])
-        .or_else(|| extract_labeled_section(checkpoint_text, &["what it needs", "needs", "open"]))
-        .or_else(|| {
-            state_reason
-                .map(str::trim)
-                .filter(|reason| !reason.is_empty())
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| "none recorded".to_owned());
+    let next_step = latest_labeled_section(
+        result,
+        checkpoint,
+        &["last next step", "next step", "next"],
+        false,
+    )
+    .or_else(|| {
+        checkpoint
+            .map(|(text, _)| text.trim())
+            .filter(|trimmed| !trimmed.is_empty())
+            .map(str::to_owned)
+    })
+    .unwrap_or_else(|| "none recorded".to_owned());
+    let what_it_needs = latest_labeled_section(
+        result,
+        checkpoint,
+        &["what it needs", "needs", "open"],
+        true,
+    )
+    .or_else(|| {
+        state_reason
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty())
+            .map(str::to_owned)
+    })
+    .unwrap_or_else(|| "none recorded".to_owned());
     (next_step, what_it_needs)
+}
+
+fn latest_labeled_section(
+    result: (&str, Option<DateTimeWithTimeZone>),
+    checkpoint: Option<(&str, DateTimeWithTimeZone)>,
+    labels: &[&str],
+    result_first: bool,
+) -> Option<String> {
+    let result_step = extract_labeled_section(result.0, labels);
+    let checkpoint_step = checkpoint.and_then(|(text, _)| extract_labeled_section(text, labels));
+    match (result_step, checkpoint_step) {
+        (Some(res_step), Some(cp_step)) => {
+            let prefer_result = match (result.1, checkpoint.map(|(_, at)| at)) {
+                (Some(res_at), Some(cp_at)) => res_at >= cp_at,
+                _ => result_first,
+            };
+            Some(if prefer_result { res_step } else { cp_step })
+        }
+        (res, cp) => {
+            if result_first {
+                res.or(cp)
+            } else {
+                cp.or(res)
+            }
+        }
+    }
 }
 
 fn extract_labeled_section(text: &str, labels: &[&str]) -> Option<String> {

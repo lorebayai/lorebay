@@ -2,8 +2,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, assert_problem, authorize_for, call, call_error, create_space, join_agent_in_space,
-    list_page, login, namespace_path, request, task_key, upload_ok, with_millis,
+    Server, assert_problem, authorize_for, call, call_error, create_space, grant_org_admin,
+    join_agent_in_space, list_page, login, namespace_path, request, task_key, upload_ok,
+    with_millis,
 };
 use crate::person_requests::helpers::{proposal_path, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -494,10 +495,7 @@ async fn assert_agent_waiting_requests(
     let detail: Value = detail_resp.json().await.unwrap();
     if resolved {
         assert_eq!(detail["waiting"], json!([]));
-        assert_eq!(
-            nonmember_admin_waiting(server, sponsor, nonmember_admin).await,
-            json!([])
-        );
+        nonmember_admin_waiting(server, sponsor, nonmember_admin).await;
     } else {
         assert_eq!(
             detail["waiting"],
@@ -511,36 +509,8 @@ async fn assert_agent_waiting_requests(
     }
 }
 
-async fn promote_bob_admin(server: &Server, bob: &Value) {
-    use sea_orm::ConnectionTrait;
-    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-    use uuid::Uuid;
-
-    let people = list_page(server, bob, &namespace_path("/people"), &[]).await;
-    let bob_id = people["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["username"] == "bob")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    let database = server.directory.open_database().await;
-    database
-        .execute(
-            &Query::update()
-                .table(Alias::new("account_person"))
-                .value(Alias::new("role"), "admin")
-                .and_where(Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(bob_id).unwrap()))
-                .to_owned(),
-        )
-        .await
-        .unwrap();
-    database.close().await.unwrap();
-}
-
-async fn nonmember_admin_waiting(server: &Server, alice: &Value, bob: &Value) -> Value {
-    promote_bob_admin(server, bob).await;
+async fn nonmember_admin_waiting(server: &Server, alice: &Value, bob: &Value) {
+    grant_org_admin(server, bob, "bob").await;
     let alice_only = create_space(server, alice, "Alice Only Space", "Sponsor only").await;
     let alice_slug = alice_only["slug"].as_str().unwrap();
     let agent = authorize_for(server, alice, "Research agent").await;
@@ -589,7 +559,6 @@ async fn nonmember_admin_waiting(server: &Server, alice: &Value, bob: &Value) ->
     assert_eq!(bob_detail.status(), StatusCode::OK);
     let bob_json: Value = bob_detail.json().await.unwrap();
     assert_eq!(bob_json["waiting"], json!([]));
-    bob_json["waiting"].clone()
 }
 
 #[expect(

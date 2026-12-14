@@ -36,10 +36,13 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
             .await
     }
 
-    pub async fn latest_content_for_task(&self, task_id: Uuid) -> Result<Option<String>, DbErr> {
+    pub async fn latest_content_for_task(
+        &self,
+        task_id: Uuid,
+    ) -> Result<Option<(String, DateTimeWithTimeZone)>, DbErr> {
         Entity::find()
             .select_only()
-            .column(Column::Content)
+            .columns([Column::Content, Column::CreatedAt])
             .filter(Column::TaskId.eq(task_id))
             .order_by_desc(Column::CreatedAt)
             .order_by_desc(Column::Id)

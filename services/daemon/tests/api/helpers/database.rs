@@ -8,13 +8,27 @@ use lorebay_testkit::DbBackend;
 use lorebay_testkit::database::{PostgresDatabase, postgres};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
+use serde_json::Value;
 use tempfile::TempDir;
 use tokio::runtime::Builder;
 use tokio::task::yield_now;
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::TEST_TIMEOUT;
+use super::{Server, TEST_TIMEOUT, list_page, namespace_path};
+
+pub async fn grant_org_admin(server: &Server, person: &Value, username: &str) {
+    let people = list_page(server, person, &namespace_path("/people"), &[]).await;
+    let id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["username"] == username)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    promote_person_admin(&server.directory, id).await;
+}
 
 pub struct Directory {
     directory: TempDir,

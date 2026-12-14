@@ -543,13 +543,23 @@ fn assert_agent_detail_and_prompt_openapi(document: &Value) {
 
 fn assert_agent_detail_openapi(document: &Value) {
     let detail = &document["paths"]["/v1/namespaces/{namespace}/agents/{agent}"]["get"];
+    let params = detail["parameters"].as_array().unwrap();
     assert!(
-        detail["parameters"]
-            .as_array()
-            .unwrap()
+        params
             .iter()
             .any(|param| param["name"] == "sponsor" && param["in"] == "query")
     );
+    let d401 = detail["responses"]["401"]["description"].as_str().unwrap();
+    assert!(d401.contains("agent_sign_in.ended"), "401: {d401}");
+    let d403 = detail["responses"]["403"]["description"].as_str().unwrap();
+    for code in [
+        "access.role_not_allowed",
+        "agent.disconnected",
+        "agent.no_space",
+        "caller.person_only",
+    ] {
+        assert!(d403.contains(code), "detail 403 missing {code}: {d403}");
+    }
     for status in ["401", "402", "403", "404", "422", "500", "501", "503"] {
         assert!(detail["responses"][status].is_object(), "detail {status}");
     }
@@ -557,6 +567,14 @@ fn assert_agent_detail_openapi(document: &Value) {
         document,
         &detail["responses"]["200"]["content"]["application/json"]["schema"],
     );
+    assert!(detail_schema.pointer("/properties/notice").is_none());
+    assert!(detail_schema["allOf"].as_array().is_none_or(|parts| {
+        parts
+            .iter()
+            .all(|part| resolve_schema(document, part)["properties"]["notice"].is_null())
+    }));
+    let agent_schema = &document["components"]["schemas"]["Agent"];
+    assert!(agent_schema["properties"]["notice"].is_null());
     let waiting_prop = detail_schema
         .pointer("/properties/waiting")
         .or_else(|| {
@@ -594,9 +612,20 @@ fn assert_agent_prompt_openapi(document: &Value) {
         kind_schema["enum"],
         json!(["follow_up", "rename", "retry", "stop"])
     );
-    for optional in ["task", "name"] {
+    for (optional, kind_word) in [("task", "retry"), ("name", "rename")] {
         let param = params.iter().find(|p| p["name"] == optional).unwrap();
         assert_ne!(param.get("required").and_then(Value::as_bool), Some(true));
+        let desc = param["description"].as_str().unwrap_or_default();
+        assert!(
+            desc.contains(kind_word) && desc.contains("ignored"),
+            "prompt param {optional} description: {desc}"
+        );
+    }
+    let p401 = prompt["responses"]["401"]["description"].as_str().unwrap();
+    assert!(p401.contains("agent_sign_in.ended"), "401: {p401}");
+    let p403 = prompt["responses"]["403"]["description"].as_str().unwrap();
+    for code in ["agent.disconnected", "agent.no_space", "caller.person_only"] {
+        assert!(p403.contains(code), "prompt 403 missing {code}: {p403}");
     }
     for status in ["401", "402", "403", "404", "422", "500", "501", "503"] {
         assert!(prompt["responses"][status].is_object(), "prompt {status}");

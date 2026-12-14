@@ -232,11 +232,14 @@ that depends on a crate under `libs/rust/` can observe.
   `file_search`, `library_view`, `web_uploads`, `trim`, and `space_looks` from
   `CORE_RELEASES` so `/v1/discovery` omits them.
 - **Breaking:** `GET /v1/namespaces/{namespace}/agents/{agent}` now requires a
-  person caller and answers `403 caller.person_only` for agent sign-ins (agents
+  person caller (unconnected agent sign-ins answer `403 caller.person_only`;
+  connected agents answer a pending one-shot `403 agent.disconnected`, `403
+  agent.no_space`, or `403 caller.person_only` once in an active space; agents
   read their own state through `get_session_start`), resolves `<agent>` by ID
   or name with optional `?sponsor=` for `manage_agents` callers, and returns
   `AgentDetail` with `waiting` sponsor-waiting Knowledge proposals
-  (`short_link: null`).
+  (`short_link: null`). `Agent` and `ListedAgent` drop the unused `notice`
+  field (`get_session_start` keeps its `notice`).
 - **Breaking:** Server configuration adds `timers.sign_in_retention` (`30d`,
   `1s..=3650d`), `identity.agent_sign_in_limit` (`25`, `>= 1`), and
   `identity.agent_sign_in_rate_limit` (`20`, `>= 1`), defaulting omitted or
@@ -776,9 +779,13 @@ that depends on a crate under `libs/rust/` can observe.
   `read_agent_prompt_transaction`, `AgentDetailFacts`, `WaitingProposal`,
   `PromptKind`, `AgentPromptInput`, and `AgentPromptError`. `lorebay-auth`
   removes the `own_status` agent-token exemption on
-  `GET /v1/namespaces/{namespace}/agents/{agent}` (agent tokens now receive
-  `403 caller.person_only` or `agent.no_space`) and adds `get_agent_prompt` and
-  `AgentDetail` to its OpenAPI document.
+  `GET /v1/namespaces/{namespace}/agents/{agent}` (unconnected agent tokens
+  answer `403 caller.person_only`, and connected agents answer `403
+  agent.disconnected`, `403 agent.no_space`, or `403 caller.person_only` per
+  caller verification order), drops the unused `Agent.notice` and
+  `ListedAgent.notice` fields, and adds `get_agent_prompt` and `AgentDetail` to
+  its OpenAPI document. Host `CallerPolicy` now sees the `get_agent` and
+  `get_agent_prompt` read operations.
 - `lorebay-core` adds `load_agent_list_facts`, `AgentListFactsRequest`,
   `AgentListFacts`, `AgentListItemFacts`, `AgentSpacesSummary`,
   `AgentTaskSummary`, `AgentSpaceMembership`, `AgentCurrentTaskFacts`, and

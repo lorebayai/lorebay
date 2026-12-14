@@ -19,7 +19,7 @@ use utoipa::{IntoParams, ToSchema};
 use crate::AuthState;
 use crate::domain::agents::{
     self, Agent, AgentConnection, AgentDetail, AgentError, AgentListOptions, AgentListPage,
-    AgentPromptKind, AgentPromptResponse, AgentSort, AgentStatus, RawPromptQuery,
+    AgentPromptKind, AgentPromptResponse, AgentSort, AgentStatus,
 };
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::named_agents::{self, AgentControl, JoinSpaceInput, NamedAgentError, NamedJoin};
@@ -725,13 +725,19 @@ pub(crate) struct GetAgentQuery {
     sponsor: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, IntoParams, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
+#[expect(
+    dead_code,
+    reason = "used only by utoipa IntoParams; prompt extracts raw query pairs"
+)]
+#[derive(Clone, Debug, Default, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub(crate) struct GetAgentPromptQuery {
+    /// Prompt kind (`stop`, `follow_up`, `retry`, or `rename`).
     #[param(required = true, inline, value_type = AgentPromptKind)]
     kind: Option<String>,
+    /// Failed task ID or key; required when `kind` is `retry` and ignored otherwise.
     task: Option<String>,
+    /// New agent name; required when `kind` is `rename` and ignored otherwise.
     name: Option<String>,
 }
 
@@ -747,9 +753,9 @@ pub(crate) struct GetAgentPromptQuery {
     responses(
         (status = 200, body = AgentDetail),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; agent.disconnected; agent.no_space; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
@@ -798,9 +804,9 @@ pub(crate) async fn read(
     responses(
         (status = 200, body = AgentPromptResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "agent.disconnected; agent.no_space; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
@@ -812,20 +818,13 @@ pub(crate) async fn prompt(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     path: Result<Path<AgentPath>, PathRejection>,
-    query: Result<Query<GetAgentPromptQuery>, QueryRejection>,
+    query: Result<Query<Vec<(String, String)>>, QueryRejection>,
 ) -> Result<Json<AgentPromptResponse>, ProblemResponse> {
     let Path(path) = path.map_err(|_| not_found())?;
     read_namespace(&state.library, &caller.library_caller(), &path.namespace)
         .await
         .map_err(tenant_problem)?;
-    let query = match query {
-        Ok(Query(query)) => Ok(RawPromptQuery {
-            kind: query.kind,
-            task: query.task,
-            name: query.name,
-        }),
-        Err(_) => Err(()),
-    };
+    let query = query.map(|Query(pairs)| pairs).map_err(|_| ());
     let response = agents::read_agent_prompt(&state, &caller, &path.agent, query)
         .await
         .map_err(|error| agent_problem(error).into_problem())?;

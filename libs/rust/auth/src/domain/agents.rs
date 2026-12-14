@@ -302,9 +302,6 @@ pub(crate) struct AgentListOptions {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ListedAgent {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub notice: Option<String>,
     pub id: String,
     pub name: String,
     pub state: String,
@@ -336,8 +333,6 @@ pub(crate) struct ListedAgent {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Agent {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub notice: Option<String>,
     pub id: String,
     pub name: String,
     pub state: String,
@@ -1097,18 +1092,11 @@ pub(crate) async fn read_agent_detail(
     materialize_agent_detail(row, &auth_facts, &detail_facts, time).map_err(Into::into)
 }
 
-#[derive(Clone, Debug, Default)]
-pub(crate) struct RawPromptQuery {
-    pub kind: Option<String>,
-    pub task: Option<String>,
-    pub name: Option<String>,
-}
-
 pub(crate) async fn read_agent_prompt(
     state: &AuthState,
     caller: &VerifiedCaller,
     agent_ref: &str,
-    query: Result<RawPromptQuery, ()>,
+    query: Result<Vec<(String, String)>, ()>,
 ) -> Result<AgentPromptResponse, AgentError> {
     let library_caller = caller.library_caller();
     let mut chosen_kind = None;
@@ -1156,20 +1144,37 @@ struct ParsedPromptQuery {
     name: Option<String>,
 }
 
-fn parse_prompt_query(query: Result<RawPromptQuery, ()>) -> Result<ParsedPromptQuery, AgentError> {
-    let raw = query.map_err(|()| AgentError::InvalidInput {
+fn parse_prompt_query(
+    query: Result<Vec<(String, String)>, ()>,
+) -> Result<ParsedPromptQuery, AgentError> {
+    let pairs = query.map_err(|()| AgentError::InvalidInput {
         field: "kind",
         code: "invalid",
         detail: "Choose stop, follow_up, retry, or rename.".to_owned(),
     })?;
-    let raw_kind =
-        raw.kind
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| AgentError::InvalidInput {
-                field: "kind",
-                code: "required",
-                detail: "Choose stop, follow_up, retry, or rename.".to_owned(),
-            })?;
+    let mut kinds = Vec::new();
+    let mut tasks = Vec::new();
+    let mut names = Vec::new();
+    for (field, value) in pairs {
+        match field.as_str() {
+            "kind" => kinds.push(value),
+            "task" => tasks.push(value),
+            "name" => names.push(value),
+            _ => {}
+        }
+    }
+    if kinds.len() > 1 {
+        return Err(single_value_input("kind"));
+    }
+    let raw_kind = kinds
+        .into_iter()
+        .next()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| AgentError::InvalidInput {
+            field: "kind",
+            code: "required",
+            detail: "Choose stop, follow_up, retry, or rename.".to_owned(),
+        })?;
     reject_nul_input("kind", &raw_kind, "Prompt kind must not contain NUL bytes.")?;
     let kind = AgentPromptKind::parse(&raw_kind).ok_or_else(|| AgentError::InvalidInput {
         field: "kind",
@@ -1177,14 +1182,32 @@ fn parse_prompt_query(query: Result<RawPromptQuery, ()>) -> Result<ParsedPromptQ
         detail: "Choose stop, follow_up, retry, or rename.".to_owned(),
     })?;
     let task = match kind {
-        AgentPromptKind::Retry => Some(parse_prompt_task(raw.task)?),
+        AgentPromptKind::Retry => {
+            if tasks.len() > 1 {
+                return Err(single_value_input("task"));
+            }
+            Some(parse_prompt_task(tasks.into_iter().next())?)
+        }
         _ => None,
     };
     let name = match kind {
-        AgentPromptKind::Rename => Some(parse_prompt_name(raw.name)?),
+        AgentPromptKind::Rename => {
+            if names.len() > 1 {
+                return Err(single_value_input("name"));
+            }
+            Some(parse_prompt_name(names.into_iter().next())?)
+        }
         _ => None,
     };
     Ok(ParsedPromptQuery { kind, task, name })
+}
+
+fn single_value_input(field: &'static str) -> AgentError {
+    AgentError::InvalidInput {
+        field,
+        code: "invalid",
+        detail: format!("Send one `{field}` value."),
+    }
 }
 
 fn parse_prompt_task(raw_task: Option<String>) -> Result<String, AgentError> {
@@ -1290,15 +1313,17 @@ async fn resolve_agent_target(
     if let Some(id) = stored_id(agent_ref)
         && let Some(row) = repo.by_ids(tenant, &[id]).await?.into_iter().next()
     {
-        let allowed = match resolved_sponsor {
-            Some(sponsor_id) => row.sponsor_person_id == sponsor_id,
-            None => can_manage || row.sponsor_person_id == caller_person_id,
-        };
-        return if allowed {
-            Ok(row)
-        } else {
-            Err(AgentError::NotFound)
-        };
+        match resolved_sponsor {
+            Some(sponsor_id) => {
+                return if row.sponsor_person_id == sponsor_id {
+                    Ok(row)
+                } else {
+                    Err(AgentError::NotFound)
+                };
+            }
+            None if can_manage || row.sponsor_person_id == caller_person_id => return Ok(row),
+            None => {}
+        }
     }
     repo.by_name(tenant, expected_sponsor, &agent_ref.to_lowercase())
         .await?
@@ -1611,7 +1636,6 @@ fn project_agent(
     let summary = index.summarize(agent.id, time);
     let sign_ins = index.sign_ins(agent.id, time)?;
     Ok(Agent {
-        notice: None,
         id: agent.id.to_string(),
         name: agent.name.clone(),
         state: agent_state(&agent, summary.usable),
@@ -1739,7 +1763,6 @@ fn build_listed_agent(
     let current_task = map_current_task(core);
     let vendor = agent_vendor(&agent, index, time.0);
     Ok(ListedAgent {
-        notice: None,
         id: agent.id.to_string(),
         name: agent.name.clone(),
         state,
