@@ -282,14 +282,20 @@ async fn assert_openapi(address: SocketAddr) {
 
 fn assert_spaces_openapi(document: &Value) {
     let list_op = &document["paths"]["/v1/namespaces/{namespace}/spaces"]["get"];
+    let q_param = list_op["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|parameter| parameter["name"] == "q" && parameter["in"] == "query")
+        .unwrap_or_else(|| panic!("missing q parameter: {list_op}"));
+    assert_eq!(q_param["required"], false, "{q_param}");
     assert!(
-        list_op["parameters"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|parameter| parameter["name"] == "q" && parameter["in"] == "query"),
-        "{list_op}"
+        !q_param["description"].as_str().unwrap_or("").is_empty(),
+        "{q_param}"
     );
+    assert_eq!(q_param["schema"]["type"], "string", "{q_param}");
+    assert_eq!(q_param["schema"]["minLength"], 1, "{q_param}");
+    assert_eq!(q_param["schema"]["maxLength"], 200, "{q_param}");
     assert_eq!(
         list_op["responses"]["422"]["description"],
         "validation.failed"

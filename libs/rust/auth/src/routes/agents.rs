@@ -183,8 +183,20 @@ pub(crate) struct SessionBindingResponse {
 }
 
 fn session_response(value: serde_json::Value) -> Result<SessionStartResponse, AuthProblem> {
-    serde_json::from_value(value)
-        .map_err(|error| internal_problem(&error, "session start response").into())
+    let mut response: SessionStartResponse = serde_json::from_value(value)
+        .map_err(|error| internal_problem(&error, "session start response"))?;
+    if let SessionStartResponse::Named(named) = &mut response
+        && let Some(spaces) = &mut named.spaces
+    {
+        for space in spaces {
+            if let Some(millis) = space.get("created_at").and_then(serde_json::Value::as_i64) {
+                let time = super::people::api_time(millis)?;
+                space["created_at"] = serde_json::to_value(time)
+                    .map_err(|error| internal_problem(&error, "session start space time"))?;
+            }
+        }
+    }
+    Ok(response)
 }
 
 impl From<NamedJoin> for JoinResponse {

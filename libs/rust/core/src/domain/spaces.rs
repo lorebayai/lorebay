@@ -887,7 +887,9 @@ fn space_position(
         return Ok(None);
     };
     match position.sort_key {
-        SortKey::Text(name) if !name.is_empty() => Ok(Some((name, position.id.to_string()))),
+        SortKey::Text(name) if validate_chars("name", &name, SPACE_NAME_MAX_CHARS).is_ok() => {
+            Ok(Some((name, position.id.to_string())))
+        }
         _ => Err(SpaceError::InvalidCursor),
     }
 }

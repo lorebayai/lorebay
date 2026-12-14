@@ -953,6 +953,7 @@ async fn assert_multiple_agents(
         2
     );
     assert!(unbound.get("work").is_none());
+    let mut space_times = Vec::new();
     for id in [alpha, beta] {
         let selected = start(auth, token(first)?, &format!("/agents/{id}")).await?;
         assert_eq!(selected["agent"]["id"], id);
@@ -961,8 +962,28 @@ async fn assert_multiple_agents(
         for future in ["goals", "bearings", "rules", "map"] {
             assert!(selected.get(future).is_none());
         }
+        let created_at = selected["spaces"][0]["created_at"]
+            .as_str()
+            .context("selected session-start space created_at must be an RFC 3339 string")?;
+        assert!(
+            created_at
+                .split_once('.')
+                .is_some_and(|(_, frac)| frac.len() == 4 && frac.ends_with('Z')),
+            "{created_at}"
+        );
+        DateTime::parse_from_rfc3339(created_at)?;
+        space_times.push((
+            selected["spaces"][0]["id"]
+                .as_str()
+                .context("space id")?
+                .to_owned(),
+            created_at.to_owned(),
+        ));
     }
-    assert_eq!(start(auth, token(first)?, "").await?["agent"]["id"], beta);
+    let default = start(auth, token(first)?, "").await?;
+    assert_eq!(default["agent"]["id"], beta);
+    assert_eq!(default["spaces"][0]["id"], space_times[1].0);
+    assert_eq!(default["spaces"][0]["created_at"], space_times[1].1);
     let caller = token_caller(auth, token(first)?, "org-a")
         .await
         .context("verified multi-agent caller")?;

@@ -64,6 +64,8 @@ pub(crate) struct SpacePath {
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ListSpacesQuery {
+    /// Nonblank, NUL-free words (1 to 200 characters) to find spaces by name.
+    #[param(min_length = 1, max_length = 200)]
     q: Option<String>,
 }
 

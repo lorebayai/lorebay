@@ -1,3 +1,4 @@
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, TimeDelta, Utc};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -204,34 +205,12 @@ async fn list_spaces_returns_only_spaces_caller_is_in() {
         json!({"items": [], "next_cursor": null})
     );
     create_space(&server, &bob, "Bob only", "Shared research").await;
-    let mut expected = Vec::new();
-    for number in 2..=27 {
-        expected.push(
-            create_space(
-                &server,
-                &alice,
-                &format!("Space {number}"),
-                "Shared research",
-            )
-            .await,
-        );
-    }
-    let alpha = create_space(&server, &alice, "Alpha Research Lab", "Shared research").await;
-    let beta = create_space(&server, &alice, "Beta Research", "Shared research").await;
-    expected.push(alpha.clone());
-    expected.push(beta.clone());
-    expected.sort_by(|a, b| {
-        a["name"]
-            .as_str()
-            .unwrap()
-            .cmp(b["name"].as_str().unwrap())
-            .then_with(|| a["id"].as_str().unwrap().cmp(b["id"].as_str().unwrap()))
-    });
+    let (mut expected, filtered_expected) = seed_alice_spaces(&server, &alice).await;
     let agent = server.authorize_agent("Research agent").await;
     for space in &mut expected {
         space["counts"]["agents"] = json!(1);
     }
-    assert_eq!(walk(&server, &alice, &path, "7", 28).await, expected);
+    assert_eq!(walk(&server, &alice, &path, "7", 31).await, expected);
     let expected_agent: Vec<_> = expected
         .into_iter()
         .map(|mut space| {
@@ -241,7 +220,7 @@ async fn list_spaces_returns_only_spaces_caller_is_in() {
         })
         .collect();
     assert_eq!(
-        walk(&server, &agent.tokens, &path, "7", 28).await,
+        walk(&server, &agent.tokens, &path, "7", 31).await,
         expected_agent
     );
     assert_eq!(
@@ -251,10 +230,70 @@ async fn list_spaces_returns_only_spaces_caller_is_in() {
             .find(|space| space["slug"] == "space-2")
             .unwrap()
     );
-    assert_q_filtering(&server, &path, (&alice, &agent.tokens), (alpha, beta)).await;
+    assert_q_filtering(&server, &path, (&alice, &agent.tokens), filtered_expected).await;
     assert_bob_and_limits(&server, &path, &alice, &bob).await;
     assert_invalid_pagination(&server, &alice, &bob).await;
     server.stop().await;
+}
+
+async fn seed_alice_spaces(server: &Server, alice: &Value) -> (Vec<Value>, Vec<Value>) {
+    let mut expected = Vec::new();
+    for number in 2..=27 {
+        expected
+            .push(create_space(server, alice, &format!("Space {number}"), "Shared research").await);
+    }
+    let alpha = create_space(server, alice, "Alpha Research Lab", "Shared research").await;
+    let beta = create_space(server, alice, "Beta Research", "Shared research").await;
+    let tie_first = create_space_with_slug(
+        server,
+        alice,
+        "Tie research",
+        "Shared research",
+        "tie-research-1",
+    )
+    .await;
+    let tie_second = create_space_with_slug(
+        server,
+        alice,
+        "Tie research",
+        "Shared research",
+        "tie-research-2",
+    )
+    .await;
+    let lower_alpha = create_space(server, alice, "alpha research", "Shared research").await;
+    let mut filtered_expected = vec![alpha, beta, tie_first, tie_second, lower_alpha];
+    expected.extend(filtered_expected.iter().cloned());
+    let sort_spaces = |items: &mut Vec<Value>| {
+        items.sort_by(|a, b| {
+            a["name"]
+                .as_str()
+                .unwrap()
+                .cmp(b["name"].as_str().unwrap())
+                .then_with(|| a["id"].as_str().unwrap().cmp(b["id"].as_str().unwrap()))
+        });
+    };
+    sort_spaces(&mut expected);
+    sort_spaces(&mut filtered_expected);
+    (expected, filtered_expected)
+}
+
+async fn create_space_with_slug(
+    server: &Server,
+    tokens: &Value,
+    name: &str,
+    summary: &str,
+    slug: &str,
+) -> Value {
+    let response = request(
+        server,
+        tokens,
+        Method::POST,
+        &namespace_path("/spaces"),
+        json!({"name": name, "summary": summary, "slug": slug}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json().await.unwrap()
 }
 
 async fn assert_bob_and_limits(server: &Server, path: &str, alice: &Value, bob: &Value) {
@@ -274,7 +313,7 @@ async fn assert_bob_and_limits(server: &Server, path: &str, alice: &Value, bob: 
             .as_array()
             .unwrap()
             .len(),
-        28
+        31
     );
 }
 
@@ -282,31 +321,49 @@ async fn assert_q_filtering(
     server: &Server,
     path: &str,
     (alice, agent): (&Value, &Value),
-    (mut alpha, mut beta): (Value, Value),
+    mut expected: Vec<Value>,
 ) {
-    alpha["counts"]["agents"] = json!(1);
-    beta["counts"]["agents"] = json!(1);
+    for space in &mut expected {
+        space["counts"]["agents"] = json!(1);
+    }
+    let tie_ids: Vec<_> = expected[2..=3]
+        .iter()
+        .map(|space| space["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(tie_ids[0] < tie_ids[1], "{tie_ids:?}");
+    assert_ne!(expected[2]["slug"], expected[3]["slug"]);
+    assert_eq!(expected[4]["name"], "alpha research");
     for (tokens, role) in [(alice, "owner"), (agent, "contributor")] {
-        let mut wanted_alpha = alpha.clone();
-        wanted_alpha["role"] = json!(role);
-        let mut wanted_beta = beta.clone();
-        wanted_beta["role"] = json!(role);
+        let mut wanted: Vec<_> = expected
+            .iter()
+            .cloned()
+            .map(|mut space| {
+                space["role"] = json!(role);
+                space
+            })
+            .collect();
         assert_eq!(
-            list_page(server, tokens, path, &[("q", "research alpha")]).await["items"],
-            json!([wanted_alpha])
+            list_page(server, tokens, path, &[("q", "research alpha lab")]).await["items"],
+            json!([wanted[0].clone()])
         );
-        let first = list_page(server, tokens, path, &[("q", "research"), ("limit", "1")]).await;
-        assert_eq!(first["items"], json!([wanted_alpha]));
-        let cursor = first["next_cursor"].as_str().unwrap();
-        let second = list_page(
-            server,
-            tokens,
-            path,
-            &[("q", "research"), ("limit", "1"), ("cursor", cursor)],
-        )
-        .await;
-        assert_eq!(second["items"], json!([wanted_beta]));
-        assert!(second["next_cursor"].is_null());
+        let mut seen = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut query = vec![("q", "research"), ("limit", "1")];
+            if let Some(cursor) = cursor.as_deref() {
+                query.push(("cursor", cursor));
+            }
+            let page = list_page(server, tokens, path, &query).await;
+            let items = page["items"].as_array().unwrap();
+            assert_eq!(items.len(), 1);
+            seen.push(items[0].clone());
+            cursor = page["next_cursor"].as_str().map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(seen, wanted);
+        wanted.clear();
     }
 }
 
@@ -504,6 +561,34 @@ async fn assert_invalid_pagination(server: &Server, alice: &Value, bob: &Value) 
         )
         .await;
     }
+    assert_invalid_cursor_names(server, alice, cursor).await;
+    assert_invalid_q_and_cross_cursors(server, alice).await;
+}
+
+async fn assert_invalid_cursor_names(server: &Server, alice: &Value, cursor: &str) {
+    let decoded = String::from_utf8(URL_SAFE_NO_PAD.decode(cursor).unwrap()).unwrap();
+    let prefix = decoded.rsplit_once('\n').unwrap().0;
+    let too_long_name = "a".repeat(101);
+    for bad_name in ["   ", "bad\0name", too_long_name.as_str()] {
+        let forged = URL_SAFE_NO_PAD.encode(format!("{prefix}\ns{bad_name}"));
+        let problem = assert_problem(
+            list_response(
+                &namespace_path("/spaces"),
+                server,
+                alice,
+                &[("cursor", &forged)],
+            )
+            .await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], "cursor");
+        assert_eq!(problem["exit_code"], 2);
+    }
+}
+
+async fn assert_invalid_q_and_cross_cursors(server: &Server, alice: &Value) {
     let filtered = list_page(
         server,
         alice,
@@ -516,12 +601,14 @@ async fn assert_invalid_pagination(server: &Server, alice: &Value, bob: &Value) 
         vec![("q", "alpha"), ("cursor", filtered_cursor)],
         vec![("cursor", filtered_cursor)],
     ] {
-        assert_problem(
+        let problem = assert_problem(
             list_response(&namespace_path("/spaces"), server, alice, &query).await,
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
         )
         .await;
+        assert_eq!(problem["errors"][0]["field"], "cursor");
+        assert_eq!(problem["exit_code"], 2);
     }
     let too_long = "a".repeat(201);
     for bad_q in ["", "   ", "bad\0text", too_long.as_str()] {
@@ -532,6 +619,7 @@ async fn assert_invalid_pagination(server: &Server, alice: &Value, bob: &Value) 
         )
         .await;
         assert_eq!(problem["errors"][0]["field"], "q");
+        assert_eq!(problem["exit_code"], 2);
     }
 }
 

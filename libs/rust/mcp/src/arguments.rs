@@ -45,7 +45,10 @@ impl Arguments {
                     "include_outline" | "include_results" if properties.contains_key(name) => {
                         return Err(invalid_query("query"));
                     }
-                    _ if matches!(tool_name, ToolName::ListSpaces | ToolName::ListTasks) => {
+                    "q" if tool_name == ToolName::ListSpaces => {
+                        return Err(ToolError::query_field("q", "invalid", &message));
+                    }
+                    _ if tool_name == ToolName::ListTasks => {
                         return Err(invalid_query("query"));
                     }
                     _ => errors.push(json!({"field":name, "code":"invalid", "message":message})),

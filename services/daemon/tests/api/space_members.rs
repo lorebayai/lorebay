@@ -546,12 +546,31 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     server.stop().await;
 }
 
+fn expected_counts(
+    (people, agents): (u64, u64),
+    [owner, admin, contributor, viewer]: [u64; 4],
+) -> Value {
+    json!({
+        "people": people,
+        "agents": agents,
+        "by_role": {
+            "owner": owner,
+            "admin": admin,
+            "contributor": contributor,
+            "viewer": viewer,
+        },
+        "tasks": 0,
+        "knowledge": 0,
+        "files": 0,
+    })
+}
+
 fn expected_space(
     created: &Value,
     (name, summary): (&str, &str),
     (role, caller_person): (&str, &str),
-    (people, agents): (u64, u64),
-    [owner, admin, contributor, viewer]: [u64; 4],
+    members: (u64, u64),
+    roles: [u64; 4],
 ) -> Value {
     json!({
         "id": created["id"],
@@ -564,19 +583,7 @@ fn expected_space(
         "caller_person": caller_person,
         "agent_ok": false,
         "agent_role": "contributor",
-        "counts": {
-            "people": people,
-            "agents": agents,
-            "by_role": {
-                "owner": owner,
-                "admin": admin,
-                "contributor": contributor,
-                "viewer": viewer,
-            },
-            "tasks": 0,
-            "knowledge": 0,
-            "files": 0,
-        },
+        "counts": expected_counts(members, roles),
         "created_at": created["created_at"],
     })
 }
@@ -585,24 +592,12 @@ async fn assert_space_counts(
     server: &Server,
     tokens: &Value,
     slug: &str,
-    (people, agents): (u64, u64),
-    [owner, admin, contributor, viewer]: [u64; 4],
+    members: (u64, u64),
+    roles: [u64; 4],
 ) {
     assert_eq!(
         list_page(server, tokens, &namespace_space_path(slug), &[]).await["counts"],
-        json!({
-            "people": people,
-            "agents": agents,
-            "by_role": {
-                "owner": owner,
-                "admin": admin,
-                "contributor": contributor,
-                "viewer": viewer,
-            },
-            "tasks": 0,
-            "knowledge": 0,
-            "files": 0,
-        })
+        expected_counts(members, roles)
     );
 }
 

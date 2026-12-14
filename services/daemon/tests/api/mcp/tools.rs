@@ -92,9 +92,28 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
     }
     assert_eq!(rows.len(), 3);
     assert_eq!(rows, vec![json!("second"), json!("team"), json!("third")]);
-    assert_list_spaces_q(&server, &agent).await;
+    assert_list_spaces_q(&server, &person, &agent).await;
     assert_space_cursor_isolation(&server, &person, &agent).await;
     assert_agent_creation(&server, &person, &agent).await;
+    assert_list_spaces_invalid_arguments(&server, &agent).await;
+    server.stop().await;
+}
+
+async fn assert_list_spaces_invalid_arguments(server: &Server, agent: &Value) {
+    let bad_q = call_error(server, agent, "list_spaces", json!({"q":123})).await;
+    assert_eq!(bad_q["code"], "request.invalid_query");
+    assert_eq!(bad_q["errors"][0]["field"], "q");
+    assert_eq!(bad_q["errors"][0]["code"], "invalid");
+    assert!(
+        bad_q["errors"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("string"),
+        "{bad_q}"
+    );
+    let unknown = call_error(server, agent, "list_spaces", json!({"unknown":1})).await;
+    assert_eq!(unknown["code"], "request.invalid_body");
+    assert_eq!(unknown["errors"][0]["field"], "unknown");
     let too_long = "a".repeat(201);
     for arguments in [
         json!({"page_size":0}),
@@ -107,17 +126,15 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
         json!({"q":"   "}),
         json!({"q":"bad\0text"}),
         json!({"q":too_long}),
-        json!({"q":123}),
     ] {
         assert_eq!(
-            call_error(&server, &agent, "list_spaces", arguments).await["code"],
+            call_error(server, agent, "list_spaces", arguments).await["code"],
             "request.invalid_query"
         );
     }
-    server.stop().await;
 }
 
-async fn assert_list_spaces_q(server: &Server, agent: &Value) {
+async fn assert_list_spaces_q(server: &Server, person: &Value, agent: &Value) {
     let filtered = call(server, agent, "list_spaces", json!({"q":"sec"})).await;
     assert_eq!(filtered["data"].as_array().unwrap().len(), 1);
     assert_eq!(filtered["data"][0]["slug"], "second");
@@ -136,6 +153,56 @@ async fn assert_list_spaces_q(server: &Server, agent: &Value) {
         .await["code"],
         "request.invalid_query"
     );
+    assert_mcp_q_tie_and_byte_order(server, person, agent).await;
+}
+
+async fn assert_mcp_q_tie_and_byte_order(server: &Server, person: &Value, agent: &Value) {
+    let mut tie_ids = Vec::new();
+    for slug in ["tie-mcp-a", "tie-mcp-b"] {
+        let created = request(
+            server,
+            person,
+            Method::POST,
+            &namespace_path("/spaces"),
+            json!({"name": "Tie mcp", "summary": "Tie", "slug": slug}),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+        tie_ids.push(
+            created.json::<Value>().await.unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        );
+        join_agent_in_space(server, person, agent, slug, "Research agent").await;
+    }
+    tie_ids.sort();
+    create_space(server, person, "alpha mcp", "Lowercase").await;
+    join_agent_in_space(server, person, agent, "alpha-mcp", "Research agent").await;
+    let mut seen = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut args = json!({"q": "mcp", "page_size": 1});
+        if let Some(cursor) = cursor.as_deref() {
+            args["cursor"] = json!(cursor);
+        }
+        let page = call(server, agent, "list_spaces", args).await;
+        let rows = page["data"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        seen.push((
+            rows[0]["id"].as_str().unwrap().to_owned(),
+            rows[0]["slug"].as_str().unwrap().to_owned(),
+        ));
+        cursor = page["meta"]["next_cursor"].as_str().map(str::to_owned);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[0].0, tie_ids[0]);
+    assert_eq!(seen[1].0, tie_ids[1]);
+    assert_ne!(seen[0].1, seen[1].1);
+    assert_eq!(seen[2].1, "alpha-mcp");
 }
 
 async fn assert_space_cursor_isolation(server: &Server, person: &Value, agent: &Value) {
@@ -467,6 +534,9 @@ async fn assert_multi_agent_selection(
             .contains("waits for an owner or admin")
     );
     assert_eq!(pending_start["joins"][0]["state"], "pending");
+    let pending_space = list_page(server, person, &namespace_space_path("pending-gate"), &[]).await;
+    assert_eq!(pending_space["counts"]["agents"], 0);
+    assert_eq!(pending_space["counts"]["people"], 1);
 }
 
 #[tokio::test]
@@ -659,7 +729,7 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
         let web = with_millis(list_page(&server, &agent, &path, &query).await);
         assert_eq!(
             (&page["data"], &page["meta"]["next_cursor"]),
-            (&with_millis(web["items"].clone()), &web["next_cursor"])
+            (&web["items"], &web["next_cursor"])
         );
         if let Some(cursor) = page["meta"]["next_cursor"].as_str() {
             arguments["cursor"] = json!(cursor);
@@ -760,7 +830,12 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
     assert_eq!(created["space"]["namespace"]["slug"], "team");
     assert_eq!(created["space"]["role"], "contributor");
     assert_eq!(created["space"]["summary"], "");
-    assert!(created["space"]["about"].is_null());
+    assert_eq!(
+        created["space"]
+            .as_object()
+            .and_then(|space| space.get("about")),
+        Some(&Value::Null)
+    );
     assert!(created["space"]["created_at"].as_i64().is_some());
     assert_eq!(
         created["space"]["counts"],
