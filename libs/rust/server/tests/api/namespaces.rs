@@ -94,11 +94,12 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     promote_admin(&fixture, alice["id"].as_str().unwrap()).await;
     let answer = get(internal, "/v1/namespaces/team", &token).await;
     assert_namespace(&answer, "team", ADMIN);
+    assert_eq!(answer["person_id"], alice["id"]);
     assert_openapi(internal).await;
     policy.narrowed.store(true, Ordering::SeqCst);
     let narrowed = get(internal, "/v1/namespaces/team", &token).await;
     assert_namespace(&narrowed, "team", NARROWED);
-    for key in ["id", "slug", "name", "kind", "address", "role"] {
+    for key in ["id", "slug", "name", "kind", "address", "role", "person_id"] {
         assert_eq!(answer[key], narrowed[key]);
     }
     for slug in ["unknown", "bob"] {
@@ -222,6 +223,7 @@ async fn assert_openapi(address: SocketAddr) {
         "address",
         "role",
         "permissions",
+        "person_id",
     ] {
         assert!(required.contains(&json!(field)), "{field}: {schema}");
     }
@@ -231,6 +233,7 @@ async fn assert_openapi(address: SocketAddr) {
         schema["properties"]["permissions"]["items"]["type"],
         "string"
     );
+    assert_eq!(schema["properties"]["person_id"]["type"], "string");
     let role = &schema["properties"]["role"];
     assert!(role.to_string().contains("null"), "{role}");
     assert!(
