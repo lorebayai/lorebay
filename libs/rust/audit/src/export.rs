@@ -14,7 +14,7 @@ use lorebay_core::{
     SpaceAccessError, active_member_space_subquery, check_audit_export_write, check_audit_read,
     keep_moment_facts,
 };
-use lorebay_database::{WriteError, begin_read};
+use lorebay_database::begin_read;
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
@@ -81,43 +81,57 @@ async fn record_export_event(
     person_filter: Option<&str>,
 ) -> Result<Caller, AuthProblem> {
     let raw_caller = caller.library_caller();
-    auth.database
-        .write(async |tx| {
-            let (refreshed, context) =
-                check_audit_export_write(&auth.library, tx, &raw_caller, namespace, person_filter)
-                    .await
-                    .map_err(ExportWriteError::Access)?;
-            let channel = refreshed.channel.unwrap_or(ActorChannel::WebApi);
-            let event = Event::builder()
-                .id(Uuid::now_v7())
-                .kind(AUDIT_LOG_EXPORTED_KIND)
-                .schema_version(AUDIT_LOG_EXPORTED_VERSION)
-                .operation("ExportAuditEvents")
-                .occurred_at(Utc::now())
-                .tenant_id(Some(context.tenant_id))
-                .actor(Some(
-                    Actor::builder()
-                        .kind(ActorKind::Person)
-                        .channel(channel)
-                        .person_id(context.caller_person_id)
-                        .build(),
-                ))
-                .refs(Refs::default())
-                .build();
-            let names = BTreeMap::from([
-                (context.tenant_id, context.tenant_name),
-                (context.caller_person_id, context.caller_name),
-            ]);
-            keep_moment_facts(tx, &event, &names).await?;
-            auth.library
-                .events()
-                .append(tx, &[event])
-                .await
-                .map_err(ExportWriteError::Event)?;
-            Ok::<_, ExportWriteError>(refreshed)
-        })
+    let tx = auth
+        .database
+        .begin_write()
         .await
-        .map_err(write_problem)
+        .map_err(|error| internal(&error, "begin audit export write"))?;
+    let result = async {
+        let (refreshed, context) =
+            check_audit_export_write(&auth.library, &tx, &raw_caller, namespace, person_filter)
+                .await
+                .map_err(ExportWriteError::Access)?;
+        let channel = refreshed.channel.unwrap_or(ActorChannel::WebApi);
+        let event = Event::builder()
+            .id(Uuid::now_v7())
+            .kind(AUDIT_LOG_EXPORTED_KIND)
+            .schema_version(AUDIT_LOG_EXPORTED_VERSION)
+            .operation("ExportAuditEvents")
+            .occurred_at(Utc::now())
+            .tenant_id(Some(context.tenant_id))
+            .actor(Some(
+                Actor::builder()
+                    .kind(ActorKind::Person)
+                    .channel(channel)
+                    .person_id(context.caller_person_id)
+                    .build(),
+            ))
+            .refs(Refs::default())
+            .build();
+        let names = BTreeMap::from([
+            (context.tenant_id, context.tenant_name),
+            (context.caller_person_id, context.caller_name),
+        ]);
+        keep_moment_facts(&tx, &event, &names).await?;
+        auth.library.events().append(&tx, &[event]).await?;
+        Ok::<_, ExportWriteError>(refreshed)
+    }
+    .await;
+    match result {
+        Ok(refreshed) => {
+            auth.library
+                .finish_write(tx, &[])
+                .await
+                .map_err(|error| internal(error.as_ref(), "commit audit export write"))?;
+            Ok(refreshed)
+        }
+        Err(error) => {
+            if let Err(cause) = tx.rollback().await {
+                tracing::warn!(%cause, "could not roll back audit export write");
+            }
+            Err(write_problem(error))
+        }
+    }
 }
 
 fn build_csv_response(
@@ -336,26 +350,28 @@ fn csv_actor(actor: &AuditActor) -> (&'static str, &str, &str, &str, &str, &str,
 }
 
 fn push_csv_field(out: &mut String, value: &str) {
-    if value.contains([',', '"', '\n', '\r']) {
+    let quoted = value.contains([',', '"', '\n', '\r']);
+    if quoted {
         out.push('"');
-        for ch in value.chars() {
-            if ch == '"' {
-                out.push_str("\"\"");
-            } else {
-                out.push(ch);
-            }
+    }
+    if value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        out.push('\'');
+    }
+    for ch in value.chars() {
+        if ch == '"' {
+            out.push_str("\"\"");
+        } else {
+            out.push(ch);
         }
+    }
+    if quoted {
         out.push('"');
-    } else {
-        out.push_str(value);
     }
 }
 
-fn write_problem(error: WriteError<ExportWriteError>) -> AuthProblem {
+fn write_problem(error: ExportWriteError) -> AuthProblem {
     match error {
-        WriteError::Timeout(error) => internal(&error, "record audit export event"),
-        WriteError::Database(error) => internal(&error, "record audit export event"),
-        WriteError::Operation(ExportWriteError::Access(error)) => space_problem(error),
-        WriteError::Operation(error) => internal(&error, "record audit export event"),
+        ExportWriteError::Access(error) => space_problem(error),
+        error => internal(&error, "record audit export event"),
     }
 }

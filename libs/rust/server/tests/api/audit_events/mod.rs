@@ -5,12 +5,16 @@ mod support;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use axum::Extension;
+use lorebay_http::ListenerKind;
 use sea_orm::sea_query::LockType;
-use tokio::time::{sleep, timeout};
+use serde_json::json;
+use tokio::net::TcpListener;
+use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 use crate::auth_boundary::{hold_row, mounted_body};
-use crate::helpers::browser_session;
+use crate::helpers::{Commit, Records, browser_session, json_call, observed_library};
 use crate::listeners::serve;
 
 use self::export::{
@@ -227,13 +231,84 @@ async fn export_audit_events_csv_streams_filtered_view_and_records_export() {
     world.shutdown().await;
 }
 
+#[tokio::test]
+async fn export_audit_events_obeys_host_commit_boundary() {
+    let world = start_audited_server().await;
+    create_space(world.public, &world.alice, "Commit Boundary").await;
+    for (commit, status) in [(Commit::Fail, 500), (Commit::Save, 200)] {
+        let records = Records::default();
+        let mut auth = world.auth.clone();
+        auth.library = observed_library(
+            &world.fixture,
+            &auth.database,
+            records.clone(),
+            commit,
+            world.web_caller.clone(),
+        )
+        .await
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let serving = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                lorebay_audit::routes()
+                    .with_state(auth)
+                    .layer(Extension(ListenerKind::Internal)),
+            )
+            .await?;
+            Ok(())
+        });
+        let response = raw_get(
+            address,
+            "/namespaces/team/audit-events",
+            &world.alice,
+            "Accept: text/csv\r\n",
+        )
+        .await;
+        if status == 500 {
+            let problem = mounted_body(&response, 500);
+            assert_eq!(problem["code"], "server.internal");
+            assert!(!response.contains("text/csv"), "{response}");
+            assert!(records.lock().unwrap().is_empty());
+            assert_no_export_recorded_after_refusal(&world).await;
+        } else {
+            assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+            assert_eq!(records.lock().unwrap().len(), 1);
+            support::wait_for_export_count_until(
+                world.internal,
+                &world.alice,
+                1,
+                Instant::now() + support::EXPORT_TIMEOUT,
+            )
+            .await;
+        }
+        stop_server(serving).await;
+    }
+    world.shutdown().await;
+}
+
 async fn seed_csv_world(
     world: &AuditedWorld,
     visible_slug: &str,
 ) -> (serde_json::Value, Vec<String>, support::HostEventIds) {
     let (alice, bob) = (&world.alice, &world.bob);
-    create_knowledge(world.public, alice, visible_slug, "CSV Entry 1").await;
-    create_knowledge(world.public, alice, visible_slug, "CSV Entry 2").await;
+    for (path, name) in [
+        ("CSV Entry 1", "=CSV Entry 1"),
+        ("CSV Entry 2", "-CSV Entry 2"),
+    ] {
+        json_call(
+            world.public,
+            (
+                "POST",
+                &format!("/api/v1/namespaces/team/spaces/{visible_slug}/knowledge"),
+            ),
+            alice,
+            json!({"path": path, "name": name, "summary": "summary", "content": "body"}),
+            201,
+        )
+        .await;
+    }
     let agent = connect_agent(
         (world.public, world.internal),
         "alice",

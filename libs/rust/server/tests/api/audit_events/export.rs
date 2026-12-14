@@ -133,8 +133,15 @@ pub async fn assert_csv_stream_and_cells(
     assert!(!body.contains("CSV Hidden"));
     assert!(!body.contains("Secret"));
     assert!(!body.contains('@'));
-    assert!(body.contains("CSV Entry 1"));
-    assert!(body.contains("CSV Entry 2"));
+    let knowledge_names: HashSet<_> = data_rows
+        .iter()
+        .filter(|row| row[2] == "knowledge.written")
+        .map(|row| row[13].as_str())
+        .collect();
+    assert_eq!(
+        knowledge_names,
+        HashSet::from(["'=CSV Entry 1", "'-CSV Entry 2"])
+    );
     let exported_ids: HashSet<&str> = data_rows.iter().map(|row| row[0].as_str()).collect();
     assert!(
         batch_ids
@@ -384,7 +391,12 @@ fn expected_csv_row(item: &Value) -> Vec<String> {
         opt_str(&target["kind"]).to_owned(),
         opt_str(&target["id"]).to_owned(),
         opt_str(&target["key"]).to_owned(),
-        opt_str(&target["name"]).to_owned(),
+        match opt_str(&target["name"]) {
+            "=CSV Entry 1" => "'=CSV Entry 1",
+            "-CSV Entry 2" => "'-CSV Entry 2",
+            name => name,
+        }
+        .to_owned(),
         opt_str(&target["short_link"]).to_owned(),
         opt_str(&space["id"]).to_owned(),
         opt_str(&space["slug"]).to_owned(),

@@ -42,7 +42,10 @@ that depends on a crate under `libs/rust/` can observe.
   including historical entries kept while audit recording is turned off, with
   non-member spaces summarized in `hidden` on the first page. Sending
   `Accept: text/csv` streams the filtered view as CSV and records an
-  `audit_log.exported` event before reading.
+  `audit_log.exported` event through the Host transaction adapter before
+  reading.
+  Exported text cells starting with `=`, `+`, `-`, `@`, tab, or carriage return
+  get a leading `'`.
 - **Breaking:** Agent records include `disconnected`, with who disconnected
   the agent, why and when. An ended link between an agent and a connection
   keeps who ended the link after the agent comes back through another

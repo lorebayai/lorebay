@@ -33,7 +33,9 @@ map. `consumers(entitlements, kinds)` records the Host-supplied complete
 event-kind map, gated by `Entitlements::audit_enabled`; `lorebay-server`
 registers it and mounts `routes()` under `audit_log`. CSV export writes
 `audit_log.exported` with its actor and tenant moment facts before starting the
-snapshot read. A Host that uses the crate directly constructs
+snapshot read, committing through the Host transaction adapter.
+Exported text cells starting with `=`, `+`, `-`, `@`, tab, or carriage return
+get a leading `'`. A Host that uses the crate directly constructs
 `AuditConsumer::new` with the Host's historical `AuditGate` and the map of
 event kinds and schema versions to record, every deletion kind included.
 Before accepting writes, register it with Core's `register_positions` and
