@@ -2,9 +2,11 @@ mod words;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use lorebay_core::{Allowance, Refusal, RefusalKind};
 use serde_json::{Value, json};
+use tokio::time::sleep;
 
 use super::{PRIVATE_SESSION_POLICY_CAUSE, TestCallerPolicy, signed_in_server};
 use crate::auth_boundary::{mounted_body, mounted_request};
@@ -22,6 +24,7 @@ async fn named_agents_follow_host_policy_and_all_required_approvals() {
         .await
         .unwrap();
     configure(&mut fixture.config);
+    fixture.config.identity.registration_rate_limit = 50;
     let policy = Arc::new(TestCallerPolicy::default());
     let (serving, (public, internal, _)) =
         serve(users_file_builder(fixture.config.clone()).caller_policy(policy.clone())).await;
@@ -39,6 +42,7 @@ async fn named_agents_follow_host_policy_and_all_required_approvals() {
         space["slug"].as_str().unwrap()
     );
     let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
+    assert_agent_policy_gates(addresses.0, &alice, &policy).await;
     tool_timeouts(addresses, &alice, &prompt, &policy).await;
     refused_continuations(addresses, &alice, &prompt, &policy).await;
     refused_second_agent(addresses, &alice, &prompt, &policy).await;
@@ -48,6 +52,27 @@ async fn named_agents_follow_host_policy_and_all_required_approvals() {
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+async fn assert_agent_policy_gates(public: SocketAddr, person: &str, policy: &TestCallerPolicy) {
+    policy.deny_agent_reads.store(true, Ordering::SeqCst);
+    for path in [
+        "/api/v1/namespaces/team/agents/019b0200-0000-7000-8000-000000000099",
+        "/api/v1/namespaces/team/agents/019b0200-0000-7000-8000-000000000099/prompt",
+    ] {
+        let refused = json_call(public, ("GET", path), person, Value::Null, 403).await;
+        assert_eq!(refused["code"], "test.policy_refused");
+    }
+    let list = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team/agents"),
+        person,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert!(list["items"].is_array());
+    policy.deny_agent_reads.store(false, Ordering::SeqCst);
 }
 
 async fn tool_timeouts(
@@ -436,6 +461,23 @@ async fn required_approvals(
     assert_eq!(first["state"], "pending");
     assert_eq!(first["waiting_on"], json!([host]));
     assert_host_waiter_wording(public, &path, &token, "bob").await;
+    let (_, ordinary_b_code) = admit_intervening_space(
+        addresses,
+        (&alice_browser, alice, &token),
+        (id, "Pending worker", "Middle Ordinary B"),
+        policy,
+        host,
+    )
+    .await;
+    assert_rename_picks_code(
+        internal,
+        &alice_browser,
+        id,
+        &ordinary_b_code,
+        prompt["join_code"].as_str().unwrap(),
+    )
+    .await;
+    sleep(Duration::from_millis(15)).await;
     let second = json_call(
         internal,
         ("POST", &decision),
@@ -445,6 +487,14 @@ async fn required_approvals(
     )
     .await;
     assert_eq!(second["state"], "active");
+    assert_rename_picks_code(
+        internal,
+        &alice_browser,
+        id,
+        prompt["join_code"].as_str().unwrap(),
+        &ordinary_b_code,
+    )
+    .await;
     json_call(
         public,
         ("GET", &format!("{path}/tasks")),
@@ -537,6 +587,186 @@ async fn required_approvals(
     )
     .await;
     assert_eq!(approved["state"], "active");
+    assert_lead_handoff_admitted_at(
+        addresses,
+        (alice, &alice_browser, &bob_browser),
+        policy,
+        host,
+    )
+    .await;
+}
+
+async fn open_space_prompt(
+    (public, internal): (SocketAddr, SocketAddr),
+    sponsor: &str,
+    name: &str,
+) -> (Value, String) {
+    let space = json_call(
+        public,
+        ("POST", "/api/v1/namespaces/team/spaces"),
+        sponsor,
+        json!({"name": name, "summary": "Admission test"}),
+        201,
+    )
+    .await;
+    let space_id = space["id"].as_str().unwrap().to_owned();
+    let slug = space["slug"].as_str().unwrap().to_owned();
+    json_call(
+        public,
+        (
+            "PATCH",
+            &format!("/api/v1/namespaces/team/spaces/{space_id}"),
+        ),
+        sponsor,
+        json!({"agent_ok": true}),
+        200,
+    )
+    .await;
+    let prompt = json_call(
+        internal,
+        (
+            "GET",
+            &format!("/v1/namespaces/team/spaces/{slug}/join-prompt?tool=other"),
+        ),
+        sponsor,
+        Value::Null,
+        200,
+    )
+    .await;
+    (prompt, space_id)
+}
+
+async fn admit_intervening_space(
+    (public, internal): (SocketAddr, SocketAddr),
+    (sponsor_browser, sponsor, token): (&str, &str, &str),
+    (agent_id, agent_name, space_name): (&str, &str, &str),
+    policy: &TestCallerPolicy,
+    host: &str,
+) -> (String, String) {
+    let (prompt_b, space_b_id) = open_space_prompt((public, internal), sponsor, space_name).await;
+    sleep(Duration::from_millis(15)).await;
+    *policy.join.lock().unwrap() = None;
+    let response = mounted_request(
+        public,
+        (
+            "POST",
+            &format!(
+                "/api/v1/namespaces/team/spaces/{}/join",
+                prompt_b["space"]["id"].as_str().unwrap()
+            ),
+            Some(token),
+            "Content-Type: application/json\r\n",
+            &json!({"name": agent_name, "code": prompt_b["join_code"]}).to_string(),
+        ),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 202 "), "{response}");
+    let ok = json_call(
+        internal,
+        ("POST", &format!("/v1/namespaces/team/agents/{agent_id}/ok")),
+        sponsor_browser,
+        json!({"space": space_b_id}),
+        200,
+    )
+    .await;
+    assert_eq!(ok["state"], "active");
+    *policy.join.lock().unwrap() = Some(Allowance::Hold(vec![host.to_owned()]));
+    (
+        space_b_id,
+        prompt_b["join_code"].as_str().unwrap().to_owned(),
+    )
+}
+
+async fn assert_rename_picks_code(
+    internal: SocketAddr,
+    sponsor_browser: &str,
+    agent_id: &str,
+    expected_code: &str,
+    other_code: &str,
+) {
+    let body = json_call(
+        internal,
+        (
+            "GET",
+            &format!(
+                "/v1/namespaces/team/agents/{agent_id}/prompt?kind=rename&name=Renamed%20Check"
+            ),
+        ),
+        sponsor_browser,
+        Value::Null,
+        200,
+    )
+    .await;
+    let prompt = body["prompt"].as_str().unwrap();
+    assert!(prompt.contains(expected_code), "{prompt}");
+    assert!(!prompt.contains(other_code), "{prompt}");
+}
+
+async fn assert_lead_handoff_admitted_at(
+    addresses: (SocketAddr, SocketAddr),
+    (alice, alice_browser, bob_browser): (&str, &str, &str),
+    policy: &TestCallerPolicy,
+    host: &str,
+) {
+    let (public, internal) = addresses;
+    *policy.join.lock().unwrap() = Some(Allowance::Hold(vec![host.to_owned()]));
+    let (prompt_a, space_a_id) = open_space_prompt(addresses, alice, "Handoff A").await;
+    let tok = connection(addresses, alice, &prompt_a, "Handoff tool").await;
+    let pending = join(public, &tok, &prompt_a, "Handoff worker", 202).await;
+    let agent_id = pending["agent"]["id"].as_str().unwrap();
+    let (_, code_b) = admit_intervening_space(
+        addresses,
+        (alice_browser, alice, &tok),
+        (agent_id, "Handoff worker", "Middle Handoff B"),
+        policy,
+        host,
+    )
+    .await;
+    let code_a = prompt_a["join_code"].as_str().unwrap();
+    assert_rename_picks_code(internal, alice_browser, agent_id, &code_b, code_a).await;
+
+    let path_a = format!("/api/v1/namespaces/team/spaces/{space_a_id}");
+    json_call(
+        public,
+        ("POST", &format!("{path_a}/members")),
+        alice,
+        json!({"person": "bob", "role": "contributor"}),
+        201,
+    )
+    .await;
+    json_call(
+        public,
+        ("PATCH", &format!("{path_a}/members/bob")),
+        alice,
+        json!({"role": "owner"}),
+        200,
+    )
+    .await;
+    let bob_first = json_call(
+        internal,
+        ("POST", &format!("/v1/namespaces/team/agents/{agent_id}/ok")),
+        bob_browser,
+        json!({"space": space_a_id}),
+        200,
+    )
+    .await;
+    assert_eq!(bob_first["state"], "pending");
+    assert_rename_picks_code(internal, alice_browser, agent_id, &code_b, code_a).await;
+
+    sleep(Duration::from_millis(15)).await;
+    json_call(
+        internal,
+        (
+            "PATCH",
+            &format!("/v1/namespaces/team/spaces/{space_a_id}/members/alice"),
+        ),
+        bob_browser,
+        json!({"role": "viewer"}),
+        200,
+    )
+    .await;
+    assert_rename_picks_code(internal, alice_browser, agent_id, code_a, &code_b).await;
+    *policy.join.lock().unwrap() = None;
 }
 
 async fn assert_host_waiter_wording(public: SocketAddr, path: &str, token: &str, name: &str) {

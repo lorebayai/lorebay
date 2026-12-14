@@ -6,8 +6,10 @@ use std::time::{Duration, SystemTime};
 use chrono::DateTime;
 
 use lorebay_core::{
-    AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts, CallerError, Page,
-    PageOptions, Refusal, RefusalKind, SpaceRole, TenantError, VENDORS, load_agent_list_facts,
+    AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts,
+    AgentPromptError, AgentPromptInput, CallerError, Page, PageOptions, PromptKind, Refusal,
+    RefusalKind, SpaceRole, TenantError, VENDORS, WaitingProposal, load_agent_list_facts,
+    person_by_id, person_by_username, read_agent_prompt_transaction, read_agent_transaction,
 };
 use lorebay_http::ApiTime;
 use lorebay_types::{
@@ -21,6 +23,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::authorization::{AuthorizationError, validate_agent_name};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::encode_random_id;
 use super::stored::{require_stored_id, stored_id, wire_time};
@@ -42,6 +45,12 @@ pub(crate) enum AgentError {
     InvalidCursor,
     #[error("{detail}")]
     InvalidFilter { field: &'static str, detail: String },
+    #[error("{detail}")]
+    InvalidInput {
+        field: &'static str,
+        code: &'static str,
+        detail: String,
+    },
     #[error(transparent)]
     LibraryCaller(#[from] CallerError),
     #[error("Not found")]
@@ -60,6 +69,28 @@ impl From<AgentListError> for AgentError {
                 Self::InvalidFilter { field, detail }
             }
             AgentListError::Tenant(error) => Self::Tenant(error),
+            error => Self::Internal(error.into()),
+        }
+    }
+}
+
+impl From<AgentPromptError> for AgentError {
+    fn from(error: AgentPromptError) -> Self {
+        match error {
+            AgentPromptError::Caller(error) => Self::LibraryCaller(error),
+            AgentPromptError::Database(error) => Self::Database(error),
+            AgentPromptError::Internal(error) => Self::Internal(error),
+            AgentPromptError::NotFound => Self::NotFound,
+            AgentPromptError::Tenant(error) => Self::Tenant(error),
+            AgentPromptError::Validation {
+                field,
+                code,
+                detail,
+            } => Self::InvalidInput {
+                field,
+                code,
+                detail,
+            },
             error => Self::Internal(error.into()),
         }
     }
@@ -271,9 +302,6 @@ pub(crate) struct AgentListOptions {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ListedAgent {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(nullable = false)]
-    pub notice: Option<String>,
     pub id: String,
     pub name: String,
     pub state: String,
@@ -305,8 +333,6 @@ pub(crate) struct ListedAgent {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Agent {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub notice: Option<String>,
     pub id: String,
     pub name: String,
     pub state: String,
@@ -322,6 +348,64 @@ pub(crate) struct Agent {
 pub(crate) struct AgentVendor {
     pub code: Option<String>,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub strength: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentWaitingRequest {
+    pub id: String,
+    pub key: String,
+    pub kind: String,
+    #[schema(required = true)]
+    pub short_link: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentDetail {
+    #[serde(flatten)]
+    pub agent: ListedAgent,
+    pub waiting: Vec<AgentWaitingRequest>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AgentPromptKind {
+    FollowUp,
+    Rename,
+    Retry,
+    Stop,
+}
+
+impl AgentPromptKind {
+    fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "follow_up" => Some(Self::FollowUp),
+            "rename" => Some(Self::Rename),
+            "retry" => Some(Self::Retry),
+            "stop" => Some(Self::Stop),
+            _ => None,
+        }
+    }
+
+    const fn into_core(self) -> PromptKind {
+        match self {
+            Self::FollowUp => PromptKind::FollowUp,
+            Self::Rename => PromptKind::Rename,
+            Self::Retry => PromptKind::Retry,
+            Self::Stop => PromptKind::Stop,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentPromptResponse {
+    pub kind: AgentPromptKind,
+    pub prompt: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -944,12 +1028,7 @@ pub(crate) async fn read_agent(
     id: &str,
     can_manage: bool,
 ) -> Result<Agent, AgentError> {
-    let person = caller.library_caller();
-    if let Some(agent) = person.agent.as_ref()
-        && agent.id != id
-    {
-        return Err(AgentError::NotFound);
-    }
+    let person = caller.person()?;
     let transaction = state.database.connection().begin().await?;
     let row = AgentRepository::builder()
         .connection(&transaction)
@@ -963,24 +1042,292 @@ pub(crate) async fn read_agent(
         .find(|row| can_manage || row.sponsor_person_id.to_string() == person.person_id)
         .ok_or(AgentError::NotFound)?;
     let sign_in_cutoff = retention_cutoff(state)?;
-    let mut facts =
+    let facts =
         facts_for_agents(&transaction, row.tenant_id, from_ref(&row), sign_in_cutoff).await?;
-    if let VerifiedCaller::Agent(agent_caller) = caller {
-        filter_facts_for_own_connection(&mut facts, row.id, &agent_caller.agent_sign_in_id);
-    }
     let result = project_agent(row, &facts, projection_time(state)?)?;
     transaction.commit().await?;
     Ok(result)
 }
 
-fn filter_facts_for_own_connection(facts: &mut AgentFacts, agent_id: Uuid, sign_in_id: &str) {
-    facts
-        .connections
-        .retain(|(row, _)| row.id.to_string() == sign_in_id);
-    facts.links.retain(|link| {
-        link.agent_id == agent_id && link.agent_sign_in_id.to_string() == sign_in_id
-    });
-    facts.agents.retain(|agent| agent.id == agent_id);
+pub(crate) async fn read_agent_detail(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    (agent_ref, sponsor_query): (&str, Result<Option<String>, ()>),
+    (can_manage, tenant_name): (bool, &str),
+) -> Result<AgentDetail, AgentError> {
+    let time = projection_time(state)?;
+    let sign_in_cutoff = retention_cutoff(state)?;
+    let library_caller = caller.library_caller();
+    let ((row, auth_facts), detail_facts) =
+        read_agent_transaction(&state.library, &library_caller, async |tx| {
+            let person = caller.person()?;
+            reject_nul_input(
+                "agent",
+                agent_ref,
+                "Agent reference must not contain NUL bytes.",
+            )?;
+            let sponsor_param = parse_sponsor_query(sponsor_query)?;
+            if sponsor_param.is_some() && !can_manage {
+                return Err(role_not_allowed(tenant_name));
+            }
+            let tenant = require_stored_id(&person.tenant_id)?;
+            let caller_person_id = require_stored_id(&person.person_id)?;
+            let resolved_sponsor = match sponsor_param.as_deref() {
+                Some(raw) => Some(resolve_sponsor_target(tx, &person.tenant_id, raw).await?),
+                None => None,
+            };
+            let row = resolve_agent_target(
+                tx,
+                (tenant, caller_person_id),
+                (agent_ref, resolved_sponsor),
+                can_manage,
+            )
+            .await?;
+            let auth_facts = facts_for_agents(tx, tenant, from_ref(&row), sign_in_cutoff).await?;
+            let agent_id = row.id;
+            let sponsor_id = row.sponsor_person_id;
+            Ok(((row, auth_facts), agent_id, sponsor_id))
+        })
+        .await?;
+    materialize_agent_detail(row, &auth_facts, &detail_facts, time).map_err(Into::into)
+}
+
+pub(crate) async fn read_agent_prompt(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    agent_ref: &str,
+    query: Result<Vec<(String, String)>, ()>,
+) -> Result<AgentPromptResponse, AgentError> {
+    let library_caller = caller.library_caller();
+    let mut chosen_kind = None;
+    let prompt = read_agent_prompt_transaction(&state.library, &library_caller, async |tx| {
+        let person = caller.person()?;
+        reject_nul_input(
+            "agent",
+            agent_ref,
+            "Agent reference must not contain NUL bytes.",
+        )?;
+        let parsed = parse_prompt_query(query)?;
+        chosen_kind = Some(parsed.kind);
+        let tenant = require_stored_id(&person.tenant_id)?;
+        let sponsor_id = require_stored_id(&person.person_id)?;
+        let row = resolve_agent_target(tx, (tenant, sponsor_id), (agent_ref, None), false).await?;
+        let name_taken = if let Some(new_name) = parsed.name.as_deref() {
+            AgentRepository::builder()
+                .connection(tx)
+                .build()
+                .by_name(tenant, sponsor_id, &new_name.to_lowercase())
+                .await?
+                .is_some_and(|other| other.id != row.id)
+        } else {
+            false
+        };
+        Ok::<_, AgentError>(
+            AgentPromptInput::builder()
+                .agent_id(row.id)
+                .agent_name(row.name)
+                .kind(parsed.kind.into_core())
+                .task(parsed.task)
+                .new_name(parsed.name)
+                .name_taken(name_taken)
+                .build(),
+        )
+    })
+    .await?;
+    let kind = chosen_kind.ok_or_else(|| anyhow::anyhow!("missing prompt kind"))?;
+    Ok(AgentPromptResponse { kind, prompt })
+}
+
+struct ParsedPromptQuery {
+    kind: AgentPromptKind,
+    task: Option<String>,
+    name: Option<String>,
+}
+
+fn parse_prompt_query(
+    query: Result<Vec<(String, String)>, ()>,
+) -> Result<ParsedPromptQuery, AgentError> {
+    let pairs = query.map_err(|()| AgentError::InvalidInput {
+        field: "kind",
+        code: "invalid",
+        detail: "Choose stop, follow_up, retry, or rename.".to_owned(),
+    })?;
+    let mut kinds = Vec::new();
+    let mut tasks = Vec::new();
+    let mut names = Vec::new();
+    for (field, value) in pairs {
+        match field.as_str() {
+            "kind" => kinds.push(value),
+            "task" => tasks.push(value),
+            "name" => names.push(value),
+            _ => {}
+        }
+    }
+    if kinds.len() > 1 {
+        return Err(single_value_input("kind"));
+    }
+    let raw_kind = kinds
+        .into_iter()
+        .next()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| AgentError::InvalidInput {
+            field: "kind",
+            code: "required",
+            detail: "Choose stop, follow_up, retry, or rename.".to_owned(),
+        })?;
+    reject_nul_input("kind", &raw_kind, "Prompt kind must not contain NUL bytes.")?;
+    let kind = AgentPromptKind::parse(&raw_kind).ok_or_else(|| AgentError::InvalidInput {
+        field: "kind",
+        code: "invalid",
+        detail: "Choose stop, follow_up, retry, or rename.".to_owned(),
+    })?;
+    let task = match kind {
+        AgentPromptKind::Retry => {
+            if tasks.len() > 1 {
+                return Err(single_value_input("task"));
+            }
+            Some(parse_prompt_task(tasks.into_iter().next())?)
+        }
+        _ => None,
+    };
+    let name = match kind {
+        AgentPromptKind::Rename => {
+            if names.len() > 1 {
+                return Err(single_value_input("name"));
+            }
+            Some(parse_prompt_name(names.into_iter().next())?)
+        }
+        _ => None,
+    };
+    Ok(ParsedPromptQuery { kind, task, name })
+}
+
+fn single_value_input(field: &'static str) -> AgentError {
+    AgentError::InvalidInput {
+        field,
+        code: "invalid",
+        detail: format!("Send one `{field}` value."),
+    }
+}
+
+fn parse_prompt_task(raw_task: Option<String>) -> Result<String, AgentError> {
+    let task = raw_task.ok_or_else(|| AgentError::InvalidInput {
+        field: "task",
+        code: "required",
+        detail: "Give the failed task's key or ID.".to_owned(),
+    })?;
+    reject_nul_input("task", &task, "Task must not contain NUL bytes.")?;
+    if task.trim().is_empty() {
+        return Err(AgentError::InvalidInput {
+            field: "task",
+            code: "required",
+            detail: "Give the failed task's key or ID.".to_owned(),
+        });
+    }
+    Ok(task)
+}
+
+fn parse_prompt_name(raw_name: Option<String>) -> Result<String, AgentError> {
+    let name = raw_name.ok_or_else(|| AgentError::InvalidInput {
+        field: "name",
+        code: "required",
+        detail: "Give the agent's new name.".to_owned(),
+    })?;
+    reject_nul_input("name", &name, "Name must not contain NUL bytes.")?;
+    if name.trim().is_empty() {
+        return Err(AgentError::InvalidInput {
+            field: "name",
+            code: "required",
+            detail: "Give the agent's new name.".to_owned(),
+        });
+    }
+    match validate_agent_name(&name) {
+        Ok(()) => Ok(name),
+        Err(AuthorizationError::AgentNameTooLong) => Err(AgentError::InvalidInput {
+            field: "name",
+            code: "too_long",
+            detail: "An agent's name must be at most 100 characters.".to_owned(),
+        }),
+        Err(_) => Err(AgentError::InvalidInput {
+            field: "name",
+            code: "invalid",
+            detail: "Send a valid agent name.".to_owned(),
+        }),
+    }
+}
+
+fn parse_sponsor_query(
+    sponsor_query: Result<Option<String>, ()>,
+) -> Result<Option<String>, AgentError> {
+    let sponsor = sponsor_query.map_err(|()| AgentError::InvalidInput {
+        field: "sponsor",
+        code: "invalid",
+        detail: "Send one `sponsor` value.".to_owned(),
+    })?;
+    let Some(raw) = sponsor else {
+        return Ok(None);
+    };
+    reject_nul_input("sponsor", &raw, "Sponsor must not contain NUL bytes.")?;
+    if raw.trim().is_empty() {
+        return Err(AgentError::InvalidInput {
+            field: "sponsor",
+            code: "required",
+            detail: "Give a sponsor ID or username.".to_owned(),
+        });
+    }
+    Ok(Some(raw))
+}
+
+fn reject_nul_input(field: &'static str, value: &str, detail: &str) -> Result<(), AgentError> {
+    if value.contains('\0') {
+        return Err(AgentError::InvalidInput {
+            field,
+            code: "invalid",
+            detail: detail.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+async fn resolve_sponsor_target(
+    tx: &DatabaseTransaction,
+    tenant_id: &str,
+    raw: &str,
+) -> Result<Uuid, AgentError> {
+    let person = match person_by_id(tx, tenant_id, raw).await? {
+        Some(person) => Some(person),
+        None => person_by_username(tx, tenant_id, raw).await?,
+    }
+    .ok_or(AgentError::NotFound)?;
+    require_stored_id(&person.id).map_err(Into::into)
+}
+
+async fn resolve_agent_target(
+    tx: &DatabaseTransaction,
+    (tenant, caller_person_id): (Uuid, Uuid),
+    (agent_ref, resolved_sponsor): (&str, Option<Uuid>),
+    can_manage: bool,
+) -> Result<agent::Model, AgentError> {
+    let repo = AgentRepository::builder().connection(tx).build();
+    let expected_sponsor = resolved_sponsor.unwrap_or(caller_person_id);
+    if let Some(id) = stored_id(agent_ref)
+        && let Some(row) = repo.by_ids(tenant, &[id]).await?.into_iter().next()
+    {
+        match resolved_sponsor {
+            Some(sponsor_id) => {
+                return if row.sponsor_person_id == sponsor_id {
+                    Ok(row)
+                } else {
+                    Err(AgentError::NotFound)
+                };
+            }
+            None if can_manage || row.sponsor_person_id == caller_person_id => return Ok(row),
+            None => {}
+        }
+    }
+    repo.by_name(tenant, expected_sponsor, &agent_ref.to_lowercase())
+        .await?
+        .ok_or(AgentError::NotFound)
 }
 
 pub(crate) async fn list_sign_ins(
@@ -1203,6 +1550,32 @@ impl<'a> AgentFactsIndex<'a> {
             })
             .collect()
     }
+
+    fn weakest_live_strength(&self, agent_id: Uuid, now: i64) -> Option<String> {
+        let links = self.links_by_agent.get(&agent_id)?;
+        let mut weakest: Option<(u8, &str)> = None;
+        for link in links {
+            if link.ended_at.is_some() {
+                continue;
+            }
+            let Some((_, row, _)) = self.connections_by_id.get(&link.agent_sign_in_id) else {
+                continue;
+            };
+            if !is_live_connection(row, now) {
+                continue;
+            }
+            let rank = match row.vendor_strength.as_str() {
+                "self_described" => 0,
+                "declared" => 1,
+                "verified" => 2,
+                _ => 3,
+            };
+            if weakest.is_none_or(|(prev, _)| rank < prev) {
+                weakest = Some((rank, row.vendor_strength.as_str()));
+            }
+        }
+        weakest.map(|(_, strength)| strength.to_owned())
+    }
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -1246,10 +1619,11 @@ fn agent_ending(agent: &agent::Model) -> Option<Ending> {
         })
 }
 
-fn agent_vendor(agent: &agent::Model) -> AgentVendor {
+fn agent_vendor(agent: &agent::Model, index: &AgentFactsIndex<'_>, now: i64) -> AgentVendor {
     AgentVendor {
         code: agent.vendor_code.clone(),
         name: agent.vendor_name.clone(),
+        strength: index.weakest_live_strength(agent.id, now),
     }
 }
 
@@ -1262,13 +1636,12 @@ fn project_agent(
     let summary = index.summarize(agent.id, time);
     let sign_ins = index.sign_ins(agent.id, time)?;
     Ok(Agent {
-        notice: None,
         id: agent.id.to_string(),
         name: agent.name.clone(),
         state: agent_state(&agent, summary.usable),
         disconnected: agent_ending(&agent),
         sponsor: agent.sponsor_person_id.to_string(),
-        vendor: agent_vendor(&agent),
+        vendor: agent_vendor(&agent, &index, time.0),
         refusal: agent.refusal_detail,
         sign_ins,
     })
@@ -1322,23 +1695,84 @@ fn materialize_listed_agent(
 ) -> Result<ListedAgent, DbErr> {
     let empty_core = AgentListItemFacts::default();
     let core = core_facts.agents.get(&entry.id).unwrap_or(&empty_core);
-    let sign_ins = index.sign_ins(entry.id, time)?;
+    build_listed_agent(
+        entry.agent,
+        index,
+        core,
+        time,
+        (
+            entry.state,
+            entry.status,
+            entry.connection,
+            entry.sponsor_name,
+            entry.last_used_at,
+        ),
+    )
+}
+
+fn materialize_agent_detail(
+    agent: agent::Model,
+    auth_facts: &AgentFacts,
+    detail: &AgentDetailFacts,
+    time: (i64, i64),
+) -> Result<AgentDetail, DbErr> {
+    let index = AgentFactsIndex::new(auth_facts);
+    let summary = index.summarize(agent.id, time);
+    let state = agent_state(&agent, summary.usable);
+    let status = derive_status(&detail.agent);
+    let connection = derive_connection(agent.disconnected_at.is_some(), &summary, &detail.agent);
+    let listed = build_listed_agent(
+        agent,
+        &index,
+        &detail.agent,
+        time,
+        (state, status, connection, None, None),
+    )?;
+    let waiting = detail.waiting.iter().map(map_waiting_proposal).collect();
+    Ok(AgentDetail {
+        agent: listed,
+        waiting,
+    })
+}
+
+fn map_waiting_proposal(item: &WaitingProposal) -> AgentWaitingRequest {
+    AgentWaitingRequest {
+        id: item.id.clone(),
+        key: item.key.clone(),
+        kind: item.kind.clone(),
+        short_link: item.short_link.clone(),
+    }
+}
+
+fn build_listed_agent(
+    agent: agent::Model,
+    index: &AgentFactsIndex<'_>,
+    core: &AgentListItemFacts,
+    time: (i64, i64),
+    (state, status, connection, sponsor_name, last_used_at): (
+        String,
+        AgentStatus,
+        AgentConnection,
+        Option<String>,
+        Option<ApiTime>,
+    ),
+) -> Result<ListedAgent, DbErr> {
+    let sign_ins = index.sign_ins(agent.id, time)?;
     let last_task_at = map_last_task_at(core.tasks.last_ended_at)?;
     let spaces = map_agent_spaces(core);
     let current_task = map_current_task(core);
-    let agent = entry.agent;
+    let vendor = agent_vendor(&agent, index, time.0);
     Ok(ListedAgent {
-        notice: None,
-        id: entry.id.to_string(),
+        id: agent.id.to_string(),
         name: agent.name.clone(),
-        state: entry.state,
-        status: entry.status,
-        connection: entry.connection,
+        state,
+        status,
+        connection,
         disconnected: agent_ending(&agent),
-        sponsor: entry.sponsor_id.to_string(),
-        sponsor_name: entry.sponsor_name,
-        last_used_at: entry.last_used_at,
-        vendor: agent_vendor(&agent),
+        sponsor: agent.sponsor_person_id.to_string(),
+        sponsor_name,
+        last_used_at,
+        vendor,
         spaces,
         private_spaces: core.spaces.private_count,
         current_task,

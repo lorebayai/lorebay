@@ -1,0 +1,464 @@
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{DatabaseTransaction, DbErr};
+use thiserror::Error;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::agent_list::{
+    AgentListError, AgentListFactsRequest, AgentListItemFacts, load_facts_in_tx,
+};
+use super::key::{ItemRef, KeyKind, format_key};
+use super::stored::require_stored_id;
+use crate::repository::{
+    CheckpointRepository, MemberRepository, PersonRequestRepository, TaskRepository,
+    TaskResultRepository,
+};
+use crate::{CallTarget, Caller, CallerError, LibraryState, TenantError};
+
+/// One pending Knowledge proposal waiting on the agent's sponsor in a readable space.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct WaitingProposal {
+    pub id: String,
+    pub key: String,
+    pub kind: String,
+    pub short_link: Option<String>,
+}
+
+/// Core facts and sponsor-waiting requests loaded for `get_agent`.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentDetailFacts {
+    pub agent: AgentListItemFacts,
+    pub waiting: Vec<WaitingProposal>,
+}
+
+/// Prompt action requested for an agent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PromptKind {
+    FollowUp,
+    Rename,
+    Retry,
+    Stop,
+}
+
+/// Resolved inputs passed from Auth to Core inside `get_agent_prompt`.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentPromptInput {
+    pub agent_id: Uuid,
+    pub agent_name: String,
+    pub kind: PromptKind,
+    pub task: Option<String>,
+    pub new_name: Option<String>,
+    pub name_taken: bool,
+}
+
+/// Failure while validating or building a prompt for `get_agent_prompt`.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum AgentPromptError {
+    #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error(transparent)]
+    Database(#[from] DbErr),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error("Not found")]
+    NotFound,
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
+    #[error("{detail}")]
+    Validation {
+        field: &'static str,
+        code: &'static str,
+        detail: String,
+    },
+}
+
+/// Runs `get_agent` policy check once, resolves the target via `prepare`, and loads detail facts in one snapshot.
+pub async fn read_agent_transaction<T, E>(
+    state: &LibraryState,
+    caller: &Caller,
+    prepare: impl AsyncFnOnce(&DatabaseTransaction) -> Result<(T, Uuid, Uuid), E>,
+) -> Result<(T, AgentDetailFacts), E>
+where
+    E: From<AgentListError> + From<CallerError> + From<anyhow::Error>,
+{
+    state
+        .run_read(caller, "get_agent", CallTarget::None, async |handle| {
+            handle
+                .check_live_tenant(&caller.tenant_id)
+                .await
+                .map_err(AgentListError::from)?;
+            let tx = handle.transaction();
+            let (prepared, agent_id, sponsor_id) = prepare(tx).await?;
+            let request = AgentListFactsRequest {
+                agent_ids: vec![agent_id],
+                ..Default::default()
+            };
+            let list_facts = load_facts_in_tx(tx, caller, request).await?;
+            let agent = list_facts
+                .agents
+                .get(&agent_id)
+                .cloned()
+                .unwrap_or_default();
+            let waiting = load_agent_waiting_requests(
+                tx,
+                &caller.tenant_id,
+                caller.person_id(),
+                agent_id,
+                sponsor_id,
+            )
+            .await?;
+            Ok((prepared, AgentDetailFacts { agent, waiting }))
+        })
+        .await
+}
+
+/// Runs `get_agent_prompt` policy check once, resolves the agent via `prepare`, and renders the prompt in one snapshot.
+pub async fn read_agent_prompt_transaction<E>(
+    state: &LibraryState,
+    caller: &Caller,
+    prepare: impl AsyncFnOnce(&DatabaseTransaction) -> Result<AgentPromptInput, E>,
+) -> Result<String, E>
+where
+    E: From<AgentPromptError> + From<CallerError> + From<anyhow::Error>,
+{
+    state
+        .run_read(
+            caller,
+            "get_agent_prompt",
+            CallTarget::None,
+            async |handle| {
+                handle
+                    .check_live_tenant(&caller.tenant_id)
+                    .await
+                    .map_err(AgentPromptError::from)?;
+                let tx = handle.transaction();
+                let input = prepare(tx).await?;
+                build_agent_prompt(tx, caller, &input)
+                    .await
+                    .map_err(E::from)
+            },
+        )
+        .await
+}
+
+async fn load_agent_waiting_requests(
+    tx: &DatabaseTransaction,
+    tenant_id: &str,
+    reader_person_id: &str,
+    agent_id: Uuid,
+    sponsor_id: Uuid,
+) -> Result<Vec<WaitingProposal>, AgentListError> {
+    let tenant = require_stored_id(tenant_id)?;
+    let reader = require_stored_id(reader_person_id)?;
+    let rows = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .waiting_for_agent(tenant, reader, agent_id, sponsor_id)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| WaitingProposal {
+            id: row.id.to_string(),
+            key: format_key(KeyKind::Request, row.number),
+            kind: "proposal".to_owned(),
+            short_link: None,
+        })
+        .collect())
+}
+
+async fn build_agent_prompt(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    input: &AgentPromptInput,
+) -> Result<String, AgentPromptError> {
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let reader = require_stored_id(caller.person_id())?;
+    match input.kind {
+        PromptKind::Stop => build_stop_prompt(tx, tenant, reader, input).await,
+        PromptKind::FollowUp => build_follow_up_prompt(tx, tenant, reader, input).await,
+        PromptKind::Retry => build_retry_prompt(tx, tenant, reader, input).await,
+        PromptKind::Rename => build_rename_prompt(tx, tenant, reader, input).await,
+    }
+}
+
+async fn build_stop_prompt(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    reader: Uuid,
+    input: &AgentPromptInput,
+) -> Result<String, AgentPromptError> {
+    let latest = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_live_for_agent(tenant, reader, input.agent_id)
+        .await?;
+    let first = match latest {
+        Some((task, _)) => format!(
+            "Finish {}, then stop.",
+            format_key(KeyKind::Task, task.number)
+        ),
+        None => "Finish your current work, then stop.".to_owned(),
+    };
+    Ok(format!(
+        "{first}\nStopping happens in {}'s own chat.",
+        input.agent_name
+    ))
+}
+
+async fn build_follow_up_prompt(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    reader: Uuid,
+    input: &AgentPromptInput,
+) -> Result<String, AgentPromptError> {
+    let latest = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_for_follow_up(tenant, reader, input.agent_id)
+        .await?;
+    let Some((task, space)) = latest else {
+        return Ok("Follow up on your recent work in Lorebay.".to_owned());
+    };
+    let key = format_key(KeyKind::Task, task.number);
+    let space_name = space.name;
+    Ok(match task.state.as_str() {
+        "working" | "waiting" => {
+            format!("Continue {key} in {space_name} from its latest checkpoint.")
+        }
+        "done" => {
+            format!("Follow up on {key} in {space_name} from its recorded result and checkpoints.")
+        }
+        _ => {
+            format!(
+                "Start a new task in {space_name} linked to {key} (`follows_up`) to continue from its recorded ending."
+            )
+        }
+    })
+}
+
+async fn build_retry_prompt(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    reader: Uuid,
+    input: &AgentPromptInput,
+) -> Result<String, AgentPromptError> {
+    let raw_task = input.task.as_deref().unwrap_or_default();
+    let repo = TaskRepository::builder().connection(tx).build();
+    let (task, space) = match ItemRef::parse(KeyKind::Task, raw_task) {
+        ItemRef::Id(id) => repo
+            .visible_by_random_id(tenant, reader, id)
+            .await?
+            .ok_or(AgentPromptError::NotFound)?,
+        ItemRef::Key(number) => {
+            let mut rows = repo.visible_by_key_number(tenant, reader, number).await?;
+            match rows.len() {
+                0 => return Err(AgentPromptError::NotFound),
+                1 => rows.remove(0),
+                _ => {
+                    return Err(AgentPromptError::Validation {
+                        field: "task",
+                        code: "ambiguous",
+                        detail: "That task key matches more than one space. Send its task ID."
+                            .to_owned(),
+                    });
+                }
+            }
+        }
+    };
+    let owns_task = task.holder == Some(input.agent_id) || task.agent_id == Some(input.agent_id);
+    if !owns_task || task.state != "failed" {
+        return Err(AgentPromptError::Validation {
+            field: "task",
+            code: "invalid",
+            detail: "Choose a failed task of this agent.".to_owned(),
+        });
+    }
+    let checkpoint = CheckpointRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_content_for_task(task.id)
+        .await?;
+    let result_at = TaskResultRepository::builder()
+        .connection(tx)
+        .build()
+        .list(&task.id.to_string(), None, 1)
+        .await?
+        .into_iter()
+        .next()
+        .map(|row| row.created_at);
+    let (next_step, what_it_needs) = extract_retry_context(
+        (&task.result, result_at),
+        checkpoint
+            .as_ref()
+            .map(|(content, created_at)| (content.as_str(), *created_at)),
+        task.state_reason.as_deref(),
+    );
+    let key = format_key(KeyKind::Task, task.number);
+    let space_name = space.name;
+    Ok(format!(
+        "Retry {key} in {space_name}.\nLast next step: {next_step}\nWhat it needs: {what_it_needs}\nStart a new task in {space_name} linked to {key} and leave {key} Failed."
+    ))
+}
+
+async fn build_rename_prompt(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    sponsor: Uuid,
+    input: &AgentPromptInput,
+) -> Result<String, AgentPromptError> {
+    let space = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_agent_space(tenant, sponsor, input.agent_id)
+        .await?;
+    let Some(space) = space else {
+        return Err(AgentPromptError::Validation {
+            field: "agent",
+            code: "no_space",
+            detail: format!(
+                "{} is in no space; rename it once it joins one.",
+                input.agent_name
+            ),
+        });
+    };
+    let new_name = input.new_name.as_deref().unwrap_or_default();
+    if input.name_taken {
+        return Err(AgentPromptError::Validation {
+            field: "name",
+            code: "taken",
+            detail: format!("You already have an agent named {new_name}."),
+        });
+    }
+    let args = serde_json::json!({
+        "name": new_name,
+        "code": space.join_code,
+        "rename_of": input.agent_id.to_string(),
+    });
+    Ok(format!(
+        "Rename yourself to {new_name} by calling `join_space` with {args}."
+    ))
+}
+
+fn extract_retry_context(
+    result: (&str, Option<DateTimeWithTimeZone>),
+    checkpoint: Option<(&str, DateTimeWithTimeZone)>,
+    state_reason: Option<&str>,
+) -> (String, String) {
+    let next_step = latest_labeled_section(
+        result,
+        checkpoint,
+        &["last next step", "next step", "next"],
+        Prefer::Checkpoint,
+    )
+    .or_else(|| {
+        checkpoint
+            .map(|(text, _)| text.trim())
+            .filter(|trimmed| !trimmed.is_empty())
+            .map(str::to_owned)
+    })
+    .unwrap_or_else(|| "none recorded".to_owned());
+    let what_it_needs = latest_labeled_section(
+        result,
+        checkpoint,
+        &["what it needs", "needs", "open"],
+        Prefer::Result,
+    )
+    .or_else(|| {
+        state_reason
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty())
+            .map(str::to_owned)
+    })
+    .unwrap_or_else(|| "none recorded".to_owned());
+    (next_step, what_it_needs)
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Prefer {
+    Checkpoint,
+    Result,
+}
+
+fn latest_labeled_section(
+    result: (&str, Option<DateTimeWithTimeZone>),
+    checkpoint: Option<(&str, DateTimeWithTimeZone)>,
+    labels: &[&str],
+    prefer: Prefer,
+) -> Option<String> {
+    let result_step = extract_labeled_section(result.0, labels);
+    let checkpoint_step = checkpoint.and_then(|(text, _)| extract_labeled_section(text, labels));
+    match (result_step, checkpoint_step) {
+        (Some(res_step), Some(cp_step)) => {
+            let prefer_result = match (result.1, checkpoint.map(|(_, at)| at)) {
+                (Some(res_at), Some(cp_at)) => res_at >= cp_at,
+                _ => matches!(prefer, Prefer::Result),
+            };
+            Some(if prefer_result { res_step } else { cp_step })
+        }
+        (res, cp) => match prefer {
+            Prefer::Checkpoint => cp.or(res),
+            Prefer::Result => res.or(cp),
+        },
+    }
+}
+
+fn extract_labeled_section(text: &str, labels: &[&str]) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    for (idx, line) in lines.iter().enumerate() {
+        let Some(rest) = match_section_label(line, labels) else {
+            continue;
+        };
+        if !rest.is_empty() {
+            return Some(rest);
+        }
+        let mut collected = Vec::new();
+        for next_line in &lines[idx + 1..] {
+            let trimmed = next_line.trim();
+            if trimmed.is_empty() || is_any_section_label(trimmed) {
+                break;
+            }
+            collected.push(trimmed);
+        }
+        if !collected.is_empty() {
+            return Some(collected.join(" "));
+        }
+    }
+    None
+}
+
+fn match_section_label(line: &str, labels: &[&str]) -> Option<String> {
+    let (label, rest) = split_label(line)?;
+    labels
+        .iter()
+        .any(|candidate| label.eq_ignore_ascii_case(candidate))
+        .then(|| rest.trim().to_owned())
+}
+
+fn is_any_section_label(line: &str) -> bool {
+    split_label(line).is_some()
+}
+
+fn split_label(line: &str) -> Option<(String, &str)> {
+    let trimmed = line.trim();
+    let unbulleted = trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+        .unwrap_or(trimmed)
+        .trim_start();
+    if let Some(after_bold) = unbulleted.strip_prefix("**")
+        && let Some((label, rest)) = after_bold.split_once("**")
+    {
+        let clean = label.trim().trim_end_matches(':').trim();
+        if !clean.is_empty() {
+            let rest = rest.trim_start().strip_prefix(':').unwrap_or(rest).trim();
+            return Some((clean.to_owned(), rest));
+        }
+    }
+    let (label, rest) = unbulleted.split_once(':')?;
+    let clean = label.trim();
+    (!clean.is_empty() && clean.len() <= 32).then(|| (clean.to_owned(), rest.trim()))
+}

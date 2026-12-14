@@ -238,6 +238,7 @@ pub(super) enum SpaceTaskResult {
 #[derive(DeriveIden)]
 pub(super) enum Member {
     AccountId,
+    AdmittedAt,
     AgentId,
     AgentName,
     CreatedAt,

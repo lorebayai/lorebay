@@ -146,6 +146,7 @@ async fn finish_join(
         .ok_or_else(|| anyhow::anyhow!("join membership is missing"))?;
     let mut member = member.into_active_model();
     member.state = Set("active".into());
+    member.admitted_at = Set(Some(now));
     member.updated_at = Set(now);
     MemberRepository::builder()
         .connection(transaction)

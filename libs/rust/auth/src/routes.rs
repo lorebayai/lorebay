@@ -18,6 +18,10 @@ where
         .route("/namespaces/{namespace}/agents", get(agents::list))
         .route("/namespaces/{namespace}/agents/{agent}", get(agents::read))
         .route(
+            "/namespaces/{namespace}/agents/{agent}/prompt",
+            get(agents::prompt),
+        )
+        .route(
             "/namespaces/{namespace}/sign-ins",
             get(agents::list_sign_ins),
         )

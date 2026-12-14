@@ -5934,7 +5934,7 @@ async fn assert_agent_kept_then_expired(
     alpha: &str,
     t0: SystemTime,
 ) -> Result<()> {
-    auth_json(
+    let detail = auth_json(
         auth,
         (Method::GET, &format!("/namespaces/org-a/agents/{alpha}")),
         Value::Null,
@@ -5942,6 +5942,9 @@ async fn assert_agent_kept_then_expired(
         StatusCode::OK,
     )
     .await?;
+    assert_eq!(detail["state"], "disconnected");
+    assert_eq!(detail["waiting"], json!([]));
+    assert!(detail["vendor"].get("strength").is_none(), "{detail}");
     let kept = auth_json(
         auth,
         (Method::GET, "/namespaces/org-a/agents"),

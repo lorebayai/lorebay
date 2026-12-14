@@ -1,7 +1,11 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
+use lorebay_core::decode_task_id;
 use reqwest::{Method, Response, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use url::Url;
@@ -9,11 +13,12 @@ use uuid::Uuid;
 
 use crate::authorization::read_request;
 use crate::helpers::{
-    AuthorizedAgent, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME,
-    agent_path, agents_path, assert_problem, authorize_for, authorize_for_client,
-    authorize_for_client_with, call_version, create_space, decode_claims, exchange_client_with,
-    initialize, join_agent_in_space, list_page, list_response, login, named_agent_id,
-    namespace_path, namespace_space_path, promote_person_admin, request, two_people, walk,
+    AuthorizedAgent, DEVICE_A, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_TIMEOUT,
+    TEST_USERNAME, agent_path, agents_path, assert_problem, authorize_for, authorize_for_client,
+    authorize_for_client_with, call_version, create_password_session_ok, create_space,
+    decode_claims, exchange_client_with, grant_org_admin, initialize, join_agent_in_space,
+    list_page, list_response, login, named_agent_id, namespace_path, namespace_space_path, request,
+    two_people, walk,
 };
 use crate::tasks::helpers as tasks;
 
@@ -24,7 +29,7 @@ async fn list_agents_returns_own_agents_only() {
     let bob = login(&server, "bob").await;
     let (shared, alice_only, bob_only) = register_own_agent_clients(&server).await;
     authorize_for_client_with(&server, &shared, &alice, REDIRECT_URI, None).await;
-    authorize_for_client_with(
+    let alice_agent_tok = authorize_for_client_with(
         &server,
         &alice_only,
         &alice,
@@ -36,8 +41,10 @@ async fn list_agents_returns_own_agents_only() {
     authorize_for_client(&server, &bob_only, &bob).await;
     assert_own_agent_pages(&server, (&alice, &bob), (&shared, &alice_only, &bob_only)).await;
     assert_own_agent_filters(&server, &alice).await;
+    assert_agent_detail_before_admin(&server, (&alice, &bob), &alice_agent_tok).await;
     assert_retained_agent_order(&server, &alice).await;
     assert_shared_name_cursor_stability(&server, &alice).await;
+    assert_agent_detail_as_admin(&server, &alice).await;
     assert_problem(
         server
             .json(Method::GET, &agents_path(), Value::Null, None)
@@ -179,6 +186,7 @@ fn assert_listed_agent_metadata(
     let connection = &agent["sign_ins"][0];
     assert_eq!(connection["client_id"], *expected_client);
     assert_eq!(connection["tool"], expected_tool);
+    assert_eq!(agent["vendor"], expected_vendor);
     assert_eq!(connection["vendor"], expected_vendor);
     assert_eq!(connection["posts"], expected_posts);
     assert_eq!(connection["posts_set_by"], expected_source);
@@ -227,7 +235,7 @@ async fn assert_own_agent_filters(server: &Server, alice: &Value) {
 }
 
 async fn assert_shared_name_cursor_stability(server: &Server, alice: &Value) {
-    grant_org_admin(server, alice).await;
+    grant_org_admin(server, alice, "alice").await;
     let initial = shared_query_page(server, alice, None, None).await;
     let expected_ids: Vec<&str> = initial["items"]
         .as_array()
@@ -1014,7 +1022,7 @@ async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value)
         .await;
         assert_eq!(denied["exit_code"], 1);
     }
-    grant_org_admin(server, alice).await;
+    grant_org_admin(server, alice, "alice").await;
     let tokens = authorize_for(server, bob, "Bob's worker").await;
     assert_admin_all_and_privacy(server, alice, bob, &tokens).await;
     let id = named_agent_id(server, &tokens).await;
@@ -1208,19 +1216,6 @@ async fn assert_private_reads_only_rows(server: &Server, alice: &Value, alice_vi
     )
     .await;
     assert_eq!(names(&reads_only), json!(["Mixed Roles"]));
-}
-
-async fn grant_org_admin(server: &Server, person: &Value) {
-    let people = list_page(server, person, &namespace_path("/people"), &[]).await;
-    let id = people["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|person| person["username"] == "alice")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    promote_person_admin(&server.directory, id).await;
 }
 
 #[tokio::test]
@@ -1438,8 +1433,48 @@ async fn list_agents_derives_status_and_sorts_by_attention() {
     let active_task = seed_status_agents(&server, &alice, &bob, bob_slug).await;
     let page = list_page(&server, &alice, &agents_path(), &[]).await;
     assert_status_fields(&page, &team, &bob_space, &active_task);
+    assert_status_waiting_details(&server, &alice).await;
     assert_status_filters(&server, &alice, &team, bob_slug, &page).await;
     server.stop().await;
+}
+
+async fn assert_status_waiting_details(server: &Server, alice: &Value) {
+    for (agent, status) in [("/A-Idle", "idle"), ("/D-Failed", "failed")] {
+        let detail: Value = get_agent_detail(server, alice, agent)
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(detail["status"], status);
+    }
+    let team_reqs = list_page(
+        server,
+        alice,
+        &format!("{}/requests", namespace_space_path("team")),
+        &[],
+    )
+    .await;
+    let you_req = &team_reqs["items"][0];
+    let e_detail: Value = get_agent_detail(server, alice, "/E-WaitYou")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        e_detail["waiting"],
+        json!([{
+            "id": you_req["id"],
+            "key": you_req["key"],
+            "kind": "proposal",
+            "short_link": Value::Null,
+        }])
+    );
+    let c_detail: Value = get_agent_detail(server, alice, "/C-WaitOther")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(c_detail["waiting"], json!([]));
 }
 
 async fn seed_status_agents(server: &Server, alice: &Value, bob: &Value, bob_slug: &str) -> Value {
@@ -1488,11 +1523,11 @@ async fn seed_status_tasks(
     (a_idle, c_wait_other, d_failed, e_wait_you): (&Value, &Value, &Value, &Value),
     bob_slug: &str,
 ) {
-    let old_fail = tasks::create(server, a_idle, "team", "Earlier fail").await;
-    finish_task_state(server, a_idle, "team", &old_fail, ("failed", Some("old"))).await;
-    let done_task = tasks::create(server, a_idle, "team", "Done task").await;
-    finish_task_state(server, a_idle, "team", &done_task, ("done", None)).await;
+    seed_agent_ended_task_tie(server, a_idle).await;
     let fail_task = tasks::create(server, d_failed, "team", "Fail task").await;
+    let done_task = tasks::create(server, d_failed, "team", "Earlier done").await;
+    finish_task_state(server, d_failed, "team", &done_task, ("done", None)).await;
+    sleep(Duration::from_millis(2)).await;
     finish_task_state(
         server,
         d_failed,
@@ -1533,6 +1568,29 @@ async fn seed_status_tasks(
     .await;
 }
 
+async fn seed_agent_ended_task_tie(server: &Server, agent: &Value) {
+    let old_fail = tasks::create(server, agent, "team", "Earlier fail").await;
+    finish_task_state(server, agent, "team", &old_fail, ("failed", Some("old"))).await;
+    let done_task = tasks::create(server, agent, "team", "Done task").await;
+    finish_task_state(server, agent, "team", &done_task, ("done", None)).await;
+    let task_ids = [&old_fail, &done_task]
+        .map(|task| decode_task_id(task["task_id"].as_str().unwrap()).unwrap());
+    // Equal completion times cannot be requested through the task API.
+    let database = server.directory.open_database().await;
+    let updated = database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_task"))
+                .value(Alias::new("ended_at"), Utc::now().fixed_offset())
+                .and_where(Expr::col(Alias::new("random_id")).is_in(task_ids))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.rows_affected(), 2);
+    database.close().await.unwrap();
+}
+
 async fn assert_ordinary_proposal_stays_working(server: &Server, alice: &Value) {
     let page = list_page(server, alice, &agents_path(), &[]).await;
     let items = page["items"].as_array().unwrap();
@@ -1562,7 +1620,11 @@ async fn finish_task_state(
     (state, reason): (&str, Option<&str>),
 ) {
     let id = task["task_id"].as_str().unwrap();
-    let mut body = json!({"state": state});
+    let (suffix, mut body) = if state == "canceled" {
+        ("cancel", json!({}))
+    } else {
+        ("finish", json!({"state": state}))
+    };
     if let Some(reason) = reason {
         body["reason"] = json!(reason);
     }
@@ -1570,7 +1632,7 @@ async fn finish_task_state(
         server,
         agent,
         Method::POST,
-        &format!("{}/tasks/{id}/finish", namespace_space_path(space)),
+        &format!("{}/tasks/{id}/{suffix}", namespace_space_path(space)),
         body,
     )
     .await;
@@ -1846,6 +1908,14 @@ async fn assert_connection_states(
     let by_name = |name: &str| items.iter().find(|item| item["name"] == name).unwrap();
     assert_eq!(by_name("A-Unused")["connection"], "unused");
     assert_eq!(by_name("B-NeedsSignIn")["connection"], "needs_sign_in");
+    assert!(by_name("B-NeedsSignIn")["vendor"].get("strength").is_none());
+    let needs_detail: Value = get_agent_detail(server, alice, "/B-NeedsSignIn")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(needs_detail["connection"], "needs_sign_in");
+    assert!(needs_detail["vendor"].get("strength").is_none());
     assert_eq!(by_name("C-WaitOk")["connection"], "waiting_for_ok");
     assert_eq!(by_name("C-WaitOk")["awaiting_first_space"], false);
     assert_eq!(by_name("D-ReadsOnly")["connection"], "reads_only");
@@ -1880,4 +1950,1067 @@ async fn assert_connection_states(
         names(&filtered),
         json!(["C-WaitOk", "D-ReadsOnly", "F-SponsorCapped"])
     );
+}
+
+async fn get_agent_detail(server: &Server, person: &Value, path_suffix: &str) -> Response {
+    request(
+        server,
+        person,
+        Method::GET,
+        &format!("{}{path_suffix}", agents_path()),
+        Value::Null,
+    )
+    .await
+}
+
+async fn assert_agent_detail_before_admin(
+    server: &Server,
+    (alice, bob): (&Value, &Value),
+    alice_agent: &AuthorizedAgent,
+) {
+    let list_item = list_page(server, alice, &agents_path(), &[]).await["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "Alice only")
+        .unwrap()
+        .clone();
+    assert!(list_item.get("waiting").is_none());
+    let alice_id = list_item["id"].as_str().unwrap();
+
+    let detail_resp = get_agent_detail(server, alice, "/Alice%20only").await;
+    assert_eq!(detail_resp.status(), StatusCode::OK);
+    let detail: Value = detail_resp.json().await.unwrap();
+    let mut expected = list_item.clone();
+    expected["waiting"] = json!([]);
+    assert_eq!(detail, expected);
+    assert!(detail.get("sponsor_name").is_none());
+    assert!(detail.get("last_used_at").is_none());
+
+    let web = create_password_session_ok(server, DEVICE_A).await;
+    let web_resp = server
+        .internal(
+            Method::GET,
+            "/v1/namespaces/team/agents/Alice%20only",
+            "127.0.0.1",
+        )
+        .bearer_auth(web["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(web_resp.status(), StatusCode::OK);
+    assert_eq!(web_resp.json::<Value>().await.unwrap(), expected);
+
+    assert_agent_detail_errors_before_admin(server, (alice, bob), alice_agent, alice_id).await;
+}
+
+async fn assert_agent_detail_errors_before_admin(
+    server: &Server,
+    (alice, bob): (&Value, &Value),
+    alice_agent: &AuthorizedAgent,
+    alice_id: &str,
+) {
+    assert_contract_person_required(
+        get_agent_detail(server, &alice_agent.tokens, &format!("/{alice_id}")).await,
+    )
+    .await;
+    assert_agent_not_found(get_agent_detail(server, bob, "/Alice%20only").await).await;
+    assert_agent_not_found(get_agent_detail(server, bob, &format!("/{alice_id}")).await).await;
+    let bob_uuid_tok = authorize_for(server, bob, alice_id).await;
+    let bob_uuid_id = named_agent_id(server, &bob_uuid_tok).await;
+    let bob_detail: Value = get_agent_detail(server, bob, &format!("/{alice_id}"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(bob_detail["id"], bob_uuid_id);
+    let bob_stop: Value = prompt_request(server, bob, alice_id, "?kind=stop")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        bob_stop["prompt"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("Stopping happens in {alice_id}'s own chat.")),
+        "{bob_stop}"
+    );
+    let role_err = assert_problem(
+        get_agent_detail(server, bob, "/Bob%20only?sponsor=bob").await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    assert_eq!(role_err["exit_code"], 1);
+    for suffix in [
+        "/%00",
+        "/Alice%20only?sponsor=",
+        "/Alice%20only?sponsor=a%00b",
+    ] {
+        let err = assert_problem(
+            get_agent_detail(server, alice, suffix).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(err["exit_code"], 2);
+    }
+}
+
+async fn assert_agent_detail_as_admin(server: &Server, alice: &Value) {
+    let all_items = list_page(server, alice, &agents_path(), &[("all", "true")]).await["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let alice_shared = all_items
+        .iter()
+        .find(|row| row["name"] == "Shared name" && row["sponsor"] != bob_id_in(&all_items))
+        .unwrap();
+    let bob_shared = all_items
+        .iter()
+        .find(|row| row["name"] == "Shared name" && row["sponsor"] == bob_id_in(&all_items))
+        .unwrap();
+    let bob_id = bob_shared["sponsor"].as_str().unwrap();
+
+    let own_shared: Value = get_agent_detail(server, alice, "/Shared%20name")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(own_shared["id"], alice_shared["id"]);
+    assert_admin_uuid_name_precedence(server, alice, &all_items).await;
+
+    for sponsor in ["bob", bob_id] {
+        let resp =
+            get_agent_detail(server, alice, &format!("/Shared%20name?sponsor={sponsor}")).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.json::<Value>().await.unwrap()["id"], bob_shared["id"]);
+    }
+    let by_id = get_agent_detail(
+        server,
+        alice,
+        &format!("/{}", bob_shared["id"].as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(by_id.status(), StatusCode::OK);
+    assert_agent_not_found(get_agent_detail(server, alice, "/Shared%20name?sponsor=nobody").await)
+        .await;
+    assert_agent_not_found(
+        get_agent_detail(
+            server,
+            alice,
+            &format!("/{}?sponsor=bob", alice_shared["id"].as_str().unwrap()),
+        )
+        .await,
+    )
+    .await;
+
+    assert_uuid_name_and_weakest_strength(server, alice).await;
+}
+
+async fn assert_admin_uuid_name_precedence(server: &Server, alice: &Value, all_items: &[Value]) {
+    let alice_only_id = all_items
+        .iter()
+        .find(|row| row["name"] == "Alice only")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let bob_uuid_named = all_items
+        .iter()
+        .find(|row| row["name"] == alice_only_id)
+        .unwrap();
+    let precedence: Value = get_agent_detail(server, alice, &format!("/{alice_only_id}"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(precedence["id"], alice_only_id);
+    assert_agent_not_found(
+        get_agent_detail(server, alice, &format!("/{alice_only_id}?sponsor=bob")).await,
+    )
+    .await;
+    let bob_uuid_id = bob_uuid_named["id"].as_str().unwrap();
+    let bob_by_id: Value = get_agent_detail(server, alice, &format!("/{bob_uuid_id}?sponsor=bob"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(bob_by_id["id"], bob_uuid_id);
+}
+
+fn bob_id_in(items: &[Value]) -> &str {
+    items.iter().find(|row| row["name"] == "Bob only").unwrap()["sponsor"]
+        .as_str()
+        .unwrap()
+}
+
+async fn assert_uuid_name_and_weakest_strength(server: &Server, alice: &Value) {
+    assert_uuid_agent_name(server, alice).await;
+    assert_weakest_vendor_strength(server, alice).await;
+}
+
+async fn assert_uuid_agent_name(server: &Server, alice: &Value) {
+    let uuid_name = "019b0200-0000-7000-8000-000000000099";
+    let uuid_agent = authorize_for(server, alice, uuid_name).await;
+    let uuid_id = named_agent_id(server, &uuid_agent).await;
+    let by_uuid_name = get_agent_detail(server, alice, &format!("/{uuid_name}")).await;
+    assert_eq!(by_uuid_name.status(), StatusCode::OK);
+    assert_eq!(by_uuid_name.json::<Value>().await.unwrap()["id"], uuid_id);
+}
+
+async fn assert_weakest_vendor_strength(server: &Server, alice: &Value) {
+    let strong_client = server
+        .register_client_with(json!({
+            "client_name": "Strength check",
+            "redirect_uris": ["https://chatgpt.com/callback"],
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "software_id": "chatgpt",
+            "software_version": "2026.1"
+        }))
+        .await;
+    let _strong = authorize_for_client_with(
+        server,
+        &strong_client,
+        alice,
+        "https://chatgpt.com/callback",
+        Some(false),
+    )
+    .await;
+    let weak_client = server
+        .register_client_with(json!({
+            "client_name": "Weak tool",
+            "redirect_uris": [REDIRECT_URI],
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "software_id": "chatgpt",
+            "software_version": "2026.0"
+        }))
+        .await;
+    let weak_tok =
+        exchange_client_with(server, &weak_client, alice, REDIRECT_URI, Some(false)).await;
+    let first_space =
+        list_page(server, alice, &namespace_path("/spaces"), &[]).await["items"][0]["slug"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    join_agent_in_space(server, alice, &weak_tok, &first_space, "Strength check").await;
+
+    let listed = list_page(server, alice, &agents_path(), &[("q", "Strength check")]).await;
+    assert_eq!(listed["items"][0]["vendor"]["strength"], "declared");
+    let detail: Value = get_agent_detail(server, alice, "/Strength%20check")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail["vendor"]["strength"], "declared");
+    let marks: BTreeSet<&str> = detail["sign_ins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["vendor"]["strength"].as_str().unwrap())
+        .collect();
+    assert_eq!(marks, BTreeSet::from(["declared", "verified"]));
+    assert_disconnected_omits_strength(server, alice).await;
+}
+
+async fn assert_disconnected_omits_strength(server: &Server, alice: &Value) {
+    let disc_resp = revoke(server, "Strength check", alice["access_token"].as_str()).await;
+    assert_eq!(disc_resp.status(), StatusCode::OK);
+    let disc_body: Value = disc_resp.json().await.unwrap();
+    assert!(disc_body["agent"].get("waiting").is_none());
+
+    let listed_after = list_page(server, alice, &agents_path(), &[("q", "Strength check")]).await;
+    let listed_items = listed_after["items"].as_array().unwrap();
+    assert_eq!(listed_items.len(), 1);
+    assert_eq!(listed_items[0]["state"], "disconnected");
+    assert!(listed_items[0]["vendor"].get("strength").is_none());
+    let detail_after: Value = get_agent_detail(server, alice, "/Strength%20check")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(detail_after["state"], "disconnected");
+    assert!(detail_after["vendor"].get("strength").is_none());
+}
+
+#[tokio::test]
+async fn get_agent_prompt_renders_prompts_and_selects_latest_space() {
+    let server = two_people().await;
+    let cli = server.tokens().await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let bob = login(&server, "bob").await;
+    let space_a = create_space(&server, &cli, "Space A", "First space").await;
+    let space_b = create_space(&server, &cli, "Space B", "Second space").await;
+    let join_code_a = space_join_code(&server, &cli, "space-a").await;
+    let zero = authorize_only(&server, &cli, "Prompt Bot").await;
+    join_agent_in_space(&server, &cli, &zero, "space-a", "Prompt Bot").await;
+    let zero_id = named_agent_id(&server, &zero).await;
+    let rm_initial = request(
+        &server,
+        &cli,
+        Method::DELETE,
+        &format!("{}/agents/{zero_id}", namespace_space_path("space-a")),
+        json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(rm_initial.status(), StatusCode::OK);
+    let _other_tok = authorize_only(&server, &cli, "Taken Name").await;
+    join_agent_in_space(&server, &cli, &_other_tok, "space-a", "Taken Name").await;
+
+    assert_zero_space_prompts(&server, (&web, &cli), &zero_id).await;
+    assert_b2_rejoin_rename_prompt(&server, (&web, &cli), &zero, (&zero_id, &join_code_a)).await;
+    let _ = (space_a, space_b);
+    assert_prompt_task_flows(&server, &cli, &zero, &zero_id).await;
+    assert_prompt_boundary_checks(&server, (&cli, &bob), &zero, &zero_id).await;
+    server.stop().await;
+}
+
+async fn space_join_code(server: &Server, person: &Value, slug: &str) -> String {
+    server
+        .internal(
+            Method::GET,
+            &format!("/v1/namespaces/team/spaces/{slug}/join-prompt?tool=other"),
+            "127.0.0.1",
+        )
+        .bearer_auth(person["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["join_code"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn prompt_request(server: &Server, token: &Value, agent: &str, query: &str) -> Response {
+    request(
+        server,
+        token,
+        Method::GET,
+        &format!("{}/{agent}/prompt{query}", agents_path()),
+        Value::Null,
+    )
+    .await
+}
+
+async fn web_prompt_request(server: &Server, web: &Value, agent: &str, query: &str) -> Response {
+    server
+        .internal(
+            Method::GET,
+            &format!("{}/{agent}/prompt{query}", agents_path()),
+            "127.0.0.1",
+        )
+        .bearer_auth(web["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn assert_zero_space_prompts(server: &Server, (web, cli): (&Value, &Value), agent_id: &str) {
+    let rename_err = assert_problem(
+        web_prompt_request(server, web, agent_id, "?kind=rename&name=NewName").await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(rename_err["exit_code"], 2);
+    assert_eq!(
+        rename_err["detail"],
+        "Prompt Bot is in no space; rename it once it joins one."
+    );
+    assert_eq!(rename_err["errors"][0]["detail"], rename_err["detail"]);
+
+    let follow: Value = prompt_request(server, cli, agent_id, "?kind=follow_up")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        follow,
+        json!({"kind": "follow_up", "prompt": "Follow up on your recent work in Lorebay."})
+    );
+    let stop: Value = web_prompt_request(server, web, agent_id, "?kind=stop")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        stop,
+        json!({
+            "kind": "stop",
+            "prompt": "Finish your current work, then stop.\nStopping happens in Prompt Bot's own chat."
+        })
+    );
+}
+
+async fn assert_b2_rejoin_rename_prompt(
+    server: &Server,
+    (web, cli): (&Value, &Value),
+    agent_tok: &Value,
+    (agent_id, code_a): (&str, &str),
+) {
+    join_agent_in_space(server, cli, agent_tok, "space-a", "Prompt Bot").await;
+    sleep(Duration::from_millis(20)).await;
+    join_agent_in_space(server, cli, agent_tok, "space-b", "Prompt Bot").await;
+    let rm = request(
+        server,
+        cli,
+        Method::DELETE,
+        &format!("{}/agents/{agent_id}", namespace_space_path("space-a")),
+        json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(rm.status(), StatusCode::OK);
+    sleep(Duration::from_millis(20)).await;
+    join_agent_in_space(server, cli, agent_tok, "space-a", "Prompt Bot").await;
+
+    let code_b = space_join_code(server, cli, "space-b").await;
+    assert_rename_prompt_and_join(server, (web, cli), agent_tok, (agent_id, code_a, &code_b)).await;
+}
+
+async fn assert_rename_prompt_and_join(
+    server: &Server,
+    (web, cli): (&Value, &Value),
+    agent_tok: &Value,
+    (agent_id, code_a, code_b): (&str, &str, &str),
+) {
+    let web_resp = web_prompt_request(
+        server,
+        web,
+        "Prompt%20Bot",
+        "?kind=rename&name=Renamed%20Bot",
+    )
+    .await;
+    assert_eq!(web_resp.status(), StatusCode::OK);
+    let body: Value = web_resp.json().await.unwrap();
+    assert_eq!(body["kind"], "rename");
+    let prompt = body["prompt"].as_str().unwrap();
+    let json_start = prompt.find('{').unwrap();
+    let json_end = prompt.rfind('}').unwrap();
+    let rename_args: Value = serde_json::from_str(&prompt[json_start..=json_end]).unwrap();
+    assert_eq!(
+        rename_args,
+        json!({
+            "name": "Renamed Bot",
+            "code": code_a,
+            "rename_of": agent_id
+        })
+    );
+    assert!(!prompt.contains(code_b), "{prompt}");
+
+    let cli_resp = prompt_request(
+        server,
+        cli,
+        "Prompt%20Bot",
+        "?kind=rename&name=Renamed%20Bot",
+    )
+    .await;
+    assert_eq!(cli_resp.status(), StatusCode::OK);
+    assert_eq!(cli_resp.json::<Value>().await.unwrap(), body);
+
+    let before_detail: Value = get_agent_detail(server, cli, &format!("/{agent_id}"))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(before_detail["name"], "Prompt Bot");
+
+    let taken = assert_problem(
+        web_prompt_request(server, web, agent_id, "?kind=rename&name=Taken%20Name").await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(taken["errors"][0]["field"], "name");
+    assert_eq!(taken["errors"][0]["code"], "taken");
+
+    initialize(server, agent_tok, "2025-11-25").await;
+    let renamed = call_version(server, agent_tok, "join_space", rename_args, "2025-11-25").await;
+    assert_eq!(renamed["agent"]["name"], "Renamed Bot");
+}
+
+async fn assert_prompt_task_flows(server: &Server, cli: &Value, agent_tok: &Value, agent_id: &str) {
+    let planned = call_version(
+        server,
+        agent_tok,
+        "create_task",
+        json!({"space_id": space_id_of(server, cli, "space-a").await, "title": "Planned release", "planned": true}),
+        "2025-11-25",
+    )
+    .await;
+    let planned_id = planned["task_id"].as_str().unwrap();
+    let planned_key = planned["key"].as_str().unwrap();
+    assert_no_task_prompts(server, cli, agent_id).await;
+
+    call_version(
+        server,
+        agent_tok,
+        "claim_task",
+        json!({"task_id": planned_id}),
+        "2025-11-25",
+    )
+    .await;
+    assert_live_prompts(server, cli, agent_id, planned_key).await;
+
+    call_version(
+        server,
+        agent_tok,
+        "release_task",
+        json!({"task_id": planned_id}),
+        "2025-11-25",
+    )
+    .await;
+    assert_no_task_prompts(server, cli, agent_id).await;
+
+    call_version(
+        server,
+        agent_tok,
+        "claim_task",
+        json!({"task_id": planned_id}),
+        "2025-11-25",
+    )
+    .await;
+    finish_task_state(server, agent_tok, "space-a", &planned, ("done", None)).await;
+    let follow_done: Value = prompt_request(server, cli, agent_id, "?kind=follow_up")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        follow_done["prompt"],
+        format!("Follow up on {planned_key} in Space A from its recorded result and checkpoints.")
+    );
+    assert_waiting_vs_ended_prompts(server, cli, agent_tok, agent_id, &planned).await;
+    assert_retry_and_failed_follow_up(server, cli, agent_tok, agent_id).await;
+}
+
+async fn assert_no_task_prompts(server: &Server, cli: &Value, agent_id: &str) {
+    let stop_none: Value = prompt_request(server, cli, agent_id, "?kind=stop")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(stop_none["prompt"].as_str().unwrap().starts_with(
+        "Finish your current work, then stop.\nStopping happens in Renamed Bot's own chat."
+    ));
+    let follow_none: Value = prompt_request(server, cli, agent_id, "?kind=follow_up")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        follow_none["prompt"],
+        "Follow up on your recent work in Lorebay."
+    );
+}
+
+async fn assert_live_prompts(server: &Server, cli: &Value, agent_id: &str, key: &str) {
+    let stop_live: Value = prompt_request(server, cli, agent_id, "?kind=stop")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        stop_live["prompt"],
+        format!("Finish {key}, then stop.\nStopping happens in Renamed Bot's own chat.")
+    );
+    let follow_live: Value = prompt_request(server, cli, agent_id, "?kind=follow_up")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        follow_live["prompt"],
+        format!("Continue {key} in Space A from its latest checkpoint.")
+    );
+}
+
+async fn assert_non_failed_retry(server: &Server, cli: &Value, agent_id: &str, task: &Value) {
+    let non_failed = assert_problem(
+        prompt_request(
+            server,
+            cli,
+            agent_id,
+            &format!("?kind=retry&task={}", task["task_id"].as_str().unwrap()),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(non_failed["errors"][0]["code"], "invalid");
+}
+
+async fn assert_waiting_vs_ended_prompts(
+    server: &Server,
+    cli: &Value,
+    agent_tok: &Value,
+    agent_id: &str,
+    done_task: &Value,
+) {
+    assert_non_failed_retry(server, cli, agent_id, done_task).await;
+
+    let waiting_task = tasks::create(server, agent_tok, "space-a", "Waiting work").await;
+    let waiting_id = waiting_task["task_id"].as_str().unwrap();
+    let waiting_key = waiting_task["key"].as_str().unwrap();
+    call_version(
+        server,
+        agent_tok,
+        "create_request",
+        json!({
+            "task_id": waiting_id,
+            "wait": true,
+            "action": "create",
+            "path": "waiting-prompt.md",
+            "summary": "Wait summary",
+            "content": "Wait body"
+        }),
+        "2025-11-25",
+    )
+    .await;
+
+    sleep(Duration::from_millis(20)).await;
+    let canceled = tasks::create(server, agent_tok, "space-a", "Canceled work").await;
+    let canceled_key = canceled["key"].as_str().unwrap();
+    finish_task_state(
+        server,
+        agent_tok,
+        "space-a",
+        &canceled,
+        ("canceled", Some("Stopped")),
+    )
+    .await;
+
+    let stop_wait: Value = prompt_request(server, cli, agent_id, "?kind=stop")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        stop_wait["prompt"],
+        format!("Finish {waiting_key}, then stop.\nStopping happens in Renamed Bot's own chat.")
+    );
+    let follow_canceled: Value = prompt_request(server, cli, agent_id, "?kind=follow_up")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        follow_canceled["prompt"],
+        format!(
+            "Start a new task in Space A linked to {canceled_key} (`follows_up`) to continue from its recorded ending."
+        )
+    );
+    resume_and_finish_waiting_task(
+        server,
+        cli,
+        agent_tok,
+        agent_id,
+        (&waiting_task, waiting_key),
+    )
+    .await;
+}
+
+async fn resume_and_finish_waiting_task(
+    server: &Server,
+    cli: &Value,
+    agent_tok: &Value,
+    agent_id: &str,
+    (waiting_task, waiting_key): (&Value, &str),
+) {
+    let waiting_id = waiting_task["task_id"].as_str().unwrap();
+    sleep(Duration::from_millis(20)).await;
+    call_version(
+        server,
+        agent_tok,
+        "update_task",
+        json!({"task_id": waiting_id, "state": "working"}),
+        "2025-11-25",
+    )
+    .await;
+    call_version(
+        server,
+        agent_tok,
+        "add_checkpoint",
+        json!({"task_id": waiting_id, "content": "Resumed waiting work"}),
+        "2025-11-25",
+    )
+    .await;
+    assert_live_prompts(server, cli, agent_id, waiting_key).await;
+    finish_task_state(server, agent_tok, "space-a", waiting_task, ("done", None)).await;
+}
+
+async fn assert_retry_and_failed_follow_up(
+    server: &Server,
+    cli: &Value,
+    agent_tok: &Value,
+    agent_id: &str,
+) {
+    sleep(Duration::from_millis(20)).await;
+    let failed = tasks::create(server, agent_tok, "space-a", "Failing work").await;
+    let failed_id = failed["task_id"].as_str().unwrap();
+    call_version(
+        server,
+        agent_tok,
+        "add_checkpoint",
+        json!({"task_id": failed_id, "content": "**Next:** Old checkpoint step"}),
+        "2025-11-25",
+    )
+    .await;
+    sleep(Duration::from_millis(5)).await;
+    call_version(
+        server,
+        agent_tok,
+        "add_checkpoint",
+        json!({"task_id": failed_id, "content": "**Next:** Check retry logs"}),
+        "2025-11-25",
+    )
+    .await;
+    sleep(Duration::from_millis(5)).await;
+    call_version(
+        server,
+        agent_tok,
+        "update_task",
+        json!({"task_id": failed_id, "result": "**Next:** Verify imported rows\n**Open:** Needs staging key"}),
+        "2025-11-25",
+    )
+    .await;
+    finish_task_state(
+        server,
+        agent_tok,
+        "space-a",
+        &failed,
+        ("failed", Some("Stuck")),
+    )
+    .await;
+
+    assert_retry_prompts_for_failed_task(server, cli, agent_tok, agent_id, &failed).await;
+    assert_reverse_retry_order(server, cli, agent_tok, agent_id).await;
+    assert_bare_retry_and_ambiguous_key(server, cli, agent_tok, agent_id).await;
+}
+
+async fn assert_reverse_retry_order(
+    server: &Server,
+    cli: &Value,
+    agent_tok: &Value,
+    agent_id: &str,
+) {
+    let rev = tasks::create(server, agent_tok, "space-a", "Reverse failing").await;
+    let rev_id = rev["task_id"].as_str().unwrap();
+    call_version(
+        server,
+        agent_tok,
+        "update_task",
+        json!({"task_id": rev_id, "result": "**Next:** Stale result step\n**Open:** Needs staging token"}),
+        "2025-11-25",
+    )
+    .await;
+    sleep(Duration::from_millis(5)).await;
+    call_version(
+        server,
+        agent_tok,
+        "add_checkpoint",
+        json!({"task_id": rev_id, "content": "**Next:** Old reverse step"}),
+        "2025-11-25",
+    )
+    .await;
+    sleep(Duration::from_millis(5)).await;
+    call_version(
+        server,
+        agent_tok,
+        "add_checkpoint",
+        json!({"task_id": rev_id, "content": "**Next:** Newer checkpoint step"}),
+        "2025-11-25",
+    )
+    .await;
+    finish_task_state(
+        server,
+        agent_tok,
+        "space-a",
+        &rev,
+        ("failed", Some("Reversed")),
+    )
+    .await;
+    let prompt: Value =
+        prompt_request(server, cli, agent_id, &format!("?kind=retry&task={rev_id}"))
+            .await
+            .json()
+            .await
+            .unwrap();
+    let text = prompt["prompt"].as_str().unwrap();
+    assert!(
+        text.contains("Last next step: Newer checkpoint step"),
+        "{text}"
+    );
+    assert!(!text.contains("Stale result step"), "{text}");
+    assert!(!text.contains("Old reverse step"), "{text}");
+    assert!(
+        text.contains("What it needs: Needs staging token"),
+        "{text}"
+    );
+}
+
+async fn assert_retry_prompts_for_failed_task(
+    server: &Server,
+    cli: &Value,
+    _agent_tok: &Value,
+    agent_id: &str,
+    failed: &Value,
+) {
+    let failed_key = failed["key"].as_str().unwrap();
+    let failed_id = failed["task_id"].as_str().unwrap();
+    let follow_failed: Value = prompt_request(server, cli, agent_id, "?kind=follow_up")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let follow_text = follow_failed["prompt"].as_str().unwrap();
+    assert!(follow_text.contains(failed_key), "{follow_text}");
+    assert!(follow_text.contains("follows_up"), "{follow_text}");
+    assert!(!follow_text.contains("Pick up"), "{follow_text}");
+
+    let retry_by_key: Value = prompt_request(
+        server,
+        cli,
+        agent_id,
+        &format!("?kind=retry&task={failed_key}"),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let retry_by_id: Value = prompt_request(
+        server,
+        cli,
+        agent_id,
+        &format!("?kind=retry&task={failed_id}"),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(retry_by_key, retry_by_id);
+    let retry_text = retry_by_key["prompt"].as_str().unwrap();
+    assert!(retry_text.contains(failed_key), "{retry_text}");
+    assert!(retry_text.contains("Space A"), "{retry_text}");
+    assert!(
+        retry_text.contains("Last next step: Verify imported rows"),
+        "{retry_text}"
+    );
+    assert!(!retry_text.contains("Check retry logs"), "{retry_text}");
+    assert!(!retry_text.contains("Old checkpoint step"), "{retry_text}");
+    assert!(retry_text.contains("Needs staging key"), "{retry_text}");
+    assert!(
+        retry_text.contains(&format!("leave {failed_key} Failed")),
+        "{retry_text}"
+    );
+    let stored_failed = list_page(
+        server,
+        cli,
+        &format!("{}/tasks/{failed_key}", namespace_space_path("space-a")),
+        &[],
+    )
+    .await;
+    assert_eq!(stored_failed["state"], "failed");
+}
+
+async fn assert_bare_retry_and_ambiguous_key(
+    server: &Server,
+    cli: &Value,
+    agent_tok: &Value,
+    agent_id: &str,
+) {
+    let bare_fail = tasks::create(server, agent_tok, "space-b", "Bare fail").await;
+    let bare_id = bare_fail["task_id"].as_str().unwrap();
+    finish_task_state(
+        server,
+        agent_tok,
+        "space-b",
+        &bare_fail,
+        ("failed", Some("Timeout")),
+    )
+    .await;
+    let bare_retry: Value = prompt_request(
+        server,
+        cli,
+        agent_id,
+        &format!("?kind=retry&task={bare_id}"),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert!(
+        bare_retry["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("Last next step: none recorded")
+    );
+    let ambig = assert_problem(
+        prompt_request(server, cli, agent_id, "?kind=retry&task=T-1").await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(ambig["errors"][0]["field"], "task");
+    assert_eq!(ambig["errors"][0]["code"], "ambiguous");
+}
+
+async fn assert_prompt_boundary_checks(
+    server: &Server,
+    (cli, bob): (&Value, &Value),
+    agent_tok: &Value,
+    agent_id: &str,
+) {
+    let other_tok = authorize_only(server, cli, "Other Agent").await;
+    join_agent_in_space(server, cli, &other_tok, "space-a", "Other Agent").await;
+    let other_fail = tasks::create(server, &other_tok, "space-a", "Other fail").await;
+    let other_fail_id = other_fail["task_id"].as_str().unwrap();
+    finish_task_state(
+        server,
+        &other_tok,
+        "space-a",
+        &other_fail,
+        ("failed", Some("Nope")),
+    )
+    .await;
+
+    let wrong_agent = assert_problem(
+        prompt_request(
+            server,
+            cli,
+            agent_id,
+            &format!("?kind=retry&task={other_fail_id}"),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(wrong_agent["errors"][0]["field"], "task");
+    assert_eq!(wrong_agent["errors"][0]["code"], "invalid");
+
+    assert_agent_not_found(prompt_request(server, bob, agent_id, "?kind=stop").await).await;
+    assert_agent_not_found(prompt_request(server, cli, agent_id, "?kind=retry&task=T-999").await)
+        .await;
+    assert_contract_person_required(
+        prompt_request(server, agent_tok, agent_id, "?kind=stop").await,
+    )
+    .await;
+    assert_inaccessible_retry_and_bad_queries(server, (cli, bob), agent_id).await;
+}
+
+async fn assert_inaccessible_retry_and_bad_queries(
+    server: &Server,
+    (cli, bob): (&Value, &Value),
+    agent_id: &str,
+) {
+    let bob_space = create_space(server, bob, "Bob Hidden", "Private").await;
+    let bob_slug = bob_space["slug"].as_str().unwrap();
+    let bob_agent = authorize_only(server, bob, "Bob Bot").await;
+    join_agent_in_space(server, bob, &bob_agent, bob_slug, "Bob Bot").await;
+    let bob_task = tasks::create(server, &bob_agent, bob_slug, "Bob hidden task").await;
+    finish_task_state(
+        server,
+        &bob_agent,
+        bob_slug,
+        &bob_task,
+        ("failed", Some("Secret")),
+    )
+    .await;
+    assert_agent_not_found(
+        prompt_request(
+            server,
+            cli,
+            agent_id,
+            &format!("?kind=retry&task={}", bob_task["task_id"].as_str().unwrap()),
+        )
+        .await,
+    )
+    .await;
+
+    let bob_agent_id = named_agent_id(server, &bob_agent).await;
+    assert_agent_not_found(prompt_request(server, cli, &bob_agent_id, "?kind=stop").await).await;
+    let uuid_tok = authorize_only(server, cli, &bob_agent_id).await;
+    join_agent_in_space(server, cli, &uuid_tok, "space-a", &bob_agent_id).await;
+    let uuid_resp = prompt_request(
+        server,
+        cli,
+        &bob_agent_id,
+        "?kind=stop&task=ignored&name=..",
+    )
+    .await;
+    assert_eq!(uuid_resp.status(), StatusCode::OK);
+    let uuid_body: Value = uuid_resp.json().await.unwrap();
+    assert!(
+        uuid_body["prompt"]
+            .as_str()
+            .unwrap()
+            .contains(&bob_agent_id),
+        "{uuid_body}"
+    );
+    assert_prompt_query_validation(server, cli, agent_id).await;
+}
+
+async fn assert_prompt_query_validation(server: &Server, cli: &Value, agent_id: &str) {
+    let bare_task = list_page(
+        server,
+        cli,
+        &format!("{}/tasks", namespace_space_path("space-b")),
+        &[],
+    )
+    .await["items"][0]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for valid_unused in [
+        "?kind=stop&name=A&name=B".to_owned(),
+        "?kind=follow_up&task=T-1&task=T-2".to_owned(),
+        format!("?kind=retry&task={bare_task}&name=A&name=B"),
+        "?kind=rename&name=Fresh%20Name&task=T-1&task=T-2".to_owned(),
+    ] {
+        let ok = prompt_request(server, cli, agent_id, &valid_unused).await;
+        assert_eq!(ok.status(), StatusCode::OK, "{valid_unused}");
+    }
+
+    let too_long = format!("?kind=rename&name={}", "a".repeat(101));
+    for (bad_query, expected_field) in [
+        ("", "kind"),
+        ("?kind=bogus", "kind"),
+        ("?kind=stop&kind=rename", "kind"),
+        ("?kind=retry", "task"),
+        ("?kind=retry&task=T-1&task=T-2", "task"),
+        ("?kind=rename", "name"),
+        ("?kind=rename&name=.", "name"),
+        ("?kind=rename&name=..", "name"),
+        ("?kind=rename&name=%00", "name"),
+        ("?kind=rename&name=A&name=B", "name"),
+        (too_long.as_str(), "name"),
+    ] {
+        let err = assert_problem(
+            prompt_request(server, cli, agent_id, bad_query).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(err["exit_code"], 2, "{bad_query}");
+        assert_eq!(err["errors"][0]["field"], expected_field, "{bad_query}");
+        assert_eq!(err["detail"], err["errors"][0]["detail"], "{bad_query}");
+    }
+}
+
+async fn space_id_of(server: &Server, person: &Value, slug: &str) -> String {
+    list_page(server, person, &namespace_path("/spaces"), &[]).await["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|space| space["slug"] == slug)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
