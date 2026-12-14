@@ -9,7 +9,7 @@ import {
 } from "./dot-strip";
 import styles from "./dot-strip-stories.module.css";
 
-export const standingStates = {
+const standingStates = {
   held: { status: "Held", appearance: "check" },
   failed: { status: "Failed", appearance: "cross" },
   missing: { status: "Update missing", appearance: "missing" },
@@ -63,7 +63,7 @@ export const halfYear = [
 const longWord =
   "Reconcile every vendor invoice from the October and November batches before the year closes: held 7 of 8 weeks";
 
-export const healthStates = {
+const healthStates = {
   on: { label: "On track", appearance: "positive" },
   risk: { label: "At risk", appearance: "caution" },
   off: { label: "Off track", appearance: "negative" },

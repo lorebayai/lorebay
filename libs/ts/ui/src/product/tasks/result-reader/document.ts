@@ -1,9 +1,9 @@
 /** A run that changed since the version before: what it said, and what it says. */
-export interface Change {
+interface Change {
   was?: string;
   now?: string;
 }
-export type Run = string | Change;
+type Run = string | Change;
 export type Text = string | readonly Run[];
 
 export type Block =

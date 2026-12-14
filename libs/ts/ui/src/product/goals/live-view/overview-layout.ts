@@ -3,7 +3,7 @@ import { count, tallies } from "./records";
 
 type CaptionWidths = (words: string, lines: number) => number;
 
-export type Stop = {
+type Stop = {
   kind: "start" | "earlier" | "chapter" | "now" | "step" | "more";
   title: string;
   tally?: string;

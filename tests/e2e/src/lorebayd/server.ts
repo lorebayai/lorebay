@@ -31,7 +31,7 @@ export function addresses(block = 0) {
   };
 }
 
-export type Addresses = ReturnType<typeof addresses>;
+type Addresses = ReturnType<typeof addresses>;
 
 /** The builds `moon run root:journeys` makes first. */
 export function builds() {

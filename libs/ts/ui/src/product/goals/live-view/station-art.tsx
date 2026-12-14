@@ -42,7 +42,7 @@ export function StationGlyph({
   return <Icon icon={glyphs[kind]} size={size === 16 ? "sm" : "md"} />;
 }
 
-export function fileSymbol(file: ResultFile): StationSymbol {
+function fileSymbol(file: ResultFile): StationSymbol {
   return file.kind === "Email"
     ? "email"
     : file.kind === "Spreadsheet"

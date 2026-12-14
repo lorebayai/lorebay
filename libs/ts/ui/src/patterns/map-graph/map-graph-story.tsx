@@ -421,7 +421,7 @@ export function waitingName(task: StoryTask) {
     : undefined;
 }
 
-export function firstCheckName(name?: string) {
+function firstCheckName(name?: string) {
   return name === "Elena Ortiz" ? "you" : name?.split(" ")[0];
 }
 

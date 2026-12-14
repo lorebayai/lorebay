@@ -88,7 +88,7 @@ const pricingFile = required(
 );
 const viewer = personRef(world.me.name);
 
-export const storyFeedEvents: readonly FeedEvent[] = [
+const storyFeedEvents: readonly FeedEvent[] = [
   {
     ...context("crew-launch-faq-update", "Harbor", "crew", "20 min"),
     ...goal("Crew launch"),

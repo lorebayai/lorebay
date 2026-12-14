@@ -22,7 +22,7 @@ export const sharedTip = {
 
 type ActiveTip = "storage" | "sign-in";
 
-export function SignInRows({
+function SignInRows({
   tip,
   account = "elena@rowanfield.example",
 }: {

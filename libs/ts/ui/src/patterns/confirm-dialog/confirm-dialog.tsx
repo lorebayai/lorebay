@@ -56,16 +56,6 @@ import { InlineOverflow } from "../../styles/inline-overflow";
 import { useOverflowProps } from "../../styles/overflow";
 import styles from "./confirm-dialog.module.css";
 
-export function DialogBody({ children }: { children: ReactNode }) {
-  const overflow = useOverflowProps();
-
-  return (
-    <div className={styles.body} {...nativeFocusOriginProps} {...overflow}>
-      {children}
-    </div>
-  );
-}
-
 export interface ConfirmDialogSection {
   id?: string;
   heading: string;

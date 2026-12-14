@@ -12,6 +12,10 @@ publish.workspace = true
 name = "lorebayd"
 path = "src/main.rs"
 
+[package.metadata.cargo-machete]
+# Selects SQLx's TLS backend.
+ignored = ["sqlx"]
+
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true

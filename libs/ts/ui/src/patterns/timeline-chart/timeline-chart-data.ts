@@ -24,7 +24,7 @@ const periodOutcome: Record<DotStripAppearance, string> = {
 
 export type TimelineChartWindow = "week" | "month" | "later" | "repeating";
 
-export interface TimelineChartItemBase {
+interface TimelineChartItemBase {
   id: string;
   label: string;
   context?: string;

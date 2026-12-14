@@ -80,7 +80,7 @@ export const photoLabels: FileInputPhotoLabels = {
   errors,
 };
 
-export const logoLabels: FileInputLogoLabels = {
+const logoLabels: FileInputLogoLabels = {
   drop: "Drop a logo here, or",
   dropOver: "Drop to upload your logo, or",
   choose: "choose a file",

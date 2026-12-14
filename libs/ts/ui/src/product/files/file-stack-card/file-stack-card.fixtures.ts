@@ -14,7 +14,7 @@ type StackExample = Pick<
   | "allFilesHref"
 >;
 
-export function refundReceipts(count: number): FileTileProps[] {
+function refundReceipts(count: number): FileTileProps[] {
   const amounts = [85, 42, 120, 64, 230, 19, 148, 56, 99, 37, 175, 68] as const;
   let order = 4800;
   return Array.from({ length: count }, (_, index) => {
@@ -35,7 +35,7 @@ export function refundReceipts(count: number): FileTileProps[] {
   });
 }
 
-export const harborName = agent("harbor")?.name ?? "Harbor";
+const harborName = agent("harbor")?.name ?? "Harbor";
 
 const mixed = [
   {

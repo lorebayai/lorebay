@@ -14,7 +14,7 @@ export const samplePhoto = {
   size: 18_570,
 };
 
-export const zoomedPhoto = { zoom: 1.8, x: 0, y: 0.2 };
+const zoomedPhoto = { zoom: 1.8, x: 0, y: 0.2 };
 export const phonePhoto = { zoom: 1.3, x: 0, y: 0.08 };
 export const photoLabel =
   "Photo crop. Drag or use the arrow keys to move it. Use plus and minus to zoom.";

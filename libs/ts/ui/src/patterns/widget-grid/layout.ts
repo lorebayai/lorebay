@@ -26,7 +26,7 @@ export const widgetSizes = ["S", "M", "L"] as const;
 
 const spans = { S: 1, M: 2, L: 3 } as const;
 
-export function packRows(items: readonly WidgetGridItem[], columns: number) {
+function packRows(items: readonly WidgetGridItem[], columns: number) {
   const rows: WidgetGridItem[][] = [];
   let row: WidgetGridItem[] = [];
   let remaining = columns;
