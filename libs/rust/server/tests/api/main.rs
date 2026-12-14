@@ -65,8 +65,7 @@ async fn bare_builder_serves_a_working_server() {
             "title": "Sign-in failed",
             "status": 401,
             "code": "sign_in.failed",
-            "detail": "That username and password don't match.",
-            "exit_code": 3
+            "detail": "That username and password don't match."
         })
     );
 }

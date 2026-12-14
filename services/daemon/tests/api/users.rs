@@ -1840,7 +1840,7 @@ async fn verify_lowered_cap_restart(server: &Server, live_tokens: &[Value]) {
         "agent_sign_in.too_many",
     )
     .await;
-    assert_eq!(problem["exit_code"], 1);
+    assert_eq!(problem["exit_code"], Value::Null);
     assert!(
         problem["detail"]
             .as_str()

@@ -122,8 +122,7 @@ async fn log_in_fails_when_password_is_wrong() {
             "title": "Sign-in failed",
             "status": 401,
             "code": "sign_in.failed",
-            "detail": "That username and password don't match.",
-            "exit_code": 3
+            "detail": "That username and password don't match."
         })
     );
     assert_eq!(
@@ -549,8 +548,7 @@ async fn assert_password_base_waits(server: &Server) {
         "title": "Sign-in failed",
         "status": 401,
         "code": "sign_in.failed",
-        "detail": "That username and password don't match.",
-        "exit_code": 3
+        "detail": "That username and password don't match."
     });
     for _ in 0..5 {
         let response = password_attempt(server, TEST_USERNAME, "wrong password").await;
@@ -739,8 +737,7 @@ async fn log_in_returns_same_error_for_unknown_username_when_hash_uses_nondefaul
             "title": "Sign-in failed",
             "status": 401,
             "code": "sign_in.failed",
-            "detail": "That username and password don't match.",
-            "exit_code": 3
+            "detail": "That username and password don't match."
         })
     );
     for password in ["incorrect password", TEST_PASSWORD] {
@@ -1342,7 +1339,7 @@ async fn assert_validation_refusal(response: Response, expected_field: &str) -> 
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["code"], "validation.failed");
-    assert_eq!(body["exit_code"], 2);
+    assert_eq!(body["exit_code"], Value::Null);
     assert_eq!(body["errors"].as_array().unwrap().len(), 1);
     assert_eq!(body["errors"][0]["field"], expected_field);
     body
@@ -1398,7 +1395,7 @@ async fn assert_sign_in_gate_refusal_s5() {
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
         let body: Value = response.json().await.unwrap();
         assert_eq!(body["code"], "server.feature_unsupported");
-        assert_eq!(body["exit_code"], 7);
+        assert_eq!(body["exit_code"], Value::Null);
         assert_eq!(
             body["detail"],
             "This Lorebay server doesn't support sign-in."
@@ -1446,8 +1443,7 @@ async fn assert_same_failed_body_s4(server: &Server) {
             "title": "Sign-in failed",
             "status": 401,
             "code": "sign_in.failed",
-            "detail": "That username and password don't match.",
-            "exit_code": 3
+            "detail": "That username and password don't match."
         })
     );
 }
@@ -1557,7 +1553,7 @@ async fn assert_session_locked(response: Response, expected_wait: Option<u64>) {
     }
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["code"], "sign_in.locked");
-    assert_eq!(body["exit_code"], 1);
+    assert_eq!(body["exit_code"], Value::Null);
     let retry_at = body["retry_at"].as_str().unwrap();
     assert!(
         retry_at.ends_with('Z') && retry_at.contains('.'),

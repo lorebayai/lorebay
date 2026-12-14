@@ -27,7 +27,7 @@ use lorebay_auth::{
     FlowMode, Identity, MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity, SecondStep,
     TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, caller_resolver,
     cli_sign_in_routes, consent_decision_route, consent_request_routes, default_account_store,
-    default_sign_up_policy, hash_password, jobs, oauth_routes, profile_routes, routes,
+    default_sign_up_policy, hash_password, jobs, link_routes, oauth_routes, profile_routes, routes,
     session_routes, state as auth_state, token_verifier,
 };
 use lorebay_core::{
@@ -1277,6 +1277,7 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
                 consent_request_routes()
                     .route("/namespaces/{namespace}/sign-ins", consent_decision_route()),
             )
+            .merge(link_routes())
             .with_state(state.clone()),
         ProblemSettings::builder()
             .host("Lorebay")

@@ -591,11 +591,12 @@ async fn list_agents_fails_when_caller_is_agent() {
     let input = json!({"client_id": agent.client_id, "redirect_uri": REDIRECT_URI,
         "response_type": "code", "code_challenge": PKCE_CHALLENGE,
         "code_challenge_method": "S256"});
-    assert_contract_person_required(
+    assert_person_required(
         read_request(&server, input.clone(), Some(&agent.tokens)).await,
+        None,
     )
     .await;
-    assert_contract_person_required(
+    assert_person_required(
         server
             .internal(Method::POST, "/v1/namespaces/team/sign-ins", "127.0.0.1")
             .bearer_auth(agent.tokens["access_token"].as_str().unwrap())
@@ -603,6 +604,7 @@ async fn list_agents_fails_when_caller_is_agent() {
             .send()
             .await
             .unwrap(),
+        None,
     )
     .await;
     assert_contract_person_required(server.log_out(agent.tokens["access_token"].as_str()).await)
@@ -836,18 +838,22 @@ async fn assert_agent_not_found(response: Response) -> Value {
 }
 
 async fn assert_contract_person_required(response: Response) {
+    assert_person_required(response, Some(1)).await;
+}
+
+async fn assert_person_required(response: Response, exit_code: Option<u8>) {
     let body = assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
-    assert_eq!(
-        body,
-        json!({
-            "type": "about:blank",
-            "title": "People only",
-            "status": 403,
-            "code": "caller.person_only",
-            "detail": "A person is required",
-            "exit_code": 1
-        })
-    );
+    let mut expected = json!({
+        "type": "about:blank",
+        "title": "People only",
+        "status": 403,
+        "code": "caller.person_only",
+        "detail": "A person is required"
+    });
+    if let Some(exit_code) = exit_code {
+        expected["exit_code"] = json!(exit_code);
+    }
+    assert_eq!(body, expected);
 }
 
 async fn assert_invalid_page(server: &Server, tokens: &Value, query: &[(&str, &str)], field: &str) {

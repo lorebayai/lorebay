@@ -1816,6 +1816,7 @@ pub(super) async fn credential_request_with_device(
                 "/namespaces/{namespace}/sign-ins",
                 lorebay_auth::consent_decision_route(),
             ))
+            .merge(lorebay_auth::link_routes())
             .with_state(auth.clone()),
         settings,
     )
