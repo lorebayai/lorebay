@@ -6,7 +6,9 @@ use axum::{
     },
     http::{StatusCode, request::Parts},
 };
-use lorebay_core::{PageOptions, SpaceError, resolve_caller_namespace as read_namespace};
+use lorebay_core::{
+    AgentMembershipError, PageOptions, SpaceError, resolve_caller_namespace as read_namespace,
+};
 use lorebay_http::{
     IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall, malformed, server_internal,
 };
@@ -601,7 +603,18 @@ pub(crate) async fn decline(
     .map_err(|error| named_problem(error.into()))?;
     lorebay_core::decide_agent_join(&state.library, &library, &pending.request, false)
         .await
-        .map_err(|error| named_problem(error.into()))?;
+        .map_err(|error| {
+            let error = match error {
+                AgentMembershipError::NotWaiting(_) if input.space.is_none() => {
+                    AgentMembershipError::NotWaiting(format!(
+                        "{} isn't waiting for an OK.",
+                        pending.agent.name
+                    ))
+                }
+                error => error,
+            };
+            named_problem(error.into())
+        })?;
     let can_manage = namespace
         .permissions
         .iter()
