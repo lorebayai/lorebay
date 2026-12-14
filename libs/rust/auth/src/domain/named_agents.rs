@@ -274,8 +274,8 @@ pub async fn join_space(
         rename_of,
         new_agent,
     } = input;
-    let name = match name {
-        Some(name) => name,
+    let (name, inferred) = match name {
+        Some(name) => (name, None),
         None if rename_of.is_some() => {
             return Err(NamedAgentError::InvalidName(
                 "Send the new name with rename_of.".into(),
@@ -286,10 +286,20 @@ pub async fn join_space(
                 "Send the new agent's name with new_agent.".into(),
             ));
         }
-        None => carried_join_name(state, caller).await?,
+        None => {
+            let agent = carried_join_agent(state, caller).await?;
+            (agent.name.clone(), Some(agent))
+        }
     };
     validate_agent_name(&name).map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
-    let notice = departure_for_join(state, caller, &name, rename_of.as_deref()).await?;
+    let notice = departure_for_join(
+        state,
+        caller,
+        &name,
+        rename_of.as_deref(),
+        inferred.as_ref(),
+    )
+    .await?;
     let input = NamedJoinInput {
         name,
         join_code,
@@ -297,24 +307,28 @@ pub async fn join_space(
         rename_of,
         new_agent,
     };
-    let mut answer = join_with_code(state, caller, input, keyed)
+    let mut answer = join_with_code(state, caller, (input, inferred), keyed)
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
     answer.notice = notice.map(|notice| notice.sentence);
     Ok(answer)
 }
 
-async fn carried_join_name(
+async fn carried_join_agent(
     state: &AuthState,
     caller: &AgentCaller,
-) -> Result<String, NamedAgentError> {
+) -> Result<AgentIdentity, NamedAgentError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
     let connection = require_stored_id(&caller.agent_sign_in_id)?;
     let transaction = lorebay_database::begin_read(state.database.connection()).await?;
     let carried = carried_agents(&transaction, tenant, connection).await?;
     transaction.commit().await?;
-    match carried.as_slice() {
-        [agent] => Ok(agent.name.clone()),
+    sole_carried_agent(&carried).map(identity)
+}
+
+fn sole_carried_agent(carried: &[agent::Model]) -> Result<&agent::Model, NamedAgentError> {
+    match carried {
+        [agent] => Ok(agent),
         [] => Err(NamedAgentError::NotNamed(
             "Choose a name for your agent and join again with that name.".into(),
         )),
@@ -349,12 +363,33 @@ pub(super) fn departure_error(
 async fn join_with_code(
     state: &AuthState,
     caller: &AgentCaller,
-    input: NamedJoinInput,
+    (mut input, mut inferred): (NamedJoinInput, Option<AgentIdentity>),
     keyed: Option<KeyedWrite>,
 ) -> Result<NamedJoin, NamedAgentError> {
+    loop {
+        match try_join_with_code(state, caller, (input, inferred.as_ref()), keyed.as_ref()).await? {
+            JoinExecution::Completed(answer) => return present_join(state, answer.into_result()?),
+            JoinExecution::RefreshName(refreshed) => {
+                if let Some(agent) = inferred.as_mut() {
+                    agent.name.clone_from(&refreshed.name);
+                }
+                input = refreshed;
+            }
+        }
+    }
+}
+
+async fn try_join_with_code(
+    state: &AuthState,
+    caller: &AgentCaller,
+    (input, inferred): (NamedJoinInput, Option<&AgentIdentity>),
+    keyed: Option<&KeyedWrite>,
+) -> Result<JoinExecution, NamedAgentError> {
     let transaction = state.database.begin_write().await?;
     let mut space_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
-    if space_caller.agent.is_none() {
+    if let Some(agent) = inferred {
+        space_caller.agent = Some(agent.clone());
+    } else if space_caller.agent.is_none() {
         space_caller.agent = resolve_connection_named_agent(
             &transaction,
             caller,
@@ -376,14 +411,19 @@ async fn join_with_code(
     let outcome = state
         .library
         .run_write_in_transaction(&transaction, async |write| {
-            run_join(write, state, caller, (&space, input), keyed.as_ref()).await
+            run_join(write, state, caller, (&space, input, inferred), keyed).await
         })
         .await?;
-    state
-        .library
-        .finish_write(transaction, &outcome.records)
-        .await?;
-    present_join(state, outcome.value.into_result()?)
+    match &outcome.value {
+        JoinExecution::Completed(_) => {
+            state
+                .library
+                .finish_write(transaction, &outcome.records)
+                .await?;
+        }
+        JoinExecution::RefreshName(_) => transaction.rollback().await?,
+    }
+    Ok(outcome.value)
 }
 
 pub fn join_space_key(
@@ -1355,6 +1395,11 @@ enum JoinAttempt {
     Refused(lorebay_core::Refusal),
 }
 
+enum JoinExecution {
+    Completed(JoinAttempt),
+    RefreshName(NamedJoinInput),
+}
+
 impl JoinAttempt {
     fn into_result(self) -> Result<NamedJoin, NamedAgentError> {
         match self {
@@ -1379,25 +1424,40 @@ async fn run_join(
     write: &mut Write<'_>,
     state: &AuthState,
     caller: &AgentCaller,
-    (space, input): (&str, NamedJoinInput),
+    (space, input, inferred): (&str, NamedJoinInput, Option<&AgentIdentity>),
     keyed: Option<&KeyedWrite>,
-) -> Result<JoinAttempt, NamedAgentError> {
+) -> Result<JoinExecution, NamedAgentError> {
+    let mut caller = caller.clone();
+    if caller.agent.is_some()
+        && let Some(agent) = inferred
+    {
+        caller.agent = Some(agent.clone());
+    }
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     let (allowance, run, repeated) =
         prepare_join(write, &library_caller, space, &input.name, keyed).await?;
     let (rows, _) =
-        locked_graph(state, write.transaction(), caller, AgentTenantLock::Write).await?;
+        locked_graph(state, write.transaction(), &caller, AgentTenantLock::Write).await?;
+    // Entitlements can lock Host rows before the graph. Retry the whole write if its name was stale.
+    if let Some(inferred) = inferred
+        && let Some(name) = refreshed_carried_name(write.transaction(), &caller, inferred).await?
+    {
+        write.finish_without_record();
+        return Ok(JoinExecution::RefreshName(NamedJoinInput { name, ..input }));
+    }
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     if let Some(recorded) = repeated {
         write.finish_without_record();
         if let Allowance::Refused(refusal) = allowance {
-            return Ok(JoinAttempt::Refused(refusal));
+            return Ok(JoinExecution::Completed(JoinAttempt::Refused(refusal)));
         }
-        return replay_join(write.transaction(), caller, recorded, now).await;
+        return replay_join(write.transaction(), &caller, recorded, now)
+            .await
+            .map(JoinExecution::Completed);
     }
     let answer = finish_join(
         write,
-        caller,
+        &caller,
         JoinIntent {
             graph_changed: false,
             input,
@@ -1410,7 +1470,25 @@ async fn run_join(
     if let Some(run) = run {
         record_join(write.transaction(), run, &answer).await?;
     }
-    Ok(answer)
+    Ok(JoinExecution::Completed(answer))
+}
+
+async fn refreshed_carried_name(
+    transaction: &DatabaseTransaction,
+    caller: &AgentCaller,
+    inferred: &AgentIdentity,
+) -> Result<Option<String>, NamedAgentError> {
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let connection = require_stored_id(&caller.agent_sign_in_id)?;
+    let carried = carried_agents(transaction, tenant, connection).await?;
+    let named = sole_carried_agent(&carried)?;
+    let id = require_stored_id(&inferred.id)?;
+    if named.id != id || named.disconnected_at.is_some() {
+        return Err(disconnected_refusal(transaction, tenant, connection, id)
+            .await?
+            .into());
+    }
+    Ok((named.name != inferred.name).then(|| named.name.clone()))
 }
 
 async fn prepare_join(
@@ -2986,16 +3064,18 @@ async fn departure_for_join(
     caller: &AgentCaller,
     name: &str,
     rename_of: Option<&str>,
+    inferred: Option<&AgentIdentity>,
 ) -> Result<Option<lorebay_core::ConsumedDeparture>, NamedAgentError> {
-    let Some(named) =
+    let mut library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
+    library_caller.agent = if let Some(agent) = inferred {
+        Some(agent.clone())
+    } else {
         resolve_connection_named_agent(state.database.connection(), caller, name, rename_of)
             .await?
-    else {
-        return Ok(None);
+            .as_ref()
+            .map(identity)
     };
-    let mut caller = VerifiedCaller::Agent(caller.clone()).library_caller();
-    caller.agent = Some(identity(&named));
-    Ok(lorebay_core::consume_departure_notice(&state.library, &caller).await?)
+    Ok(lorebay_core::consume_departure_notice(&state.library, &library_caller).await?)
 }
 
 async fn end_exclusive_connections(
