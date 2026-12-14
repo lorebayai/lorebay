@@ -8,23 +8,25 @@ use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_audit::{
-    AUDIT_CONSUMER, AuditConsumer, AuditEntry, AuditGate, list_audit_entries, retention_rules,
+    AUDIT_CONSUMER, AUDIT_LOG_EXPORTED_KIND, AuditConsumer, AuditEntry, AuditGate, AuditQuery,
+    event_kinds as audit_event_kinds, list_audit_entries, retention_rules,
 };
 use lorebay_core::{
     APPLY_FAILED, Actor, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, EventLog,
-    EventWake, HandlerFailure, Hint, LogHandler, Position, RecordRef, Refs, Scope,
-    keep_moment_facts, parked_events, read_events, register_positions,
+    EventWake, HandlerFailure, HandlerVersion, Hint, LogHandler, Position, RecordRef, Refs, Scope,
+    Start, keep_moment_facts, parked_events, read_events, register_positions,
 };
 use lorebay_database::{Database, WriteError, is_database_timeout};
-use lorebay_jobs::{JobRunner, jobs};
+use lorebay_jobs::{JobRunner, LeaseKey, jobs};
 use lorebay_types::{Parts, SystemClock};
 use sea_orm::{ConnAcquireErr, DatabaseExecutor, DatabaseTransaction, DbErr};
 use serde_json::json;
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::helpers::{
     FixedGate, TestDatabase, WAIT, append, audit_facts_through_retention, event, eventually,
-    harbor_names, test_database,
+    harbor_names, tenant_audit_entries, test_database,
 };
 use crate::recording_bus::RecordingBus;
 
@@ -160,7 +162,7 @@ async fn audit_rebuilds_hints_from_stored_entries_after_peer_drains() -> Result<
         gate.calls()?.into_iter().eq(decisions),
         "recovery does not ask today's gate to reconstruct history"
     );
-    let entries = list_audit_entries(database.connection(), tenant, 10).await?;
+    let entries = tenant_audit_entries(database.connection(), tenant, 10).await?;
     assert_eq!(entry_ids(&entries), [accepted[1].id, accepted[0].id]);
     Ok(())
 }
@@ -225,7 +227,7 @@ async fn audit_records_only_tenants_with_audit_on() -> Result<()> {
     );
     assert_created_entry(&entries[0], &created)?;
     assert!(
-        list_audit_entries(fixture.database.connection(), tenant_b, 10)
+        tenant_audit_entries(fixture.database.connection(), tenant_b, 10)
             .await?
             .is_empty(),
         "tenants with audit off have no entries for their events"
@@ -382,7 +384,7 @@ async fn audit_retention_deletes_entries_past_occurrence_window() -> Result<()> 
 
     let connection = fixture.database.connection();
     assert_eq!(
-        entry_ids(&list_audit_entries(connection, tenant, u64::MAX).await?),
+        entry_ids(&tenant_audit_entries(connection, tenant, u64::MAX).await?),
         expected,
         "events on both sides of the retention window were recorded together"
     );
@@ -394,7 +396,7 @@ async fn audit_retention_deletes_entries_past_occurrence_window() -> Result<()> 
     )
     .await?;
     let swept = eventually(WAIT, async || {
-        list_audit_entries(connection, tenant, u64::MAX)
+        tenant_audit_entries(connection, tenant, u64::MAX)
             .await
             .is_ok_and(|entries| entry_ids(&entries) == survivors)
     })
@@ -404,7 +406,7 @@ async fn audit_retention_deletes_entries_past_occurrence_window() -> Result<()> 
         "retention waits for the occurrence window even when every entry was just recorded",
     )?;
     assert_eq!(
-        entry_ids(&list_audit_entries(connection, tenant, u64::MAX).await?),
+        entry_ids(&tenant_audit_entries(connection, tenant, u64::MAX).await?),
         survivors,
         "the sweep removes only the expired event and keeps the rest of the timeline"
     );
@@ -516,7 +518,7 @@ async fn assert_audit_rollback(
         matches!(rolled_back, Err(WriteError::Operation(error)) if error.to_string() == "rollback after applying the audit entry")
     );
     assert!(
-        list_audit_entries(database.connection(), tenant, 10)
+        tenant_audit_entries(database.connection(), tenant, 10)
             .await?
             .is_empty()
             && recording.pending(database).await?.is_empty()
@@ -547,7 +549,7 @@ async fn assert_audit_duplicate(
         "an idempotent audit replay queues no ordinary hint"
     );
     assert_eq!(
-        entry_ids(&list_audit_entries(database.connection(), tenant, 10).await?),
+        entry_ids(&tenant_audit_entries(database.connection(), tenant, 10).await?),
         [event.id],
         "the original entry remains visible"
     );
@@ -686,7 +688,7 @@ async fn assert_replay_and_limit(
         "a tenant replay requires a gate decision to distinguish incomplete input from audit being off"
     );
     assert_eq!(
-        entry_ids(&list_audit_entries(connection, tenant, u64::MAX).await?),
+        entry_ids(&tenant_audit_entries(connection, tenant, u64::MAX).await?),
         expected,
         "rejecting incomplete replay data preserves the audit trail"
     );
@@ -706,15 +708,213 @@ async fn assert_replay_and_limit(
         "a replay completes when its audit entry already exists"
     );
     assert_eq!(
-        entry_ids(&list_audit_entries(connection, tenant, u64::MAX).await?),
+        entry_ids(&tenant_audit_entries(connection, tenant, u64::MAX).await?),
         expected,
         "reprocessing the same event leaves the timeline intact"
     );
     assert_eq!(
-        entry_ids(&list_audit_entries(connection, tenant, 1).await?),
+        entry_ids(&tenant_audit_entries(connection, tenant, 1).await?),
         expected[..1],
         "a bounded audit read keeps the newest entries first"
     );
+    assert_tied_cursor_pagination(connection, tenant, expected).await
+}
+
+async fn assert_tied_cursor_pagination(
+    connection: &sea_orm::DatabaseConnection,
+    tenant: Uuid,
+    expected: [Uuid; 3],
+) -> Result<()> {
+    let mut cursor = None;
+    let mut walked = Vec::new();
+    for expected_id in expected {
+        let page = list_audit_entries(
+            connection,
+            &AuditQuery::builder()
+                .tenant_id(tenant)
+                .after(cursor)
+                .limit(1_u64)
+                .build(),
+        )
+        .await?;
+        assert_eq!(entry_ids(&page.items), [expected_id]);
+        walked.extend(entry_ids(&page.items));
+        cursor = page.next;
+    }
+    assert_eq!(walked, expected, "keyset pagination preserves tied order");
+    assert!(cursor.is_none(), "final tied-time page ends with no cursor");
+    Ok(())
+}
+
+struct PreviousVersionConsumer(AuditConsumer);
+
+impl ChangeConsumer for PreviousVersionConsumer {
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+
+    fn in_write<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        events: &'a [Event],
+    ) -> BoxFuture<'a, Result<()>> {
+        self.0.in_write(transaction, events)
+    }
+
+    fn after_commit(&self) -> Option<&dyn LogHandler> {
+        Some(self)
+    }
+}
+
+impl LogHandler for PreviousVersionConsumer {
+    fn handler_version(&self) -> HandlerVersion {
+        HandlerVersion::builder().library(5).host(0).build()
+    }
+
+    fn lease_key(&self) -> LeaseKey {
+        LogHandler::lease_key(&self.0)
+    }
+
+    fn start(&self) -> Start {
+        LogHandler::start(&self.0)
+    }
+
+    fn versions(&self, kind: &str) -> Option<&[i16]> {
+        LogHandler::versions(&self.0, kind)
+    }
+
+    fn read<'a>(
+        &'a self,
+        database: &'a Database,
+        events: &'a [Event],
+    ) -> BoxFuture<'a, Result<Parts>> {
+        LogHandler::read(&self.0, database, events)
+    }
+
+    fn apply<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        event: &'a Event,
+        parts: &'a Parts,
+        owner: Option<Uuid>,
+    ) -> BoxFuture<'a, Result<Applied>> {
+        LogHandler::apply(&self.0, transaction, event, parts, owner)
+    }
+
+    fn committed<'a>(
+        &'a self,
+        database: &'a Database,
+        events: &'a [Event],
+    ) -> BoxFuture<'a, Result<()>> {
+        LogHandler::committed(&self.0, database, events)
+    }
+
+    fn resync<'a>(
+        &'a self,
+        database: &'a Database,
+        events: &'a [Event],
+    ) -> BoxFuture<'a, Result<()>> {
+        LogHandler::resync(&self.0, database, events)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn previous_handler_version_takeover_preserves_export_for_current_consumer() -> Result<()> {
+    let fixture = test_database().await?;
+    let tenant = Uuid::now_v7();
+    let gate: Arc<dyn AuditGate> = Arc::new(FixedGate([tenant].into()));
+    let mut current_kinds = BTreeMap::from([("task.created".into(), vec![1])]);
+    current_kinds.extend(audit_event_kinds());
+    let current = Arc::new(AuditConsumer::new(gate.clone(), current_kinds));
+    let previous = Arc::new(PreviousVersionConsumer(AuditConsumer::new(
+        gate,
+        BTreeMap::from([("task.created".into(), vec![1])]),
+    )));
+    let wake = EventWake::default();
+    let initial = event("task.created", "CreateTask", Some(tenant), Utc::now());
+    let registered: Arc<dyn ChangeConsumer> = current.clone();
+    register_positions(&fixture.database, from_ref(&registered)).await?;
+    append(&fixture.database, wake.clone(), from_ref(&initial)).await?;
+    let runner = fixture
+        .run(current.clone(), wake.clone(), Utc::now())
+        .await?;
+    eventually(WAIT, async || {
+        tenant_audit_entries(fixture.database.connection(), tenant, 10)
+            .await
+            .is_ok_and(|entries| entries.iter().any(|entry| entry.event_id == initial.id))
+    })
+    .await?;
+    runner.stop().await;
+
+    let person_id = Uuid::now_v7();
+    let token_id = Uuid::now_v7();
+    let exported = exported_audit_event(tenant, person_id, token_id);
+    append(&fixture.database, wake.clone(), from_ref(&exported)).await?;
+
+    let (old_runner, old_finished) = fixture
+        .run_observed(previous, wake.clone(), Utc::now())
+        .await?;
+    timeout(WAIT, old_finished.notified())
+        .await
+        .context("old handler runs and observes version 6 fence")?;
+    old_runner.stop().await;
+
+    let resumed = fixture.run(current, wake, Utc::now()).await?;
+    let found = timeout(
+        Duration::from_secs(5),
+        eventually(Duration::from_secs(5), async || {
+            tenant_audit_entries(fixture.database.connection(), tenant, 10)
+                .await
+                .is_ok_and(|entries| {
+                    entries
+                        .iter()
+                        .filter(|entry| entry.event_id == exported.id)
+                        .count()
+                        == 1
+                })
+        }),
+    )
+    .await;
+    resumed.stop().await;
+    found.context("current handler recovers export after old handler takeover")??;
+    assert_exported_entry(&fixture, tenant, exported.id, person_id, token_id).await
+}
+
+fn exported_audit_event(tenant: Uuid, person_id: Uuid, token_id: Uuid) -> Event {
+    let mut exported = event(
+        AUDIT_LOG_EXPORTED_KIND,
+        "ExportAuditEvents",
+        Some(tenant),
+        Utc::now(),
+    );
+    exported.actor = Some(
+        Actor::builder()
+            .kind(ActorKind::Person)
+            .person_id(person_id)
+            .token_id(Some(token_id))
+            .channel(ActorChannel::WebApi)
+            .build(),
+    );
+    exported
+}
+
+async fn assert_exported_entry(
+    fixture: &TestDatabase,
+    tenant: Uuid,
+    exported_id: Uuid,
+    person_id: Uuid,
+    token_id: Uuid,
+) -> Result<()> {
+    let entries = tenant_audit_entries(fixture.database.connection(), tenant, 10).await?;
+    let saved: Vec<&AuditEntry> = entries
+        .iter()
+        .filter(|entry| entry.event_id == exported_id)
+        .collect();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].actor_kind, Some(ActorKind::Person));
+    assert_eq!(saved[0].actor_person_id, Some(person_id));
+    assert_eq!(saved[0].actor_token_id, Some(token_id));
+    assert_eq!(saved[0].actor_agent_id, None);
     Ok(())
 }
 
@@ -769,18 +969,20 @@ async fn project(
     append(database, wake.clone(), events).await?;
     let connection = database.connection();
     assert!(
-        list_audit_entries(connection, tenant, 10).await?.is_empty(),
+        tenant_audit_entries(connection, tenant, 10)
+            .await?
+            .is_empty(),
         "the append commits independently of audit projection"
     );
     let runner = fixture.run(consumer, wake, Utc::now()).await?;
     let appeared = eventually(WAIT, async || {
-        list_audit_entries(connection, tenant, 10)
+        tenant_audit_entries(connection, tenant, 10)
             .await
             .is_ok_and(|entries| entries.iter().any(|entry| entry.event_id == expected))
     })
     .await;
     runner.stop().await;
-    let entries = list_audit_entries(connection, tenant, 10).await?;
+    let entries = tenant_audit_entries(connection, tenant, 10).await?;
     assert!(
         appeared.is_ok(),
         "a committed event with audit enabled appears in the tenant's audit log"

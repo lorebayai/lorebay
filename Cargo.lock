@@ -2892,20 +2892,28 @@ name = "lorebay-audit"
 version = "0.1.4"
 dependencies = [
  "anyhow",
+ "axum",
+ "bytes",
  "chrono",
  "futures-util",
+ "lorebay-auth",
  "lorebay-core",
  "lorebay-database",
+ "lorebay-http",
  "lorebay-jobs",
+ "lorebay-problem",
  "lorebay-storage",
  "lorebay-testkit",
  "lorebay-types",
  "sea-orm",
  "sea-orm-migration",
+ "serde",
  "serde_json",
  "thiserror",
  "tokio",
+ "tracing",
  "typed-builder",
+ "utoipa",
  "uuid",
 ]
 

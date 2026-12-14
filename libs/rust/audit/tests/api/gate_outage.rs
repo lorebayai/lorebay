@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_audit::{AUDIT_CONSUMER, AuditConsumer, AuditGate, list_audit_entries};
+use lorebay_audit::{AUDIT_CONSUMER, AuditConsumer, AuditGate};
 use lorebay_core::{
     ChangeConsumer, EventWake, HandlerFailure, LogConsumerJob, parked_events, register_positions,
 };
@@ -18,7 +18,8 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::helpers::{
-    FixedGate, TestDatabase, WAIT, append, event, eventually, log_job, test_database,
+    FixedGate, TestDatabase, WAIT, append, event, eventually, log_job, tenant_audit_entries,
+    test_database,
 };
 
 #[tokio::test]
@@ -62,7 +63,7 @@ async fn check_outage(fixture: &TestDatabase, outage: GateOutage) -> Result<()> 
         "the worker exits on the gate's database failure"
     );
     assert!(
-        list_audit_entries(connection, tenant, u64::MAX)
+        tenant_audit_entries(connection, tenant, u64::MAX)
             .await?
             .is_empty()
             && parked_events(connection, AUDIT_CONSUMER).await?.is_empty(),
@@ -75,7 +76,7 @@ async fn check_outage(fixture: &TestDatabase, outage: GateOutage) -> Result<()> 
     ));
     let runner = fixture.run(healthy, wake, Utc::now()).await?;
     let recovered = eventually(WAIT, async || {
-        list_audit_entries(connection, tenant, u64::MAX)
+        tenant_audit_entries(connection, tenant, u64::MAX)
             .await
             .is_ok_and(|entries| entries.iter().map(|entry| entry.event_id).eq([pending.id]))
     })

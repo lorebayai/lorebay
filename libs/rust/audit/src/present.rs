@@ -1,0 +1,432 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use chrono::SecondsFormat;
+use lorebay_auth::audit_agent_names;
+use lorebay_core::{ActorKind, AuditNames, AuditNamesRequest, TARGET_PUBLIC_ID, read_audit_names};
+use lorebay_http::ApiTime;
+use sea_orm::{ConnectionTrait, DbErr};
+use serde::Serialize;
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::AuditEntry;
+
+/// Paginated JSON response for `GET /v1/namespaces/{namespace}/audit-events`.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AuditEventsPage {
+    pub items: Vec<AuditEventItem>,
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub hidden: Option<HiddenAuditEvents>,
+}
+
+/// Counts of matching events in spaces the caller is not an active member of.
+#[derive(Clone, Copy, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct HiddenAuditEvents {
+    pub events: u64,
+    pub private_spaces: u64,
+}
+
+/// One visible audit event with resolved actor, target, and space details.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AuditEventItem {
+    pub event_id: String,
+    pub occurred_at: ApiTime,
+    pub kind: String,
+    pub actor: AuditActor,
+    #[schema(required = true)]
+    pub target: Option<AuditTarget>,
+    #[schema(required = true)]
+    pub space: Option<AuditSpace>,
+}
+
+/// Resolved identity carrying an ID and optional display name.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AuditNamedId {
+    pub id: String,
+    #[schema(required = true)]
+    pub name: Option<String>,
+}
+
+/// Who performed the audited action.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum AuditActor {
+    Agent {
+        agent: AuditNamedId,
+        sponsor: AuditNamedId,
+    },
+    Lorebay,
+    Person {
+        person: AuditNamedId,
+    },
+    Token {
+        person: AuditNamedId,
+        token: AuditNamedId,
+    },
+}
+
+/// Primary object referenced by an audit event.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AuditTarget {
+    pub kind: String,
+    pub id: String,
+    #[schema(required = true)]
+    pub key: Option<String>,
+    #[schema(required = true)]
+    pub name: Option<String>,
+    #[schema(required = true)]
+    pub short_link: Option<String>,
+}
+
+/// Space associated with an audit event.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AuditSpace {
+    pub id: String,
+    #[schema(required = true)]
+    pub slug: Option<String>,
+    #[schema(required = true)]
+    pub name: Option<String>,
+}
+
+/// Batch-hydrates actors, targets, and spaces for one page or CSV chunk of entries.
+pub(crate) async fn hydrate_audit_items(
+    connection: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    web_base: &str,
+    entries: &[AuditEntry],
+) -> Result<Vec<AuditEventItem>, DbErr> {
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids = LookupIds::collect(entries);
+    let request = AuditNamesRequest {
+        tenant_id,
+        event_ids: &ids.events,
+        person_ids: &ids.people,
+        space_ids: &ids.spaces,
+        task_ids: &ids.tasks,
+        knowledge_ids: &ids.knowledge,
+        file_ids: &ids.files,
+        request_ids: &ids.requests,
+        tenant_ids: &ids.tenants,
+        agent_ids: &ids.agents,
+        token_ids: &ids.tokens,
+        extra_targets: &ids.extra_targets,
+    };
+    let core_names = read_audit_names(connection, &request).await?;
+    let agent_names = if core_names.erased.contains(&tenant_id) {
+        HashMap::new()
+    } else {
+        audit_agent_names(connection, tenant_id, &ids.agents).await?
+    };
+    Ok(entries
+        .iter()
+        .map(|entry| present_item(entry, &core_names, &agent_names, web_base))
+        .collect())
+}
+
+pub(crate) fn item_occurred_at_string(item: &AuditEventItem) -> String {
+    item.occurred_at
+        .0
+        .to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+#[derive(Default)]
+struct LookupIds<'a> {
+    events: Vec<Uuid>,
+    people: Vec<Uuid>,
+    agents: Vec<Uuid>,
+    tokens: Vec<Uuid>,
+    spaces: Vec<Uuid>,
+    tasks: Vec<Uuid>,
+    knowledge: Vec<Uuid>,
+    files: Vec<Uuid>,
+    requests: Vec<Uuid>,
+    tenants: Vec<Uuid>,
+    extra_targets: Vec<(&'a str, Uuid)>,
+}
+
+struct LookupSets<'a> {
+    events: BTreeSet<Uuid>,
+    people: BTreeSet<Uuid>,
+    agents: BTreeSet<Uuid>,
+    tokens: BTreeSet<Uuid>,
+    spaces: BTreeSet<Uuid>,
+    tasks: BTreeSet<Uuid>,
+    knowledge: BTreeSet<Uuid>,
+    files: BTreeSet<Uuid>,
+    requests: BTreeSet<Uuid>,
+    tenants: BTreeSet<Uuid>,
+    extra_targets: BTreeSet<(&'a str, Uuid)>,
+}
+
+impl<'a> LookupSets<'a> {
+    fn push_target(&mut self, kind: &'a str, id: Uuid) {
+        let bucket = match kind {
+            "person" => &mut self.people,
+            "agent" => &mut self.agents,
+            "space" => &mut self.spaces,
+            "task" => &mut self.tasks,
+            "knowledge" => &mut self.knowledge,
+            "file" => &mut self.files,
+            "request" => &mut self.requests,
+            "tenant" => &mut self.tenants,
+            other => {
+                self.extra_targets.insert((other, id));
+                return;
+            }
+        };
+        bucket.insert(id);
+    }
+}
+
+impl<'a> LookupIds<'a> {
+    fn collect(entries: &'a [AuditEntry]) -> Self {
+        let mut sets = LookupSets {
+            events: BTreeSet::new(),
+            people: BTreeSet::new(),
+            agents: BTreeSet::new(),
+            tokens: BTreeSet::new(),
+            spaces: BTreeSet::new(),
+            tasks: BTreeSet::new(),
+            knowledge: BTreeSet::new(),
+            files: BTreeSet::new(),
+            requests: BTreeSet::new(),
+            tenants: BTreeSet::new(),
+            extra_targets: BTreeSet::new(),
+        };
+        for entry in entries {
+            sets.events.insert(entry.event_id);
+            sets.people.extend(entry.actor_person_id);
+            sets.agents.extend(entry.actor_agent_id);
+            sets.tokens.extend(entry.actor_token_id);
+            sets.spaces.extend(entry.space_id);
+            if let (Some(kind), Some(id)) = (entry.target_kind.as_deref(), entry.target_id) {
+                sets.push_target(kind, id);
+            }
+        }
+        Self {
+            events: sets.events.into_iter().collect(),
+            people: sets.people.into_iter().collect(),
+            agents: sets.agents.into_iter().collect(),
+            tokens: sets.tokens.into_iter().collect(),
+            spaces: sets.spaces.into_iter().collect(),
+            tasks: sets.tasks.into_iter().collect(),
+            knowledge: sets.knowledge.into_iter().collect(),
+            files: sets.files.into_iter().collect(),
+            requests: sets.requests.into_iter().collect(),
+            tenants: sets.tenants.into_iter().collect(),
+            extra_targets: sets.extra_targets.into_iter().collect(),
+        }
+    }
+}
+
+fn is_space_erased(entry: &AuditEntry, core_names: &AuditNames) -> bool {
+    entry
+        .space_id
+        .is_some_and(|space_id| core_names.erased.contains(&space_id))
+}
+
+fn present_item(
+    entry: &AuditEntry,
+    core_names: &AuditNames,
+    agent_names: &HashMap<Uuid, String>,
+    web_base: &str,
+) -> AuditEventItem {
+    let facts = core_names.facts.get(&entry.event_id);
+    AuditEventItem {
+        event_id: entry.event_id.to_string(),
+        occurred_at: ApiTime(entry.occurred_at),
+        kind: entry.kind.clone(),
+        actor: present_actor(entry, core_names, agent_names, facts),
+        target: present_target(entry, core_names, agent_names, facts, web_base),
+        space: present_space(entry, core_names, facts),
+    }
+}
+
+fn present_actor(
+    entry: &AuditEntry,
+    core_names: &AuditNames,
+    agent_names: &HashMap<Uuid, String>,
+    facts: Option<&BTreeMap<Uuid, String>>,
+) -> AuditActor {
+    let space_erased = is_space_erased(entry, core_names);
+    match entry.actor_kind {
+        Some(ActorKind::Person) => match (entry.actor_person_id, entry.actor_token_id) {
+            (Some(person_id), Some(token_id)) => AuditActor::Token {
+                person: named_person(person_id, core_names, facts),
+                token: AuditNamedId {
+                    id: token_id.to_string(),
+                    name: (!core_names.erased.contains(&token_id))
+                        .then(|| fact_name(facts, token_id))
+                        .flatten(),
+                },
+            },
+            (Some(person_id), None) => AuditActor::Person {
+                person: named_person(person_id, core_names, facts),
+            },
+            _ => AuditActor::Lorebay,
+        },
+        Some(ActorKind::Agent) => match (entry.actor_agent_id, entry.actor_person_id) {
+            (Some(agent_id), Some(person_id)) => AuditActor::Agent {
+                agent: named_agent(agent_id, core_names, agent_names, facts, space_erased),
+                sponsor: named_person(person_id, core_names, facts),
+            },
+            _ => AuditActor::Lorebay,
+        },
+        None => AuditActor::Lorebay,
+    }
+}
+
+fn present_target(
+    entry: &AuditEntry,
+    core_names: &AuditNames,
+    agent_names: &HashMap<Uuid, String>,
+    facts: Option<&BTreeMap<Uuid, String>>,
+    web_base: &str,
+) -> Option<AuditTarget> {
+    let (Some(kind), Some(id)) = (&entry.target_kind, entry.target_id) else {
+        return None;
+    };
+    let space_erased = is_space_erased(entry, core_names);
+    let live = core_names.targets.get(&id);
+    let public_id = live
+        .and_then(|target| target.public_id.clone())
+        .or_else(|| {
+            (kind == "task")
+                .then(|| entry.codes.get(TARGET_PUBLIC_ID).cloned())
+                .flatten()
+        })
+        .unwrap_or_else(|| id.to_string());
+    let key = entry
+        .target_key
+        .clone()
+        .or_else(|| live.and_then(|target| target.key.clone()));
+    let erased = core_names.erased.contains(&id)
+        || (space_erased && !matches!(kind.as_str(), "person" | "tenant"));
+    let name = if erased {
+        None
+    } else {
+        match kind.as_str() {
+            "person" => named_person(id, core_names, facts).name,
+            "agent" => named_agent(id, core_names, agent_names, facts, space_erased).name,
+            "space" => core_names
+                .spaces
+                .get(&id)
+                .map(|(_, name)| name.clone())
+                .or_else(|| fact_name(facts, id)),
+            "tenant" => core_names
+                .tenants
+                .get(&id)
+                .cloned()
+                .or_else(|| fact_name(facts, id)),
+            _ => live
+                .and_then(|target| target.name.clone())
+                .or_else(|| fact_name(facts, id)),
+        }
+    };
+    let short_link = entry
+        .target_token
+        .as_deref()
+        .and_then(|token| target_short_link(web_base, kind, token));
+    Some(AuditTarget {
+        kind: kind.clone(),
+        id: public_id,
+        key,
+        name,
+        short_link,
+    })
+}
+
+fn target_short_link(web_base: &str, kind: &str, token: &str) -> Option<String> {
+    let prefix = match kind {
+        "consent" => "c",
+        "file" => "f",
+        "goal" => "g",
+        "knowledge" => "k",
+        "suggestion" => "n",
+        "request" => "r",
+        "space" => "s",
+        "task" => "t",
+        "step_up" => "u",
+        _ => return None,
+    };
+    Some(format!(
+        "{}/{prefix}/{token}",
+        web_base.trim_end_matches('/')
+    ))
+}
+
+fn present_space(
+    entry: &AuditEntry,
+    core_names: &AuditNames,
+    facts: Option<&BTreeMap<Uuid, String>>,
+) -> Option<AuditSpace> {
+    let space_id = entry.space_id?;
+    let (slug, name) = if is_space_erased(entry, core_names) {
+        (None, None)
+    } else {
+        match core_names.spaces.get(&space_id) {
+            Some((slug, name)) => (Some(slug.clone()), Some(name.clone())),
+            None => (None, fact_name(facts, space_id)),
+        }
+    };
+    Some(AuditSpace {
+        id: space_id.to_string(),
+        slug,
+        name,
+    })
+}
+
+fn named_person(
+    id: Uuid,
+    core_names: &AuditNames,
+    facts: Option<&BTreeMap<Uuid, String>>,
+) -> AuditNamedId {
+    AuditNamedId {
+        id: id.to_string(),
+        name: (!core_names.erased.contains(&id))
+            .then(|| {
+                core_names
+                    .people
+                    .get(&id)
+                    .cloned()
+                    .or_else(|| fact_name(facts, id))
+            })
+            .flatten(),
+    }
+}
+
+fn named_agent(
+    id: Uuid,
+    core_names: &AuditNames,
+    agent_names: &HashMap<Uuid, String>,
+    facts: Option<&BTreeMap<Uuid, String>>,
+    space_erased: bool,
+) -> AuditNamedId {
+    AuditNamedId {
+        id: id.to_string(),
+        name: (!space_erased && !core_names.erased.contains(&id))
+            .then(|| {
+                agent_names
+                    .get(&id)
+                    .cloned()
+                    .or_else(|| fact_name(facts, id))
+            })
+            .flatten(),
+    }
+}
+
+fn fact_name(facts: Option<&BTreeMap<Uuid, String>>, id: Uuid) -> Option<String> {
+    facts.and_then(|names| names.get(&id)).cloned()
+}

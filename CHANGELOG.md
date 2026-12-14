@@ -37,6 +37,14 @@ that depends on a crate under `libs/rust/` can observe.
   applying Rust's `to_lowercase` and mapping final sigma `ς` to medial sigma
   `σ` in both the stored name and query), `role`, repeatable `person_id`, and
   `sort` (`name` or `role`).
+- Organization admins can read `GET /v1/namespaces/{namespace}/audit-events`
+  with `person`, `kind`, `actor`, `from`, `to`, `limit`, and `cursor` filters,
+  including historical entries kept while audit recording is turned off, with
+  non-member spaces summarized in `hidden` on the first page. Sending
+  `Accept: text/csv` streams the filtered view as CSV and records an
+  `audit_log.exported` event before the download starts.
+  Exported text cells starting with `=`, `+`, `-`, `@`, tab, or carriage return
+  get a leading `'`.
 - **Breaking:** Agent records include `disconnected`, with who disconnected
   the agent, why and when. An ended link between an agent and a connection
   keeps who ended the link after the agent comes back through another
@@ -759,6 +767,29 @@ that depends on a crate under `libs/rust/` can observe.
   `σ` in both the stored name and query. `restore_person` resets
   `space_person.created_at` (returned as `added_at` on people lists and
   `joined_at` on `GET /v1/namespaces`) on rejoin.
+- **Breaking:** `lorebay-audit` replaces the positional arguments of
+  `list_audit_entries` with `AuditQuery` and changes its return value from
+  `Vec<AuditEntry>` to `AuditPage { items, next }` (`Option<AuditCursor>`), adds
+  `AuditUpperBound`, `count_hidden_audit_entries`, `HiddenAuditCounts`,
+  `event_kinds`, `routes`, and `openapi`, and raises `AUDIT_HANDLER_VERSION`
+  from `5` to `6`. Direct Hosts constructing `AuditConsumer::new` must merge
+  `lorebay_audit::event_kinds()` alongside `lorebay_core::event_kinds()`,
+  drain or stop version-5 audit holders, run version-6 workers, and verify the
+  durable audit consumer position has `handler_version >= 6` before routing
+  export traffic to either listener so `audit_log.exported` entries are not
+  skipped. `lorebay-core` adds `fact_names: BTreeMap<Uuid, String>` to
+  `OperationWriteRecord` (Hosts without extra facts can pass
+  `fact_names: Default::default()`), adds `check_audit_read`,
+  `check_audit_export_write`, `active_member_space_subquery`,
+  `read_audit_names`, `TARGET_PUBLIC_ID`,
+  `AuditContext`, `AuditNamesRequest`, `AuditNames`, and `AuditTargetName`, and
+  retains non-erased deletable target display names and task public IDs in
+  moment facts and event metadata while filtering covered retained names upon
+  erasure or removal. `lorebay-auth` adds `audit_agent_names`, and
+  `lorebay-database` exports `cursor_timestamp`.
+  `CallerResolver::read_caller_in_transaction` and `LibraryState::read_caller`
+  recheck callers during reads; the default clones the caller, so Host
+  resolvers should override it to read the current link and role.
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`
   and `lorebay_jobs::jobs`. `lorebay-auth` adds `agent_sign_in_limit` and
   `agent_sign_in_rate_limit` to `Config`, adds `retention` (`30d` default) to

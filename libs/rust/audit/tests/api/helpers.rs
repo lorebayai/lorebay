@@ -7,19 +7,21 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::{BoxFuture, ready};
-use lorebay_audit::{AUDIT_RETENTION, AuditGate, list_audit_entries};
+use lorebay_audit::{AUDIT_RETENTION, AuditEntry, AuditGate, AuditQuery, list_audit_entries};
 use lorebay_core::{
     ChangeConsumer, Event, EventLog, EventRetentionJob, EventWake, FactsReader, LogConsumerJob,
     Position, moment_facts, read_events,
 };
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, migrate};
 use lorebay_jobs::{
-    InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
+    InProcessLeases, Job, JobContext, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunMode,
+    RunnerSettings, RunningJobs,
 };
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::{Clock, Secret};
 use sea_orm::DatabaseExecutor;
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
+use tokio::sync::Notify;
 use tokio::time::error::Elapsed;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
@@ -55,6 +57,23 @@ impl TestDatabase {
     ) -> Result<RunningJobs> {
         let job = log_job(consumer, wake, now)?;
         Ok(JobRunner::start(self.runner_settings(), vec![Arc::new(job)]).await?)
+    }
+
+    pub async fn run_observed(
+        &self,
+        consumer: Arc<dyn ChangeConsumer>,
+        wake: EventWake,
+        now: DateTime<Utc>,
+    ) -> Result<(RunningJobs, Arc<Notify>)> {
+        let finished = Arc::new(Notify::new());
+        let job = ObservedJob {
+            job: Arc::new(log_job(consumer, wake, now)?),
+            finished: finished.clone(),
+        };
+        Ok((
+            JobRunner::start(self.runner_settings(), vec![Arc::new(job)]).await?,
+            finished,
+        ))
     }
 
     pub fn runner_settings(&self) -> RunnerSettings {
@@ -186,6 +205,33 @@ enum DatabaseGuard {
 
 struct FixedClock(SystemTime);
 
+struct ObservedJob {
+    job: Arc<dyn Job>,
+    finished: Arc<Notify>,
+}
+
+impl Job for ObservedJob {
+    fn key(&self) -> &str {
+        self.job.key()
+    }
+
+    fn role(&self) -> ProcessRole {
+        self.job.role()
+    }
+
+    fn mode(&self) -> RunMode {
+        self.job.mode()
+    }
+
+    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let result = self.job.run(context).await;
+            self.finished.notify_one();
+            result
+        })
+    }
+}
+
 struct Migrator;
 
 impl Clock for FixedClock {
@@ -247,13 +293,29 @@ async fn record_witnesses(
         let witness = event("task.created", "CreateTask", Some(tenant), at);
         append(&fixture.database, wake.clone(), from_ref(&witness)).await?;
         eventually(WAIT, async || {
-            list_audit_entries(fixture.database.connection(), tenant, u64::MAX)
+            tenant_audit_entries(fixture.database.connection(), tenant, u64::MAX)
                 .await
                 .is_ok_and(|entries| entries.iter().any(|entry| entry.event_id == witness.id))
         })
         .await?;
     }
     Ok(())
+}
+
+pub(super) async fn tenant_audit_entries(
+    connection: &sea_orm::DatabaseConnection,
+    tenant_id: Uuid,
+    limit: u64,
+) -> Result<Vec<AuditEntry>> {
+    Ok(list_audit_entries(
+        connection,
+        &AuditQuery::builder()
+            .tenant_id(tenant_id)
+            .limit(limit)
+            .build(),
+    )
+    .await?
+    .items)
 }
 
 async fn sweep_events_until(

@@ -6,6 +6,7 @@ use utoipa::openapi::{InfoBuilder, OpenApi, Server};
 static FULL: LazyLock<OpenApi> = LazyLock::new(|| {
     let mut document = lorebay_web_api::openapi();
     document.merge(lorebay_auth::openapi());
+    document.merge(lorebay_audit::openapi());
     document.info = InfoBuilder::new()
         .title(env!("CARGO_PKG_NAME"))
         .version(env!("CARGO_PKG_VERSION"))

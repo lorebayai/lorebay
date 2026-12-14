@@ -1,11 +1,16 @@
 use std::collections::{BTreeMap, HashMap};
+use std::io::Error as IoError;
 use std::slice::from_ref;
 use std::sync::Arc;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
-    Event, EventError, EventLog, EventWake, FactsReader, Position, hold_moment_facts,
-    keep_moment_facts, moment_facts, read_events,
+    Event, EventError, EventLog, EventWake, FactsReader, Position, RecordRef, Refs,
+    hold_moment_facts, keep_moment_facts, moment_facts, read_events,
+};
+use lorebay_storage::{
+    Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Scope, ScopeKind, erase,
+    purge_functions,
 };
 use sea_orm::DbErr;
 use uuid::Uuid;
@@ -117,6 +122,78 @@ async fn event_retention_keeps_facts_when_held() {
         );
     })
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moment_facts_filters_erased_and_removed_scopes_with_ancestors() {
+    on_both_backends(async |db| {
+        let [space_a, space_b, task_a, file_a, person] = [(); 5].map(|()| Uuid::now_v7());
+        let (mut ev_a, mut ev_b) = (event(KIND, Utc::now()), event(KIND, Utc::now()));
+        ev_a.refs = Refs::builder()
+            .space_id(Some(space_a))
+            .record(Some(RecordRef::builder().kind("file").id(file_a).build()))
+            .build();
+        ev_b.refs = Refs::builder().space_id(Some(space_b)).build();
+        keep_and_append(
+            db,
+            &ev_a,
+            &named(&[
+                (space_a, "Secret Space"),
+                (task_a, "Removed Task"),
+                (file_a, "Hidden File"),
+                (person, "Bob"),
+            ]),
+        )
+        .await;
+        keep_and_append(db, &ev_b, &named(&[(space_b, "Deleted Space")])).await;
+
+        let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
+        let removals = [
+            erasure(ScopeKind::Record, task_a, Some(space_a), ErasureCause::Removal),
+            erasure(ScopeKind::File, file_a, Some(space_a), ErasureCause::Erasure),
+            erasure(ScopeKind::Space, space_b, None, ErasureCause::Deletion),
+        ];
+        apply_erasures(db, &registry, &removals).await;
+
+        let after_record_and_deletion = read(db, &tenant_audit(), &[ev_a.id, ev_b.id]).await;
+        assert_eq!(
+            after_record_and_deletion.get(&ev_a.id),
+            Some(&named(&[(space_a, "Secret Space"), (person, "Bob")])),
+            "erasure and removal suppress their covered file and record keys while leaving surviving keys"
+        );
+        assert_eq!(
+            after_record_and_deletion.get(&ev_b.id),
+            Some(&named(&[(space_b, "Deleted Space")])),
+            "deletion leaves retained history untouched"
+        );
+
+        let space_erasure = [erasure(ScopeKind::Space, space_a, None, ErasureCause::Erasure)];
+        apply_erasures(db, &registry, &space_erasure).await;
+        assert!(read(db, &tenant_audit(), &[ev_a.id]).await.is_empty());
+    })
+    .await;
+}
+
+fn erasure(kind: ScopeKind, id: Uuid, space_id: Option<Uuid>, cause: ErasureCause) -> Erasure {
+    Erasure::builder()
+        .scope(Scope::builder().kind(kind).id(id).build())
+        .tenant_id(Some(TENANT))
+        .space_id(space_id)
+        .cause(cause)
+        .class(PurgeClass::Hour)
+        .build()
+}
+
+async fn apply_erasures(db: &EventsDatabase, registry: &ErasureRegistry, erasures: &[Erasure]) {
+    db.database
+        .write(async |tx| -> Result<(), IoError> {
+            erase(tx, registry, erasures, &ErasureParts::new())
+                .await
+                .map_err(IoError::other)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
 }
 
 fn annual_plans() -> Names {

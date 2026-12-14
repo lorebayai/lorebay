@@ -1,9 +1,12 @@
+use std::cmp::Ord;
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Utc};
 use lorebay_core::{ActorChannel, ActorKind};
+use sea_orm::sea_query::{Asterisk, Expr, ExprTrait, Func, SelectStatement};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    QuerySelect, Select,
 };
 use serde_json::{Value, from_value};
 use typed_builder::TypedBuilder;
@@ -34,6 +37,81 @@ pub struct AuditEntry {
     pub codes: BTreeMap<String, String>,
     pub is_deletion: bool,
     pub occurred_at: DateTime<Utc>,
+}
+
+/// Keyset position for descending `(occurred_at, event_id)` pagination.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AuditCursor {
+    pub occurred_at: DateTime<Utc>,
+    pub event_id: Uuid,
+}
+
+/// Upper time boundary for an audit query.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AuditUpperBound {
+    /// Strict upper bound (`occurred_at < bound`).
+    Exclusive(DateTime<Utc>),
+    /// Inclusive upper bound (`occurred_at <= bound`).
+    Inclusive(DateTime<Utc>),
+}
+
+impl AuditUpperBound {
+    /// Covers the whole millisecond when a caller gives a millisecond-precision `to` filter.
+    #[must_use]
+    pub fn inclusive_millisecond(time: DateTime<Utc>) -> Self {
+        match time.checked_add_signed(TimeDelta::milliseconds(1)) {
+            Some(next) if next.year() <= 9999 => Self::Exclusive(next),
+            _ => Self::Inclusive(max_four_digit_year_micro()),
+        }
+    }
+}
+
+fn max_four_digit_year_micro() -> DateTime<Utc> {
+    NaiveDate::from_ymd_opt(9999, 12, 31)
+        .and_then(|date| date.and_hms_micro_opt(23, 59, 59, 999_999))
+        .map_or(DateTime::<Utc>::MAX_UTC, |dt| dt.and_utc())
+}
+
+/// Filters and keyset window for reading one tenant's audit entries.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AuditQuery<'a> {
+    pub tenant_id: Uuid,
+    #[builder(default = None)]
+    pub actor_kind: Option<ActorKind>,
+    /// `Some(None)` denotes an unresolved username filter that matches zero entries.
+    #[builder(default = None)]
+    pub actor_person_id: Option<Option<Uuid>>,
+    /// `None` matches any kind; `Some(&[])` matches zero entries.
+    #[builder(default = None)]
+    pub kinds: Option<&'a [String]>,
+    #[builder(default = None)]
+    pub from: Option<DateTime<Utc>>,
+    #[builder(default = None)]
+    pub to: Option<AuditUpperBound>,
+    /// `None` reads all tenant entries; `Some(subquery)` keeps `space_id IS NULL OR space_id IN (subquery)`.
+    #[builder(default = None)]
+    pub visible_spaces: Option<&'a SelectStatement>,
+    #[builder(default = None)]
+    pub after: Option<AuditCursor>,
+    pub limit: u64,
+}
+
+/// One page of audit entries and the keyset position of its last item when more exist.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AuditPage {
+    pub items: Vec<AuditEntry>,
+    pub next: Option<AuditCursor>,
+}
+
+/// Counts of matching entries hidden in spaces the caller is not an active member of.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct HiddenAuditCounts {
+    pub events: u64,
+    pub private_spaces: u64,
 }
 
 impl TryFrom<Model> for AuditEntry {
@@ -72,29 +150,137 @@ impl TryFrom<Model> for AuditEntry {
     }
 }
 
-/// A tenant's entries, newest first, at most `limit`.
-///
-/// Before serving or exporting this trusted read's raw entries, the Host must enforce org-admin
-/// access and show entries in or about Private spaces only as counts to readers with neither
-/// membership in those spaces nor Reach.
+/// Reads a tenant's filtered audit entries newest first with descending `(occurred_at, event_id)` keyset paging.
 pub async fn list_audit_entries(
     connection: &impl ConnectionTrait,
-    tenant_id: Uuid,
-    limit: u64,
-) -> Result<Vec<AuditEntry>, DbErr> {
-    Entity::find()
-        .filter(Column::TenantId.eq(tenant_id))
+    query: &AuditQuery<'_>,
+) -> Result<AuditPage, DbErr> {
+    let kinds = normalized_kinds(query.kinds);
+    if query.limit == 0 || empty_filter_match(query, kinds.as_deref()) {
+        return Ok(AuditPage {
+            items: Vec::new(),
+            next: None,
+        });
+    }
+    let mut select = filtered_select(query, kinds.as_deref());
+    if let Some(visible) = query.visible_spaces {
+        select = select.filter(
+            Condition::any()
+                .add(Column::SpaceId.is_null())
+                .add(Column::SpaceId.in_subquery(visible.clone())),
+        );
+    }
+    if let Some(after) = &query.after {
+        let columns = Expr::tuple([Expr::col(Column::OccurredAt), Expr::col(Column::EventId)]);
+        let values = Expr::tuple([
+            Expr::val(after.occurred_at.fixed_offset()),
+            Expr::val(after.event_id),
+        ]);
+        select = select.filter(columns.lt(values));
+    }
+    let fetch_limit = Ord::min(query.limit, MAX_SQL_LIMIT - 1).saturating_add(1);
+    let mut rows = select
         .order_by_desc(Column::OccurredAt)
         .order_by_desc(Column::EventId)
-        .limit(limit.min(MAX_SQL_LIMIT))
+        .limit(fetch_limit)
         .all(connection)
-        .await?
+        .await?;
+    let page_limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
+    let has_more = rows.len() > page_limit;
+    rows.truncate(page_limit);
+    let items: Vec<AuditEntry> = rows
         .into_iter()
         .map(AuditEntry::try_from)
-        .collect()
+        .collect::<Result<_, _>>()?;
+    let next = has_more
+        .then(|| {
+            items.last().map(|entry| AuditCursor {
+                occurred_at: entry.occurred_at,
+                event_id: entry.event_id,
+            })
+        })
+        .flatten();
+    Ok(AuditPage { items, next })
+}
+
+/// Counts matching entries in spaces outside `query.visible_spaces`.
+pub async fn count_hidden_audit_entries(
+    connection: &impl ConnectionTrait,
+    query: &AuditQuery<'_>,
+) -> Result<HiddenAuditCounts, DbErr> {
+    let Some(visible) = query.visible_spaces else {
+        return Ok(HiddenAuditCounts::default());
+    };
+    let kinds = normalized_kinds(query.kinds);
+    if empty_filter_match(query, kinds.as_deref()) {
+        return Ok(HiddenAuditCounts::default());
+    }
+    let select = filtered_select(query, kinds.as_deref())
+        .filter(Column::SpaceId.is_not_null())
+        .filter(Column::SpaceId.not_in_subquery(visible.clone()));
+    let (events, private_spaces): (i64, i64) = select
+        .select_only()
+        .expr(Func::count(Expr::col(Asterisk)))
+        .expr(Func::count_distinct(Expr::col(Column::SpaceId)))
+        .into_tuple()
+        .one(connection)
+        .await?
+        .unwrap_or((0, 0));
+    Ok(HiddenAuditCounts {
+        events: u64::try_from(Ord::max(events, 0)).unwrap_or(0),
+        private_spaces: u64::try_from(Ord::max(private_spaces, 0)).unwrap_or(0),
+    })
 }
 
 const MAX_SQL_LIMIT: u64 = i64::MAX as u64;
+
+fn filtered_select(query: &AuditQuery<'_>, kinds: Option<&[&str]>) -> Select<Entity> {
+    let mut select = Entity::find().filter(Column::TenantId.eq(query.tenant_id));
+    if let Some(kind) = &query.actor_kind {
+        let value = match kind {
+            ActorKind::Agent => "agent",
+            ActorKind::Person => "person",
+        };
+        select = select.filter(Column::ActorKind.eq(value));
+    }
+    if let Some(Some(person_id)) = query.actor_person_id {
+        select = select.filter(Column::ActorPersonId.eq(person_id));
+    }
+    if let Some(kinds) = kinds {
+        select = select.filter(Column::Kind.is_in(kinds.iter().copied()));
+    }
+    if let Some(from) = query.from {
+        select = select.filter(Column::OccurredAt.gte(from.fixed_offset()));
+    }
+    match query.to {
+        Some(AuditUpperBound::Exclusive(to)) => {
+            select = select.filter(Column::OccurredAt.lt(to.fixed_offset()));
+        }
+        Some(AuditUpperBound::Inclusive(to)) => {
+            select = select.filter(Column::OccurredAt.lte(to.fixed_offset()));
+        }
+        None => {}
+    }
+    select
+}
+
+fn empty_filter_match(query: &AuditQuery<'_>, kinds: Option<&[&str]>) -> bool {
+    matches!(query.actor_person_id, Some(None)) || kinds.is_some_and(<[&str]>::is_empty)
+}
+
+fn normalized_kinds(kinds: Option<&[String]>) -> Option<Vec<&str>> {
+    kinds.map(|values| {
+        values
+            .iter()
+            .map(String::as_str)
+            .filter(|kind| is_possible_kind(kind))
+            .collect()
+    })
+}
+
+pub(crate) fn is_possible_kind(kind: &str) -> bool {
+    !kind.is_empty() && kind.trim() == kind && !kind.contains('\0')
+}
 
 fn json_error(error: serde_json::Error) -> DbErr {
     DbErr::Json(error.to_string())

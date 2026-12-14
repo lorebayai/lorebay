@@ -298,6 +298,12 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             state,
             Surface("profile"),
             Some(WEB_API_SURFACE),
+        ))
+        .merge(gate(
+            lorebay_audit::routes(),
+            state,
+            Surface("audit_log"),
+            Some(WEB_API_SURFACE),
         ));
     if listener == Listener::Internal {
         routes = routes.merge(gate(

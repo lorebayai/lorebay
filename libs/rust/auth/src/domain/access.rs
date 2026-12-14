@@ -315,6 +315,44 @@ pub(super) async fn lock_sponsored_control_links(
     })
 }
 
+/// Reads the caller's active account link and org role inside a transaction without locking.
+pub(crate) async fn read_caller_in_transaction(
+    transaction: &DatabaseTransaction,
+    caller: &lorebay_core::Caller,
+) -> Result<Option<lorebay_core::Caller>, AccessError> {
+    let Some((tenant_id, person_id)) =
+        stored_id(&caller.tenant_id).zip(stored_id(&caller.person_id))
+    else {
+        return Ok(None);
+    };
+    let Some(initial) = AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_person(tenant_id, person_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    refuse_deleted_account(transaction, initial.account_id).await?;
+    let Some((person, role)) = linked_caller_person(
+        transaction,
+        initial.account_id,
+        &caller.tenant_id,
+        caller.tenant_kind,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    if person.id != caller.person_id {
+        return Ok(None);
+    }
+    Ok(Some(lorebay_core::Caller {
+        org_role: role,
+        ..caller.clone()
+    }))
+}
+
 /// Locks the caller's org link inside a write transaction and returns an updated `Caller` with the current `org_role`.
 pub(crate) async fn refresh_caller_in_transaction(
     transaction: &DatabaseTransaction,

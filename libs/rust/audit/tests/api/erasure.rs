@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use lorebay_audit::{AUDIT_CONSUMER, AuditConsumer, AuditEntry, AuditGate, list_audit_entries};
+use lorebay_audit::{AUDIT_CONSUMER, AuditConsumer, AuditEntry, AuditGate};
 use lorebay_core::{
     ChangeConsumer, Event, EventLog, EventWake, Hint, OWNER_AUTHORIZED, RecordRef,
     Scope as LiveScope, keep_moment_facts, register_positions,
@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::helpers::{
     FixedGate, TestDatabase, WAIT, append, audit_facts_through_retention, event, eventually,
-    harbor_names, test_database,
+    harbor_names, tenant_audit_entries, test_database,
 };
 use crate::recording_bus::RecordingBus;
 use crate::stored_gate::StoredGate;
@@ -512,7 +512,7 @@ impl Scenario {
     }
 
     async fn entries(&self, tenant: Uuid) -> Result<Vec<AuditEntry>> {
-        Ok(list_audit_entries(self.fixture.database.connection(), tenant, u64::MAX).await?)
+        tenant_audit_entries(self.fixture.database.connection(), tenant, u64::MAX).await
     }
 
     async fn hints(&self, tenant: Uuid) -> Result<usize> {

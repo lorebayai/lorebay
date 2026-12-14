@@ -579,7 +579,15 @@ async fn audit_notices(db: &TestDatabase, events: &[Event]) -> Result<()> {
         }
     }
     let tenant = events[0].tenant_id.context("notice tenant")?;
-    let entries = lorebay_audit::list_audit_entries(db.database.connection(), tenant, 100).await?;
+    let entries = lorebay_audit::list_audit_entries(
+        db.database.connection(),
+        &lorebay_audit::AuditQuery::builder()
+            .tenant_id(tenant)
+            .limit(100_u64)
+            .build(),
+    )
+    .await?
+    .items;
     assert_eq!(entries.len(), events.len());
     for event in events {
         let entry = entries

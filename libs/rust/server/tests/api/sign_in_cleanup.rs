@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
-use lorebay_audit::list_audit_entries;
+use lorebay_audit::{AuditQuery, list_audit_entries};
 use lorebay_auth::{
     AuthState, OrgTenant, UsersFileAccounts, delete_account, delete_org_tenant,
     remove_expired_credentials,
@@ -1744,7 +1744,15 @@ async fn disconnect_agent(auth: &AuthState, bearer: &str, agent_id: &str) -> Res
 async fn wait_for_member_joined_audit(auth: &AuthState, team_id: Uuid, sid: Uuid) -> Result<Uuid> {
     timeout(Duration::from_secs(10), async {
         loop {
-            let entries = list_audit_entries(auth.database.connection(), team_id, 100).await?;
+            let entries = list_audit_entries(
+                auth.database.connection(),
+                &AuditQuery::builder()
+                    .tenant_id(team_id)
+                    .limit(100_u64)
+                    .build(),
+            )
+            .await?
+            .items;
             if let Some(entry) = entries
                 .into_iter()
                 .find(|entry| entry.kind == "member.joined" && entry.actor_sign_in_id == Some(sid))
@@ -1852,7 +1860,15 @@ async fn verify_after_sweep(auth: &AuthState, seed: &AgentRetentionSeed) -> Resu
                 ),
             )
             .await?;
-            let entries = list_audit_entries(auth.database.connection(), seed.team_id, 100).await?;
+            let entries = list_audit_entries(
+                auth.database.connection(),
+                &AuditQuery::builder()
+                    .tenant_id(seed.team_id)
+                    .limit(100_u64)
+                    .build(),
+            )
+            .await?
+            .items;
             let stale_gone = entries
                 .iter()
                 .all(|entry| entry.event_id != seed.stale_audit_id);
@@ -1901,7 +1917,15 @@ async fn assert_cleanup_clients_and_audit(
     verify_alpha_reconnect_after_link_sweep(auth, bearer, seed, &reconnect_tokens).await?;
     assert_sign_in_status(auth, &seed.sid_younger, StatusCode::OK).await?;
     assert_sign_in_status(auth, &seed.sid_live, StatusCode::OK).await?;
-    let entries = list_audit_entries(auth.database.connection(), seed.team_id, 100).await?;
+    let entries = list_audit_entries(
+        auth.database.connection(),
+        &AuditQuery::builder()
+            .tenant_id(seed.team_id)
+            .limit(100_u64)
+            .build(),
+    )
+    .await?
+    .items;
     let retained = entries
         .iter()
         .find(|entry| entry.event_id == seed.expired_audit_id)
@@ -2242,7 +2266,15 @@ async fn assert_departure_audit_attribution(
     (audit_id, live_audit_id): (Uuid, Uuid),
     (bob_person, bob_live_id, sid_live): (&str, &str, &str),
 ) -> Result<()> {
-    let entries = list_audit_entries(auth.database.connection(), team_id, 100).await?;
+    let entries = list_audit_entries(
+        auth.database.connection(),
+        &AuditQuery::builder()
+            .tenant_id(team_id)
+            .limit(100_u64)
+            .build(),
+    )
+    .await?
+    .items;
     assert!(entries.iter().any(|entry| entry.event_id == audit_id));
     let retained = entries
         .iter()
