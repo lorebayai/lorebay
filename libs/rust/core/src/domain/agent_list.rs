@@ -65,16 +65,24 @@ pub struct AgentCurrentTaskFacts {
 }
 
 /// Per-agent space visibility and `reads_only` facts.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct AgentSpacesSummary {
     pub visible: Vec<AgentSpaceMembership>,
-    pub active_ids: Vec<Uuid>,
+    pub visible_ids: Vec<Uuid>,
     pub private_count: u64,
     pub reads_only: bool,
 }
 
+impl AgentSpacesSummary {
+    pub fn has_active(&self) -> bool {
+        !self.visible.is_empty() || self.private_count > 0
+    }
+}
+
 /// Per-agent active and ended task facts.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct AgentTaskSummary {
     pub current: Option<AgentCurrentTaskFacts>,
     pub active: bool,
@@ -83,7 +91,8 @@ pub struct AgentTaskSummary {
 }
 
 /// Core facts derived for one candidate agent.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct AgentListItemFacts {
     pub spaces: AgentSpacesSummary,
     pub tasks: AgentTaskSummary,
@@ -93,7 +102,8 @@ pub struct AgentListItemFacts {
 }
 
 /// Batched Core facts and resolved filters for `list_agents`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct AgentListFacts {
     pub agents: HashMap<Uuid, AgentListItemFacts>,
     pub sponsors: HashMap<Uuid, String>,
@@ -101,6 +111,8 @@ pub struct AgentListFacts {
     pub resolved_space_ids: Vec<Uuid>,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct SpaceCatalog {
     ids: Vec<Uuid>,
     meta: HashMap<Uuid, (String, String)>,
@@ -108,42 +120,57 @@ struct SpaceCatalog {
     reader_ids: HashSet<Uuid>,
 }
 
-/// Loads space, task, and pending-request facts for `list_agents` under `list_agents` caller policy.
-pub async fn load_agent_list_facts(
+/// Runs `list_agents` caller policy once, prepares candidate inputs inside that read transaction, and loads Core facts.
+pub async fn load_agent_list_facts<T, E>(
     state: &LibraryState,
+    caller: &Caller,
+    prepare: impl AsyncFnOnce(&DatabaseTransaction) -> Result<(T, AgentListFactsRequest), E>,
+) -> Result<(T, AgentListFacts), E>
+where
+    E: From<AgentListError> + From<CallerError> + From<anyhow::Error>,
+{
+    state
+        .run_read(caller, "list_agents", CallTarget::None, async |handle| {
+            handle
+                .check_live_tenant(&caller.tenant_id)
+                .await
+                .map_err(AgentListError::from)?;
+            let tx = handle.transaction();
+            let (prepared, request) = prepare(tx).await?;
+            let facts = load_facts_in_tx(tx, caller, request).await?;
+            Ok((prepared, facts))
+        })
+        .await
+}
+
+async fn load_facts_in_tx(
+    tx: &DatabaseTransaction,
     caller: &Caller,
     request: AgentListFactsRequest,
 ) -> Result<AgentListFacts, AgentListError> {
-    state
-        .run_read(caller, "list_agents", CallTarget::None, async |handle| {
-            handle.check_live_tenant(&caller.tenant_id).await?;
-            let tx = handle.transaction();
-            let reader_person_id = require_stored_id(caller.person_id())?;
-            let catalog = load_space_catalog(tx, caller, reader_person_id).await?;
-            let resolved_sponsor =
-                resolve_sponsor_filter(tx, &caller.tenant_id, request.sponsor_filter.as_deref())
-                    .await?;
-            let resolved_space_ids = resolve_space_filters(
-                tx,
-                &caller.tenant_id,
-                &catalog.reader_ids,
-                &request.space_filters,
-            )
-            .await?;
-            let sponsors = load_sponsor_names(tx, &caller.tenant_id, &request.sponsor_ids).await?;
-            let agents = if request.agent_ids.is_empty() || catalog.ids.is_empty() {
-                HashMap::new()
-            } else {
-                collect_agent_facts(tx, &catalog, &request.agent_ids).await?
-            };
-            Ok(AgentListFacts {
-                agents,
-                sponsors,
-                resolved_sponsor,
-                resolved_space_ids,
-            })
-        })
-        .await
+    let reader_person_id = require_stored_id(caller.person_id())?;
+    let catalog = load_space_catalog(tx, caller, reader_person_id).await?;
+    let resolved_sponsor =
+        resolve_sponsor_filter(tx, &caller.tenant_id, request.sponsor_filter.as_deref()).await?;
+    let resolved_space_ids = resolve_space_filters(
+        tx,
+        &caller.tenant_id,
+        &catalog.reader_ids,
+        &request.space_filters,
+    )
+    .await?;
+    let sponsors = load_sponsor_names(tx, &caller.tenant_id, &request.sponsor_ids).await?;
+    let agents = if request.agent_ids.is_empty() || catalog.ids.is_empty() {
+        HashMap::new()
+    } else {
+        collect_agent_facts(tx, &catalog, &request.agent_ids).await?
+    };
+    Ok(AgentListFacts {
+        agents,
+        sponsors,
+        resolved_sponsor,
+        resolved_space_ids,
+    })
 }
 
 async fn load_space_catalog(
@@ -176,13 +203,9 @@ async fn load_space_catalog(
     let reader_members = MemberRepository::builder()
         .connection(tx)
         .build()
-        .memberships(caller.person_id(), None, None)
+        .by_spaces_and_account(&ids, caller.person_id())
         .await?;
-    let reader_ids = reader_members
-        .into_iter()
-        .map(|row| row.space_id)
-        .filter(|id| meta.contains_key(id))
-        .collect();
+    let reader_ids = reader_members.into_iter().map(|row| row.space_id).collect();
     Ok(SpaceCatalog {
         ids,
         meta,
@@ -226,17 +249,20 @@ async fn resolve_space_filters(
             invalid_filter("space", "Choose a space you belong to.")
         })?;
     }
+    let mut unique_tokens = tokens.to_vec();
+    unique_tokens.sort_unstable();
+    unique_tokens.dedup();
     let slug_rows = SpaceSlugRepository::builder()
         .connection(tx)
         .build()
-        .by_slugs(tenant_id, tokens)
+        .by_slugs(tenant_id, &unique_tokens)
         .await?;
     let slug_map: HashMap<String, Uuid> = slug_rows
         .into_iter()
         .map(|row| (row.slug, row.space_id))
         .collect();
-    let mut resolved = Vec::with_capacity(tokens.len());
-    for token in tokens {
+    let mut resolved = Vec::with_capacity(unique_tokens.len());
+    for token in &unique_tokens {
         let space_id = stored_id(token)
             .filter(|id| reader_ids.contains(id))
             .or_else(|| {
@@ -305,7 +331,6 @@ async fn apply_membership_facts(
         .into_iter()
         .map(|row| ((row.space_id, row.account_id), row.role))
         .collect();
-    let mut all_viewer: HashMap<Uuid, bool> = HashMap::new();
     for row in agent_members {
         let Some(agent_id) = row.agent_id else {
             continue;
@@ -314,15 +339,10 @@ async fn apply_membership_facts(
             continue;
         };
         let role = effective_agent_role(&row, sponsor_role)?;
-        let viewer = role == SpaceRole::Viewer;
-        all_viewer
-            .entry(agent_id)
-            .and_modify(|prev| *prev = *prev && viewer)
-            .or_insert(viewer);
         let entry = facts.entry(agent_id).or_default();
-        entry.spaces.active_ids.push(row.space_id);
         if catalog.reader_ids.contains(&row.space_id) {
             let (slug, name) = catalog.meta.get(&row.space_id).cloned().unwrap_or_default();
+            entry.spaces.visible_ids.push(row.space_id);
             entry.spaces.visible.push(AgentSpaceMembership {
                 id: row.space_id.to_string(),
                 slug,
@@ -333,14 +353,17 @@ async fn apply_membership_facts(
             entry.spaces.private_count += 1;
         }
     }
-    for (agent_id, is_reads_only) in all_viewer {
-        if let Some(entry) = facts.get_mut(&agent_id) {
-            entry.spaces.reads_only = !entry.spaces.active_ids.is_empty() && is_reads_only;
-            entry
+    for entry in facts.values_mut() {
+        entry
+            .spaces
+            .visible
+            .sort_by(|a, b| a.slug.cmp(&b.slug).then_with(|| a.id.cmp(&b.id)));
+        entry.spaces.reads_only = !entry.spaces.visible.is_empty()
+            && entry
                 .spaces
                 .visible
-                .sort_by(|a, b| a.slug.cmp(&b.slug).then_with(|| a.id.cmp(&b.id)));
-        }
+                .iter()
+                .all(|space| space.role == SpaceRole::Viewer);
     }
     Ok(())
 }
@@ -367,7 +390,7 @@ async fn apply_task_facts(
     let agent_set: HashSet<Uuid> = agent_ids.iter().copied().collect();
     let waiting_requests =
         apply_open_tasks(&task_repo, catalog, (agent_ids, &agent_set), facts).await?;
-    apply_ended_tasks(&task_repo, catalog, (agent_ids, &agent_set), facts).await?;
+    apply_ended_tasks(&task_repo, catalog, agent_ids, facts).await?;
     Ok(waiting_requests)
 }
 
@@ -428,7 +451,7 @@ async fn apply_open_tasks<C: sea_orm::ConnectionTrait>(
 async fn apply_ended_tasks<C: sea_orm::ConnectionTrait>(
     task_repo: &TaskRepository<'_, C>,
     catalog: &SpaceCatalog,
-    (agent_ids, agent_set): (&[Uuid], &HashSet<Uuid>),
+    agent_ids: &[Uuid],
     facts: &mut HashMap<Uuid, AgentListItemFacts>,
 ) -> Result<(), AgentListError> {
     let ended_tasks = task_repo.ended_for_agents(agent_ids, &catalog.ids).await?;
@@ -437,9 +460,6 @@ async fn apply_ended_tasks<C: sea_orm::ConnectionTrait>(
         let (Some(agent_id), Some(ended_at)) = (agent_id, ended_at) else {
             continue;
         };
-        if !agent_set.contains(&agent_id) {
-            continue;
-        }
         let ended_ms = wire_time(ended_at);
         let replace = best_ended
             .get(&agent_id)
@@ -480,13 +500,11 @@ async fn apply_request_facts(
         let entry = facts.entry(agent_id).or_default();
         if row.kind == "agent_join" {
             entry.pending_join_approval = true;
-        } else if row.kind == "knowledge" {
-            if row.waits_on == Some(catalog.reader_id) && catalog.reader_ids.contains(&row.space_id)
-            {
-                entry.waiting_on_you = true;
-            } else {
-                entry.waiting_on = true;
-            }
+        } else if row.kind == "knowledge"
+            && row.waits_on == Some(catalog.reader_id)
+            && catalog.reader_ids.contains(&row.space_id)
+        {
+            entry.waiting_on_you = true;
         }
     }
     for (agent_id, request_id) in task_waiting_requests {
@@ -495,7 +513,10 @@ async fn apply_request_facts(
             if row.waits_on == Some(catalog.reader_id) && catalog.reader_ids.contains(&row.space_id)
             {
                 entry.waiting_on_you = true;
-            } else {
+            } else if row
+                .waits_on
+                .is_some_and(|person| person != catalog.reader_id)
+            {
                 entry.waiting_on = true;
             }
         }

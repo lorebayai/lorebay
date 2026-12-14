@@ -59,6 +59,7 @@ async fn default_release_set_holds_released_surfaces() {
         .collect::<BTreeMap<_, _>>();
     assert_eq!(actual, expected);
     for overrides in [
+        json!({"figures": true}),
         json!({"previews": true}),
         json!({"rich_previews": true}),
         json!({"previews": true, "rich_previews": true}),

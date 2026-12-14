@@ -231,7 +231,8 @@ impl From<lorebay_core::AgentAdmission> for AdmissionResponse {
     }
 }
 
-#[derive(Clone, Debug, Default, IntoParams)]
+#[derive(Clone, Debug, Default, IntoParams, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 #[into_params(parameter_in = Query)]
 pub(crate) struct ListAgentsQuery {
     #[param(required = false)]
@@ -246,7 +247,7 @@ pub(crate) struct ListAgentsQuery {
     #[param(required = false, style = Form, explode = true)]
     space: Vec<String>,
     q: Option<String>,
-    #[param(value_type = Option<AgentSort>)]
+    #[param(inline, value_type = Option<AgentSort>)]
     sort: Option<String>,
 }
 
