@@ -892,15 +892,18 @@ async fn earlier_task(auth: &AuthState, owner: &Caller, author: &Caller) -> Resu
         auth,
         author,
         lorebay_auth::JoinSpaceInput {
-            name: author
-                .agent
-                .as_ref()
-                .context("selected agent")?
-                .name
-                .clone(),
+            name: Some(
+                author
+                    .agent
+                    .as_ref()
+                    .context("selected agent")?
+                    .name
+                    .clone(),
+            ),
             join_code: prompt.join_code,
             target_space: None,
             rename_of: None,
+            new_agent: false,
         },
         None,
     )

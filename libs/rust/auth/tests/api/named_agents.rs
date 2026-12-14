@@ -184,10 +184,11 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
             &auth,
             &caller,
             JoinSpaceInput {
-                name: "Alpha renamed".into(),
+                name: Some("Alpha renamed".into()),
                 join_code: prompt.join_code,
                 target_space: Some(prompt.space.id),
                 rename_of: None,
+                new_agent: false,
             },
             None,
         )
@@ -1803,10 +1804,11 @@ async fn assert_agent_space_creation_and_locks(
             auth,
             &renamed_caller,
             JoinSpaceInput {
-                name: "Bob renamed".into(),
+                name: Some("Bob renamed".into()),
                 join_code: prompt.join_code.clone(),
                 target_space: Some(prompt.space.id.clone()),
                 rename_of: Some(bob_agent_id.clone()),
+                new_agent: false,
             },
             None,
         )
@@ -3080,10 +3082,11 @@ async fn rename_avoids_person_locks(
         .state_with_policy(Arc::new(JoinHold(host.person_id, None)))?
         .library;
     let input = JoinSpaceInput {
-        name: "Renamed racer".into(),
+        name: Some("Renamed racer".into()),
         join_code: prompt.join_code.clone(),
         target_space: Some(prompt.space.id.clone()),
         rename_of: Some(agent.into()),
+        new_agent: false,
     };
     let worker =
         tokio::spawn(
@@ -3129,10 +3132,11 @@ async fn rename_avoids_person_locks(
         auth,
         &caller,
         JoinSpaceInput {
-            name: "Rename racer".into(),
+            name: Some("Rename racer".into()),
             join_code: prompt.join_code.clone(),
             target_space: Some(prompt.space.id.clone()),
             rename_of: Some(agent.into()),
+            new_agent: false,
         },
         None,
     )
@@ -3153,10 +3157,11 @@ async fn removed_membership_refuses_rename(
 ) -> Result<()> {
     let caller = agent_caller(auth, token(tool)?).await?;
     let input = JoinSpaceInput {
-        name: name.into(),
+        name: Some(name.into()),
         join_code: prompt.join_code.clone(),
         target_space: Some(prompt.space.id.clone()),
         rename_of: Some(agent.into()),
+        new_agent: false,
     };
     let result = if let Some(observer) = &db.observer {
         let held = super::helpers::hold_row(
@@ -3280,10 +3285,11 @@ async fn host_departure_serializes_join(
             &worker_auth,
             &caller,
             JoinSpaceInput {
-                name: "Host racer".into(),
+                name: Some("Host racer".into()),
                 join_code: prompt.join_code,
                 target_space: None,
                 rename_of: None,
+                new_agent: false,
             },
             None,
         )
@@ -3618,10 +3624,11 @@ async fn raced_joins(
         agent_caller(auth, token(second)?).await?,
     );
     let input = JoinSpaceInput {
-        name: "Alpha".into(),
+        name: Some("Alpha".into()),
         join_code: prompt.join_code.clone(),
         target_space: None,
         rename_of: None,
+        new_agent: false,
     };
     let other = input.clone();
     super::tokens::race_with_parent_lock(

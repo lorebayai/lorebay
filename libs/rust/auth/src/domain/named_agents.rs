@@ -6,7 +6,7 @@ use aws_lc_rs::rand;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller,
     CallerError, CreatedAgentSpace, NewSpace, SpaceError, TenantError, Write, WriteOperation,
-    admit_named_agent, create_begun_space_for_agent, read_space, rename_agent_memberships,
+    admit_named_agent, and_list, create_begun_space_for_agent, read_space, rename_agent_memberships,
     space_address, space_for_join,
 };
 use lorebay_http::{
@@ -70,8 +70,12 @@ pub enum NamedAgentError {
     NameTaken,
     #[error("The agent or consent request was not found.")]
     NotFound,
+    #[error("{0}")]
+    NotNamed(String),
     #[error("An agent's last non-shared usable connection cannot be disconnected.")]
     OnlyOne,
+    #[error("{0}")]
+    SignInHasAgent(String),
     #[error(transparent)]
     Space(#[from] lorebay_core::SpaceAccessError),
     #[error(transparent)]
@@ -148,7 +152,8 @@ impl From<lorebay_core::PersonRequestError> for NamedAgentError {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct JoinSpaceInput {
-    pub name: String,
+    #[builder(default, setter(strip_option))]
+    pub name: Option<String>,
     #[serde(rename = "code")]
     pub join_code: String,
     #[serde(skip_serializing)]
@@ -156,6 +161,9 @@ pub struct JoinSpaceInput {
     pub target_space: Option<String>,
     #[builder(default = None)]
     pub rename_of: Option<String>,
+    #[builder(default = false)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub new_agent: bool,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -259,14 +267,70 @@ pub async fn join_space(
     input: JoinSpaceInput,
     keyed: Option<KeyedWrite>,
 ) -> Result<NamedJoin, NamedAgentError> {
-    validate_agent_name(&input.name)
-        .map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
-    let notice = departure_for_join(state, caller, &input.name, input.rename_of.as_deref()).await?;
+    let JoinSpaceInput {
+        name,
+        join_code,
+        target_space,
+        rename_of,
+        new_agent,
+    } = input;
+    let name = match name {
+        Some(name) => name,
+        None if rename_of.is_some() => {
+            return Err(NamedAgentError::InvalidName(
+                "Send the new name with rename_of.".into(),
+            ));
+        }
+        None if new_agent => {
+            return Err(NamedAgentError::InvalidName(
+                "Send the new agent's name with new_agent.".into(),
+            ));
+        }
+        None => carried_join_name(state, caller).await?,
+    };
+    validate_agent_name(&name).map_err(|error| NamedAgentError::InvalidName(error.to_string()))?;
+    let notice = departure_for_join(state, caller, &name, rename_of.as_deref()).await?;
+    let input = NamedJoinInput {
+        name,
+        join_code,
+        target_space,
+        rename_of,
+        new_agent,
+    };
     let mut answer = join_with_code(state, caller, input, keyed)
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
     answer.notice = notice.map(|notice| notice.sentence);
     Ok(answer)
+}
+
+async fn carried_join_name(
+    state: &AuthState,
+    caller: &AgentCaller,
+) -> Result<String, NamedAgentError> {
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let connection = require_stored_id(&caller.agent_sign_in_id)?;
+    let transaction = lorebay_database::begin_read(state.database.connection()).await?;
+    let carried = carried_agents(&transaction, tenant, connection).await?;
+    transaction.commit().await?;
+    match carried.as_slice() {
+        [agent] => Ok(agent.name.clone()),
+        [] => Err(NamedAgentError::NotNamed(
+            "Choose a name for your agent and join again with that name.".into(),
+        )),
+        agents => Err(NamedAgentError::NotNamed(format!(
+            "This tool is connected as {}; say which one you are.",
+            carried_name_list(agents)
+        ))),
+    }
+}
+
+fn carried_name_list(carried: &[agent::Model]) -> String {
+    let names = carried
+        .iter()
+        .map(|agent| agent.name.clone())
+        .collect::<Vec<_>>();
+    and_list(&names)
 }
 
 pub(super) fn departure_error(
@@ -285,7 +349,7 @@ pub(super) fn departure_error(
 async fn join_with_code(
     state: &AuthState,
     caller: &AgentCaller,
-    input: JoinSpaceInput,
+    input: NamedJoinInput,
     keyed: Option<KeyedWrite>,
 ) -> Result<NamedJoin, NamedAgentError> {
     let transaction = state.database.begin_write().await?;
@@ -1010,7 +1074,7 @@ async fn hand_off_allowance(
     write: &mut Write<'_>,
     agent_caller: &AgentCaller,
     discovered: &consent_hand_off::Model,
-    join_input: &JoinSpaceInput,
+    join_input: &NamedJoinInput,
     decision: AuthorizationDecision,
 ) -> Result<Allowance, HandOffDecisionError> {
     let library_caller = VerifiedCaller::Agent(agent_caller.clone()).library_caller();
@@ -1268,9 +1332,19 @@ const HAND_OFF_TOKEN_LENGTH: usize = 8;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+struct NamedJoinInput {
+    name: String,
+    join_code: String,
+    target_space: Option<String>,
+    rename_of: Option<String>,
+    new_agent: bool,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct JoinIntent {
     graph_changed: bool,
-    input: JoinSpaceInput,
+    input: NamedJoinInput,
     allowance: Allowance,
     now: i64,
 }
@@ -1305,7 +1379,7 @@ async fn run_join(
     write: &mut Write<'_>,
     state: &AuthState,
     caller: &AgentCaller,
-    (space, input): (&str, JoinSpaceInput),
+    (space, input): (&str, NamedJoinInput),
     keyed: Option<&KeyedWrite>,
 ) -> Result<JoinAttempt, NamedAgentError> {
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
@@ -1657,7 +1731,7 @@ async fn prepare_hand_off(
     transaction: &DatabaseTransaction,
     person: &PersonCaller,
     discovered: &consent_hand_off::Model,
-) -> Result<(AgentCaller, JoinSpaceInput), NamedAgentError> {
+) -> Result<(AgentCaller, NamedJoinInput), NamedAgentError> {
     let connection = AgentSignInRepository::builder()
         .connection(transaction)
         .build()
@@ -1671,11 +1745,12 @@ async fn prepare_hand_off(
         &discovered.space_id.to_string(),
     )
     .await?;
-    let input = JoinSpaceInput {
+    let input = NamedJoinInput {
         name: discovered.name.clone(),
         join_code: code,
         target_space: Some(discovered.space_id.to_string()),
         rename_of: None,
+        new_agent: false,
     };
     Ok((agent_caller, input))
 }
@@ -1799,7 +1874,7 @@ async fn finish_join(
         return continue_named_join(write, caller, named, (connection, &carried), intent).await;
     }
     if !carried.is_empty() {
-        return hand_off(write, caller, intent, None, "second_agent").await;
+        return hand_off_second_agent(write, caller, intent, None, &carried).await;
     }
     let named = create_named_agent(
         write.transaction(),
@@ -1888,7 +1963,7 @@ async fn continue_named_join(
         if carried.is_empty() {
             return attach_and_admit(write, caller, named, intent).await;
         }
-        return hand_off(write, caller, intent, Some(named.id), "second_agent").await;
+        return hand_off_second_agent(write, caller, intent, Some(named.id), carried).await;
     }
     if connection.last_refused_name.as_deref() != Some(intent.input.name.as_str()) {
         let mut connection = connection.clone().into_active_model();
@@ -1902,6 +1977,32 @@ async fn continue_named_join(
         return Ok(JoinAttempt::NameTaken);
     }
     hand_off(write, caller, intent, Some(named.id), "second_sign_in").await
+}
+
+async fn hand_off_second_agent(
+    write: &mut Write<'_>,
+    caller: &AgentCaller,
+    intent: JoinIntent,
+    agent: Option<Uuid>,
+    carried: &[agent::Model],
+) -> Result<JoinAttempt, NamedAgentError> {
+    if intent.input.new_agent {
+        return hand_off(write, caller, intent, agent, "second_agent").await;
+    }
+    let name = &intent.input.name;
+    let detail = match carried {
+        [agent] => {
+            let existing = &agent.name;
+            format!(
+                "This tool is connected as {existing}. Join as {existing}, or confirm a second agent named {name}."
+            )
+        }
+        agents => format!(
+            "This tool is connected as {}. Join as one of them, or confirm another agent named {name}.",
+            carried_name_list(agents)
+        ),
+    };
+    Err(NamedAgentError::SignInHasAgent(detail))
 }
 
 async fn create_named_agent(

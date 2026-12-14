@@ -54,9 +54,11 @@ pub(crate) struct ControlRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct JoinRequest {
-    name: String,
+    name: Option<String>,
     code: String,
     rename_of: Option<String>,
+    #[serde(default)]
+    new_agent: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
@@ -505,6 +507,7 @@ pub(crate) async fn join(
         join_code: request.code,
         target_space: Some(target.id.clone()),
         rename_of: request.rename_of,
+        new_agent: request.new_agent,
     };
     let keyed = key
         .map(|key| {
@@ -602,7 +605,9 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
         }
         NamedAgentError::NameTaken => ("agent.name_taken", 409, 1),
         NamedAgentError::NotFound => return not_found_problem().into(),
+        NamedAgentError::NotNamed(_) => ("agent.not_named", 422, 2),
         NamedAgentError::OnlyOne => ("agent_sign_in.only_one", 409, 1),
+        NamedAgentError::SignInHasAgent(_) => ("agent.sign_in_has_agent", 409, 1),
         NamedAgentError::SponsorRequired => {
             return lorebay_core::CallerError::PersonRequired.into();
         }
