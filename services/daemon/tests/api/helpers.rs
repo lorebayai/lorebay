@@ -30,9 +30,23 @@ pub async fn assert_invalid_cursor_times(
     value: impl Fn(i64) -> String,
 ) {
     let decoded = String::from_utf8(URL_SAFE_NO_PAD.decode(cursor).unwrap()).unwrap();
-    let (binding, _) = decoded.rsplit_once('\n').unwrap();
+    let parts: Vec<&str> = decoded.splitn(4, '\n').collect();
+    assert_eq!(
+        parts.len(),
+        4,
+        "expected 4-line keyset cursor, got: {decoded}"
+    );
+    let prefix = format!("{}\n{}\n{}", parts[0], parts[1], parts[2]);
+    let tag = &parts[3][..1];
+    let control = URL_SAFE_NO_PAD.encode(format!("{prefix}\n{tag}{}", value(1_700_000_000_000)));
+    assert_eq!(
+        list_response(path, server, tokens, &[("cursor", &control)])
+            .await
+            .status(),
+        StatusCode::OK
+    );
     for time in [-1, 253_402_300_800_000, i64::MAX] {
-        let forged = URL_SAFE_NO_PAD.encode(format!("{binding}\n{}", value(time)));
+        let forged = URL_SAFE_NO_PAD.encode(format!("{prefix}\n{tag}{}", value(time)));
         assert_problem(
             list_response(path, server, tokens, &[("cursor", &forged)]).await,
             StatusCode::UNPROCESSABLE_ENTITY,

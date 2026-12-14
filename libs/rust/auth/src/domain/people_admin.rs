@@ -218,6 +218,7 @@ impl WriteContext {
                 agent_sign_in_id: None,
                 tenant_id: caller.tenant_id.clone(),
                 tenant_kind: caller.tenant_kind,
+                channel: Some(lorebay_core::ActorChannel::WebApi),
             },
             actor_account_id: require_stored_id(&caller.account_id)?,
             actor_person_id: require_stored_id(&caller.person_id)?,

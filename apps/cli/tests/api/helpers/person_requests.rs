@@ -446,7 +446,7 @@ pub async fn assert_empty_person_request_search(server: &Server, space: &str) {
 }
 
 pub async fn propose_rollback(server: &Server, space: &str, target: &str) -> (Value, Value) {
-    let old = server
+    let prior = server
         .run_as(
             SECOND_USERNAME,
             &[
@@ -461,8 +461,8 @@ pub async fn propose_rollback(server: &Server, space: &str, target: &str) -> (Va
             ],
         )
         .await;
-    assert_success(&old);
-    let old = body(&old).clone();
+    assert_success(&prior);
+    let prior = body(&prior).clone();
     let output = server
         .run_as(
             SECOND_USERNAME,
@@ -473,9 +473,9 @@ pub async fn propose_rollback(server: &Server, space: &str, target: &str) -> (Va
                 "--space",
                 space,
                 "--summary",
-                old["summary"].as_str().unwrap(),
+                prior["summary"].as_str().unwrap(),
                 "--content",
-                old["content"].as_str().unwrap(),
+                prior["content"].as_str().unwrap(),
                 "--json",
             ],
         )
@@ -493,7 +493,7 @@ pub async fn propose_rollback(server: &Server, space: &str, target: &str) -> (Va
         show_person_request(server, space, &request_key(1)).await,
         person_request
     );
-    (old, person_request)
+    (prior, person_request)
 }
 
 async fn assert_person_request_file_limits(

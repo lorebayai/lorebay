@@ -340,14 +340,14 @@ pub async fn assert_key_deletion(server: &Server, space: &str) {
     );
 }
 
-pub async fn assert_old_knowledge_version(
+pub async fn assert_prior_knowledge_version(
     server: &Server,
     space: &str,
     original: Value,
     changed: Value,
 ) {
     let key = knowledge_key(1);
-    let old = server
+    let prior = server
         .run(&[
             "knowledge",
             "show",
@@ -358,9 +358,9 @@ pub async fn assert_old_knowledge_version(
             "1",
         ])
         .await;
-    assert_success(&old);
-    assert!(old.stderr.is_empty());
-    let text = String::from_utf8(old.stdout).unwrap();
+    assert_success(&prior);
+    assert!(prior.stderr.is_empty());
+    let text = String::from_utf8(prior.stdout).unwrap();
     assert!(text.contains("Summary: Old\\n\\t\\u{1b}[31m\n"));
     assert!(text.contains("Content: # Old\n\t**raw**\\r\\u{1b}[31m\n"));
     assert!(!text.contains('\u{1b}'));

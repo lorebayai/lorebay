@@ -228,7 +228,6 @@ pub fn server_timeout() -> Problem {
     Problem::builder().code(SERVER_TIMEOUT).detail("").build()
 }
 
-// TODO(#359): every router renders its problems here, and the old problem bodies go.
 /// Renders every `ProblemResponse` a route of `router` answers as a problem document.
 pub fn apply_problems<S: Clone + Send + Sync + 'static>(
     router: Router<S>,
@@ -246,7 +245,7 @@ pub struct ProblemNotice(pub String);
 
 /// Prepends `notice` once to `problem.detail` at final rendering.
 pub fn prepend_problem_notice(problem: &mut Problem, notice: &str) {
-    if !notice.is_empty() {
+    if !notice.is_empty() && problem.detail != notice && !problem.detail.starts_with(notice) {
         problem.detail = if problem.detail.is_empty() {
             notice.to_owned()
         } else {

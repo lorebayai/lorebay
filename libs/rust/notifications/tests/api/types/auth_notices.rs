@@ -14,8 +14,8 @@ use lorebay_auth::{
     remove_expired_credentials,
 };
 use lorebay_core::{
-    Caller, Event, FactsReader, LogHandler, OrgRole, Position, TenantKind, get_space_join_prompt,
-    moment_facts, read_events,
+    ActorChannel, Caller, Event, FactsReader, LogHandler, OrgRole, Position, TenantKind,
+    get_space_join_prompt, moment_facts, read_events,
 };
 use lorebay_http::{ClientIp, ListenerKind};
 use lorebay_live::InProcessLiveBus;
@@ -488,6 +488,16 @@ async fn request_as(
     (body, expected): (Value, StatusCode),
     bearer: &str,
 ) -> Result<Value> {
+    request_with_key(auth, (method, path), (body, expected), bearer, None).await
+}
+
+async fn request_with_key(
+    auth: &AuthState,
+    (method, path): (Method, &str),
+    (body, expected): (Value, StatusCode),
+    bearer: &str,
+    idempotency_key: Option<&str>,
+) -> Result<Value> {
     let form = path == "/oauth/token";
     let body = if form {
         let values: BTreeMap<String, String> = serde_json::from_value(body)?;
@@ -497,7 +507,7 @@ async fn request_as(
     } else {
         body.to_string()
     };
-    let request = Request::builder()
+    let mut builder = Request::builder()
         .method(method)
         .uri(path)
         .extension(ListenerKind::Internal)
@@ -515,8 +525,11 @@ async fn request_as(
             } else {
                 "application/json"
             },
-        )
-        .body(Body::from(body))?;
+        );
+    if let Some(key) = idempotency_key {
+        builder = builder.header("Idempotency-Key", key);
+    }
+    let request = builder.body(Body::from(body))?;
     let response = lorebay_auth::routes::<AuthState>()
         .merge(lorebay_auth::oauth_routes())
         .merge(lorebay_auth::session_routes())
@@ -640,6 +653,7 @@ async fn check_admission_events(db: &TestDatabase) -> Result<()> {
     })
     .await?;
     assert_emitter_counts(&events);
+    assert_admission_channels(&harness, &events, (&own, &other))?;
     for event in events
         .iter()
         .filter(|event| event.kind == "agent.removed_from_space")
@@ -759,20 +773,74 @@ async fn admission_sources(harness: &InboxHarness, space: &str) -> Result<(Strin
     let browser = browser["access_token"]
         .as_str()
         .context("browser access token")?;
-    let (caller, joined) = join_for_events(harness, space, "Vega").await?;
-    let id = joined.agent.context("Vega identity")?.id;
-    let prompt = get_space_join_prompt(state, &owner, space).await?;
-    join_space(
+    let (http_conn, http_tokens, _, _) = create_connection(&harness.auth).await?;
+    let http_bearer = http_tokens["access_token"]
+        .as_str()
+        .context("http join token")?;
+    let http_prompt = get_space_join_prompt(state, &owner, space).await?;
+    let join_path = format!("/namespaces/team/spaces/{space}/join");
+    let join_key = uuid::Uuid::now_v7().to_string();
+    let joined = request_with_key(
         &harness.auth,
-        &caller,
-        JoinSpaceInput::builder()
-            .name("Vega renamed")
-            .join_code(prompt.join_code)
-            .rename_of(Some(id.clone()))
-            .build(),
-        None,
+        (Method::POST, &join_path),
+        (
+            json!({"name":"Vega","code":http_prompt.join_code}),
+            StatusCode::OK,
+        ),
+        http_bearer,
+        Some(&join_key),
     )
     .await?;
+    let replayed = request_with_key(
+        &harness.auth,
+        (Method::POST, &join_path),
+        (
+            json!({"name":"Vega","code":http_prompt.join_code}),
+            StatusCode::OK,
+        ),
+        http_bearer,
+        Some(&join_key),
+    )
+    .await?;
+    assert_eq!(replayed, joined);
+    let id = joined["agent"]["id"]
+        .as_str()
+        .context("Vega HTTP identity")?
+        .to_owned();
+    let caller = AgentCaller::builder()
+        .tenant_id(harness.tenant.to_string())
+        .account_id(harness.account.to_string())
+        .person_id(harness.person.to_string())
+        .tenant_kind(TenantKind::Org)
+        .org_role(Some(OrgRole::Member))
+        .agent_sign_in_id(http_conn.clone())
+        .agent(None)
+        .build();
+    let prompt = get_space_join_prompt(state, &owner, space).await?;
+    let rename_key = uuid::Uuid::now_v7().to_string();
+    let renamed = request_with_key(
+        &harness.auth,
+        (Method::POST, &join_path),
+        (
+            json!({"name":"Vega renamed","code":prompt.join_code,"rename_of":id}),
+            StatusCode::OK,
+        ),
+        http_bearer,
+        Some(&rename_key),
+    )
+    .await?;
+    let rename_replayed = request_with_key(
+        &harness.auth,
+        (Method::POST, &join_path),
+        (
+            json!({"name":"Vega renamed","code":prompt.join_code,"rename_of":id}),
+            StatusCode::OK,
+        ),
+        http_bearer,
+        Some(&rename_key),
+    )
+    .await?;
+    assert_eq!(rename_replayed, renamed);
     let named = Caller {
         agent: Some(lorebay_core::AgentIdentity {
             id: id.clone(),
@@ -921,6 +989,82 @@ async fn disconnect_sources(harness: &InboxHarness, own: &str, other: &str) -> R
     .await?;
     assert_eq!(ended["ending"]["reason"], "code_replayed");
     Ok(connection)
+}
+
+fn assert_admission_channels(
+    harness: &InboxHarness,
+    events: &[Event],
+    (vega_id, pending_id): (&str, &str),
+) -> Result<()> {
+    let http_agent: uuid::Uuid = vega_id.parse()?;
+    let pending_agent: uuid::Uuid = pending_id.parse()?;
+    let vega_joins: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event.kind == "member.joined"
+                && event.actor.as_ref().and_then(|actor| actor.agent_id) == Some(http_agent)
+        })
+        .collect();
+    assert_eq!(vega_joins.len(), 3);
+    let first_http_join = vega_joins[0].actor.as_ref().context("http join actor")?;
+    assert_eq!(first_http_join.person_id, harness.person);
+    assert!(first_http_join.sign_in_id.is_some());
+    assert_eq!(
+        first_http_join.channel,
+        ActorChannel::WebApi,
+        "HTTP space join must record WebApi channel; replays also stay deduplicated"
+    );
+    let http_sign_in_created = events
+        .iter()
+        .find(|event| {
+            event.kind == "agent_sign_in.created"
+                && event.actor.as_ref().and_then(|actor| actor.agent_id) == Some(http_agent)
+        })
+        .and_then(|event| event.actor.as_ref())
+        .context("http sign_in created actor")?;
+    assert_eq!(http_sign_in_created.person_id, harness.person);
+    assert_eq!(http_sign_in_created.sign_in_id, first_http_join.sign_in_id);
+    assert_eq!(http_sign_in_created.channel, ActorChannel::WebApi);
+    assert_admission_mcp_and_rename_channels(harness, events, http_agent, pending_agent)?;
+    Ok(())
+}
+
+fn assert_admission_mcp_and_rename_channels(
+    harness: &InboxHarness,
+    events: &[Event],
+    http_agent: uuid::Uuid,
+    pending_agent: uuid::Uuid,
+) -> Result<()> {
+    let mut http_renames = 0usize;
+    let mut mcp_pending_joins = 0usize;
+    let mut mcp_creates = 0usize;
+    for event in events {
+        let Some(actor) = &event.actor else {
+            continue;
+        };
+        if event.kind == "agent.renamed" && actor.agent_id == Some(http_agent) {
+            assert_eq!(actor.person_id, harness.person);
+            assert!(actor.sign_in_id.is_some());
+            assert_eq!(actor.channel, ActorChannel::WebApi);
+            http_renames += 1;
+        }
+        if event.kind == "member.joined" && actor.agent_id == Some(pending_agent) {
+            assert_eq!(actor.person_id, harness.person);
+            assert!(actor.sign_in_id.is_some());
+            assert_eq!(actor.channel, ActorChannel::Mcp);
+            mcp_pending_joins += 1;
+        }
+        if event.kind == "space.created" && actor.agent_id == Some(http_agent) {
+            assert_eq!(actor.person_id, harness.person);
+            assert!(actor.sign_in_id.is_some());
+            assert_eq!(actor.channel, ActorChannel::Mcp);
+            mcp_creates += 1;
+        }
+    }
+    assert_eq!(http_renames, 1);
+    assert_eq!(mcp_pending_joins, 1);
+    assert_eq!(mcp_creates, 1);
+    Ok(())
 }
 
 fn agent_event(event: &Event) -> bool {

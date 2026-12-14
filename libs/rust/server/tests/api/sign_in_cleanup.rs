@@ -1353,11 +1353,11 @@ fn epoch_time() -> Result<DateTimeWithTimeZone> {
     Ok("1970-01-01T00:00:00+00:00".parse()?)
 }
 
-pub(super) async fn age_rotated_at(auth: &AuthState, old_refresh: &str) -> Result<()> {
+pub(super) async fn age_rotated_at(auth: &AuthState, prior_refresh: &str) -> Result<()> {
     set_time_by_hash(
         auth,
         ("refresh_token_history", "token_hash", "rotated_at"),
-        old_refresh,
+        prior_refresh,
         timestamp_from(auth.clock.now() - Duration::from_secs(15))?,
     )
     .await

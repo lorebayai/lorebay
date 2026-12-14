@@ -193,7 +193,7 @@ pub(crate) enum KnowledgeCommand {
         #[command(flatten)]
         page: Page,
     },
-    /// Restore the content and summary of an old version.
+    /// Restore the content and summary of a prior version.
     Rollback {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,

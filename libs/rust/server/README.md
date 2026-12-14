@@ -34,7 +34,7 @@ applies every numbered migration into `lorebay_migration`. The host's
 migrator uses its own prefixed history table. One lock and transaction
 cover both sets. `OSS_TABLES` names the tables protected from Host column
 changes, drops and incoming foreign keys; refusals use `ServerError`.
-Old history tables, earlier schemas and unknown OSS versions refuse startup.
+Prior history tables, earlier schemas and unknown OSS versions refuse startup.
 `MigrationRefusal` stays in the error chain for Host recovery instructions.
 
 ## Usage

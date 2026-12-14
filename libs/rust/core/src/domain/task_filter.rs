@@ -74,6 +74,6 @@ impl TaskFilters {
             self.claimable,
             self.keyword.as_ref().map(TaskKeyword::as_str),
         ))?;
-        Ok(format!("tasks-v2:{}", sha256_hex(&scope)))
+        Ok(format!("tasks:{}", sha256_hex(&scope)))
     }
 }

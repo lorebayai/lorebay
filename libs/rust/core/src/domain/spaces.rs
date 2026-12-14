@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::slice::from_ref;
 
-use lorebay_types::{decode_cursor, encode_cursor};
+use lorebay_types::{CursorBinding, SortKey};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set, TryIntoModel};
 use serde::Serialize;
 use thiserror::Error;
@@ -10,7 +10,9 @@ use uuid::Uuid;
 
 use super::CallerError;
 use super::id::primary_key;
-use super::pagination::{Page, PageOptions, PageSizeError};
+use super::pagination::{
+    Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
+};
 use super::people::people_names;
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, WRITE_ROLES,
@@ -36,7 +38,7 @@ use crate::{
     OperationHandle, Write, WriteOperation, read_memberships, space_of_target,
 };
 
-pub const SPACE_NAME_MAX_BYTES: usize = 256;
+pub const SPACE_NAME_MAX_CHARS: usize = 100;
 pub const SPACE_SUMMARY_MAX_BYTES: usize = 4096;
 
 #[derive(Debug, Error)]
@@ -98,12 +100,17 @@ pub enum SpaceInputError {
     SlugRequired,
     #[error("Must be at most {1} UTF-8 bytes.")]
     TooLong(&'static str, usize),
+    #[error("Must be at most {1} characters.")]
+    TooManyChars(&'static str, usize),
 }
 
 impl SpaceInputError {
     pub const fn field(&self) -> &'static str {
         match self {
-            Self::Empty(field) | Self::NulByte(field) | Self::TooLong(field, _) => field,
+            Self::Empty(field)
+            | Self::NulByte(field)
+            | Self::TooLong(field, _)
+            | Self::TooManyChars(field, _) => field,
             Self::InvalidSlug | Self::SlugRequired => "slug",
             Self::InvalidAgentRole => "agent_role",
             Self::NoChanges => "body",
@@ -114,7 +121,7 @@ impl SpaceInputError {
         match self {
             Self::Empty(_) | Self::NoChanges | Self::SlugRequired => "required",
             Self::InvalidAgentRole | Self::InvalidSlug | Self::NulByte(_) => "invalid",
-            Self::TooLong(_, _) => "too_long",
+            Self::TooLong(_, _) | Self::TooManyChars(_, _) => "too_long",
         }
     }
 }
@@ -131,7 +138,7 @@ pub struct NewSpace {
 impl NewSpace {
     /// MCP creation needs only a name and optional slug; HTTP and CLI creation still require a summary.
     pub fn from_mcp(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
-        validate_field("name", &name, SPACE_NAME_MAX_BYTES)?;
+        validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
         let slug = slug.map_or_else(|| slug_from_name(&name), checked_slug)?;
         Ok(Self {
             name,
@@ -147,7 +154,7 @@ impl NewSpace {
         summary: String,
         slug: Option<String>,
     ) -> Result<Self, SpaceInputError> {
-        validate_field("name", &name, SPACE_NAME_MAX_BYTES)?;
+        validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
         validate_field("summary", &summary, SPACE_SUMMARY_MAX_BYTES)?;
         let slug = slug.map_or_else(|| slug_from_name(&name), checked_slug)?;
         Ok(Self {
@@ -244,7 +251,7 @@ impl SpaceChanges {
             return Err(SpaceInputError::NoChanges);
         }
         if let Some(name) = &name {
-            validate_field("name", name, SPACE_NAME_MAX_BYTES)?;
+            validate_chars("name", name, SPACE_NAME_MAX_CHARS)?;
         }
         if let Some(summary) = &summary {
             validate_field("summary", summary, SPACE_SUMMARY_MAX_BYTES)?;
@@ -355,7 +362,8 @@ async fn space_page(
     operation: &'static str,
 ) -> Result<Page<Space>, SpaceError> {
     options.validate()?;
-    let position = space_position(caller, &options)?;
+    let binding = cursor_binding("spaces", CURSOR_VERSION, caller);
+    let position = space_position(&binding, &options)?;
     state
         .run_read(caller, operation, CallTarget::None, async |handle| {
             handle.check_live_tenant(&caller.tenant_id).await?;
@@ -374,13 +382,17 @@ async fn space_page(
             let mut memberships = caller_memberships(handle, caller, request).await?;
             let has_more = memberships.len() as u64 > options.page_size;
             memberships.truncate(options.page_size as usize);
-            let next_cursor = memberships.last().filter(|_| has_more).map(|membership| {
-                encode_cursor(
-                    CURSOR_VERSION,
-                    caller.person_id(),
-                    &format!("{}:{}", membership.joined_at, membership.space_id),
-                )
-            });
+            let next_cursor = memberships
+                .last()
+                .filter(|_| has_more)
+                .map(|membership| {
+                    Ok::<_, SpaceError>(encode_keyset(
+                        &binding,
+                        SortKey::Integer(membership.joined_at),
+                        require_stored_id(&membership.space_id)?,
+                    ))
+                })
+                .transpose()?;
             let items = membership_spaces(handle, caller, &caller_person, memberships).await?;
             Ok(Page { items, next_cursor })
         })
@@ -572,7 +584,7 @@ async fn lock_space(
     })
 }
 
-const CURSOR_VERSION: &str = "spaces-v2";
+const CURSOR_VERSION: u16 = 1;
 const CHANGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 
 async fn name_for(handle: OperationHandle<'_>, caller: &Caller) -> Result<String, SpaceError> {
@@ -689,26 +701,43 @@ async fn membership_spaces(
 }
 
 fn space_position(
-    caller: &Caller,
+    binding: &CursorBinding,
     options: &PageOptions,
 ) -> Result<Option<(i64, String)>, SpaceError> {
-    options
-        .cursor
-        .as_ref()
-        .map(|cursor| {
-            decode_cursor(CURSOR_VERSION, caller.person_id(), cursor)
-                .and_then(|value| {
-                    let (joined_at, space_id) = value.split_once(':')?;
-                    let joined_at = joined_at
-                        .parse::<i64>()
-                        .ok()
-                        .filter(|joined_at| valid_wire_time(*joined_at))?;
-                    stored_id(space_id)?;
-                    Some((joined_at, space_id.to_owned()))
-                })
-                .ok_or(SpaceError::InvalidCursor)
-        })
-        .transpose()
+    let Some(position) = decode_keyset(
+        binding,
+        options.cursor.as_deref(),
+        SpaceError::InvalidCursor,
+    )?
+    else {
+        return Ok(None);
+    };
+    match position.sort_key {
+        SortKey::Integer(joined_at) if valid_wire_time(joined_at) => {
+            Ok(Some((joined_at, position.id.to_string())))
+        }
+        _ => Err(SpaceError::InvalidCursor),
+    }
+}
+
+fn validate_required(field: &'static str, value: &str) -> Result<(), SpaceInputError> {
+    super::reject_nul(value, || SpaceInputError::NulByte(field))?;
+    if value.trim().is_empty() {
+        return Err(SpaceInputError::Empty(field));
+    }
+    Ok(())
+}
+
+fn validate_chars(
+    field: &'static str,
+    value: &str,
+    max_chars: usize,
+) -> Result<(), SpaceInputError> {
+    validate_required(field, value)?;
+    if value.chars().count() > max_chars {
+        return Err(SpaceInputError::TooManyChars(field, max_chars));
+    }
+    Ok(())
 }
 
 fn validate_field(
@@ -716,10 +745,7 @@ fn validate_field(
     value: &str,
     max_bytes: usize,
 ) -> Result<(), SpaceInputError> {
-    super::reject_nul(value, || SpaceInputError::NulByte(field))?;
-    if value.trim().is_empty() {
-        return Err(SpaceInputError::Empty(field));
-    }
+    validate_required(field, value)?;
     if value.len() > max_bytes {
         return Err(SpaceInputError::TooLong(field, max_bytes));
     }

@@ -183,16 +183,16 @@ async fn refresh_person_sign_in_ends_person_sign_in_when_refresh_token_was_alrea
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     let refreshed = response.json::<Value>().await.unwrap();
-    let old_refresh = tokens["refresh_token"].as_str().unwrap();
+    let prior_refresh = tokens["refresh_token"].as_str().unwrap();
     let unknown = server.refresh("unknown-refresh-token").await;
     assert_grace_refresh(
         &server,
-        old_refresh,
+        prior_refresh,
         refreshed["refresh_token"].as_str().unwrap(),
     )
     .await;
-    server.age_rotated_at(old_refresh).await;
-    let replay = server.refresh(old_refresh).await;
+    server.age_rotated_at(prior_refresh).await;
+    let replay = server.refresh(prior_refresh).await;
     assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(replay.status(), unknown.status());
     assert_eq!(
@@ -796,10 +796,10 @@ async fn refresh_person_sign_in_ends_person_sign_in_when_older_replaced_refresh_
             first_successor = tokens["refresh_token"].as_str().unwrap().to_owned();
         }
     }
-    let old_refresh = original["refresh_token"].as_str().unwrap();
-    assert_grace_refresh(&server, old_refresh, &first_successor).await;
-    server.age_rotated_at(old_refresh).await;
-    let replay = server.refresh(old_refresh).await;
+    let prior_refresh = original["refresh_token"].as_str().unwrap();
+    assert_grace_refresh(&server, prior_refresh, &first_successor).await;
+    server.age_rotated_at(prior_refresh).await;
+    let replay = server.refresh(prior_refresh).await;
     let unknown = server.refresh("unknown-token").await;
     assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
@@ -1083,8 +1083,8 @@ async fn refresh_session_ok(server: &Server, refresh_token: &str, session_id: &s
     data
 }
 
-async fn assert_grace_refresh(server: &Server, old_refresh: &str, expected_successor: &str) {
-    let grace = server.refresh(old_refresh).await;
+async fn assert_grace_refresh(server: &Server, prior_refresh: &str, expected_successor: &str) {
+    let grace = server.refresh(prior_refresh).await;
     assert_eq!(grace.status(), StatusCode::OK);
     assert_eq!(
         grace.json::<Value>().await.unwrap()["refresh_token"],
@@ -1167,10 +1167,10 @@ async fn assert_browser_refresh_grace_and_late(server: &Server, first: &Value) {
 
 async fn assert_oauth_replay_ends_session(
     server: &Server,
-    old_refresh: &str,
+    prior_refresh: &str,
     current_refresh: &str,
 ) {
-    let oauth_replay = server.refresh_oauth("lorebay-cli", old_refresh).await;
+    let oauth_replay = server.refresh_oauth("lorebay-cli", prior_refresh).await;
     assert_eq!(oauth_replay.status(), StatusCode::BAD_REQUEST);
     assert_eq!(
         oauth_replay.json::<Value>().await.unwrap()["error"],
@@ -1186,7 +1186,7 @@ async fn assert_oauth_replay_ends_session(
 
 async fn assert_namespaced_browser_replay_preserves_session(
     server: &Server,
-    old_refresh: &str,
+    prior_refresh: &str,
     current_refresh: &str,
     session_id: &str,
 ) -> Value {
@@ -1195,7 +1195,7 @@ async fn assert_namespaced_browser_replay_preserves_session(
         .token_request(&[
             ("grant_type", "refresh_token"),
             ("client_id", "lorebay-cli"),
-            ("refresh_token", old_refresh),
+            ("refresh_token", prior_refresh),
             ("resource", &team),
         ])
         .await;
@@ -1222,24 +1222,24 @@ async fn assert_browser_sign_out(server: &Server, session: &Value) {
         sign_out.json::<Value>().await.unwrap(),
         json!({"outcome": "done"})
     );
-    let old_access = server
+    let ended_access = server
         .internal(Method::GET, "/v1/namespaces/team/people", "127.0.0.1")
         .bearer_auth(access)
         .send()
         .await
         .unwrap();
-    assert_problem(old_access, StatusCode::UNAUTHORIZED, "session.ended").await;
-    let old_web_api = server
+    assert_problem(ended_access, StatusCode::UNAUTHORIZED, "session.ended").await;
+    let ended_web_api = server
         .internal(Method::GET, "/v1/namespaces/team", "127.0.0.1")
         .bearer_auth(access)
         .send()
         .await
         .unwrap();
-    let old_web_api_body =
-        assert_problem(old_web_api, StatusCode::UNAUTHORIZED, "session.ended").await;
-    assert_eq!(old_web_api_body["exit_code"], 3);
+    let ended_web_api_body =
+        assert_problem(ended_web_api, StatusCode::UNAUTHORIZED, "session.ended").await;
+    assert_eq!(ended_web_api_body["exit_code"], 3);
     assert_eq!(
-        old_web_api_body["detail"],
+        ended_web_api_body["detail"],
         "This browser's sign-in ended. Sign in again."
     );
     assert_problem(
@@ -1610,13 +1610,13 @@ async fn unused_session_ends_then_goes() {
         .await;
     }
 
-    let (old_devices, young_device, recent_refresh, recent_id) =
-        seed_old_and_young_devices(&server, now).await;
+    let (aged_devices, young_device, recent_refresh, recent_id) =
+        seed_aged_and_young_devices(&server, now).await;
 
     let directory = server.stop().await;
     let server = Server::restart(directory).await;
     let mut swept = false;
-    for device in &old_devices {
+    for device in &aged_devices {
         let probed = create_password_session_ok(&server, device).await;
         if probed["session"]["new_device"] == true {
             swept = true;
@@ -1631,12 +1631,12 @@ async fn unused_session_ends_then_goes() {
     server.stop().await;
 }
 
-async fn seed_old_and_young_devices(
+async fn seed_aged_and_young_devices(
     server: &Server,
     now: DateTime<Utc>,
 ) -> (Vec<String>, String, String, String) {
-    let old_devices: Vec<String> = (10..20).map(device_id).collect();
-    for device in &old_devices {
+    let aged_devices: Vec<String> = (10..20).map(device_id).collect();
+    for device in &aged_devices {
         let created = create_password_session_ok(server, device).await;
         assert_eq!(created["session"]["new_device"], true);
         server
@@ -1658,7 +1658,7 @@ async fn seed_old_and_young_devices(
         )
         .await;
     (
-        old_devices,
+        aged_devices,
         young_device,
         recent["refresh_token"].as_str().unwrap().to_owned(),
         recent["session"]["id"].as_str().unwrap().to_owned(),

@@ -73,7 +73,7 @@ pub enum ActorKind {
 }
 
 /// `Web` is the browser app and `WebApi` is a direct Web API call.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ActorChannel {
     Cli,

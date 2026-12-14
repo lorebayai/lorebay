@@ -3047,7 +3047,6 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
- "tracing",
  "typed-builder",
  "url",
  "uuid",
@@ -3225,11 +3224,8 @@ dependencies = [
 name = "lorebay-problem"
 version = "0.1.4"
 dependencies = [
- "axum",
  "serde",
  "serde_json",
- "serde_path_to_error",
- "thiserror",
  "typed-builder",
  "utoipa",
 ]
@@ -3312,7 +3308,6 @@ dependencies = [
  "lorebay-types",
  "lorebay-web-api",
  "reqwest",
- "rustix",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -3341,7 +3336,6 @@ dependencies = [
  "bytes",
  "chrono",
  "futures-util",
- "getrandom 0.4.3",
  "http",
  "lorebay-database",
  "lorebay-jobs",
@@ -3434,7 +3428,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
- "tokio",
  "tracing",
  "typed-builder",
  "utoipa",

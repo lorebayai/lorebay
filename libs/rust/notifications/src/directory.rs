@@ -204,7 +204,7 @@ pub enum CurrentNotification {
     /// The reader cannot open the candidate, or muted it in the digest.
     Denied,
     Ready(NotificationFacts),
-    /// The request no longer waits for this reader.
+    /// The request stops waiting for this reader.
     Resolved,
 }
 

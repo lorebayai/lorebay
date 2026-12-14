@@ -3,9 +3,10 @@ use std::time::SystemTime;
 
 use aws_lc_rs::rand;
 use lorebay_core::{
-    AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller, CallerError,
-    CreatedAgentSpace, NewSpace, SpaceError, TenantError, Write, WriteOperation, admit_named_agent,
-    create_begun_space_for_agent, rename_agent_memberships, space_for_join,
+    ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller,
+    CallerError, CreatedAgentSpace, NewSpace, SpaceError, TenantError, Write, WriteOperation,
+    admit_named_agent, create_begun_space_for_agent, read_space, rename_agent_memberships,
+    space_for_join, tenants_by_id,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -13,7 +14,8 @@ use lorebay_http::{
 };
 use lorebay_types::unix_millis;
 use sea_orm::{
-    DatabaseConnection, DatabaseTransaction, DbErr, IntoActiveModel, Set, SqlErr, TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, IntoActiveModel, Set, SqlErr,
+    TransactionTrait,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -21,8 +23,8 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::access::{
-    AccessError, AgentCaller, AgentTenantLock, active_linked_person, ended_sign_in_error,
-    link_org_role, lock_agent_graph,
+    AccessError, AgentCaller, AgentTenantLock, PersonCaller, PersonSignIn, active_linked_person,
+    ended_sign_in_error, link_org_role, lock_agent_graph,
 };
 use super::agent_ending::{AgentEnding, agent_disconnected_sentence};
 use super::agent_session_start::discover_agent_caller;
@@ -286,8 +288,19 @@ async fn join_with_code(
     keyed: Option<KeyedWrite>,
 ) -> Result<NamedJoin, NamedAgentError> {
     let transaction = state.database.begin_write().await?;
-    let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
-    let space = space_for_join(&transaction, &library_caller, &input.join_code).await?;
+    let mut space_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
+    if space_caller.agent.is_none() {
+        space_caller.agent = resolve_connection_named_agent(
+            &transaction,
+            caller,
+            &input.name,
+            input.rename_of.as_deref(),
+        )
+        .await?
+        .as_ref()
+        .map(identity);
+    }
+    let space = space_for_join(&transaction, &space_caller, &input.join_code).await?;
     if input
         .target_space
         .as_ref()
@@ -319,9 +332,41 @@ pub fn join_space_key(
         .agent_sign_in_id
         .as_deref()
         .ok_or(CallerError::AgentRequired)?;
-    let digest = RequestDigest::of(&call, input).map_err(anyhow::Error::from)?;
+    build_keyed_write(
+        IdempotencyCaller::SignIn(require_stored_id(connection)?),
+        input,
+        key,
+        call,
+        received_at,
+    )
+}
+
+pub fn create_space_key(
+    caller: &Caller,
+    request: &impl Serialize,
+    key: IdempotencyKey,
+    call: RouteCall,
+    received_at: SystemTime,
+) -> Result<KeyedWrite, NamedAgentError> {
+    build_keyed_write(
+        IdempotencyCaller::Agent(require_stored_id(caller.agent()?)?),
+        request,
+        key,
+        call,
+        received_at,
+    )
+}
+
+fn build_keyed_write(
+    caller: IdempotencyCaller,
+    request: &impl Serialize,
+    key: IdempotencyKey,
+    call: RouteCall,
+    received_at: SystemTime,
+) -> Result<KeyedWrite, NamedAgentError> {
+    let digest = RequestDigest::of(&call, request).map_err(anyhow::Error::from)?;
     Ok(KeyedWrite::builder()
-        .caller(IdempotencyCaller::SignIn(require_stored_id(connection)?))
+        .caller(caller)
         .key(key)
         .call(call)
         .digest(digest)
@@ -332,6 +377,11 @@ pub fn join_space_key(
 enum RoleRefreshStep {
     Failed(NamedAgentError),
     RefreshRole(Option<lorebay_core::OrgRole>),
+}
+
+enum CreateSpaceAttempt {
+    Created((CreatedAgentSpace, Caller)),
+    Repeated((Uuid, Caller)),
 }
 
 impl From<anyhow::Error> for RoleRefreshStep {
@@ -361,6 +411,12 @@ impl From<SpaceError> for RoleRefreshStep {
 impl From<NamedAgentError> for RoleRefreshStep {
     fn from(error: NamedAgentError) -> Self {
         Self::Failed(error)
+    }
+}
+
+impl From<IdempotencyError> for RoleRefreshStep {
+    fn from(error: IdempotencyError) -> Self {
+        Self::Failed(error.into())
     }
 }
 
@@ -396,6 +452,7 @@ pub async fn create_space_for_agent(
     state: &AuthState,
     caller: &Caller,
     input: NewSpace,
+    keyed: Option<KeyedWrite>,
 ) -> Result<(CreatedAgentSpace, Caller), NamedAgentError> {
     let agent_id = caller.agent()?.to_owned();
     if caller.tenant_kind == lorebay_core::TenantKind::Personal
@@ -408,14 +465,16 @@ pub async fn create_space_for_agent(
     loop {
         match try_create_space_for_agent(
             state,
-            &current_caller,
-            &agent_caller,
-            &agent_id,
+            (&current_caller, &agent_caller, &agent_id),
             input.clone(),
+            keyed.as_ref(),
         )
         .await?
         {
-            Ok(created) => return Ok(created),
+            Ok(CreateSpaceAttempt::Created(created)) => return Ok(created),
+            Ok(CreateSpaceAttempt::Repeated((space_id, fresh_caller))) => {
+                return replay_created_space(state, fresh_caller, space_id).await;
+            }
             Err(role) => {
                 current_caller.org_role = role;
                 agent_caller.org_role = role;
@@ -424,13 +483,63 @@ pub async fn create_space_for_agent(
     }
 }
 
+async fn replay_created_space(
+    state: &AuthState,
+    fresh_caller: Caller,
+    space_id: Uuid,
+) -> Result<(CreatedAgentSpace, Caller), NamedAgentError> {
+    let space = read_space(&state.library, &fresh_caller, &space_id.to_string()).await?;
+    let transaction = state.database.connection().begin().await?;
+    let tenant = tenants_by_id(&transaction, from_ref(&fresh_caller.tenant_id))
+        .await
+        .map_err(anyhow::Error::from)?
+        .remove(&fresh_caller.tenant_id)
+        .ok_or(NamedAgentError::NotFound)?;
+    transaction.commit().await?;
+    Ok((
+        CreatedAgentSpace {
+            address: format!(
+                "{}/{}/spaces/{}",
+                state.library.settings().web_base.trim_end_matches('/'),
+                tenant.slug,
+                space.slug
+            ),
+            short_link: None,
+            space,
+        },
+        fresh_caller,
+    ))
+}
+
+async fn verify_locked_agent_caller(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    (current_caller, agent_caller, agent_id): (&Caller, &AgentCaller, &str),
+) -> Result<Caller, RoleRefreshStep> {
+    let (_, fresh_role) = locked_graph(
+        state,
+        transaction,
+        agent_caller,
+        AgentTenantLock::PersonChange,
+    )
+    .await?;
+    if fresh_role != current_caller.org_role {
+        return Err(RoleRefreshStep::RefreshRole(fresh_role));
+    }
+    let refreshed = locked_live_agent(transaction, agent_caller, agent_id).await?;
+    Ok(Caller {
+        agent: Some(identity(&refreshed)),
+        org_role: fresh_role,
+        ..current_caller.clone()
+    })
+}
+
 async fn try_create_space_for_agent(
     state: &AuthState,
-    current_caller: &Caller,
-    agent_caller: &AgentCaller,
-    agent_id: &str,
+    (current_caller, agent_caller, agent_id): (&Caller, &AgentCaller, &str),
     input: NewSpace,
-) -> Result<Result<(CreatedAgentSpace, Caller), Option<lorebay_core::OrgRole>>, NamedAgentError> {
+    keyed: Option<&KeyedWrite>,
+) -> Result<Result<CreateSpaceAttempt, Option<lorebay_core::OrgRole>>, NamedAgentError> {
     let transaction = state.database.begin_write().await?;
     let attempt = state
         .library
@@ -443,25 +552,41 @@ async fn try_create_space_for_agent(
             write
                 .ask_caller_policy(&sponsor, WriteOperation::CreateSpace)
                 .await??;
-            let (_, fresh_role) = locked_graph(
+            let (run, recorded) = match keyed {
+                Some(keyed) => match claim_write(write.transaction(), keyed).await? {
+                    Claim::Fresh(run) => (Some(run), None),
+                    Claim::Recorded(outcome) => (None, Some(outcome)),
+                },
+                None => (None, None),
+            };
+            let fresh_caller = verify_locked_agent_caller(
                 state,
                 write.transaction(),
-                agent_caller,
-                AgentTenantLock::PersonChange,
+                (current_caller, agent_caller, agent_id),
             )
             .await?;
-            if fresh_role != current_caller.org_role {
-                return Err(RoleRefreshStep::RefreshRole(fresh_role));
+            if let Some(outcome) = recorded {
+                let space_id = outcome
+                    .result_ids
+                    .first()
+                    .copied()
+                    .ok_or(NamedAgentError::NotFound)?;
+                write.finish_without_record();
+                return Ok(CreateSpaceAttempt::Repeated((space_id, fresh_caller)));
             }
-            let refreshed = locked_live_agent(write.transaction(), agent_caller, agent_id).await?;
-            let fresh_caller = Caller {
-                agent: Some(identity(&refreshed)),
-                org_role: fresh_role,
-                ..current_caller.clone()
-            };
             write.begin_space_for_agent(&fresh_caller).await??;
             let space = create_begun_space_for_agent(write, &fresh_caller, input).await?;
-            Ok::<_, RoleRefreshStep>((space, fresh_caller))
+            if let Some(run) = run {
+                run.record(
+                    write.transaction(),
+                    &RecordedOutcome {
+                        status: 200,
+                        result_ids: vec![require_stored_id(&space.space.id)?],
+                    },
+                )
+                .await?;
+            }
+            Ok::<_, RoleRefreshStep>(CreateSpaceAttempt::Created((space, fresh_caller)))
         })
         .await;
     finish_role_refresh_attempt(
@@ -972,7 +1097,7 @@ async fn replay_admission(
     })))
 }
 
-fn validate_session_key(session: Option<&str>) -> Result<(), NamedAgentError> {
+pub(super) fn validate_session_key(session: Option<&str>) -> Result<(), NamedAgentError> {
     lorebay_core::validate_agent_session_key(session).map_err(|_| NamedAgentError::InvalidSession)
 }
 
@@ -1096,7 +1221,7 @@ async fn consume_hand_off(
 
 async fn prepare_hand_off(
     transaction: &DatabaseTransaction,
-    person: &super::access::PersonCaller,
+    person: &PersonCaller,
     discovered: &consent_hand_off::Model,
 ) -> Result<(AgentCaller, JoinSpaceInput), NamedAgentError> {
     let connection = AgentSignInRepository::builder()
@@ -1105,6 +1230,10 @@ async fn prepare_hand_off(
         .read_by_id(discovered.agent_sign_in_id)
         .await?
         .ok_or(NamedAgentError::NotFound)?;
+    let channel = person.channel.unwrap_or(match person.sign_in {
+        PersonSignIn::Session(_) => ActorChannel::Web,
+        PersonSignIn::Cli(_) => ActorChannel::Cli,
+    });
     let agent_caller = AgentCaller::builder()
         .tenant_id(person.tenant_id.clone())
         .account_id(person.account_id.clone())
@@ -1113,6 +1242,7 @@ async fn prepare_hand_off(
         .org_role(person.org_role)
         .agent_sign_in_id(connection.id.to_string())
         .agent(None)
+        .channel(Some(channel))
         .build();
     let code = lorebay_core::agent_join_code(
         transaction,
@@ -2166,16 +2296,14 @@ async fn require_sponsored_manage_agents(
     Ok(())
 }
 
-async fn departure_for_join(
-    state: &AuthState,
+async fn resolve_connection_named_agent(
+    connection: &impl ConnectionTrait,
     caller: &AgentCaller,
     name: &str,
     rename_of: Option<&str>,
-) -> Result<Option<lorebay_core::ConsumedDeparture>, NamedAgentError> {
+) -> Result<Option<agent::Model>, NamedAgentError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
-    let repository = AgentRepository::builder()
-        .connection(state.database.connection())
-        .build();
+    let repository = AgentRepository::builder().connection(connection).build();
     let named = if let Some(rename) = rename_of {
         match stored_id(rename) {
             Some(id) => repository.by_ids(tenant, &[id]).await?.into_iter().next(),
@@ -2194,16 +2322,28 @@ async fn departure_for_join(
         return Ok(None);
     };
     let links = AgentSignInAgentRepository::builder()
-        .connection(state.database.connection())
+        .connection(connection)
         .build()
-        .in_connection(
-            require_stored_id(&caller.tenant_id)?,
-            require_stored_id(&caller.agent_sign_in_id)?,
-        )
+        .in_connection(tenant, require_stored_id(&caller.agent_sign_in_id)?)
         .await?;
-    if !links.iter().any(|link| link.agent_id == named.id) {
+    Ok(links
+        .iter()
+        .any(|link| link.agent_id == named.id)
+        .then_some(named))
+}
+
+async fn departure_for_join(
+    state: &AuthState,
+    caller: &AgentCaller,
+    name: &str,
+    rename_of: Option<&str>,
+) -> Result<Option<lorebay_core::ConsumedDeparture>, NamedAgentError> {
+    let Some(named) =
+        resolve_connection_named_agent(state.database.connection(), caller, name, rename_of)
+            .await?
+    else {
         return Ok(None);
-    }
+    };
     let mut caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     caller.agent = Some(identity(&named));
     Ok(lorebay_core::consume_departure_notice(&state.library, &caller).await?)

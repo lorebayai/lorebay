@@ -736,14 +736,14 @@ async fn create_sign_in_fails_when_client_is_cli() {
 #[tokio::test]
 async fn authorization_keeps_existing_names_and_allows_another_sponsors_identity() {
     let server = two_people().await;
-    let old = server.authorize_agent(AGENT_NAME).await;
+    let prior = server.authorize_agent(AGENT_NAME).await;
     let person = server.tokens().await;
-    let input = authorization_request(&old.client_id, TOKEN_REDIRECT_URI, &server);
+    let input = authorization_request(&prior.client_id, TOKEN_REDIRECT_URI, &server);
     let mut input = input;
     input["decision"] = json!("connect");
     input["posts"] = json!(false);
     let code = decide(&server, "team", input, &person).await["code"].clone();
-    let zero = successful_tokens(server.exchange_code(&old.client_id, &code).await).await;
+    let zero = successful_tokens(server.exchange_code(&prior.client_id, &code).await).await;
     let started = server
         .json(
             Method::GET,
@@ -762,11 +762,11 @@ async fn authorization_keeps_existing_names_and_allows_another_sponsors_identity
             .is_none()
     );
     let bob = login(&server, "bob").await;
-    let other = authorize_for_client(&server, &old.client_id, &bob).await;
+    let other = authorize_for_client(&server, &prior.client_id, &bob).await;
     successful_tokens(
         server
             .refresh_oauth(
-                &old.client_id,
+                &prior.client_id,
                 other.tokens["refresh_token"].as_str().unwrap(),
             )
             .await,
@@ -775,8 +775,8 @@ async fn authorization_keeps_existing_names_and_allows_another_sponsors_identity
     successful_tokens(
         server
             .refresh_oauth(
-                &old.client_id,
-                old.tokens["refresh_token"].as_str().unwrap(),
+                &prior.client_id,
+                prior.tokens["refresh_token"].as_str().unwrap(),
             )
             .await,
     )

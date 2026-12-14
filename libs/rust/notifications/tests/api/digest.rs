@@ -84,7 +84,7 @@ async fn time_zone_change_moves_the_next_digest() -> Result<()> {
 }
 
 #[tokio::test]
-async fn profile_change_advances_digest_before_its_old_hour() -> Result<()> {
+async fn profile_change_advances_digest_before_its_prior_hour() -> Result<()> {
     with_database(async |db| {
         let clock = Arc::new(TestClock::new("2026-12-04T05:00:00Z".parse()?));
         let (template, mut directory) = fan_out(1)?;
@@ -531,7 +531,7 @@ async fn profile_apply_rejects_stale_zone_when_digest_is_enabled() -> Result<()>
         let (mut profile, _) = scheduling_events(template)?;
         profile.occurred_at = at;
 
-        let old_zone = TimeZone::get("Europe/Berlin")?;
+        let prior_zone = TimeZone::get("Europe/Berlin")?;
         update_zone(&directory, account, "America/New_York");
         let producer = scheduling_consumer(directory, clock.clone())?;
         let events = append_positioned(database, from_ref(&profile)).await?;
@@ -544,7 +544,7 @@ async fn profile_apply_rejects_stale_zone_when_digest_is_enabled() -> Result<()>
                 frequency: DigestFrequency::Daily,
                 hour: 8,
                 quiet_days: QuietDays::Skip,
-                zone: old_zone,
+                zone: prior_zone,
             },
             &*clock,
             DEFAULT_DIGEST_TIMER,

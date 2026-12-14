@@ -5,8 +5,7 @@ use std::iter::empty;
 use std::slice::from_ref;
 
 use lorebay_storage::{PurgeClass, record_bytes, take_bytes};
-use lorebay_types::Secret;
-use lorebay_types::{decode_cursor, encode_cursor};
+use lorebay_types::{CursorBinding, Secret, SortKey};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use thiserror::Error;
@@ -16,7 +15,9 @@ use super::agent_files::agent_file_refs;
 use super::agent_names::{agent_name, agent_names};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
-use super::pagination::{Page, PageOptions, PageSizeError};
+use super::pagination::{
+    Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
+};
 use super::people::{people_names, person_by_username};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space};
 use super::spaces::{SpaceIdentity, space_identity};
@@ -515,22 +516,12 @@ pub async fn list_tasks(
             };
             let authorized =
                 check_space(OperationAccess::Read(handle), caller, space, roles).await?;
-            let version = filters.cursor_version(space).map_err(anyhow::Error::from)?;
-            let after = task_position(&options, &version, caller.person_id())?;
-            let person_id = match filters.person.as_deref() {
-                Some(name) => {
-                    match person_by_username(handle.transaction(), &caller.tenant_id, name)
-                        .await
-                        .map_err(SpaceAccessError::from)?
-                        .map(|person| person.id)
-                    {
-                        Some(id) => Some(id),
-                        None => {
-                            return Ok(Page::builder().items(Vec::new()).next_cursor(None).build());
-                        }
-                    }
-                }
-                None => filters.own_open.then(|| caller.person_id.clone()),
+            let list = filters.cursor_version(space).map_err(anyhow::Error::from)?;
+            let binding = cursor_binding(list, 2, caller);
+            let after = task_position(&options, &binding)?;
+            let person_id = match filter_person_id(handle, caller, &filters).await? {
+                Some(id) => id,
+                None => return Ok(Page::builder().items(Vec::new()).next_cursor(None).build()),
             };
             let filter = listing_filter(&filters, person_id.as_deref());
             let mut records = TaskRepository::builder()
@@ -546,11 +537,8 @@ pub async fn list_tasks(
             let has_more = records.len() as u64 > options.page_size;
             records.truncate(options.page_size as usize);
             let next_cursor = records.last().filter(|_| has_more).map(|task| {
-                encode_cursor(
-                    &version,
-                    caller.person_id(),
-                    &format!("{}:{}", wire_time(task.last_activity_at), task.number),
-                )
+                let key = format!("{}:{}", wire_time(task.last_activity_at), task.number);
+                encode_keyset(&binding, SortKey::Text(key), task.id)
             });
             let people = names_for(&caller.tenant_id, handle, &records, empty()).await?;
             let items = records
@@ -718,11 +706,11 @@ async fn task_read_pages(
     records
         .into_iter()
         .map(|task| {
+            let binding = checkpoint_binding(space, task.number, caller);
             let outline = checkpoint_records(
-                &task,
                 checkpoints.get(&task.id).cloned().unwrap_or_default(),
                 page_size,
-                (caller, space),
+                &binding,
                 &agents,
             )?;
             let files = files.get(&task.id).cloned().unwrap_or_default();
@@ -1109,6 +1097,20 @@ async fn completed_agent_files(
         .collect()
 }
 
+async fn filter_person_id(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    filters: &TaskFilters,
+) -> Result<Option<Option<String>>, TaskError> {
+    let Some(name) = filters.person.as_deref() else {
+        return Ok(Some(filters.own_open.then(|| caller.person_id.clone())));
+    };
+    let person = person_by_username(handle.transaction(), &caller.tenant_id, name)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    Ok(person.map(|person| Some(person.id)))
+}
+
 async fn checkpoint_page(
     transaction: &DatabaseTransaction,
     caller: &Caller,
@@ -1117,39 +1119,44 @@ async fn checkpoint_page(
     options: PageOptions,
 ) -> Result<Page<Checkpoint>, TaskError> {
     options.validate()?;
-    let version = format!("checkpoints-v1:{space}:{}", task.number);
-    let after = options
-        .cursor
-        .map(|cursor| {
-            decode_cursor(&version, caller.person_id(), &cursor)
-                .and_then(|value| value.parse::<i64>().ok())
-                .filter(|time| valid_wire_time(*time))
-                .ok_or(TaskError::InvalidCursor)
-        })
-        .transpose()?;
+    let binding = checkpoint_binding(space, task.number, caller);
+    let after = match decode_keyset(
+        &binding,
+        options.cursor.as_deref(),
+        TaskError::InvalidCursor,
+    )? {
+        Some(position) => match position.sort_key {
+            SortKey::Integer(time) if valid_wire_time(time) => Some(time),
+            _ => return Err(TaskError::InvalidCursor),
+        },
+        None => None,
+    };
     let records = CheckpointRepository::builder()
         .connection(transaction)
         .build()
         .list(&task.id.to_string(), after, options.page_size + 1)
         .await?;
     let names = agent_names(transaction, &[task.space_id]).await?;
-    checkpoint_records(task, records, options.page_size, (caller, space), &names)
+    checkpoint_records(records, options.page_size, &binding, &names)
+}
+
+fn checkpoint_binding(space: &str, number: i64, caller: &Caller) -> CursorBinding {
+    cursor_binding(format!("checkpoints:{space}:{number}"), 1, caller)
 }
 
 fn checkpoint_records(
-    task: &task::Model,
     mut records: Vec<checkpoint::Model>,
     page_size: u64,
-    (caller, space): (&Caller, &str),
+    binding: &CursorBinding,
     names: &HashMap<uuid::Uuid, String>,
 ) -> Result<Page<Checkpoint>, TaskError> {
     let has_more = records.len() as u64 > page_size;
     records.truncate(page_size as usize);
     let next_cursor = records.last().filter(|_| has_more).map(|checkpoint| {
-        encode_cursor(
-            &format!("checkpoints-v1:{space}:{}", task.number),
-            caller.person_id(),
-            &wire_time(checkpoint.created_at).to_string(),
+        encode_keyset(
+            binding,
+            SortKey::Integer(wire_time(checkpoint.created_at)),
+            checkpoint.id,
         )
     });
     Ok(Page::builder()
@@ -1168,29 +1175,30 @@ fn checkpoint_records(
 
 fn task_position(
     options: &PageOptions,
-    version: &str,
-    person_id: &str,
+    binding: &CursorBinding,
 ) -> Result<Option<TaskAfter>, TaskError> {
-    options
-        .cursor
-        .as_ref()
-        .map(|cursor| {
-            let value =
-                decode_cursor(version, person_id, cursor).ok_or(TaskError::InvalidCursor)?;
-            let (time, number) = value.split_once(':').ok_or(TaskError::InvalidCursor)?;
-            let time = time.parse::<i64>().map_err(|_| TaskError::InvalidCursor)?;
-            let number = number
-                .parse::<i64>()
-                .map_err(|_| TaskError::InvalidCursor)?;
-            if !valid_wire_time(time) || number <= 0 {
-                return Err(TaskError::InvalidCursor);
-            }
-            Ok(TaskAfter::builder()
-                .last_activity_at(time)
-                .number(number)
-                .build())
-        })
-        .transpose()
+    let Some(position) =
+        decode_keyset(binding, options.cursor.as_deref(), TaskError::InvalidCursor)?
+    else {
+        return Ok(None);
+    };
+    let SortKey::Text(value) = position.sort_key else {
+        return Err(TaskError::InvalidCursor);
+    };
+    let (time, number) = value.split_once(':').ok_or(TaskError::InvalidCursor)?;
+    let time = time.parse::<i64>().map_err(|_| TaskError::InvalidCursor)?;
+    let number = number
+        .parse::<i64>()
+        .map_err(|_| TaskError::InvalidCursor)?;
+    if !valid_wire_time(time) || number <= 0 {
+        return Err(TaskError::InvalidCursor);
+    }
+    Ok(Some(
+        TaskAfter::builder()
+            .last_activity_at(time)
+            .number(number)
+            .build(),
+    ))
 }
 
 fn listing_filter<'a>(filters: &'a TaskFilters, person_id: Option<&'a str>) -> TaskListFilter<'a> {

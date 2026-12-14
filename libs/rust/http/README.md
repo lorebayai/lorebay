@@ -1,6 +1,6 @@
 # lorebay-http
 
-`lorebay-http` exports HTTP serving, readiness probes and `Envelope` responses.
+`lorebay-http` exports HTTP serving, readiness probes and Web API contracts.
 Its Web API contract layer provides Hosts with list pages, problem responses,
 route limits, listener layers, and full and public OpenAPI documents. Hosts
 use `idempotency_layer` to read idempotency headers

@@ -4,7 +4,9 @@ use std::time::{Duration, SystemTime};
 
 use lorebay_core::{Page, PageOptions};
 use lorebay_http::ApiTime;
-use lorebay_types::{decode_cursor, encode_cursor, unix_millis};
+use lorebay_types::{
+    CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, encode_keyset_cursor, unix_millis,
+};
 use sea_orm::{DatabaseTransaction, DbErr, TransactionTrait};
 use serde::Serialize;
 use thiserror::Error;
@@ -234,15 +236,12 @@ pub(crate) async fn list(
     let transaction = state.database.connection().begin().await?;
     let tenant = require_stored_id(&person.tenant_id)?;
     let sponsor = require_stored_id(&person.person_id)?;
-    let scope = format!("agents-v3:{}", person.tenant_id);
-    let after = options
-        .cursor
-        .map(|cursor| {
-            decode_cursor(&scope, &person.account_id, &cursor)
-                .and_then(|value| serde_json::from_str::<(bool, String, Uuid)>(&value).ok())
-                .ok_or(AgentError::InvalidCursor)
-        })
-        .transpose()?;
+    let binding = CursorBinding::builder()
+        .list(format!("agents:{}", person.tenant_id))
+        .caller(person.account_id.clone())
+        .version(3_u16)
+        .build();
+    let after = decode_agent_cursor(&binding, options.cursor.as_deref())?;
     let time = projection_time(state)?;
     let cutoff = time.0.saturating_sub(30 * 24 * 60 * 60 * 1000);
     let limit = options.page_size.min(MAX_AGENT_PAGE_LIMIT);
@@ -270,12 +269,8 @@ pub(crate) async fn list(
     let next_cursor = agents
         .last()
         .filter(|_| more)
-        .map(|agent| {
-            serde_json::to_string(&(agent.disconnected_at.is_some(), &agent.name_key, agent.id))
-                .map(|position| encode_cursor(&scope, &person.account_id, &position))
-        })
-        .transpose()
-        .map_err(|error| DbErr::Custom(error.to_string()))?;
+        .map(|agent| encode_agent_cursor(&binding, agent))
+        .transpose()?;
     let facts = facts_for_agents(&transaction, tenant, &agents).await?;
     let items = agents
         .into_iter()
@@ -287,6 +282,34 @@ pub(crate) async fn list(
 
 fn agent_sort_key(agent: &agent::Model) -> (bool, &str, Uuid) {
     (agent.disconnected_at.is_some(), &agent.name_key, agent.id)
+}
+
+fn decode_agent_cursor(
+    binding: &CursorBinding,
+    cursor: Option<&str>,
+) -> Result<Option<(bool, String, Uuid)>, AgentError> {
+    let Some(cursor) = cursor else {
+        return Ok(None);
+    };
+    let position = decode_keyset_cursor(binding, cursor).map_err(|_| AgentError::InvalidCursor)?;
+    let SortKey::Text(payload) = position.sort_key else {
+        return Err(AgentError::InvalidCursor);
+    };
+    let (disconnected, name_key) =
+        serde_json::from_str::<(bool, String)>(&payload).map_err(|_| AgentError::InvalidCursor)?;
+    Ok(Some((disconnected, name_key, position.id)))
+}
+
+fn encode_agent_cursor(binding: &CursorBinding, agent: &agent::Model) -> Result<String, DbErr> {
+    let payload = serde_json::to_string(&(agent.disconnected_at.is_some(), &agent.name_key))
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
+    Ok(encode_keyset_cursor(
+        binding,
+        &KeysetPosition::builder()
+            .sort_key(SortKey::Text(payload))
+            .id(agent.id)
+            .build(),
+    ))
 }
 
 pub(crate) async fn read_agent(
@@ -313,10 +336,23 @@ pub(crate) async fn read_agent(
         .into_iter()
         .find(|row| can_manage || row.sponsor_person_id.to_string() == person.person_id)
         .ok_or(AgentError::NotFound)?;
-    let facts = facts_for_agents(&transaction, row.tenant_id, from_ref(&row)).await?;
+    let mut facts = facts_for_agents(&transaction, row.tenant_id, from_ref(&row)).await?;
+    if let VerifiedCaller::Agent(agent_caller) = caller {
+        filter_facts_for_own_connection(&mut facts, row.id, &agent_caller.agent_sign_in_id);
+    }
     let result = project_agent(row, &facts, projection_time(state)?)?;
     transaction.commit().await?;
     Ok(result)
+}
+
+fn filter_facts_for_own_connection(facts: &mut AgentFacts, agent_id: Uuid, sign_in_id: &str) {
+    facts
+        .connections
+        .retain(|(row, _)| row.id.to_string() == sign_in_id);
+    facts.links.retain(|link| {
+        link.agent_id == agent_id && link.agent_sign_in_id.to_string() == sign_in_id
+    });
+    facts.agents.retain(|agent| agent.id == agent_id);
 }
 
 pub(crate) async fn list_sign_ins(
@@ -327,16 +363,23 @@ pub(crate) async fn list_sign_ins(
     let person = caller.person()?;
     let transaction = state.database.connection().begin().await?;
     let tenant = require_stored_id(&person.tenant_id)?;
-    let scope = format!("agent-sign-ins-v1:{}", person.tenant_id);
+    let binding = CursorBinding::builder()
+        .list(format!("agent-sign-ins:{}", person.tenant_id))
+        .caller(person.account_id.clone())
+        .version(1_u16)
+        .build();
     let after = options
         .cursor
+        .as_deref()
         .map(|cursor| {
-            decode_cursor(&scope, &person.account_id, &cursor)
-                .and_then(|id| stored_id(&id))
-                .ok_or(AgentError::InvalidCursor)
+            let position =
+                decode_keyset_cursor(&binding, cursor).map_err(|_| AgentError::InvalidCursor)?;
+            if position.sort_key != SortKey::Integer(0) {
+                return Err(AgentError::InvalidCursor);
+            }
+            Ok(position.id.to_string())
         })
-        .transpose()?
-        .map(|id| id.to_string());
+        .transpose()?;
     let limit = options.page_size.min(MAX_AGENT_PAGE_LIMIT);
     let mut rows = AgentSignInRepository::builder()
         .connection(&transaction)
@@ -350,10 +393,15 @@ pub(crate) async fn list_sign_ins(
         .await?;
     let more = rows.len() as u64 > limit;
     rows.truncate(limit as usize);
-    let next_cursor = rows
-        .last()
-        .filter(|_| more)
-        .map(|(row, _)| encode_cursor(&scope, &person.account_id, &row.id.to_string()));
+    let next_cursor = rows.last().filter(|_| more).map(|(row, _)| {
+        encode_keyset_cursor(
+            &binding,
+            &KeysetPosition::builder()
+                .sort_key(SortKey::Integer(0))
+                .id(row.id)
+                .build(),
+        )
+    });
     let facts = facts_for_connections(&transaction, tenant, rows).await?;
     let time = projection_time(state)?;
     let items = facts

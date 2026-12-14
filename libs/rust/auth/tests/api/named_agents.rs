@@ -475,7 +475,7 @@ async fn session_work_pages(
             let small =
                 lorebay_core::read_tasks_by_id(&auth.library, &caller, space_id, &ids, 1).await?;
             for read in small {
-                let legacy = lorebay_core::read_task_by_id(
+                let single = lorebay_core::read_task_by_id(
                     &auth.library,
                     &caller,
                     read.task.task_id.expose(),
@@ -486,27 +486,27 @@ async fn session_work_pages(
                 )
                 .await?;
                 let outline = read.outline.context("bulk outline")?;
-                let legacy = legacy.outline.context("legacy outline")?;
+                let single = single.outline.context("single outline")?;
                 assert_eq!(
                     json!({"items":outline.items,"next_cursor":outline.next_cursor}),
-                    json!({"items":legacy.items,"next_cursor":legacy.next_cursor})
+                    json!({"items":single.items,"next_cursor":single.next_cursor})
                 );
                 assert!(outline.next_cursor.is_some());
             }
             if ids.len() > 1 {
                 *policy.refuse.lock().unwrap_or_else(PoisonError::into_inner) = Some(ids[1].into());
-                let legacy =
+                let single =
                     lorebay_core::read_task_by_id(&observed.library, &caller, ids[1], None)
                         .await
                         .err()
-                        .context("legacy Host refusal")?;
+                        .context("single Host refusal")?;
                 let bulk =
                     lorebay_core::read_tasks_by_id(&observed.library, &caller, space_id, &ids, 100)
                         .await
                         .err()
                         .context("bulk Host refusal")?;
-                assert_eq!(legacy.code(), "test.task_refused");
-                assert_eq!(bulk.code(), legacy.code());
+                assert_eq!(single.code(), "test.task_refused");
+                assert_eq!(bulk.code(), single.code());
                 *policy.refuse.lock().unwrap_or_else(PoisonError::into_inner) = None;
             }
             let mut expected = Vec::new();
@@ -541,16 +541,16 @@ async fn session_work_pages(
         .as_str()
         .context("removal task")?;
     lorebay_core::remove_agent(&auth.library, &owner, space, caller.agent()?, true).await?;
-    let legacy = lorebay_core::read_task_by_id(&auth.library, &caller, task, None)
+    let single = lorebay_core::read_task_by_id(&auth.library, &caller, task, None)
         .await
         .err()
-        .context("legacy membership refusal")?;
+        .context("single membership refusal")?;
     let bulk = lorebay_core::read_tasks_by_id(&auth.library, &caller, space, &[task], 100)
         .await
         .err()
         .context("bulk membership refusal")?;
-    assert_eq!(legacy.code(), "agent.disconnected");
-    assert_eq!(bulk.code(), legacy.code());
+    assert_eq!(single.code(), "agent.disconnected");
+    assert_eq!(bulk.code(), single.code());
     Ok(())
 }
 
@@ -1688,7 +1688,8 @@ async fn assert_agent_space_creation_and_locks(
         let member_caller = bob_admin_agent.clone();
         let ordered_input = NewSpace::from_mcp("Tenant lock order".into(), None)?;
         let creating = tokio::spawn(async move {
-            lorebay_auth::create_space_for_agent(&auth_clone, &member_caller, ordered_input).await
+            lorebay_auth::create_space_for_agent(&auth_clone, &member_caller, ordered_input, None)
+                .await
         });
         super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
             q[0].contains("space_tenant") && q[0].contains("FOR NO KEY UPDATE")
@@ -1721,6 +1722,7 @@ async fn assert_agent_space_creation_and_locks(
         &policy_auth,
         &bob_admin_agent,
         NewSpace::from_mcp("Stale admin space".into(), None)?,
+        None,
     )
     .await
     .err()
@@ -1748,6 +1750,7 @@ async fn assert_agent_space_creation_and_locks(
         &entitled_auth,
         &bob_admin_agent,
         NewSpace::from_mcp("Refreshed role space".into(), None)?,
+        None,
     )
     .await?;
     assert_eq!(created.space.name, "Refreshed role space");
@@ -1774,7 +1777,8 @@ async fn assert_agent_space_creation_and_locks(
         let before_pause = space_creation_record_count(harness);
         let paused_input = NewSpace::from_mcp("Paused stale space".into(), None)?;
         let raced = tokio::spawn(async move {
-            lorebay_auth::create_space_for_agent(&paused_auth, &fresh_admin, paused_input).await
+            lorebay_auth::create_space_for_agent(&paused_auth, &fresh_admin, paused_input, None)
+                .await
         });
         timeout(Duration::from_secs(10), entered).await?;
         set_org_person_role(&accounts, token(alice)?, &people_path, "member").await?;
@@ -1821,6 +1825,7 @@ async fn assert_agent_space_creation_and_locks(
         auth,
         &personal_caller,
         NewSpace::from_mcp("Personal off".into(), None)?,
+        None,
     )
     .await
     .err()
@@ -1838,6 +1843,7 @@ async fn assert_agent_space_creation_and_locks(
         auth,
         &bob_admin_agent,
         NewSpace::from_mcp("Team".into(), Some("team".into()))?,
+        None,
     )
     .await
     .err()
@@ -1932,6 +1938,7 @@ async fn assert_create_and_bind_connection_classification(
         auth,
         &shared_a_selected,
         NewSpace::from_mcp("Disconnected shared space".into(), None)?,
+        None,
     )
     .await
     .err()
@@ -2003,6 +2010,7 @@ async fn assert_create_and_bind_connection_classification(
         auth,
         &excl_selected,
         NewSpace::from_mcp("Ended excl space".into(), None)?,
+        None,
     )
     .await
     .err()
@@ -2088,6 +2096,7 @@ async fn assert_create_and_bind_connection_classification(
                 auth,
                 &carol_selected,
                 NewSpace::from_mcp("Departed space".into(), None)?,
+                None,
             )
             .await
             .err()
@@ -2139,7 +2148,7 @@ async fn assert_ended_sign_in_lock_order(
     let auth_clone = auth.clone();
     let input = NewSpace::from_mcp("Ordered ended space".into(), None)?;
     let waiting = tokio::spawn(async move {
-        lorebay_auth::create_space_for_agent(&auth_clone, &stale_a_selected, input).await
+        lorebay_auth::create_space_for_agent(&auth_clone, &stale_a_selected, input, None).await
     });
     super::helpers::wait_for_database_lock_waiters(auth.database.connection(), 1, |q| {
         q[0].contains("agent_sign_in") && q[0].contains("FOR UPDATE")
@@ -2433,7 +2442,7 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         let starting = start(&auth, token(&tool)?, "").await?;
         assert_eq!(
             starting["status"],
-            "Alpha waits for an owner or admin of Team to OK it."
+            "Alpha waits for an owner or admin of Team and bob to OK it."
         );
         assert_eq!(pending["status"], starting["status"]);
         assert!(starting.get("work").is_none());
@@ -2835,7 +2844,7 @@ async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()
             StatusCode::ACCEPTED,
         )
         .await?;
-        let old_token = waiting["short_link"]
+        let prior_token = waiting["short_link"]
             .as_str()
             .context("link")?
             .rsplit('/')
@@ -2848,7 +2857,7 @@ async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()
             auth_request(
                 &auth,
                 Method::GET,
-                &format!("/namespaces/org-a/links/{old_token}"),
+                &format!("/namespaces/org-a/links/{prior_token}"),
                 Value::Null,
                 Some(token(&browser)?),
             )
@@ -2867,7 +2876,7 @@ async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()
         assert_ne!(
             waiting["short_link"],
             format!(
-                "{}/c/{old_token}",
+                "{}/c/{prior_token}",
                 auth.bases.web.as_str().trim_end_matches('/')
             )
         );
@@ -3403,6 +3412,7 @@ async fn named_and_connection_departure(
         auth,
         &ended_shared_caller,
         NewSpace::from_mcp("Deleted account space".into(), None)?,
+        None,
     )
     .await
     .err()
@@ -3675,7 +3685,8 @@ async fn assert_last_two_race(
     clippy::too_many_lines,
     reason = "one observed consent and disconnect race"
 )]
-async fn confirming_a_link_and_disconnecting_the_agent_cannot_restore_old_consent() -> Result<()> {
+async fn confirming_a_link_and_disconnecting_the_agent_cannot_restore_prior_consent() -> Result<()>
+{
     with_database(async |db| {
         let harness = AuthHarness::new(db).await?;
         let org = past_org_id(1);
@@ -4034,7 +4045,7 @@ async fn move_history_id_after_current(
     request: &str,
 ) -> Result<String> {
     // The API allocates IDs itself; model a different process's UUID order without changing chronology.
-    let old = uuid::Uuid::parse_str(request)?;
+    let prior = uuid::Uuid::parse_str(request)?;
     let high = uuid::Uuid::parse_str("ffffffff-ffff-7fff-bfff-ffffffffffff")?;
     let tx = auth.database.begin_write().await?;
     let table = Alias::new("space_person_request");
@@ -4060,7 +4071,7 @@ async fn move_history_id_after_current(
         &Query::update()
             .table(table.clone())
             .value(number.clone(), Expr::col(number.clone()).add(1000000))
-            .and_where(Expr::col(id.clone()).eq(old))
+            .and_where(Expr::col(id.clone()).eq(prior))
             .to_owned(),
     )
     .await?;
@@ -4070,7 +4081,7 @@ async fn move_history_id_after_current(
         .expr(Expr::col(number).sub(1000000))
         .columns(columns[3..].iter().map(|name| Alias::new(*name)))
         .from(table.clone())
-        .and_where(Expr::col(id.clone()).eq(old))
+        .and_where(Expr::col(id.clone()).eq(prior))
         .to_owned();
     tx.execute(
         &Query::insert()
@@ -4084,14 +4095,14 @@ async fn move_history_id_after_current(
         &Query::update()
             .table(Alias::new("space_agent_approval"))
             .value(Alias::new("request_id"), high)
-            .and_where(Expr::col(Alias::new("request_id")).eq(old))
+            .and_where(Expr::col(Alias::new("request_id")).eq(prior))
             .to_owned(),
     )
     .await?;
     tx.execute(
         &Query::delete()
             .from_table(table)
-            .and_where(Expr::col(id).eq(old))
+            .and_where(Expr::col(id).eq(prior))
             .to_owned(),
     )
     .await?;
@@ -4479,19 +4490,25 @@ async fn lead_approval_departure(
         "The space role does not allow this operation"
     );
     lorebay_core::remove_space_member(&auth.library, &owner, &team.space.id, "eve").await?;
-    let refused = join(
-        auth,
-        token(&tool)?,
-        (&team.space.id, &team.join_code),
-        "Lead-checked agent",
-        StatusCode::FORBIDDEN,
-    )
-    .await?;
-    assert_eq!(refused["code"], "space.sponsor_not_member");
-    assert_eq!(refused["exit_code"], 1);
-    let detail = refused["detail"].as_str().context("sponsor recovery")?;
-    assert!(detail.contains("was removed from Team"), "{detail}");
-    assert!(detail.contains("add them back"), "{detail}");
+    for _ in 0..2 {
+        let refused = join(
+            auth,
+            token(&tool)?,
+            (&team.space.id, &team.join_code),
+            "Lead-checked agent",
+            StatusCode::FORBIDDEN,
+        )
+        .await?;
+        assert_eq!(refused["code"], "space.sponsor_removed");
+        assert_eq!(refused["exit_code"], 1);
+        let detail = refused["detail"].as_str().context("sponsor recovery")?;
+        assert_eq!(
+            detail.matches("eve was removed from Team.").count(),
+            1,
+            "{detail}"
+        );
+        assert!(detail.contains("can add eve back."), "{detail}");
+    }
     assert_eq!(start(auth, token(&tool)?, "").await?["agent"]["id"], id);
     assert!(sponsor.person_id != owner.person_id);
     Ok(())

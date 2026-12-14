@@ -306,8 +306,8 @@ async fn subscribe_resyncs_after_reconnect_and_releases_last_listener_owner() ->
     assert_eq!(message(&mut a).await?, LiveMessage::Wake);
     assert_eq!(message(&mut b).await?, LiveMessage::Wake);
     let active = activity(&name).column(Alias::new("pid")).to_owned();
-    let old = listener_pid(&db.database, &active).await?;
-    let mut during_reconnect = subscribe_while_reconnecting(&db.database, &peer, old).await?;
+    let prior = listener_pid(&db.database, &active).await?;
+    let mut during_reconnect = subscribe_while_reconnecting(&db.database, &peer, prior).await?;
 
     for stream in [&mut a, &mut b, &mut during_reconnect] {
         assert_eq!(
@@ -316,7 +316,7 @@ async fn subscribe_resyncs_after_reconnect_and_releases_last_listener_owner() ->
             "each active stream refetches all its scopes when LISTEN reconnects"
         );
     }
-    assert_ne!(listener_pid(&db.database, &active).await?, old);
+    assert_ne!(listener_pid(&db.database, &active).await?, prior);
     drop(peer);
     drop(a);
     drop(b);
@@ -515,10 +515,10 @@ async fn observe_claim_retries(database: &Database, name: &str) -> Result<()> {
 async fn subscribe_while_reconnecting(
     database: &Database,
     peer: &PostgresLiveBus,
-    old: i32,
+    prior: i32,
 ) -> Result<BoxStream<'static, LiveMessage>> {
     let gate = PostgresCommitGate::hold(database).await?;
-    terminate_listener(database, old).await?;
+    terminate_listener(database, prior).await?;
     timeout(WAIT, gate.wait(database)).await??;
     let mut subscriber = peer.subscribe();
     assert!(

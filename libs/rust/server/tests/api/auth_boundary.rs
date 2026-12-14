@@ -702,6 +702,7 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
             tenant_id: tenant.clone(),
             agent: None,
             agent_sign_in_id: None,
+            channel: None,
             tenant_kind: TenantKind::Org,
             org_role: Some(lorebay_core::OrgRole::Member),
         };
@@ -1415,6 +1416,7 @@ async fn sync_people_removes_by_link_and_restores_the_linked_person_among_userna
             tenant_id: tenant.clone(),
             agent: None,
             agent_sign_in_id: None,
+            channel: None,
             tenant_kind: TenantKind::Org,
             org_role: Some(lorebay_core::OrgRole::Member),
         };
@@ -2118,8 +2120,8 @@ async fn race_paused_refresh_with_rotation(
     )
     .await;
     if timing == RotationTiming::PastWindow && winner.is_ok() {
-        let old = refresh.as_str().context("missing refresh str")?;
-        age_rotated_at(auth, old).await?;
+        let prior = refresh.as_str().context("missing refresh str")?;
+        age_rotated_at(auth, prior).await?;
     }
     let _ = release.send(());
     let resumed = spawn_blocking(move || {
@@ -2980,7 +2982,8 @@ fn assert_mounted_mcp_tenant_refusal(response: &str) {
             "title": "Not found",
             "status": 404,
             "code": "not_found.generic",
-            "errors": []
+            "detail": "The path doesn't exist or you don't have access.",
+            "exit_code": 4
         }),
     );
 }

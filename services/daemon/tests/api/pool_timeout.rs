@@ -81,6 +81,11 @@ async fn assert_timeout(response: Response) {
     )
     .await;
     assert_eq!(problem["title"], SERVER_TIMEOUT.title);
+    assert_eq!(
+        problem["detail"],
+        "lorebayd is busy. Try again in a moment."
+    );
+    assert_eq!(problem["exit_code"], 8);
 }
 
 async fn authenticated_operations(
@@ -139,10 +144,17 @@ async fn refuse_operations(operations: Vec<(TcpStream, Vec<u8>)>) {
                 .lines()
                 .any(|line| line.eq_ignore_ascii_case("retry-after: 1"))
         );
+        assert!(
+            headers
+                .lines()
+                .any(|line| line.eq_ignore_ascii_case("content-type: application/problem+json"))
+        );
         let body: Value = serde_json::from_str(body).unwrap();
         assert_eq!(body["code"], SERVER_TIMEOUT.code);
         assert_eq!(body["title"], SERVER_TIMEOUT.title);
         assert_eq!(body["status"], SERVER_TIMEOUT.status);
+        assert_eq!(body["detail"], "lorebayd is busy. Try again in a moment.");
+        assert_eq!(body["exit_code"], 8);
     }))
     .await;
 }

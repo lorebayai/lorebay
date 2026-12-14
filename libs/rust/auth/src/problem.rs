@@ -44,7 +44,12 @@ impl AuthProblem {
     }
 
     pub(crate) fn with_departure(mut self, sentence: &str) -> Self {
-        self.inner.notice = Some(sentence.to_owned());
+        if !sentence.is_empty()
+            && self.inner.problem.detail != sentence
+            && !self.inner.problem.detail.starts_with(sentence)
+        {
+            self.inner.notice = Some(sentence.to_owned());
+        }
         self
     }
 

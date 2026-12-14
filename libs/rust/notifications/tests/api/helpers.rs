@@ -450,6 +450,7 @@ impl MigratorTrait for Migrator {
         let mut migrations: Vec<_> = [
             lorebay_auth::migrations(),
             lorebay_core::migrations(),
+            lorebay_http::migrations(),
             lorebay_jobs::migrations(),
             lorebay_storage::migrations(),
             lorebay_live::migrations(),

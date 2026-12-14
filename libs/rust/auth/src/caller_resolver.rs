@@ -1,11 +1,10 @@
-use crate::domain::named_agents;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use axum::http::{Extensions, HeaderMap};
 use futures_util::future::BoxFuture;
-use lorebay_core::{Caller, CallerError, CallerResolver, ServerWords};
+use lorebay_core::{ActorChannel, Caller, CallerError, CallerResolver, ServerWords};
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_types::{Bases, Clock, Parts, Surface};
@@ -14,8 +13,9 @@ use typed_builder::TypedBuilder;
 
 use crate::AuthState;
 use crate::caller::bearer;
-use crate::domain::access::{AccessError, refresh_caller_in_transaction};
+use crate::domain::access::{AccessError, PersonSignIn, refresh_caller_in_transaction};
 use crate::domain::caller::load_verified_caller;
+use crate::domain::named_agents;
 use crate::domain::person_sign_in::LoginError;
 use crate::domain::{authorization_server_metadata, mcp_resource};
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, TokenVerifier, Verified};
@@ -235,7 +235,24 @@ pub(crate) async fn authenticate(
         return Ok(None);
     }
     match load_verified_caller(access, extensions.get::<TargetNamespace>(), verified).await {
-        Ok(caller) => Ok(Some(caller)),
+        Ok(mut caller) => {
+            match &mut caller {
+                VerifiedCaller::Agent(agent) => {
+                    agent.channel = Some(if surface == MCP_SURFACE {
+                        ActorChannel::Mcp
+                    } else {
+                        ActorChannel::WebApi
+                    });
+                }
+                VerifiedCaller::Person(person) => {
+                    person.channel = Some(match person.sign_in {
+                        PersonSignIn::Cli(_) => ActorChannel::Cli,
+                        PersonSignIn::Session(_) => ActorChannel::Web,
+                    });
+                }
+            }
+            Ok(Some(caller))
+        }
         Err(error) => map_verification_refusal(error),
     }
 }

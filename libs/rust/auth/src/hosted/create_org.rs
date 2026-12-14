@@ -110,6 +110,7 @@ pub async fn create_org(state: &AuthState, org: NewOrg) -> Result<CreatedOrg, Cr
         agent_sign_in_id: None,
         tenant_id: tenant_id.to_string(),
         tenant_kind: TenantKind::Org,
+        channel: Some(lorebay_core::ActorChannel::WebApi),
     };
     let transaction = state.database.begin_write().await?;
     let result = state

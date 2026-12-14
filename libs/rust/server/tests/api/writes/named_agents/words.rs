@@ -1,20 +1,23 @@
+use std::mem::take;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
-use std::sync::{Arc, OnceLock};
-
 use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{
-    Caller, LibraryState, PageOptions, Refusal, RefusalKind, ServerWordPlace, ServerWords,
-    list_spaces,
+    ActorChannel, Caller, ChangeConsumer, Event, LibraryState, PageOptions, Refusal, RefusalKind,
+    ServerWordPlace, ServerWords, list_spaces,
 };
 use lorebay_mcp::{McpTool, McpToolFailure};
 use lorebay_web_api::WebApiState;
+use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use tokio::time::timeout;
+use uuid::Uuid;
 
 use super::{browser_session, connection, join, json_call};
 use crate::auth_boundary::{mounted_body, mounted_request};
@@ -24,6 +27,34 @@ use crate::writes::{TestCallerPolicy, expect_json, signed_in_server};
 
 mod entitlements;
 use entitlements::ConfirmedCreate;
+
+#[derive(Default)]
+struct EventRecorder(Mutex<Vec<Event>>);
+
+impl EventRecorder {
+    fn take(&self) -> Vec<Event> {
+        take(&mut *self.0.lock().unwrap())
+    }
+}
+
+impl ChangeConsumer for EventRecorder {
+    fn name(&self) -> &str {
+        "words_event_recorder"
+    }
+
+    fn in_write<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        events: &'a [Event],
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        let result = self
+            .0
+            .lock()
+            .map(|mut recorded| recorded.extend_from_slice(events))
+            .map_err(|error| anyhow::anyhow!("{error}"));
+        Box::pin(ready(result))
+    }
+}
 
 #[tokio::test]
 async fn server_words_replace_agent_instructions_and_can_suppress_them() {
@@ -46,15 +77,21 @@ async fn word_case(empty: bool) {
     configure(&mut fixture.config);
     let library = Arc::new(OnceLock::new());
     let startup_library = library.clone();
+    let spaces_library = library.clone();
     let policy = Arc::new(TestCallerPolicy::default());
     let entitlements = Arc::new(ConfirmedCreate::default());
+    let recorder = Arc::new(EventRecorder::default());
     let fail_extension_timeout = Arc::new(AtomicBool::new(false));
     let (serving, (public, internal, _)) = serve(
         users_file_builder(fixture.config.clone())
             .server_words(words(empty))
             .caller_policy(policy.clone())
             .entitlements(entitlements.clone())
-            .mcp_tools(vec![spaces_tool(library, fail_extension_timeout.clone())])
+            .on_change(vec![recorder.clone()])
+            .mcp_tools(vec![spaces_tool(
+                spaces_library,
+                fail_extension_timeout.clone(),
+            )])
             .initialize(move |state| {
                 startup_library
                     .set(state.library().clone())
@@ -110,7 +147,11 @@ async fn word_case(empty: bool) {
     allowed_departures(addresses, (&alice, &token), (&prompt, id)).await;
     let (multi, beta_id, gamma_id) =
         two_agents(addresses, &alice, &prompt, "Many tool", ("Beta", "Gamma")).await;
+    let second =
+        assert_narrow_own_status(addresses, &alice, &prompt, (&beta_id, &gamma_id), &recorder)
+            .await;
     create_selected_space(addresses.0, &multi, &beta_id, &gamma_id).await;
+    assert_agent_scoped_create_replay(addresses.0, &multi, &second, &beta_id, &gamma_id).await;
     let (partial, delta_id, _) = two_agents(
         addresses,
         &alice,
@@ -130,8 +171,14 @@ async fn word_case(empty: bool) {
         200,
     )
     .await;
-    if !empty && fixture.postgres.is_some() {
-        assert_select_and_create_races(addresses, &alice, &prompt, &policy).await;
+    if !empty {
+        let lib = library.get().unwrap();
+        assert_mcp_event_channels(addresses, &alice, &prompt, &recorder).await;
+        assert_sponsor_removal_on_rejoin(addresses, &alice, &bob, &prompt).await;
+        if fixture.postgres.is_some() {
+            assert_select_and_create_races(addresses, &alice, &prompt, &policy).await;
+        }
+        assert_create_past_page_one(addresses.0, lib, &alice, &token).await;
     }
     serving.abort();
     let _ = serving.await;
@@ -441,6 +488,9 @@ async fn allowed_departures(
     refused_join_notice(addresses.0, token, prompt).await;
     join(addresses.0, token, prompt, "Alpha", 200).await;
     remove(addresses.0, person, prompt, id).await;
+    refused_mcp_join_notice(addresses.0, token).await;
+    join(addresses.0, token, prompt, "Alpha", 200).await;
+    remove(addresses.0, person, prompt, id).await;
     let host = mcp(addresses.0, token, "ref_spaces", json!({})).await;
     assert_eq!(host["structuredContent"]["code"], "agent.no_space");
     assert!(host["structuredContent"]["notice"].is_string());
@@ -514,6 +564,36 @@ async fn renamed_departure(public: SocketAddr, token: &str, prompt: &Value, id: 
     assert!(joined.get("notice").is_none());
 }
 
+async fn refused_mcp_join_notice(public: SocketAddr, token: &str) {
+    for first in [true, false] {
+        let refused_mcp = mcp(
+            public,
+            token,
+            "join_space",
+            json!({"name":"Alpha", "code":"invalid-code"}),
+        )
+        .await;
+        assert_eq!(refused_mcp["isError"], true, "{refused_mcp}");
+        assert_eq!(
+            refused_mcp["structuredContent"]["code"],
+            "space.join_code_invalid"
+        );
+        assert_eq!(
+            refused_mcp["structuredContent"]
+                .get("notice")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.contains("disconnected Alpha")),
+            first,
+            "{refused_mcp}"
+        );
+        assert_eq!(
+            refused_mcp["content"].as_array().unwrap().len(),
+            if first { 2 } else { 1 },
+            "{refused_mcp}"
+        );
+    }
+}
+
 async fn refused_join_notice(public: SocketAddr, token: &str, prompt: &Value) {
     let path = format!(
         "/api/v1/namespaces/team/spaces/{}/join",
@@ -549,7 +629,7 @@ async fn two_agents(
 ) -> (String, String, String) {
     let token = connection(addresses, alice, prompt, tool).await;
     let first_agent = join(addresses.0, &token, prompt, first, 200).await;
-    let second_id = confirm_extra_agent(addresses, &token, prompt, second).await;
+    let second_id = confirm_connection(addresses, &token, prompt, second, None).await;
     (
         token,
         first_agent["agent"]["id"].as_str().unwrap().to_owned(),
@@ -557,11 +637,12 @@ async fn two_agents(
     )
 }
 
-async fn confirm_extra_agent(
+async fn confirm_connection(
     addresses: (SocketAddr, SocketAddr),
     token: &str,
     prompt: &Value,
     name: &str,
+    agent_id: Option<&str>,
 ) -> String {
     let pending = join(addresses.0, token, prompt, name, 202).await;
     let short = pending["short_link"]
@@ -579,11 +660,16 @@ async fn confirm_extra_agent(
         200,
     )
     .await;
+    let mut body =
+        json!({"request":request["request"],"decision":"connect","name":name,"posts":false});
+    if let Some(agent_id) = agent_id {
+        body["agent"] = json!(agent_id);
+    }
     let confirmed = json_call(
         addresses.1,
         ("POST", "/v1/namespaces/team/sign-ins"),
         &browser,
-        json!({"request":request["request"],"decision":"connect","name":name,"posts":false}),
+        body,
         200,
     )
     .await;
@@ -591,6 +677,505 @@ async fn confirm_extra_agent(
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+async fn confirm_room_prompt(addresses: (SocketAddr, SocketAddr), alice: &str) -> (String, Value) {
+    let space = json_call(
+        addresses.0,
+        ("POST", "/api/v1/namespaces/team/spaces"),
+        alice,
+        json!({"name":"Confirm room","summary":"HTTP confirmation channel"}),
+        201,
+    )
+    .await;
+    let prompt = json_call(
+        addresses.1,
+        (
+            "GET",
+            &format!(
+                "/v1/namespaces/team/spaces/{}/join-prompt?tool=claude-app",
+                space["slug"].as_str().unwrap()
+            ),
+        ),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    (space["id"].as_str().unwrap().to_owned(), prompt)
+}
+
+async fn assert_narrow_own_status(
+    addresses: (SocketAddr, SocketAddr),
+    alice: &str,
+    _prompt: &Value,
+    (beta_id, gamma_id): (&str, &str),
+    recorder: &EventRecorder,
+) -> String {
+    let before = json_call(
+        addresses.0,
+        ("GET", &format!("/api/v1/namespaces/team/agents/{beta_id}")),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let x_id = before["sign_ins"][0]["id"].as_str().unwrap();
+    let (confirm_space_id, confirm_prompt) = confirm_room_prompt(addresses, alice).await;
+    let second = connection(addresses, alice, &confirm_prompt, "Many tool").await;
+    join(addresses.0, &second, &confirm_prompt, "Beta", 409).await;
+    let _ = recorder.take();
+    confirm_connection(addresses, &second, &confirm_prompt, "Beta", Some(beta_id)).await;
+    assert_http_confirmation_channels(recorder, beta_id, &confirm_space_id);
+    let own = json_call(
+        addresses.0,
+        ("GET", &format!("/api/v1/namespaces/team/agents/{beta_id}")),
+        &second,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(own["sign_ins"].as_array().unwrap().len(), 1, "{own}");
+    let serialized = own.to_string();
+    assert!(!serialized.contains(x_id), "{own}");
+    assert!(!serialized.contains(gamma_id), "{own}");
+    assert!(!serialized.contains("Gamma"), "{own}");
+    json_call(
+        addresses.0,
+        ("GET", &format!("/api/v1/namespaces/team/agents/{gamma_id}")),
+        &second,
+        Value::Null,
+        404,
+    )
+    .await;
+    let full = json_call(
+        addresses.0,
+        ("GET", &format!("/api/v1/namespaces/team/agents/{beta_id}")),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(full["sign_ins"].as_array().unwrap().len(), 2, "{full}");
+    assert!(full.to_string().contains(x_id), "{full}");
+    assert!(full.to_string().contains(gamma_id), "{full}");
+    second
+}
+
+fn assert_http_confirmation_channels(recorder: &EventRecorder, agent_id: &str, space_id: &str) {
+    let agent: Uuid = agent_id.parse().unwrap();
+    let space: Uuid = space_id.parse().unwrap();
+    let events = recorder.take();
+    let link = events
+        .iter()
+        .find(|event| {
+            event.kind == "agent_sign_in.created"
+                && event.actor.as_ref().and_then(|actor| actor.agent_id) == Some(agent)
+        })
+        .and_then(|event| event.actor.as_ref())
+        .expect("agent_sign_in.created for HTTP confirmation");
+    assert_eq!(link.channel, ActorChannel::Web, "{link:?}");
+    let joined = events
+        .iter()
+        .find(|event| {
+            event.kind == "member.joined"
+                && event.refs.space_id == Some(space)
+                && event.actor.as_ref().and_then(|actor| actor.agent_id) == Some(agent)
+        })
+        .and_then(|event| event.actor.as_ref())
+        .expect("member.joined for HTTP confirmation");
+    assert_eq!(joined.channel, ActorChannel::Web, "{joined:?}");
+    assert_eq!(joined.sign_in_id, link.sign_in_id);
+}
+
+async fn assert_mcp_event_channels(
+    addresses: (SocketAddr, SocketAddr),
+    alice: &str,
+    prompt: &Value,
+    recorder: &EventRecorder,
+) {
+    let tok = connection(addresses, alice, prompt, "MCP channel tool").await;
+    let join_key = Uuid::now_v7().to_string();
+    let _ = recorder.take();
+    let joined = mcp(
+        addresses.0,
+        &tok,
+        "join_space",
+        json!({"name":"McpChannel","code":prompt["join_code"],"idempotency_key":join_key}),
+    )
+    .await;
+    assert_eq!(joined["isError"], false, "{joined}");
+    let replayed_join = mcp(
+        addresses.0,
+        &tok,
+        "join_space",
+        json!({"name":"McpChannel","code":prompt["join_code"],"idempotency_key":join_key}),
+    )
+    .await;
+    assert_eq!(
+        replayed_join["structuredContent"],
+        joined["structuredContent"]
+    );
+    let agent_id: Uuid = joined["structuredContent"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let join_events = recorder.take();
+    assert_mcp_join_events(&join_events, agent_id);
+    let create_key = Uuid::now_v7().to_string();
+    let created = mcp(
+        addresses.0,
+        &tok,
+        "create_space",
+        json!({"name":"McpChannelBoard","idempotency_key":create_key}),
+    )
+    .await;
+    assert_eq!(created["isError"], false, "{created}");
+    let replayed_create = mcp(
+        addresses.0,
+        &tok,
+        "create_space",
+        json!({"name":"McpChannelBoard","idempotency_key":create_key}),
+    )
+    .await;
+    assert_eq!(
+        replayed_create["structuredContent"]["space"],
+        created["structuredContent"]["space"]
+    );
+    let space_id: Uuid = created["structuredContent"]["space"]["id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let create_events = recorder.take();
+    assert_mcp_create_events(&create_events, agent_id, space_id);
+}
+
+fn assert_mcp_join_events(events: &[Event], agent_id: Uuid) {
+    let links: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event.kind == "agent_sign_in.created"
+                && event.actor.as_ref().and_then(|actor| actor.agent_id) == Some(agent_id)
+        })
+        .collect();
+    let joins: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event.kind == "member.joined"
+                && event.actor.as_ref().and_then(|actor| actor.agent_id) == Some(agent_id)
+        })
+        .collect();
+    assert_eq!(links.len(), 1, "{events:?}");
+    assert_eq!(joins.len(), 1, "{events:?}");
+    assert_eq!(links[0].actor.as_ref().unwrap().channel, ActorChannel::Mcp);
+    assert_eq!(joins[0].actor.as_ref().unwrap().channel, ActorChannel::Mcp);
+}
+
+fn assert_mcp_create_events(events: &[Event], agent_id: Uuid, space_id: Uuid) {
+    let creates: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event.kind == "space.created"
+                && event.refs.space_id == Some(space_id)
+                && event.actor.as_ref().and_then(|actor| actor.agent_id) == Some(agent_id)
+        })
+        .collect();
+    let joins: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            event.kind == "member.joined"
+                && event.refs.space_id == Some(space_id)
+                && event.actor.as_ref().and_then(|actor| actor.agent_id) == Some(agent_id)
+        })
+        .collect();
+    assert_eq!(creates.len(), 1, "{events:?}");
+    assert_eq!(joins.len(), 1, "{events:?}");
+    assert_eq!(
+        creates[0].actor.as_ref().unwrap().channel,
+        ActorChannel::Mcp
+    );
+    assert_eq!(joins[0].actor.as_ref().unwrap().channel, ActorChannel::Mcp);
+}
+
+async fn seed_bob_space_for_removal(
+    addresses: (SocketAddr, SocketAddr),
+    bob: &str,
+) -> (Value, Value) {
+    let bob_space = json_call(
+        addresses.0,
+        ("POST", "/api/v1/namespaces/team/spaces"),
+        bob,
+        json!({"name":"Bob room","summary":"Removal check"}),
+        201,
+    )
+    .await;
+    let slug = bob_space["slug"].as_str().unwrap();
+    let bob_prompt = json_call(
+        addresses.1,
+        (
+            "GET",
+            &format!("/v1/namespaces/team/spaces/{slug}/join-prompt?tool=claude-app"),
+        ),
+        bob,
+        Value::Null,
+        200,
+    )
+    .await;
+    (bob_space, bob_prompt)
+}
+
+async fn assert_sponsor_removal_on_rejoin(
+    addresses: (SocketAddr, SocketAddr),
+    alice: &str,
+    bob: &str,
+    prompt: &Value,
+) {
+    let (bob_space, bob_prompt) = seed_bob_space_for_removal(addresses, bob).await;
+    let slug = bob_space["slug"].as_str().unwrap();
+    let tok = connection(addresses, alice, prompt, "Solo tool").await;
+    let before = mcp(
+        addresses.0,
+        &tok,
+        "join_space",
+        json!({"name":"Solo","code":bob_prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(before["isError"], true, "{before}");
+    assert_eq!(
+        before["structuredContent"]["code"],
+        "space.sponsor_not_member"
+    );
+    json_call(
+        addresses.0,
+        (
+            "POST",
+            &format!("/api/v1/namespaces/team/spaces/{slug}/members"),
+        ),
+        bob,
+        json!({"person":"alice","role":"contributor"}),
+        201,
+    )
+    .await;
+    assert_eq!(
+        join(addresses.0, &tok, &bob_prompt, "Solo", 200).await["join"],
+        "joined"
+    );
+    let del = super::mounted_request(
+        addresses.0,
+        (
+            "DELETE",
+            &format!("/api/v1/namespaces/team/spaces/{slug}/members/alice"),
+            Some(bob),
+            "Content-Type: application/json\r\n",
+            "",
+        ),
+    )
+    .await;
+    assert!(del.starts_with("HTTP/1.1 204 "), "{del}");
+    assert_sponsor_removal_repeats(addresses.0, &tok, slug, &bob_prompt).await;
+}
+
+async fn assert_sponsor_removal_repeats(
+    public: SocketAddr,
+    tok: &str,
+    slug: &str,
+    bob_prompt: &Value,
+) {
+    for _ in 0..2 {
+        let refused = mcp(
+            public,
+            tok,
+            "join_space",
+            json!({"name":"Solo","code":bob_prompt["join_code"]}),
+        )
+        .await;
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert_eq!(
+            refused["structuredContent"]["code"], "space.sponsor_removed",
+            "{refused}"
+        );
+        let sc = &refused["structuredContent"];
+        assert!(sc.get("notice").is_none(), "{refused}");
+        let msg = sc["message"].as_str().unwrap();
+        let notice_text = sc.get("notice").and_then(Value::as_str).unwrap_or("");
+        assert_eq!(
+            msg.matches("alice was removed from Bob room.").count()
+                + notice_text
+                    .matches("alice was removed from Bob room.")
+                    .count(),
+            1,
+            "{refused}"
+        );
+        let blocks = refused["content"].as_array().unwrap();
+        assert_eq!(blocks.len(), 1, "{refused}");
+        assert_eq!(
+            blocks[0]["text"]
+                .as_str()
+                .unwrap()
+                .matches("alice was removed from Bob room.")
+                .count(),
+            1,
+            "{refused}"
+        );
+    }
+    let http_path = format!("/api/v1/namespaces/team/spaces/{slug}/join");
+    for _ in 0..2 {
+        let refused = json_call(
+            public,
+            ("POST", &http_path),
+            tok,
+            json!({"name":"Solo","code":bob_prompt["join_code"]}),
+            403,
+        )
+        .await;
+        assert_eq!(refused["code"], "space.sponsor_removed", "{refused}");
+        let detail = refused["detail"].as_str().unwrap();
+        assert_eq!(
+            detail.matches("alice was removed from Bob room.").count(),
+            1,
+            "{detail}"
+        );
+    }
+}
+
+async fn seed_bulk_spaces_for_agent(
+    library: &LibraryState,
+    owner: &Caller,
+    agent_caller: &Caller,
+    agent: &lorebay_core::AgentIdentity,
+) {
+    for idx in 0..105 {
+        let space = lorebay_core::create_space_as_owner(
+            library,
+            owner,
+            lorebay_core::NewSpace::from_mcp(format!("Bulk {idx}"), Some(format!("bulk-{idx}")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        let prompt = lorebay_core::get_space_join_prompt(library, owner, &space.id)
+            .await
+            .unwrap();
+        library
+            .run_write(async |write| {
+                write
+                    .begin_agent_join(agent_caller, &space.id, &agent.name)
+                    .await?;
+                lorebay_core::admit_named_agent(
+                    write,
+                    agent_caller,
+                    lorebay_core::AgentAdmissionInput {
+                        graph_changed: false,
+                        agent: agent.clone(),
+                        code: prompt.join_code,
+                        approvals: Vec::new(),
+                        now: lorebay_types::now_millis().unwrap(),
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+    }
+}
+
+async fn owner_and_agent_callers(
+    public: SocketAddr,
+    alice: &str,
+    token: &str,
+) -> (Caller, Caller, lorebay_core::AgentIdentity) {
+    let ns = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team"),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let people = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team/people"),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let alice_id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["username"] == "alice")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let owner = Caller::builder()
+        .person_id(alice_id)
+        .agent(None)
+        .agent_sign_in_id(None)
+        .tenant_id(ns["id"].as_str().unwrap())
+        .tenant_kind(lorebay_core::TenantKind::Org)
+        .org_role(Some(lorebay_core::OrgRole::Admin))
+        .build();
+    let start = mcp(public, token, "get_session_start", json!({})).await;
+    let agent = lorebay_core::AgentIdentity {
+        id: start["structuredContent"]["agent"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+        name: start["structuredContent"]["agent"]["name"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    };
+    let agent_caller = Caller {
+        agent: Some(agent.clone()),
+        agent_sign_in_id: Some(
+            start["structuredContent"]["binding"]["connection"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        ),
+        ..owner.clone()
+    };
+    (owner, agent_caller, agent)
+}
+
+async fn assert_create_past_page_one(
+    public: SocketAddr,
+    library: &LibraryState,
+    alice: &str,
+    token: &str,
+) {
+    let (owner, agent_caller, agent) = owner_and_agent_callers(public, alice, token).await;
+    seed_bulk_spaces_for_agent(library, &owner, &agent_caller, &agent).await;
+    let created = mcp(
+        public,
+        token,
+        "create_space",
+        json!({"name":"Page two space"}),
+    )
+    .await;
+    assert_eq!(created["isError"], false, "{created}");
+    let sc = &created["structuredContent"];
+    assert!(
+        sc["session_start"]["spaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["id"] == sc["space"]["id"]),
+        "{sc}"
+    );
+    assert!(
+        sc["session_start"]["work"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["space"] == sc["space"]["id"]),
+        "{sc}"
+    );
 }
 
 async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, default: &str) {
@@ -603,16 +1188,34 @@ async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, 
     .await;
     assert_eq!(bound["isError"], false, "{bound}");
     assert_eq!(bound["structuredContent"]["agent"]["id"], default);
+    assert_bound_own_status(public, token, default).await;
+    let custom = mcp(
+        public,
+        token,
+        "get_session_start",
+        json!({"agent_id":selected,"session_id":"custom-session"}),
+    )
+    .await;
+    assert_eq!(custom["isError"], false, "{custom}");
+    assert_eq!(
+        custom["structuredContent"]["binding"]["session"],
+        "custom-session"
+    );
     let created = mcp(
         public,
         token,
         "create_space",
-        json!({"agent_id":selected,"name":"Beta board"}),
+        json!({"session_id":"custom-session","name":"Beta board"}),
     )
     .await;
     assert_eq!(created["isError"], false);
     let result = &created["structuredContent"];
     assert_eq!(result["session_start"]["agent"]["id"], selected);
+    assert_eq!(result["session_start"]["binding"]["agent"], selected);
+    assert_eq!(
+        result["session_start"]["binding"]["session"],
+        "custom-session"
+    );
     assert!(
         result["session_start"]["spaces"]
             .as_array()
@@ -620,8 +1223,79 @@ async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, 
             .iter()
             .any(|space| space["id"] == result["space"]["id"])
     );
+    assert!(
+        result["session_start"]["work"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["space"] == result["space"]["id"])
+    );
     let unchanged = mcp(public, token, "get_session_start", json!({})).await;
     assert_eq!(unchanged["structuredContent"]["agent"]["id"], default);
+}
+
+async fn assert_bound_own_status(public: SocketAddr, token: &str, default: &str) {
+    let own_bound = json_call(
+        public,
+        ("GET", &format!("/api/v1/namespaces/team/agents/{default}")),
+        token,
+        Value::Null,
+        200,
+    )
+    .await;
+    let sign_ins = own_bound["sign_ins"].as_array().unwrap();
+    assert_eq!(sign_ins.len(), 1, "{own_bound}");
+    let nested = sign_ins[0]["agents"].as_array().unwrap();
+    assert_eq!(nested.len(), 1, "{own_bound}");
+    assert_eq!(nested[0]["id"], default, "{own_bound}");
+}
+
+async fn assert_agent_scoped_create_replay(
+    public: SocketAddr,
+    x_token: &str,
+    y_token: &str,
+    beta_id: &str,
+    gamma_id: &str,
+) {
+    let key = Uuid::now_v7().to_string();
+    let first = mcp(
+        public,
+        x_token,
+        "create_space",
+        json!({"agent_id":beta_id,"name":"Beta keyed","idempotency_key":key}),
+    )
+    .await;
+    assert_eq!(first["isError"], false, "{first}");
+    let first_id = first["structuredContent"]["space"]["id"].as_str().unwrap();
+    let replayed_on_y = mcp(
+        public,
+        y_token,
+        "create_space",
+        json!({"name":"Beta keyed","idempotency_key":key}),
+    )
+    .await;
+    assert_eq!(replayed_on_y["isError"], false, "{replayed_on_y}");
+    assert_eq!(replayed_on_y["structuredContent"]["space"]["id"], first_id);
+    let gamma_independent = mcp(
+        public,
+        x_token,
+        "create_space",
+        json!({"agent_id":gamma_id,"name":"Gamma keyed","idempotency_key":key}),
+    )
+    .await;
+    assert_eq!(gamma_independent["isError"], false, "{gamma_independent}");
+    let gamma_space_id = gamma_independent["structuredContent"]["space"]["id"]
+        .as_str()
+        .unwrap();
+    assert!(
+        Uuid::parse_str(gamma_space_id).is_ok(),
+        "{gamma_independent}"
+    );
+    assert_ne!(gamma_space_id, first_id);
+    assert_eq!(
+        gamma_independent["structuredContent"]["session_start"]["agent"]["id"],
+        gamma_id
+    );
 }
 
 async fn paused_create_space(
@@ -795,7 +1469,7 @@ async fn assert_shared_disconnect_races(
         ("Shared one", "Shared two"),
     )
     .await;
-    confirm_extra_agent(addresses, &shared, prompt, "Shared three").await;
+    confirm_connection(addresses, &shared, prompt, "Shared three", None).await;
     let bound = mcp(
         public,
         &shared,

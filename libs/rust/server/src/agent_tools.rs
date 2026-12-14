@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use futures_util::FutureExt;
-use lorebay_auth::{AuthState, JoinSpaceInput, NamedAgentError, join_space_key};
+use lorebay_auth::{AuthState, JoinSpaceInput, NamedAgentError, create_space_key, join_space_key};
 use lorebay_core::Caller;
-use lorebay_http::{IdempotencyKey, RouteCall};
+use lorebay_http::{IdempotencyKey, RouteCall, validation_failed};
 use lorebay_mcp::{McpTool, McpToolFailure};
-use serde::Deserialize;
+use lorebay_problem::InvalidField;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -111,10 +112,29 @@ fn invalid_input(error: serde_json::Error) -> anyhow::Error {
 struct CreateArguments {
     name: String,
     slug: Option<String>,
+    session_id: Option<String>,
+    visibility: Option<String>,
+    idempotency_key: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CreateSpaceDigest<'a> {
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slug: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    visibility: Option<&'a str>,
 }
 
 fn create_failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
     match error {
+        NamedAgentError::SpaceFailure(lorebay_core::SpaceError::Input(input_error)) => {
+            validation_failure(vec![invalid_field(
+                input_error.field(),
+                input_error.field_code(),
+                input_error.to_string(),
+            )])
+        }
         NamedAgentError::SpaceFailure(error) => error.into(),
         NamedAgentError::Database(error) => lorebay_core::SpaceError::Database(error).into(),
         NamedAgentError::Internal(error) => lorebay_core::SpaceError::Internal(error).into(),
@@ -122,19 +142,102 @@ fn create_failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
     }
 }
 
+fn invalid_field(
+    field: impl Into<String>,
+    code: impl Into<String>,
+    detail: impl Into<String>,
+) -> InvalidField {
+    InvalidField::builder()
+        .field(field)
+        .code(code)
+        .detail(detail)
+        .build()
+}
+
+fn validation_failure(errors: Vec<InvalidField>) -> anyhow::Error {
+    let mut problem = validation_failed(errors);
+    if problem.errors.len() == 1 {
+        problem.detail = problem.errors[0].detail.clone();
+    }
+    McpToolFailure::from(problem).into()
+}
+
+async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::Result<Value> {
+    let args: CreateArguments = serde_json::from_value(value).map_err(invalid_input)?;
+    let input = lorebay_core::NewSpace::from_mcp(args.name.clone(), args.slug.clone()).map_err(
+        |error| {
+            validation_failure(vec![invalid_field(
+                error.field(),
+                error.field_code(),
+                error.to_string(),
+            )])
+        },
+    )?;
+    if args.visibility.is_some() {
+        return Err(McpToolFailure::from(lorebay_http::feature_unsupported("visibility")).into());
+    }
+    let idempotency_key = args
+        .idempotency_key
+        .as_deref()
+        .map(|key| {
+            IdempotencyKey::parse_any(key)
+                .ok_or_else(|| anyhow::anyhow!("validated idempotency_key invalid"))
+        })
+        .transpose()?;
+    let keyed = idempotency_key
+        .map(|key| {
+            let digest = CreateSpaceDigest {
+                name: &args.name,
+                slug: args.slug.as_deref(),
+                visibility: args.visibility.as_deref(),
+            };
+            let call = RouteCall::builder()
+                .method("tools/call")
+                .route("create_space")
+                .tenant_id(Some(Uuid::parse_str(&caller.tenant_id)?))
+                .build();
+            create_space_key(&caller, &digest, key, call, state.clock.now())
+                .map_err(|error| create_failure(state, error))
+        })
+        .transpose()?;
+    let (space, fresh_caller) = lorebay_auth::create_space_for_agent(state, &caller, input, keyed)
+        .await
+        .map_err(|error| create_failure(state, error))?;
+    let session_start = lorebay_auth::get_space_session_start(
+        state,
+        &fresh_caller,
+        &space.space.id,
+        args.session_id.as_deref(),
+    )
+    .await
+    .map_err(|error| create_failure(state, error))?;
+    Ok(json!({"outcome":"done", "space":space, "session_start":session_start}))
+}
+
 fn create_tool(state: AuthState) -> McpTool {
-    McpTool::builder().origin(lorebay_mcp::ToolOrigin::ServerBuiltIn).name("create_space")
+    McpTool::builder()
+        .origin(lorebay_mcp::ToolOrigin::ServerBuiltIn)
+        .name("create_space")
         .description("Create a space for your sponsor and join it immediately.")
-        .input_schema(json!({"type":"object", "properties":{"name":{"type":"string"}, "slug":{"type":"string"}}, "required":["name"], "additionalProperties":false}).as_object().cloned().unwrap_or_default())
-        .handler(Arc::new(move |caller: Caller, value: Value| { let state = state.clone(); async move {
-            let args: CreateArguments = serde_json::from_value(value).map_err(invalid_input)?;
-            let input = lorebay_core::NewSpace::from_mcp(args.name, args.slug)?;
-            let (space, fresh_caller) = lorebay_auth::create_space_for_agent(&state, &caller, input)
-                .await
-                .map_err(|error| create_failure(&state, error))?;
-            let session_start = lorebay_auth::get_session_start(&state, &fresh_caller, None, None)
-                .await
-                .map_err(|error| failure(&state, error))?;
-            Ok(json!({"outcome":"done", "space":space, "session_start":session_start}))
-        }.boxed()})).build()
+        .input_schema(
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "slug": {"type": "string"},
+                    "visibility": {"type": "string", "enum": ["open", "private"]},
+                    "idempotency_key": {"type": "string", "format": "uuid"}
+                },
+                "required": ["name"],
+                "additionalProperties": false
+            })
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+        )
+        .handler(Arc::new(move |caller: Caller, value: Value| {
+            let state = state.clone();
+            async move { create_call(&state, caller, value).await }.boxed()
+        }))
+        .build()
 }

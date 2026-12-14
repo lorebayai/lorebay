@@ -236,22 +236,22 @@ async fn refresh_token_ends_agent_sign_in_when_refresh_token_was_already_exchang
         CLI_CLIENT,
         "unknown-client",
     ] {
-        let old_refresh = tokens["refresh_token"].as_str().unwrap();
+        let prior_refresh = tokens["refresh_token"].as_str().unwrap();
         let refreshed =
-            assert_tokens(server.refresh_oauth(&agent.client_id, old_refresh).await).await;
+            assert_tokens(server.refresh_oauth(&agent.client_id, prior_refresh).await).await;
         if client == agent.client_id {
-            let grace = assert_tokens(server.refresh_oauth(client, old_refresh).await).await;
+            let grace = assert_tokens(server.refresh_oauth(client, prior_refresh).await).await;
             assert_eq!(grace["refresh_token"], refreshed["refresh_token"]);
         } else {
             assert_oauth_error(
-                server.refresh_oauth(client, old_refresh).await,
+                server.refresh_oauth(client, prior_refresh).await,
                 "invalid_grant",
             )
             .await;
         }
-        server.age_rotated_at(old_refresh).await;
+        server.age_rotated_at(prior_refresh).await;
         assert_oauth_error(
-            server.refresh_oauth(client, old_refresh).await,
+            server.refresh_oauth(client, prior_refresh).await,
             "invalid_grant",
         )
         .await;
@@ -321,20 +321,20 @@ async fn refresh_token_ends_person_sign_in_when_cli_refresh_token_was_already_ex
         )
         .await;
         assert_person(&server, &refreshed).await;
-        let old_refresh = tokens["refresh_token"].as_str().unwrap();
+        let prior_refresh = tokens["refresh_token"].as_str().unwrap();
         if client == CLI_CLIENT {
-            let grace = assert_tokens(server.refresh_oauth(client, old_refresh).await).await;
+            let grace = assert_tokens(server.refresh_oauth(client, prior_refresh).await).await;
             assert_eq!(grace["refresh_token"], refreshed["refresh_token"]);
         } else {
             assert_oauth_error(
-                server.refresh_oauth(client, old_refresh).await,
+                server.refresh_oauth(client, prior_refresh).await,
                 "invalid_grant",
             )
             .await;
         }
-        server.age_rotated_at(old_refresh).await;
+        server.age_rotated_at(prior_refresh).await;
         assert_oauth_error(
-            server.refresh_oauth(client, old_refresh).await,
+            server.refresh_oauth(client, prior_refresh).await,
             "invalid_grant",
         )
         .await;
@@ -575,7 +575,7 @@ async fn assert_mismatched_namespace_token_grant(server: &Server, client: &str) 
 async fn assert_mismatched_replay_preserves_sign_in(
     server: &Server,
     client: &str,
-    old_refresh: &str,
+    prior_refresh: &str,
     current_refresh: &str,
 ) {
     let team = format!("{}/team", server.mcp_resource);
@@ -585,7 +585,7 @@ async fn assert_mismatched_replay_preserves_sign_in(
             .token_request(&[
                 ("grant_type", "refresh_token"),
                 ("client_id", client),
-                ("refresh_token", old_refresh),
+                ("refresh_token", prior_refresh),
                 ("resource", &personal),
             ])
             .await,
@@ -608,15 +608,15 @@ async fn assert_mismatched_replay_preserves_sign_in(
 async fn assert_mismatched_replay_preserves_cli_sign_in(server: &Server, person: &Value) {
     let team = format!("{}/team", server.mcp_resource);
     let personal = format!("{}/alice", server.mcp_resource);
-    let old_refresh = person["refresh_token"].as_str().unwrap();
-    let rotated = assert_tokens(server.refresh_oauth(CLI_CLIENT, old_refresh).await).await;
+    let prior_refresh = person["refresh_token"].as_str().unwrap();
+    let rotated = assert_tokens(server.refresh_oauth(CLI_CLIENT, prior_refresh).await).await;
     let current_refresh = rotated["refresh_token"].as_str().unwrap();
     assert_oauth_error(
         server
             .token_request(&[
                 ("grant_type", "refresh_token"),
                 ("client_id", CLI_CLIENT),
-                ("refresh_token", old_refresh),
+                ("refresh_token", prior_refresh),
                 ("resource", &personal),
             ])
             .await,
@@ -807,9 +807,9 @@ async fn refresh_token_ends_agent_sign_in_when_older_replaced_refresh_token_is_p
     let agent = server.authorize_agent(AGENT_NAME).await;
     let independent = server.authorize_agent("Independent agent").await;
     let newest = refresh_twice(&server, &agent.client_id, &agent.tokens).await;
-    let old_refresh = agent.tokens["refresh_token"].as_str().unwrap();
+    let prior_refresh = agent.tokens["refresh_token"].as_str().unwrap();
     assert_oauth_error(
-        server.refresh_oauth("unknown-client", old_refresh).await,
+        server.refresh_oauth("unknown-client", prior_refresh).await,
         "invalid_grant",
     )
     .await;
@@ -819,9 +819,9 @@ async fn refresh_token_ends_agent_sign_in_when_older_replaced_refresh_token_is_p
             .await,
     )
     .await;
-    server.age_rotated_at(old_refresh).await;
+    server.age_rotated_at(prior_refresh).await;
     assert_oauth_error(
-        server.refresh_oauth("unknown-client", old_refresh).await,
+        server.refresh_oauth("unknown-client", prior_refresh).await,
         "invalid_grant",
     )
     .await;
@@ -847,9 +847,9 @@ async fn refresh_token_ends_person_sign_in_when_older_replaced_cli_refresh_token
             .await,
     )
     .await;
-    let old_refresh = original["refresh_token"].as_str().unwrap();
+    let prior_refresh = original["refresh_token"].as_str().unwrap();
     assert_oauth_error(
-        server.refresh_oauth("unknown-client", old_refresh).await,
+        server.refresh_oauth("unknown-client", prior_refresh).await,
         "invalid_grant",
     )
     .await;
@@ -859,9 +859,9 @@ async fn refresh_token_ends_person_sign_in_when_older_replaced_cli_refresh_token
             .await,
     )
     .await;
-    server.age_rotated_at(old_refresh).await;
+    server.age_rotated_at(prior_refresh).await;
     assert_oauth_error(
-        server.refresh_oauth("unknown-client", old_refresh).await,
+        server.refresh_oauth("unknown-client", prior_refresh).await,
         "invalid_grant",
     )
     .await;
@@ -884,10 +884,10 @@ async fn refresh_person_sign_in_ends_agent_sign_in_when_replaced_refresh_token_i
         StatusCode::UNAUTHORIZED
     );
     let newest = refresh_twice(&server, &agent.client_id, &agent.tokens).await;
-    let old_refresh = agent.tokens["refresh_token"].as_str().unwrap();
+    let prior_refresh = agent.tokens["refresh_token"].as_str().unwrap();
     let unknown = server.refresh("unknown-refresh-token").await;
     assert_eq!(
-        server.refresh(old_refresh).await.status(),
+        server.refresh(prior_refresh).await.status(),
         StatusCode::UNAUTHORIZED
     );
     let newest = assert_tokens(
@@ -896,8 +896,8 @@ async fn refresh_person_sign_in_ends_agent_sign_in_when_replaced_refresh_token_i
             .await,
     )
     .await;
-    server.age_rotated_at(old_refresh).await;
-    let replay = server.refresh(old_refresh).await;
+    server.age_rotated_at(prior_refresh).await;
+    let replay = server.refresh(prior_refresh).await;
     assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
         replay.headers()["content-type"],

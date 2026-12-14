@@ -24,7 +24,7 @@ pub enum SpaceAccessError {
     AgentDeclined { agent: String, space: String },
     #[error("{agent} was removed from {space}. Join again with its current code.")]
     AgentDisconnected { agent: String, space: String },
-    #[error("{agent} waits for an owner or admin of {space} to OK it.")]
+    #[error("{agent} waits for {waiting_on} to OK it.")]
     AgentJoinWaiting {
         agent: String,
         space: String,
@@ -425,27 +425,14 @@ async fn refuse_membership(
         }
         "declined" => SpaceAccessError::AgentDeclined { agent, space },
         "pending" => {
-            let admission = super::agent_members::read_agent_admission(
+            let waiting_on = super::agent_members::pending_waiters_phrase(
                 transaction,
                 &caller.tenant_id,
-                &member
-                    .agent_id
-                    .ok_or_else(|| DbErr::Type("Missing member agent".into()))?
-                    .to_string(),
-                &member.space_id.to_string(),
+                &space,
+                member.id,
             )
             .await
             .map_err(anyhow::Error::from)?;
-            let names =
-                super::people::people_names(transaction, &caller.tenant_id, &admission.waiting_on)
-                    .await?;
-            let waiting_on = admission
-                .waiting_on
-                .iter()
-                .filter_map(|id| names.get(id))
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", ");
             SpaceAccessError::AgentJoinWaiting {
                 agent,
                 space,

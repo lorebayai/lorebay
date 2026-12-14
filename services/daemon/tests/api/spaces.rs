@@ -109,7 +109,7 @@ async fn create_space_fails_when_name_is_empty() {
         (json!({"summary": "Summary"}), malformed),
         (json!({"name": "Name"}), malformed),
         (
-            json!({"name": "a".repeat(257), "summary": "Summary"}),
+            json!({"name": "a".repeat(101), "summary": "Summary"}),
             failed,
         ),
         (json!({"name": "Name", "summary": "a".repeat(4097)}), failed),
@@ -128,7 +128,7 @@ async fn create_space_fails_when_name_is_empty() {
         &person,
         Method::POST,
         &path,
-        json!({"name": "a".repeat(256), "summary": "a".repeat(4096)}),
+        json!({"name": "a".repeat(100), "summary": "a".repeat(4096)}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
@@ -142,7 +142,7 @@ async fn create_space_fails_when_name_is_empty() {
         (json!({"summary": ""}), failed),
         (json!({"name": null}), malformed),
         (json!({"summary": "a".repeat(4097)}), failed),
-        (json!({"name": "a".repeat(257)}), failed),
+        (json!({"name": "a".repeat(101)}), failed),
     ] {
         assert_problem(
             request(&server, &person, Method::PATCH, &space, body).await,

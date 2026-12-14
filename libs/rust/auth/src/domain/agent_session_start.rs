@@ -1,7 +1,7 @@
 use lorebay_core::{
-    AgentIdentity, Caller, PageOptions, PersonRequestFilters, PersonRequestStatus, TaskFilters,
-    list_person_requests, list_tasks, person_by_id, read_agent_session_start_spaces,
-    read_tasks_by_id,
+    AgentIdentity, Caller, CallerError, PageOptions, PersonRequestFilters, PersonRequestStatus,
+    TaskFilters, list_person_requests, list_tasks, person_by_id, read_agent_session_start_spaces,
+    read_space, read_tasks_by_id,
 };
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -26,6 +26,30 @@ pub async fn join_space_as_caller(
 ) -> Result<NamedJoin, NamedAgentError> {
     let connection = connection_caller(state, caller).await?;
     join_space(state, &connection, input, keyed).await
+}
+
+pub async fn get_space_session_start(
+    state: &AuthState,
+    caller: &Caller,
+    space_id: &str,
+    session: Option<&str>,
+) -> Result<Value, NamedAgentError> {
+    super::named_agents::validate_session_key(session)?;
+    let mut connection = connection_caller(state, caller).await?;
+    let agent = caller.agent.clone().ok_or(CallerError::AgentNotNamed)?;
+    connection.agent = Some(agent.clone());
+    let caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+    let binding = json!({"connection":connection.agent_sign_in_id,"session":session.unwrap_or(&connection.agent_sign_in_id),"agent":agent.id});
+    let transaction = state.database.connection().begin().await?;
+    let sponsor = person_by_id(&transaction, &caller.tenant_id, caller.person_id())
+        .await?
+        .ok_or(NamedAgentError::NotFound)?;
+    transaction.commit().await?;
+    let space = read_space(&state.library, &caller, space_id).await?;
+    let work = vec![space_work(state, &caller, &space.id, &agent.id).await?];
+    Ok(
+        json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"spaces":[space],"pending":[],"work":work}),
+    )
 }
 
 pub async fn get_session_start(
@@ -113,6 +137,7 @@ async fn discover_agent_caller_in(
         .org_role(caller.org_role)
         .agent_sign_in_id(id)
         .agent(caller.agent.clone())
+        .channel(caller.channel)
         .build();
     Ok((row, agent_caller))
 }
@@ -177,25 +202,34 @@ async fn named_start(
     let mut work = Vec::new();
     for space in &spaces.items {
         // Each public space read applies its own caller policy and current membership.
-        let mut supported = supported_work(state, &caller, &space.id).await?;
-        let pending = list_person_requests(
-            &state.library,
-            &caller,
-            &space.id,
-            page(),
-            PersonRequestFilters::new(Some(PersonRequestStatus::Pending), None)
-                .map_err(anyhow::Error::from)?,
-        )
-        .await?;
-        supported["requests"] = json!({
-            "items":pending.items.into_iter().filter(|request| request.requester_agent_id.as_deref() == Some(agent.id.as_str())).collect::<Vec<_>>(),
-            "next_cursor":pending.next_cursor,
-        });
-        work.push(supported);
+        work.push(space_work(state, &caller, &space.id, &agent.id).await?);
     }
     Ok(
         json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"spaces":spaces.items,"pending":pending,"work":work}),
     )
+}
+
+async fn space_work(
+    state: &AuthState,
+    caller: &Caller,
+    space_id: &str,
+    agent_id: &str,
+) -> Result<Value, NamedAgentError> {
+    let mut supported = supported_work(state, caller, space_id).await?;
+    let pending = list_person_requests(
+        &state.library,
+        caller,
+        space_id,
+        page(),
+        PersonRequestFilters::new(Some(PersonRequestStatus::Pending), None)
+            .map_err(anyhow::Error::from)?,
+    )
+    .await?;
+    supported["requests"] = json!({
+        "items":pending.items.into_iter().filter(|request| request.requester_agent_id.as_deref() == Some(agent_id)).collect::<Vec<_>>(),
+        "next_cursor":pending.next_cursor,
+    });
+    Ok(supported)
 }
 
 async fn supported_work(

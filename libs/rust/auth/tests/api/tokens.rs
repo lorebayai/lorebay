@@ -1068,9 +1068,9 @@ async fn rename_and_wait(
         let free = tenant_slug_availability(&tx, &TenantSlug::try_from("alice".to_owned())?)
             .await?
             .available;
-        let old = tenants_by_slug(&tx, &["alice".to_owned()]).await?;
+        let existing = tenants_by_slug(&tx, &["alice".to_owned()]).await?;
         tx.commit().await?;
-        Ok((free && old.is_empty()).then_some(()))
+        Ok((free && existing.is_empty()).then_some(()))
     })
     .await?;
     runner.stop().await;
@@ -1501,18 +1501,18 @@ async fn late_refresh_reuse_and_creating_code_replay_serialize_without_deadlock(
         )
         .await?;
         let sid = token_sid(&initial)?;
-        let old_refresh = initial["refresh_token"]
+        let prior_refresh = initial["refresh_token"]
             .as_str()
-            .context("missing old refresh")?
+            .context("missing prior refresh")?
             .to_owned();
         let current = response_json(
-            refresh_oauth_response(&auth, &client, &old_refresh).await?,
+            refresh_oauth_response(&auth, &client, &prior_refresh).await?,
             StatusCode::OK,
         )
         .await?;
         harness.clock.set(t0 + Duration::from_secs(10));
 
-        let (a1, c1, r1) = (auth.clone(), client.clone(), old_refresh);
+        let (a1, c1, r1) = (auth.clone(), client.clone(), prior_refresh);
         let (a2, c2, code2) = (auth.clone(), client.clone(), code);
         let (reuse_res, replay_res) = race_with_parent_lock(
             db,
@@ -2149,14 +2149,14 @@ async fn expire_agent_sign_in(state: &AuthState, refresh_token: &str) -> Result<
     Ok(())
 }
 
-async fn corrupt_encrypted_successor(state: &AuthState, old_refresh: &str) -> Result<()> {
+async fn corrupt_encrypted_successor(state: &AuthState, prior_refresh: &str) -> Result<()> {
     let tx = state.database.begin_write().await?;
     let res = tx
         .execute(
             Query::update()
                 .table(Alias::new("refresh_token_history"))
                 .value(Alias::new("encrypted_successor"), vec![0_u8; 32])
-                .and_where(Expr::col(Alias::new("token_hash")).eq(sha256_hex(old_refresh))),
+                .and_where(Expr::col(Alias::new("token_hash")).eq(sha256_hex(prior_refresh))),
         )
         .await?;
     state.database.commit_write(tx).await?;
@@ -2486,7 +2486,7 @@ async fn refresh_grace_refuses_dead_or_expired_owners_and_ignores_expired_histor
         assert_oauth_invalid_grant(refresh_oauth_response(&auth, &agent_client, &a0).await?)
             .await?;
 
-        // Expired old history token does not end a refreshed owner whose expiry extended past it.
+        // Expired prior history token does not end a refreshed owner whose expiry extended past it.
         assert_expired_history_keeps_refreshed_owners(&harness, &auth, token(&cli_for_agent)?, t0)
             .await
     })

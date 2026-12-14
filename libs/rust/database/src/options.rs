@@ -103,7 +103,7 @@ impl DatabaseOptions {
         self.backend
     }
 
-    /// Whether SQLite stores this database only in memory or a temporary file.
+    /// Whether SQLite stores this database only in memory or a scratch file.
     pub fn is_transient(&self) -> Result<bool, DatabaseError> {
         #[cfg(feature = "sqlite")]
         if self.backend == Backend::Sqlite {

@@ -997,7 +997,7 @@ async fn approve_person_request_adds_version_with_approver_and_person_request() 
     assert_eq!(history[0]["applied_at"], latest["applied_at"]);
     assert_eq!(history[1], before[0]);
     assert_eq!(
-        old_entry(&server, &bob, &knowledge_key(1), 1).await["content"],
+        prior_entry(&server, &bob, &knowledge_key(1), 1).await["content"],
         "Content"
     );
 }
@@ -1051,11 +1051,11 @@ async fn approve_person_request_applies_reconciled_content_after_revision() {
         &history.as_array().unwrap()[1..],
         before.as_array().unwrap()
     );
-    let intervening = old_entry(&server, &owner, &knowledge_key(1), 2).await;
+    let intervening = prior_entry(&server, &owner, &knowledge_key(1), 2).await;
     assert_eq!(intervening["content"], "Intervening content");
     assert_eq!(intervening["summary"], "Current summary");
     assert_eq!(
-        old_entry(&server, &owner, &knowledge_key(1), 1).await["content"],
+        prior_entry(&server, &owner, &knowledge_key(1), 1).await["content"],
         "Content"
     );
 }
@@ -1087,7 +1087,7 @@ async fn approve_person_request_restores_deleted_entry_with_person_request_conte
         before.as_array().unwrap()
     );
     assert_eq!(
-        old_entry(&server, &owner, &knowledge_key(1), 2).await["kind"],
+        prior_entry(&server, &owner, &knowledge_key(1), 2).await["kind"],
         "deletion"
     );
     delete_entry(&server, &owner, &knowledge_key(1)).await;
@@ -1202,7 +1202,7 @@ async fn approve_person_request_deletes_entry_when_action_is_delete() {
     assert_version(&history[0], 2, "deletion", "alice", Some(&request_key(1)));
     assert_eq!(history[1], before[0]);
     assert_eq!(
-        old_entry(&server, &owner, &knowledge_key(1), 1).await["content"],
+        prior_entry(&server, &owner, &knowledge_key(1), 1).await["content"],
         "Content"
     );
     let agent = authorize_for(&server, &owner, "Reader").await;

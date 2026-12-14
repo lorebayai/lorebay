@@ -189,7 +189,7 @@ async fn assert_renamed_slug(
     config.org.slug = Some("acme".into());
     policy.refused.store(false, Ordering::SeqCst);
     let (serving, (_, internal, _)) = serve(users_file_builder(config).caller_policy(policy)).await;
-    let old = request_headers(
+    let prior = request_headers(
         internal,
         "GET",
         "/v1/namespaces/team",
@@ -197,7 +197,7 @@ async fn assert_renamed_slug(
         &format!("Authorization: Bearer {token}\r\n"),
     )
     .await;
-    assert!(old.starts_with("HTTP/1.1 404"), "{old}");
+    assert!(prior.starts_with("HTTP/1.1 404"), "{prior}");
     let current = get(internal, "/v1/namespaces/acme", token).await;
     assert_namespace(&current, "acme", NARROWED);
     assert_eq!(current["id"], original["id"]);

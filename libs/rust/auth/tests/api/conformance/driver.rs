@@ -37,7 +37,7 @@ pub(super) struct EventRecorder {
     events: Arc<Mutex<Vec<Event>>>,
 }
 
-// Owns the fixture server's shutdown task and temporary users file until the scenario ends.
+// Owns the fixture server's shutdown task and per-scenario fixture users file until the scenario ends.
 pub(super) struct IdentityDriver {
     harness: AuthHarness,
     store: Arc<dyn AccountStore>,

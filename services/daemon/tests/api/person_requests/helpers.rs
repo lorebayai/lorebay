@@ -232,7 +232,7 @@ pub async fn versions(server: &Server, caller: &Value, key: &str) -> Value {
         .clone()
 }
 
-pub async fn old_entry(server: &Server, caller: &Value, key: &str, version: i64) -> Value {
+pub async fn prior_entry(server: &Server, caller: &Value, key: &str, version: i64) -> Value {
     list_page(
         server,
         caller,

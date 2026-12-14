@@ -1,10 +1,11 @@
-use lorebay_types::{decode_cursor, encode_cursor, sha256_hex};
+use lorebay_types::{SortKey, sha256_hex};
 use sea_orm::{DatabaseTransaction, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
 use super::agent_names::{agent_name, agent_names};
 use super::id::primary_key;
+use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::tasks::task_in_space;
 use super::{Page, PageOptions, TaskError};
@@ -72,17 +73,22 @@ pub(super) async fn result_page(
     options: PageOptions,
 ) -> Result<Page<TaskResultVersion>, TaskError> {
     options.validate()?;
-    let scope = format!("task-results-v1:{}", sha256_hex(&task.id.to_string()));
-    let before = options
-        .cursor
-        .as_ref()
-        .map(|cursor| {
-            decode_cursor(&scope, caller.person_id(), cursor)
-                .and_then(|value| value.parse::<i64>().ok())
-                .filter(|version| *version > 0)
-                .ok_or(TaskError::InvalidCursor)
-        })
-        .transpose()?;
+    let binding = cursor_binding(
+        format!("task-results:{}", sha256_hex(&task.id.to_string())),
+        1,
+        caller,
+    );
+    let before = match decode_keyset(
+        &binding,
+        options.cursor.as_deref(),
+        TaskError::InvalidCursor,
+    )? {
+        Some(position) => match position.sort_key {
+            SortKey::Integer(version) if version > 0 => Some(version),
+            _ => return Err(TaskError::InvalidCursor),
+        },
+        None => None,
+    };
     let mut rows = TaskResultRepository::builder()
         .connection(handle.transaction())
         .build()
@@ -93,7 +99,7 @@ pub(super) async fn result_page(
     let next_cursor = rows
         .last()
         .filter(|_| has_more)
-        .map(|row| encode_cursor(&scope, caller.person_id(), &row.version.to_string()));
+        .map(|row| encode_keyset(&binding, SortKey::Integer(row.version), row.id));
     let mut ids: Vec<_> = rows.iter().map(|row| row.person_id.to_string()).collect();
     ids.sort_unstable();
     ids.dedup();

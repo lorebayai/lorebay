@@ -41,7 +41,7 @@ async fn retention_keeps_event_intent_until_core_source_disappears() -> Result<(
         let now = AT.parse::<DateTime<Utc>>()?;
         let bus = Arc::new(InProcessLiveBus::default());
         let account = Uuid::from_u128(2);
-        let (marker, source) = old_source(db, now).await?;
+        let (marker, source) = aged_source(db, now).await?;
         let producer = retention_producer(now, bus.clone())?;
         db.register(producer.clone()).await?;
         replay(&db.database, &producer, &source).await?;
@@ -103,7 +103,7 @@ pub(super) async fn sweep_ages(db: &TestDatabase) -> Result<()> {
     swept.context("The generic runner must reach the marker after applying notification rules")
 }
 
-async fn old_source(db: &TestDatabase, now: DateTime<Utc>) -> Result<(Uuid, Event)> {
+async fn aged_source(db: &TestDatabase, now: DateTime<Utc>) -> Result<(Uuid, Event)> {
     let mut marker = account_event(1)?;
     marker.occurred_at = now - TimeDelta::days(101);
     let mut source = account_event(2)?;
@@ -193,14 +193,14 @@ async fn retention_holds_late_update_code_from_disappearance() -> Result<()> {
         let created = hints_for(&mut stream, "inbox", 2).await;
         jobs.stop().await;
         assert_eq!(created?, BTreeSet::from([early_account, recent_account]));
-        let old = update_for(database, early_account, positioned[0].id).await?;
+        let prior = update_for(database, early_account, positioned[0].id).await?;
         let new = update_for(database, recent_account, positioned[1].id).await?;
-        mark_read(database, &*bus, early_account, &[old.id]).await?;
+        mark_read(database, &*bus, early_account, &[prior.id]).await?;
         let mut stream = bus.subscribe().await?;
 
         sweep(db, bus.clone(), now, None).await?;
         assert!(
-            find_update(database.connection(), early_account, &old.code).await?.is_none(),
+            find_update(database.connection(), early_account, &prior.code).await?.is_none(),
             "a late consumer files the update by event time, so its update expires on the first sweep"
         );
         assert_eq!(hints_for(&mut stream, "inbox", 1).await?, BTreeSet::from([early_account]));
@@ -209,8 +209,8 @@ async fn retention_holds_late_update_code_from_disappearance() -> Result<()> {
 
         sweep(db, bus, now + TimeDelta::days(89), None).await?;
         replay(database, &producer, &positioned[0]).await?;
-        let replayed = update_for(database, early_account, old.event_id).await?;
-        assert_eq!(replayed.code, old.code, "a printed code stays reserved for 90 days after disappearance");
+        let replayed = update_for(database, early_account, prior.event_id).await?;
+        assert_eq!(replayed.code, prior.code, "a printed code stays reserved for 90 days after disappearance");
         assert!(!replayed.read, "the last generation's deletion removes its logical read state");
         Ok(())
     }).await
@@ -249,9 +249,9 @@ async fn retention_releases_reservation_when_hold_ends() -> Result<()> {
     with_database(async |db| {
         let bus = Arc::new(InProcessLiveBus::default());
         let now = AT.parse::<DateTime<Utc>>()?;
-        let (producer, event, old) = late_update(db, bus.clone(), now).await?;
+        let (producer, event, prior) = late_update(db, bus.clone(), now).await?;
         sweep(db, bus.clone(), now, None).await?;
-        assert!(find_update(db.database.connection(), Uuid::from_u128(1), &old.code).await?.is_none());
+        assert!(find_update(db.database.connection(), Uuid::from_u128(1), &prior.code).await?.is_none());
         sweep(db, bus.clone(), now, None).await?;
         let later = now + TimeDelta::days(91);
         sweep(db, bus, later, None).await?;
@@ -259,8 +259,8 @@ async fn retention_releases_reservation_when_hold_ends() -> Result<()> {
 
         replay(&db.database, &producer, &event).await?;
         let replayed = update_for(&db.database, Uuid::from_u128(1), event.id).await?;
-        assert_eq!(replayed.id, old.id);
-        assert_eq!(old.code.len(), "up_".len() + 4);
+        assert_eq!(replayed.id, prior.id);
+        assert_eq!(prior.code.len(), "up_".len() + 4);
         assert_eq!(
             replayed.code.len(), "up_".len() + 5,
             "an expired reservation cannot pin a replay to its old code after the account grows its code length"
@@ -275,13 +275,13 @@ async fn retention_holds_code_when_deletion_commits_after_publication_starts() -
         let bus = Arc::new(InProcessLiveBus::default());
         let now = AT.parse::<DateTime<Utc>>()?;
         let account = Uuid::from_u128(1);
-        let (producer, event, old) = late_update(db, bus.clone(), now).await?;
+        let (producer, event, prior) = late_update(db, bus.clone(), now).await?;
         let during_publish = now + TimeDelta::days(2);
         sweep_with_clock(
             db, bus.clone(), now, Some(during_publish), Some(BusFailure::Drain),
         ).await?;
         assert!(
-            find_update(db.database.connection(), account, &old.code).await?.is_none(),
+            find_update(db.database.connection(), account, &prior.code).await?.is_none(),
             "the first runner stops after the deletion commits and before it can observe the absence"
         );
 
@@ -299,7 +299,7 @@ async fn retention_holds_code_when_deletion_commits_after_publication_starts() -
         )?;
         assert_eq!(
             update_for(&db.database, account, event.id).await?.code,
-            old.code,
+            prior.code,
             "the original code stays reserved while fewer than 90 days have passed since committed absence"
         );
         Ok(())
@@ -313,20 +313,20 @@ async fn retention_preserves_read_state_and_code_when_generation_survives() -> R
         let bus = Arc::new(InProcessLiveBus::default());
         let now = AT.parse::<DateTime<Utc>>()?;
         let account = Uuid::from_u128(1);
-        let (producer, event, old) = late_update(db, bus.clone(), now).await?;
-        mark_read(database, &*bus, account, &[old.id]).await?;
-        seed_generation(database, old.id, now).await?;
+        let (producer, event, prior) = late_update(db, bus.clone(), now).await?;
+        mark_read(database, &*bus, account, &[prior.id]).await?;
+        seed_generation(database, prior.id, now).await?;
 
         sweep(db, bus.clone(), now, None).await?;
         assert!(
-            find_update(database.connection(), account, &old.code)
+            find_update(database.connection(), account, &prior.code)
                 .await?
                 .is_none()
         );
         replay(database, &producer, &event).await?;
         let replayed = update_for(database, account, event.id).await?;
         assert_eq!(
-            replayed.code, old.code,
+            replayed.code, prior.code,
             "an inactive generation keeps a code beyond its initial hold"
         );
         assert!(
@@ -346,7 +346,7 @@ async fn retention_preserves_read_state_and_code_when_generation_survives() -> R
         );
         replay(database, &producer, &event).await?;
         let replayed = update_for(database, account, event.id).await?;
-        assert_eq!(replayed.code, old.code);
+        assert_eq!(replayed.code, prior.code);
         assert!(
             !replayed.read,
             "removing the remaining generations clears the logical read state"
@@ -363,13 +363,13 @@ async fn retention_rolls_back_deletion_and_hint_when_publication_fails() -> Resu
         let bus = Arc::new(InProcessLiveBus::default());
         let now = AT.parse::<DateTime<Utc>>()?;
         let account = Uuid::from_u128(1);
-        let (_, _, old) = late_update(db, bus.clone(), now).await?;
-        mark_read(database, &*bus, account, &[old.id]).await?;
+        let (_, _, prior) = late_update(db, bus.clone(), now).await?;
+        mark_read(database, &*bus, account, &[prior.id]).await?;
         let mut stream = bus.subscribe().await?;
 
         sweep(db, bus.clone(), now, Some(BusFailure::Publish)).await?;
-        let remaining = update_for(database, account, old.event_id).await?;
-        assert_eq!(remaining.code, old.code);
+        let remaining = update_for(database, account, prior.event_id).await?;
+        assert_eq!(remaining.code, prior.code);
         assert!(
             remaining.read,
             "an unsuccessful publication rolls back read-state cleanup"
@@ -391,12 +391,12 @@ async fn retention_drains_committed_hint_when_sweep_is_empty() -> Result<()> {
         let bus = Arc::new(InProcessLiveBus::default());
         let now = AT.parse::<DateTime<Utc>>()?;
         let account = Uuid::from_u128(1);
-        let (_, _, old) = late_update(db, bus.clone(), now).await?;
+        let (_, _, prior) = late_update(db, bus.clone(), now).await?;
         let mut stream = bus.subscribe().await?;
 
         sweep(db, bus.clone(), now, Some(BusFailure::Drain)).await?;
         assert!(
-            find_update(database.connection(), account, &old.code)
+            find_update(database.connection(), account, &prior.code)
                 .await?
                 .is_none(),
             "a failed handoff happens after the deletion commits"

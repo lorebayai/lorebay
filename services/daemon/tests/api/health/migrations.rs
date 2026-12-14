@@ -76,7 +76,7 @@ async fn startup_refuses_unknown_migration_without_changing_database() {
 }
 
 #[tokio::test]
-async fn startup_refuses_old_history_tables_regardless_of_version() {
+async fn startup_refuses_prior_history_tables_regardless_of_version() {
     for (history, version) in [
         ("space_migration", None),
         ("seaql_migrations", None),

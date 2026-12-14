@@ -125,7 +125,9 @@ impl BatchReads {
             (_, Some(AccountEmailState::Deleting | AccountEmailState::Gone)) => {
                 Err(Resolution::failed(Reason::NoAccount))
             }
-            (Some(old), Some(AccountEmailState::Active)) if valid_address(old) => Ok(old.clone()),
+            (Some(prior), Some(AccountEmailState::Active)) if valid_address(prior) => {
+                Ok(prior.clone())
+            }
             (Some(_), Some(AccountEmailState::Active))
             | (None, Some(AccountEmailState::Unverified)) => {
                 Err(Resolution::failed(Reason::NoVerifiedEmail))

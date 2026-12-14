@@ -51,6 +51,8 @@ pub struct AgentCaller {
     pub org_role: Option<OrgRole>,
     pub agent_sign_in_id: String,
     pub agent: Option<AgentIdentity>,
+    #[builder(default = None)]
+    pub channel: Option<lorebay_core::ActorChannel>,
 }
 
 /// The sign-in a person caller's token came from, by its ID.
@@ -71,6 +73,8 @@ pub struct PersonCaller {
     pub tenant_kind: TenantKind,
     pub org_role: Option<OrgRole>,
     pub sign_in: PersonSignIn,
+    #[builder(default = None)]
+    pub channel: Option<lorebay_core::ActorChannel>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

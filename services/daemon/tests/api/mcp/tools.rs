@@ -5,8 +5,9 @@ use serde_json::{Value, json};
 use crate::helpers::join_agent_in_space;
 use crate::helpers::named_agent_id;
 use crate::helpers::{
-    NEWEST_VERSION, assert_problem, authorize_for, call, call_error, call_version, create_space,
-    initialize, list_page, login, millis, namespace_path, namespace_space_path, request, task_key,
+    DEVICE_A, NEWEST_VERSION, TEST_USERNAME, assert_problem, authorize_for, call, call_error,
+    call_version, create_password_session_ok, create_space, initialize, invoke_at, list_page,
+    list_response, login, millis, namespace_path, namespace_space_path, request, task_key,
     two_people, with_message, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -92,6 +93,7 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
     assert_eq!(rows.len(), 3);
     rows.sort_by_key(Value::to_string);
     assert_eq!(rows, vec![json!("second"), json!("team"), json!("third")]);
+    assert_space_cursor_isolation(&server, &person, &agent).await;
     assert_agent_creation(&server, &person, &agent).await;
     for arguments in [
         json!({"page_size":0}),
@@ -107,6 +109,36 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
         );
     }
     server.stop().await;
+}
+
+async fn assert_space_cursor_isolation(server: &Server, person: &Value, agent: &Value) {
+    let first = call(server, agent, "list_spaces", json!({"page_size":1})).await;
+    let agent_cursor = first["meta"]["next_cursor"].as_str().unwrap();
+    let other_agent = authorize_for(server, person, "Other research agent").await;
+    assert_eq!(
+        call_error(
+            server,
+            &other_agent,
+            "list_spaces",
+            json!({"cursor":agent_cursor})
+        )
+        .await["code"],
+        "request.invalid_query"
+    );
+    for caller in [&other_agent, person] {
+        assert_problem(
+            list_response(
+                &namespace_path("/spaces"),
+                server,
+                caller,
+                &[("cursor", agent_cursor)],
+            )
+            .await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
 }
 
 #[tokio::test]
@@ -633,7 +665,7 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
 
 #[tokio::test]
 async fn call_get_task_returns_outline_page_when_requested() {
-    let (server, person, agent) = tasks::setup().await;
+    let (server, _person, agent) = tasks::setup().await;
     let author_id = named_agent_id(&server, &agent).await;
     let task = tasks::create(&server, &agent, SPACE, "Paged checkpoints").await;
     let mut expected = Vec::new();
@@ -653,7 +685,7 @@ async fn call_get_task_returns_outline_page_when_requested() {
         }
         let web = list_page(
             &server,
-            &person,
+            &agent,
             &format!(
                 "{}/tasks/{}",
                 namespace_space_path(server.space_id()),
@@ -716,6 +748,136 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
     );
     let owner = list_page(server, person, &namespace_space_path("agent-planning"), &[]).await;
     assert_eq!(owner["role"], "owner");
+    assert_duplicate_space_slug(server, person, agent).await;
+    assert_create_validation_and_unicode(server, person, agent).await;
+    assert_create_idempotency_and_org_visibility(server, person, agent).await;
+}
+
+async fn connect_personal_agent(server: &Server, alice: &Value) -> Value {
+    let bearer = alice["access_token"].as_str().unwrap();
+    let created = server
+        .internal(
+            Method::POST,
+            &format!("/v1/namespaces/{TEST_USERNAME}/spaces"),
+            "127.0.0.1",
+        )
+        .bearer_auth(bearer)
+        .json(&json!({"name":"Personal", "summary":"Own"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let prompt: Value = server
+        .internal(
+            Method::GET,
+            &format!("/v1/namespaces/{TEST_USERNAME}/spaces/personal/join-prompt?tool=other"),
+            "127.0.0.1",
+        )
+        .bearer_auth(bearer)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let client = server.register_client("Personal agent").await;
+    let resource = format!("{}/{TEST_USERNAME}", server.mcp_resource);
+    let code = server
+        .approve_code_for(&client, bearer, Some(&resource))
+        .await;
+    let response = server.exchange_code(&client, &code).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let agent: Value = response.json().await.unwrap();
+    let mcp = format!("/mcp/{TEST_USERNAME}");
+    let joined = invoke_at(
+        (server, &mcp),
+        &agent,
+        "join_space",
+        json!({"name":"Personal agent", "code":prompt["join_code"]}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(joined["isError"], false, "{joined}");
+    agent
+}
+
+async fn personal_space_count(server: &Server, bearer: &str) -> usize {
+    let path = format!("/v1/namespaces/{TEST_USERNAME}/spaces");
+    server
+        .internal(Method::GET, &path, "127.0.0.1")
+        .bearer_auth(bearer)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .len()
+}
+
+#[tokio::test]
+async fn create_space_refuses_explicit_visibility_in_personal_namespace() {
+    let server = Server::configured(|config| {
+        config["release"]["personal_spaces"] = json!(true);
+    })
+    .await;
+    let alice = create_password_session_ok(&server, DEVICE_A).await;
+    let agent = connect_personal_agent(&server, &alice).await;
+    let bearer = alice["access_token"].as_str().unwrap();
+    let before_count = personal_space_count(&server, bearer).await;
+    let mcp = format!("/mcp/{TEST_USERNAME}");
+    for (arguments, field) in [
+        (
+            json!({"name":"Personal vis","visibility":"private"}),
+            "visibility",
+        ),
+        (
+            json!({"name":"Personal vis","visibility":"open"}),
+            "visibility",
+        ),
+        (
+            json!({"name":"Personal null vis","visibility":Value::Null}),
+            "visibility",
+        ),
+        (
+            json!({"name":"Personal null slug","slug":Value::Null}),
+            "slug",
+        ),
+    ] {
+        let rejected = invoke_at(
+            (&server, &mcp),
+            &agent,
+            "create_space",
+            arguments,
+            NEWEST_VERSION,
+        )
+        .await;
+        assert_eq!(rejected["isError"], true, "{rejected}");
+        let sc = &rejected["structuredContent"];
+        assert_eq!(sc["code"], "validation.failed", "{sc}");
+        assert_eq!(sc["errors"][0]["field"], field, "{sc}");
+        assert_eq!(sc["errors"][0]["code"], "invalid", "{sc}");
+    }
+    assert_eq!(personal_space_count(&server, bearer).await, before_count);
+    let ok = invoke_at(
+        (&server, &mcp),
+        &agent,
+        "create_space",
+        json!({"name":"Personal ok"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(ok["isError"], false, "{ok}");
+    assert_eq!(
+        personal_space_count(&server, bearer).await,
+        before_count + 1
+    );
+    server.stop().await;
+}
+
+async fn assert_duplicate_space_slug(server: &Server, person: &Value, agent: &Value) {
     let duplicate = call_error(
         server,
         agent,
@@ -747,4 +909,300 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
     )
     .await;
     assert_eq!(follow["space"]["slug"], "agent-planning-2");
+}
+
+async fn assert_create_validation_and_unicode(server: &Server, person: &Value, agent: &Value) {
+    let before_count = list_page(server, person, &namespace_path("/spaces"), &[]).await["items"]
+        .as_array()
+        .unwrap()
+        .len();
+    assert_create_invalid_cases(server, agent).await;
+    assert_create_multi_error(server, agent).await;
+    assert_create_unknown_field_count_cap(server, agent).await;
+    assert_create_unknown_field_name_cap(server, agent).await;
+    assert_eq!(
+        call_error(server, agent, "add_checkpoint", json!([])).await["code"],
+        "request.invalid_body"
+    );
+    assert_eq!(
+        list_page(server, person, &namespace_path("/spaces"), &[]).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        before_count
+    );
+    let unicode = call(
+        server,
+        agent,
+        "create_space",
+        json!({"name": "🚀".repeat(90), "slug": "unicode-ninety"}),
+    )
+    .await;
+    assert_eq!(unicode["outcome"], "done");
+    assert_eq!(unicode["space"]["slug"], "unicode-ninety");
+    assert_eq!(
+        list_page(server, person, &namespace_path("/spaces"), &[]).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        before_count + 1
+    );
+}
+
+fn create_invalid_cases() -> [(Value, &'static str, &'static str); 16] {
+    [
+        (json!([]), "body", "invalid"),
+        (Value::Null, "body", "invalid"),
+        (
+            json!({"name":"Bad session","session_id":123}),
+            "session_id",
+            "invalid",
+        ),
+        (
+            json!({"name":"Bad agent","agent_id":123}),
+            "agent_id",
+            "invalid",
+        ),
+        (json!({}), "name", "required"),
+        (json!({"name":123}), "name", "invalid"),
+        (json!({"name":Value::Null}), "name", "invalid"),
+        (json!({"name":"Extra","extra":"x"}), "extra", "invalid"),
+        (
+            json!({"name":"Null slug","slug":Value::Null}),
+            "slug",
+            "invalid",
+        ),
+        (
+            json!({"name":"Reserved","slug":"settings"}),
+            "slug",
+            "invalid",
+        ),
+        (
+            json!({"name":"Bad key","idempotency_key":"not-a-uuid"}),
+            "idempotency_key",
+            "invalid",
+        ),
+        (
+            json!({"name":"Null key","idempotency_key":Value::Null}),
+            "idempotency_key",
+            "invalid",
+        ),
+        (
+            json!({"name":"Bad vis","visibility":123}),
+            "visibility",
+            "invalid",
+        ),
+        (
+            json!({"name":"Null vis","visibility":Value::Null}),
+            "visibility",
+            "invalid",
+        ),
+        (
+            json!({"name":"a".repeat(101),"slug":"ascii-over-limit"}),
+            "name",
+            "too_long",
+        ),
+        (json!({"name":"é".repeat(101)}), "name", "too_long"),
+    ]
+}
+
+async fn assert_create_invalid_cases(server: &Server, agent: &Value) {
+    for (arguments, expected_field, expected_reason) in create_invalid_cases() {
+        let rejected = call_error(server, agent, "create_space", arguments.clone()).await;
+        assert_eq!(rejected["code"], "validation.failed", "{rejected}");
+        let errors = rejected["errors"].as_array().unwrap();
+        assert_eq!(errors.len(), 1, "{rejected}");
+        assert_eq!(errors[0]["field"], expected_field, "{rejected}");
+        assert_eq!(errors[0]["code"], expected_reason, "{rejected}");
+        let detail = errors[0]["detail"].as_str().unwrap();
+        assert!(!detail.is_empty(), "{rejected}");
+        if expected_reason != "too_long" && arguments.get("slug") != Some(&json!("settings")) {
+            assert!(detail.contains(expected_field), "{rejected}");
+        }
+        assert!(rejected["message"].is_string(), "{rejected}");
+    }
+}
+
+async fn assert_create_multi_error(server: &Server, agent: &Value) {
+    for (arguments, expected) in [
+        (
+            json!({"extra": true, "slug": 7}),
+            vec![
+                ("extra", "invalid"),
+                ("name", "required"),
+                ("slug", "invalid"),
+            ],
+        ),
+        (
+            json!({"session_id": 7, "agent_id": false, "extra": true, "slug": 7}),
+            vec![
+                ("session_id", "invalid"),
+                ("agent_id", "invalid"),
+                ("extra", "invalid"),
+                ("name", "required"),
+                ("slug", "invalid"),
+            ],
+        ),
+        (
+            json!({"name":"Org","session_id":7,"visibility":"public"}),
+            vec![("session_id", "invalid"), ("visibility", "invalid")],
+        ),
+    ] {
+        let multi = call_error(server, agent, "create_space", arguments).await;
+        assert_eq!(multi["code"], "validation.failed", "{multi}");
+        let errors = multi["errors"].as_array().unwrap();
+        assert_eq!(errors.len(), expected.len(), "{multi}");
+        for (field, reason) in expected {
+            let entry = errors
+                .iter()
+                .find(|error| error["field"] == field)
+                .unwrap_or_else(|| panic!("missing field {field} in {multi}"));
+            assert_eq!(entry["code"], reason, "{multi}");
+            assert!(
+                entry["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.contains(field)),
+                "{multi}"
+            );
+        }
+    }
+}
+
+async fn assert_create_unknown_field_count_cap(server: &Server, agent: &Value) {
+    let mut seventeen = serde_json::Map::from_iter([("name".to_owned(), json!("Seventeen"))]);
+    for index in 0..17 {
+        seventeen.insert(format!("extra_{index:02}"), json!(true));
+    }
+    let one_omitted = call_error(server, agent, "create_space", Value::Object(seventeen)).await;
+    assert_eq!(one_omitted["code"], "validation.failed", "{one_omitted}");
+    let one_errors = one_omitted["errors"].as_array().unwrap();
+    assert_eq!(one_errors.len(), 17, "{one_omitted}");
+    assert!(
+        one_errors.contains(&json!({
+            "field": "arguments",
+            "code": "invalid",
+            "detail": "1 more unknown argument omitted.",
+        })),
+        "{one_omitted}"
+    );
+
+    let mut many = serde_json::Map::from_iter([("slug".to_owned(), json!(7))]);
+    for index in 0..40 {
+        many.insert(format!("unknown_{index:02}"), json!(true));
+    }
+    let capped = call_error(server, agent, "create_space", Value::Object(many)).await;
+    assert_eq!(capped["code"], "validation.failed", "{capped}");
+    let errors = capped["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 19, "{capped}");
+    assert!(
+        errors.contains(&json!({
+            "field": "arguments",
+            "code": "invalid",
+            "detail": "24 more unknown arguments omitted.",
+        })),
+        "{capped}"
+    );
+    for (field, code) in [("name", "required"), ("slug", "invalid")] {
+        assert!(
+            errors
+                .iter()
+                .any(|entry| entry["field"] == field && entry["code"] == code),
+            "missing {field} error in {capped}"
+        );
+    }
+    assert!(capped.to_string().len() < 4096, "{capped}");
+}
+
+async fn assert_create_unknown_field_name_cap(server: &Server, agent: &Value) {
+    for key in [
+        "x".repeat(1024),
+        format!("{}🚀🚀", "a".repeat(60)),
+        "🚀".repeat(512),
+    ] {
+        let mut map = serde_json::Map::from_iter([("name".to_owned(), json!("Long key"))]);
+        map.insert(key, json!(true));
+        let rejected = call_error(server, agent, "create_space", Value::Object(map)).await;
+        assert_eq!(rejected["code"], "validation.failed", "{rejected}");
+        let errors = rejected["errors"].as_array().unwrap();
+        assert_eq!(errors.len(), 1, "{rejected}");
+        let field = errors[0]["field"].as_str().unwrap();
+        assert!(field.len() <= 64, "field too long: {field}");
+        assert!(field.ends_with("..."), "expected ellipsis in {field}");
+        assert_eq!(errors[0]["code"], "invalid", "{rejected}");
+        assert_eq!(
+            errors[0]["detail"],
+            format!("Unknown argument `{field}`."),
+            "{rejected}"
+        );
+        assert_eq!(
+            rejected["message"],
+            format!("Unknown argument `{field}`."),
+            "{rejected}"
+        );
+        assert!(rejected.to_string().len() < 1024, "{rejected}");
+    }
+}
+
+async fn assert_create_idempotency_and_org_visibility(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+) {
+    let before_count = list_page(server, person, &namespace_path("/spaces"), &[]).await["items"]
+        .as_array()
+        .unwrap()
+        .len();
+    for vis in ["private", "open"] {
+        let rejected = call_error(
+            server,
+            agent,
+            "create_space",
+            json!({"name": "Org vis", "visibility": vis}),
+        )
+        .await;
+        assert_eq!(rejected["code"], "server.feature_unsupported", "{rejected}");
+    }
+    let key = uuid::Uuid::now_v7().to_string();
+    let refused = call_error(
+        server,
+        agent,
+        "create_space",
+        json!({"name": "Taken", "slug": "agent-planning", "idempotency_key": key}),
+    )
+    .await;
+    assert_eq!(refused["code"], "space.slug_taken", "{refused}");
+    let first = call(
+        server,
+        agent,
+        "create_space",
+        json!({"name": "Idempotent space", "idempotency_key": key}),
+    )
+    .await;
+    let replayed = call(
+        server,
+        agent,
+        "create_space",
+        json!({"name": "Idempotent space", "idempotency_key": key, "session_id": "retry-session"}),
+    )
+    .await;
+    assert_eq!(replayed["space"], first["space"]);
+    assert_eq!(
+        replayed["session_start"]["binding"]["session"],
+        "retry-session"
+    );
+    let reused = call_error(
+        server,
+        agent,
+        "create_space",
+        json!({"name": "Different space", "idempotency_key": key}),
+    )
+    .await;
+    assert_eq!(reused["code"], "idempotency.key_reused", "{reused}");
+    assert_eq!(
+        list_page(server, person, &namespace_path("/spaces"), &[]).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        before_count + 1
+    );
 }

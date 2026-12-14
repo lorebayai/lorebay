@@ -152,7 +152,7 @@ mod knowledge_error;
 mod knowledge_history;
 mod knowledge_input;
 mod knowledge_list;
-mod pagination;
+pub(crate) mod pagination;
 mod people;
 mod person_grants;
 mod person_request_apply;
