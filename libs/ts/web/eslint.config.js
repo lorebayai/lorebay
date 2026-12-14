@@ -33,7 +33,7 @@ const noWindowMessage = [
   message: "The web takes no message events.",
 }));
 const discoveryImportMessage =
-  "Views gate on capabilities and released surfaces; import only type Surface or type Capabilities from api/discovery.";
+  "Views gate on capabilities and released surfaces; import only type Surface or type Capabilities from api or api/discovery.";
 const editionDecisionMessage =
   "Views must not branch on edition; edition is a display label only.";
 const comparisonOps = new Set([
@@ -88,7 +88,7 @@ const viewsGateOnCapabilities = {
   create(context) {
     return {
       ImportDeclaration(node) {
-        if (!/\/api\/discovery$/u.test(node.source.value)) return;
+        if (!/\/api(?:\/discovery|\/index)?$/u.test(node.source.value)) return;
         for (const spec of node.specifiers) {
           const allowed =
             spec.type === "ImportSpecifier" &&
