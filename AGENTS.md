@@ -21,6 +21,7 @@ Repository orientation:
   root, which covers the YAML, JSON and scripts outside the projects and
   the local links in Markdown files. The root `.prettierignore` skips only
   Markdown and generated files.
+  The task also bans npm key-management SDKs in `pnpm-lock.yaml`.
 
 ### Rust workspace
 

@@ -23,10 +23,6 @@ workflows:
         - 'docker/setup-buildx-action@v4.4.1'
         - 'moonrepo/setup-toolchain@v0.6.5'
         - 'swatinem/rust-cache@v2.9.3'
-    '.github/workflows/refactor.yml':
-        - 'actions/checkout@v7.0.1'
-        - 'moonrepo/setup-toolchain@v0.6.5'
-        - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/release.yml':
         - 'actions/attest-build-provenance@v4.2.2'
         - 'actions/checkout@v7.0.1'
