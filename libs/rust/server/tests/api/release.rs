@@ -377,6 +377,10 @@ async fn unreleased_surface_answers_not_released() {
     clippy::too_many_lines,
     reason = "one callback signature scenario covers gate states and bounded body inputs"
 )]
+#[expect(
+    clippy::result_large_err,
+    reason = "the signature callback's public contract returns the shared Problem type"
+)]
 async fn callback_signature_is_checked_before_the_release_gate() {
     let signature = SignatureCheck::new(|headers, body| {
         if headers.get("ref-signature").map(|value| value.as_bytes())
