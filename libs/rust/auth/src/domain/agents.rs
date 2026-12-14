@@ -1061,7 +1061,8 @@ pub(crate) async fn read_sign_in(
     Ok(result)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct AgentFactsIndex<'a> {
     agent_order: HashMap<Uuid, usize>,
     agents_by_id: HashMap<Uuid, &'a agent::Model>,
@@ -1099,13 +1100,13 @@ impl<'a> AgentFactsIndex<'a> {
                 .or_default()
                 .push(link);
         }
-        Self {
-            agent_order,
-            agents_by_id,
-            connections_by_id,
-            links_by_agent,
-            links_by_connection,
-        }
+        Self::builder()
+            .agent_order(agent_order)
+            .agents_by_id(agents_by_id)
+            .connections_by_id(connections_by_id)
+            .links_by_agent(links_by_agent)
+            .links_by_connection(links_by_connection)
+            .build()
     }
 
     fn carried_names(&self, connection: Uuid) -> Vec<CarriedAgent> {

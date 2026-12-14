@@ -228,13 +228,7 @@ async fn assert_own_agent_filters(server: &Server, alice: &Value) {
 
 async fn assert_shared_name_cursor_stability(server: &Server, alice: &Value) {
     grant_org_admin(server, alice).await;
-    let initial = list_page(
-        server,
-        alice,
-        &agents_path(),
-        &[("all", "true"), ("q", "Shared name"), ("sort", "name")],
-    )
-    .await;
+    let initial = shared_query_page(server, alice, None, None).await;
     let expected_ids: Vec<&str> = initial["items"]
         .as_array()
         .unwrap()
@@ -242,38 +236,33 @@ async fn assert_shared_name_cursor_stability(server: &Server, alice: &Value) {
         .map(|item| item["id"].as_str().unwrap())
         .collect();
     assert_eq!(expected_ids.len(), 2);
-    let page1 = list_page(
-        server,
-        alice,
-        &agents_path(),
-        &[
-            ("all", "true"),
-            ("q", "Shared name"),
-            ("sort", "name"),
-            ("limit", "1"),
-        ],
-    )
-    .await;
+    let page1 = shared_query_page(server, alice, Some("1"), None).await;
     assert_eq!(page1["items"][0]["id"], expected_ids[0]);
     let cursor = page1["next_cursor"].as_str().unwrap();
     authorize_for(server, alice, "Shared alpha").await;
-    let page2 = list_page(
-        server,
-        alice,
-        &agents_path(),
-        &[
-            ("all", "true"),
-            ("q", "Shared name"),
-            ("sort", "name"),
-            ("limit", "1"),
-            ("cursor", cursor),
-        ],
-    )
-    .await;
+    let inserted_first = shared_query_page(server, alice, Some("1"), None).await;
+    assert_eq!(names(&inserted_first), json!(["Shared alpha"]));
+    let page2 = shared_query_page(server, alice, Some("1"), Some(cursor)).await;
     let page2_items = page2["items"].as_array().unwrap();
     assert_eq!(page2_items.len(), 1);
     assert_eq!(page2_items[0]["id"], expected_ids[1]);
     assert_eq!(page2.get("next_cursor"), Some(&Value::Null));
+}
+
+async fn shared_query_page(
+    server: &Server,
+    alice: &Value,
+    limit: Option<&str>,
+    cursor: Option<&str>,
+) -> Value {
+    let mut query = vec![("all", "true"), ("q", "Shared"), ("sort", "name")];
+    if let Some(limit) = limit {
+        query.push(("limit", limit));
+    }
+    if let Some(cursor) = cursor {
+        query.push(("cursor", cursor));
+    }
+    list_page(server, alice, &agents_path(), &query).await
 }
 
 #[tokio::test]
@@ -1691,6 +1680,10 @@ async fn assert_status_filters(
     )
     .await;
     assert_eq!(names(&filtered), json!(["E-WaitYou", "D-Failed"]));
+    let only_working = list_page(server, alice, &agents_path(), &[("status", "working")]).await;
+    assert_eq!(names(&only_working), json!(["B-Working"]));
+    let only_waiting = list_page(server, alice, &agents_path(), &[("status", "waiting_on")]).await;
+    assert_eq!(names(&only_waiting), json!(["C-WaitOther"]));
     let in_bob_space = list_page(server, alice, &agents_path(), &[("space", bob_slug)]).await;
     assert_eq!(names(&in_bob_space), json!(["C-WaitOther"]));
     let in_both = list_page(
@@ -1747,8 +1740,7 @@ async fn list_agents_derives_connection_states_and_filters() {
     .await;
     let alice = server.tokens().await;
     let bob = login(&server, "bob").await;
-    let (approval, viewer, contrib, capped) = seed_connection_spaces(&server, &alice, &bob).await;
-    let _ = approval;
+    let (viewer, contrib, capped) = seed_connection_spaces(&server, &alice, &bob).await;
     let b_needs = authorize_only(&server, &alice, "B-NeedsSignIn").await;
     join_agent_in_space(&server, &alice, &b_needs, "contrib-space", "B-NeedsSignIn").await;
     server
@@ -1794,34 +1786,19 @@ async fn seed_connection_spaces(
     server: &Server,
     alice: &Value,
     bob: &Value,
-) -> (Value, Value, Value, Value) {
-    let mut created = Vec::new();
-    for (name, agent_ok, agent_role) in [
-        ("Approval Space", true, "contributor"),
-        ("Viewer Space", false, "viewer"),
-        ("Contrib Space", false, "contributor"),
-    ] {
-        let space = server
-            .json(
-                Method::POST,
-                &namespace_path("/spaces"),
-                json!({"name": name, "summary": "S", "agent_ok": agent_ok, "agent_role": agent_role}),
-                alice["access_token"].as_str(),
-            )
-            .await;
-        assert_eq!(space.status(), StatusCode::CREATED);
-        created.push(space.json::<Value>().await.unwrap());
-    }
-    let capped = server
+) -> (Value, Value, Value) {
+    let approval = server
         .json(
             Method::POST,
             &namespace_path("/spaces"),
-            json!({"name": "Capped Space", "summary": "S", "agent_ok": false, "agent_role": "contributor"}),
-            bob["access_token"].as_str(),
+            json!({"name": "Approval Space", "summary": "S", "agent_ok": true, "agent_role": "contributor"}),
+            alice["access_token"].as_str(),
         )
         .await;
-    assert_eq!(capped.status(), StatusCode::CREATED);
-    let capped = capped.json::<Value>().await.unwrap();
+    assert_eq!(approval.status(), StatusCode::CREATED);
+    let viewer = create_role_space(server, alice, "Viewer Space", "viewer").await;
+    let contrib = create_role_space(server, alice, "Contrib Space", "contributor").await;
+    let capped = create_role_space(server, bob, "Capped Space", "contributor").await;
     let add_alice = request(
         server,
         bob,
@@ -1831,12 +1808,7 @@ async fn seed_connection_spaces(
     )
     .await;
     assert_eq!(add_alice.status(), StatusCode::CREATED);
-    (
-        created.remove(0),
-        created.remove(0),
-        created.remove(0),
-        capped,
-    )
+    (viewer, contrib, capped)
 }
 
 async fn join_connection_agents(

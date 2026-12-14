@@ -19,19 +19,18 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `GET /v1/namespaces/{namespace}/agents` now defaults to
   `sort=attention` (grouping live agents across four attention bands ahead of
   30-day disconnected agents instead of alphabetical name order) and uses v4
-  keyset cursors (older v3 cursors return `422 validation.failed`). Its
-  OpenAPI schema narrows `spaces[].role` to `contributor` and `viewer`. The
+  keyset cursors (older v3 cursors return `422 validation.failed`). The
   `figures` surface is removed from `lorebay-server`'s `CORE_RELEASES`
-  default surface table, so Hosts no longer expose `release.figures` or
-  accept `release.figures` configuration overrides unless registered as a Host
-  surface.
+  default surface table, so `lorebay-server` no longer exposes
+  `release.figures` and warns and ignores a `release.figures` configuration
+  override unless registered as a Host surface.
 - `GET /v1/namespaces/{namespace}/agents` adds `status`, `connection`,
   `vendor`, `space`, `q`, `sort` (`attention` and `name`), `all`, and
   `sponsor` parameters (`manage_agents` required for `all` and `sponsor`),
-  per-agent `status`, `connection`, visible `spaces`, `private_spaces`,
-  `current_task`, `last_task_at`, `joined_at`, `awaiting_first_space`,
-  `all`-only `sponsor_name` and `last_used_at`, and first-page `counts` and
-  `total` over live agents in scope.
+  per-agent `status`, `connection`, visible `spaces` (`contributor` or
+  `viewer`), `private_spaces`, `current_task`, `last_task_at`, `joined_at`,
+  `awaiting_first_space`, `all`-only `sponsor_name` and `last_used_at`, and
+  first-page `counts` and `total` over live agents in scope.
 - **Breaking:** Agent records include `disconnected`, with who disconnected
   the agent, why and when. An ended link between an agent and a connection
   keeps who ended the link after the agent comes back through another
@@ -734,8 +733,9 @@ that depends on a crate under `libs/rust/` can observe.
   `AgentTaskSummary`, `AgentSpaceMembership`, `AgentCurrentTaskFacts`, and
   `AgentListError` for policy-first batched read-snapshot agent list facts
   inside a single read transaction. `lorebay-server` removes
-  `Surface("figures")` from `CORE_RELEASES` (**Breaking** for Hosts reading or
-  overriding `release.figures`).
+  `Surface("figures")` from `CORE_RELEASES` (**Breaking** for Hosts reading
+  `release.figures`; a `release.figures` override warns and is ignored unless
+  the Host registers the surface).
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`
   and `lorebay_jobs::jobs`. `lorebay-auth` adds `agent_sign_in_limit` and
   `agent_sign_in_rate_limit` to `Config`, adds `retention` (`30d` default) to
