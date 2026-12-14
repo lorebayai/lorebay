@@ -7,7 +7,7 @@ use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller,
     CallerError, CreatedAgentSpace, NewSpace, SpaceError, TenantError, Write, WriteOperation,
     admit_named_agent, create_begun_space_for_agent, read_space, rename_agent_memberships,
-    space_for_join,
+    space_address, space_for_join,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -521,11 +521,10 @@ async fn replay_created_space(
     let space = read_space(&state.library, &fresh_caller, &space_id.to_string()).await?;
     Ok((
         CreatedAgentSpace {
-            address: format!(
-                "{}/{}/spaces/{}",
-                state.library.settings().web_base.trim_end_matches('/'),
-                space.namespace.slug,
-                space.slug
+            address: space_address(
+                &state.library.settings().web_base,
+                &space.namespace.slug,
+                &space.slug,
             ),
             short_link: None,
             space,

@@ -897,6 +897,10 @@ pub struct CreatedAgentSpace {
     pub short_link: Option<String>,
 }
 
+pub fn space_address(web_base: &str, namespace: &str, slug: &str) -> String {
+    format!("{}/{namespace}/{slug}", web_base.trim_end_matches('/'))
+}
+
 /// Creates a space inside a started write after `Write::begin_space_for_agent` checks caller identity and entitlements.
 pub async fn create_begun_space_for_agent(
     write: &mut Write<'_>,
@@ -915,11 +919,10 @@ pub async fn create_begun_space_for_agent(
     )
     .await?;
     Ok(CreatedAgentSpace {
-        address: format!(
-            "{}/{}/spaces/{}",
-            write.state().settings().web_base.trim_end_matches('/'),
-            space.namespace.slug,
-            space.slug
+        address: space_address(
+            &write.state().settings().web_base,
+            &space.namespace.slug,
+            &space.slug,
         ),
         short_link: None,
         space,

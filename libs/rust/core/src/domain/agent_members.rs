@@ -423,6 +423,15 @@ pub async fn decide_agent_join(
         .await
 }
 
+pub fn and_list(parts: &[String]) -> String {
+    match parts {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first, second] => format!("{first} and {second}"),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
+}
+
 async fn join_decision_target<'a>(
     transaction: &DatabaseTransaction,
     caller: &Caller,
@@ -879,11 +888,10 @@ fn waiters_phrase(
             parts.push(name.clone());
         }
     }
-    match parts.as_slice() {
-        [] => format!("an owner or admin of {space_name}"),
-        [only] => only.clone(),
-        [first, second] => format!("{first} and {second}"),
-        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    if parts.is_empty() {
+        format!("an owner or admin of {space_name}")
+    } else {
+        and_list(&parts)
     }
 }
 
