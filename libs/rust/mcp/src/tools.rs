@@ -58,7 +58,7 @@ pub(super) async fn call(
             value(get_agent_file_download(state, caller, &arguments.string("file_id")?).await?)
         }
         ToolName::ListKnowledge => knowledge::list(state, caller, &arguments).await,
-        ToolName::ReadKnowledge => knowledge::read(state, caller, &arguments).await,
+        ToolName::GetKnowledge => knowledge::read(state, caller, &arguments).await,
         ToolName::CreatePersonRequest => {
             return knowledge::propose(state, caller, &arguments).await;
         }
@@ -174,11 +174,12 @@ fn task_response(read: TaskRead) -> Result<Value, ToolError> {
 }
 
 fn page_response<T: Serialize>(page: Page<T>) -> Result<Value, ToolError> {
-    let meta = match page.next_cursor {
-        Some(next_cursor) => json!({"next_cursor": next_cursor}),
-        None => json!({}),
-    };
-    Ok(json!({"data": value(page.items)?, "meta": meta}))
+    value(
+        lorebay_http::Page::builder()
+            .items(page.items)
+            .next_cursor(page.next_cursor)
+            .build(),
+    )
 }
 
 fn value(data: impl Serialize) -> Result<Value, ToolError> {

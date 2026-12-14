@@ -14,7 +14,7 @@ async fn claim_task_names_other_party_and_explains_final_states() {
     let task = tasks::create(&server, &agent, SPACE, "Held work").await;
     let error = refused_claim(&server, &other, &task).await;
     assert_eq!(error["code"], "task.held");
-    let message = error["message"].as_str().unwrap();
+    let message = error["detail"].as_str().unwrap();
     assert!(message.contains("Research agent in another party"));
     assert!(!message.contains("claim"));
     let done_task = tasks::create(&server, &agent, SPACE, "Done work").await;
@@ -29,7 +29,7 @@ async fn claim_task_names_other_party_and_explains_final_states() {
         let error = refused_claim(&server, caller, &done_task).await;
         assert_eq!(error["code"], "task.state_invalid");
         assert_eq!(
-            error["message"],
+            error["detail"],
             format!("Operation is not allowed while the task is done; {expected_hint}")
         );
         assert_eq!(
@@ -48,7 +48,7 @@ async fn claim_task_names_other_party_and_explains_final_states() {
         .await;
         let error = refused_claim(&server, &agent, &task).await;
         assert_eq!(error["code"], "task.state_invalid");
-        let message = error["message"].as_str().unwrap();
+        let message = error["detail"].as_str().unwrap();
         assert!(message.contains(state));
         assert!(message.contains("create a new task"));
         assert!(!message.contains("reopen"));
@@ -99,7 +99,7 @@ async fn update_task_repeats_state_without_clearing_request_wait() {
         .await;
         assert_eq!(refused["code"], "task.state_invalid");
         assert_eq!(
-            refused["message"],
+            refused["detail"],
             format!("Operation is not allowed while the task is {state}; create a new task")
         );
     }
@@ -141,7 +141,7 @@ async fn state_invalid_mcp_hints_fit_planned_done_and_final_tasks() {
     .await;
     assert_eq!(cancel_error["code"], "task.state_invalid");
     assert_eq!(
-        cancel_error["message"],
+        cancel_error["detail"],
         "Operation is not allowed while the task is done; a finished task cannot be canceled"
     );
     assert_eq!(
@@ -182,7 +182,7 @@ async fn update_task_to_planned_hints_release_before_work_and_end_after_work() {
     .await;
     assert_eq!(before_work["code"], "task.state_invalid");
     assert_eq!(
-        before_work["message"],
+        before_work["detail"],
         "Operation is not allowed while the task is working; release it instead"
     );
     assert_eq!(
@@ -206,7 +206,7 @@ async fn update_task_to_planned_hints_release_before_work_and_end_after_work() {
     .await;
     assert_eq!(after_work["code"], "task.state_invalid");
     assert_eq!(
-        after_work["message"],
+        after_work["detail"],
         "Operation is not allowed while the task is working; end the task instead because it already has recorded work"
     );
     assert_eq!(
@@ -239,7 +239,7 @@ async fn assert_checkpoint_hint(
     )
     .await;
     assert_eq!(error["code"], "task.state_invalid");
-    assert_eq!(error["message"], expected_message);
+    assert_eq!(error["detail"], expected_message);
     assert_eq!(
         tasks::outline(server, person, task["key"].as_str().unwrap()).await,
         json!([])

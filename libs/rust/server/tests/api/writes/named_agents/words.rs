@@ -415,7 +415,7 @@ async fn confirmed_refusals(
             "test.confirmed_refused"
         );
         assert_eq!(
-            refused["structuredContent"]["message"],
+            refused["structuredContent"]["detail"],
             "Confirmed creation is refused."
         );
     }
@@ -1024,7 +1024,7 @@ async fn assert_sponsor_removal_repeats(
         );
         let sc = &refused["structuredContent"];
         assert!(sc.get("notice").is_none(), "{refused}");
-        let msg = sc["message"].as_str().unwrap();
+        let msg = sc["detail"].as_str().unwrap();
         let notice_text = sc.get("notice").and_then(Value::as_str).unwrap_or("");
         assert_eq!(
             msg.matches("alice was removed from Bob room.").count()
@@ -1472,7 +1472,7 @@ async fn assert_paused_disconnect_refusal(
     let message = expected_message(&time);
     assert_eq!(refused["isError"], true, "{refused}");
     assert_eq!(refused["structuredContent"]["code"], expected_code);
-    assert_eq!(refused["structuredContent"]["message"], message);
+    assert_eq!(refused["structuredContent"]["detail"], message);
     message
 }
 
@@ -1525,7 +1525,7 @@ async fn assert_shared_disconnect_races(
         "agent.disconnected"
     );
     assert_eq!(
-        bind_refused["structuredContent"]["message"],
+        bind_refused["structuredContent"]["detail"],
         expected_shared_message
     );
     let kept_binding = mcp(public, &shared, "get_session_start", json!({})).await;

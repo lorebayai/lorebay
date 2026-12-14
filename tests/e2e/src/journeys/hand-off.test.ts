@@ -14,7 +14,7 @@ import {
 
 interface Results {
   readonly results: {
-    readonly data: readonly {
+    readonly items: readonly {
       readonly version: number;
       readonly result: string;
       readonly agent_name: string;
@@ -84,7 +84,7 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
       await agent.call("get_task", { task_id, include_results: true }),
     );
     expect(
-      read.results.data.map(({ version, result, agent_name }) => [
+      read.results.items.map(({ version, result, agent_name }) => [
         version,
         result,
         agent_name,

@@ -14,6 +14,7 @@ pub const TOOLS: &[&str] = &[
     "create_space",
     "create_task",
     "get_file_url",
+    "get_knowledge",
     "get_request",
     "get_session_start",
     "get_task",
@@ -22,7 +23,6 @@ pub const TOOLS: &[&str] = &[
     "list_requests",
     "list_spaces",
     "list_tasks",
-    "read_knowledge",
     "release_task",
     "revise_request",
     "update_task",
@@ -158,7 +158,7 @@ fn arguments(name: &str, target: &Target) -> Value {
         "add_checkpoint" => {
             json!({"task_id":target.task["task_id"], "content":"foreign checkpoint"})
         }
-        "read_knowledge" => json!({"entry_id":target.entry["id"]}),
+        "get_knowledge" => json!({"entry_id":target.entry["id"]}),
         "get_file_url" => json!({"file_id":target.file["id"]}),
         "create_request" => json!({"task_id":target.task["task_id"], "action":"create",
             "path":"foreign.md", "summary":"foreign proposal", "content":"foreign proposal"}),
@@ -176,7 +176,7 @@ fn arguments(name: &str, target: &Target) -> Value {
 fn check_tool_result(name: &str, target: &Target, result: &Value) -> Result<()> {
     if name == "list_spaces" {
         ensure!(result["isError"] == false, "own space list: {result}");
-        let rows = result["structuredContent"]["data"]
+        let rows = result["structuredContent"]["items"]
             .as_array()
             .context("space list")?;
         ensure!(
@@ -201,18 +201,7 @@ fn check_tool_result(name: &str, target: &Target, result: &Value) -> Result<()> 
         let code = result["structuredContent"]["code"]
             .as_str()
             .context("tool error code")?;
-        ensure!(
-            [
-                "space.not_found",
-                "task.not_found",
-                "knowledge.not_found",
-                "agent_file.not_found",
-                "request.not_found",
-                "person_request.not_found"
-            ]
-            .contains(&code),
-            "foreign {name}: {result}"
-        );
+        ensure!(code == "not_found.generic", "foreign {name}: {result}");
         ensure!(
             !result.to_string().contains("tenant-private-marker"),
             "private tool content leaked"
@@ -238,7 +227,7 @@ async fn foreign_stores(
     )
     .await?;
     ensure!(
-        result["isError"] == true && result["structuredContent"]["code"] == "agent_file.not_found",
+        result["isError"] == true && result["structuredContent"]["code"] == "not_found.generic",
         "foreign completion: {result}"
     );
     ledger.insert("case complete_foreign_store".to_owned());

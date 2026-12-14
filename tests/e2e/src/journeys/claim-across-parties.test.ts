@@ -72,10 +72,10 @@ test("core/spaces/tasks: Claim planned work without colliding", async ({
     const { caller_person } = cliRecord<{ caller_person: string }>(
       await teammateSession.cli.run("space", "show", space.slug),
     );
-    const planned = toolRecord<{ data: TaskRecord[] }>(
+    const planned = toolRecord<{ items: TaskRecord[] }>(
       await worker.call("list_tasks", { space_id: space.id, state: "planned" }),
     );
-    expect(planned.data.map((task) => task.task_id)).toContain(task_id);
+    expect(planned.items.map((task) => task.task_id)).toContain(task_id);
     expect(
       toolRecord<TaskRecord>(
         await toolWrite(worker, "claim_task", { task_id }),

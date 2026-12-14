@@ -104,7 +104,7 @@ async fn call_upload_agent_file_fails_with_error_result_when_name_is_empty() {
             json!({"task_id":task["task_id"],"name":"report.txt","description":"Valid","size":0});
         arguments[field] = json!("Bad\0text");
         let error = call_error(&server, &agent, "upload_file", arguments).await;
-        assert_eq!(error["code"], "request.invalid_body");
+        assert_eq!(error["code"], "validation.failed");
         assert_eq!(error["errors"][0]["field"], field);
         assert_eq!(error["errors"][0]["code"], "invalid");
     }
@@ -129,7 +129,7 @@ async fn call_upload_agent_file_fails_with_error_result_when_name_is_empty() {
             .unwrap()
             .extend(body.as_object().unwrap().clone());
         let error = call_error(&server, &agent, "upload_file", arguments).await;
-        assert_eq!(error["code"], "request.invalid_body");
+        assert_eq!(error["code"], "validation.failed");
         assert!(!error["errors"].as_array().unwrap().is_empty());
         assert!(!error.to_string().contains("private-sentinel"));
     }
@@ -168,8 +168,8 @@ async fn call_upload_agent_file_refuses_incomplete_store() {
     let store = register(&server, &agent, &task, 9).await;
     for (id, code) in [
         (store["id"].as_str().unwrap(), "file.store_incomplete"),
-        ("unknown", "agent_file.not_found"),
-        ("F-1", "agent_file.not_found"),
+        ("unknown", "not_found.generic"),
+        ("F-1", "not_found.generic"),
     ] {
         assert_eq!(
             call_error(
@@ -190,7 +190,7 @@ async fn call_upload_agent_file_refuses_incomplete_store() {
         json!({"store_id":store["id"],"sent":9,"unknown":"private-sentinel"}),
     ] {
         let error = call_error(&server, &agent, "upload_file", arguments).await;
-        assert_eq!(error["code"], "request.invalid_body");
+        assert_eq!(error["code"], "validation.failed");
         assert!(!error.to_string().contains("private-sentinel"));
     }
     assert_eq!(
@@ -212,7 +212,7 @@ async fn call_upload_agent_file_fails_when_task_is_outside_writable_party() {
     let bob = login(&server, "bob").await;
     let outsider = authorize_for(&server, &bob, "Bob agent").await;
     for id in ["unknown", &task_key(1), task["task_id"].as_str().unwrap()] {
-        assert_refused_start(&server, &outsider, id, "task.not_found").await;
+        assert_refused_start(&server, &outsider, id, "not_found.generic").await;
     }
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
     join_agent_in_space(&server, &bob, &outsider, server.space_id(), "Bob agent").await;
@@ -285,7 +285,7 @@ async fn call_upload_agent_file_fails_with_reopen_hint_when_task_is_done() {
     .await;
     assert_eq!(error["code"], "task.state_invalid");
     assert_eq!(
-        error["message"],
+        error["detail"],
         "Operation is not allowed while the task is done; reopen it first"
     );
     upload_ok(&server, &agent, &store, "Pending").await;
@@ -366,7 +366,7 @@ async fn call_get_agent_file_url_fails_when_agent_file_is_not_readable() {
     ] {
         assert_eq!(
             call_error(&server, &agent, "get_file_url", json!({"file_id":file_id})).await["code"],
-            "agent_file.not_found"
+            "not_found.generic"
         );
     }
     let bob = login(&server, "bob").await;
@@ -381,7 +381,7 @@ async fn call_get_agent_file_url_fails_when_agent_file_is_not_readable() {
             json!({"file_id":file["id"]})
         )
         .await["code"],
-        "agent_file.not_found"
+        "not_found.generic"
     );
     for arguments in [
         json!({}),
@@ -390,7 +390,7 @@ async fn call_get_agent_file_url_fails_when_agent_file_is_not_readable() {
         json!({"file_id":file["id"],"task_id":task["task_id"]}),
     ] {
         let error = call_error(&server, &agent, "get_file_url", arguments).await;
-        assert_eq!(error["code"], "request.invalid_body");
+        assert_eq!(error["code"], "validation.failed");
         assert!(!error["errors"].as_array().unwrap().is_empty());
     }
     assert_completed(&server, &person, &agent, &task, &file).await;

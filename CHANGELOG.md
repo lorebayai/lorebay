@@ -12,7 +12,8 @@ that depends on a crate under `libs/rust/` can observe.
   and waiting tasks across readable spaces, with each task's current space.
 - `GET /v1/namespaces/{namespace}/spaces` and MCP `list_spaces` accept `q`,
   matching all whitespace-separated words against space names (`422
-  validation.failed` or `request.invalid_query` on empty, NUL, or >200-char
+  validation.failed` over HTTP or `validation.failed` over MCP on empty,
+  NUL, or >200-char
   values), and bind `q` and tenant into keyset cursors. Space responses across
   create, list, read, change, MCP `list_spaces`, and MCP `create_space` add
   `namespace` (`id` and `slug`), `about` (the About line, or null),
@@ -228,6 +229,14 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** MCP refusals carry `detail` and field errors with `detail`,
+  without `message` or `exit_code`. Argument refusals use `validation.failed`;
+  missing or inaccessible objects use `not_found.generic` with a detail
+  naming the object. Paged tools take `limit` (1 to 100, default 25) and
+  `cursor`, and return `items` and `next_cursor`, null on the last page,
+  including nested task histories. `get_knowledge` replaces `read_knowledge`
+  in the tool catalog and shipped skill. `list_requests` advertises
+  `_meta.ui.resourceUri` for the request card.
 - **Breaking:** `list_spaces` orders spaces by name in collated byte order
   with `space.id` tiebreak (`CURSOR_VERSION = 2`), instead of membership
   creation order. Removed `seen_state`, `knowledge_search`, `knowledge_view`,
@@ -581,7 +590,7 @@ that depends on a crate under `libs/rust/` can observe.
   exposing its value or a data-directory path.
 - Task, scratchpad and person-request list cursors with times after
   9999-12-31 are now refused instead of answering 200 pages: the Web API
-  answers 422 `validation.failed`, and MCP `request.invalid_query`.
+  answers 422 `validation.failed`, and MCP `validation.failed`.
   Person-request cursors with negative times make the same change.
 - `lorebayd` startup and shutdown log messages are now `listening`, `ready`
   and `stopped`, under the `lorebay_server` target.
@@ -685,11 +694,11 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** MCP tools name objects by ID alone. `space_id` replaces
   `space` on `create_task`, `list_tasks`, `list_knowledge` and
   `list_requests`; `get_task` no longer takes `space`; `get_request` and
-  `revise_request` take `request_id`; `read_knowledge` takes `entry_id`, or
-  `space_id` with `name`; `create_request` takes `target_entry_id` instead of
+  `revise_request` take `request_id`; `get_knowledge` takes `entry_id`, or
+  `space_id` with `path`; `create_request` takes `target_entry_id` instead of
   `target_key`; `get_file_url` takes `file_id`. A slug or a key answers not
   found. `create_request`, `get_request` and `revise_request` answers add
-  `space` and `from_task_id`.
+  `space` and `from_task_id`. `list_requests` advertises the request card URI.
 - **Breaking:** MCP `upload_file` replaces `create_file` and `complete_file`.
   It starts a file with `task_id`, `name`, `description` and `size`, takes up
   to 1 MiB inline as `content` with `encoding`, and reports a store with
@@ -727,7 +736,7 @@ that depends on a crate under `libs/rust/` can observe.
   and About lines; agent file names, descriptions and the `text` field; and
   person usernames, person names and tenant names reject NUL bytes before
   database operations. The Web API returns `422 validation.failed`; MCP returns
-  `request.invalid_body` or `request.invalid_query`, keeping
+  `validation.failed`, keeping
   `task.reason_invalid` for state reasons. Invalid person names also return
   `422 validation.failed` through Auth instead of an internal error.
 - Host routes with `:` or `*` path segments fail startup with
@@ -761,7 +770,7 @@ that depends on a crate under `libs/rust/` can observe.
   removals, and credential cleanup serialize in parent-first lock order
   without Postgres deadlocks.
 - Knowledge summaries and content containing NUL bytes answer
-  `422 validation.failed` over the Web API and `request.invalid_body` over
+  `422 validation.failed` over the Web API and `validation.failed` over
   MCP. Knowledge request decline reasons containing NUL bytes also answer
   `422 validation.failed` over the Web API. These inputs no longer fail on
   Postgres with `500 server.internal`.
@@ -789,6 +798,8 @@ that depends on a crate under `libs/rust/` can observe.
   **Breaking:** a Host's `CallerPolicy` also receives
   `CallOperation::Read("list_tasks")` with `CallTarget::None` for the
   namespace-wide form; the per-space form retains `CallTarget::Space`.
+- **Breaking:** `lorebay-mcp` renders Host `McpToolFailure` refusals with
+  `detail` instead of `message`, without `exit_code`.
 - **Breaking:** `lorebay-core` adds `SpaceNamespace`, `SpaceRoleCounts`,
   `SpaceCounts`, and required public fields `namespace`, `about`, `counts`,
   and `created_at` on `Space`, adds `q: Option<&TaskKeyword>` to
@@ -2235,9 +2246,9 @@ that depends on a crate under `libs/rust/` can observe.
   `StateOperationInvalid` alongside `StateInvalid`.
 
 - MCP argument conversion reports each missing, wrongly typed, invalid or
-  unknown argument by name in the `errors` entries of `request.invalid_body`.
+  unknown argument by name in the `errors` entries of `validation.failed`.
   Missing arguments use `required`; other conversion errors use `invalid`.
-  Messages name the argument and its expected shape. Non-object arguments
+  Details name the argument and its expected shape. Non-object arguments
   have one `body` entry.
 
 - **Breaking:** The library's created migration is named
@@ -2315,7 +2326,7 @@ that depends on a crate under `libs/rust/` can observe.
 
 Version 0.1.0, the first version, not yet tagged.
 
-- MCP adds `list_knowledge`, `read_knowledge`, `create_proposal`,
+- MCP adds `list_knowledge`, `get_knowledge`, `create_proposal`,
   `list_proposals` and `get_proposal`, completing the 14-tool catalog.
   Every MCP request observes a body limit derived from
   `KNOWLEDGE_FIELDS_MAX_JSON_BYTES`, plus allowances for a target name and

@@ -122,7 +122,7 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
         json!({"space_id":server.space_id(),"own_open":true}),
     )
     .await;
-    assert_eq!(open["data"][0]["state"], "waiting");
+    assert_eq!(open["items"][0]["state"], "waiting");
     server.stop().await;
 }
 
@@ -158,7 +158,7 @@ async fn claim_task_moves_planned_task_and_release_restores_planner() {
     assert_eq!(claimed["planner"], "alice");
     let refused = refused_hold(&server, &agent, &task, "claim_task").await;
     assert_eq!(refused["code"], "task.held");
-    assert!(refused["message"].as_str().unwrap().contains("Bob worker"));
+    assert!(refused["detail"].as_str().unwrap().contains("Bob worker"));
     let released = hold(&server, &other, &task, "release_task").await;
     assert_attribution(&released, "bob", Some("Bob worker"));
     assert_eq!(released["state"], "planned");
@@ -323,12 +323,7 @@ async fn assert_non_holder_refusals(server: &Server, peer: &Value, task: &Value)
         arguments["task_id"] = task["task_id"].clone();
         let error = call_error(server, peer, tool, arguments).await;
         assert_eq!(error["code"], "task.not_holder");
-        assert!(
-            error["message"]
-                .as_str()
-                .unwrap()
-                .contains("Research agent")
-        );
+        assert!(error["detail"].as_str().unwrap().contains("Research agent"));
     }
 }
 
@@ -401,7 +396,7 @@ async fn assert_planned_release_refused(
     let error = refused_hold(server, agent, task, "release_task").await;
     assert_eq!(error["code"], "task.state_invalid");
     assert_eq!(
-        error["message"],
+        error["detail"],
         "Operation is not allowed while the task is planned; only a working task can be released"
     );
     assert_eq!(
@@ -421,7 +416,7 @@ async fn assert_waiting_release_requires_resume(
     let error = refused_hold(server, agent, task, "release_task").await;
     assert_eq!(error["code"], "task.state_invalid");
     assert_eq!(
-        error["message"],
+        error["detail"],
         "Operation is not allowed while the task is waiting; resume it first"
     );
     assert_eq!(tasks::read(server, person, key).await["state"], "waiting");
@@ -646,7 +641,7 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
         "Session progress"
     );
     assert_eq!(row["files"][0]["file_name"], "session.txt");
-    assert_eq!(work["claimable"]["items"], claimable["data"]);
+    assert_eq!(work["claimable"]["items"], claimable["items"]);
     assert!(
         work["claimable"]["items"]
             .as_array()

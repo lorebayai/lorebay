@@ -49,7 +49,10 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
         json!({"task_id":task["task_id"],"include_outline":true}),
     )
     .await;
-    assert_eq!(fetched["outline"]["data"], with_millis(checkpoints.clone()));
+    assert_eq!(
+        fetched["outline"]["items"],
+        with_millis(checkpoints.clone())
+    );
     assert_eq!(fetched["files"][0]["agent_name"], "Research agent");
     assert_eq!(fetched["files"][1]["agent_name"], "Continuing agent");
     let canceled = cancel_task(&server, &person, &task).await;

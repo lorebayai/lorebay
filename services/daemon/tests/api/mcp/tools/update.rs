@@ -5,7 +5,7 @@ use crate::helpers::join_agent_in_space;
 use crate::helpers::named_agent_id;
 use crate::helpers::{
     NEWEST_VERSION, Server, assert_problem, authorize_for, call, call_error, call_version,
-    initialize, login, request, task_key, with_message, with_millis,
+    initialize, login, request, task_key, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -63,8 +63,7 @@ async fn call_update_task_fails_when_arguments_are_invalid() {
         let mut arguments = changes.clone();
         arguments["task_id"] = task["task_id"].clone();
         let error = call_error(&server, &agent, "update_task", arguments).await;
-        assert_eq!(error["code"], "request.invalid_body");
-        assert_eq!(error["message"], "Bad Request");
+        assert_eq!(error["code"], "validation.failed");
         let response = request(
             &server,
             &agent,
@@ -75,7 +74,7 @@ async fn call_update_task_fails_when_arguments_are_invalid() {
         .await;
         let problem = assert_problem(response, status, code).await;
         if status == StatusCode::UNPROCESSABLE_ENTITY {
-            assert_eq!(with_message(&problem["errors"]), error["errors"]);
+            assert_eq!(problem["errors"], error["errors"]);
         } else {
             assert!(!error["errors"].as_array().unwrap().is_empty());
         }
@@ -105,7 +104,7 @@ async fn call_update_task_fails_when_task_is_outside_writable_party() {
         json!({"task_id":"unknown", "state":"done"}),
     )
     .await;
-    assert_eq!(unknown["code"], "task.not_found");
+    assert_eq!(unknown["code"], "not_found.generic");
     let alice_close = json!({"task_id":alice_task["task_id"], "state":"done"});
     assert_eq!(
         call_error(&server, &bob_agent, "update_task", alice_close.clone()).await,
@@ -184,7 +183,7 @@ async fn update_and_reopen(
     .await;
     assert_eq!(error["code"], "task.state_invalid");
     assert_eq!(
-        error["message"],
+        error["detail"],
         "Operation is not allowed while the task is done; reopen it first"
     );
     let reopened = call_version(

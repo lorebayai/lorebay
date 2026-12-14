@@ -19,7 +19,7 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     missing_space["space_id"] = json!(Uuid::now_v7());
     assert_eq!(
         call_error(&server, &agent, "create_task", missing_space).await["code"],
-        "space.not_found",
+        "not_found.generic",
         "a refused write leaves its key free"
     );
     let task = resend(&server, &agent, "create_task", arguments).await;
@@ -56,7 +56,7 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     assert_eq!(revised["proposals"][0]["revision"], 2);
     for tool in ["list_tasks", "list_requests"] {
         let page = call(&server, &agent, tool, json!({"space_id":server.space_id()})).await;
-        assert_eq!(page["data"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
     }
     let outline = tasks::outline(&server, &person, task["key"].as_str().unwrap()).await;
     assert_eq!(outline.as_array().unwrap().len(), 1);
@@ -103,7 +103,7 @@ async fn write_tools_write_nothing_when_key_is_refused() {
         json!({"space_id":server.space_id()}),
     )
     .await;
-    assert_eq!(page["data"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
     server.stop().await;
 }
 

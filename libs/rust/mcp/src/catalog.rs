@@ -6,7 +6,7 @@ use lorebay_core::{
     KEYWORD_MAX_CHARACTERS, RESULT_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS,
     TITLE_MAX_CHARACTERS,
 };
-use lorebay_core::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE};
+use lorebay_http::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
 
 use crate::idempotency::KEY_ARGUMENT;
 
@@ -19,13 +19,13 @@ pub(crate) enum ToolName {
     CreatePersonRequest,
     CreateTask,
     GetAgentFileUrl,
+    GetKnowledge,
     GetPersonRequest,
     GetTask,
     ListKnowledge,
     ListPersonRequests,
     ListSpaces,
     ListTasks,
-    ReadKnowledge,
     ReleaseTask,
     RevisePersonRequest,
     UpdateTask,
@@ -40,13 +40,13 @@ impl ToolName {
             Self::CreatePersonRequest => "create_request",
             Self::CreateTask => "create_task",
             Self::GetAgentFileUrl => "get_file_url",
+            Self::GetKnowledge => "get_knowledge",
             Self::GetPersonRequest => "get_request",
             Self::GetTask => "get_task",
             Self::ListKnowledge => "list_knowledge",
             Self::ListPersonRequests => "list_requests",
             Self::ListSpaces => "list_spaces",
             Self::ListTasks => "list_tasks",
-            Self::ReadKnowledge => "read_knowledge",
             Self::ReleaseTask => "release_task",
             Self::RevisePersonRequest => "revise_request",
             Self::UpdateTask => "update_task",
@@ -71,7 +71,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         list_tasks(),
         tool(
             ToolName::GetTask,
-            "Read a task by task_id, including who set its state and when, its result and result_version, and files with each registering agent. Set include_outline for its checkpoints or include_results for result history, newest first with each writer and time. Choose at most one; page_size and cursor page that history.",
+            "Read a task by task_id, including who set its state and when, its result and result_version, and files with each registering agent. Set include_outline for its checkpoints or include_results for result history, newest first with each writer and time. Choose at most one; limit and cursor page that history.",
             paged(
                 json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
             ),
@@ -102,7 +102,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         upload_agent_file(),
         get_agent_file_url(),
         knowledge::list_knowledge(),
-        knowledge::read_knowledge(),
+        knowledge::get_knowledge(),
         knowledge::create_person_request(),
         knowledge::list_person_requests(),
         knowledge::get_person_request(),
@@ -146,7 +146,7 @@ fn space_id() -> Value {
 
 fn paged(properties: Value) -> Value {
     let mut properties = properties.as_object().cloned().unwrap_or_default();
-    properties.insert("page_size".into(), json!({"type":"integer", "minimum":1, "maximum":MAX_PAGE_SIZE, "default":DEFAULT_PAGE_SIZE}));
+    properties.insert("limit".into(), json!({"type":"integer", "minimum":1, "maximum":MAX_PAGE_LIMIT, "default":DEFAULT_PAGE_LIMIT}));
     properties.insert(
         "cursor".into(),
         json!({"type":"string", "description":"Opaque next_cursor from the preceding page."}),
@@ -212,7 +212,7 @@ fn update_task() -> (ToolName, Tool) {
         json!({
             "task_id":{"type":"string"},
             "title":{"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS},
-            "state":{"type":"string", "enum":["working", "waiting", "done", "failed", "canceled"]},
+            "state":{"type":"string", "enum":["planned", "working", "waiting", "done", "failed", "canceled"]},
             "state_reason":{"type":"string", "minLength":1, "maxLength":TASK_REASON_MAX_CHARACTERS},
             "result":{"type":"string", "maxLength":RESULT_MAX_CHARACTERS},
             "result_version":{"type":["integer","null"], "minimum":1, "maximum":i64::MAX}

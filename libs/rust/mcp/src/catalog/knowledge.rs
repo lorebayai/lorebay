@@ -22,9 +22,9 @@ pub(super) fn list_knowledge() -> (ToolName, Tool) {
     )
 }
 
-pub(super) fn read_knowledge() -> (ToolName, Tool) {
+pub(super) fn get_knowledge() -> (ToolName, Tool) {
     tool(
-        ToolName::ReadKnowledge,
+        ToolName::GetKnowledge,
         "Read the latest version of one Knowledge entry, including its content and summary. Provide entry_id, or space_id with path. Deleted entries are not found.",
         json!({"entry_id":entry_id(), "space_id":space_id(), "path":path()}),
         &[],
@@ -39,7 +39,7 @@ pub(super) fn create_person_request() -> (ToolName, Tool) {
         json!({
             "task_id":{"type":"string"},
             "wait":{"type":"boolean", "default":false},
-            "action":{"type":"string", "enum":["create", "change", "delete"]},
+            "action":{"type":"string", "enum":["change", "create", "delete"]},
             "target_path":path(), "target_entry_id":entry_id(), "name":display_name(), "path":path(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
             "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_BYTES,
@@ -51,7 +51,7 @@ pub(super) fn create_person_request() -> (ToolName, Tool) {
 }
 
 pub(super) fn list_person_requests() -> (ToolName, Tool) {
-    tool(
+    with_request_card(tool(
         ToolName::ListPersonRequests,
         "List a space's requests, newest first, with action, status, revision, outdated mark, submitting and last revising agents, requester, target and proposed name and summary. Filter by status and keyword; a keyword matches the proposed name, proposed summary or target name. Repeat the same filters with cursor to read the next page.",
         paged(json!({
@@ -61,7 +61,7 @@ pub(super) fn list_person_requests() -> (ToolName, Tool) {
         })),
         &["space_id"],
         true,
-    )
+    ))
 }
 
 pub(super) fn get_person_request() -> (ToolName, Tool) {

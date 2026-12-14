@@ -76,7 +76,7 @@
           "include_results": true
         },
         "save": {
-          "results_history": ["results", "data"]
+          "results_history": ["results", "items"]
         }
       },
       "expect": [

@@ -134,7 +134,7 @@ async fn call_create_person_request_accepts_content_at_size_limit() {
     oversized["task_id"] = task["task_id"].clone();
     oversized["content"] = json!("x".repeat(CONTENT_LIMIT + 1));
     let error = call_error(&server, &agent, "create_request", oversized).await;
-    assert_eq!(error["code"], "request.invalid_body");
+    assert_eq!(error["code"], "validation.failed");
     assert_eq!(error["errors"][0]["field"], "content");
     assert_eq!(
         list_page(&server, &person, &requests_path(), &[]).await["items"]
@@ -159,7 +159,7 @@ async fn call_list_person_requests_matches_keyword() {
         person_requests::submit(&server, &person, body).await;
     }
     let path = format!("{}/requests", namespace_space_path(server.space_id()));
-    let mut arguments = json!({"space_id":server.space_id(), "keyword":"NEEDLE", "page_size":1});
+    let mut arguments = json!({"space_id":server.space_id(), "keyword":"NEEDLE", "limit":1});
     let mut rows = Vec::new();
     loop {
         let page = call(&server, &agent, "list_requests", arguments.clone()).await;
@@ -168,13 +168,31 @@ async fn call_list_person_requests_matches_keyword() {
             query.push(("cursor", cursor));
         }
         let web = with_millis(list_page(&server, &agent, &path, &query).await);
-        assert_eq!(
-            (&page["data"], &page["meta"]["next_cursor"]),
-            (&web["items"], &web["next_cursor"])
-        );
-        assert!(page["data"][0].get("new_content").is_none());
-        rows.push(page["data"][0]["key"].clone());
-        let Some(cursor) = page["meta"]["next_cursor"].as_str() else {
+        assert_eq!(page, web);
+        let item = &page["items"][0];
+        for field in [
+            "id",
+            "key",
+            "status",
+            "proposals",
+            "waits_on",
+            "requested_by",
+            "created_at",
+        ] {
+            assert!(item.get(field).is_some(), "{item}");
+        }
+
+        let read = call(
+            &server,
+            &agent,
+            "get_request",
+            json!({"request_id":item["id"]}),
+        )
+        .await;
+        assert_eq!(item["space"], read["space"]);
+        assert!(page["items"][0].get("new_content").is_none());
+        rows.push(page["items"][0]["key"].clone());
+        let Some(cursor) = page["next_cursor"].as_str() else {
             break;
         };
         assert!(rows.len() < 3);
@@ -225,11 +243,11 @@ async fn call_list_person_requests_returns_only_matching_status() {
             .await,
         );
         assert_eq!(
-            (&result["data"], &result["meta"]["next_cursor"]),
+            (&result["items"], &result["next_cursor"]),
             (&web["items"], &web["next_cursor"])
         );
         assert_eq!(
-            result["data"]
+            result["items"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -237,12 +255,12 @@ async fn call_list_person_requests_returns_only_matching_status() {
                 .collect::<Vec<_>>(),
             keys
         );
-        for row in result["data"].as_array().unwrap() {
+        for row in result["items"].as_array().unwrap() {
             assert_eq!(row["status"], status);
         }
         if status == "resolved" {
-            assert_eq!(result["data"][0]["proposals"][0]["status"], "rejected");
-            assert_eq!(result["data"][1]["proposals"][0]["status"], "approved");
+            assert_eq!(result["items"][0]["proposals"][0]["status"], "rejected");
+            assert_eq!(result["items"][1]["proposals"][0]["status"], "approved");
         }
     }
     server.stop().await;
@@ -297,7 +315,7 @@ async fn call_get_person_request_returns_rejection_reason() {
             json!({"request_id":request_key(1)})
         )
         .await["code"],
-        "person_request.not_found"
+        "not_found.generic"
     );
     assert_eq!(
         call_error(
@@ -307,7 +325,7 @@ async fn call_get_person_request_returns_rejection_reason() {
             json!({"request_id":submitted["id"], "unknown":"refused"})
         )
         .await["code"],
-        "request.invalid_body"
+        "validation.failed"
     );
     server.stop().await;
 }
@@ -335,7 +353,7 @@ async fn assert_invalid_person_requests(server: &Server, agent: &Value, task: &V
         arguments["task_id"] = task["task_id"].clone();
         assert_eq!(
             call_error(server, agent, "create_request", arguments).await["code"],
-            "request.invalid_body"
+            "validation.failed"
         );
     }
     for (body, field) in [
@@ -359,9 +377,9 @@ async fn assert_invalid_person_requests(server: &Server, agent: &Value, task: &V
         let mut arguments = body;
         arguments["task_id"] = task["task_id"].clone();
         let error = call_error(server, agent, "create_request", arguments).await;
-        assert_eq!(error["code"], "request.invalid_body");
+        assert_eq!(error["code"], "validation.failed");
         assert_eq!(error["errors"][0]["field"], field);
-        assert_eq!(error["errors"][0]["message"], "Must not contain NUL bytes.");
+        assert_eq!(error["errors"][0]["detail"], "Must not contain NUL bytes.");
     }
 }
 
@@ -371,8 +389,8 @@ async fn assert_invalid_filters(server: &Server, agent: &Value) {
         (json!({"keyword":""}), Some("keyword")),
         (json!({"keyword":"x".repeat(201)}), Some("keyword")),
         (json!({"status":"invalid"}), Some("status")),
-        (json!({"page_size":0}), None),
-        (json!({"page_size":101}), None),
+        (json!({"limit":0}), None),
+        (json!({"limit":101}), None),
         (json!({"cursor":"invalid"}), None),
         (json!({"status":false}), None),
         (json!({"unknown":"refused"}), None),
@@ -383,14 +401,9 @@ async fn assert_invalid_filters(server: &Server, agent: &Value) {
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
         let error = call_error(server, agent, "list_requests", arguments).await;
-        assert!(
-            error["code"]
-                .as_str()
-                .unwrap()
-                .starts_with("request.invalid_")
-        );
+        assert!(error["code"].as_str().unwrap().eq("validation.failed"));
         if let Some(field) = field {
-            assert_eq!(error["code"], "request.invalid_query");
+            assert_eq!(error["code"], "validation.failed");
             assert_eq!(error["errors"][0]["field"], field);
         }
     }

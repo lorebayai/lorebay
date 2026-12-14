@@ -190,7 +190,7 @@ async fn assert_noticed_timeout(
         if mcp_call {
             let c = &mounted_body(&res, 200)["result"]["structuredContent"];
             assert_eq!(
-                (&c["code"], &c["message"]),
+                (&c["code"], &c["detail"]),
                 (&json!("server.internal"), &json!(msg))
             );
             assert_eq!(c["notice"], expected);
@@ -233,7 +233,7 @@ async fn assert_internal_mcp_failure(
     assert_eq!(body["result"]["isError"], true, "{body}");
     let structured = &body["result"]["structuredContent"];
     assert_eq!(structured["code"], "server.internal", "{body}");
-    assert_eq!(structured["message"], message, "{body}");
+    assert_eq!(structured["detail"], message, "{body}");
     assert_eq!(structured["errors"], json!([]), "{body}");
     assert!(
         !response.contains(PRIVATE_SESSION_POLICY_CAUSE),

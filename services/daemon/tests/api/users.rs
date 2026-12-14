@@ -957,7 +957,7 @@ async fn assert_historical_task(server: &Server, owner: &Value, task: &Value) {
     )
     .await;
     assert_eq!(fetched["person"], "bob");
-    assert_eq!(fetched["results"]["data"][0]["person"], "bob");
+    assert_eq!(fetched["results"]["items"][0]["person"], "bob");
     let filtered = list_page(server, owner, &tasks_path(), &[("person", "bob")]).await;
     assert_eq!(filtered["items"][0]["task_id"], task["task_id"]);
 }

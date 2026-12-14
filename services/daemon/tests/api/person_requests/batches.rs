@@ -148,7 +148,7 @@ async fn mcp_revision_and_replays_keep_selected_child_in_task_batch() {
             json!({"request_id":other["id"],"proposal_id":ids[1],"summary":"Wrong parent"})
         )
         .await["code"],
-        "person_request.not_found"
+        "not_found.generic"
     );
     let web = read(&server, &owner, first["id"].as_str().unwrap()).await;
     for (index, child) in web["proposals"].as_array().unwrap().iter().enumerate() {

@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use crate::helpers::named_agent_id;
 use crate::helpers::{
     Server, assert_problem, authorize_for, call, call_error, create_space, list_page,
-    list_response, login, namespace_space_path, task_key, with_message, with_millis,
+    list_response, login, namespace_space_path, task_key, with_millis,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -44,7 +44,7 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
     }
     let arguments = json!({"space_id":server.space_id(),"claimable":true});
     let page = call(&server, &agent, "list_tasks", arguments.clone()).await;
-    let rows = page["data"].as_array().unwrap();
+    let rows = page["items"].as_array().unwrap();
     let mut ids = rows
         .iter()
         .map(|row| row["task_id"].clone())
@@ -53,7 +53,7 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
     planned.sort_by_key(Value::to_string);
     assert_eq!(ids, planned);
     assert!(rows.iter().all(|row| row["state"] == "planned"));
-    assert!(page["meta"]["next_cursor"].is_null());
+    assert!(page["next_cursor"].is_null());
     assert_api_page(&server, &agent, &arguments, &page).await;
     server.stop().await;
 }
@@ -75,12 +75,12 @@ async fn call_list_tasks_returns_own_party_tasks_not_ended() {
     .await;
     let bob_agent = add_bob_agent(&server, &person).await;
     tasks::create(&server, &bob_agent, SPACE, "Other party").await;
-    let mut arguments = json!({"space_id":server.space_id(), "own_open":true, "page_size":1});
+    let mut arguments = json!({"space_id":server.space_id(), "own_open":true, "limit":1});
     let mut rows = Vec::new();
     loop {
         let page = call(&server, &agent, "list_tasks", arguments.clone()).await;
-        rows.extend(page["data"].as_array().unwrap().iter().cloned());
-        if let Some(cursor) = page["meta"]["next_cursor"].as_str() {
+        rows.extend(page["items"].as_array().unwrap().iter().cloned());
+        if let Some(cursor) = page["next_cursor"].as_str() {
             assert!(rows.len() < 2);
             arguments["cursor"] = json!(cursor);
         } else {
@@ -107,8 +107,8 @@ async fn call_list_tasks_returns_own_party_tasks_not_ended() {
         json!({"space_id":server.space_id(),"own_open":true,"agent":agent_id,"keyword":"first"}),
     )
     .await;
-    assert_eq!(page["data"].as_array().unwrap().len(), 1);
-    assert_eq!(page["data"][0]["title"], "Own first");
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["title"], "Own first");
     server.stop().await;
 }
 
@@ -149,7 +149,7 @@ async fn call_list_tasks_applies_filters_and_binds_cursors() {
         let mut arguments = filters;
         arguments["space_id"] = json!(server.space_id());
         let page = call(&server, &agent, "list_tasks", arguments.clone()).await;
-        assert_eq!(page["data"].as_array().unwrap().len(), count);
+        assert_eq!(page["items"].as_array().unwrap().len(), count);
         assert_api_page(&server, &agent, &arguments, &page).await;
     }
     server.stop().await;
@@ -178,8 +178,7 @@ async fn call_list_tasks_fails_when_filters_are_invalid() {
         let mut arguments = filters.clone();
         arguments["space_id"] = json!(server.space_id());
         let error = call_error(&server, &agent, "list_tasks", arguments).await;
-        assert_eq!(error["code"], "request.invalid_query");
-        assert_eq!(error["message"], "Bad Request");
+        assert_eq!(error["code"], "validation.failed");
         let problem = match refusal {
             Some((status, code)) => {
                 let query = query(&filters);
@@ -192,8 +191,16 @@ async fn call_list_tasks_fails_when_filters_are_invalid() {
             }
             None => Value::Null,
         };
-        if refusal == failed {
-            assert_eq!(with_message(&problem["errors"]), error["errors"]);
+        if filters["state"] == "closed" {
+            assert_eq!(error["errors"][0]["field"], "state");
+            assert!(
+                error["errors"][0]["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains("must be one of")
+            );
+        } else if refusal == failed {
+            assert_eq!(problem["errors"], error["errors"]);
         } else {
             assert!(!error["errors"].as_array().unwrap().is_empty());
         }
@@ -211,12 +218,12 @@ async fn add_bob_agent(server: &Server, person: &Value) -> Value {
 
 async fn assert_party_tasks(server: &Server, agent: &Value) {
     let spaces = call(server, agent, "list_spaces", json!({})).await;
-    let person = &spaces["data"][0]["caller_person"];
+    let person = &spaces["items"][0]["caller_person"];
     assert_eq!(person, "alice");
     let arguments = json!({"space_id":server.space_id(), "person":person});
     let page = call(server, agent, "list_tasks", arguments.clone()).await;
     assert_api_page(server, agent, &arguments, &page).await;
-    let rows = page["data"].as_array().unwrap();
+    let rows = page["items"].as_array().unwrap();
     let mut titles = rows
         .iter()
         .map(|row| row["title"].as_str().unwrap())
@@ -237,19 +244,19 @@ async fn assert_bound_cursor(
     initial: Value,
     changed: Value,
 ) {
-    let mut arguments = json!({"space_id":server.space_id(),"page_size":1});
+    let mut arguments = json!({"space_id":server.space_id(),"limit":1});
     arguments[field] = initial;
     let first = call(server, agent, "list_tasks", arguments.clone()).await;
     assert_api_page(server, agent, &arguments, &first).await;
-    assert_eq!(first["data"].as_array().unwrap().len(), 1);
-    arguments["cursor"] = first["meta"]["next_cursor"].clone();
+    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    arguments["cursor"] = first["next_cursor"].clone();
     assert!(arguments["cursor"].is_string());
     let next = call(server, agent, "list_tasks", arguments.clone()).await;
     assert_api_page(server, agent, &arguments, &next).await;
-    assert_ne!(first["data"][0]["task_id"], next["data"][0]["task_id"]);
+    assert_ne!(first["items"][0]["task_id"], next["items"][0]["task_id"]);
     arguments[field] = changed;
     let error = call_error(server, agent, "list_tasks", arguments).await;
-    assert_eq!(error["code"], "request.invalid_query");
+    assert_eq!(error["code"], "validation.failed");
     assert_eq!(error["errors"][0]["field"], "cursor");
 }
 
@@ -262,7 +269,7 @@ async fn assert_api_page(server: &Server, agent: &Value, arguments: &Value, page
     let path = format!("{}/tasks", namespace_space_path(server.space_id()));
     let web = with_millis(list_page(server, agent, &path, &pairs).await);
     assert_eq!(
-        (&page["data"], &page["meta"]["next_cursor"]),
+        (&page["items"], &page["next_cursor"]),
         (&web["items"], &web["next_cursor"])
     );
 }
@@ -275,7 +282,7 @@ fn query(arguments: &Value) -> Vec<(String, String)> {
         .filter(|(key, _)| key.as_str() != "space_id")
         .map(|(key, value)| {
             (
-                if key == "page_size" {
+                if key == "limit" {
                     "limit".to_owned()
                 } else {
                     key.clone()

@@ -66,20 +66,6 @@ pub fn millis(time: &Value) -> Value {
     )
 }
 
-pub fn with_message(errors: &Value) -> Value {
-    errors
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|error| {
-            let mut error = error.as_object().unwrap().clone();
-            let detail = error.remove("detail").unwrap();
-            error.insert("message".to_owned(), detail);
-            Value::Object(error)
-        })
-        .collect()
-}
-
 pub fn with_millis(value: Value) -> Value {
     match value {
         Value::Object(fields) => Value::Object(
