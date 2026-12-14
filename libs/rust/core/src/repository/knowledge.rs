@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use sea_orm::sea_query::{
     Alias, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LikeExpr, LockType,
@@ -234,6 +234,20 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             .collect()
     }
 
+    /// Counts published non-deleted Knowledge entries per space.
+    pub async fn count_by_spaces(&self, spaces: &[Uuid]) -> Result<HashMap<Uuid, u64>, DbErr> {
+        super::count_by_space(
+            self.connection,
+            Entity::find()
+                .filter(Column::LatestVersion.is_not_null())
+                .filter(Column::DeletedAt.is_null()),
+            Column::SpaceId,
+            Column::Id,
+            spaces,
+        )
+        .await
+    }
+
     /// The space of an entry in the given tenant; `None` for a malformed ID or an entry in another tenant.
     pub async fn space_of(&self, tenant: &str, id: &str) -> Result<Option<Uuid>, DbErr> {
         let (Some(tenant), Some(id)) = (stored_id(tenant), stored_id(id)) else {
@@ -405,7 +419,7 @@ fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
     clippy::disallowed_methods,
     reason = "sea-query has no expression-level collation builder"
 )]
-fn collated(backend: DbBackend, expression: Expr) -> Expr {
+pub(crate) fn collated(backend: DbBackend, expression: Expr) -> Expr {
     if backend == DbBackend::Postgres {
         Expr::cust_with_expr("$1 COLLATE \"C\"", expression)
     } else {

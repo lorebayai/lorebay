@@ -61,6 +61,7 @@ async fn counts(
                 .page_size(MAX_PAGE_SIZE)
                 .cursor(cursor)
                 .build(),
+            None,
         )
         .await
         .map_err(|error| match error {

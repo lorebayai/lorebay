@@ -325,8 +325,8 @@ async fn assert_departure_once(fixture: &Fixture, last_space: &str) -> Result<()
     )
     .await?;
     let (a, b) = tokio::join!(
-        lorebay_core::list_spaces(state, &fixture.agent, page()),
-        lorebay_core::list_spaces(state, &fixture.agent, page())
+        lorebay_core::list_spaces(state, &fixture.agent, page(), None),
+        lorebay_core::list_spaces(state, &fixture.agent, page(), None)
     );
     let mut codes = [a.unwrap_err().code(), b.unwrap_err().code()];
     codes.sort();
@@ -362,7 +362,7 @@ async fn assert_departure_once(fixture: &Fixture, last_space: &str) -> Result<()
         lorebay_core::SpaceRole::Owner
     );
     assert_eq!(
-        lorebay_core::list_spaces(state, &fixture.agent, page())
+        lorebay_core::list_spaces(state, &fixture.agent, page(), None)
             .await?
             .items
             .len(),
@@ -389,6 +389,7 @@ async fn assert_sponsor_departure_words(fixture: &Fixture) -> Result<()> {
                 .page_size(25_u64)
                 .cursor(None)
                 .build(),
+            None,
         )
         .await
         .err()
@@ -516,12 +517,12 @@ async fn assert_single_departure_notice(
     state: &lorebay_core::LibraryState,
     agent: &Caller,
 ) -> Result<()> {
-    let first = lorebay_core::list_spaces(state, agent, page())
+    let first = lorebay_core::list_spaces(state, agent, page(), None)
         .await
         .err()
         .context("expected departure refusal")?;
     assert_eq!(first.code(), "agent.disconnected");
-    let second = lorebay_core::list_spaces(state, agent, page())
+    let second = lorebay_core::list_spaces(state, agent, page(), None)
         .await
         .err()
         .context("expected no-space refusal")?;

@@ -28,6 +28,7 @@ pub use space_access::{
 };
 pub(crate) use space_access::{role_in_space, tenant_space};
 pub use space_files::*;
+pub(crate) use spaces::build_space;
 pub use spaces::*;
 pub use task_access::TaskAccessError;
 pub use task_filter::*;

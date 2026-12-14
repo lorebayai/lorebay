@@ -410,7 +410,7 @@ enum RoleRefreshStep {
 }
 
 enum CreateSpaceAttempt {
-    Created((CreatedAgentSpace, Caller)),
+    Created(Box<(CreatedAgentSpace, Caller)>),
     Repeated((Uuid, Caller)),
 }
 
@@ -501,7 +501,7 @@ pub async fn create_space_for_agent(
         )
         .await?
         {
-            Ok(CreateSpaceAttempt::Created(created)) => return Ok(created),
+            Ok(CreateSpaceAttempt::Created(created)) => return Ok(*created),
             Ok(CreateSpaceAttempt::Repeated((space_id, fresh_caller))) => {
                 return replay_created_space(state, fresh_caller, space_id).await;
             }
@@ -616,7 +616,7 @@ async fn try_create_space_for_agent(
                 )
                 .await?;
             }
-            Ok::<_, RoleRefreshStep>(CreateSpaceAttempt::Created((space, fresh_caller)))
+            Ok::<_, RoleRefreshStep>(CreateSpaceAttempt::Created(Box::new((space, fresh_caller))))
         })
         .await;
     finish_role_refresh_attempt(

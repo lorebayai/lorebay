@@ -1,3 +1,9 @@
+use std::collections::HashMap;
+
+use sea_orm::sea_query::IntoColumnRef;
+use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect, Select};
+use uuid::Uuid;
+
 pub(crate) use agent_approval::AgentApprovalRepository;
 pub(crate) use agent_file::{AgentFileRepository, SpaceFileAfter, SpaceFileListRequest};
 pub(crate) use checkpoint::CheckpointRepository;
@@ -41,3 +47,32 @@ pub(crate) use request_rotation::RequestRotationRepository;
 
 mod waiting_request;
 pub(crate) use waiting_request::*;
+
+pub(crate) async fn count_by_space<E, C>(
+    connection: &C,
+    query: Select<E>,
+    space_column: E::Column,
+    id_column: E::Column,
+    spaces: &[Uuid],
+) -> Result<HashMap<Uuid, u64>, DbErr>
+where
+    E: EntityTrait,
+    E::Column: IntoColumnRef,
+    C: ConnectionTrait,
+{
+    if spaces.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(query
+        .filter(space_column.is_in(spaces.iter().copied()))
+        .select_only()
+        .column(space_column)
+        .column_as(id_column.count(), "total")
+        .group_by(space_column)
+        .into_tuple::<(Uuid, i64)>()
+        .all(connection)
+        .await?
+        .into_iter()
+        .map(|(space_id, total)| (space_id, total as u64))
+        .collect())
+}

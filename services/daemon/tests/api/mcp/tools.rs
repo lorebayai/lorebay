@@ -77,7 +77,7 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
         let web = list_page(&server, &agent, &namespace_path("/spaces"), &query).await;
         assert_eq!(
             (&page["data"], &page["meta"]["next_cursor"]),
-            (&web["items"], &web["next_cursor"])
+            (&with_millis(web["items"].clone()), &web["next_cursor"])
         );
         assert_eq!(page["data"][0]["role"], "contributor");
         assert_eq!(page["data"][0]["caller_person"], "alice");
@@ -91,10 +91,11 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
         assert!(rows.len() < 3);
     }
     assert_eq!(rows.len(), 3);
-    rows.sort_by_key(Value::to_string);
     assert_eq!(rows, vec![json!("second"), json!("team"), json!("third")]);
+    assert_list_spaces_q(&server, &agent).await;
     assert_space_cursor_isolation(&server, &person, &agent).await;
     assert_agent_creation(&server, &person, &agent).await;
+    let too_long = "a".repeat(201);
     for arguments in [
         json!({"page_size":0}),
         json!({"page_size":101}),
@@ -102,6 +103,11 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
         json!({"page_size":1.5}),
         json!({"cursor":false}),
         json!({"cursor":"invalid"}),
+        json!({"q":""}),
+        json!({"q":"   "}),
+        json!({"q":"bad\0text"}),
+        json!({"q":too_long}),
+        json!({"q":123}),
     ] {
         assert_eq!(
             call_error(&server, &agent, "list_spaces", arguments).await["code"],
@@ -109,6 +115,27 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
         );
     }
     server.stop().await;
+}
+
+async fn assert_list_spaces_q(server: &Server, agent: &Value) {
+    let filtered = call(server, agent, "list_spaces", json!({"q":"sec"})).await;
+    assert_eq!(filtered["data"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["data"][0]["slug"], "second");
+    assert!(filtered["meta"]["next_cursor"].is_null());
+    let empty = call(server, agent, "list_spaces", json!({"q":"nomatch"})).await;
+    assert_eq!(empty["data"], json!([]));
+    assert!(empty["meta"]["next_cursor"].is_null());
+    let first_page = call(server, agent, "list_spaces", json!({"page_size":1})).await;
+    assert_eq!(
+        call_error(
+            server,
+            agent,
+            "list_spaces",
+            json!({"q":"sec","cursor":first_page["meta"]["next_cursor"]})
+        )
+        .await["code"],
+        "request.invalid_query"
+    );
 }
 
 async fn assert_space_cursor_isolation(server: &Server, person: &Value, agent: &Value) {
@@ -632,7 +659,7 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
         let web = with_millis(list_page(&server, &agent, &path, &query).await);
         assert_eq!(
             (&page["data"], &page["meta"]["next_cursor"]),
-            (&web["items"], &web["next_cursor"])
+            (&with_millis(web["items"].clone()), &web["next_cursor"])
         );
         if let Some(cursor) = page["meta"]["next_cursor"].as_str() {
             arguments["cursor"] = json!(cursor);
@@ -730,8 +757,22 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
     .await;
     assert_eq!(created["outcome"], "done");
     assert_eq!(created["space"]["slug"], "agent-planning");
+    assert_eq!(created["space"]["namespace"]["slug"], "team");
     assert_eq!(created["space"]["role"], "contributor");
     assert_eq!(created["space"]["summary"], "");
+    assert!(created["space"]["about"].is_null());
+    assert!(created["space"]["created_at"].as_i64().is_some());
+    assert_eq!(
+        created["space"]["counts"],
+        json!({
+            "people": 1,
+            "agents": 1,
+            "by_role": {"owner": 1, "admin": 0, "contributor": 0, "viewer": 0},
+            "tasks": 0,
+            "knowledge": 0,
+            "files": 0,
+        })
+    );
     assert!(
         created["space"]["address"]
             .as_str()
@@ -748,6 +789,13 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
     );
     let owner = list_page(server, person, &namespace_space_path("agent-planning"), &[]).await;
     assert_eq!(owner["role"], "owner");
+    let mut expected_owner = with_millis(owner.clone());
+    expected_owner["role"] = json!("contributor");
+    let mut created_space = created["space"].clone();
+    let created_obj = created_space.as_object_mut().unwrap();
+    created_obj.remove("address");
+    created_obj.remove("short_link");
+    assert_eq!(created_space, expected_owner);
     assert_duplicate_space_slug(server, person, agent).await;
     assert_create_validation_and_unicode(server, person, agent).await;
     assert_create_idempotency_and_org_visibility(server, person, agent).await;

@@ -147,6 +147,9 @@ async fn unknown_release_surface_starts_and_names_it() {
         "layout_versions": true, "quick_cards": true, "canvas": true,
         "nudges": true, "system_sources": true, "recent_files": true,
         "previews": true, "rich_previews": true,
+        "seen_state": true, "knowledge_search": true, "knowledge_view": true,
+        "file_search": true, "library_view": true, "web_uploads": true,
+        "trim": true, "space_looks": true,
     });
     let sources = configuration_sources(&fixture, overrides.clone());
     let actual = reported(ServerConfig::load(&sources).unwrap(), &[])
@@ -162,7 +165,18 @@ async fn unknown_release_surface_starts_and_names_it() {
         output.contains("release.webhooks is ignored: unknown surface"),
         "{output}"
     );
-    for name in ["previews", "rich_previews"] {
+    for name in [
+        "previews",
+        "rich_previews",
+        "seen_state",
+        "knowledge_search",
+        "knowledge_view",
+        "file_search",
+        "library_view",
+        "web_uploads",
+        "trim",
+        "space_looks",
+    ] {
         assert!(
             output.contains(&format!("release.{name} is ignored: unknown surface")),
             "{output}"
@@ -219,20 +233,21 @@ async fn non_boolean_release_override_refuses_loading_with_its_key() {
 pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference cli_sign_in web
     sign_in sign_up recovery social_sign_in second_step sign_in_security
     account_deletion profile appearance single_key_shortcuts tokens notifications
-    unsubscribe server_settings inbox feed home seen_state mutes me_tab
+    unsubscribe server_settings inbox feed home mutes me_tab
     opened_signal live presence short_links focused_view step_up namespace_page
     namespace_settings members audit_log admin_links my_agents agent_view
-    agent_registry connector search_by_key search_by_name knowledge_search
-    file_search comments pins figures target_readings returned_failed space_pages
+    agent_registry connector search_by_key search_by_name
+    comments pins figures target_readings returned_failed space_pages
     live_view overview files_page activity space_settings goal_page
     achievement_requests board goal_check_forms copy_done_condition goal_map
-    goals_timeline suggestions template_suggestions space_looks space_order
-    knowledge_view library_view personal_spaces web_uploads trim";
+    goals_timeline suggestions template_suggestions space_order
+    personal_spaces";
 pub(super) const DEFAULT_OFF_SURFACES: &str = "sign_in_security account_deletion appearance
     single_key_shortcuts notifications unsubscribe inbox live presence personal_spaces";
 const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
-    previews rich_previews";
+    previews rich_previews seen_state knowledge_search file_search space_looks
+    knowledge_view library_view web_uploads trim";
 
 fn configuration_sources(fixture: &Fixture, release: Value) -> SectionSources {
     configuration_values(fixture, json!({"release": release}))

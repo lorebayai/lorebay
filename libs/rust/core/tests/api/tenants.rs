@@ -1391,7 +1391,7 @@ async fn restore_explicit_history(
     assert_eq!(restored.created_at, original.created_at);
     assert_eq!(restored.removed_at, None);
     assert!(!restored.left);
-    let spaces = list_spaces(state, &fixture.person, page()).await?;
+    let spaces = list_spaces(state, &fixture.person, page(), None).await?;
     assert!(spaces.items.iter().all(|space| space.slug != "late"));
     assert!(
         spaces.items.is_empty(),
@@ -1533,9 +1533,11 @@ async fn assert_person_membership(
         ..fixture.person.clone()
     };
     transaction.commit().await?;
-    let page = lorebay_core::list_spaces(state, &caller, super::helpers::page()).await?;
+    let page = lorebay_core::list_spaces(state, &caller, super::helpers::page(), None).await?;
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].slug, super::helpers::SPACE);
+    assert_eq!(page.items[0].namespace.id, TENANT_ID);
+    assert_eq!(page.items[0].namespace.slug, "team");
     assert_eq!(page.items[0].role, lorebay_core::SpaceRole::Contributor);
     Ok(())
 }
@@ -1880,7 +1882,7 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
         assert_writer_refuses_deleted_tenant(&error);
     }
 
-    let read = list_spaces(state, &fixture.agent, page())
+    let read = list_spaces(state, &fixture.agent, page(), None)
         .await
         .err()
         .context("an agent read accepted a deleted tenant")?;
@@ -1929,7 +1931,9 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
     assert!(matches!(person_by_id(&tx, TENANT_ID, PERSON_ID).await, Err(e) if e.code() == missing));
     assert!(matches!(read_role(&tx, PERSON_ID, &space.id).await, Err(e) if e.code() == missing));
     tx.commit().await?;
-    assert!(matches!(list_spaces(state, person, page()).await, Err(e) if e.code() == missing));
+    assert!(
+        matches!(list_spaces(state, person, page(), None).await, Err(e) if e.code() == missing)
+    );
     assert!(matches!(read_space(state, person, SPACE).await, Err(e) if e.code() == missing));
     read_space(state, &foreign, SPACE).await?;
     Ok(())
@@ -2351,7 +2355,7 @@ async fn assert_restored_person_has_no_membership(
         ..fixture.person.clone()
     };
     assert!(
-        list_spaces(&fixture.state, &caller, page())
+        list_spaces(&fixture.state, &caller, page(), None)
             .await?
             .items
             .is_empty()

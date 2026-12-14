@@ -1,4 +1,3 @@
-use crate::tasks::TaskSpaceResponse;
 use axum::Json;
 use axum::Router;
 use axum::extract::State;
@@ -6,19 +5,21 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::routing::{delete, post};
 use lorebay_core::{
-    NewSpace, Space, SpaceChanges, SpaceRole, change_space, create_space_as_owner, list_spaces,
-    read_space,
+    NewSpace, Space, SpaceChanges, SpaceRole, TaskKeyword, change_space, create_space_as_owner,
+    list_spaces, read_space,
 };
-use lorebay_http::{Page, PageQuery};
+use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Deserializer, Serialize};
 use typed_builder::TypedBuilder;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
-use crate::pagination::page_options;
-use crate::problems::ApiProblem;
+use crate::pagination::{api_page, page_options};
+use crate::problems::{ApiProblem, text_problem};
+use crate::tasks::TaskSpaceResponse;
+use crate::times::api_time;
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -59,32 +60,98 @@ pub(crate) struct SpacePath {
     pub(crate) space: String,
 }
 
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ListSpacesQuery {
+    q: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SpaceNamespaceResponse {
+    id: String,
+    slug: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SpaceRoleCountsResponse {
+    owner: u64,
+    admin: u64,
+    contributor: u64,
+    viewer: u64,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SpaceCountsResponse {
+    people: u64,
+    agents: u64,
+    by_role: SpaceRoleCountsResponse,
+    tasks: u64,
+    knowledge: u64,
+    files: u64,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SpaceResponse {
     id: String,
     slug: String,
+    namespace: SpaceNamespaceResponse,
     name: String,
     summary: String,
+    #[schema(required = true)]
+    about: Option<String>,
     /// `owner`, `admin`, `contributor` or `viewer`.
     role: &'static str,
     caller_person: String,
     agent_ok: bool,
     agent_role: String,
+    counts: SpaceCountsResponse,
+    created_at: ApiTime,
 }
 
-impl From<Space> for SpaceResponse {
-    fn from(space: Space) -> Self {
-        Self::builder()
+impl TryFrom<Space> for SpaceResponse {
+    type Error = ApiProblem;
+
+    fn try_from(space: Space) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
             .id(space.id)
             .slug(space.slug)
+            .namespace(
+                SpaceNamespaceResponse::builder()
+                    .id(space.namespace.id)
+                    .slug(space.namespace.slug)
+                    .build(),
+            )
             .name(space.name)
             .summary(space.summary)
+            .about(space.about)
             .role(space.role.as_str())
             .caller_person(space.caller_person)
             .agent_ok(space.agent_ok)
             .agent_role(space.agent_role)
-            .build()
+            .counts(
+                SpaceCountsResponse::builder()
+                    .people(space.counts.people)
+                    .agents(space.counts.agents)
+                    .by_role(
+                        SpaceRoleCountsResponse::builder()
+                            .owner(space.counts.by_role.owner)
+                            .admin(space.counts.by_role.admin)
+                            .contributor(space.counts.by_role.contributor)
+                            .viewer(space.counts.by_role.viewer)
+                            .build(),
+                    )
+                    .tasks(space.counts.tasks)
+                    .knowledge(space.counts.knowledge)
+                    .files(space.counts.files)
+                    .build(),
+            )
+            .created_at(api_time(space.created_at)?)
+            .build())
     }
 }
 
@@ -225,7 +292,7 @@ pub(crate) async fn create<S: WebApiState>(
     ApiJson(request): ApiJson<CreateSpaceRequest>,
 ) -> Result<(StatusCode, Json<SpaceResponse>), ApiProblem> {
     let space = create_space_as_owner(state.library(), &caller, request.try_into()?).await?;
-    Ok((StatusCode::CREATED, Json(space.into())))
+    Ok((StatusCode::CREATED, Json(space.try_into()?)))
 }
 
 #[utoipa::path(
@@ -234,6 +301,7 @@ pub(crate) async fn create<S: WebApiState>(
     operation_id = "list_spaces",
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
+        ListSpacesQuery,
         PageQuery,
     ),
     responses(
@@ -255,19 +323,15 @@ pub(crate) async fn list<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     page: PageQuery,
+    ApiQuery(query): ApiQuery<ListSpacesQuery>,
 ) -> Result<Json<Page<SpaceResponse>>, ApiProblem> {
-    let page = list_spaces(state.library(), &caller, page_options(&page)).await?;
-    Ok(Json(
-        Page::builder()
-            .items(
-                page.items
-                    .into_iter()
-                    .map(SpaceResponse::from)
-                    .collect::<Vec<_>>(),
-            )
-            .next_cursor(page.next_cursor)
-            .build(),
-    ))
+    let q = query
+        .q
+        .map(TaskKeyword::try_from)
+        .transpose()
+        .map_err(|error| text_problem("q", error))?;
+    let page = list_spaces(state.library(), &caller, page_options(&page), q.as_ref()).await?;
+    Ok(Json(api_page::<Space, SpaceResponse>(page)?))
 }
 
 #[utoipa::path(
@@ -297,7 +361,7 @@ pub(crate) async fn read<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
 ) -> Result<Json<SpaceResponse>, ApiProblem> {
     let space = read_space(state.library(), &caller, &path.space).await?;
-    Ok(Json(space.into()))
+    Ok(Json(space.try_into()?))
 }
 
 #[utoipa::path(
@@ -338,7 +402,7 @@ pub(crate) async fn change<S: WebApiState>(
         .library()
         .run_write(async |write| change_space(write, &caller, &path.space, changes).await)
         .await?;
-    Ok(Json(space.into()))
+    Ok(Json(space.try_into()?))
 }
 
 fn present_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {

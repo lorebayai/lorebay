@@ -45,7 +45,7 @@ impl Arguments {
                     "include_outline" | "include_results" if properties.contains_key(name) => {
                         return Err(invalid_query("query"));
                     }
-                    _ if tool_name == ToolName::ListTasks => {
+                    _ if matches!(tool_name, ToolName::ListSpaces | ToolName::ListTasks) => {
                         return Err(invalid_query("query"));
                     }
                     _ => errors.push(json!({"field":name, "code":"invalid", "message":message})),
@@ -167,6 +167,13 @@ impl Arguments {
         Ok(changes)
     }
 
+    pub fn spaces_q(&self) -> Result<Option<TaskKeyword>, ToolError> {
+        self.optional_string("q")
+            .map(TaskKeyword::try_from)
+            .transpose()
+            .map_err(|error| ToolError::keyword("q", error))
+    }
+
     pub fn tasks(&self) -> Result<(PageOptions, TaskFilters), ToolError> {
         let state = self.state().map_err(|error| {
             ToolError::query_field(
@@ -179,7 +186,7 @@ impl Arguments {
             .optional_string("keyword")
             .map(TaskKeyword::try_from)
             .transpose()
-            .map_err(ToolError::keyword)?;
+            .map_err(|error| ToolError::keyword("keyword", error))?;
         let filters = TaskFilters {
             person: self.optional_string("person"),
             agent: self.optional_string("agent"),

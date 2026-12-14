@@ -1,4 +1,4 @@
-use crate::domain::stored::{require_stored_id, stored_time};
+use crate::domain::stored::require_stored_id;
 use crate::repository::{MemberRepository, PersonRepository};
 use crate::{Membership, MembershipPage, OperationHandle, SpaceRole, TenantError};
 
@@ -24,17 +24,13 @@ pub async fn read_memberships(
     {
         return Ok(Vec::new());
     }
-    let after = match request.after {
-        Some(position) => Some((
-            stored_time(position.joined_at)?,
-            require_stored_id(position.space_id)?,
-        )),
-        None => None,
-    };
+    if let Some(position) = request.after {
+        require_stored_id(position.space_id)?;
+    }
     let rows = MemberRepository::builder()
         .connection(handle.transaction())
         .build()
-        .memberships(request.person_id, after, Some(request.limit))
+        .person_membership_page(request)
         .await?;
     rows.into_iter()
         .map(|row| {

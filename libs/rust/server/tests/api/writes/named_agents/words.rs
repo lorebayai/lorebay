@@ -1579,6 +1579,7 @@ fn spaces_tool(library: Arc<OnceLock<LibraryState>>, fail_timeout: Arc<AtomicBoo
                         .page_size(25_u64)
                         .cursor(None)
                         .build(),
+                    None,
                 )
                 .await?;
                 Ok(json!({"items":page.items,"next_cursor":page.next_cursor}))

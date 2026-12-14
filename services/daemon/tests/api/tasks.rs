@@ -87,6 +87,14 @@ async fn create_task_takes_next_key_in_space() {
     assert_ne!(second["task_id"], third["task_id"]);
     let other = create(&server, &agent, "other", "Other first").await;
     assert_eq!(other["key"], task_key(1));
+    assert_eq!(
+        list_page(&server, &person, &namespace_space_path(SPACE), &[]).await["counts"]["tasks"],
+        3
+    );
+    assert_eq!(
+        list_page(&server, &person, &namespace_space_path("other"), &[]).await["counts"]["tasks"],
+        1
+    );
     let directory = server.stop().await;
     let server = Server::restart_with_users(
         directory,

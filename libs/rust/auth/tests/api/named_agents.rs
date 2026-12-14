@@ -218,7 +218,7 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
         );
         assert_eq!(problem.detail, "It doesn't exist or you don't have access.");
         let refused =
-            lorebay_core::list_spaces(&auth.library, &owner, PageOptions::new(None, None)?)
+            lorebay_core::list_spaces(&auth.library, &owner, PageOptions::new(None, None)?, None)
                 .await
                 .err()
                 .context("deleted tenant read")?;
@@ -1741,9 +1741,13 @@ async fn assert_agent_space_creation_and_locks(
         ("access.role_not_allowed", 403, 1)
     );
     assert_eq!(space_creation_record_count(harness), before_records);
-    let spaces =
-        lorebay_core::list_spaces(&auth.library, &bob_caller, PageOptions::new(None, None)?)
-            .await?;
+    let spaces = lorebay_core::list_spaces(
+        &auth.library,
+        &bob_caller,
+        PageOptions::new(None, None)?,
+        None,
+    )
+    .await?;
     assert!(spaces.items.iter().any(|s| s.name == "Team"));
     assert!(spaces.items.iter().all(|s| s.name != "Stale admin space"));
 
@@ -1814,9 +1818,13 @@ async fn assert_agent_space_creation_and_locks(
             ("access.role_not_allowed", 403, 1)
         );
         assert_eq!(space_creation_record_count(harness), before_pause + 1);
-        let spaces =
-            lorebay_core::list_spaces(&auth.library, &bob_caller, PageOptions::new(None, None)?)
-                .await?;
+        let spaces = lorebay_core::list_spaces(
+            &auth.library,
+            &bob_caller,
+            PageOptions::new(None, None)?,
+            None,
+        )
+        .await?;
         assert!(spaces.items.iter().any(|s| s.name == "Team"));
         assert!(spaces.items.iter().all(|s| s.name != "Paused stale space"));
     }
@@ -2481,6 +2489,7 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
             &auth.library,
             &waiting_caller,
             PageOptions::new(None, None)?,
+            None,
         )
         .await
         .err()
@@ -3553,6 +3562,7 @@ async fn shared_only_and_no_space(
             .page_size(25_u64)
             .cursor(None)
             .build(),
+        None,
     )
     .await
     .err()

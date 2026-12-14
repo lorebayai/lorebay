@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, LikeExpr, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -59,6 +61,17 @@ impl TaskListFilter<'_> {
 }
 
 impl<C: ConnectionTrait> TaskRepository<'_, C> {
+    pub async fn count_by_spaces(&self, spaces: &[Uuid]) -> Result<HashMap<Uuid, u64>, DbErr> {
+        super::count_by_space(
+            self.connection,
+            Entity::find(),
+            Column::SpaceId,
+            Column::Id,
+            spaces,
+        )
+        .await
+    }
+
     pub async fn open_for_agents(
         &self,
         agents: &[Uuid],

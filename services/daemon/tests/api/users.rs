@@ -467,10 +467,9 @@ async fn startup_keeps_spaces_when_org_slug_changes() {
     let server = Server::restart(directory).await;
     let owner = server.tokens().await;
     create_space(&server, &owner, "Next", "Next space").await;
-    assert_eq!(
-        list(&server, &owner, &namespace_path("/spaces")).await[1]["slug"],
-        "next"
-    );
+    let spaces = list(&server, &owner, &namespace_path("/spaces")).await;
+    assert_eq!(spaces[0]["slug"], "next");
+    assert_eq!(spaces[1]["slug"], "team");
     server.stop().await;
 }
 
