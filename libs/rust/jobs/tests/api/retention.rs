@@ -1,11 +1,12 @@
 use std::iter::{once, repeat};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_database::{Backend, RetentionChild, RetentionRule};
 use lorebay_jobs::{InProcessLeases, JobRunner, jobs};
+use lorebay_types::{Clock, SystemClock};
 use sea_orm::sea_query::{
     Alias, Asterisk, Expr, ForeignKey, ForeignKeyAction, Func, Index, IntoTableRef, Query, Table,
 };
@@ -17,11 +18,33 @@ use uuid::Uuid;
 
 use crate::helpers::{TestDatabase, backend, test_database};
 
+#[derive(Clone)]
+struct TestClock(Arc<Mutex<SystemTime>>);
+
+impl TestClock {
+    fn new(now: SystemTime) -> Self {
+        Self(Arc::new(Mutex::new(now)))
+    }
+
+    fn advance(&self, by: Duration) {
+        let mut guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *guard += by;
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> SystemTime {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 #[tokio::test]
 async fn retention_deletes_rows_past_window_children_first() -> Result<()> {
     let fixture = test_database().await?;
     create_tables(&fixture.admin).await?;
-    seed_rows(&fixture.admin).await?;
+    let base_now =
+        DateTime::<Utc>::from_timestamp(Utc::now().timestamp(), 0).unwrap_or_else(Utc::now);
+    seed_rows(&fixture.admin, base_now).await?;
     const CHILDREN: &[RetentionChild] = &[RetentionChild {
         table: "child",
         foreign_key: "parent_id",
@@ -33,32 +56,47 @@ async fn retention_deletes_rows_past_window_children_first() -> Result<()> {
         .window(Duration::from_secs(86_400))
         .children(CHILDREN)
         .build();
-    let runner = JobRunner::start(
-        fixture.settings(Arc::new(InProcessLeases::default())),
-        jobs(vec![rule]),
-    )
-    .await?;
+    let clock = Arc::new(TestClock::new(SystemTime::from(base_now)));
+    run_sweep_until(&fixture, &rule, clock.clone(), 5).await?;
+    clock.advance(Duration::from_millis(1));
+    run_sweep_until(&fixture, &rule, clock, 4).await?;
 
     let connection = fixture.database.connection();
+    assert_eq!(
+        row_count(connection, Parent::Table).await?,
+        4,
+        "boundary parent is swept only once age exceeds the window"
+    );
+    assert_eq!(
+        row_count(connection, Child::Table).await?,
+        4,
+        "only children of retained current parents remain"
+    );
+    Ok(())
+}
+
+async fn run_sweep_until(
+    fixture: &TestDatabase,
+    rule: &RetentionRule,
+    clock: Arc<TestClock>,
+    expected: i64,
+) -> Result<()> {
+    let runner = JobRunner::start(
+        fixture.settings(Arc::new(InProcessLeases::default())),
+        jobs(vec![*rule], clock),
+    )
+    .await?;
+    let connection = fixture.database.connection();
     let completion = timeout(Duration::from_secs(20), async {
-        while row_count(connection, Parent::Table).await? > 5 {
+        while row_count(connection, Parent::Table).await? > expected {
             sleep(Duration::from_millis(20)).await;
         }
         Ok::<(), DbErr>(())
     })
     .await;
     runner.stop().await;
-
-    assert_eq!(
-        row_count(connection, Parent::Table).await?,
-        5,
-        "every expired parent falls within the sweep across batches"
-    );
-    assert_eq!(
-        row_count(connection, Child::Table).await?,
-        5,
-        "only children of retained parents remain"
-    );
+    assert_eq!(row_count(connection, Parent::Table).await?, expected);
+    assert_eq!(row_count(connection, Child::Table).await?, expected);
     completion??;
     Ok(())
 }
@@ -126,7 +164,7 @@ async fn retain_children_and_check(fixture: &TestDatabase, expected: &[&str]) ->
         .build();
     let runner = JobRunner::start(
         fixture.settings(Arc::new(InProcessLeases::default())),
-        jobs(vec![rule]),
+        jobs(vec![rule], Arc::new(SystemClock)),
     )
     .await?;
     let connection = fixture.database.connection();
@@ -325,7 +363,7 @@ async fn retain_and_check(
         .build();
     let runner = JobRunner::start(
         fixture.settings(Arc::new(InProcessLeases::default())),
-        jobs(vec![rule]),
+        jobs(vec![rule], Arc::new(SystemClock)),
     )
     .await?;
     let connection = fixture.database.connection();
@@ -392,12 +430,13 @@ async fn create_tables(admin: &DatabaseConnection) -> Result<(), DbErr> {
         .await
 }
 
-async fn seed_rows(admin: &impl ConnectionTrait) -> Result<(), DbErr> {
-    let now = Utc::now();
+async fn seed_rows(admin: &impl ConnectionTrait, now: DateTime<Utc>) -> Result<(), DbErr> {
     let expired = now - TimeDelta::days(2);
+    let boundary = now - TimeDelta::days(1);
     let parents: Vec<_> = (0..2_500)
         .map(|_| (Uuid::now_v7(), expired))
-        .chain((0..5).map(|_| (Uuid::now_v7(), now)))
+        .chain(once((Uuid::now_v7(), boundary)))
+        .chain((0..4).map(|_| (Uuid::now_v7(), now)))
         .collect();
     let mut children = Query::insert();
     children

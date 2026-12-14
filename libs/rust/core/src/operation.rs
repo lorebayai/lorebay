@@ -706,6 +706,11 @@ impl Write<'_> {
         self.begin_named_join(caller, space, name, true).await
     }
 
+    /// Begins a hand-off cancellation with caller attribution and no policy or entitlement check.
+    pub fn begin_agent_join_cancel(&mut self, caller: &Caller) -> InterfaceResult<()> {
+        self.begin(Some(caller))
+    }
+
     async fn begin_named_join(
         &mut self,
         caller: &Caller,

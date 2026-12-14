@@ -10,6 +10,7 @@ use lorebay_jobs::{
     InProcessLeases, Job, JobContext, JobLeases, JobLeasesCapabilities, JobRunner, LeaseKey,
     LeaseSession, ProcessRole, RunMode, RunnerError, RunningJobs, jobs,
 };
+use lorebay_types::SystemClock;
 use sea_orm::sea_query::{Alias, Func, Query};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use tokio::sync::Notify;
@@ -436,7 +437,11 @@ async fn retention_keeps_key_one_in_library_class() -> Result<()> {
     }
     let database = test_database().await?;
     let (leases, _) = database.leases_for_two_processes();
-    let runner = JobRunner::start(database.settings(leases), jobs(Vec::new())).await?;
+    let runner = JobRunner::start(
+        database.settings(leases),
+        jobs(Vec::new(), Arc::new(SystemClock)),
+    )
+    .await?;
 
     let answer = database
         .admin

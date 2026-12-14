@@ -1,4 +1,3 @@
-use crate::agent_tools;
 use std::env;
 use std::future::Future;
 use std::io::{self, Write};
@@ -16,13 +15,16 @@ use lorebay_auth::{
     default_account_store, default_bot_check, default_sign_in_methods, default_sign_up_policy,
     token_verifier,
 };
+use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventWake, EventWakeJob,
     FileStreams, LibraryState, default_entitlements, file_location_owners, file_purge_functions,
     log_jobs, register_positions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
-use lorebay_http::{DatabaseRateLimitStore, RateLimitStore, default_rate_limit_store};
+use lorebay_http::{
+    DatabaseRateLimitStore, MemoryRateLimitStore, RateLimitStore, default_rate_limit_store,
+};
 use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobRunner, LeaseBackend, PostgresLeases, ProcessRole,
     RunnerSettings, RunningJobs,
@@ -45,6 +47,7 @@ use tracing::instrument::WithSubscriber;
 use tracing_subscriber::layer::{Layer, SubscriberExt};
 use tracing_subscriber::{EnvFilter, fmt, registry};
 
+use crate::agent_tools;
 use crate::bases::resolve as resolve_bases;
 use crate::consumers::oss_consumers;
 use crate::data_directory::create_data_directory;
@@ -383,6 +386,7 @@ impl ServerBuilder {
         if self.config.bases.web.is_none() {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
         }
+        self.emit_startup_diagnostics();
         self.parts.insert(bases);
         self.check_users_file_wiring()?;
         let root = Root::new(&self.config.storage.root).context("invalid storage.root")?;
@@ -431,6 +435,25 @@ impl ServerBuilder {
         self.parts.insert(consumers);
         self.parts.insert(wake);
         Ok(jobs)
+    }
+
+    fn emit_startup_diagnostics(&self) {
+        for diagnostic in self
+            .config
+            .timers
+            .diagnostics()
+            .iter()
+            .chain(self.config.identity.diagnostics())
+        {
+            match diagnostic.level {
+                DiagnosticLevel::Info => {
+                    tracing::info!(key = diagnostic.key, "{}", diagnostic.message);
+                }
+                DiagnosticLevel::Warn => {
+                    tracing::warn!(key = diagnostic.key, "{}", diagnostic.message);
+                }
+            }
+        }
     }
 
     async fn open_parts(
@@ -654,6 +677,7 @@ fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
         lorebay_auth::AgentSignInTimers::builder()
             .unused(config.timers.sign_in_unused)
             .disconnect(config.timers.sign_in_disconnect)
+            .retention(config.timers.sign_in_retention)
             .build(),
     );
     parts.insert(config.core.clone());
@@ -764,13 +788,14 @@ const READINESS_PROPAGATION: Duration = Duration::from_secs(1);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn insert_rate_limit_store(parts: &mut Parts, database: &Database) -> Result<()> {
-    if database.connection().get_database_backend() == DbBackend::Postgres {
-        let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
-        parts.insert::<Arc<dyn RateLimitStore>>(Arc::new(DatabaseRateLimitStore::new(
-            database.clone(),
-            clock,
-        )));
-    }
+    let clock = parts.get::<Arc<dyn Clock>>().context("missing Clock")?;
+    let store: Arc<dyn RateLimitStore> =
+        if database.connection().get_database_backend() == DbBackend::Postgres {
+            Arc::new(DatabaseRateLimitStore::new(database.clone(), clock))
+        } else {
+            Arc::new(MemoryRateLimitStore::new(clock))
+        };
+    parts.insert(store);
     Ok(())
 }
 

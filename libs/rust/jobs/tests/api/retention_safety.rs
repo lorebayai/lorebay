@@ -8,6 +8,7 @@ use lorebay_database::{Backend, RetentionChild, RetentionRule, is_database_timeo
 use lorebay_jobs::{
     InProcessLeases, Job, JobContext, JobRunner, ProcessRole, RETENTION_BATCH, RunMode, jobs,
 };
+use lorebay_types::SystemClock;
 use sea_orm::sea_query::{
     Alias, Asterisk, ColumnDef, CommonTableExpression, Expr, ExprTrait, ForeignKey,
     ForeignKeyAction, Func, Index, LockType, Query, SelectStatement, Table, UnionType, WithClause,
@@ -432,7 +433,7 @@ async fn retention_drains_sparse_expiry_with_indexed_child_keys() -> Result<()> 
 
     let runner = JobRunner::start(
         fixture.settings(Arc::new(InProcessLeases::default())),
-        jobs(vec![rule(CHILDREN)]),
+        jobs(vec![rule(CHILDREN)], Arc::new(SystemClock)),
     )
     .await?;
     let connection = fixture.database.connection();
@@ -489,7 +490,7 @@ async fn drain_expired_key(
 
     let runner = JobRunner::start(
         fixture.settings(Arc::new(InProcessLeases::default())),
-        jobs(vec![rule(CHILDREN)]),
+        jobs(vec![rule(CHILDREN)], Arc::new(SystemClock)),
     )
     .await?;
     let connection = fixture.database.connection();
@@ -584,7 +585,7 @@ async fn retention_drains_expiry_beside_many_children_in_another_collation() -> 
 
     let runner = JobRunner::start(
         fixture.settings(Arc::new(InProcessLeases::default())),
-        jobs(vec![rule(CHILDREN)]),
+        jobs(vec![rule(CHILDREN)], Arc::new(SystemClock)),
     )
     .await?;
     let completion = timeout(
@@ -690,7 +691,7 @@ async fn retention_prunes_parents_when_a_full_batch_exceeds_the_write_bound() ->
 
     let runner = JobRunner::start(
         fixture.settings(Arc::new(InProcessLeases::default())),
-        jobs(vec![rule(CHILDREN)]),
+        jobs(vec![rule(CHILDREN)], Arc::new(SystemClock)),
     )
     .await?;
     let connection = fixture.database.connection();
@@ -764,7 +765,7 @@ async fn sweep_until_parent_removed(
 ) -> Result<()> {
     let runner = JobRunner::start(
         fixture.settings(Arc::new(InProcessLeases::default())),
-        jobs(vec![rule]),
+        jobs(vec![rule], Arc::new(SystemClock)),
     )
     .await?;
     let removed = timeout(Duration::from_secs(8), async {
@@ -817,7 +818,7 @@ async fn reject_target_without_pruning(invalid_table: &str) -> Result<()> {
 
 async fn wait_for_failed_sweep(fixture: &TestDatabase, rules: Vec<RetentionRule>) -> Result<()> {
     let (report, mut failures) = unbounded_channel();
-    let observed: Vec<Arc<dyn Job>> = jobs(rules)
+    let observed: Vec<Arc<dyn Job>> = jobs(rules, Arc::new(SystemClock))
         .into_iter()
         .map(|job| -> Arc<dyn Job> {
             Arc::new(ObservedJob {

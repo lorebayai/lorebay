@@ -1,9 +1,11 @@
 use std::time::Duration;
 
+use chrono::{TimeDelta, Utc};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 use url::Url;
+use uuid::Uuid;
 
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, SESSION_HEADER, Server, Settings, TEST_PASSWORD, VERSION_HEADER,
@@ -584,4 +586,42 @@ fn assert_agent_tools(tools: &[Value], core_count: usize) {
             "string"
         );
     }
+}
+
+#[tokio::test]
+async fn call_mcp_returns_bearer_challenge_when_agent_sign_in_past_retention() {
+    let server = Server::configured(|config| {
+        config["timers"]["sign_in_retention"] = json!("1h");
+        config["identity"]["access_token_lifetime_seconds"] = json!(7_200);
+    })
+    .await;
+    let agent = server.authorize_agent("MCP retention").await;
+    let token = agent.tokens["access_token"].as_str().unwrap();
+    let person = server.tokens().await;
+    let list = list_page(&server, &person, &namespace_path("/sign-ins"), &[]).await;
+    let sid = list["items"][0]["id"].as_str().unwrap();
+    let agents = list_page(&server, &person, &namespace_path("/agents"), &[]).await;
+    let agent_id = agents["items"][0]["id"].as_str().unwrap();
+    let dc = server
+        .json(
+            Method::POST,
+            &namespace_path(&format!("/agents/{agent_id}/disconnect")),
+            json!({"confirm": true}),
+            person["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(dc.status(), StatusCode::OK);
+    server
+        .set_timestamp_by_id(
+            ("agent_sign_in", "ended_at"),
+            Uuid::parse_str(sid).unwrap(),
+            (Utc::now() - TimeDelta::hours(2)).fixed_offset(),
+        )
+        .await;
+    assert_challenge(
+        mcp_call(&server, "tools/list", NEWEST_VERSION, token).await,
+        &server,
+    )
+    .await;
+    server.stop().await;
 }

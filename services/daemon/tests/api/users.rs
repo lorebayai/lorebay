@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use reqwest::{Method, StatusCode};
 use sea_orm::prelude::Uuid;
@@ -9,14 +10,14 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, FromQueryResult, O
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::process::Command;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
 
 use super::helpers::{
-    Server, TEST_PASSWORD, TEST_TIMEOUT, assert_problem, authorize_for, call, create_space, list,
-    list_page, list_response, login, namespace_path, namespace_space_path, request, task_key, walk,
-    write_users,
+    DEVICE_A, PKCE_CHALLENGE, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, assert_problem,
+    authorize_for, call, create_space, list, list_page, list_response, login, namespace_path,
+    namespace_space_path, request, task_key, walk, write_users,
 };
 
 #[tokio::test]
@@ -1013,4 +1014,432 @@ async fn assert_person_key_index(database: &DatabaseConnection) {
         }
         assert!(found);
     }
+}
+
+#[tokio::test]
+async fn startup_sign_in_config_diagnostics_fallbacks_and_cap_lowering() {
+    assert_default_sign_in_diagnostics().await;
+    assert_invalid_sign_in_env_and_file_fallbacks().await;
+    assert_lowering_cap_keeps_live_sign_ins_on_restart().await;
+}
+
+async fn assert_default_sign_in_diagnostics() {
+    let mut server = Server::configured(|_| {}).await;
+    let events = server.startup_diagnostics().await;
+    for (key, default) in [
+        ("timers.sign_in_retention", "30d"),
+        ("identity.agent_sign_in_limit", "25"),
+        ("identity.agent_sign_in_rate_limit", "20"),
+    ] {
+        let found = events
+            .iter()
+            .find(|event| event.get("key").is_some_and(|v| v == key))
+            .unwrap_or_else(|| panic!("missing startup diagnostic for {key}: {events:?}"));
+        assert_eq!(
+            found.get("level").map(String::as_str),
+            Some("INFO"),
+            "{found:?}"
+        );
+        assert_eq!(
+            found["message"],
+            format!("{key} is not set; using the default {default}"),
+            "{found:?}"
+        );
+    }
+    server.stop().await;
+}
+
+fn assert_warn_diagnostic(
+    events: &[HashMap<String, String>],
+    key: &str,
+    reason: &str,
+    default: &str,
+) {
+    let found = events
+        .iter()
+        .find(|event| event.get("key").is_some_and(|v| v == key))
+        .unwrap_or_else(|| panic!("missing warn diagnostic for {key}: {events:?}"));
+    assert_eq!(
+        found.get("level").map(String::as_str),
+        Some("WARN"),
+        "{found:?}"
+    );
+    assert_eq!(
+        found["message"],
+        format!("{key} is invalid ({reason}); using the default {default}"),
+        "{found:?}"
+    );
+}
+
+async fn assert_invalid_sign_in_env_and_file_fallbacks() {
+    assert_null_negative_wrong_type_fallback().await;
+    assert_out_of_range_sign_in_fallbacks().await;
+    assert_malformed_and_env_precedence().await;
+}
+
+async fn assert_default_rate_limit_twenty(server: &Server) {
+    let client = server.register_client("FallbackShared").await;
+    let session = server
+        .create_session(
+            "127.0.0.1",
+            Some(DEVICE_A),
+            None,
+            json!({"method": "password", "login": "alice", "password": TEST_PASSWORD}),
+        )
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    let bearer = session["access_token"].as_str().unwrap();
+    for _ in 0..20 {
+        let ok = send_consent_for(server, bearer, &client).await;
+        assert_eq!(ok.status(), StatusCode::CREATED);
+    }
+    let limited = send_consent_for(server, bearer, &client).await;
+    assert_problem(
+        limited,
+        StatusCode::TOO_MANY_REQUESTS,
+        "agent_sign_in.too_many_connects",
+    )
+    .await;
+}
+
+async fn assert_null_negative_wrong_type_fallback() {
+    let mut server = Server::configured(|config| {
+        config["timers"]["sign_in_retention"] = Value::Null;
+        config["identity"]["agent_sign_in_limit"] = json!(-1);
+        config["identity"]["agent_sign_in_rate_limit"] = json!(true);
+    })
+    .await;
+    let events = server.startup_diagnostics().await;
+    assert_warn_diagnostic(
+        &events,
+        "timers.sign_in_retention",
+        "expected a whole duration from 1s to 3650d",
+        "30d",
+    );
+    assert_warn_diagnostic(
+        &events,
+        "identity.agent_sign_in_limit",
+        "must be >= 1",
+        "25",
+    );
+    assert_warn_diagnostic(
+        &events,
+        "identity.agent_sign_in_rate_limit",
+        "expected a positive integer",
+        "20",
+    );
+    assert_default_rate_limit_twenty(&server).await;
+    server.stop().await;
+}
+
+async fn assert_out_of_range_sign_in_fallbacks() {
+    assert_zero_sign_in_fallbacks().await;
+    assert_over_max_retention_fallback().await;
+}
+
+fn assert_out_of_range_warns(events: &[HashMap<String, String>]) {
+    assert_warn_diagnostic(
+        events,
+        "timers.sign_in_retention",
+        "expected a whole duration from 1s to 3650d",
+        "30d",
+    );
+    assert_warn_diagnostic(events, "identity.agent_sign_in_limit", "must be >= 1", "25");
+    assert_warn_diagnostic(
+        events,
+        "identity.agent_sign_in_rate_limit",
+        "must be >= 1",
+        "20",
+    );
+}
+
+async fn assert_zero_sign_in_fallbacks() {
+    let mut server =
+        Server::configured_with_env(&[("LOREBAY__TIMERS__SIGN_IN_RETENTION", "0s")], |config| {
+            config["identity"]["agent_sign_in_limit"] = json!(0);
+            config["identity"]["agent_sign_in_rate_limit"] = json!(0);
+        })
+        .await;
+    let events = server.startup_diagnostics().await;
+    assert_out_of_range_warns(&events);
+    assert_default_rate_limit_twenty(&server).await;
+    server.stop().await;
+}
+
+async fn assert_over_max_retention_fallback() {
+    let mut server = Server::configured_with_env(
+        &[("LOREBAY__TIMERS__SIGN_IN_RETENTION", "3651d")],
+        |config| {
+            config["identity"]["agent_sign_in_limit"] = json!(0);
+            config["identity"]["agent_sign_in_rate_limit"] = json!(0);
+        },
+    )
+    .await;
+    let events = server.startup_diagnostics().await;
+    assert_out_of_range_warns(&events);
+    let _ = server.authorize_agent("MaxRange-1").await;
+    let person = server.tokens().await;
+    let sid = disconnect_first_sign_in(&server, &person).await;
+    sleep(Duration::from_millis(1_100)).await;
+    let kept = request(
+        &server,
+        &person,
+        Method::GET,
+        &namespace_path(&format!("/sign-ins/{sid}")),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(kept.status(), StatusCode::OK);
+    server.stop().await;
+}
+
+async fn assert_malformed_and_env_precedence() {
+    let mut server = Server::configured_with_env(
+        &[
+            ("LOREBAY__TIMERS__SIGN_IN_RETENTION", "1.5d"),
+            (
+                "LOREBAY__IDENTITY__AGENT_SIGN_IN_RATE_LIMIT",
+                "not-a-number",
+            ),
+        ],
+        |config| {
+            config["identity"]["agent_sign_in_limit"] = Value::Null;
+        },
+    )
+    .await;
+    let events = server.startup_diagnostics().await;
+    assert_warn_diagnostic(
+        &events,
+        "timers.sign_in_retention",
+        "expected a whole duration from 1s to 3650d",
+        "30d",
+    );
+    assert_warn_diagnostic(
+        &events,
+        "identity.agent_sign_in_limit",
+        "expected a positive integer",
+        "25",
+    );
+    assert_warn_diagnostic(
+        &events,
+        "identity.agent_sign_in_rate_limit",
+        "expected a positive integer",
+        "20",
+    );
+    server.stop().await;
+    assert_valid_env_min_retention_and_rate_precedence().await;
+    assert_valid_env_max_retention_precedence().await;
+}
+
+async fn disconnect_first_sign_in(server: &Server, person: &Value) -> String {
+    let list = list_page(server, person, &namespace_path("/sign-ins"), &[]).await;
+    let sid = list["items"][0]["id"].as_str().unwrap().to_owned();
+    let agents = list_page(server, person, &namespace_path("/agents"), &[]).await;
+    let aid = agents["items"][0]["id"].as_str().unwrap().to_owned();
+    let dc = request(
+        server,
+        person,
+        Method::POST,
+        &namespace_path(&format!("/agents/{aid}/disconnect")),
+        json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(dc.status(), StatusCode::OK);
+    sid
+}
+
+async fn assert_valid_env_min_retention_and_rate_precedence() {
+    let mut server = Server::configured_with_env(
+        &[
+            ("LOREBAY__TIMERS__SIGN_IN_RETENTION", "1s"),
+            ("LOREBAY__IDENTITY__AGENT_SIGN_IN_LIMIT", "2"),
+            ("LOREBAY__IDENTITY__AGENT_SIGN_IN_RATE_LIMIT", "1"),
+        ],
+        |config| {
+            config["timers"]["sign_in_retention"] = json!("3650d");
+            config["identity"]["agent_sign_in_limit"] = json!(5);
+            config["identity"]["agent_sign_in_rate_limit"] = json!(5);
+        },
+    )
+    .await;
+    let events = server.startup_diagnostics().await;
+    assert!(
+        !events
+            .iter()
+            .any(|e| e.get("level").map(String::as_str) == Some("WARN")),
+        "{events:?}"
+    );
+    let _ = server.authorize_agent("EnvMin-1").await;
+    let limited = send_connect_consent(&server, "EnvMin-2").await;
+    assert_problem(
+        limited,
+        StatusCode::TOO_MANY_REQUESTS,
+        "agent_sign_in.too_many_connects",
+    )
+    .await;
+    let person = server.tokens().await;
+    let sid = disconnect_first_sign_in(&server, &person).await;
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let read = request(
+                &server,
+                &person,
+                Method::GET,
+                &namespace_path(&format!("/sign-ins/{sid}")),
+                Value::Null,
+            )
+            .await;
+            if read.status() == StatusCode::NOT_FOUND {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    server.stop().await;
+}
+
+async fn assert_valid_env_max_retention_precedence() {
+    let mut server = Server::configured_with_env(
+        &[("LOREBAY__TIMERS__SIGN_IN_RETENTION", "3650d")],
+        |config| {
+            config["timers"]["sign_in_retention"] = json!("1s");
+        },
+    )
+    .await;
+    let events = server.startup_diagnostics().await;
+    assert!(
+        !events
+            .iter()
+            .any(|e| e.get("level").map(String::as_str) == Some("WARN")),
+        "{events:?}"
+    );
+    let _ = server.authorize_agent("EnvMax-1").await;
+    let person = server.tokens().await;
+    let sid = disconnect_first_sign_in(&server, &person).await;
+    sleep(Duration::from_millis(1_100)).await;
+    let kept = request(
+        &server,
+        &person,
+        Method::GET,
+        &namespace_path(&format!("/sign-ins/{sid}")),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(kept.status(), StatusCode::OK);
+    server.stop().await;
+}
+
+async fn assert_lowering_cap_keeps_live_sign_ins_on_restart() {
+    let mut server = Server::configured(|config| {
+        config["timers"]["sign_in_retention"] = json!("1h");
+        config["identity"]["agent_sign_in_limit"] = json!(3);
+        config["identity"]["agent_sign_in_rate_limit"] = json!(10);
+    })
+    .await;
+    let events = server.startup_diagnostics().await;
+    assert!(
+        !events
+            .iter()
+            .any(|e| e.get("level").map(String::as_str) == Some("WARN")),
+        "{events:?}"
+    );
+    let mut tokens_list = Vec::new();
+    for idx in 0..3 {
+        tokens_list.push(
+            server
+                .authorize_agent(&format!("CapKeep-{idx}"))
+                .await
+                .tokens,
+        );
+    }
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["identity"]["agent_sign_in_limit"] = json!(1);
+    })
+    .await;
+    verify_lowered_cap_restart(&server, &tokens_list).await;
+    server.stop().await;
+}
+
+async fn verify_lowered_cap_restart(server: &Server, live_tokens: &[Value]) {
+    for tok in live_tokens {
+        let ok = server
+            .json(
+                Method::GET,
+                &namespace_path("/session-start"),
+                Value::Null,
+                tok["access_token"].as_str(),
+            )
+            .await;
+        assert_eq!(ok.status(), StatusCode::OK);
+    }
+    let blocked = send_connect_consent(server, "CapBlocked").await;
+    let problem = assert_problem(
+        blocked,
+        StatusCode::PAYMENT_REQUIRED,
+        "agent_sign_in.too_many",
+    )
+    .await;
+    assert_eq!(problem["exit_code"], 1);
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap()
+            .contains("1 connected tool in Team"),
+        "{problem}"
+    );
+    let person = server.tokens().await;
+    let list = list_page(server, &person, &namespace_path("/agents"), &[]).await;
+    for item in list["items"].as_array().unwrap() {
+        let aid = item["id"].as_str().unwrap();
+        let dc = request(
+            server,
+            &person,
+            Method::POST,
+            &namespace_path(&format!("/agents/{aid}/disconnect")),
+            json!({"confirm": true}),
+        )
+        .await;
+        assert_eq!(dc.status(), StatusCode::OK);
+    }
+    let unblocked = send_connect_consent(server, "CapUnblocked").await;
+    assert_eq!(unblocked.status(), StatusCode::CREATED);
+}
+
+async fn send_consent_for(server: &Server, bearer: &str, client: &str) -> reqwest::Response {
+    let input = json!({
+        "client_id": client,
+        "redirect_uri": REDIRECT_URI,
+        "response_type": "code",
+        "code_challenge": PKCE_CHALLENGE,
+        "code_challenge_method": "S256",
+        "resource": format!("{}/team", server.mcp_resource)
+    });
+    server
+        .internal(Method::POST, "/v1/namespaces/team/sign-ins", "127.0.0.1")
+        .bearer_auth(bearer)
+        .json(&json!({"request": input, "decision": "connect", "posts": false}))
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn send_connect_consent(server: &Server, name: &str) -> reqwest::Response {
+    let client = server.register_client(name).await;
+    let session = server
+        .create_session(
+            "127.0.0.1",
+            Some(DEVICE_A),
+            None,
+            json!({"method": "password", "login": "alice", "password": TEST_PASSWORD}),
+        )
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    send_consent_for(server, session["access_token"].as_str().unwrap(), &client).await
 }

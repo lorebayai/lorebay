@@ -11,7 +11,8 @@ use chrono::SecondsFormat;
 use lorebay_core::{CallerError, PersonError, Refusal, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    AUTH_UNAUTHORIZED, ApiTime, CLI_SIGN_IN_ENDED, DEFAULT_BODY_LIMIT, NOT_FOUND_GENERIC,
+    AUTH_UNAUTHORIZED, ApiTime, CLI_SIGN_IN_ENDED, DEFAULT_BODY_LIMIT, IDEMPOTENCY_IN_PROGRESS,
+    IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError, NOT_FOUND_GENERIC,
     ProblemNotice, ProblemResponse, SESSION_ENDED, invalid_cursor, invalid_limit, malformed,
     payload_too_large, prepend_problem_notice, server_internal, server_timeout,
     unsupported_media_type, validation_failed,
@@ -59,6 +60,40 @@ impl AuthProblem {
             .detail("Sign in to continue.")
             .build()
             .into()
+    }
+
+    pub(crate) fn too_many_sign_ins(limit: u32, namespace: &str) -> Self {
+        Problem::builder()
+            .code(AGENT_SIGN_IN_TOO_MANY)
+            .detail(too_many_sign_ins_sentence(limit, namespace))
+            .build()
+            .into()
+    }
+
+    pub(crate) fn too_many_connects(limit: u32, retry_after: Duration, retry_at: ApiTime) -> Self {
+        let formatted_retry_at = retry_at.0.to_rfc3339_opts(SecondsFormat::Millis, true);
+        let connections = if limit == 1 {
+            "1 tool connection".to_owned()
+        } else {
+            format!("{limit} tool connections")
+        };
+        Self::builder()
+            .inner(
+                AuthProblemInner::builder()
+                    .problem(
+                        Problem::builder()
+                            .code(AGENT_SIGN_IN_TOO_MANY_CONNECTS)
+                            .detail(format!(
+                                "You've started {connections} this hour. \
+                                 Try again at {formatted_retry_at}."
+                            ))
+                            .retry_after(Some(retry_after))
+                            .build(),
+                    )
+                    .retry_at(Some(retry_at))
+                    .build(),
+            )
+            .build()
     }
 
     pub(crate) fn browser_only(state: &AuthState) -> Self {
@@ -250,6 +285,7 @@ impl From<AuthorizationError> for AuthProblem {
             AuthorizationError::AgentNameTooLong => {
                 field_problem("agent_name", "too_long", error.to_string()).into()
             }
+            AuthorizationError::Idempotency(error) => idempotency_problem(error),
             AuthorizationError::InvalidParameter(field) => {
                 field_problem(field, "invalid", "Invalid authorization parameter.").into()
             }
@@ -263,6 +299,14 @@ impl From<AuthorizationError> for AuthProblem {
                 "The resource must name a namespace MCP address.",
             )
             .into(),
+            AuthorizationError::TooManyConnects {
+                limit,
+                retry_after,
+                retry_at,
+            } => Self::too_many_connects(limit, retry_after, retry_at),
+            AuthorizationError::TooManySignIns { limit, namespace } => {
+                Self::too_many_sign_ins(limit, &namespace)
+            }
             error => internal_problem(&error, "authorization operation failed").into(),
         }
     }
@@ -477,6 +521,43 @@ pub(crate) fn sign_up_provider_email_unverified() -> Problem {
         )
         .build()
 }
+
+pub(crate) fn idempotency_problem(error: IdempotencyError) -> AuthProblem {
+    let detail = error.to_string();
+    let code = match error {
+        IdempotencyError::InProgress => IDEMPOTENCY_IN_PROGRESS,
+        IdempotencyError::KeyExpired => IDEMPOTENCY_KEY_EXPIRED,
+        IdempotencyError::KeyReused => IDEMPOTENCY_KEY_REUSED,
+        error => return internal_problem(&error, "idempotency check failed").into(),
+    };
+    Problem::builder().code(code).detail(detail).build().into()
+}
+
+pub(crate) fn too_many_sign_ins_sentence(limit: u32, namespace: &str) -> String {
+    let tools = if limit == 1 {
+        "1 connected tool".to_owned()
+    } else {
+        format!("{limit} connected tools")
+    };
+    format!(
+        "You can have up to {tools} in {namespace} · set by this server. \
+         Disconnect a connected tool or agent to connect another."
+    )
+}
+
+const AGENT_SIGN_IN_TOO_MANY: ErrorCode = ErrorCode {
+    code: "agent_sign_in.too_many",
+    status: 402,
+    title: "Too many connected tools",
+    exit_code: 1,
+};
+
+const AGENT_SIGN_IN_TOO_MANY_CONNECTS: ErrorCode = ErrorCode {
+    code: "agent_sign_in.too_many_connects",
+    status: 429,
+    title: "Too many tool connection starts",
+    exit_code: 1,
+};
 
 const CALLER_BROWSER_ONLY: ErrorCode = ErrorCode {
     code: "caller.browser_only",

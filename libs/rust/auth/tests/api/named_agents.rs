@@ -17,18 +17,22 @@ use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, NewSpace,
     PageOptions, SpaceJoinPrompt, SpaceRole, WaitingRequestFilters, WriteOperation,
     create_space_as_owner, get_space_join_prompt, list_waiting_requests, read_person_request_by_id,
-    read_space, rotate_space_join_code,
+    read_space, remove_person, rotate_space_join_code,
 };
+use lorebay_jobs::{JobRunner, jobs};
+use lorebay_types::Secret;
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::helpers::{
-    AuthHarness, auth_request, cli_sign_in, create_browser_session, past_org_id,
-    register_and_authorize, response_json, token, token_sid, wait_for_events, with_database,
+    AuthHarness, aligned_now, auth_json, auth_request, auth_request_with_headers, cli_sign_in,
+    create_browser_session, past_org_id, register_and_authorize, response_json, token, token_sid,
+    wait_for_events, with_database,
 };
 use super::tokens::{exchange_code_response, token_caller};
 
@@ -2285,14 +2289,16 @@ async fn assert_connection_controls(
         2
     );
     assert!(start(auth, token(first)?, "").await?.get("agent").is_some());
+    let key_val = Uuid::now_v7().to_string();
+    let key = [("idempotency-key", key_val.as_str())];
     for _ in 0..2 {
         let ended = response_json(
-            auth_request(
+            auth_request_with_headers(
                 auth,
-                Method::POST,
-                &path,
+                (Method::POST, &path),
                 json!({"confirm":true}),
                 Some(token(person)?),
+                &key,
             )
             .await?,
             StatusCode::OK,
@@ -2300,6 +2306,19 @@ async fn assert_connection_controls(
         .await?;
         assert_eq!(ended["outcome"], "done");
     }
+    let mismatch = response_json(
+        auth_request_with_headers(
+            auth,
+            (Method::POST, &path),
+            json!({"confirm":false}),
+            Some(token(person)?),
+            &key,
+        )
+        .await?,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await?;
+    assert_eq!(mismatch["code"], "idempotency.key_reused");
     let refused = response_json(
         auth_request(
             auth,
@@ -4620,6 +4639,7 @@ async fn activity_cleanup_races(
     auth.agent_timers = lorebay_auth::AgentSignInTimers {
         unused: Duration::from_secs(1),
         disconnect: Duration::from_secs(20),
+        retention: Duration::from_secs(30 * 86_400),
     };
     let (client, code) = register_and_authorize(&auth, token(person)?, "Racing workbench").await?;
     let mut tool = response_json(
@@ -4804,6 +4824,31 @@ impl lorebay_core::Entitlements for CreateRoleObserver {
     }
 }
 
+impl CallerPolicy for JoinLimit {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a sea_orm::DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _tx: &'a sea_orm::DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        let refusal = matches!(call.target, CallTarget::AgentJoin { .. }).then(|| {
+            lorebay_core::Refusal::builder()
+                .kind(lorebay_core::RefusalKind::Limit)
+                .code("test.join_limit")
+                .sentence("This Host limits joining.")
+                .build()
+        });
+        Box::pin(async move { Ok(refusal.map_or(Allowance::Allowed, Allowance::Refused)) })
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct JoinLimit;
 
@@ -4891,4 +4936,1371 @@ impl lorebay_core::Entitlements for JoinLimit {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Ok(()) })
     }
+}
+
+struct RetentionWindowSeed {
+    s0: Value,
+    s1: Value,
+    s3: Value,
+    s4: Value,
+    s5: Value,
+    sid0: String,
+    sid1: String,
+    sid2: String,
+    sid3: String,
+    sid4: String,
+    sid5: String,
+    alpha: String,
+    beta: String,
+    c0: String,
+    c1: String,
+    c3: String,
+    c5: String,
+}
+
+fn long_lived_auth_config() -> lorebay_auth::Config {
+    lorebay_auth::Config::builder()
+        .hash_key(Secret::from("0".repeat(64)))
+        .access_token_lifetime_seconds(40_u64 * 86_400)
+        .refresh_token_lifetime_seconds(90_u64 * 86_400)
+        .agent_sign_in_rate_limit(50_u32)
+        .build()
+}
+
+#[tokio::test]
+async fn sign_in_retention_boundary_filters_lists_reads_and_unexpired_tokens() -> Result<()> {
+    with_database(async |db| {
+        verify_retention_matrix_for_window(db, None, Duration::from_secs(30 * 86_400)).await
+    })
+    .await?;
+    with_database(async |db| {
+        let one_hour = Duration::from_secs(3_600);
+        verify_retention_matrix_for_window(db, Some(one_hour), one_hour).await
+    })
+    .await?;
+    with_database(async |db| verify_submillisecond_sweep_agreement(db).await).await
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BetaAgentVisibility {
+    Hidden,
+    ListedWithEmptySignIns,
+}
+
+async fn verify_retention_matrix_for_window(
+    db: &super::helpers::TestDatabase,
+    override_window: Option<Duration>,
+    window: Duration,
+) -> Result<()> {
+    let mut harness = AuthHarness::new(db).await?;
+    let timers = match override_window {
+        Some(custom) => super::helpers::timers_with_retention(custom),
+        None => super::helpers::agent_timers(),
+    };
+    harness
+        .configure_with_timers(
+            long_lived_auth_config(),
+            timers,
+            harness.store.clone(),
+            Vec::new(),
+        )
+        .await?;
+    let org = past_org_id(1);
+    harness.create_org(org, "org-a").await?;
+    let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+    let t0 = aligned_now()?;
+    harness.clock.set(t0);
+    let person = cli_sign_in(&auth, "alice").await?;
+    let seed = seed_retention_window_cases(&auth, &harness.clock, &person, t0).await?;
+    verify_exact_window_boundary(&auth, &harness.clock, &person, &seed, (t0, window)).await?;
+    let beta_visibility = if override_window.is_some() {
+        BetaAgentVisibility::ListedWithEmptySignIns
+    } else {
+        BetaAgentVisibility::Hidden
+    };
+    verify_past_window_cutoff(
+        &auth,
+        &harness.clock,
+        &person,
+        &seed,
+        (t0, window, beta_visibility),
+    )
+    .await
+}
+
+async fn verify_submillisecond_sweep_agreement(db: &super::helpers::TestDatabase) -> Result<()> {
+    let one_hour = Duration::from_secs(3_600);
+    let (harness, auth) =
+        setup_retention_org_with_window(db, past_org_id(2), "org-b", one_hour).await?;
+    let t0 = aligned_now()?;
+    harness.clock.set(t0 - Duration::from_secs(10));
+    let person = cli_sign_in(&auth, "alice").await?;
+    let (_c_old, s_old) = connect_client_for_retention(&auth, token(&person)?, "SubMsOld").await?;
+    let sid_old = token_sid(&s_old)?.to_string();
+    disconnect_in_org(&auth, "org-b", token(&person)?, &sid_old).await?;
+    harness.clock.set(t0);
+    let (_c_eq, s_eq) = connect_client_for_retention(&auth, token(&person)?, "SubMsEq").await?;
+    let sid_eq = token_sid(&s_eq)?.to_string();
+    disconnect_in_org(&auth, "org-b", token(&person)?, &sid_eq).await?;
+    harness
+        .clock
+        .set(t0 + one_hour + Duration::from_micros(500));
+    auth_json(
+        &auth,
+        (Method::GET, &format!("/namespaces/org-b/sign-ins/{sid_eq}")),
+        Value::Null,
+        Some(token(&person)?),
+        StatusCode::OK,
+    )
+    .await?;
+    sweep_auth_retention(&harness, &auth, "org-b", one_hour, (&person, &sid_old)).await?;
+    let mut widened = auth.clone();
+    widened.agent_timers.retention = Duration::from_secs(3_650 * 86_400);
+    auth_json(
+        &widened,
+        (Method::GET, &format!("/namespaces/org-b/sign-ins/{sid_eq}")),
+        Value::Null,
+        Some(token(&person)?),
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn disconnect_in_org(
+    auth: &lorebay_auth::AuthState,
+    org: &str,
+    bearer: &str,
+    sid: &str,
+) -> Result<()> {
+    auth_json(
+        auth,
+        (
+            Method::POST,
+            &format!("/namespaces/{org}/sign-ins/{sid}/disconnect"),
+        ),
+        json!({"confirm": true}),
+        Some(bearer),
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn join_agent_id(
+    auth: &lorebay_auth::AuthState,
+    prompt: &SpaceJoinPrompt,
+    agent_tok: &Value,
+    name: &str,
+) -> Result<String> {
+    let joined = join(
+        auth,
+        token(agent_tok)?,
+        (&prompt.space.id, &prompt.join_code),
+        name,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(joined["agent"]["id"]
+        .as_str()
+        .context("agent id")?
+        .to_owned())
+}
+
+async fn seed_retention_window_cases(
+    auth: &lorebay_auth::AuthState,
+    clock: &super::helpers::SettableClock,
+    person: &Value,
+    t0: SystemTime,
+) -> Result<RetentionWindowSeed> {
+    let owner = token_caller(auth, token(person)?, "org-a").await?;
+    create_space_as_owner(
+        &auth.library,
+        &owner,
+        NewSpace::new("Team".into(), "Retention boundary".into(), None)?,
+    )
+    .await?;
+    let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
+    let (c0, s0) = connect_client_for_retention(auth, token(person)?, "Ret Unnamed").await?;
+    let (c1, s1) = connect_client_for_retention(auth, token(person)?, "Ret Shared").await?;
+    let (_c2, s2) = connect_client_for_retention(auth, token(person)?, "Ret 2").await?;
+    let (c3, s3) = connect_client_for_retention(auth, token(person)?, "Ret 3").await?;
+    let (_c4, s4) = connect_client_for_retention(auth, token(person)?, "Ret Shared").await?;
+    let (c5, s5) = connect_client_for_retention(auth, token(person)?, "Ret 5").await?;
+    let (sid0, sid1, sid2, sid3, sid4, sid5) = (
+        token_sid(&s0)?,
+        token_sid(&s1)?,
+        token_sid(&s2)?,
+        token_sid(&s3)?,
+        token_sid(&s4)?,
+        token_sid(&s5)?,
+    );
+    let alpha = join_agent_id(auth, &prompt, &s1, "Alpha").await?;
+    handoff_connect_existing_agent(auth, (&prompt, &s4), &alpha).await?;
+    let beta = join_agent_id(auth, &prompt, &s3, "Beta").await?;
+    disconnect_sign_in_ok(auth, token(person)?, &sid0.to_string()).await?;
+    disconnect_sign_in_ok(auth, token(person)?, &sid1.to_string()).await?;
+    disconnect_agent_ok(auth, token(person)?, &beta).await?;
+    clock.set(t0 + Duration::from_millis(1));
+    disconnect_sign_in_ok(auth, token(person)?, &sid5.to_string()).await?;
+    clock.set(t0 + Duration::from_millis(2));
+    disconnect_sign_in_ok(auth, token(person)?, &sid2.to_string()).await?;
+    Ok(RetentionWindowSeed {
+        s0,
+        s1,
+        s3,
+        s4,
+        s5,
+        sid0: sid0.to_string(),
+        sid1: sid1.to_string(),
+        sid2: sid2.to_string(),
+        sid3: sid3.to_string(),
+        sid4: sid4.to_string(),
+        sid5: sid5.to_string(),
+        alpha,
+        beta,
+        c0,
+        c1,
+        c3,
+        c5,
+    })
+}
+
+async fn handoff_connect_existing_agent(
+    auth: &lorebay_auth::AuthState,
+    (prompt, agent_tokens): (&SpaceJoinPrompt, &Value),
+    agent_id: &str,
+) -> Result<()> {
+    join(
+        auth,
+        token(agent_tokens)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Alpha",
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    let waiting = join(
+        auth,
+        token(agent_tokens)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Alpha",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let browser = create_browser_session(auth, "alice").await?;
+    let (_, req, _) = read_hand_off(auth, token(&browser)?, &waiting).await?;
+    response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            "/namespaces/org-a/sign-ins",
+            json!({"request": req, "decision": "connect", "agent": agent_id, "name": "Alpha", "posts": false}),
+            Some(token(&browser)?),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn connect_client_for_retention(
+    auth: &lorebay_auth::AuthState,
+    bearer: &str,
+    name: &str,
+) -> Result<(String, Value)> {
+    let (client, code) = register_and_authorize(auth, bearer, name).await?;
+    let tokens = response_json(
+        exchange_code_response(auth, &client, &code).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok((client, tokens))
+}
+
+async fn disconnect_sign_in_ok(
+    auth: &lorebay_auth::AuthState,
+    bearer: &str,
+    sid: &str,
+) -> Result<()> {
+    response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            &format!("/namespaces/org-a/sign-ins/{sid}/disconnect"),
+            json!({"confirm": true}),
+            Some(bearer),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn disconnect_agent_ok(
+    auth: &lorebay_auth::AuthState,
+    bearer: &str,
+    agent: &str,
+) -> Result<()> {
+    response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            &format!("/namespaces/org-a/agents/{agent}/disconnect"),
+            json!({"confirm": true}),
+            Some(bearer),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn verify_exact_window_boundary(
+    auth: &lorebay_auth::AuthState,
+    clock: &super::helpers::SettableClock,
+    person: &Value,
+    seed: &RetentionWindowSeed,
+    (t0, window): (SystemTime, Duration),
+) -> Result<()> {
+    clock.set(t0 + window);
+    assert_equality_reads_and_tokens(auth, person, seed).await?;
+    clock.set(t0 + window + Duration::from_micros(500));
+    auth_json(
+        auth,
+        (
+            Method::GET,
+            &format!("/namespaces/org-a/sign-ins/{}", seed.sid0),
+        ),
+        Value::Null,
+        Some(token(person)?),
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn assert_equality_reads_and_tokens(
+    auth: &lorebay_auth::AuthState,
+    person: &Value,
+    seed: &RetentionWindowSeed,
+) -> Result<()> {
+    for sid in [&seed.sid0, &seed.sid1, &seed.sid3] {
+        auth_json(
+            auth,
+            (Method::GET, &format!("/namespaces/org-a/sign-ins/{sid}")),
+            Value::Null,
+            Some(token(person)?),
+            StatusCode::OK,
+        )
+        .await?;
+    }
+    for sid in [&seed.sid0, &seed.sid1] {
+        disconnect_sign_in_ok(auth, token(person)?, sid).await?;
+    }
+    for (client, tok) in [(&seed.c0, &seed.s0), (&seed.c1, &seed.s1)] {
+        let ended = auth_json(
+            auth,
+            (Method::GET, "/namespaces/org-a/session-start"),
+            Value::Null,
+            Some(token(tok)?),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        assert_eq!(ended["code"], "agent_sign_in.ended");
+        assert_eq!(ended["exit_code"], 3);
+        assert_refresh_invalid_grant(auth, client, tok).await?;
+    }
+    let ids = paginate_sign_ins_limit_two(auth, token(person)?).await?;
+    assert_eq!(
+        ids,
+        vec![
+            seed.sid0.clone(),
+            seed.sid1.clone(),
+            seed.sid2.clone(),
+            seed.sid3.clone(),
+            seed.sid4.clone(),
+            seed.sid5.clone(),
+        ]
+    );
+    assert_embedded_agent_sign_ins(
+        auth,
+        token(person)?,
+        &seed.alpha,
+        &[seed.sid1.as_str(), seed.sid4.as_str()],
+    )
+    .await?;
+    assert_embedded_agent_sign_ins(auth, token(person)?, &seed.beta, &[seed.sid3.as_str()]).await
+}
+
+async fn verify_past_window_cutoff(
+    auth: &lorebay_auth::AuthState,
+    clock: &super::helpers::SettableClock,
+    person: &Value,
+    seed: &RetentionWindowSeed,
+    (t0, window, beta_visibility): (SystemTime, Duration, BetaAgentVisibility),
+) -> Result<()> {
+    clock.set(t0 + window + Duration::from_millis(1));
+    let ids = paginate_sign_ins_limit_two(auth, token(person)?).await?;
+    assert_eq!(
+        ids,
+        vec![seed.sid2.clone(), seed.sid4.clone(), seed.sid5.clone()]
+    );
+    assert_expired_sign_ins_hidden_and_unauthorized(auth, person, seed).await?;
+    assert_boundary_s5_and_agents(auth, person, seed, beta_visibility).await
+}
+
+async fn assert_expired_sign_ins_hidden_and_unauthorized(
+    auth: &lorebay_auth::AuthState,
+    person: &Value,
+    seed: &RetentionWindowSeed,
+) -> Result<()> {
+    for expired in [&seed.sid0, &seed.sid1, &seed.sid3] {
+        let missing = auth_json(
+            auth,
+            (
+                Method::GET,
+                &format!("/namespaces/org-a/sign-ins/{expired}"),
+            ),
+            Value::Null,
+            Some(token(person)?),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        assert_eq!(
+            (missing["code"].as_str(), missing["exit_code"].as_u64()),
+            (Some("not_found.generic"), Some(4))
+        );
+        let fresh_dc = auth_json(
+            auth,
+            (
+                Method::POST,
+                &format!("/namespaces/org-a/sign-ins/{expired}/disconnect"),
+            ),
+            json!({"confirm": true}),
+            Some(token(person)?),
+            StatusCode::NOT_FOUND,
+        )
+        .await?;
+        assert_eq!(
+            (fresh_dc["code"].as_str(), fresh_dc["exit_code"].as_u64()),
+            (Some("not_found.generic"), Some(4))
+        );
+    }
+    for expired_tok in [&seed.s0, &seed.s1, &seed.s3] {
+        for path in [
+            "/namespaces/org-a/session-start",
+            "/namespaces/org-a/people",
+        ] {
+            let unauth = auth_json(
+                auth,
+                (Method::GET, path),
+                Value::Null,
+                Some(token(expired_tok)?),
+                StatusCode::UNAUTHORIZED,
+            )
+            .await?;
+            assert_eq!(
+                (unauth["code"].as_str(), unauth["exit_code"].as_u64()),
+                (Some("auth.unauthorized"), Some(3))
+            );
+        }
+    }
+    assert_refresh_invalid_grant(auth, &seed.c0, &seed.s0).await?;
+    assert_refresh_invalid_grant(auth, &seed.c1, &seed.s1).await?;
+    assert_refresh_invalid_grant(auth, &seed.c3, &seed.s3).await
+}
+
+async fn assert_embedded_agent_sign_ins(
+    auth: &lorebay_auth::AuthState,
+    tok: &str,
+    agent_id: &str,
+    expected: &[&str],
+) -> Result<()> {
+    let expected: Vec<String> = expected.iter().map(|s| (*s).to_owned()).collect();
+    assert_eq!(agent_sign_in_ids(auth, tok, agent_id).await?, expected);
+    let listed = auth_json(
+        auth,
+        (Method::GET, "/namespaces/org-a/agents"),
+        Value::Null,
+        Some(tok),
+        StatusCode::OK,
+    )
+    .await?;
+    let entry = listed["items"]
+        .as_array()
+        .context("list_agents items")?
+        .iter()
+        .find(|row| row["id"] == agent_id)
+        .context("agent missing from list_agents")?;
+    let embedded: Vec<String> = entry["sign_ins"]
+        .as_array()
+        .context("list_agents sign_ins")?
+        .iter()
+        .filter_map(|row| row["id"].as_str().map(ToOwned::to_owned))
+        .collect();
+    assert_eq!(embedded, expected);
+    Ok(())
+}
+
+async fn agent_sign_in_ids(
+    auth: &lorebay_auth::AuthState,
+    tok: &str,
+    agent_id: &str,
+) -> Result<Vec<String>> {
+    let path = format!("/namespaces/org-a/agents/{agent_id}");
+    let body = auth_json(
+        auth,
+        (Method::GET, &path),
+        Value::Null,
+        Some(tok),
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(body["sign_ins"]
+        .as_array()
+        .context("sign_ins")?
+        .iter()
+        .filter_map(|row| row["id"].as_str().map(ToOwned::to_owned))
+        .collect())
+}
+
+async fn assert_boundary_s5_and_agents(
+    auth: &lorebay_auth::AuthState,
+    person: &Value,
+    seed: &RetentionWindowSeed,
+    beta_visibility: BetaAgentVisibility,
+) -> Result<()> {
+    let sid5_path = format!("/namespaces/org-a/sign-ins/{}", seed.sid5);
+    auth_json(
+        auth,
+        (Method::GET, &sid5_path),
+        Value::Null,
+        Some(token(person)?),
+        StatusCode::OK,
+    )
+    .await?;
+    let s5_ended = auth_json(
+        auth,
+        (Method::GET, "/namespaces/org-a/session-start"),
+        Value::Null,
+        Some(token(&seed.s5)?),
+        StatusCode::UNAUTHORIZED,
+    )
+    .await?;
+    assert_eq!(s5_ended["code"], "agent_sign_in.ended");
+    assert_eq!(s5_ended["exit_code"], 3);
+    assert_refresh_invalid_grant(auth, &seed.c5, &seed.s5).await?;
+    assert!(
+        start(auth, token(&seed.s4)?, "")
+            .await?
+            .get("agent")
+            .is_some()
+    );
+    assert_embedded_agent_sign_ins(auth, token(person)?, &seed.alpha, &[seed.sid4.as_str()])
+        .await?;
+    assert_eq!(
+        agent_sign_in_ids(auth, token(person)?, &seed.beta).await?,
+        Vec::<String>::new()
+    );
+    match beta_visibility {
+        BetaAgentVisibility::ListedWithEmptySignIns => {
+            assert_embedded_agent_sign_ins(auth, token(person)?, &seed.beta, &[]).await
+        }
+        BetaAgentVisibility::Hidden => {
+            let listed = auth_json(
+                auth,
+                (Method::GET, "/namespaces/org-a/agents"),
+                Value::Null,
+                Some(token(person)?),
+                StatusCode::OK,
+            )
+            .await?;
+            assert!(
+                listed["items"]
+                    .as_array()
+                    .context("list_agents items")?
+                    .iter()
+                    .all(|row| row["id"] != seed.beta)
+            );
+            Ok(())
+        }
+    }
+}
+
+async fn setup_retention_org_with_window(
+    db: &super::helpers::TestDatabase,
+    org_id: Uuid,
+    slug: &str,
+    window: Duration,
+) -> Result<(AuthHarness, lorebay_auth::AuthState)> {
+    let mut harness = AuthHarness::new(db).await?;
+    harness
+        .configure_with_timers(
+            long_lived_auth_config(),
+            super::helpers::timers_with_retention(window),
+            harness.store.clone(),
+            Vec::new(),
+        )
+        .await?;
+    harness.create_org(org_id, slug).await?;
+    let (auth, _) = harness.apply_org(org_id, slug, &["alice"]).await?;
+    Ok((harness, auth))
+}
+
+async fn assert_refresh_invalid_grant(
+    auth: &lorebay_auth::AuthState,
+    client: &str,
+    tokens: &Value,
+) -> Result<()> {
+    let refresh = tokens["refresh_token"]
+        .as_str()
+        .context("missing refresh_token")?;
+    let refused = response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            "/oauth/token",
+            json!({"grant_type": "refresh_token", "client_id": client, "refresh_token": refresh}),
+            None,
+        )
+        .await?,
+        StatusCode::BAD_REQUEST,
+    )
+    .await?;
+    assert_eq!(refused["error"], "invalid_grant");
+    Ok(())
+}
+
+async fn paginate_sign_ins_limit_two(
+    auth: &lorebay_auth::AuthState,
+    bearer: &str,
+) -> Result<Vec<String>> {
+    let mut collected = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let path = match &cursor {
+            Some(c) => format!("/namespaces/org-a/sign-ins?limit=2&cursor={c}"),
+            None => "/namespaces/org-a/sign-ins?limit=2".to_owned(),
+        };
+        let page = response_json(
+            auth_request(auth, Method::GET, &path, Value::Null, Some(bearer)).await?,
+            StatusCode::OK,
+        )
+        .await?;
+        let items = page["items"].as_array().context("sign-in page items")?;
+        if let Some(next) = page["next_cursor"].as_str() {
+            assert_eq!(items.len(), 2, "cursor page before last must stay full");
+            cursor = Some(next.to_owned());
+        } else {
+            cursor = None;
+        }
+        for item in items {
+            collected.push(item["id"].as_str().context("sign-in item id")?.to_owned());
+        }
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let mut sorted = collected.clone();
+    sorted.sort();
+    assert_eq!(
+        collected, sorted,
+        "sign-ins must paginate in ascending ID order"
+    );
+    Ok(collected)
+}
+
+#[tokio::test]
+async fn disconnect_sign_in_idempotency_replays_and_refusals() -> Result<()> {
+    with_database(async |db| {
+        let mut harness = AuthHarness::new(db).await?;
+        let timers = super::helpers::timers_with_retention(Duration::from_secs(3_600));
+        harness
+            .configure_with_timers(
+                long_lived_auth_config(),
+                timers,
+                harness.store.clone(),
+                Vec::new(),
+            )
+            .await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice", "bob"]).await?;
+        let t0 = aligned_now()?;
+        harness.clock.set(t0);
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let (sid1, alpha) = setup_shared_alpha_for_idempotency(&auth, &alice).await?;
+        verify_disconnect_replay_phases(&harness, &auth, (&alice, &bob), (&sid1, &alpha), t0).await
+    })
+    .await
+}
+
+async fn setup_shared_alpha_for_idempotency(
+    auth: &lorebay_auth::AuthState,
+    alice: &Value,
+) -> Result<(String, String)> {
+    let owner = token_caller(auth, token(alice)?, "org-a").await?;
+    create_space_as_owner(
+        &auth.library,
+        &owner,
+        NewSpace::new("Team".into(), "Idempotent disconnect".into(), None)?,
+    )
+    .await?;
+    let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
+    let (_, s1) = connect_client_for_retention(auth, token(alice)?, "Idem Shared").await?;
+    let (_, s2) = connect_client_for_retention(auth, token(alice)?, "Idem Shared").await?;
+    let alpha_join = join(
+        auth,
+        token(&s1)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Alpha",
+        StatusCode::OK,
+    )
+    .await?;
+    let alpha = alpha_join["agent"]["id"]
+        .as_str()
+        .context("alpha")?
+        .to_owned();
+    handoff_connect_existing_agent(auth, (&prompt, &s2), &alpha).await?;
+    Ok((token_sid(&s1)?.to_string(), alpha))
+}
+
+async fn post_keyed_json(
+    auth: &lorebay_auth::AuthState,
+    path: &str,
+    body: Value,
+    (bearer, key): (&str, &str),
+    status: StatusCode,
+) -> Result<Value> {
+    let headers = [("idempotency-key", key)];
+    response_json(
+        auth_request_with_headers(auth, (Method::POST, path), body, Some(bearer), &headers).await?,
+        status,
+    )
+    .await
+}
+
+async fn verify_disconnect_replay_phases(
+    harness: &AuthHarness,
+    auth: &lorebay_auth::AuthState,
+    (alice, bob): (&Value, &Value),
+    (sid1, alpha): (&str, &str),
+    t0: SystemTime,
+) -> Result<()> {
+    let path = format!("/namespaces/org-a/sign-ins/{sid1}/disconnect");
+    let replay_key = Uuid::now_v7().to_string();
+    let confirm = json!({"confirm": true});
+    let first = post_keyed_json(
+        auth,
+        &path,
+        confirm.clone(),
+        (token(alice)?, &replay_key),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(first["outcome"], "done");
+    let within_window = post_keyed_json(
+        auth,
+        &path,
+        confirm.clone(),
+        (token(alice)?, &replay_key),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(within_window["outcome"], "done");
+    assert_eq!(within_window["agents"][0]["id"], alpha);
+    let mismatch = post_keyed_json(
+        auth,
+        &path,
+        json!({"confirm": false}),
+        (token(alice)?, &replay_key),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await?;
+    assert_eq!(mismatch["code"], "idempotency.key_reused");
+    let bob_refused = post_keyed_json(
+        auth,
+        &path,
+        confirm.clone(),
+        (token(bob)?, &replay_key),
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    assert_eq!(bob_refused["code"], "not_found.generic");
+    harness
+        .clock
+        .set(t0 + Duration::from_secs(3_600) + Duration::from_millis(1));
+    assert_replay_around_sweep((harness, auth), alice, (sid1, alpha), (&path, &replay_key)).await?;
+    verify_removed_alice_disconnect_refused(harness, auth, alice, &path, &replay_key).await
+}
+
+async fn assert_replay_around_sweep(
+    (harness, auth): (&AuthHarness, &lorebay_auth::AuthState),
+    alice: &Value,
+    (sid1, alpha): (&str, &str),
+    (path, replay_key): (&str, &str),
+) -> Result<()> {
+    let confirm = json!({"confirm": true});
+    let pre_sweep = post_keyed_json(
+        auth,
+        path,
+        confirm.clone(),
+        (token(alice)?, replay_key),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(pre_sweep["agents"][0]["id"], alpha);
+    let fresh_key = Uuid::now_v7().to_string();
+    let fresh = post_keyed_json(
+        auth,
+        path,
+        confirm.clone(),
+        (token(alice)?, &fresh_key),
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    assert_eq!(fresh["code"], "not_found.generic");
+    sweep_auth_retention(
+        harness,
+        auth,
+        "org-a",
+        Duration::from_secs(3_600),
+        (alice, sid1),
+    )
+    .await?;
+    let post_sweep = post_keyed_json(
+        auth,
+        path,
+        confirm,
+        (token(alice)?, replay_key),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(post_sweep["outcome"], "done");
+    assert_eq!(post_sweep["agents"][0]["id"], alpha);
+    Ok(())
+}
+
+async fn verify_removed_alice_disconnect_refused(
+    harness: &AuthHarness,
+    auth: &lorebay_auth::AuthState,
+    alice: &Value,
+    path: &str,
+    replay_key: &str,
+) -> Result<()> {
+    let alice_person = harness
+        .people_in(auth.org_tenant.get().context("org")?)
+        .await?
+        .into_iter()
+        .find(|p| p.username == "alice")
+        .context("alice")?
+        .id;
+    let org_id = auth.org_tenant.get().context("org")?.to_owned();
+    auth.library
+        .run_write(async |write| remove_person(write, &org_id, &alice_person).await)
+        .await?;
+    let removed = auth_request_with_headers(
+        auth,
+        (Method::POST, path),
+        json!({"confirm": true}),
+        Some(token(alice)?),
+        &[("idempotency-key", replay_key)],
+    )
+    .await?;
+    assert!(matches!(
+        removed.status(),
+        StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND
+    ));
+    Ok(())
+}
+
+async fn sweep_auth_retention(
+    harness: &AuthHarness,
+    auth: &lorebay_auth::AuthState,
+    org: &str,
+    window: Duration,
+    (bearer, deleted_sid): (&Value, &str),
+) -> Result<()> {
+    let leases: Arc<dyn lorebay_jobs::JobLeases> =
+        Arc::new(lorebay_jobs::InProcessLeases::default());
+    let runner = JobRunner::start(
+        lorebay_jobs::RunnerSettings::builder()
+            .database(auth.database.clone())
+            .leases(leases)
+            .roles(vec![lorebay_jobs::ProcessRole::Work])
+            .parts(harness.parts.clone())
+            .build(),
+        jobs(
+            lorebay_auth::retention_rules(&auth.config, window),
+            harness.clock.clone(),
+        ),
+    )
+    .await?;
+    let mut widened = auth.clone();
+    widened.agent_timers.retention = Duration::from_secs(3_650 * 86_400);
+    let path = format!("/namespaces/{org}/sign-ins/{deleted_sid}");
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let response = auth_request(
+                &widened,
+                Method::GET,
+                &path,
+                Value::Null,
+                Some(token(bearer)?),
+            )
+            .await?;
+            if response.status() == StatusCode::NOT_FOUND {
+                return Ok::<(), anyhow::Error>(());
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+    runner.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn retention_isolates_agent_and_browser_fixed_windows() -> Result<()> {
+    with_database(async |db| verify_short_sign_in_keeps_thirty_day_agent(db).await).await?;
+    with_database(async |db| verify_long_sign_in_sweeps_thirty_day_browser_session(db).await).await
+}
+
+async fn verify_short_sign_in_keeps_thirty_day_agent(
+    db: &super::helpers::TestDatabase,
+) -> Result<()> {
+    let one_hour = Duration::from_secs(3_600);
+    let (harness, auth) =
+        setup_retention_org_with_window(db, past_org_id(1), "org-a", one_hour).await?;
+    let t0 = aligned_now()?;
+    harness.clock.set(t0);
+    let person = cli_sign_in(&auth, "alice").await?;
+    let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+    create_space_as_owner(
+        &auth.library,
+        &owner,
+        NewSpace::new("Team".into(), "Isolation".into(), None)?,
+    )
+    .await?;
+    let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
+    let (_, s1) = connect_client_for_retention(&auth, token(&person)?, "Iso Short").await?;
+    let sid1 = token_sid(&s1)?.to_string();
+    let alpha = join_agent_id(&auth, &prompt, &s1, "IsoAgent").await?;
+    disconnect_agent_ok(&auth, token(&person)?, &alpha).await?;
+    harness.clock.set(t0 + Duration::from_secs(7_200));
+    sweep_auth_retention(&harness, &auth, "org-a", one_hour, (&person, &sid1)).await?;
+    assert_agent_kept_then_expired(&harness, &auth, &person, &alpha, t0).await
+}
+
+async fn assert_agent_kept_then_expired(
+    harness: &AuthHarness,
+    auth: &lorebay_auth::AuthState,
+    person: &Value,
+    alpha: &str,
+    t0: SystemTime,
+) -> Result<()> {
+    auth_json(
+        auth,
+        (Method::GET, &format!("/namespaces/org-a/agents/{alpha}")),
+        Value::Null,
+        Some(token(person)?),
+        StatusCode::OK,
+    )
+    .await?;
+    let kept = auth_json(
+        auth,
+        (Method::GET, "/namespaces/org-a/agents"),
+        Value::Null,
+        Some(token(person)?),
+        StatusCode::OK,
+    )
+    .await?;
+    assert!(
+        kept["items"]
+            .as_array()
+            .context("agents")?
+            .iter()
+            .any(|row| row["id"] == alpha)
+    );
+    harness
+        .clock
+        .set(t0 + Duration::from_secs(30 * 86_400) + Duration::from_millis(1));
+    let hidden = auth_json(
+        auth,
+        (Method::GET, "/namespaces/org-a/agents"),
+        Value::Null,
+        Some(token(person)?),
+        StatusCode::OK,
+    )
+    .await?;
+    assert!(hidden["items"].as_array().context("agents")?.is_empty());
+    Ok(())
+}
+
+async fn verify_long_sign_in_sweeps_thirty_day_browser_session(
+    db: &super::helpers::TestDatabase,
+) -> Result<()> {
+    let ninety_days = Duration::from_secs(90 * 86_400);
+    let (harness, auth) =
+        setup_retention_org_with_window(db, past_org_id(2), "org-b", ninety_days).await?;
+    let rules = lorebay_auth::retention_rules(&auth.config, ninety_days);
+    let session_rule = rules
+        .iter()
+        .find(|rule| rule.table == "session" && rule.age_column == "ended_at")
+        .context("session retention rule")?;
+    assert_eq!(session_rule.window, Duration::from_secs(30 * 86_400));
+    let sign_in_rule = rules
+        .iter()
+        .find(|rule| rule.table == "agent_sign_in")
+        .context("agent_sign_in retention rule")?;
+    assert_eq!(sign_in_rule.window, ninety_days);
+    let t0 = aligned_now()?;
+    harness.clock.set(t0 - Duration::from_secs(60 * 86_400));
+    let person = cli_sign_in(&auth, "alice").await?;
+    let (_, old_tok) = connect_client_for_retention(&auth, token(&person)?, "Iso Old").await?;
+    let sid_old = token_sid(&old_tok)?.to_string();
+    disconnect_in_org(&auth, "org-b", token(&person)?, &sid_old).await?;
+    harness.clock.set(t0);
+    let person = cli_sign_in(&auth, "alice").await?;
+    let browser = create_browser_session(&auth, "alice").await?;
+    auth_json(
+        &auth,
+        (Method::DELETE, "/sign-in"),
+        Value::Null,
+        Some(token(&browser)?),
+        StatusCode::OK,
+    )
+    .await?;
+    let (_, agent_tok) = connect_client_for_retention(&auth, token(&person)?, "Iso Long").await?;
+    let sid = token_sid(&agent_tok)?.to_string();
+    disconnect_in_org(&auth, "org-b", token(&person)?, &sid).await?;
+    harness.clock.set(t0 + Duration::from_secs(31 * 86_400));
+    sweep_auth_retention(&harness, &auth, "org-b", ninety_days, (&person, &sid_old)).await?;
+    auth_json(
+        &auth,
+        (Method::GET, &format!("/namespaces/org-b/sign-ins/{sid}")),
+        Value::Null,
+        Some(token(&person)?),
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn handoff_pre_sweep_hides_expired_tool_and_replay_enforces_policy_and_cancel_key()
+-> Result<()> {
+    with_database(async |db| verify_handoff_pre_sweep_expired_tool_omitted(db).await).await?;
+    with_database(async |db| verify_handoff_replay_policy_and_refused_cancel_key(db).await).await
+}
+
+async fn verify_handoff_pre_sweep_expired_tool_omitted(
+    db: &super::helpers::TestDatabase,
+) -> Result<()> {
+    let one_hour = Duration::from_secs(3_600);
+    let (harness, auth) =
+        setup_retention_org_with_window(db, past_org_id(1), "org-a", one_hour).await?;
+    let t0 = aligned_now()?;
+    harness.clock.set(t0);
+    let person = cli_sign_in(&auth, "alice").await?;
+    let browser = create_browser_session(&auth, "alice").await?;
+    let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+    create_space_as_owner(
+        &auth.library,
+        &owner,
+        NewSpace::new("Team".into(), "PreSweep".into(), None)?,
+    )
+    .await?;
+    let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
+    let (_client, s1) =
+        connect_client_for_retention(&auth, token(&person)?, "PreSweepTool").await?;
+    let alpha = join_agent_id(&auth, &prompt, &s1, "Alpha").await?;
+    disconnect_agent_ok(&auth, token(&person)?, &alpha).await?;
+    harness.clock.set(t0 + one_hour + Duration::from_millis(1));
+    let (_, s2) = connect_client_for_retention(&auth, token(&person)?, "PreSweepTool").await?;
+    join(
+        &auth,
+        token(&s2)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Alpha",
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    let waiting = join(
+        &auth,
+        token(&s2)?,
+        (&prompt.space.id, &prompt.join_code),
+        "Alpha",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let (_, req, details) = read_hand_off(&auth, token(&browser)?, &waiting).await?;
+    assert_eq!(details["kind"], "second_sign_in");
+    assert_eq!(details["agent"]["id"], alpha);
+    assert!(
+        details.get("sign_in").is_none(),
+        "expired prior tool must not be shown before sweep: {details}"
+    );
+    let confirmed = auth_json(
+        &auth,
+        (Method::POST, "/namespaces/org-a/sign-ins"),
+        json!({"request": req, "decision": "connect", "agent": alpha, "name": "Alpha", "posts": false}),
+        Some(token(&browser)?),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(confirmed["join"]["agent"]["id"], alpha);
+    Ok(())
+}
+
+async fn verify_handoff_replay_policy_and_refused_cancel_key(
+    db: &super::helpers::TestDatabase,
+) -> Result<()> {
+    let harness = AuthHarness::new(db).await?;
+    let org = past_org_id(1);
+    harness.create_org(org, "org-a").await?;
+    let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+    let person = cli_sign_in(&auth, "alice").await?;
+    let browser = create_browser_session(&auth, "alice").await?;
+    let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+    create_space_as_owner(
+        &auth.library,
+        &owner,
+        NewSpace::new("Team".into(), "PolicyReplay".into(), None)?,
+    )
+    .await?;
+    let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
+    let s1 = connection(&auth, token(&person)?, "PolicyTool").await?;
+    let sid1 = token_sid(&s1)?.to_string();
+    let alpha = join_agent_id(&auth, &prompt, &s1, "Alpha").await?;
+    let (_, req1) = pending_hand_off(&auth, &browser, &s1, &prompt, "Beta").await?;
+    let pending_cancel = pending_hand_off(&auth, &browser, &s1, &prompt, "Gamma").await?;
+    let pending_refused = pending_hand_off(&auth, &browser, &s1, &prompt, "Delta").await?;
+    let pending_reuse = pending_hand_off(&auth, &browser, &s1, &prompt, "Epsilon").await?;
+    let pending_unkeyed = pending_hand_off(&auth, &browser, &s1, &prompt, "Zeta").await?;
+    let refused_auth =
+        verify_handoff_replay_policy(&harness, &auth, &browser, (&req1, &alpha)).await?;
+    verify_refused_policy_cancel(
+        (&harness, &refused_auth),
+        &browser,
+        pending_cancel,
+        &alpha,
+        (&owner.person_id, &sid1),
+    )
+    .await?;
+    verify_refused_policy_connect_leaves_key_free(
+        &refused_auth,
+        &browser,
+        (pending_refused, pending_reuse),
+        &alpha,
+    )
+    .await?;
+    verify_unkeyed_cancel_attribution(
+        (&harness, &auth),
+        &browser,
+        pending_unkeyed,
+        &alpha,
+        (&owner.person_id, &sid1),
+    )
+    .await
+}
+
+async fn verify_handoff_replay_policy(
+    harness: &AuthHarness,
+    auth: &lorebay_auth::AuthState,
+    browser: &Value,
+    (req1, alpha): (&str, &str),
+) -> Result<lorebay_auth::AuthState> {
+    let k_connect = Uuid::now_v7().to_string();
+    let ok = post_keyed_json(
+        auth,
+        "/namespaces/org-a/sign-ins",
+        json!({"request": req1, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}),
+        (token(browser)?, &k_connect),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(ok["join"]["outcome"], "done");
+    let entitlement_only = harness.with_entitlements(auth, Arc::new(JoinLimit))?;
+    harness.take_records();
+    let no_second_charge = post_keyed_json(
+        &entitlement_only,
+        "/namespaces/org-a/sign-ins",
+        json!({"request": req1, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}),
+        (token(browser)?, &k_connect),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(no_second_charge["join"]["outcome"], "done");
+    let refused_auth = harness.with_policy(auth, Arc::new(JoinLimit))?;
+    let replay_refused = post_keyed_json(
+        &refused_auth,
+        "/namespaces/org-a/sign-ins",
+        json!({"request": req1, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}),
+        (token(browser)?, &k_connect),
+        StatusCode::PAYMENT_REQUIRED,
+    )
+    .await?;
+    assert_eq!(replay_refused["code"], "test.join_limit");
+    assert!(
+        !harness
+            .take_records()
+            .into_iter()
+            .flatten()
+            .any(|r| r.operation == WriteOperation::JoinSpace)
+    );
+    Ok(refused_auth)
+}
+
+async fn pending_hand_off(
+    auth: &lorebay_auth::AuthState,
+    browser: &Value,
+    s1: &Value,
+    prompt: &SpaceJoinPrompt,
+    name: &str,
+) -> Result<(String, String)> {
+    let waiting = join(
+        auth,
+        token(s1)?,
+        (&prompt.space.id, &prompt.join_code),
+        name,
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let (short_link, request, _) = read_hand_off(auth, token(browser)?, &waiting).await?;
+    Ok((short_link, request))
+}
+
+fn assert_single_attributed_cancel_record(
+    harness: &AuthHarness,
+    person_id: &str,
+    sign_in_id: &str,
+) -> Result<()> {
+    let records: Vec<_> = harness
+        .take_records()
+        .into_iter()
+        .flatten()
+        .filter(|record| record.operation == WriteOperation::JoinSpace)
+        .collect();
+    assert_eq!(
+        records.len(),
+        1,
+        "fresh cancel must emit one JoinSpace record: {records:?}"
+    );
+    let caller = records[0]
+        .caller
+        .as_ref()
+        .context("fresh cancel must preserve verified caller")?;
+    assert_eq!(caller.person_id, person_id);
+    assert_eq!(caller.agent_sign_in_id.as_deref(), Some(sign_in_id));
+    Ok(())
+}
+
+async fn verify_refused_policy_cancel(
+    (harness, refused_auth): (&AuthHarness, &lorebay_auth::AuthState),
+    browser: &Value,
+    (_short_cancel, req_cancel): (String, String),
+    alpha: &str,
+    (person_id, sign_in_id): (&str, &str),
+) -> Result<()> {
+    harness.take_records();
+    let k_cancel = Uuid::now_v7().to_string();
+    let canceled = post_keyed_json(
+        refused_auth,
+        "/namespaces/org-a/sign-ins",
+        json!({"request": req_cancel, "decision": "cancel", "agent": alpha, "name": "Gamma"}),
+        (token(browser)?, &k_cancel),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(canceled["join"]["outcome"], "canceled");
+    assert_single_attributed_cancel_record(harness, person_id, sign_in_id)?;
+    let cancel_replay = post_keyed_json(
+        refused_auth,
+        "/namespaces/org-a/sign-ins",
+        json!({"request": req_cancel, "decision": "cancel", "agent": alpha, "name": "Gamma"}),
+        (token(browser)?, &k_cancel),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(cancel_replay["join"]["outcome"], "canceled");
+    assert!(
+        !harness
+            .take_records()
+            .into_iter()
+            .flatten()
+            .any(|r| r.operation == WriteOperation::JoinSpace)
+    );
+    let mismatch = post_keyed_json(
+        refused_auth,
+        "/namespaces/org-a/sign-ins",
+        json!({"request": req_cancel, "decision": "connect", "agent": alpha, "name": "Gamma", "posts": false}),
+        (token(browser)?, &k_cancel),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await?;
+    assert_eq!(mismatch["code"], "idempotency.key_reused");
+    Ok(())
+}
+
+async fn verify_unkeyed_cancel_attribution(
+    (harness, auth): (&AuthHarness, &lorebay_auth::AuthState),
+    browser: &Value,
+    (_short_cancel, req_cancel): (String, String),
+    alpha: &str,
+    (person_id, sign_in_id): (&str, &str),
+) -> Result<()> {
+    harness.take_records();
+    let canceled = auth_json(
+        auth,
+        (Method::POST, "/namespaces/org-a/sign-ins"),
+        json!({"request": req_cancel, "decision": "cancel", "agent": alpha, "name": "Zeta"}),
+        Some(token(browser)?),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(canceled["join"]["outcome"], "canceled");
+    assert_single_attributed_cancel_record(harness, person_id, sign_in_id)
+}
+
+async fn verify_refused_policy_connect_leaves_key_free(
+    refused_auth: &lorebay_auth::AuthState,
+    browser: &Value,
+    ((short_refused, req_refused), (_short_reuse, req_reuse)): ((String, String), (String, String)),
+    alpha: &str,
+) -> Result<()> {
+    let k_free = Uuid::now_v7().to_string();
+    let refused_connect = post_keyed_json(
+        refused_auth,
+        "/namespaces/org-a/sign-ins",
+        json!({"request": req_refused, "decision": "connect", "agent": alpha, "name": "Delta", "posts": false}),
+        (token(browser)?, &k_free),
+        StatusCode::PAYMENT_REQUIRED,
+    )
+    .await?;
+    assert_eq!(refused_connect["code"], "test.join_limit");
+    auth_json(
+        refused_auth,
+        (
+            Method::GET,
+            &format!("/namespaces/org-a/links/{short_refused}"),
+        ),
+        Value::Null,
+        Some(token(browser)?),
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    post_keyed_json(
+        refused_auth,
+        "/namespaces/org-a/sign-ins",
+        json!({"request": req_reuse, "decision": "cancel", "agent": alpha, "name": "Epsilon"}),
+        (token(browser)?, &k_free),
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
 }

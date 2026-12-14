@@ -5,6 +5,7 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use url::{Url, form_urlencoded};
+use uuid::Uuid;
 
 use crate::helpers::join_agent_in_namespace;
 use crate::helpers::{
@@ -1449,4 +1450,235 @@ pub(super) fn assert_permission_set(namespace: &Value, expected: &[&str]) {
     actual.sort_unstable();
     expected.sort_unstable();
     assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn create_sign_in_enforces_live_cap_idempotency_and_hourly_rate_limit() {
+    let server = Server::configured(|config| {
+        config["identity"]["agent_sign_in_limit"] = json!(1);
+        config["identity"]["agent_sign_in_rate_limit"] = json!(2);
+    })
+    .await;
+    let session = create_password_session_ok(&server, DEVICE_A).await;
+    let cli = server.tokens().await;
+    let c1 = server.register_client("CapOne").await;
+    let i1 = auth_payload(&server, &c1, "team");
+    let key = Uuid::now_v7().to_string();
+    let d1 = decision_with_key(
+        &server,
+        "team",
+        json!({"request": i1, "decision": "connect", "posts": false}),
+        Some(&session),
+        Some(&key),
+    )
+    .await;
+    assert_eq!(d1.status(), StatusCode::CREATED);
+    let b1 = d1.json::<Value>().await.unwrap();
+    let code1 = Url::parse(b1["redirect"].as_str().unwrap())
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .unwrap()
+        .1
+        .into_owned();
+    assert_eq!(
+        server.exchange_code(&c1, &code1).await.status(),
+        StatusCode::OK
+    );
+    assert_cap_blocked_and_key_replays(&server, &session, (&i1, &key)).await;
+    disconnect_first_sign_in(&server, &cli).await;
+    let c2 = server.register_client("CapTwo").await;
+    let i2 = auth_payload(&server, &c2, "team");
+    assert_eq!(
+        decision_with_key(
+            &server,
+            "team",
+            json!({"request": i2, "decision": "connect", "posts": false}),
+            Some(&session),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    let c3 = server.register_client("CapThree").await;
+    let i3 = auth_payload(&server, &c3, "team");
+    let rate_limited = decision_with_key(
+        &server,
+        "team",
+        json!({"request": i3, "decision": "connect", "posts": false}),
+        Some(&session),
+        None,
+    )
+    .await;
+    assert_429_too_many_connects(rate_limited, "2 tool connections this hour").await;
+    server.stop().await;
+}
+
+async fn assert_cap_blocked_and_key_replays(
+    server: &Server,
+    session: &Value,
+    (i1, key): (&Value, &str),
+) {
+    let c2 = server.register_client("CapBlocked").await;
+    let i2 = auth_payload(server, &c2, "team");
+    let blocked = decision_with_key(
+        server,
+        "team",
+        json!({"request": i2, "decision": "connect", "posts": false}),
+        Some(session),
+        None,
+    )
+    .await;
+    let prob_402 = assert_problem(
+        blocked,
+        StatusCode::PAYMENT_REQUIRED,
+        "agent_sign_in.too_many",
+    )
+    .await;
+    assert!(
+        prob_402["detail"]
+            .as_str()
+            .unwrap()
+            .contains("1 connected tool in Team"),
+        "{prob_402}"
+    );
+    let replay = decision_with_key(
+        server,
+        "team",
+        json!({"request": i1, "decision": "connect", "posts": false}),
+        Some(session),
+        Some(key),
+    )
+    .await;
+    assert_eq!(replay.status(), StatusCode::CREATED);
+    assert!(
+        replay
+            .json::<Value>()
+            .await
+            .unwrap()
+            .get("redirect")
+            .is_none()
+    );
+    let mismatch = decision_with_key(
+        server,
+        "team",
+        json!({"request": i1, "decision": "cancel"}),
+        Some(session),
+        Some(key),
+    )
+    .await;
+    assert_problem(
+        mismatch,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "idempotency.key_reused",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn authorization_rate_limit_shares_across_postgres_instances() {
+    let primary = Server::configured(|config| {
+        config["identity"]["agent_sign_in_limit"] = json!(50);
+        config["identity"]["agent_sign_in_rate_limit"] = json!(2);
+    })
+    .await;
+    let Some(peer) = primary
+        .start_shared_postgres(|config| {
+            config["identity"]["agent_sign_in_limit"] = json!(50);
+            config["identity"]["agent_sign_in_rate_limit"] = json!(2);
+        })
+        .await
+    else {
+        primary.stop().await;
+        return;
+    };
+    let s1 = create_password_session_ok(&primary, DEVICE_A).await;
+    let c1 = primary.register_client("SharedRate1").await;
+    assert_eq!(decision_with_key(&primary, "team", json!({"request": auth_payload(&primary, &c1, "team"), "decision": "connect", "posts": false}), Some(&s1), None).await.status(), StatusCode::CREATED);
+    let c2 = peer.register_client("SharedRate2").await;
+    assert_eq!(decision_with_key(&peer, "team", json!({"request": auth_payload(&peer, &c2, "team"), "decision": "connect", "posts": false}), Some(&s1), None).await.status(), StatusCode::CREATED);
+    let c3 = primary.register_client("SharedRate3").await;
+    let blocked = decision_with_key(&primary, "team", json!({"request": auth_payload(&primary, &c3, "team"), "decision": "connect", "posts": false}), Some(&s1), None).await;
+    assert_429_too_many_connects(blocked, "2 tool connections this hour").await;
+    peer.stop().await;
+    primary.stop().await;
+}
+
+fn auth_payload(server: &Server, client_id: &str, ns: &str) -> Value {
+    json!({
+        "client_id": client_id,
+        "redirect_uri": TOKEN_REDIRECT_URI,
+        "response_type": "code",
+        "code_challenge": CHALLENGE,
+        "code_challenge_method": "S256",
+        "resource": format!("{}/{ns}", server.mcp_resource)
+    })
+}
+
+async fn decision_with_key(
+    server: &Server,
+    namespace: &str,
+    body: Value,
+    session: Option<&Value>,
+    key: Option<&str>,
+) -> Response {
+    let mut request = server
+        .internal(
+            Method::POST,
+            &format!("/v1/namespaces/{namespace}/sign-ins"),
+            "127.0.0.1",
+        )
+        .json(&body);
+    if let Some(token) = session.and_then(|s| s["access_token"].as_str()) {
+        request = request.bearer_auth(token);
+    }
+    if let Some(key) = key {
+        request = request.header("idempotency-key", key);
+    }
+    request.send().await.unwrap()
+}
+
+async fn disconnect_first_sign_in(server: &Server, cli: &Value) {
+    let list = list_page(server, cli, &namespace_path("/sign-ins"), &[]).await;
+    let sid = list["items"][0]["id"].as_str().unwrap();
+    let dc = request(
+        server,
+        cli,
+        Method::POST,
+        &namespace_path(&format!("/sign-ins/{sid}/disconnect")),
+        json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(dc.status(), StatusCode::OK);
+}
+
+async fn assert_429_too_many_connects(response: Response, expected_phrase: &str) {
+    let retry_after_secs: i64 = response
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .expect("numeric retry-after header");
+    let body = assert_problem(
+        response,
+        StatusCode::TOO_MANY_REQUESTS,
+        "agent_sign_in.too_many_connects",
+    )
+    .await;
+    assert_eq!(body["exit_code"], 1);
+    let retry_at_str = body["retry_at"].as_str().expect("retry_at string");
+    let retry_at = chrono::DateTime::parse_from_rfc3339(retry_at_str)
+        .expect("valid RFC3339 retry_at")
+        .with_timezone(&chrono::Utc);
+    let remaining = (retry_at - chrono::Utc::now()).num_seconds();
+    assert!(
+        retry_after_secs >= remaining && retry_after_secs <= remaining + 5,
+        "retry-after {retry_after_secs}s vs remaining {remaining}s ({retry_at_str})"
+    );
+    assert_eq!(
+        body["detail"],
+        format!("You've started {expected_phrase}. Try again at {retry_at_str}."),
+        "{body}"
+    );
 }

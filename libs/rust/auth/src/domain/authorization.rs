@@ -1,8 +1,17 @@
+use chrono::{DateTime, Utc};
 use std::net::IpAddr;
+use std::num::NonZeroU32;
 use std::slice;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::task::spawn;
 use uuid::Uuid;
 
 use lorebay_core::{Person, Tenant, TenantError, VendorMark, tenants_by_id};
+use lorebay_http::{
+    ApiTime, AttemptLimit, Claim, Decision, FreshRun, IdempotencyError, KeyedWrite,
+    RateLimitReservation, RecordedOutcome, TransactionHit, claim_write,
+};
 use lorebay_types::{Secret, sha256_hex, unix_millis};
 use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseTransaction, Set, TransactionTrait};
 use thiserror::Error;
@@ -17,13 +26,14 @@ use super::{primary_key, random_id};
 use crate::AuthState;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::oauth_code::ActiveModel;
+use crate::rate_limit::AGENT_SIGN_IN_START_PREFIX;
 use crate::repository::OAuthClientRepository;
-use crate::repository::agent_sign_in::PostsSetBy;
+use crate::repository::agent_sign_in::{AgentSignInRepository, PostsSetBy};
 use crate::repository::oauth_code::OauthCodeRepository;
 
 pub(crate) const CLI_CLIENT_ID: &str = "lorebay-cli";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AuthorizationDecision {
     Approve,
     Decline,
@@ -40,6 +50,8 @@ pub(crate) enum AuthorizationError {
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
     #[error(transparent)]
+    Idempotency(#[from] IdempotencyError),
+    #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("Invalid authorization parameter")]
     InvalidParameter(&'static str),
@@ -51,6 +63,14 @@ pub(crate) enum AuthorizationError {
     PostsRequired,
     #[error(transparent)]
     Tenant(#[from] TenantError),
+    #[error("Too many tool connection starts")]
+    TooManyConnects {
+        limit: u32,
+        retry_after: Duration,
+        retry_at: ApiTime,
+    },
+    #[error("Too many connected tools")]
+    TooManySignIns { limit: u32, namespace: String },
     #[error("Unauthorized")]
     Unauthorized,
 }
@@ -138,12 +158,21 @@ pub(crate) async fn read_sign_in_request(
         .build())
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AuthorizationOutcome {
+    pub decision: AuthorizationDecision,
+    #[builder(default = None)]
+    pub redirect: Option<Secret<String>>,
+}
+
 pub(crate) async fn decide_authorization(
     state: &AuthState,
     caller: &VerifiedCaller,
     input: AuthorizationInput,
     decision: AuthorizationDecision,
-) -> Result<Secret<String>, AuthorizationError> {
+    keyed: Option<&KeyedWrite>,
+) -> Result<AuthorizationOutcome, AuthorizationError> {
     let caller = caller.person()?;
     let account_id = require_stored_id(&caller.account_id)?;
     let read = state.database.connection().begin().await?;
@@ -158,43 +187,236 @@ pub(crate) async fn decide_authorization(
         return Err(AuthorizationError::NotFound);
     }
     let transaction = state.database.begin_write().await?;
-    let link = lock_account_link(&transaction, account_id, &tenant_id).await?;
-    OAuthClientRepository::new(&transaction)
+    let outcome = run_authorization_write(
+        state,
+        &transaction,
+        (&caller.account_id, account_id, &tenant_id),
+        &input,
+        (decision, keyed),
+    )
+    .await;
+    match outcome {
+        Ok((result, reservation)) => {
+            commit_authorization_write(state, transaction, reservation).await?;
+            Ok(result)
+        }
+        Err(error) => {
+            let _ = transaction.rollback().await;
+            Err(error)
+        }
+    }
+}
+
+async fn commit_authorization_write(
+    state: &AuthState,
+    transaction: DatabaseTransaction,
+    reservation: Option<RateLimitReservation>,
+) -> Result<(), AuthorizationError> {
+    let Some(reservation) = reservation else {
+        return Ok(state.database.commit_write(transaction).await?);
+    };
+    let database = state.database.clone();
+    let rate_limits = Arc::clone(&state.identity.rate_limits);
+    // Commit and release share one spawned task so dropping the request future cannot leak a debit.
+    let commit = spawn(async move {
+        let outcome = database.commit_write(transaction).await;
+        if outcome.is_err() {
+            let _ = rate_limits.release_reservation(reservation).await;
+        }
+        outcome
+    })
+    .await
+    .map_err(|error| AuthorizationError::Internal(error.into()))?;
+    Ok(commit?)
+}
+
+async fn require_locked_linked_person(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    tenant_id: &str,
+) -> Result<(), AuthorizationError> {
+    let link = lock_account_link(transaction, account_id, tenant_id).await?;
+    active_linked_person(transaction, tenant_id, link)
+        .await?
+        .ok_or(AuthorizationError::Unauthorized)?;
+    Ok(())
+}
+
+async fn run_authorization_write(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    (account, account_id, tenant_id): (&str, Uuid, &str),
+    input: &AuthorizationInput,
+    (decision, keyed): (AuthorizationDecision, Option<&KeyedWrite>),
+) -> Result<(AuthorizationOutcome, Option<RateLimitReservation>), AuthorizationError> {
+    let run = match claim_authorization_write(transaction, keyed).await? {
+        AuthorizationClaim::Recorded(decision) => {
+            require_locked_linked_person(transaction, account_id, tenant_id).await?;
+            return Ok((
+                AuthorizationOutcome::builder().decision(decision).build(),
+                None,
+            ));
+        }
+        AuthorizationClaim::Fresh(run) => run,
+    };
+    require_locked_linked_person(transaction, account_id, tenant_id).await?;
+    OAuthClientRepository::new(transaction)
         .lock_client_id(&input.client_id)
         .await?;
-    let details = client_details(&transaction, &input).await?;
-    let response = match decision {
+    let details = client_details(transaction, input).await?;
+    let (status, response) = match decision {
         AuthorizationDecision::Approve => {
-            active_linked_person(&transaction, &tenant_id, link)
-                .await?
-                .ok_or(AuthorizationError::Unauthorized)?;
-            let oauth_client_id = details.oauth_client_id;
-            let (posts, posts_source) = match (input.posts, details.posts) {
-                (Some(posts), _) => (posts, PostsSetBy::Person),
-                (None, Some(posts)) => (posts, PostsSetBy::Tool),
-                (None, None) => return Err(AuthorizationError::PostsRequired),
-            };
-            let target = TargetAgent::builder()
-                .client_id(oauth_client_id)
-                .tenant_id(require_stored_id(&tenant_id)?)
-                .posts(posts)
-                .posts_source(posts_source)
-                .build();
+            let target =
+                approve_target(state, transaction, (account_id, tenant_id), input, details).await?;
             let code = issue_code(
-                &transaction,
-                &caller.account_id,
-                &input,
+                transaction,
+                account,
+                input,
                 target,
                 unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
             )
             .await?;
-            ("code", code)
+            (201_u16, ("code", code))
         }
-        AuthorizationDecision::Decline => ("error", Secret::from("access_denied".to_owned())),
+        AuthorizationDecision::Decline => {
+            (200_u16, ("error", Secret::from("access_denied".to_owned())))
+        }
     };
-    let redirect = redirect_url(&input, state.bases.api.as_str(), response)?;
-    state.database.commit_write(transaction).await?;
-    Ok(redirect)
+    let redirect = redirect_url(input, state.bases.api.as_str(), response)?;
+    if let Some(run) = run {
+        let outcome = RecordedOutcome {
+            status,
+            result_ids: Vec::new(),
+        };
+        run.record(transaction, &outcome).await?;
+    }
+    let reservation = if decision == AuthorizationDecision::Approve {
+        charge_sign_in_start(state, transaction, account).await?
+    } else {
+        None
+    };
+    Ok((
+        AuthorizationOutcome::builder()
+            .decision(decision)
+            .redirect(Some(redirect))
+            .build(),
+        reservation,
+    ))
+}
+
+enum AuthorizationClaim {
+    Fresh(Option<FreshRun>),
+    Recorded(AuthorizationDecision),
+}
+
+async fn claim_authorization_write(
+    transaction: &DatabaseTransaction,
+    keyed: Option<&KeyedWrite>,
+) -> Result<AuthorizationClaim, AuthorizationError> {
+    let Some(write) = keyed else {
+        return Ok(AuthorizationClaim::Fresh(None));
+    };
+    match claim_write(transaction, write).await? {
+        Claim::Fresh(run) => Ok(AuthorizationClaim::Fresh(Some(run))),
+        Claim::Recorded(outcome) => {
+            let decision = match outcome.status {
+                201 => AuthorizationDecision::Approve,
+                200 => AuthorizationDecision::Decline,
+                other => {
+                    return Err(AuthorizationError::Internal(anyhow::anyhow!(
+                        "invalid recorded authorization status {other}"
+                    )));
+                }
+            };
+            Ok(AuthorizationClaim::Recorded(decision))
+        }
+    }
+}
+
+async fn approve_target(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    (account_id, tenant_id): (Uuid, &str),
+    input: &AuthorizationInput,
+    details: AuthorizationDetails,
+) -> Result<TargetAgent, AuthorizationError> {
+    let (posts, posts_source) = match (input.posts, details.posts) {
+        (Some(posts), _) => (posts, PostsSetBy::Person),
+        (None, Some(posts)) => (posts, PostsSetBy::Tool),
+        (None, None) => return Err(AuthorizationError::PostsRequired),
+    };
+    let tenant_uuid = require_stored_id(tenant_id)?;
+    let live_count = AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .count_non_ended_for_account_tenant(account_id, tenant_uuid)
+        .await?;
+    if live_count >= u64::from(state.config.agent_sign_in_limit) {
+        let namespace = tenants_by_id(transaction, slice::from_ref(&tenant_id.to_owned()))
+            .await?
+            .remove(tenant_id)
+            .ok_or(AuthorizationError::InvalidTarget)?
+            .name;
+        return Err(AuthorizationError::TooManySignIns {
+            limit: state.config.agent_sign_in_limit,
+            namespace,
+        });
+    }
+    Ok(TargetAgent::builder()
+        .client_id(details.oauth_client_id)
+        .tenant_id(tenant_uuid)
+        .posts(posts)
+        .posts_source(posts_source)
+        .build())
+}
+
+const SIGN_IN_RATE_WINDOW: Duration = Duration::from_secs(3600);
+
+async fn charge_sign_in_start(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account: &str,
+) -> Result<Option<RateLimitReservation>, AuthorizationError> {
+    let attempts = NonZeroU32::new(state.config.agent_sign_in_rate_limit)
+        .ok_or_else(|| anyhow::anyhow!("identity.agent_sign_in_rate_limit must be positive"))?;
+    let key = state
+        .identity
+        .hash_key
+        .limiter_key(AGENT_SIGN_IN_START_PREFIX, account);
+    let limit = AttemptLimit::builder().attempts(attempts).build();
+    let hit = match state.identity.rate_limits.hit_in_transaction(
+        transaction,
+        key.as_str(),
+        SIGN_IN_RATE_WINDOW,
+        &limit,
+    ) {
+        Some(future) => future.await?,
+        None => TransactionHit::builder()
+            .decision(
+                state
+                    .identity
+                    .rate_limits
+                    .hit(key.as_str(), SIGN_IN_RATE_WINDOW, &limit)
+                    .await?,
+            )
+            .build(),
+    };
+    if let Decision::Limited { retry_after } = hit.decision {
+        if let Some(reservation) = hit.reservation {
+            let _ = state
+                .identity
+                .rate_limits
+                .release_reservation(reservation)
+                .await;
+        }
+        let retry_at = ApiTime(DateTime::<Utc>::from(state.clock.now() + retry_after));
+        return Err(AuthorizationError::TooManyConnects {
+            limit: state.config.agent_sign_in_rate_limit,
+            retry_after,
+            retry_at,
+        });
+    }
+    Ok(hit.reservation)
 }
 
 async fn resolve_authorized_tenant(

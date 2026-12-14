@@ -1,7 +1,9 @@
+use std::slice::from_ref;
+
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_core::TenantError;
+use lorebay_core::{TenantError, tenants_by_id};
 use lorebay_database::Database;
 use lorebay_types::{Clock, Secret, sha256_hex, unix_millis};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set, TransactionTrait};
@@ -9,7 +11,10 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::access::{AccessError, account_has_active_person, linked_person, lock_account_link};
+use super::access::{
+    AccessError, AgentTenantLock, account_has_active_person, linked_person, lock_account_link,
+    lock_agent_graph,
+};
 use super::device_sign_in::{DeviceError, exchange_device_code};
 use super::oauth_client::RegisteredClientMetadata;
 use super::person_sign_in::{
@@ -24,6 +29,7 @@ use crate::domain::stored::{stored_time, wire_time};
 use crate::entity::agent_sign_in::ActiveModel;
 use crate::entity::oauth_code::Model as Code;
 use crate::entity::{oauth_client, oauth_code};
+use crate::problem::too_many_sign_ins_sentence;
 use crate::repository::OAuthClientRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
@@ -65,6 +71,8 @@ pub(crate) enum TokenError {
     InvalidTarget,
     #[error(transparent)]
     Tenant(#[from] TenantError),
+    #[error("{0}")]
+    TooManySignIns(String),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -163,6 +171,26 @@ async fn exchange_code(
         return Err(TokenError::InvalidGrant);
     }
     active_account(&transaction, code.account_id, code.tenant_id).await?;
+    let live_count = AgentSignInRepository::builder()
+        .connection(&transaction)
+        .build()
+        .count_non_ended_for_account_tenant(code.account_id, code.tenant_id)
+        .await?;
+    if live_count >= u64::from(state.config.agent_sign_in_limit) {
+        let tenant_id = code.tenant_id.to_string();
+        let tenant_name = tenants_by_id(&transaction, from_ref(&tenant_id))
+            .await?
+            .remove(&tenant_id)
+            .ok_or(TokenError::InvalidGrant)?
+            .name;
+        let detail = too_many_sign_ins_sentence(state.config.agent_sign_in_limit, &tenant_name);
+        let mut model: oauth_code::ActiveModel = code.into();
+        model.exchanged_at = Set(Some(stored_time(now)?));
+        model.agent_sign_in_id = Set(None);
+        repository.update(model).await?;
+        database.commit_write(transaction).await?;
+        return Err(TokenError::TooManySignIns(detail));
+    }
     let (id, tokens) = create_agent(state, &transaction, &code, client, now).await?;
     let mut model: oauth_code::ActiveModel = code.into();
     model.exchanged_at = Set(Some(stored_time(now)?));
@@ -195,7 +223,18 @@ async fn lock_code(
         return Err(TokenError::InvalidGrant);
     }
     let tenant = discovered.tenant_id.to_string();
-    if let Err(error) = lock_account_link(transaction, discovered.account_id, &tenant).await {
+    let lock_result = if discovered.exchanged_at.is_none() {
+        lock_agent_graph(
+            transaction,
+            discovered.account_id,
+            &tenant,
+            AgentTenantLock::Write,
+        )
+        .await
+    } else {
+        lock_account_link(transaction, discovered.account_id, &tenant).await
+    };
+    if let Err(error) = lock_result {
         return Err(match error {
             AccessError::Tenant(TenantError::NotFound) if discovered.exchanged_at.is_some() => {
                 TokenError::InvalidGrant

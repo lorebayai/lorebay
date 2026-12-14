@@ -75,8 +75,8 @@ The device request lifetime and poll interval each accept 1..315360000 seconds.
 | `identity.registration_client_name_max_bytes`, `identity.registration_redirect_uri_max_bytes`, `identity.registration_body_limit_bytes` | `256`, `2048`, `65536` | Positive byte limits |
 | `identity.registration_redirect_uri_limit` | `4` | Positive URI count |
 | `identity.device_request_lifetime_seconds`, `identity.device_poll_interval_seconds` | `600`, `5` | Seconds; the interval is shorter than the lifetime |
-| `identity.device_rate_limit`, `identity.device_rate_window_seconds` | `10`, `60` | Positive attempts and window seconds |
-| `identity.device_verification_rate_limit`, `identity.device_verification_rate_window_seconds` | `10`, `60` | Positive attempts and window seconds |
+| `identity.device_rate_limit`, `identity.device_rate_window_seconds`, `identity.device_verification_rate_limit`, `identity.device_verification_rate_window_seconds` | `10`, `60`, `10`, `60` | Positive attempts and window seconds |
+| `identity.agent_sign_in_limit`, `identity.agent_sign_in_rate_limit` | `25`, `20` | Positive live sign-ins per tenant and hourly starts per account (invalid/omitted values default with diagnostics) |
 | `storage.key_file` | `<data_directory>/keys` | Private master-key JSON file |
 | `storage.root`, `storage.s3.*` | `lorebay`, unset | [Storage configuration](../../libs/rust/storage/README.md#configuration) |
 | `http.trusted_proxies` | `[]` | Trusted proxy addresses and CIDRs |
@@ -85,7 +85,7 @@ The device request lifetime and poll interval each accept 1..315360000 seconds.
 | `telemetry.otlp_endpoint`, `telemetry.export_interval_ms` | Unset, `10000` | Optional collector URL and positive export interval |
 | `notifier`, `notifications`, `previews`, `live` | Empty | Owning crate's configuration |
 | `credential_cleanup_interval_seconds` | `300` | Credential cleanup job interval in seconds |
-| `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days |
+| `timers.<name>` | `claim_lease=30m`, `quiet=4h`, `quiet_early=30m`, `request_reminder=4h`, `lapse=24h`, `digest=24h`, `sign_in_unused=45d`, `sign_in_disconnect=90d`, `sign_in_retention=30d`, `oauth_client_unused=7d` | Whole durations with `s`, `m`, `h` or `d`; 1 second to 3650 days (`sign_in_retention` defaults with diagnostics) |
 
 `LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment. Each
 process on a shared host needs distinct listener addresses. A changed org name

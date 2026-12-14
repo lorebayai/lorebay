@@ -122,7 +122,9 @@ impl Default for ServerConfig {
 impl ServerConfig {
     /// Loads defaults, JSON, dotenv and environment, then validates the resulting configuration.
     pub fn load(sources: &SectionSources) -> Result<Self, SectionsError> {
-        let config: Self = load_sections(sources)?;
+        let mut config: Self = load_sections(sources)?;
+        config.timers.record_omitted_defaults();
+        config.identity.record_omitted_defaults();
         config.validate()?;
         Ok(config)
     }

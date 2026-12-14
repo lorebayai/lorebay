@@ -77,6 +77,7 @@ pub(crate) struct CallerAccess<'a> {
     pub bases: &'a Bases,
     pub org_tenant: &'a OrgTenant,
     pub connection: &'a DatabaseConnection,
+    pub clock: &'a dyn Clock,
     pub agent_timers: &'a AgentSignInTimers,
     pub server_words: &'a ServerWords,
 }
@@ -94,7 +95,7 @@ impl Debug for CallerAccess<'_> {
 }
 
 /// Accepts tokens whose audiences include the Web API or MCP base, with browser sessions on Internal and only agent sign-ins on MCP.
-/// Requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, `AgentSignInTimers` and `OrgTenant` (or `Arc<Identity>`) in `Parts`.
+/// Requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, `Arc<dyn Clock>`, `AgentSignInTimers` and `OrgTenant` (or `Arc<Identity>`) in `Parts`.
 pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn CallerResolver>> {
     ensure!(
         matches!(surface, MCP_SURFACE | WEB_API_SURFACE),
@@ -123,6 +124,7 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
                     .get::<DatabaseConnection>()
                     .context("missing DatabaseConnection")?,
             )
+            .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
             .agent_timers(
                 parts
                     .get::<AgentSignInTimers>()
@@ -171,6 +173,7 @@ pub async fn verify_web_api_bearer(
         .bases(&state.bases)
         .org_tenant(&state.org_tenant)
         .connection(state.database.connection())
+        .clock(state.clock.as_ref())
         .agent_timers(&state.agent_timers)
         .server_words(&state.library.settings().server_words)
         .build();
@@ -274,6 +277,7 @@ struct SignInResolver {
     bases: Bases,
     org_tenant: OrgTenant,
     connection: DatabaseConnection,
+    clock: Arc<dyn Clock>,
     agent_timers: AgentSignInTimers,
     server_words: ServerWords,
     surface: Surface,
@@ -304,6 +308,7 @@ impl CallerResolver for SignInResolver {
                 .bases(&self.bases)
                 .org_tenant(&self.org_tenant)
                 .connection(&self.connection)
+                .clock(self.clock.as_ref())
                 .agent_timers(&self.agent_timers)
                 .server_words(&self.server_words)
                 .build();

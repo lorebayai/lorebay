@@ -87,6 +87,7 @@ where
             .bases(&state.bases)
             .org_tenant(&state.org_tenant)
             .connection(state.database.connection())
+            .clock(state.clock.as_ref())
             .agent_timers(&state.agent_timers)
             .server_words(&state.library.settings().server_words)
             .build();

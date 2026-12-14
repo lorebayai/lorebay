@@ -197,12 +197,13 @@ pub(super) async fn with_auth(
     .await
 }
 
-struct Mounted {
-    auth: AuthState,
+pub(super) struct Mounted {
+    pub(super) auth: AuthState,
     public: SocketAddr,
     internal: SocketAddr,
     parts: Parts,
-    accounts: BTreeMap<String, Uuid>,
+    pub(super) accounts: BTreeMap<String, Uuid>,
+    pub(super) map: RecordingAccountMap,
 }
 
 async fn with_mounted(
@@ -218,7 +219,17 @@ async fn with_mounted_with(
     routes: Vec<HostRoute>,
     run: impl AsyncFnOnce(Mounted) -> Result<()>,
 ) -> Result<()> {
-    let path = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    with_mounted_users(fixture, &["alice"], role, routes, run).await
+}
+
+pub(super) async fn with_mounted_users(
+    fixture: &Fixture,
+    usernames: &[&str],
+    role: ProcessRole,
+    routes: Vec<HostRoute>,
+    run: impl AsyncFnOnce(Mounted) -> Result<()>,
+) -> Result<()> {
+    let path = write_users_file(fixture.directory.path(), "users.json", usernames);
     let mut config = fixture.config.clone();
     config.users_file = Some(path);
     config.listen_address = "127.0.0.1:0".parse()?;
@@ -258,6 +269,7 @@ async fn with_mounted_with(
             internal,
             parts,
             accounts: map.accounts(),
+            map,
         })
         .await
     }
@@ -1871,7 +1883,11 @@ async fn credential_step_removing(
     let actor = auth.clone();
     let (method, path, body, token) = call;
     let is_oauth = path == "/oauth/token";
-    let link_mode = if path.ends_with("/disconnect") {
+    // First authorization_code exchange locks the account link FOR NO KEY UPDATE to serialize the live cap.
+    let is_first_code_exchange = is_oauth
+        && body.get("grant_type").and_then(Value::as_str) == Some("authorization_code")
+        && expected == StatusCode::OK;
+    let link_mode = if path.ends_with("/disconnect") || is_first_code_exchange {
         "FOR NO KEY UPDATE"
     } else {
         "FOR SHARE"

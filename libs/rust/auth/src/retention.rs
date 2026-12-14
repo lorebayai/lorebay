@@ -5,15 +5,48 @@ use lorebay_database::{RetentionChild, RetentionRule};
 use crate::Config;
 
 const DAY: Duration = Duration::from_secs(86_400);
+const AGENT_SIGN_IN_CHILDREN: &[RetentionChild] = &[
+    RetentionChild {
+        table: "consent_hand_off",
+        foreign_key: "agent_sign_in_id",
+        parent_key: "id",
+    },
+    RetentionChild {
+        table: "agent_session",
+        foreign_key: "agent_sign_in_id",
+        parent_key: "id",
+    },
+    RetentionChild {
+        table: "agent_sign_in_agent",
+        foreign_key: "agent_sign_in_id",
+        parent_key: "id",
+    },
+    RetentionChild {
+        table: "refresh_token_history",
+        foreign_key: "agent_sign_in_id",
+        parent_key: "id",
+    },
+    RetentionChild {
+        table: "oauth_code",
+        foreign_key: "agent_sign_in_id",
+        parent_key: "id",
+    },
+];
 const SESSION_HISTORY: &[RetentionChild] = &[RetentionChild {
     table: "refresh_token_history",
     foreign_key: "session_id",
     parent_key: "id",
 }];
 
-pub fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
+pub fn retention_rules(_config: &Config, sign_in_retention: Duration) -> Vec<RetentionRule> {
     // TODO(#434): retain the previous addresses of email changes.
     vec![
+        RetentionRule::builder()
+            .table("agent_sign_in")
+            .age_column("ended_at")
+            .window(sign_in_retention)
+            .children(AGENT_SIGN_IN_CHILDREN)
+            .build(),
         RetentionRule::builder()
             .table("session")
             .age_column("last_used_at")

@@ -204,7 +204,7 @@ pub(crate) async fn verify_agent(
         .ok_or(AccessError::Unauthorized)?;
     let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
     if sign_in.ended_at.is_some() || sign_in.end_reason.is_some() {
-        return Err(ended_sign_in_error(&transaction, &sign_in, timers, words).await?);
+        return Err(ended_sign_in_error(&transaction, &sign_in, timers, words, clock).await?);
     }
     if wire_time(sign_in.refresh_expires_at) <= now {
         return Err(AccessError::Unauthorized);
@@ -491,9 +491,14 @@ pub(crate) async fn ended_sign_in_error(
     sign_in: &agent_sign_in::Model,
     timers: &AgentSignInTimers,
     words: &ServerWords,
+    clock: &dyn Clock,
 ) -> Result<AccessError, AccessError> {
     const SECONDS_PER_DAY: u64 = 86_400;
 
+    let cutoff = timers.retention_cutoff(clock)?;
+    if sign_in.ended_at.is_some_and(|at| wire_time(at) < cutoff) {
+        return Ok(AccessError::Unauthorized);
+    }
     let reason = sign_in
         .end_reason
         .as_deref()

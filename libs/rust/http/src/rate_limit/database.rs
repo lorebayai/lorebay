@@ -13,7 +13,7 @@ use sea_orm::{
 
 use super::{Counter, check_wait, utc_time};
 use crate::entity::rate_limit::{ActiveModel, Column, Entity, Model};
-use crate::{AttemptLimit, Decision, RateLimitCapabilities, RateLimitStore};
+use crate::{AttemptLimit, Decision, RateLimitCapabilities, RateLimitStore, TransactionHit};
 
 /// Every process connected to the database sees the same counts and waits.
 #[derive(Clone)]
@@ -106,6 +106,19 @@ impl RateLimitStore for DatabaseRateLimitStore {
                 .await
                 .map_err(write_error)
         })
+    }
+
+    fn hit_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        key: &'a str,
+        window: Duration,
+        limit: &'a AttemptLimit,
+    ) -> Option<BoxFuture<'a, Result<TransactionHit>>> {
+        Some(Box::pin(async move {
+            let decision = self.count(transaction, key, window, limit).await?;
+            Ok(TransactionHit::builder().decision(decision).build())
+        }))
     }
 
     fn reset<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>> {

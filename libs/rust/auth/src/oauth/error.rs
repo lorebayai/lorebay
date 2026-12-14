@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::error::Error as StdError;
 
 use axum::Json;
@@ -50,6 +51,8 @@ pub(super) enum OAuthError {
     RateLimited(u64),
     #[error("{}", SERVER_TIMEOUT.title)]
     Timeout,
+    #[error("{0}")]
+    TooManySignIns(String),
     #[error("unsupported grant type")]
     UnsupportedGrantType,
 }
@@ -99,6 +102,7 @@ impl From<TokenError> for OAuthError {
             TokenError::Device(error) => error.into(),
             TokenError::InvalidGrant => Self::InvalidGrant,
             TokenError::InvalidTarget => Self::InvalidTarget,
+            TokenError::TooManySignIns(detail) => Self::TooManySignIns(detail),
             error => Self::internal(&error, "OAuth token operation failed"),
         }
     }
@@ -155,7 +159,19 @@ impl OAuthError {
         }
     }
 
-    fn details(&self) -> (StatusCode, &'static str, &'static str) {
+    fn details(&self) -> (StatusCode, &'static str, Cow<'_, str>) {
+        if let Self::TooManySignIns(detail) = self {
+            return (
+                StatusCode::BAD_REQUEST,
+                "invalid_grant",
+                Cow::Borrowed(detail.as_str()),
+            );
+        }
+        let (status, code, description) = self.static_details();
+        (status, code, Cow::Borrowed(description))
+    }
+
+    fn static_details(&self) -> (StatusCode, &'static str, &'static str) {
         match *self {
             Self::AccountDeleted => (
                 StatusCode::BAD_REQUEST,
@@ -203,12 +219,13 @@ impl OAuthError {
             ),
             Self::NotFound => (StatusCode::NOT_FOUND, "not_found.generic", "Not found"),
             Self::RateLimited(_) => registration_rate_limit_details(),
+            Self::Timeout => timeout_details(),
+            Self::TooManySignIns(_) => invalid_grant_details(),
             Self::UnsupportedGrantType => (
                 StatusCode::BAD_REQUEST,
                 "unsupported_grant_type",
                 "The grant type is not supported.",
             ),
-            Self::Timeout => timeout_details(),
         }
     }
 }
@@ -249,9 +266,9 @@ pub fn no_store_headers() -> [(header::HeaderName, &'static str); 2] {
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct ErrorResponse {
+struct ErrorResponse<'a> {
     error: &'static str,
-    error_description: &'static str,
+    error_description: Cow<'a, str>,
 }
 
 fn timeout_details() -> (StatusCode, &'static str, &'static str) {

@@ -535,6 +535,7 @@ async fn inbox_auth(
     parts.insert(lorebay_auth::AgentSignInTimers {
         unused: Duration::from_secs(45 * 86_400),
         disconnect: Duration::from_secs(90 * 86_400),
+        retention: Duration::from_secs(30 * 86_400),
     });
     parts.insert(config.clone());
     parts.insert(default_sign_up_policy(&config));

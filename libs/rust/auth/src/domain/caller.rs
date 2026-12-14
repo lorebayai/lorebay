@@ -124,7 +124,9 @@ pub(crate) async fn load_verified_caller(
         if sign_in.ended_at.is_some() {
             let timers = access.agent_timers;
             let words = access.server_words;
-            return Err(ended_sign_in_error(&transaction, &sign_in, timers, words).await?);
+            return Err(
+                ended_sign_in_error(&transaction, &sign_in, timers, words, access.clock).await?,
+            );
         }
     }
     let kind = tenant_kind(&transaction, &tenant_id).await?;

@@ -36,10 +36,10 @@ and `Arc<dyn Clock>`, plus `AgentSignInTimers`. It checks local token kinds,
 audiences and bound tenant. `Identity` matches `identity.issuers` token issuer,
 subject and session ID to a linked account and live recorded session.
 `caller_resolver(&Parts, Surface)` needs `TokenVerifier`, `Bases`, `AgentSignInTimers`,
-`DatabaseConnection` and `OrgTenant` (or `Identity`); `verify_web_api_bearer`
-checks Web API tokens without a tenant. Tokens need the API base for
-`WEB_API_SURFACE` or MCP base for `MCP_SURFACE` (agents only). Browser tokens
-are Internal-only.
+`DatabaseConnection`, `Arc<dyn Clock>` and `OrgTenant` (or `Identity`);
+`verify_web_api_bearer` checks Web API tokens without a tenant. Tokens need the
+API base for `WEB_API_SURFACE` or MCP base for `MCP_SURFACE` (agents only).
+Browser tokens are Internal-only.
 
 `UsersFileAccounts` implements `AccountStore` password checks; `apply` syncs
 users via `UsersFileAccountMap`, creating account, map row, Personal namespace,
@@ -67,29 +67,29 @@ the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins record `last_used_at`
 hourly and retain `ended_at` and `end_reason` (erasures delete them); device
 decisions write via `CreateCliSignIn`.
 
-OAuth exchange creates an unnamed tool connection. Agent joins name an identity
-within its tenant and sponsor; additional agents or connections need sponsor
-consent. Confirmed links and session bindings are independent of Core
-memberships. Connections record exact first/last use; configured unused and
-ending intervals default to 45/90 days. Activity resets the cycle. Endings keep
-their first reason, actor and time; retries never revive them. Surviving orgs
-retain departed sponsors' history; tenant deletion purges it.
+OAuth exchange creates an unnamed tool connection under the per-account/tenant
+live cap (`agent_sign_in_limit`, 25) and hourly cross-tenant start rate limit
+(`agent_sign_in_rate_limit`, 20); consent and disconnect support
+`Idempotency-Key`. Agent joins name an identity per tenant/sponsor; extra agents
+or connections need sponsor consent. Links and session bindings stay independent
+of Core memberships. Connections record first/last use; `AgentSignInTimers`
+defaults unused, disconnect and retention to 45/90/30 days. Activity resets
+inactivity; endings keep first reason/actor/time. Surviving orgs keep departed
+sponsors' history; tenant deletion purges it. Past `retention`, reads and fresh
+disconnects answer 404, unexpired tokens 401, and lists omit rows.
 
-`retention_rules` deletes sessions unused for 430 days or ended for 30 days with
-history, devices unused for 400 days and setup links 30 days past expiry.
-Replaced codes answer `setup_link.ended`. `remove_expired_credentials` and
-`SignInCleanupJob` end idle/expired CLI sign-ins (retaining rows) and delete
-expired codes, consent handoffs, device requests, history and unused clients via
-`finish_write` using host `Clock` and `LibraryState`, skipping deleted tenants.
+`retention_rules(&Config, sign_in_retention)` deletes ended `agent_sign_in`
+rows with dependents, sessions unused 430d or ended 30d with history, devices
+400d, and setup links 30d past expiry (`setup_link.ended` on replaced codes).
+`remove_expired_credentials` / `SignInCleanupJob` end idle/expired CLI sign-ins
+and delete expired codes, handoffs, device requests, history and unused clients
+via `finish_write` using `Clock` and `LibraryState`, skipping deleted tenants.
 
-`change_profile` records name/personal username in one bounded write. Leased
-`account_changes` propagates it to active people per tenant, resuming after the
-last finished tenant or restarting on a newer change. `delete_account` ends
-sessions and refuses sign-ins at once. Its per-org job removes each org
-membership, deletes the Personal namespace and account, frees the username and
-journals both scope-key erasures. `delete_org_tenant` deletes the org, ends
-sign-ins and journals scope-key erasure. Auth and OAuth check credentials before
-mapping tenant refusals to HTTP 404 `not_found.generic`.
+`change_profile` writes name/username in one tx; `account_changes` syncs active
+people per tenant. `delete_account` ends sessions and erases per-org, Personal
+and account state; `delete_org_tenant` purges the org and ends sign-ins. Auth
+and OAuth check credentials before mapping tenant refusals to 404
+`not_found.generic`.
 
 ## Usage
 

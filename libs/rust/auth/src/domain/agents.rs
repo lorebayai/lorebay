@@ -150,6 +150,7 @@ async fn facts_for_agents(
     transaction: &DatabaseTransaction,
     tenant: Uuid,
     agents: &[agent::Model],
+    cutoff: i64,
 ) -> Result<AgentFacts, DbErr> {
     let agent_ids = agents.iter().map(|agent| agent.id).collect::<Vec<_>>();
     let links = AgentSignInAgentRepository::builder()
@@ -163,12 +164,20 @@ async fn facts_for_agents(
         .collect::<Vec<_>>();
     connection_ids.sort_unstable();
     connection_ids.dedup();
-    let connections = AgentSignInRepository::builder()
+    let mut connections = AgentSignInRepository::builder()
         .connection(transaction)
         .build()
         .by_ids_with_client(tenant, &connection_ids)
         .await?;
+    connections.retain(|(row, _)| row.ended_at.is_none_or(|at| wire_time(at) >= cutoff));
     facts_for_connections(transaction, tenant, connections).await
+}
+
+fn retention_cutoff(state: &AuthState) -> Result<i64, DbErr> {
+    state
+        .agent_timers
+        .retention_cutoff(state.clock.as_ref())
+        .map_err(|error| DbErr::Custom(error.to_string()))
 }
 
 fn projection_time(state: &AuthState) -> Result<(i64, i64), DbErr> {
@@ -271,7 +280,8 @@ pub(crate) async fn list(
         .filter(|_| more)
         .map(|agent| encode_agent_cursor(&binding, agent))
         .transpose()?;
-    let facts = facts_for_agents(&transaction, tenant, &agents).await?;
+    let sign_in_cutoff = retention_cutoff(state)?;
+    let facts = facts_for_agents(&transaction, tenant, &agents, sign_in_cutoff).await?;
     let items = agents
         .into_iter()
         .map(|agent| project_agent(agent, &facts, time))
@@ -336,7 +346,9 @@ pub(crate) async fn read_agent(
         .into_iter()
         .find(|row| can_manage || row.sponsor_person_id.to_string() == person.person_id)
         .ok_or(AgentError::NotFound)?;
-    let mut facts = facts_for_agents(&transaction, row.tenant_id, from_ref(&row)).await?;
+    let sign_in_cutoff = retention_cutoff(state)?;
+    let mut facts =
+        facts_for_agents(&transaction, row.tenant_id, from_ref(&row), sign_in_cutoff).await?;
     if let VerifiedCaller::Agent(agent_caller) = caller {
         filter_facts_for_own_connection(&mut facts, row.id, &agent_caller.agent_sign_in_id);
     }
@@ -381,13 +393,14 @@ pub(crate) async fn list_sign_ins(
         })
         .transpose()?;
     let limit = options.page_size.min(MAX_AGENT_PAGE_LIMIT);
+    let cutoff = retention_cutoff(state)?;
     let mut rows = AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
         .list(
-            &person.account_id,
-            &person.tenant_id,
+            (&person.account_id, &person.tenant_id),
             after.as_deref(),
+            cutoff,
             limit.saturating_add(1),
         )
         .await?;
@@ -424,6 +437,7 @@ pub(crate) async fn read_sign_in(
     let person = caller.person()?;
     let tenant = require_stored_id(&person.tenant_id)?;
     let transaction = state.database.connection().begin().await?;
+    let cutoff = retention_cutoff(state)?;
     let (row, client) = AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
@@ -431,6 +445,7 @@ pub(crate) async fn read_sign_in(
         .await?
         .into_iter()
         .find(|(row, _)| can_manage || row.account_id.to_string() == person.account_id)
+        .filter(|(row, _)| row.ended_at.is_none_or(|at| wire_time(at) >= cutoff))
         .ok_or(AgentError::NotFound)?;
     let facts = facts_for_connections(&transaction, tenant, vec![(row, client)]).await?;
     let (row, client) = &facts.connections[0];

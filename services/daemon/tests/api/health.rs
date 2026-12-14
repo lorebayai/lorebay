@@ -470,6 +470,30 @@ async fn assert_migration_histories(path: &Path) {
         .into_iter()
         .map(|row| row.try_get("", "version").unwrap())
         .collect();
+    assert_eq!(actual, expected_migrations());
+    let tables = table_names(&database).await;
+    assert!(
+        !tables
+            .iter()
+            .any(|name| name == "space_migration" || name == "seaql_migrations")
+    );
+    for table in ["space", "space_person"] {
+        let rows = database
+            .query_all(
+                Query::select()
+                    .column(Alias::new("name"))
+                    .from(Alias::new("sqlite_master"))
+                    .and_where(Expr::col(Alias::new("type")).eq("table"))
+                    .and_where(Expr::col(Alias::new("name")).eq(table)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+    }
+    database.close().await.unwrap();
+}
+
+fn expected_migrations() -> Vec<String> {
     let mut expected = [
         "01_create_tenancy",
         "02_create_accounts",
@@ -491,29 +515,12 @@ async fn assert_migration_histories(path: &Path) {
     ]
     .map(|suffix| format!("m20261201_{suffix}"))
     .to_vec();
-    expected.push("m20261212_10_agent_departures".to_owned());
-    expected.push("m20261213_01_agent_sign_in_index".to_owned());
-    assert_eq!(actual, expected);
-    let tables = table_names(&database).await;
-    assert!(
-        !tables
-            .iter()
-            .any(|name| name == "space_migration" || name == "seaql_migrations")
-    );
-    for table in ["space", "space_person"] {
-        let rows = database
-            .query_all(
-                Query::select()
-                    .column(Alias::new("name"))
-                    .from(Alias::new("sqlite_master"))
-                    .and_where(Expr::col(Alias::new("type")).eq("table"))
-                    .and_where(Expr::col(Alias::new("name")).eq(table)),
-            )
-            .await
-            .unwrap();
-        assert_eq!(rows.len(), 1);
-    }
-    database.close().await.unwrap();
+    expected.extend([
+        "m20261212_10_agent_departures".to_owned(),
+        "m20261213_01_agent_sign_in_index".to_owned(),
+        "m20261213_02_agent_sign_in_ended_at_idx".to_owned(),
+    ]);
+    expected
 }
 
 async fn write_migration_histories(directory: &Path, histories: &[(&str, &str)]) {

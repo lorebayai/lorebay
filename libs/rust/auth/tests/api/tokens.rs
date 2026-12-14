@@ -1,4 +1,3 @@
-use super::helpers::join_agent_setup;
 use std::future::Future;
 use std::slice::from_ref;
 use std::sync::atomic::AtomicUsize;
@@ -19,27 +18,32 @@ use jsonwebtoken::{
     Algorithm, DecodingKey, EncodingKey, Validation, decode, decode_header, encode,
 };
 use lorebay_auth::{
-    AccountInbound, AddOrgPersonError, AuthProblem, AuthState, ConfiguredSignUp, CreatedOrg,
-    InboundError, InviteOrgPersonError, NewAccount, NewOrg, OrgPersonInvitation, OrgPersonJoin,
-    OrgRole, ProfileChange, SessionsEnd, SignUpMode, UsersFileAccounts, Verified, VerifiedCaller,
-    WEB_API_SURFACE, add_org_person, caller_resolver, change_profile, create_org,
+    AccountInbound, AddOrgPersonError, AuthProblem, AuthState, Config, ConfiguredSignUp,
+    CreatedOrg, InboundError, InviteOrgPersonError, NewAccount, NewOrg, OrgPersonInvitation,
+    OrgPersonJoin, OrgRole, ProfileChange, SessionsEnd, SignUpMode, UsersFileAccounts, Verified,
+    VerifiedCaller, WEB_API_SURFACE, add_org_person, caller_resolver, change_profile, create_org,
     invite_org_person, remove_expired_credentials, token_verifier,
 };
 use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError, CallerPolicy,
     CliSignInEndReason, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions, Person,
-    PersonRequestContent, PersonRequestSource, Refusal, RefusalKind, SpaceRole, TaskFilters,
-    Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation, add_space_member,
-    create_space_as_owner, create_task, list_tasks, person_by_id, submit_person_request,
-    tenant_slug_availability, tenants_by_id, tenants_by_slug,
+    PersonRequestContent, PersonRequestSource, Refusal, RefusalKind, SpaceJoinPrompt, SpaceRole,
+    TaskFilters, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation, add_space_member,
+    create_space_as_owner, create_task, get_space_join_prompt, list_tasks, person_by_id,
+    submit_person_request, tenant_slug_availability, tenants_by_id, tenants_by_slug,
 };
-use lorebay_http::{ApiTime, ListenerKind, TargetNamespace};
+use lorebay_database::Backend;
+use lorebay_http::{
+    ApiTime, AttemptLimit, Decision, ListenerKind, MemoryRateLimitStore, RateLimitCapabilities,
+    RateLimitReservation, RateLimitStore, TargetNamespace, TransactionHit,
+};
 use lorebay_storage::{KeyProvider, LocalKeyFile};
-use lorebay_types::{Bases, Clock, Parts, sha256_hex};
+use lorebay_types::{Bases, Clock, Parts, Secret, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement, TransactionTrait};
 use serde_json::{Value, json};
-use tokio::time::sleep;
+use tokio::sync::Notify;
+use tokio::time::{sleep, timeout};
 use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
@@ -48,12 +52,13 @@ use crate::conformance::keys::CapturingKeys;
 
 use super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT,
-    PKCE_VERIFIER, TestDatabase, agent_sign_in, approved_device_code, assert_agent_ended,
-    assert_agent_ended_detail, assert_cli_ended, assert_cli_ended_http, auth_request,
-    auth_request_on_listener, cli_sign_in, create_browser_session, decode_claims_payload,
-    default_bases, future_org_id, hold_row, load_users_into, past_org_id, person_id_in,
-    register_and_authorize, resolve_agent, response_json, token, token_sid, token_sub, until,
-    verify_token, wait_for_database_lock_waiters, with_database,
+    PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, agent_sign_in, aligned_now, approved_device_code,
+    assert_agent_ended, assert_agent_ended_detail, assert_cli_ended, assert_cli_ended_http,
+    auth_json, auth_request, auth_request_on_listener, auth_request_with_headers, cli_sign_in,
+    create_browser_session, decode_claims_payload, default_bases, future_org_id, hold_row,
+    join_agent_setup, load_users_into, past_org_id, person_id_in, read_sign_in_request,
+    register_and_authorize, resolve_agent, response_json, timers_with_retention, token, token_sid,
+    token_sub, until, verify_token, wait_for_database_lock_waiters, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -1309,11 +1314,6 @@ async fn assert_bound_after_removal_from_b(
     )
     .await?;
     assert_bound_org_token(auth_b, token(&refreshed_oauth)?, org_a).await
-}
-
-fn aligned_now() -> Result<SystemTime> {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    Ok(UNIX_EPOCH + Duration::from_secs(secs))
 }
 
 pub(super) async fn exchange_code_response(
@@ -3939,4 +3939,1673 @@ async fn assert_removed_org_and_policy_refusal(
         })
     );
     Ok(())
+}
+
+fn cap_rate_config(limit: u32, rate_limit: u32) -> Config {
+    Config::builder()
+        .hash_key(Secret::from("0".repeat(64)))
+        .access_token_lifetime_seconds(40_u64 * 86_400)
+        .refresh_token_lifetime_seconds(90_u64 * 86_400)
+        .agent_sign_in_limit(limit)
+        .agent_sign_in_rate_limit(rate_limit)
+        .build()
+}
+
+async fn setup_limit_harness(
+    db: &TestDatabase,
+    config: Config,
+) -> Result<(AuthHarness, AuthState, Uuid, Value)> {
+    let harness = AuthHarness::new(db).await?;
+    finish_limit_harness(harness, config).await
+}
+
+async fn finish_limit_harness(
+    mut harness: AuthHarness,
+    config: Config,
+) -> Result<(AuthHarness, AuthState, Uuid, Value)> {
+    let timers = timers_with_retention(Duration::from_secs(30 * 86_400));
+    harness
+        .configure_with_timers(config, timers, harness.store.clone(), Vec::new())
+        .await?;
+    let org_a = past_org_id(1);
+    let org_b = past_org_id(2);
+    harness.create_org(org_a, "org-a").await?;
+    harness.create_org(org_b, "org-b").await?;
+    harness.apply_users(org_b, "org-b", &["alice"]).await?;
+    let (auth, _) = harness.apply_org(org_a, "org-a", &["alice"]).await?;
+    let t0 = aligned_now()?;
+    harness.clock.set(t0);
+    let browser = create_browser_session(&auth, "alice").await?;
+    Ok((harness, auth, org_b, browser))
+}
+
+async fn register_named_client(auth: &AuthState, name: &str) -> Result<String> {
+    let reg = response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            "/oauth/register",
+            json!({
+                "client_name": name,
+                "redirect_uris": [OAUTH_REDIRECT],
+                "token_endpoint_auth_method": "none"
+            }),
+            None,
+        )
+        .await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    Ok(reg["client_id"].as_str().context("client_id")?.to_owned())
+}
+
+fn auth_input_for(auth: &AuthState, namespace: &str, client_id: &str) -> Value {
+    json!({
+        "client_id": client_id,
+        "redirect_uri": OAUTH_REDIRECT,
+        "response_type": "code",
+        "code_challenge": PKCE_CHALLENGE,
+        "code_challenge_method": "S256",
+        "resource": format!("{}/{namespace}", auth.bases.mcp.as_str().trim_end_matches('/'))
+    })
+}
+
+async fn post_sign_in_decision(
+    auth: &AuthState,
+    namespace: &str,
+    bearer: &str,
+    body: Value,
+    idem_key: Option<&str>,
+) -> Result<Response> {
+    let path = format!("/namespaces/{namespace}/sign-ins");
+    match idem_key {
+        Some(key) => {
+            auth_request_with_headers(
+                auth,
+                (Method::POST, &path),
+                body,
+                Some(bearer),
+                &[("idempotency-key", key)],
+            )
+            .await
+        }
+        None => auth_request(auth, Method::POST, &path, body, Some(bearer)).await,
+    }
+}
+
+fn code_from_redirect(decision: &Value) -> Result<String> {
+    let redirect = Url::parse(decision["redirect"].as_str().context("redirect")?)?;
+    Ok(redirect
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .context("code query")?
+        .1
+        .into_owned())
+}
+
+#[tokio::test]
+async fn live_sign_in_cap_counts_active_unended_and_idempotency_exclusions() -> Result<()> {
+    with_database(async |db| verify_cap_slot_categories_and_handoffs(db).await).await?;
+    with_database(async |db| verify_handoffs_at_cap_and_with_one_remaining_start(db).await).await?;
+    with_database(async |db| verify_cap_refusal_does_not_charge_rate_limit(db).await).await?;
+    with_database(async |db| verify_default_cap_twenty_five_across_hours(db).await).await
+}
+
+async fn decide_json(
+    auth: &AuthState,
+    (ns, tok): (&str, &str),
+    body: Value,
+    key: Option<&str>,
+    status: StatusCode,
+) -> Result<Value> {
+    response_json(
+        post_sign_in_decision(auth, ns, tok, body, key).await?,
+        status,
+    )
+    .await
+}
+
+async fn verify_cap_slot_categories_and_handoffs(db: &TestDatabase) -> Result<()> {
+    let (harness, auth, org_b, browser) = setup_limit_harness(db, cap_rate_config(1, 50)).await?;
+    let tok = token(&browser)?.to_owned();
+    let c1 = register_named_client(&auth, "CapShared").await?;
+    let c2 = register_named_client(&auth, "CapShared").await?;
+    let i1 = auth_input_for(&auth, "org-a", &c1);
+    let i2 = auth_input_for(&auth, "org-a", &c2);
+    read_sign_in_request(&auth, &tok, &i1).await?;
+    read_sign_in_request(&auth, &tok, &i2).await?;
+    let k1 = Uuid::now_v7().to_string();
+    let d1 = decide_json(
+        &auth,
+        ("org-a", &tok),
+        json!({"request": i1, "decision": "connect", "posts": false}),
+        Some(&k1),
+        StatusCode::CREATED,
+    )
+    .await?;
+    let _d2 = decide_json(
+        &auth,
+        ("org-a", &tok),
+        json!({"request": i2, "decision": "connect", "posts": false}),
+        None,
+        StatusCode::CREATED,
+    )
+    .await?;
+    let t1 = response_json(
+        exchange_code_response(&auth, &c1, &code_from_redirect(&d1)?).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let sid1 = token_sid(&t1)?;
+    let _unnamed_ok = t1;
+    assert_cap_402(&auth, &tok, "org-a", 1, &c2).await?;
+    let replay = decide_json(
+        &auth,
+        ("org-a", &tok),
+        json!({"request": i1, "decision": "connect", "posts": false}),
+        Some(&k1),
+        StatusCode::CREATED,
+    )
+    .await?;
+    assert_eq!(replay["outcome"], "done");
+    assert!(replay.get("redirect").is_none());
+    assert_unused_counts_toward_cap(&harness, &auth, sid1, &c2).await?;
+    verify_cancel_and_handoff_idempotency(&auth, &tok, &c2).await?;
+    expire_unended_sign_in(&auth, sid1).await?;
+    assert_cap_402(&auth, &tok, "org-a", 1, &c2).await?;
+    verify_other_tenant_independent_and_disconnect(&harness, &auth, org_b, (&tok, &c2)).await
+}
+
+async fn assert_unused_counts_toward_cap(
+    harness: &AuthHarness,
+    auth: &AuthState,
+    sid1: Uuid,
+    c2: &str,
+) -> Result<()> {
+    let t0 = harness.clock.now();
+    harness.clock.set(t0 + Duration::from_secs(45 * 86_400));
+    let unused_tok = token(&create_browser_session(auth, "alice").await?)?.to_owned();
+    let unused_read = auth_json(
+        auth,
+        (Method::GET, &format!("/namespaces/org-a/sign-ins/{sid1}")),
+        Value::Null,
+        Some(&unused_tok),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(unused_read["state"], "unused");
+    assert_eq!(unused_read["ending"], Value::Null);
+    assert_cap_402(auth, &unused_tok, "org-a", 1, c2).await?;
+    harness.clock.set(t0);
+    Ok(())
+}
+
+async fn assert_cap_402(
+    auth: &AuthState,
+    tok: &str,
+    ns: &str,
+    limit: u32,
+    client: &str,
+) -> Result<()> {
+    let input = auth_input_for(auth, ns, client);
+    read_sign_in_request(auth, tok, &input).await?;
+    let body = decide_json(
+        auth,
+        (ns, tok),
+        json!({"request": input, "decision": "connect", "posts": false}),
+        None,
+        StatusCode::PAYMENT_REQUIRED,
+    )
+    .await?;
+    assert_eq!(body["code"], "agent_sign_in.too_many");
+    assert_eq!(body["exit_code"], 1);
+    let expected_word = if limit == 1 {
+        "1 connected tool".to_owned()
+    } else {
+        format!("{limit} connected tools")
+    };
+    assert_eq!(
+        body["detail"],
+        format!(
+            "You can have up to {expected_word} in {ns} · set by this server. Disconnect a connected tool or agent to connect another."
+        )
+    );
+    Ok(())
+}
+
+async fn verify_cancel_and_handoff_idempotency(
+    auth: &AuthState,
+    tok: &str,
+    c2: &str,
+) -> Result<()> {
+    let owner = token_caller(auth, token(&cli_sign_in(auth, "alice").await?)?, "org-a").await?;
+    create_space_as_owner(
+        &auth.library,
+        &owner,
+        NewSpace::new("Team".into(), "Cap".into(), None)?,
+    )
+    .await?;
+    let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
+    let c3 = register_named_client(auth, "CapCancel").await?;
+    let i3 = auth_input_for(auth, "org-a", &c3);
+    read_sign_in_request(auth, tok, &i3).await?;
+    let k_cancel = Uuid::now_v7().to_string();
+    let canceled = decide_json(
+        auth,
+        ("org-a", tok),
+        json!({"request": i3, "decision": "cancel"}),
+        Some(&k_cancel),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(canceled["outcome"], "done");
+    assert!(
+        canceled["redirect"]
+            .as_str()
+            .context("cancel redirect")?
+            .contains("error=access_denied")
+    );
+    let cancel_replay = decide_json(
+        auth,
+        ("org-a", tok),
+        json!({"request": i3, "decision": "cancel"}),
+        Some(&k_cancel),
+        StatusCode::OK,
+    )
+    .await?;
+    assert!(cancel_replay.get("redirect").is_none());
+    let mismatch = decide_json(
+        auth,
+        ("org-a", tok),
+        json!({"request": i3, "decision": "connect", "posts": false}),
+        Some(&k_cancel),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await?;
+    assert_eq!(mismatch["code"], "idempotency.key_reused");
+    verify_second_agent_handoff_at_cap(auth, tok, c2, &prompt).await
+}
+
+async fn handoff_request_id(
+    auth: &AuthState,
+    tok: &str,
+    agent_tok: &Value,
+    prompt: &SpaceJoinPrompt,
+    name: &str,
+) -> Result<String> {
+    let join_path = format!("/namespaces/org-a/spaces/{}/join", prompt.space.id);
+    let wait = auth_json(
+        auth,
+        (Method::POST, &join_path),
+        json!({"name": name, "code": prompt.join_code}),
+        Some(token(agent_tok)?),
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let short_tok = wait["short_link"]
+        .as_str()
+        .context("short_link")?
+        .rsplit('/')
+        .next()
+        .context("tok")?;
+    Ok(auth_json(
+        auth,
+        (Method::GET, &format!("/namespaces/org-a/links/{short_tok}")),
+        Value::Null,
+        Some(tok),
+        StatusCode::OK,
+    )
+    .await?["request"]
+        .as_str()
+        .context("req")?
+        .to_owned())
+}
+
+async fn verify_second_agent_handoff_at_cap(
+    auth: &AuthState,
+    tok: &str,
+    client_other: &str,
+    prompt: &SpaceJoinPrompt,
+) -> Result<()> {
+    let list = auth_json(
+        auth,
+        (Method::GET, "/namespaces/org-a/sign-ins"),
+        Value::Null,
+        Some(tok),
+        StatusCode::OK,
+    )
+    .await?;
+    let sid_unused = list["items"][0]["id"]
+        .as_str()
+        .context("unused sid")?
+        .to_owned();
+    auth_json(
+        auth,
+        (
+            Method::POST,
+            &format!("/namespaces/org-a/sign-ins/{sid_unused}/disconnect"),
+        ),
+        json!({"confirm": true}),
+        Some(tok),
+        StatusCode::OK,
+    )
+    .await?;
+    let (client_live, code_live) = register_and_authorize(auth, tok, "CapShared").await?;
+    let live_tok = response_json(
+        exchange_code_response(auth, &client_live, &code_live).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let alpha = auth_json(
+        auth,
+        (
+            Method::POST,
+            &format!("/namespaces/org-a/spaces/{}/join", prompt.space.id),
+        ),
+        json!({"name": "Alpha", "code": prompt.join_code}),
+        Some(token(&live_tok)?),
+        StatusCode::OK,
+    )
+    .await?["agent"]["id"]
+        .as_str()
+        .context("alpha")?
+        .to_owned();
+    assert_cap_402(auth, tok, "org-a", 1, client_other).await?;
+    let req_id = handoff_request_id(auth, tok, &live_tok, prompt, "Beta").await?;
+    let k_ho = Uuid::now_v7().to_string();
+    let ho_ok = decide_json(auth, ("org-a", tok), json!({"request": req_id, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), Some(&k_ho), StatusCode::OK).await?;
+    assert!(ho_ok.get("redirect").is_none());
+    let ho_replay = decide_json(auth, ("org-a", tok), json!({"request": req_id, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), Some(&k_ho), StatusCode::OK).await?;
+    assert!(ho_replay.get("redirect").is_none());
+    Ok(())
+}
+
+async fn confirm_second_sign_in_handoff(
+    auth: &AuthState,
+    tok: &str,
+    (agent_tok, prompt): (&Value, &SpaceJoinPrompt),
+    (agent_id, name): (&str, &str),
+) -> Result<Value> {
+    let req_id = second_sign_in_request_id(auth, tok, (agent_tok, prompt), name).await?;
+    decide_json(
+        auth,
+        ("org-a", tok),
+        json!({"request": req_id, "decision": "connect", "agent": agent_id, "name": name, "posts": false}),
+        None,
+        StatusCode::OK,
+    )
+    .await
+}
+
+async fn join_alpha_agent(
+    auth: &AuthState,
+    prompt: &SpaceJoinPrompt,
+    agent_tok: &Value,
+) -> Result<String> {
+    let join_path = format!("/namespaces/org-a/spaces/{}/join", prompt.space.id);
+    Ok(auth_json(
+        auth,
+        (Method::POST, &join_path),
+        json!({"name": "Alpha", "code": prompt.join_code}),
+        Some(token(agent_tok)?),
+        StatusCode::OK,
+    )
+    .await?["agent"]["id"]
+        .as_str()
+        .context("alpha")?
+        .to_owned())
+}
+
+async fn setup_space_and_alpha(
+    auth: &AuthState,
+    tok: &str,
+    name: &str,
+) -> Result<(SpaceJoinPrompt, Value, String)> {
+    let owner = token_caller(auth, token(&cli_sign_in(auth, "alice").await?)?, "org-a").await?;
+    create_space_as_owner(
+        &auth.library,
+        &owner,
+        NewSpace::new("Team".into(), name.into(), None)?,
+    )
+    .await?;
+    let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
+    let (c1, code1) = register_and_authorize(auth, tok, "SharedTool").await?;
+    let t1 = response_json(
+        exchange_code_response(auth, &c1, &code1).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let alpha = join_alpha_agent(auth, &prompt, &t1).await?;
+    Ok((prompt, t1, alpha))
+}
+
+async fn verify_handoffs_at_cap_and_with_one_remaining_start(db: &TestDatabase) -> Result<()> {
+    let (_harness, auth, _org_b, browser) = setup_limit_harness(db, cap_rate_config(3, 3)).await?;
+    let tok = token(&browser)?.to_owned();
+    let (prompt, _, alpha) = setup_space_and_alpha(&auth, &tok, "RemCap").await?;
+    let (c2, code2) = register_and_authorize(&auth, &tok, "SharedTool").await?;
+    let t2 = response_json(
+        exchange_code_response(&auth, &c2, &code2).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    confirm_second_sign_in_handoff(&auth, &tok, (&t2, &prompt), (&alpha, "Alpha")).await?;
+    let req_beta = handoff_request_id(&auth, &tok, &t2, &prompt, "Beta").await?;
+    decide_json(&auth, ("org-a", &tok), json!({"request": req_beta, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), None, StatusCode::OK).await?;
+    let (c3, code3) = register_and_authorize(&auth, &tok, "SharedTool").await?;
+    let t3 = response_json(
+        exchange_code_response(&auth, &c3, &code3).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let c_over = register_named_client(&auth, "CapExOver").await?;
+    assert_cap_402(&auth, &tok, "org-a", 3, &c_over).await?;
+    confirm_second_sign_in_handoff(&auth, &tok, (&t3, &prompt), (&alpha, "Alpha")).await?;
+    let sid3 = token_sid(&t3)?;
+    auth_json(
+        &auth,
+        (
+            Method::POST,
+            &format!("/namespaces/org-a/sign-ins/{sid3}/disconnect"),
+        ),
+        json!({"confirm": true}),
+        Some(&tok),
+        StatusCode::OK,
+    )
+    .await?;
+    let i_over = auth_input_for(&auth, "org-a", &c_over);
+    read_sign_in_request(&auth, &tok, &i_over).await?;
+    let rate_limited = decide_json(
+        &auth,
+        ("org-a", &tok),
+        json!({"request": i_over, "decision": "connect", "posts": false}),
+        None,
+        StatusCode::TOO_MANY_REQUESTS,
+    )
+    .await?;
+    assert_eq!(rate_limited["code"], "agent_sign_in.too_many_connects");
+    Ok(())
+}
+
+async fn expire_unended_sign_in(auth: &AuthState, sid: Uuid) -> Result<()> {
+    let tx = auth.database.begin_write().await?;
+    let epoch: chrono::DateTime<chrono::FixedOffset> = "1970-01-01T00:00:00+00:00".parse()?;
+    tx.execute(
+        Query::update()
+            .table(Alias::new("agent_sign_in"))
+            .value(Alias::new("refresh_expires_at"), epoch)
+            .and_where(Expr::col(Alias::new("id")).eq(sid)),
+    )
+    .await?;
+    auth.database.commit_write(tx).await?;
+    Ok(())
+}
+
+async fn disconnect_org_a_agents(auth: &AuthState, tok: &str) -> Result<()> {
+    let agents = auth_json(
+        auth,
+        (Method::GET, "/namespaces/org-a/agents"),
+        Value::Null,
+        Some(tok),
+        StatusCode::OK,
+    )
+    .await?;
+    for agent in agents["items"].as_array().context("agents items")? {
+        if let Some(aid) = agent["id"].as_str() {
+            let path = format!("/namespaces/org-a/agents/{aid}/disconnect");
+            auth_json(
+                auth,
+                (Method::POST, &path),
+                json!({"confirm": true}),
+                Some(tok),
+                StatusCode::OK,
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+async fn verify_other_tenant_independent_and_disconnect(
+    _harness: &AuthHarness,
+    auth: &AuthState,
+    org_b: Uuid,
+    (tok, c2): (&str, &str),
+) -> Result<()> {
+    let list = auth_json(
+        auth,
+        (Method::GET, "/namespaces/org-a/sign-ins"),
+        Value::Null,
+        Some(tok),
+        StatusCode::OK,
+    )
+    .await?;
+    let live_sid = list["items"]
+        .as_array()
+        .context("items")?
+        .iter()
+        .find(|r| r["ending"] == Value::Null)
+        .and_then(|r| r["id"].as_str())
+        .context("live sid")?
+        .to_owned();
+    expire_unended_sign_in(auth, Uuid::parse_str(&live_sid)?).await?;
+    assert_cap_402(auth, tok, "org-a", 1, c2).await?;
+    let mut b_auth = auth.clone();
+    b_auth.org_tenant = lorebay_auth::OrgTenant::default();
+    b_auth.org_tenant.set(org_b.to_string())?;
+    let (_cb, _code_b) = register_and_authorize(&b_auth, tok, "OrgB").await?;
+    let i_a = auth_input_for(auth, "org-a", c2);
+    read_sign_in_request(auth, tok, &i_a).await?;
+    disconnect_org_a_agents(auth, tok).await?;
+    let dc_path = format!("/namespaces/org-a/sign-ins/{live_sid}/disconnect");
+    auth_json(
+        auth,
+        (Method::POST, &dc_path),
+        json!({"confirm": true}),
+        Some(tok),
+        StatusCode::OK,
+    )
+    .await?;
+    decide_json(
+        auth,
+        ("org-a", tok),
+        json!({"request": i_a, "decision": "connect", "posts": false}),
+        None,
+        StatusCode::CREATED,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn verify_cap_refusal_does_not_charge_rate_limit(db: &TestDatabase) -> Result<()> {
+    let (harness, auth, _org_b, browser) = setup_limit_harness(db, cap_rate_config(1, 1)).await?;
+    let tok = token(&browser)?.to_owned();
+    let (c1, code1) = register_and_authorize(&auth, &tok, "CapRate1").await?;
+    let t1 = response_json(
+        exchange_code_response(&auth, &c1, &code1).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let sid1 = token_sid(&t1)?;
+    harness
+        .clock
+        .set(aligned_now()? + Duration::from_secs(3_600));
+    let tok = token(&create_browser_session(&auth, "alice").await?)?.to_owned();
+    let c2 = register_named_client(&auth, "CapRate2").await?;
+    assert_cap_402(&auth, &tok, "org-a", 1, &c2).await?;
+    assert_cap_402(&auth, &tok, "org-a", 1, &c2).await?;
+    response_json(
+        auth_request(
+            &auth,
+            Method::POST,
+            &format!("/namespaces/org-a/sign-ins/{sid1}/disconnect"),
+            json!({"confirm": true}),
+            Some(&tok),
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let i2 = auth_input_for(&auth, "org-a", &c2);
+    read_sign_in_request(&auth, &tok, &i2).await?;
+    response_json(
+        post_sign_in_decision(
+            &auth,
+            "org-a",
+            &tok,
+            json!({"request": i2, "decision": "connect", "posts": false}),
+            None,
+        )
+        .await?,
+        StatusCode::CREATED,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn connect_client_times(
+    auth: &AuthState,
+    tok: &str,
+    client: &str,
+    count: usize,
+) -> Result<()> {
+    for _ in 0..count {
+        let input = auth_input_for(auth, "org-a", client);
+        read_sign_in_request(auth, tok, &input).await?;
+        let d = response_json(
+            post_sign_in_decision(
+                auth,
+                "org-a",
+                tok,
+                json!({"request": input, "decision": "connect", "posts": false}),
+                None,
+            )
+            .await?,
+            StatusCode::CREATED,
+        )
+        .await?;
+        response_json(
+            exchange_code_response(auth, client, &code_from_redirect(&d)?).await?,
+            StatusCode::OK,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn verify_default_cap_twenty_five_across_hours(db: &TestDatabase) -> Result<()> {
+    let default_cfg = Config::builder()
+        .hash_key(Secret::from("0".repeat(64)))
+        .build();
+    let (harness, auth, _org_b, browser) = setup_limit_harness(db, default_cfg).await?;
+    let tok = token(&browser)?.to_owned();
+    let t0 = aligned_now()?;
+    harness.clock.set(t0);
+    let client = register_named_client(&auth, "DefClient").await?;
+    connect_client_times(&auth, &tok, &client, 20).await?;
+    harness.clock.set(t0 + Duration::from_secs(3_600));
+    let tok = token(&create_browser_session(&auth, "alice").await?)?.to_owned();
+    connect_client_times(&auth, &tok, &client, 5).await?;
+    assert_cap_402(&auth, &tok, "org-a", 25, &client).await
+}
+
+#[tokio::test]
+async fn oauth_token_race_enforces_live_cap_and_commits_code_spend() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _org_b, browser) =
+            setup_limit_harness(db, cap_rate_config(2, 50)).await?;
+        let tok = token(&browser)?.to_owned();
+        let (c_seed, code_seed) = register_and_authorize(&auth, &tok, "RaceSeed").await?;
+        let seed_tok = response_json(
+            exchange_code_response(&auth, &c_seed, &code_seed).await?,
+            StatusCode::OK,
+        )
+        .await?;
+        let sid_seed = token_sid(&seed_tok)?;
+        let (ca, code_a) = register_and_authorize(&auth, &tok, "RaceA").await?;
+        let (cb, code_b) = register_and_authorize(&auth, &tok, "RaceB").await?;
+        let org_a = Uuid::parse_str(auth.org_tenant.get().context("org-a")?)?;
+        let alice_person = person_id_in(&harness, org_a, "alice").await?;
+        let (res_a, res_b) =
+            race_two_code_exchanges(db, &auth, alice_person, (&ca, &code_a), (&cb, &code_b))
+                .await?;
+        verify_race_winner_loser_and_spent_code(
+            (&auth, &tok),
+            (sid_seed, &ca, &code_a, &cb, &code_b),
+            (res_a, res_b),
+        )
+        .await
+    })
+    .await
+}
+
+async fn race_two_code_exchanges(
+    db: &TestDatabase,
+    auth: &AuthState,
+    person_id: Uuid,
+    (ca, code_a): (&str, &str),
+    (cb, code_b): (&str, &str),
+) -> Result<(Response, Response)> {
+    let (a1, ca, code_a) = (auth.clone(), ca.to_owned(), code_a.to_owned());
+    let (a2, cb, code_b) = (auth.clone(), cb.to_owned(), code_b.to_owned());
+    if let Some(observer) = db.observer.as_ref() {
+        let held = hold_row(
+            observer,
+            "account_person",
+            ("person_id", person_id),
+            LockType::Update,
+        )
+        .await?;
+        let t1 = tokio::spawn(async move { exchange_code_response(&a1, &ca, &code_a).await });
+        wait_for_database_lock_waiters(auth.database.connection(), 1, |w| {
+            w[0].contains("account_person") && w[0].contains("FOR NO KEY UPDATE")
+        })
+        .await?;
+        let t2 = tokio::spawn(async move { exchange_code_response(&a2, &cb, &code_b).await });
+        wait_for_database_lock_waiters(auth.database.connection(), 2, |w| {
+            w.iter()
+                .all(|q| q.contains("account_person") && q.contains("FOR NO KEY UPDATE"))
+        })
+        .await?;
+        held.commit().await?;
+        Ok((t1.await??, t2.await??))
+    } else {
+        let (r1, r2) = tokio::join!(
+            exchange_code_response(&a1, &ca, &code_a),
+            exchange_code_response(&a2, &cb, &code_b)
+        );
+        Ok((r1?, r2?))
+    }
+}
+
+async fn verify_race_winner_loser_and_spent_code(
+    (auth, tok): (&AuthState, &str),
+    (sid_seed, ca, code_a, cb, code_b): (Uuid, &str, &str, &str, &str),
+    (res_a, res_b): (Response, Response),
+) -> Result<()> {
+    let (_wc, loser_res, winner_tok, loser_client, loser_code) =
+        match (res_a.status(), res_b.status()) {
+            (StatusCode::OK, StatusCode::BAD_REQUEST) => (
+                code_a,
+                res_b,
+                response_json(res_a, StatusCode::OK).await?,
+                cb,
+                code_b,
+            ),
+            (StatusCode::BAD_REQUEST, StatusCode::OK) => (
+                code_b,
+                res_a,
+                response_json(res_b, StatusCode::OK).await?,
+                ca,
+                code_a,
+            ),
+            other => anyhow::bail!("expected one 200 and one 400 race result, got {other:?}"),
+        };
+    let loser_body = response_json(loser_res, StatusCode::BAD_REQUEST).await?;
+    assert_eq!(loser_body["error"], "invalid_grant");
+    assert_eq!(
+        loser_body["error_description"],
+        "You can have up to 2 connected tools in org-a · set by this server. Disconnect a connected tool or agent to connect another."
+    );
+    let sid_win = token_sid(&winner_tok)?;
+    let dc_seed = format!("/namespaces/org-a/sign-ins/{sid_seed}/disconnect");
+    auth_json(
+        auth,
+        (Method::POST, &dc_seed),
+        json!({"confirm": true}),
+        Some(tok),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_spent_and_missing_codes_generic(
+        (auth, tok),
+        ca,
+        (loser_client, loser_code),
+        (
+            &winner_tok,
+            sid_win,
+            loser_body["error_description"].as_str().context("desc")?,
+        ),
+    )
+    .await
+}
+
+async fn assert_spent_and_missing_codes_generic(
+    (auth, tok): (&AuthState, &str),
+    ca: &str,
+    (loser_client, loser_code): (&str, &str),
+    (winner_tok, sid_win, cap_desc): (&Value, Uuid, &str),
+) -> Result<()> {
+    let retry_spent = response_json(
+        exchange_code_response(auth, loser_client, loser_code).await?,
+        StatusCode::BAD_REQUEST,
+    )
+    .await?;
+    let generic_grant_desc =
+        "The authorization grant is invalid, expired or belongs to another client.";
+    assert_eq!(retry_spent["error"], "invalid_grant");
+    assert_ne!(retry_spent["error_description"], cap_desc);
+    assert_eq!(retry_spent["error_description"], generic_grant_desc);
+    auth_json(
+        auth,
+        (Method::GET, "/namespaces/org-a/session-start"),
+        Value::Null,
+        Some(token(winner_tok)?),
+        StatusCode::OK,
+    )
+    .await?;
+    let dc_win = format!("/namespaces/org-a/sign-ins/{sid_win}/disconnect");
+    auth_json(
+        auth,
+        (Method::POST, &dc_win),
+        json!({"confirm": true}),
+        Some(tok),
+        StatusCode::OK,
+    )
+    .await?;
+    let wrong_ver = auth_json(auth, (Method::POST, "/oauth/token"), json!({"grant_type": "authorization_code", "client_id": ca, "code": "missing", "redirect_uri": OAUTH_REDIRECT, "code_verifier": PKCE_VERIFIER}), None, StatusCode::BAD_REQUEST).await?;
+    assert_eq!(wrong_ver["error"], "invalid_grant");
+    assert_ne!(wrong_ver["error_description"], cap_desc);
+    assert_eq!(
+        wrong_ver["error_description"],
+        "The authorization grant is invalid, expired or belongs to another client."
+    );
+    let (cf, code_f) = register_and_authorize(auth, tok, "RaceFresh").await?;
+    response_json(
+        exchange_code_response(auth, &cf, &code_f).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn agent_sign_in_start_rate_limit_fixed_hour_window_and_exclusions() -> Result<()> {
+    with_database(async |db| verify_rate_limit_singular_and_exclusions(db).await).await?;
+    with_database(async |db| verify_second_account_and_one_remaining_handoff_rate(db).await)
+        .await?;
+    with_database(async |db| verify_rate_limit_default_twenty_cross_tenant(db).await).await
+}
+
+async fn assert_rate_limited(
+    auth: &AuthState,
+    (ns, tok): (&str, &str),
+    input: &Value,
+    limit: u32,
+    (expected_retry_at, expected_retry_after): (SystemTime, &str),
+) -> Result<()> {
+    read_sign_in_request(auth, tok, input).await?;
+    let limited = post_sign_in_decision(
+        auth,
+        ns,
+        tok,
+        json!({"request": input, "decision": "connect", "posts": false}),
+        None,
+    )
+    .await?;
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        limited
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok()),
+        Some(expected_retry_after)
+    );
+    let body = response_json(limited, StatusCode::TOO_MANY_REQUESTS).await?;
+    assert_eq!(body["code"], "agent_sign_in.too_many_connects");
+    assert_eq!(body["exit_code"], 1);
+    let retry_str = body["retry_at"].as_str().context("retry_at")?;
+    let parsed_retry = DateTime::parse_from_rfc3339(retry_str)?.with_timezone(&chrono::Utc);
+    assert_eq!(
+        parsed_retry,
+        DateTime::<chrono::Utc>::from(expected_retry_at)
+    );
+    let noun = if limit == 1 {
+        "1 tool connection".to_owned()
+    } else {
+        format!("{limit} tool connections")
+    };
+    assert_eq!(
+        body["detail"],
+        format!("You've started {noun} this hour. Try again at {retry_str}.")
+    );
+    Ok(())
+}
+
+async fn verify_rate_limit_singular_and_exclusions(db: &TestDatabase) -> Result<()> {
+    let (harness, auth, org_b, browser) = setup_limit_harness(db, cap_rate_config(50, 1)).await?;
+    let tok = token(&browser)?.to_owned();
+    let t0 = aligned_now()?;
+    harness.clock.set(t0);
+    let c1 = register_named_client(&auth, "RateOne").await?;
+    let i1 = auth_input_for(&auth, "org-a", &c1);
+    read_sign_in_request(&auth, &tok, &i1).await?;
+    let k1 = Uuid::now_v7().to_string();
+    let d1 = decide_json(
+        &auth,
+        ("org-a", &tok),
+        json!({"request": i1, "decision": "connect", "posts": false}),
+        Some(&k1),
+        StatusCode::CREATED,
+    )
+    .await?;
+    let agent_tok = response_json(
+        exchange_code_response(&auth, &c1, &code_from_redirect(&d1)?).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    harness.clock.set(t0 + Duration::from_secs(1_800));
+    let c2 = register_named_client(&auth, "RateTwo").await?;
+    let i2 = auth_input_for(&auth, "org-b", &c2);
+    let mut b_auth = auth.clone();
+    b_auth.org_tenant = lorebay_auth::OrgTenant::default();
+    b_auth.org_tenant.set(org_b.to_string())?;
+    assert_rate_limited(
+        &b_auth,
+        ("org-b", &tok),
+        &i2,
+        1,
+        (t0 + Duration::from_secs(3_600), "1800"),
+    )
+    .await?;
+    assert_rate_limit_exclusions_and_reset(
+        (&harness, &auth, &b_auth),
+        &tok,
+        (&c1, &i1, &k1, &i2),
+        &agent_tok,
+        t0,
+    )
+    .await
+}
+
+async fn assert_rate_limit_exclusions_and_reset(
+    (harness, auth, b_auth): (&AuthHarness, &AuthState, &AuthState),
+    tok: &str,
+    (c1, i1, k1, i2): (&str, &Value, &str, &Value),
+    agent_tok: &Value,
+    t0: SystemTime,
+) -> Result<()> {
+    decide_json(
+        b_auth,
+        ("org-b", tok),
+        json!({"request": i2, "decision": "cancel"}),
+        None,
+        StatusCode::OK,
+    )
+    .await?;
+    decide_json(
+        auth,
+        ("org-a", tok),
+        json!({"request": i1, "decision": "connect", "posts": false}),
+        Some(k1),
+        StatusCode::CREATED,
+    )
+    .await?;
+    response_json(
+        refresh_oauth_response(auth, c1, agent_tok["refresh_token"].as_str().context("rt")?)
+            .await?,
+        StatusCode::OK,
+    )
+    .await?;
+    verify_handoff_allowed_under_rate_limit(auth, tok, agent_tok).await?;
+    harness
+        .clock
+        .set(t0 + Duration::from_secs(3_600) - Duration::from_millis(1));
+    assert_eq!(
+        post_sign_in_decision(
+            b_auth,
+            "org-b",
+            tok,
+            json!({"request": i2, "decision": "connect", "posts": false}),
+            None
+        )
+        .await?
+        .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    harness.clock.set(t0 + Duration::from_secs(3_600));
+    decide_json(
+        b_auth,
+        ("org-b", tok),
+        json!({"request": i2, "decision": "connect", "posts": false}),
+        None,
+        StatusCode::CREATED,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn verify_rate_limit_default_twenty_cross_tenant(db: &TestDatabase) -> Result<()> {
+    let default_cfg = Config::builder()
+        .hash_key(Secret::from("0".repeat(64)))
+        .agent_sign_in_limit(50_u32)
+        .build();
+    let (harness, auth, org_b, browser) = setup_limit_harness(db, default_cfg).await?;
+    let t0 = aligned_now()?;
+    harness.clock.set(t0);
+    let tok = token(&browser)?.to_owned();
+    let client = register_named_client(&auth, "RateDefClient").await?;
+    for _ in 0..12 {
+        let input = auth_input_for(&auth, "org-a", &client);
+        read_sign_in_request(&auth, &tok, &input).await?;
+        decide_json(
+            &auth,
+            ("org-a", &tok),
+            json!({"request": input, "decision": "connect", "posts": false}),
+            None,
+            StatusCode::CREATED,
+        )
+        .await?;
+    }
+    let mut b_auth = auth.clone();
+    b_auth.org_tenant = lorebay_auth::OrgTenant::default();
+    b_auth.org_tenant.set(org_b.to_string())?;
+    for _ in 12..20 {
+        let input = auth_input_for(&b_auth, "org-b", &client);
+        read_sign_in_request(&b_auth, &tok, &input).await?;
+        decide_json(
+            &b_auth,
+            ("org-b", &tok),
+            json!({"request": input, "decision": "connect", "posts": false}),
+            None,
+            StatusCode::CREATED,
+        )
+        .await?;
+    }
+    harness.clock.set(t0 + Duration::from_secs(600));
+    let i21 = auth_input_for(&auth, "org-a", &client);
+    assert_rate_limited(
+        &auth,
+        ("org-a", &tok),
+        &i21,
+        20,
+        (t0 + Duration::from_secs(3_600), "3000"),
+    )
+    .await
+}
+
+async fn verify_handoff_allowed_under_rate_limit(
+    auth: &AuthState,
+    tok: &str,
+    agent_tok: &Value,
+) -> Result<()> {
+    let owner = token_caller(auth, token(&cli_sign_in(auth, "alice").await?)?, "org-a").await?;
+    create_space_as_owner(
+        &auth.library,
+        &owner,
+        NewSpace::new("Rate".into(), "Handoff".into(), None)?,
+    )
+    .await?;
+    let prompt = get_space_join_prompt(&auth.library, &owner, "rate").await?;
+    let join_path = format!("/namespaces/org-a/spaces/{}/join", prompt.space.id);
+    let alpha = auth_json(
+        auth,
+        (Method::POST, &join_path),
+        json!({"name": "Alpha", "code": prompt.join_code}),
+        Some(token(agent_tok)?),
+        StatusCode::OK,
+    )
+    .await?["agent"]["id"]
+        .as_str()
+        .context("alpha")?
+        .to_owned();
+    let req_id = handoff_request_id(auth, tok, agent_tok, &prompt, "Beta").await?;
+    decide_json(auth, ("org-a", tok), json!({"request": req_id, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), None, StatusCode::OK).await?;
+    Ok(())
+}
+
+async fn verify_second_account_and_one_remaining_handoff_rate(db: &TestDatabase) -> Result<()> {
+    let (harness, auth, _org_b, _alice_browser) =
+        setup_limit_harness(db, cap_rate_config(50, 2)).await?;
+    let org_a = Uuid::parse_str(auth.org_tenant.get().context("org-a")?)?;
+    let (auth, _) = harness.apply_org(org_a, "org-a", &["alice", "bob"]).await?;
+    let tok = token(&create_browser_session(&auth, "alice").await?)?.to_owned();
+    let bob_tok = token(&create_browser_session(&auth, "bob").await?)?.to_owned();
+    let (prompt, t1, alpha) = setup_space_and_alpha(&auth, &tok, "OneRem").await?;
+    let req_beta = handoff_request_id(&auth, &tok, &t1, &prompt, "Beta").await?;
+    decide_json(&auth, ("org-a", &tok), json!({"request": req_beta, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), None, StatusCode::OK).await?;
+    let (c_last, code_last) = register_and_authorize(&auth, &tok, "SharedTool").await?;
+    let t_last = response_json(
+        exchange_code_response(&auth, &c_last, &code_last).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    confirm_second_sign_in_handoff(&auth, &tok, (&t_last, &prompt), (&alpha, "Alpha")).await?;
+    let c_over = register_named_client(&auth, "RateOver").await?;
+    let i_over = auth_input_for(&auth, "org-a", &c_over);
+    read_sign_in_request(&auth, &tok, &i_over).await?;
+    assert_eq!(
+        post_sign_in_decision(
+            &auth,
+            "org-a",
+            &tok,
+            json!({"request": i_over, "decision": "connect", "posts": false}),
+            None
+        )
+        .await?
+        .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    register_and_authorize(&auth, &bob_tok, "BobUnaffected").await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn handoff_replay_survives_agent_rename_and_handoff_cleanup() -> Result<()> {
+    with_database(async |db| verify_handoff_replay_across_rename_and_sweep(db).await).await
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ReplayExpectation {
+    Canceled,
+    Connected,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ReplayCase {
+    key: String,
+    payload: Value,
+    first: Value,
+    expectation: ReplayExpectation,
+}
+
+async fn confirm_replay_case(
+    auth: &AuthState,
+    tok: &str,
+    payload: Value,
+    expectation: ReplayExpectation,
+) -> Result<ReplayCase> {
+    let key = Uuid::now_v7().to_string();
+    let first = decide_json(
+        auth,
+        ("org-a", tok),
+        payload.clone(),
+        Some(&key),
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(ReplayCase::builder()
+        .key(key)
+        .payload(payload)
+        .first(first)
+        .expectation(expectation)
+        .build())
+}
+
+async fn second_sign_in_request_id(
+    auth: &AuthState,
+    tok: &str,
+    (agent_tok, prompt): (&Value, &SpaceJoinPrompt),
+    name: &str,
+) -> Result<String> {
+    let join_path = format!("/namespaces/org-a/spaces/{}/join", prompt.space.id);
+    response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            &join_path,
+            json!({"name": name, "code": prompt.join_code}),
+            Some(token(agent_tok)?),
+        )
+        .await?,
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    let wait = auth_json(
+        auth,
+        (Method::POST, &join_path),
+        json!({"name": name, "code": prompt.join_code}),
+        Some(token(agent_tok)?),
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let short = wait["short_link"]
+        .as_str()
+        .context("sl")?
+        .rsplit('/')
+        .next()
+        .context("tok")?;
+    Ok(auth_json(
+        auth,
+        (Method::GET, &format!("/namespaces/org-a/links/{short}")),
+        Value::Null,
+        Some(tok),
+        StatusCode::OK,
+    )
+    .await?["request"]
+        .as_str()
+        .context("req")?
+        .to_owned())
+}
+
+async fn verify_handoff_replay_across_rename_and_sweep(db: &TestDatabase) -> Result<()> {
+    let (harness, auth, _org_b, browser) = setup_limit_harness(db, cap_rate_config(50, 50)).await?;
+    let tok = token(&browser)?.to_owned();
+    let t0 = harness.clock.now();
+    let (prompt, t1, alpha) = setup_space_and_alpha(&auth, &tok, "ReplayLife").await?;
+    let req_agent = handoff_request_id(&auth, &tok, &t1, &prompt, "Beta").await?;
+    let c_agent = confirm_replay_case(&auth, &tok, json!({"request": req_agent, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), ReplayExpectation::Connected).await?;
+    let beta = c_agent.first["join"]["agent"]["id"]
+        .as_str()
+        .context("beta")?
+        .to_owned();
+    let (c2, code2) = register_and_authorize(&auth, &tok, "SharedTool").await?;
+    let t2 = response_json(
+        exchange_code_response(&auth, &c2, &code2).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    let req_ss = second_sign_in_request_id(&auth, &tok, (&t2, &prompt), "Alpha").await?;
+    let c_ss = confirm_replay_case(&auth, &tok, json!({"request": req_ss, "decision": "connect", "agent": alpha, "name": "Alpha", "posts": false}), ReplayExpectation::Connected).await?;
+    let req_can = handoff_request_id(&auth, &tok, &t1, &prompt, "Gamma").await?;
+    let c_can = confirm_replay_case(
+        &auth,
+        &tok,
+        json!({"request": req_can, "decision": "cancel"}),
+        ReplayExpectation::Canceled,
+    )
+    .await?;
+    rename_and_verify_handoff_replays(
+        (&harness, &auth, &tok, t0),
+        (&prompt, &t1, &t2),
+        (&alpha, &beta),
+        &[c_agent, c_ss, c_can],
+    )
+    .await
+}
+
+async fn rename_and_verify_handoff_replays(
+    (harness, auth, tok, t0): (&AuthHarness, &AuthState, &str, SystemTime),
+    (prompt, t1, t2): (&SpaceJoinPrompt, &Value, &Value),
+    (alpha, beta): (&str, &str),
+    cases: &[ReplayCase],
+) -> Result<()> {
+    let join_path = format!("/namespaces/org-a/spaces/{}/join", prompt.space.id);
+    auth_json(
+        auth,
+        (Method::POST, &join_path),
+        json!({"name": "Alpha Renamed", "code": prompt.join_code, "rename_of": alpha}),
+        Some(token(t2)?),
+        StatusCode::OK,
+    )
+    .await?;
+    auth_json(
+        auth,
+        (Method::POST, &join_path),
+        json!({"name": "Beta Renamed", "code": prompt.join_code, "rename_of": beta}),
+        Some(token(t1)?),
+        StatusCode::OK,
+    )
+    .await?;
+    for step in [0, 1] {
+        if step == 1 {
+            harness.clock.set(t0 + Duration::from_secs(601));
+            run_cleanup(auth).await?;
+        }
+        for case in cases {
+            let replayed = decide_json(
+                auth,
+                ("org-a", tok),
+                case.payload.clone(),
+                Some(&case.key),
+                StatusCode::OK,
+            )
+            .await?;
+            assert_eq!(replayed["sign_in"]["id"], case.first["sign_in"]["id"]);
+            match case.expectation {
+                ReplayExpectation::Connected => {
+                    assert_eq!(
+                        (
+                            &replayed["join"]["agent"]["id"],
+                            &replayed["join"]["admission"]["space_id"]
+                        ),
+                        (
+                            &case.first["join"]["agent"]["id"],
+                            &case.first["join"]["admission"]["space_id"]
+                        )
+                    );
+                }
+                ReplayExpectation::Canceled => {
+                    assert_eq!(replayed["join"]["outcome"], "canceled");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn sign_in_rate_limit_concurrency_abort_and_cancel_membership_race() -> Result<()> {
+    with_database(async |db| verify_aborted_code_write_leaves_start_available(db).await).await?;
+    with_database(async |db| verify_dropped_commit_releases_memory_reservation(db).await).await?;
+    with_database(async |db| verify_pg_concurrent_approvals_do_not_deadlock_pool(db).await).await?;
+    with_database(async |db| {
+        verify_pg_fresh_cancel_validates_locked_link_without_claiming_key(db).await
+    })
+    .await
+}
+
+struct SynchronizedRateLimitStore {
+    inner: Arc<dyn RateLimitStore>,
+    debited: Arc<Notify>,
+    released: Arc<Notify>,
+}
+
+impl RateLimitStore for SynchronizedRateLimitStore {
+    fn capabilities(&self) -> RateLimitCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn check<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Decision>> {
+        self.inner.check(key)
+    }
+
+    fn hit<'a>(
+        &'a self,
+        key: &'a str,
+        window: Duration,
+        limit: &'a AttemptLimit,
+    ) -> BoxFuture<'a, Result<Decision>> {
+        self.inner.hit(key, window, limit)
+    }
+
+    fn hit_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        key: &'a str,
+        window: Duration,
+        limit: &'a AttemptLimit,
+    ) -> Option<BoxFuture<'a, Result<TransactionHit>>> {
+        let inner = self
+            .inner
+            .hit_in_transaction(transaction, key, window, limit)?;
+        let debited = Arc::clone(&self.debited);
+        Some(Box::pin(async move {
+            let hit = inner.await?;
+            debited.notify_one();
+            Ok(hit)
+        }))
+    }
+
+    fn release_reservation<'a>(
+        &'a self,
+        reservation: RateLimitReservation,
+    ) -> BoxFuture<'a, Result<()>> {
+        let inner = self.inner.release_reservation(reservation);
+        let released = Arc::clone(&self.released);
+        Box::pin(async move {
+            let outcome = inner.await;
+            released.notify_one();
+            outcome
+        })
+    }
+
+    fn reset<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>> {
+        self.inner.reset(key)
+    }
+}
+
+enum CommitFailureHook {
+    Install,
+    Remove,
+}
+
+async fn install_oauth_code_commit_failure(db: &TestDatabase) -> Result<()> {
+    configure_oauth_code_commit_failure(db, CommitFailureHook::Install).await
+}
+
+async fn remove_oauth_code_commit_failure(db: &TestDatabase) -> Result<()> {
+    configure_oauth_code_commit_failure(db, CommitFailureHook::Remove).await
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "sea-query has no deferred-FK trigger DDL for testing commit-time failures"
+)]
+async fn configure_oauth_code_commit_failure(
+    db: &TestDatabase,
+    action: CommitFailureHook,
+) -> Result<()> {
+    let conn = db
+        .observer
+        .as_ref()
+        .unwrap_or_else(|| db.database.connection());
+    let backend = conn.get_database_backend();
+    let stmts: Vec<&str> = match (action, backend) {
+        (CommitFailureHook::Install, DbBackend::Sqlite) => vec![
+            "CREATE TABLE test_commit_parent (id INTEGER PRIMARY KEY)",
+            "CREATE TABLE test_commit_guard (parent_id INTEGER NOT NULL REFERENCES test_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)",
+            "CREATE TRIGGER test_fail_commit_on_oauth_code AFTER INSERT ON oauth_code BEGIN INSERT INTO test_commit_guard (parent_id) VALUES (999); END",
+        ],
+        (CommitFailureHook::Install, DbBackend::Postgres) => vec![
+            "CREATE TABLE test_commit_parent (id INTEGER PRIMARY KEY)",
+            "CREATE TABLE test_commit_guard (parent_id INTEGER NOT NULL REFERENCES test_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)",
+            "CREATE FUNCTION test_fail_commit_on_oauth_code() RETURNS trigger AS $$ BEGIN INSERT INTO test_commit_guard (parent_id) VALUES (999); RETURN NEW; END; $$ LANGUAGE plpgsql",
+            "CREATE TRIGGER test_fail_commit_on_oauth_code AFTER INSERT ON oauth_code FOR EACH ROW EXECUTE FUNCTION test_fail_commit_on_oauth_code()",
+        ],
+        (CommitFailureHook::Remove, DbBackend::Sqlite) => vec![
+            "DROP TRIGGER IF EXISTS test_fail_commit_on_oauth_code",
+            "DROP TABLE IF EXISTS test_commit_guard",
+            "DROP TABLE IF EXISTS test_commit_parent",
+        ],
+        (CommitFailureHook::Remove, DbBackend::Postgres) => vec![
+            "DROP TRIGGER IF EXISTS test_fail_commit_on_oauth_code ON oauth_code",
+            "DROP FUNCTION IF EXISTS test_fail_commit_on_oauth_code()",
+            "DROP TABLE IF EXISTS test_commit_guard",
+            "DROP TABLE IF EXISTS test_commit_parent",
+        ],
+        (_, other) => anyhow::bail!("unsupported backend {other:?}"),
+    };
+    for sql in stmts {
+        conn.execute_raw(Statement::from_string(backend, sql))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn assert_retried_start_uses_last_slot(
+    auth: &AuthState,
+    tok: &str,
+    request: &Value,
+    key: &str,
+    next_client: &str,
+) -> Result<()> {
+    let retried = decide_json(
+        auth,
+        ("org-a", tok),
+        json!({"request": request, "decision": "connect", "posts": false}),
+        Some(key),
+        StatusCode::CREATED,
+    )
+    .await?;
+    assert!(code_from_redirect(&retried).is_ok());
+    let next = register_named_client(auth, next_client).await?;
+    let next_input = auth_input_for(auth, "org-a", &next);
+    read_sign_in_request(auth, tok, &next_input).await?;
+    let limited = decide_json(
+        auth,
+        ("org-a", tok),
+        json!({"request": next_input, "decision": "connect", "posts": false}),
+        None,
+        StatusCode::TOO_MANY_REQUESTS,
+    )
+    .await?;
+    assert_eq!(limited["code"], "agent_sign_in.too_many_connects");
+    Ok(())
+}
+
+async fn verify_aborted_code_write_leaves_start_available(db: &TestDatabase) -> Result<()> {
+    let (_harness, auth, _org_b, browser) = setup_limit_harness(db, cap_rate_config(10, 1)).await?;
+    let tok = token(&browser)?.to_owned();
+    let c1 = register_named_client(&auth, "AbortCommit").await?;
+    let i1 = auth_input_for(&auth, "org-a", &c1);
+    read_sign_in_request(&auth, &tok, &i1).await?;
+    install_oauth_code_commit_failure(db).await?;
+    let key = Uuid::now_v7().to_string();
+    decide_json(
+        &auth,
+        ("org-a", &tok),
+        json!({"request": i1, "decision": "connect", "posts": false}),
+        Some(&key),
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+    .await?;
+    remove_oauth_code_commit_failure(db).await?;
+    assert_retried_start_uses_last_slot(&auth, &tok, &i1, &key, "AbortNext").await
+}
+
+async fn verify_dropped_commit_releases_memory_reservation(db: &TestDatabase) -> Result<()> {
+    if db.database.backend() != Backend::Sqlite {
+        return Ok(());
+    }
+    let mut harness = AuthHarness::new(db).await?;
+    let debited = Arc::new(Notify::new());
+    let released = Arc::new(Notify::new());
+    let spy: Arc<dyn RateLimitStore> = Arc::new(SynchronizedRateLimitStore {
+        inner: Arc::new(MemoryRateLimitStore::new(harness.clock.clone())),
+        debited: Arc::clone(&debited),
+        released: Arc::clone(&released),
+    });
+    harness.set_rate_limits(spy)?;
+    let (_harness, auth, _org_b, browser) =
+        finish_limit_harness(harness, cap_rate_config(10, 1)).await?;
+    let tok = token(&browser)?.to_owned();
+    let c1 = register_named_client(&auth, "DropCommit").await?;
+    let i1 = auth_input_for(&auth, "org-a", &c1);
+    read_sign_in_request(&auth, &tok, &i1).await?;
+    install_oauth_code_commit_failure(db).await?;
+
+    let key = Uuid::now_v7().to_string();
+    {
+        let debited_wait = debited.notified();
+        tokio::pin!(debited_wait);
+        let request_fut = post_sign_in_decision(
+            &auth,
+            "org-a",
+            &tok,
+            json!({"request": i1, "decision": "connect", "posts": false}),
+            Some(&key),
+        );
+        tokio::pin!(request_fut);
+        tokio::select! {
+            biased;
+            () = &mut debited_wait => {}
+            response = &mut request_fut => {
+                let response = response?;
+                anyhow::bail!("request finished before rate-limit debit: {}", response.status());
+            }
+        }
+    }
+
+    timeout(Duration::from_secs(5), released.notified())
+        .await
+        .context("dropped request failed to release rate-limit reservation")?;
+    remove_oauth_code_commit_failure(db).await?;
+    assert_retried_start_uses_last_slot(&auth, &tok, &i1, &key, "DropNext").await
+}
+
+async fn verify_pg_concurrent_approvals_do_not_deadlock_pool(db: &TestDatabase) -> Result<()> {
+    let Some(observer) = db
+        .observer
+        .as_ref()
+        .filter(|obs| obs.get_database_backend() == DbBackend::Postgres)
+    else {
+        return Ok(());
+    };
+    let (_harness, auth, _org_b, browser) =
+        setup_limit_harness(db, cap_rate_config(20, 20)).await?;
+    let tok = token(&browser)?.to_owned();
+    let mut clients = Vec::new();
+    let mut names = Vec::new();
+    for idx in 0..10 {
+        let name = format!("PoolC{idx}");
+        let cid = register_named_client(&auth, &name).await?;
+        read_sign_in_request(&auth, &tok, &auth_input_for(&auth, "org-a", &cid)).await?;
+        names.push(name);
+        clients.push(cid);
+    }
+    let tx = observer.begin().await?;
+    let rows = tx
+        .query_all(
+            Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new("oauth_client"))
+                .and_where(Expr::col(Alias::new("client_name")).is_in(names))
+                .lock(LockType::Update),
+        )
+        .await?;
+    assert_eq!(rows.len(), 10);
+    let mut tasks = Vec::new();
+    for cid in &clients {
+        let (a, t, i) = (
+            auth.clone(),
+            tok.clone(),
+            auth_input_for(&auth, "org-a", cid),
+        );
+        tasks.push(tokio::spawn(async move {
+            post_sign_in_decision(
+                &a,
+                "org-a",
+                &t,
+                json!({"request": i, "decision": "connect", "posts": false}),
+                None,
+            )
+            .await
+        }));
+    }
+    wait_for_database_lock_waiters(observer, 10, |w| {
+        w.iter().all(|q| q.contains("oauth_client"))
+    })
+    .await?;
+    tx.commit().await?;
+    for task in tasks {
+        assert_eq!(task.await??.status(), StatusCode::CREATED);
+    }
+    Ok(())
+}
+
+async fn verify_pg_fresh_cancel_validates_locked_link_without_claiming_key(
+    db: &TestDatabase,
+) -> Result<()> {
+    let Some(observer) = db
+        .observer
+        .as_ref()
+        .filter(|obs| obs.get_database_backend() == DbBackend::Postgres)
+    else {
+        return Ok(());
+    };
+    let (harness, auth, _org_b, browser) = setup_limit_harness(db, cap_rate_config(10, 10)).await?;
+    let tok = token(&browser)?.to_owned();
+    let cli = token(&cli_sign_in(&auth, "alice").await?)?.to_owned();
+    let org_a = Uuid::parse_str(auth.org_tenant.get().context("org-a")?)?;
+    let alice_person = person_id_in(&harness, org_a, "alice").await?;
+    let c1 = register_named_client(&auth, "CancelRace").await?;
+    let i1 = auth_input_for(&auth, "org-a", &c1);
+    read_sign_in_request(&auth, &tok, &i1).await?;
+    let k_race =
+        race_removal_before_cancel(observer, &auth, (&tok, &cli), alice_person, &i1).await?;
+    harness.apply_users(org_a, "org-a", &["alice"]).await?;
+    let fresh_tok = token(&create_browser_session(&auth, "alice").await?)?.to_owned();
+    let retried = decide_json(
+        &auth,
+        ("org-a", &fresh_tok),
+        json!({"request": i1, "decision": "cancel"}),
+        Some(&k_race),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(retried["outcome"], "done");
+    assert!(
+        retried["redirect"]
+            .as_str()
+            .context("fresh cancel redirect")?
+            .contains("error=access_denied")
+    );
+    Ok(())
+}
+
+async fn race_removal_before_cancel(
+    observer: &sea_orm::DatabaseConnection,
+    auth: &AuthState,
+    (tok, cli): (&str, &str),
+    alice_person: Uuid,
+    input: &Value,
+) -> Result<String> {
+    let held = hold_row(
+        observer,
+        "account_person",
+        ("person_id", alice_person),
+        LockType::Update,
+    )
+    .await?;
+    let (a1, p_del, b_cli) = (
+        auth.clone(),
+        format!("/namespaces/org-a/people/{alice_person}"),
+        cli.to_owned(),
+    );
+    let remove = tokio::spawn(async move {
+        auth_request(&a1, Method::DELETE, &p_del, json!({}), Some(&b_cli)).await
+    });
+    wait_for_database_lock_waiters(observer, 1, |w| w[0].contains("account_person")).await?;
+    let k_race = Uuid::now_v7().to_string();
+    let (a2, t2, i2, k2) = (auth.clone(), tok.to_owned(), input.clone(), k_race.clone());
+    let cancel = tokio::spawn(async move {
+        post_sign_in_decision(
+            &a2,
+            "org-a",
+            &t2,
+            json!({"request": i2, "decision": "cancel"}),
+            Some(&k2),
+        )
+        .await
+    });
+    wait_for_database_lock_waiters(observer, 2, |w| {
+        w.iter().all(|q| q.contains("account_person"))
+    })
+    .await?;
+    held.commit().await?;
+    assert_eq!(remove.await??.status(), StatusCode::OK);
+    assert_eq!(cancel.await??.status(), StatusCode::UNAUTHORIZED);
+    Ok(k_race)
 }

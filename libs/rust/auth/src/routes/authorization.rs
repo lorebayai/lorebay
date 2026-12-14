@@ -1,8 +1,3 @@
-use crate::domain::access::linked_person;
-use crate::domain::named_agents;
-use crate::entity::consent_hand_off;
-use crate::entity::{agent, agent_sign_in};
-use crate::problem::internal_problem;
 use axum::Json;
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, Request, State};
@@ -11,6 +6,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{VendorMark, read_namespace};
+use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RouteCall};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use sea_orm::TransactionTrait;
@@ -19,18 +15,26 @@ use std::slice::from_ref;
 use typed_builder::TypedBuilder;
 use url::Url;
 use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
 
 use crate::AuthState;
 use crate::caller::PersonAccount;
+use crate::domain::access::linked_person;
 use crate::domain::authorization::{
     self, AuthorizationDecision, AuthorizationError, AuthorizationInput, CLI_CLIENT_ID,
     SignInRequestDetails,
 };
 use crate::domain::caller::VerifiedCaller;
+use crate::domain::named_agents::{self, HandOffDecisionError, HandOffDecisionInput};
+use crate::domain::stored::wire_time;
+use crate::entity::consent_hand_off;
+use crate::entity::{agent, agent_sign_in};
 use crate::oauth::no_store_headers;
-use crate::problem::{AuthProblem, field_problem, not_found_problem, read_json};
+use crate::problem::{
+    AuthProblem, AuthProblemBody, field_problem, internal_problem, not_found_problem, read_json,
+};
 
-#[derive(Clone, Debug, Deserialize, IntoParams, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, IntoParams, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[into_params(parameter_in = Query)]
 pub(crate) struct AuthorizationRequest {
@@ -148,15 +152,16 @@ pub(crate) async fn get_sign_in_request(
         (status = 201, description = "Sign-in authorized", body = SignInDecisionResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
-        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "agent_sign_in.too_many; a refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent_sign_in.too_many_connects", body = AuthProblemBody, content_type = "application/problem+json"),
         (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 503, description = "idempotency.in_progress; server.timeout. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
     ),
     extensions(("x-internal" = json!(true))),
 )]
@@ -164,37 +169,83 @@ pub(crate) async fn create_sign_in(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     path: Result<Path<String>, PathRejection>,
+    key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, AuthProblem> {
-    caller.person()?;
+    let person = caller.person()?;
     let Path(namespace) = path.map_err(|_| not_found_problem())?;
     let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
     let request: SignInDecisionRequest = read_json(request, &state).await?;
+    let keyed =
+        sign_in_key(&state, person, &tenant.id, &request, key).map_err(AuthProblem::from)?;
     let authorization = match &request.request {
         SignInRequestInput::Authorization(input) => input.clone(),
         SignInRequestInput::HandOff(request_id) => {
-            return decide_link_request(&state, &caller, &tenant.id, request_id, &request).await;
+            return decide_link_request(
+                &state,
+                &caller,
+                (&tenant.id, request_id),
+                &request,
+                keyed.as_ref(),
+            )
+            .await;
         }
     };
     let mut input = authorization.validate()?;
     input.expected_tenant = Some(tenant.id);
     input.posts = request.posts;
-    let (decision, status) = match request.decision {
-        SignInDecision::Cancel => (AuthorizationDecision::Decline, StatusCode::OK),
-        SignInDecision::Connect => (AuthorizationDecision::Approve, StatusCode::CREATED),
+    let decision = match request.decision {
+        SignInDecision::Cancel => AuthorizationDecision::Decline,
+        SignInDecision::Connect => AuthorizationDecision::Approve,
     };
-    let redirect = authorization::decide_authorization(&state, &caller, input, decision).await?;
+    let outcome =
+        authorization::decide_authorization(&state, &caller, input, decision, keyed.as_ref())
+            .await?;
+    let status = match outcome.decision {
+        AuthorizationDecision::Approve => StatusCode::CREATED,
+        AuthorizationDecision::Decline => StatusCode::OK,
+    };
     Ok((
         status,
         no_store_headers(),
         Json(
             SignInDecisionResponse::builder()
                 .outcome("done")
-                .redirect(redirect)
+                .redirect(outcome.redirect)
                 .build(),
         ),
     )
         .into_response())
+}
+
+fn sign_in_key(
+    state: &AuthState,
+    person: &crate::PersonCaller,
+    tenant_id: &str,
+    request: &SignInDecisionRequest,
+    key: Option<IdempotencyKey>,
+) -> Result<Option<KeyedWrite>, AuthorizationError> {
+    let Some(key) = key else {
+        return Ok(None);
+    };
+    let call = RouteCall::builder()
+        .method("POST")
+        .route("/v1/namespaces/{namespace}/sign-ins")
+        .tenant_id(Some(
+            Uuid::parse_str(tenant_id).map_err(anyhow::Error::from)?,
+        ))
+        .object_ids(Vec::new())
+        .build();
+    let caller = IdempotencyCaller::Account(
+        Uuid::parse_str(&person.account_id).map_err(anyhow::Error::from)?,
+    );
+    Ok(Some(named_agents::build_keyed_write(
+        caller,
+        request,
+        key,
+        call,
+        state.clock.now(),
+    )?))
 }
 
 fn invalid_parameter(field: &str) -> AuthProblem {
@@ -204,55 +255,52 @@ fn invalid_parameter(field: &str) -> AuthProblem {
 async fn decide_link_request(
     state: &AuthState,
     caller: &VerifiedCaller,
-    tenant_id: &str,
-    request_id: &str,
+    (tenant_id, request_id): (&str, &str),
     request: &SignInDecisionRequest,
+    keyed: Option<&KeyedWrite>,
 ) -> Result<Response, AuthProblem> {
-    let row = named_agents::resolve_hand_off(state, caller, request_id)
-        .await
-        .map_err(super::agents::named_problem)?;
-    let context = hand_off_response(state, &row).await?;
-    if row.tenant_id.to_string() != tenant_id
-        || request
-            .agent
-            .as_ref()
-            .is_some_and(|agent| context.agent.as_ref().map(|named| &named.id) != Some(agent))
-        || request.name.as_ref().is_some_and(|name| name != &row.name)
-    {
-        return Err(not_found_problem().into());
-    }
-    if let Some(posts) = request.posts {
-        let sign_in = crate::repository::agent_sign_in::AgentSignInRepository::builder()
-            .connection(state.database.connection())
-            .build()
-            .read_by_id(row.agent_sign_in_id)
-            .await
-            .map_err(|error| internal_problem(&error, "consent connection read"))?
-            .ok_or_else(not_found_problem)?;
-        if posts != sign_in.posts {
-            return Err(field_problem(
-                "posts",
-                "fixed",
-                "The posting setting belongs to this tool connection.",
-            )
-            .into());
-        }
-    }
-    let connect = matches!(request.decision, SignInDecision::Connect);
-    let answer = crate::decide_hand_off(state, caller, request_id, connect)
-        .await
-        .map_err(super::agents::named_problem)?;
-    Ok((no_store_headers(),Json(serde_json::json!({"outcome":"done","sign_in":{"id":row.agent_sign_in_id},"join":answer}))).into_response())
+    let decision = match request.decision {
+        SignInDecision::Cancel => AuthorizationDecision::Decline,
+        SignInDecision::Connect => AuthorizationDecision::Approve,
+    };
+    let (sign_in_id, answer) = named_agents::decide_hand_off_keyed(
+        state,
+        caller,
+        HandOffDecisionInput::builder()
+            .token(request_id)
+            .tenant_id(tenant_id)
+            .agent(request.agent.as_deref())
+            .name(request.name.as_deref())
+            .posts(request.posts)
+            .decision(decision)
+            .keyed(keyed)
+            .build(),
+    )
+    .await
+    .map_err(|error| match error {
+        HandOffDecisionError::FixedPosts => field_problem(
+            "posts",
+            "fixed",
+            "The posting setting belongs to this tool connection.",
+        )
+        .into(),
+        HandOffDecisionError::Named(error) => super::agents::named_problem(error),
+    })?;
+    Ok((
+        no_store_headers(),
+        Json(serde_json::json!({"outcome":"done","sign_in":{"id":sign_in_id},"join":answer})),
+    )
+        .into_response())
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(untagged)]
 enum SignInRequestInput {
     Authorization(AuthorizationRequest),
     HandOff(String),
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct SignInDecisionRequest {
     request: SignInRequestInput,
@@ -263,7 +311,7 @@ struct SignInDecisionRequest {
     posts: Option<bool>,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 enum SignInDecision {
     Cancel,
@@ -274,8 +322,9 @@ enum SignInDecision {
 #[builder(field_defaults(setter(into)))]
 struct SignInDecisionResponse {
     outcome: &'static str,
-    #[schema(value_type = String)]
-    redirect: Secret<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, nullable = false)]
+    redirect: Option<Secret<String>>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -441,7 +490,8 @@ async fn hand_off_response(
             .find(|agent| agent.disconnected_at.is_none())
     }
     .ok_or_else(not_found_problem)?;
-    let existing_tool = hand_off_existing_tool(&transaction, row, &named, sign_in.id).await?;
+    let existing_tool =
+        hand_off_existing_tool(state, &transaction, row, &named, sign_in.id).await?;
     transaction
         .commit()
         .await
@@ -456,36 +506,45 @@ async fn hand_off_response(
 }
 
 async fn hand_off_existing_tool(
+    state: &AuthState,
     transaction: &sea_orm::DatabaseTransaction,
     row: &consent_hand_off::Model,
     named: &agent::Model,
     connection: uuid::Uuid,
 ) -> Result<Option<PersonResponse>, AuthProblem> {
-    Ok(if row.kind == "second_sign_in" {
-        let links = crate::repository::agent_sign_in_agent::AgentSignInAgentRepository::builder()
-            .connection(transaction)
-            .build()
-            .for_agents(row.tenant_id, &[named.id])
-            .await
-            .map_err(|error| internal_problem(&error, "consent links"))?;
-        let link = links
-            .iter()
-            .find(|link| link.agent_sign_in_id != connection)
-            .or_else(|| links.first())
-            .ok_or_else(not_found_problem)?;
-        crate::repository::agent_sign_in::AgentSignInRepository::builder()
-            .connection(transaction)
-            .build()
-            .read_by_id(link.agent_sign_in_id)
-            .await
-            .map_err(|error| internal_problem(&error, "consent tool"))?
-            .map(|connection| PersonResponse {
-                id: connection.id.to_string(),
-                name: connection.tool_name,
-            })
-    } else {
-        None
-    })
+    if row.kind != "second_sign_in" {
+        return Ok(None);
+    }
+    let cutoff = state
+        .agent_timers
+        .retention_cutoff(state.clock.as_ref())
+        .map_err(|error| internal_problem(&*error, "consent retention"))?;
+    let links = crate::repository::agent_sign_in_agent::AgentSignInAgentRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_agents(row.tenant_id, &[named.id])
+        .await
+        .map_err(|error| internal_problem(&error, "consent links"))?;
+    let candidate_ids: Vec<Uuid> = links
+        .into_iter()
+        .map(|link| link.agent_sign_in_id)
+        .filter(|id| *id != connection)
+        .collect();
+    let sign_ins = crate::repository::agent_sign_in::AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids_with_client(row.tenant_id, &candidate_ids)
+        .await
+        .map_err(|error| internal_problem(&error, "consent tool"))?;
+    Ok(sign_ins
+        .into_iter()
+        .map(|(sign_in, _)| sign_in)
+        .filter(|sign_in| sign_in.ended_at.is_none_or(|at| wire_time(at) >= cutoff))
+        .max_by_key(|sign_in| (sign_in.ended_at.is_none(), sign_in.created_at, sign_in.id))
+        .map(|sign_in| PersonResponse {
+            id: sign_in.id.to_string(),
+            name: sign_in.tool_name,
+        }))
 }
 
 fn hand_off_details(

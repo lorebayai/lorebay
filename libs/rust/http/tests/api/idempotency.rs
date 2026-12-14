@@ -18,7 +18,7 @@ use lorebay_http::{
     claim_write, idempotency_layer, register_bulk_run, retention_rules,
 };
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, jobs};
-use lorebay_types::Clock;
+use lorebay_types::{Clock, SystemClock};
 use sea_orm::sea_query::{Alias, Asterisk, Expr, Func, Query};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, TransactionTrait};
 use serde_json::{Value, json};
@@ -760,7 +760,11 @@ async fn retention_deletes_expired_records_and_counters() -> Result<()> {
         .leases(leases)
         .roles(vec![ProcessRole::Work])
         .build();
-    let runner = JobRunner::start(settings, jobs(retention_rules(&Config::default()))).await?;
+    let runner = JobRunner::start(
+        settings,
+        jobs(retention_rules(&Config::default()), Arc::new(SystemClock)),
+    )
+    .await?;
     let swept = timeout(Duration::from_secs(20), async {
         while retention_row_count(database, "idempotency_run").await? > 1
             || retention_row_count(database, "rate_limit").await? > 1

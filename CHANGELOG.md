@@ -174,6 +174,24 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** Server configuration adds `timers.sign_in_retention` (`30d`,
+  `1s..=3650d`), `identity.agent_sign_in_limit` (`25`, `>= 1`), and
+  `identity.agent_sign_in_rate_limit` (`20`, `>= 1`), defaulting omitted or
+  invalid values with startup diagnostics and applying changes on restart.
+  Ended agent sign-ins stay visible and readable through `now - ended_at <=
+  timers.sign_in_retention`; strictly past that cutoff they are omitted
+  before pagination from `list_agent_sign_ins`, `list_agents`, and `get_agent`,
+  direct `get_agent_sign_in` and fresh `disconnect_sign_in` answer `404
+  not_found.generic`, unexpired agent tokens answer `401 auth.unauthorized`,
+  and background retention sweeps them with their dependent records.
+  `create_sign_in` and `disconnect_sign_in` support `Idempotency-Key` replays
+  (`SignInDecisionResponse.redirect` becomes optional and is omitted on
+  replay). `create_sign_in` (`connect`) enforces an advisory per-account
+  per-tenant live sign-in cap (`402 agent_sign_in.too_many`) before charging
+  the cross-tenant fixed-hour start rate limit (`429
+  agent_sign_in.too_many_connects` with `Retry-After` and `retry_at`), and
+  `POST /oauth/token` enforces the cap atomically per account and tenant,
+  terminally spending the code with `400 invalid_grant` on overflow.
 - **Breaking:** `/healthz` and ready `/readyz` probes answer `{"status":"ok"}`
   instead of `{"data":"ok","meta":{}}`. MCP HTTP 404, 503, and 500 refusals
   answer `application/problem+json` `ProblemDocument` bodies with `detail` and
@@ -666,6 +684,35 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`
+  and `lorebay_jobs::jobs`. `lorebay-auth` adds `agent_sign_in_limit` and
+  `agent_sign_in_rate_limit` to `Config`, adds `retention` (`30d` default) to
+  `AgentSignInTimers`, changes `lorebay_auth::retention_rules` to take
+  `sign_in_retention: Duration` (sweeping `agent_sign_in` and its five
+  dependent tables after adding `agent_sign_in_ended_at_idx`), requires
+  `Arc<dyn Clock>` in `caller_resolver`, and enforces retention cutoffs,
+  idempotency, live sign-in caps, and hourly start limits on `create_sign_in`,
+  `disconnect_sign_in`, `POST /oauth/token`, and bearer verification.
+  `lorebay-server` adds `sign_in_retention` to `Timers` and wires the shared
+  `Clock` into `MemoryRateLimitStore` and `RetentionJob`. `lorebay-config` adds
+  `ConfigDiagnostic`, `DiagnosticLevel`, and `FieldPresence` (`Absent` /
+  `Present(Value)`) so parsers distinguish omitted keys from explicit `null`
+  values.
+- `lorebay-http` adds `RateLimitStore::hit_in_transaction`,
+  `RateLimitStore::release_reservation`, `TransactionHit`, and
+  `RateLimitReservation`. `hit_in_transaction` defaults to `None` so callers
+  fall back to `RateLimitStore::hit`; `DatabaseRateLimitStore` counts inside
+  the supplied transaction (where rollback undoes the hit), while
+  `MemoryRateLimitStore` supports transactional reservations only for
+  fixed-window limits (`wait: None`, returning `None` for wait-based limits)
+  and returns a `RateLimitReservation` so callers can undo that debit on
+  transaction rollback without disturbing concurrent starts or rolled windows.
+- `lorebay-types` adds `retention_cutoff_millis` for inclusive millisecond
+  cutoff computation, shared by `RetentionJob` (millisecond cutoff precision)
+  and sign-in retention reads.
+- `lorebay-core` adds `Write::begin_agent_join_cancel` to attribute fresh
+  hand-off cancellations to their verified caller without policy or entitlement
+  checks.
 - **Breaking:** `lorebay-http` removes `Envelope` and `Meta`. `lorebay-problem`
   removes `ProblemDetails`, `FieldError`, `BodyRejection`, and `invalid_json`.
   For MCP 404, 500, and 503 refusals, `lorebay-mcp`'s `transport_routes()`,

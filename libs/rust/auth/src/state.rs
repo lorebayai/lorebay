@@ -8,7 +8,7 @@ use lorebay_config::SectionsError;
 use lorebay_core::LibraryState;
 use lorebay_database::Database;
 use lorebay_storage::{BlobStore, ErasureRegistry};
-use lorebay_types::{Bases, Clock, Parts};
+use lorebay_types::{Bases, Clock, Parts, retention_cutoff_millis};
 use typed_builder::TypedBuilder;
 
 use crate::rate_limit::FixedRateLimit;
@@ -39,11 +39,15 @@ pub enum PeopleSource {
     UsersFile,
 }
 
+const DEFAULT_SIGN_IN_RETENTION: Duration = Duration::from_secs(30 * 86_400);
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentSignInTimers {
     pub unused: Duration,
     pub disconnect: Duration,
+    #[builder(default = DEFAULT_SIGN_IN_RETENTION)]
+    pub retention: Duration,
 }
 
 impl AgentSignInTimers {
@@ -51,6 +55,10 @@ impl AgentSignInTimers {
         last_use
             .checked_add(i64::try_from(self.disconnect.as_millis())?)
             .context("agent inactivity deadline overflow")
+    }
+
+    pub(crate) fn retention_cutoff(&self, clock: &dyn Clock) -> Result<i64> {
+        Ok(retention_cutoff_millis(clock.now(), self.retention)?)
     }
 }
 

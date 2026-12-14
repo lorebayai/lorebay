@@ -20,7 +20,7 @@ use lorebay_notifications::{
     NotificationConsumer, NotificationRetentionJob, core_types, find_update, list_deliveries,
     list_inbox, mark_read, parse_update_code, retention_rules,
 };
-use lorebay_types::Clock;
+use lorebay_types::{Clock, SystemClock};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, DeriveIden};
 use thiserror::Error;
@@ -91,7 +91,7 @@ pub(super) async fn sweep_ages(db: &TestDatabase) -> Result<()> {
     );
     let (errors, mut failed) = mpsc::unbounded_channel();
     let job = ObservedAgeSweep {
-        job: RetentionJob::new(rules),
+        job: RetentionJob::new(rules, Arc::new(SystemClock)),
         errors,
     };
     let jobs = JobRunner::start(db.runner_settings(), vec![Arc::new(job)]).await?;

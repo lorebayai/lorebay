@@ -5,7 +5,8 @@ applies a JSON file, a dotenv file, and environment variables in that order
 over the target type's serde defaults. Variables use
 `<PREFIX>__<SECTION>__<FIELD>`, and the loader rejects unknown keys in known
 sections while ignoring unrecognized top-level keys. `comma_list` reads
-lists from a JSON array or a comma-separated string. Errors use `SectionsError`.
+lists from a JSON array or a comma-separated string. Errors use `SectionsError`,
+and fallback notices use `ConfigDiagnostic` and `DiagnosticLevel`.
 Call `process_environment(prefix)` to populate `SectionSources::environment`.
 
 ## Usage
