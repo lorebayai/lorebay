@@ -82,6 +82,12 @@ async fn print_tables(database: &DatabaseConnection, tables: &str) -> Result<()>
         .into_iter()
         .map(|row| row.try_get::<String>("", "table_name"))
         .collect::<Result<Vec<_>, _>>()?;
+    for table in tables.split(',') {
+        anyhow::ensure!(
+            names.iter().any(|name| name == table),
+            "Entity table does not exist: {table}"
+        );
+    }
     println!("{}", names.join(","));
     Ok(())
 }

@@ -553,12 +553,12 @@ async fn oss_migrations_create_exactly_the_listed_tables() {
     for entry in fs::read_dir(libraries).unwrap() {
         let inventory = entry.unwrap().path().join("entity-tables.txt");
         if inventory.is_file() {
-            expected.extend(
-                fs::read_to_string(inventory)
-                    .unwrap()
-                    .lines()
-                    .map(str::to_owned),
-            );
+            for table in fs::read_to_string(inventory).unwrap().lines() {
+                assert!(
+                    expected.insert(table.to_owned()),
+                    "duplicate table in entity-tables.txt: {table}"
+                );
+            }
         }
     }
     assert_eq!(actual, expected);

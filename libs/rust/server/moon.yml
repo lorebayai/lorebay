@@ -56,6 +56,9 @@ tasks:
     env:
       LOREBAY_TEST_DATABASE: sqlite
     inputs:
+      - "entity-tables.txt"
+      - project: "^"
+        filter: ["entity-tables.txt"]
       - "@group(examples)"
       - project: "lorebay-core"
         filter: ["tests/api/helpers/sqlite_busy.rs"]
@@ -68,6 +71,9 @@ tasks:
       LOREBAY_TEST_DATABASE: postgres
       RUST_TEST_THREADS: "4"
     inputs:
+      - "entity-tables.txt"
+      - project: "^"
+        filter: ["entity-tables.txt"]
       - "@group(rust)"
       - "@group(rust-tests)"
       - "@group(examples)"

@@ -340,12 +340,7 @@ fn agent() -> TableCreateStatement {
                 .col(Agent::SponsorPersonId)
                 .col(Agent::NameKey),
         )
-        .check((
-            "agent_name_check",
-            Func::cust(Alias::new("length"))
-                .arg(Expr::col(Agent::Name))
-                .between(1, 100),
-        ))
+        .check(("agent_name_check", length(Agent::Name).between(1, 100)))
         .to_owned()
 }
 

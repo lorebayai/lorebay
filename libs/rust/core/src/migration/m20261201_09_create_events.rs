@@ -5,6 +5,8 @@ use sea_orm_migration::schema::{
 };
 use sea_orm_migration::sea_orm::DbBackend;
 
+use super::length;
+
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
 
@@ -249,12 +251,6 @@ fn fan_out_pair(event: ConsumerPosition, recipient: ConsumerPosition) -> Expr {
         .is_null()
         .and(recipient.clone().is_null())
         .or(event.is_not_null().and(recipient.is_not_null()))
-}
-
-fn length(column: impl IntoColumnRef) -> Expr {
-    Func::cust(Alias::new("length"))
-        .arg(Expr::col(column))
-        .into()
 }
 
 #[derive(DeriveIden)]

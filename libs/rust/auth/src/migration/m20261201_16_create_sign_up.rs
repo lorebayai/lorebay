@@ -5,7 +5,7 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::{SetupLink, SignUpAllowlist, SpaceTenant};
-use super::index;
+use super::{index, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -109,10 +109,4 @@ fn setup_link() -> TableCreateStatement {
                 .to(SpaceTenant::Table, SpaceTenant::Id),
         )
         .to_owned()
-}
-
-fn length(column: impl IntoColumnRef) -> Expr {
-    Func::cust(Alias::new("length"))
-        .arg(Expr::col(column))
-        .into()
 }
