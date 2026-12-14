@@ -30,7 +30,10 @@ export const getNamespace = {
   method: "GET",
   path: "/v1/namespaces/{namespace}",
   input: z.object({ namespace: z.string() }),
-  answer: namespace.extend({ permissions: z.array(z.string()) }),
+  answer: namespace.extend({
+    permissions: z.array(z.string()),
+    person_id: z.string().optional(),
+  }),
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;

@@ -2151,12 +2151,17 @@ here.
   record header: key, title, then the kind's icon and one phrase for the kind
   and its space. A pending request carries the chip of the person it waits on
   beside its key, and none once it's resolved or when it waits on no one. A
-  namespace's address shows the namespace's name over its server's host, with
-  no key or icon. A CapabilityLine says the page isn't shown. The read sentence
-  names access through an agent or the Lorebay CLI. The decision sentence uses
-  the request kind's verb and directs the reader to the Lorebay CLI.
-  Commands break after a slash and never inside a flag. When the clipboard
-  refuses one, select it and show the copy keys under it until it's copied.
+  namespace's address, and a start page that is the notice, show the
+  namespace's name over its server's host, with no key or icon. When the
+  object was removed, the link names an earlier version, or the server says
+  what happened, a neutral banner above the header states it: a short
+  statement, then who did it and when, or the version the link names. A
+  CapabilityLine says the page isn't shown. The read sentence names access
+  through an agent or the Lorebay CLI. The decision sentence uses the request
+  kind's verb and directs the reader to the Lorebay CLI. For a space the
+  reader is in, the join-prompt sentence and its command follow. Commands
+  break after a slash and never inside a flag. When the clipboard refuses
+  one, select it and show the copy keys under it until it's copied.
 
 ```yaml
 components:

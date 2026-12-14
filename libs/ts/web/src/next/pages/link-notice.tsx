@@ -1,7 +1,9 @@
 import { host } from "@host";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import type { z } from "zod";
 
 import { getLink } from "../../api/keys";
+import { getNamespace } from "../../api/namespaces";
 import {
   getFile,
   getGoal,
@@ -14,6 +16,7 @@ import {
 import { matchRoute, routePath, routes } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
+import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import {
@@ -21,21 +24,27 @@ import {
   endSessionOnRefusal,
   requireViewer,
 } from "../../server/session";
-import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
+import {
+  LinkNoticeView,
+  type LinkNoticeViewProps,
+} from "../../shell/link-notice/link-notice-view";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
-import { requestCommands } from "../../tables/request-commands";
+import {
+  newerChange,
+  removedChange,
+  serverChange,
+} from "../../tables/notice-change";
+import { requestNotice as noticeForRequest } from "../../tables/request-notice";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { readCheckFile, readFilePath } from "./notice-files";
+import { namespaceNotice } from "./notice-namespace";
 
-type ObjectKind = "space" | "goal" | "task" | "request" | "knowledge" | "file";
 type Scope = { namespace: string; space: string };
-type ObjectRef =
-  | { kind: ObjectKind; key: string; title: string; space?: string }
-  | { kind: "suggestion"; key: string; space?: string };
-type Notice = {
-  object?: ObjectRef;
-  decide?: ReturnType<typeof requestCommands>;
-};
+type SpaceRead = z.output<typeof getSpace.answer>;
+type RouteMatch = NonNullable<ReturnType<typeof matchRoute>>;
+type Notice = Partial<
+  Pick<LinkNoticeViewProps, "object" | "decide" | "change" | "join" | "address">
+>;
 
 function numberParam(query: URLSearchParams, name: string): number | undefined {
   const text = query.get(name);
@@ -62,8 +71,22 @@ function requestLink(link: string | undefined): string | undefined {
   return webAddress(host.bases, routePath("request_link", match.params)).href;
 }
 
-async function spaceName(scope: Scope): Promise<string> {
-  return (await call(getSpace, scope)).name;
+/** Reads the space; an old slug or an ID redirects to the current slug, keeping the rest of the address. */
+async function currentSpace(
+  match: RouteMatch,
+  scope: Scope,
+  query: URLSearchParams,
+): Promise<SpaceRead> {
+  const space = await call(getSpace, scope);
+  if (space.slug !== scope.space) {
+    const target = webAddress(
+      host.bases,
+      routePath(match.id, { ...match.params, space: space.slug }),
+    );
+    target.search = query.toString();
+    redirect(target.href);
+  }
+  return space;
 }
 
 async function requestNotice(
@@ -72,30 +95,66 @@ async function requestNotice(
   reference: string,
   shortLink?: string,
 ): Promise<Notice> {
-  const request = space
-    ? await call(getRequest, { namespace, space, request: reference })
-    : await call(getNamespaceRequest, { namespace, request: reference });
+  const page = await pageNamespace();
+  const [request, readerPersonId] = await Promise.all([
+    space
+      ? call(getRequest, { namespace, space, request: reference })
+      : call(getNamespaceRequest, { namespace, request: reference }),
+    page.slug === namespace
+      ? page.person_id
+      : call(getNamespace, { namespace }).then((read) => read.person_id),
+  ]);
   const link = shortLink ?? requestLink(request.link);
-  const key = request.key ?? request.id;
-  const slug = request.space?.slug;
+  return link
+    ? noticeForRequest(request, link, undefined, readerPersonId)
+    : noticeForRequest(
+        request,
+        request.key,
+        `${namespace}/${request.space.slug}`,
+        readerPersonId,
+      );
+}
+
+async function knowledgeNotice(
+  scope: Scope,
+  spaceName: string,
+  ref: string,
+  query: URLSearchParams,
+): Promise<Notice> {
+  const r = numberParam(query, "r");
+  const [entry, newest] = await Promise.all([
+    call(getKnowledge, { ...scope, entry: ref, r }),
+    r === undefined ? undefined : call(getKnowledge, { ...scope, entry: ref }),
+  ]);
+  const current = newest ?? entry;
+  const opened = entry.version ?? r;
+  const change =
+    current.kind === "deletion" && current.applied_by && current.applied_at
+      ? removedChange(
+          current.applied_by,
+          current.applied_at,
+          await readFrameTimeZone(),
+        )
+      : opened !== undefined &&
+          current.version != null &&
+          current.version > opened
+        ? newerChange(current.version, opened)
+        : undefined;
   return {
     object: {
-      kind: "request",
-      key,
-      title: request.target.title,
-      space: slug ? await spaceName({ namespace, space: slug }) : undefined,
+      kind: "knowledge",
+      key: entry.key,
+      title: entry.name,
+      space: spaceName,
     },
-    decide: link
-      ? requestCommands(request, link)
-      : request.key && slug
-        ? requestCommands(request, request.key, `${namespace}/${slug}`)
-        : undefined,
+    change,
   };
 }
 
 async function readObject(
   kind: "goal" | "task" | "knowledge" | "file",
   scope: Scope,
+  spaceName: string,
   ref: string,
   query: URLSearchParams,
 ): Promise<Notice> {
@@ -107,12 +166,7 @@ async function readObject(
         v: numberParam(query, "v"),
       });
       return {
-        object: {
-          kind,
-          key: goal.key,
-          title: goal.title,
-          space: await spaceName(scope),
-        },
+        object: { kind, key: goal.key, title: goal.title, space: spaceName },
       };
     }
     case "task": {
@@ -130,21 +184,8 @@ async function readObject(
         },
       };
     }
-    case "knowledge": {
-      const entry = await call(getKnowledge, {
-        ...scope,
-        entry: ref,
-        r: numberParam(query, "r"),
-      });
-      return {
-        object: {
-          kind,
-          key: entry.key,
-          title: entry.name,
-          space: await spaceName(scope),
-        },
-      };
-    }
+    case "knowledge":
+      return knowledgeNotice(scope, spaceName, ref, query);
     case "file": {
       const file = await call(getFile, {
         ...scope,
@@ -156,21 +197,36 @@ async function readObject(
           kind,
           key: file.key,
           title: file.title ?? file.name,
-          space: await spaceName(scope),
+          space: spaceName,
         },
       };
     }
   }
 }
 
-async function spaceNotice(
-  scope: Scope,
+function spaceNotice(
+  namespace: string,
+  space: SpaceRead,
   leadRequired = false,
-): Promise<Notice> {
-  const space = await call(getSpace, scope);
+): Notice {
   if (leadRequired && space.role !== "owner" && space.role !== "admin")
     notFound();
-  return { object: { kind: "space", key: space.slug, title: space.name } };
+  return {
+    object: { kind: "space", key: space.slug, title: space.name },
+    join: space.role ? `${namespace}/${space.slug}` : undefined,
+  };
+}
+
+/** The server's sentence wins, then a removal, then a newer version than the link names. */
+function shortChange(
+  link: { notice?: string | null; version?: number; latest_version?: number },
+  own: Notice["change"],
+): Notice["change"] {
+  if (link.notice) return serverChange(link.notice);
+  if (own?.kind === "removed") return own;
+  if (link.version && link.latest_version && link.version < link.latest_version)
+    return newerChange(link.latest_version, link.version);
+  return own;
 }
 
 const shortLinks = {
@@ -219,23 +275,34 @@ async function shortNotice(
     );
   }
   if (!scope) notFound();
-  if (link.kind === "space") return spaceNotice(scope);
   if (link.kind === "suggestion") {
     return {
       object: {
         kind: "suggestion",
         key: link.key,
-        space: link.space?.name ?? (await spaceName(scope)),
+        space: link.space?.name ?? (await call(getSpace, scope)).name,
       },
     };
   }
-  if (link.kind === "task")
-    return readObject(link.kind, scope, link.key, query);
-  return readObject(link.kind, scope, link.key ?? link.id, query);
+  const space = await call(getSpace, scope);
+  if (link.kind === "space") return spaceNotice(scope.namespace, space);
+  // A link the server explains may name a version that's gone, so the object is read as it is now.
+  const read = link.notice ? new URLSearchParams() : query;
+  const notice =
+    link.kind === "task"
+      ? await readObject(link.kind, scope, space.name, link.key, read)
+      : await readObject(
+          link.kind,
+          scope,
+          space.name,
+          link.key ?? link.id,
+          read,
+        );
+  return { ...notice, change: shortChange(link, notice.change) };
 }
 
 async function resolveNotice(
-  match: NonNullable<ReturnType<typeof matchRoute>>,
+  match: RouteMatch,
   query: URLSearchParams,
   leadRequired: boolean,
 ): Promise<Notice> {
@@ -246,24 +313,25 @@ async function resolveNotice(
 
   if (!namespace || !space) return {};
 
-  const scope = { namespace, space };
+  const read = await currentSpace(match, { namespace, space }, query);
+  const scope = { namespace, space: read.slug };
   switch (id) {
     case "goal":
     case "goal_history":
     case "goal_live":
       if (!key) notFound();
-      return readObject("goal", scope, key, query);
+      return readObject("goal", scope, read.name, key, query);
     case "task":
     case "task_live":
       if (!key) notFound();
-      return readObject("task", scope, key, query);
+      return readObject("task", scope, read.name, key, query);
     case "request":
       if (!key) notFound();
-      return requestNotice(namespace, space, key);
+      return requestNotice(namespace, read.slug, key);
     case "knowledge":
       return path
-        ? readObject("knowledge", scope, path, query)
-        : spaceNotice(scope);
+        ? readObject("knowledge", scope, read.name, path, query)
+        : spaceNotice(namespace, read);
     case "file": {
       if (!path) notFound();
       const file = await readFilePath(scope, path, numberParam(query, "v"));
@@ -272,7 +340,7 @@ async function resolveNotice(
           kind: "file",
           key: file.key,
           title: file.title ?? file.name,
-          space: await spaceName(scope),
+          space: read.name,
         },
       };
     }
@@ -290,12 +358,12 @@ async function resolveNotice(
           kind: "file",
           key: file.key,
           title: file.title ?? file.name,
-          space: await spaceName(scope),
+          space: read.name,
         },
       };
     }
     default:
-      return spaceNotice(scope, leadRequired);
+      return spaceNotice(namespace, read, leadRequired);
   }
 }
 
@@ -322,11 +390,14 @@ export default async function LinkNoticePage() {
     await requireViewer(address);
     const access = await gate(match.id);
     const namespace = frame === "shell" ? await pageNamespace() : undefined;
-    const notice = await resolveNotice(
-      match,
-      parsed.searchParams,
-      access.kind === "open" && audience === "space_lead",
-    );
+    const notice =
+      namespace && (match.id === "namespace" || match.id === "home")
+        ? namespaceNotice(namespace)
+        : await resolveNotice(
+            match,
+            parsed.searchParams,
+            access.kind === "open" && audience === "space_lead",
+          );
     return { kind: "ready" as const, namespace, notice };
   })().catch((error: unknown) => {
     endSessionOnRefusal(error, address);
@@ -358,7 +429,11 @@ export default async function LinkNoticePage() {
       {page.namespace && (
         <DrawnNamespace id={page.namespace.id} address={address} />
       )}
-      <LinkNoticeView {...page.notice} address={full.href} frame={frame} />
+      <LinkNoticeView
+        {...page.notice}
+        address={page.notice.address ?? full.href}
+        frame={frame}
+      />
     </>
   );
 }

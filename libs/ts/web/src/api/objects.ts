@@ -68,9 +68,11 @@ export const getTaskReview = {
   answer: getTask.answer.extend(taskReview.shape),
 } as const;
 
+const requestPerson = z.object({ id: z.string(), name: z.string() });
+
 const request = z.object({
   id: z.string(),
-  key: z.string().nullable(),
+  key: z.string(),
   link: z
     .string()
     .nullish()
@@ -78,16 +80,29 @@ const request = z.object({
   kind: z.string(),
   // Host request kinds supply their own verb.
   verb: z.string().optional(),
-  target: z.object({ kind: z.string(), title: z.string() }),
-  space: space.nullable(),
-  decisions: z.array(z.record(z.string(), z.unknown())).default([]),
+  status: z.enum(["approved", "pending", "rejected", "resolved", "withdrawn"]),
+  requested_by: z.string(),
+  requester_agent_name: z.string().nullable(),
+  waits_on: requestPerson.nullable(),
+  task: z.object({ key: z.string() }).nullable(),
+  target: z
+    .object({
+      kind: z.string(),
+      key: z.string(),
+      path: z.string(),
+      title: z.string(),
+    })
+    .nullable(),
+  proposals: z.array(z.object({ decisions: z.array(z.string()) })),
+  space: namedSpace,
+  decisions: z.array(z.string()),
 });
 
 export const getRequest = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
   input: scope.extend({ request: z.string() }),
-  answer: request.extend({ key: z.string(), space }),
+  answer: request,
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
@@ -107,6 +122,10 @@ export const getKnowledge = {
     path: z.string(),
     name: z.string(),
     space: space.optional(),
+    version: z.number().int().nullish(),
+    kind: z.enum(["content", "deletion"]).nullish(),
+    applied_by: z.string().nullish(),
+    applied_at: z.string().nullish(),
   }),
   surface: "web_api",
   caller: "web_session",

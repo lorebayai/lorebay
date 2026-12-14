@@ -12,7 +12,6 @@ const commandByOperation: ReadonlyMap<
   ["approve_knowledge", ["approve"]],
   ["approve_request", ["approve"]],
   ["confirm_goal", ["confirm"]],
-  ["decline_agent", ["decline"]],
   ["decline_goal", ["decline"]],
   ["decline_knowledge", ["decline"]],
   ["decline_request", ["decline"]],
@@ -21,7 +20,6 @@ const commandByOperation: ReadonlyMap<
   ["not_me_knowledge", ["not-me"]],
   ["not_me_request", ["not-me"]],
   ["not_yet_goal", ["not-yet", "--reason <text>"]],
-  ["ok_agent", ["approve"]],
   ["reassign_request", ["reassign", "--to <person> --reason <text>"]],
   ["return_task", ["return", "--reason <text>"]],
 ]);
@@ -73,16 +71,15 @@ export function requestCommands(
   request: {
     kind: string;
     verb?: string;
-    target: { kind: string };
-    decisions: readonly Readonly<Record<string, unknown>>[];
+    target: { kind: string } | null;
+    decisions: readonly string[];
   },
   reference: string,
   space?: string,
 ): DecisionNotice | undefined {
   const commands: string[] = [];
   const offered = new Set<string>();
-  for (const { operation } of request.decisions) {
-    if (typeof operation !== "string") continue;
+  for (const operation of request.decisions) {
     const command = commandByOperation.get(operation);
     if (!command) continue;
     const [decision, parts] = command;
@@ -108,7 +105,7 @@ export function requestCommands(
   const verb =
     named ||
     (request.kind === "proposal"
-      ? request.target.kind === "goal"
+      ? request.target?.kind === "goal"
         ? "decide"
         : "review"
       : (coreVerbs.get(request.kind) ??
