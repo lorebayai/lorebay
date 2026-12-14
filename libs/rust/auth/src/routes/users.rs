@@ -13,7 +13,8 @@ use lorebay_http::{
 use lorebay_problem::{InvalidField, ProblemDocument};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
-use utoipa::{IntoParams, ToSchema};
+use utoipa::openapi::{ObjectBuilder, RefOr, Schema, SchemaFormat, Type};
+use utoipa::{IntoParams, PartialSchema, ToSchema};
 use uuid::Uuid;
 
 use crate::AuthState;
@@ -25,15 +26,22 @@ use crate::problem::{not_found, person_problem, tenant_problem};
 
 use super::people::{invalid_field, optional_time, required_time};
 
-#[derive(Clone, Debug, ToSchema)]
-#[schema(
-    value_type = String,
-    format = "uuid",
-    pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
-)]
-pub(crate) struct CanonicalUuidParam(
-    #[expect(dead_code, reason = "utoipa query item schema")] String,
-);
+#[derive(Clone, Debug)]
+pub(crate) struct CanonicalUuidParam;
+
+impl PartialSchema for CanonicalUuidParam {
+    fn schema() -> RefOr<Schema> {
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .format(Some(SchemaFormat::Custom("uuid".into())))
+            .pattern(Some(
+                "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            ))
+            .into()
+    }
+}
+
+impl ToSchema for CanonicalUuidParam {}
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
@@ -97,15 +105,24 @@ impl PeopleListQuery {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct PeopleQueryBuilder {
+    #[builder(default = Vec::new())]
     errors: Vec<InvalidField>,
+    #[builder(default = None)]
     find: Option<String>,
+    #[builder(default = None)]
     former: Option<bool>,
+    #[builder(default = 0)]
     person_id_count: usize,
+    #[builder(default = BTreeSet::new())]
     person_ids: BTreeSet<Uuid>,
+    #[builder(default = None)]
     role: Option<OrgRole>,
+    #[builder(default = None)]
     sort: Option<PeopleSort>,
+    #[builder(default = false)]
     too_many_ids: bool,
 }
 
@@ -220,7 +237,7 @@ impl<S: Send + Sync> FromRequestParts<S> for PeopleListQuery {
         let Query(values) = Query::<Vec<(String, String)>>::from_request_parts(parts, state)
             .await
             .map_err(|_| ProblemResponse::from(malformed()))?;
-        let mut builder = PeopleQueryBuilder::default();
+        let mut builder = PeopleQueryBuilder::builder().build();
         for (name, value) in values {
             builder.push(&name, value);
         }

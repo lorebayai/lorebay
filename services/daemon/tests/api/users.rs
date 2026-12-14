@@ -279,7 +279,10 @@ fn invalid_people_queries<'a>(
         (vec![("limit", "101")], "limit"),
         (vec![("cursor", "invalid")], "cursor"),
         (vec![("cursor", nul_name_cursor)], "cursor"),
-        (vec![("cursor", nul_role_cursor)], "cursor"),
+        (
+            vec![("cursor", nul_role_cursor), ("sort", "role")],
+            "cursor",
+        ),
         (vec![("former", "maybe")], "former"),
         (vec![("role", "owner")], "role"),
         (vec![("sort", "added")], "sort"),
@@ -367,6 +370,8 @@ async fn assert_people_sort_and_roles(
     )
     .await;
     assert_eq!(by_name["total"], 26);
+    assert_eq!(by_name["next_cursor"], Value::Null);
+    assert_eq!(by_name["items"].as_array().unwrap().len(), 26);
     assert_ordered_prefix(
         by_name["items"].as_array().unwrap(),
         &[
@@ -396,6 +401,10 @@ async fn assert_people_sort_and_roles(
             ("alice", "alice", Some("member"), 1),
         ],
     );
+    assert_people_role_filters(server, owner, &ids["user-24"]).await;
+}
+
+async fn assert_people_role_filters(server: &Server, owner: &Value, admin_id: &str) {
     let admins = list_page(
         server,
         owner,
@@ -405,7 +414,7 @@ async fn assert_people_sort_and_roles(
     .await;
     assert_eq!(admins["total"], 1);
     assert_eq!(admins["items"].as_array().unwrap().len(), 1);
-    assert_eq!(admins["items"][0]["id"], ids["user-24"]);
+    assert_eq!(admins["items"][0]["id"], admin_id);
     let members = walk_with_query(
         server,
         owner,
@@ -419,6 +428,7 @@ async fn assert_people_sort_and_roles(
 }
 
 fn assert_ordered_prefix(items: &[Value], expected: &[(&str, &str, Option<&str>, u64)]) {
+    assert!(items.len() >= expected.len());
     for (item, (username, name, role, agents)) in items.iter().zip(expected) {
         assert_person_item(item, (username, name, *role, *agents, false));
     }
@@ -532,7 +542,7 @@ async fn assert_people_find_and_ids(
     for query in [
         &[("find", "user-24")][..],
         &[("find", "\0")][..],
-        &[("find", "ed\0junk")][..],
+        &[("find", "pha\0junk")][..],
     ] {
         let empty = list_page(server, owner, &namespace_path("/people"), query).await;
         assert_eq!(empty, json!({"items": [], "total": 0, "next_cursor": null}));
@@ -606,14 +616,14 @@ async fn walk_with_query(
         assert!(items.len() <= limit);
         rows.extend(items.iter().cloned());
         assert!(rows.len() <= expected_total as usize);
-        match page["next_cursor"].as_str() {
-            Some(next) => {
-                assert_eq!(items.len(), limit);
-                assert_ne!(cursor.as_deref(), Some(next));
-                cursor = Some(next.to_owned());
-            }
-            None => break,
+        if rows.len() == expected_total as usize {
+            assert_eq!(page.get("next_cursor"), Some(&Value::Null));
+            break;
         }
+        assert_eq!(items.len(), limit);
+        let next = page.get("next_cursor").and_then(Value::as_str).unwrap();
+        assert_ne!(cursor.as_deref(), Some(next));
+        cursor = Some(next.to_owned());
     }
     rows
 }
