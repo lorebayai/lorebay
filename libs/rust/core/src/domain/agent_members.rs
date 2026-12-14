@@ -471,8 +471,15 @@ async fn join_decision_target<'a>(
     // must not satisfy a second OK. Host approvals still require their named person.
     rows.iter()
         .find(|row| {
-            row.person_id.to_string() == caller.person_id
-                && (manager || row.origin == "host" || !approve)
+            if row.person_id.to_string() != caller.person_id {
+                return false;
+            }
+            if approve {
+                manager || row.origin == "host"
+            } else {
+                // A closed parent gives the stale refusal even after this approval is decided.
+                manager || parent.status != "pending" || row.state == "pending"
+            }
         })
         .or_else(|| {
             if !manager {
