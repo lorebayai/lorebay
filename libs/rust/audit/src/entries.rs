@@ -155,13 +155,14 @@ pub async fn list_audit_entries(
     connection: &impl ConnectionTrait,
     query: &AuditQuery<'_>,
 ) -> Result<AuditPage, DbErr> {
-    if query.limit == 0 || empty_filter_match(query) {
+    let kinds = normalized_kinds(query.kinds);
+    if query.limit == 0 || empty_filter_match(query, kinds.as_deref()) {
         return Ok(AuditPage {
             items: Vec::new(),
             next: None,
         });
     }
-    let mut select = filtered_select(query);
+    let mut select = filtered_select(query, kinds.as_deref());
     if let Some(visible) = query.visible_spaces {
         select = select.filter(
             Condition::any()
@@ -210,10 +211,11 @@ pub async fn count_hidden_audit_entries(
     let Some(visible) = query.visible_spaces else {
         return Ok(HiddenAuditCounts::default());
     };
-    if empty_filter_match(query) {
+    let kinds = normalized_kinds(query.kinds);
+    if empty_filter_match(query, kinds.as_deref()) {
         return Ok(HiddenAuditCounts::default());
     }
-    let select = filtered_select(query)
+    let select = filtered_select(query, kinds.as_deref())
         .filter(Column::SpaceId.is_not_null())
         .filter(Column::SpaceId.not_in_subquery(visible.clone()));
     let (events, private_spaces): (i64, i64) = select
@@ -232,7 +234,7 @@ pub async fn count_hidden_audit_entries(
 
 const MAX_SQL_LIMIT: u64 = i64::MAX as u64;
 
-fn filtered_select(query: &AuditQuery<'_>) -> Select<Entity> {
+fn filtered_select(query: &AuditQuery<'_>, kinds: Option<&[&str]>) -> Select<Entity> {
     let mut select = Entity::find().filter(Column::TenantId.eq(query.tenant_id));
     if let Some(kind) = &query.actor_kind {
         let value = match kind {
@@ -244,8 +246,8 @@ fn filtered_select(query: &AuditQuery<'_>) -> Select<Entity> {
     if let Some(Some(person_id)) = query.actor_person_id {
         select = select.filter(Column::ActorPersonId.eq(person_id));
     }
-    if let Some(kinds) = possible_kinds(query.kinds) {
-        select = select.filter(Column::Kind.is_in(kinds));
+    if let Some(kinds) = kinds {
+        select = select.filter(Column::Kind.is_in(kinds.iter().copied()));
     }
     if let Some(from) = query.from {
         select = select.filter(Column::OccurredAt.gte(from.fixed_offset()));
@@ -262,17 +264,16 @@ fn filtered_select(query: &AuditQuery<'_>) -> Select<Entity> {
     select
 }
 
-fn empty_filter_match(query: &AuditQuery<'_>) -> bool {
-    matches!(query.actor_person_id, Some(None))
-        || possible_kinds(query.kinds).is_some_and(|kinds| kinds.is_empty())
+fn empty_filter_match(query: &AuditQuery<'_>, kinds: Option<&[&str]>) -> bool {
+    matches!(query.actor_person_id, Some(None)) || kinds.is_some_and(<[&str]>::is_empty)
 }
 
-fn possible_kinds(kinds: Option<&[String]>) -> Option<Vec<String>> {
+fn normalized_kinds(kinds: Option<&[String]>) -> Option<Vec<&str>> {
     kinds.map(|values| {
         values
             .iter()
+            .map(String::as_str)
             .filter(|kind| is_possible_kind(kind))
-            .cloned()
             .collect()
     })
 }
@@ -283,40 +284,4 @@ pub(crate) fn is_possible_kind(kind: &str) -> bool {
 
 fn json_error(error: serde_json::Error) -> DbErr {
     DbErr::Json(error.to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use sea_orm::{DatabaseBackend, QueryTrait, sea_query};
-
-    use super::*;
-
-    #[test]
-    fn visibility_and_hidden_subquery_binds_remain_constant() {
-        let tenant = Uuid::now_v7();
-        let mut subquery = sea_query::Query::select();
-        subquery
-            .column(Column::SpaceId)
-            .from(Entity)
-            .and_where(Column::TenantId.eq(tenant));
-        let query = AuditQuery {
-            tenant_id: tenant,
-            visible_spaces: Some(&subquery),
-            limit: 50,
-            ..AuditQuery::default()
-        };
-        let visible_sql = filtered_select(&query)
-            .filter(
-                Condition::any()
-                    .add(Column::SpaceId.is_null())
-                    .add(Column::SpaceId.in_subquery(subquery.clone())),
-            )
-            .build(DatabaseBackend::Postgres);
-        let hidden_sql = filtered_select(&query)
-            .filter(Column::SpaceId.is_not_null())
-            .filter(Column::SpaceId.not_in_subquery(subquery))
-            .build(DatabaseBackend::Postgres);
-        assert_eq!(visible_sql.values.unwrap().0.len(), 2);
-        assert_eq!(hidden_sql.values.unwrap().0.len(), 2);
-    }
 }

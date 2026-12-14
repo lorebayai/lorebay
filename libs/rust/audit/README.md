@@ -43,12 +43,13 @@ head. Include the rules returned by `lorebay_audit::retention_rules` when
 calling `lorebay_jobs::jobs`.
 
 Use `AuditConsumer::with_bus` to publish a tenant hint for each new audit
-entry in the same transaction. The consumer drains after commit and rebuilds
-entries when recovering publication. Each entry holds its moment's facts until
-the entry expires. The audit handler uses library version 6; deploy or start
-version-6 workers holding the position before enabling new event producers such
-as `audit_log.exported`. All holders sharing a consumer position must use the
-same bus configuration. For the built-in adapters and their migration and job
+entry in the same transaction. The consumer drains after commit and republishes
+hints from existing entries during recovery. Each entry holds its moment's facts
+until the entry expires. The audit handler uses library version 6; drain or stop
+older audit holders, run version-6 workers with the complete event-kind map,
+and verify the durable audit position has `handler_version >= 6` before routing
+export traffic to either listener. All holders sharing a consumer position must
+use the same bus configuration. For built-in adapters, migration, and job
 setup, see [Live usage](../live/README.md#usage).
 
 ## Invariants

@@ -101,6 +101,14 @@ pub trait CallerResolver: Send + Sync {
             Ok(caller.clone())
         })
     }
+    /// Reads the caller's active account link and org role without locks inside a transaction.
+    fn read_caller_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>> {
+        Box::pin(async move { Ok(Some(caller.clone())) })
+    }
     /// Refreshes and locks the caller inside an active write transaction before authorization checks.
     fn refresh_caller_in_transaction<'a>(
         &'a self,
@@ -206,6 +214,17 @@ impl LibraryState {
         session: Option<&str>,
     ) -> InterfaceResult<Caller> {
         self.caller.select_agent(caller, agent, session).await
+    }
+
+    /// Re-reads the caller's active link and role without locks inside the supplied transaction.
+    pub async fn read_caller(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+    ) -> InterfaceResult<Option<Caller>> {
+        self.caller
+            .read_caller_in_transaction(transaction, caller)
+            .await
     }
 
     /// Re-reads and locks the caller inside the supplied write transaction via the active resolver.

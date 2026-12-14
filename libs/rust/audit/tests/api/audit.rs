@@ -21,7 +21,7 @@ use lorebay_jobs::{JobRunner, LeaseKey, jobs};
 use lorebay_types::{Parts, SystemClock};
 use sea_orm::{ConnAcquireErr, DatabaseExecutor, DatabaseTransaction, DbErr};
 use serde_json::json;
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::helpers::{
@@ -851,8 +851,12 @@ async fn previous_handler_version_takeover_preserves_export_for_current_consumer
     let exported = exported_audit_event(tenant, person_id, token_id);
     append(&fixture.database, wake.clone(), from_ref(&exported)).await?;
 
-    let old_runner = fixture.run(previous, wake.clone(), Utc::now()).await?;
-    sleep(Duration::from_millis(300)).await;
+    let (old_runner, old_finished) = fixture
+        .run_observed(previous, wake.clone(), Utc::now())
+        .await?;
+    timeout(WAIT, old_finished.notified())
+        .await
+        .context("old handler runs and observes version 6 fence")?;
     old_runner.stop().await;
 
     let resumed = fixture.run(current, wake, Utc::now()).await?;

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::SecondsFormat;
 use lorebay_auth::audit_agent_names;
-use lorebay_core::{ActorKind, AuditNames, AuditNamesRequest, read_audit_names};
+use lorebay_core::{ActorKind, AuditNames, AuditNamesRequest, TARGET_PUBLIC_ID, read_audit_names};
 use lorebay_http::ApiTime;
 use sea_orm::{ConnectionTrait, DbErr};
 use serde::Serialize;
@@ -119,9 +119,16 @@ pub(crate) async fn hydrate_audit_items(
         file_ids: &ids.files,
         request_ids: &ids.requests,
         tenant_ids: &ids.tenants,
+        agent_ids: &ids.agents,
+        token_ids: &ids.tokens,
+        extra_targets: &ids.extra_targets,
     };
     let core_names = read_audit_names(connection, &request).await?;
-    let agent_names = audit_agent_names(connection, tenant_id, &ids.agents).await?;
+    let agent_names = if core_names.erased.contains(&tenant_id) {
+        HashMap::new()
+    } else {
+        audit_agent_names(connection, tenant_id, &ids.agents).await?
+    };
     Ok(entries
         .iter()
         .map(|entry| present_item(entry, &core_names, &agent_names, web_base))
@@ -135,76 +142,99 @@ pub(crate) fn item_occurred_at_string(item: &AuditEventItem) -> String {
 }
 
 #[derive(Default)]
-struct LookupIds {
+struct LookupIds<'a> {
     events: Vec<Uuid>,
     people: Vec<Uuid>,
     agents: Vec<Uuid>,
+    tokens: Vec<Uuid>,
     spaces: Vec<Uuid>,
     tasks: Vec<Uuid>,
     knowledge: Vec<Uuid>,
     files: Vec<Uuid>,
     requests: Vec<Uuid>,
     tenants: Vec<Uuid>,
+    extra_targets: Vec<(&'a str, Uuid)>,
 }
 
-impl LookupIds {
-    fn collect(entries: &[AuditEntry]) -> Self {
-        let mut events = BTreeSet::new();
-        let mut people = BTreeSet::new();
-        let mut agents = BTreeSet::new();
-        let mut spaces = BTreeSet::new();
-        let mut tasks = BTreeSet::new();
-        let mut knowledge = BTreeSet::new();
-        let mut files = BTreeSet::new();
-        let mut requests = BTreeSet::new();
-        let mut tenants = BTreeSet::new();
+struct LookupSets<'a> {
+    events: BTreeSet<Uuid>,
+    people: BTreeSet<Uuid>,
+    agents: BTreeSet<Uuid>,
+    tokens: BTreeSet<Uuid>,
+    spaces: BTreeSet<Uuid>,
+    tasks: BTreeSet<Uuid>,
+    knowledge: BTreeSet<Uuid>,
+    files: BTreeSet<Uuid>,
+    requests: BTreeSet<Uuid>,
+    tenants: BTreeSet<Uuid>,
+    extra_targets: BTreeSet<(&'a str, Uuid)>,
+}
+
+impl<'a> LookupSets<'a> {
+    fn push_target(&mut self, kind: &'a str, id: Uuid) {
+        let bucket = match kind {
+            "person" => &mut self.people,
+            "agent" => &mut self.agents,
+            "space" => &mut self.spaces,
+            "task" => &mut self.tasks,
+            "knowledge" => &mut self.knowledge,
+            "file" => &mut self.files,
+            "request" => &mut self.requests,
+            "tenant" => &mut self.tenants,
+            other => {
+                self.extra_targets.insert((other, id));
+                return;
+            }
+        };
+        bucket.insert(id);
+    }
+}
+
+impl<'a> LookupIds<'a> {
+    fn collect(entries: &'a [AuditEntry]) -> Self {
+        let mut sets = LookupSets {
+            events: BTreeSet::new(),
+            people: BTreeSet::new(),
+            agents: BTreeSet::new(),
+            tokens: BTreeSet::new(),
+            spaces: BTreeSet::new(),
+            tasks: BTreeSet::new(),
+            knowledge: BTreeSet::new(),
+            files: BTreeSet::new(),
+            requests: BTreeSet::new(),
+            tenants: BTreeSet::new(),
+            extra_targets: BTreeSet::new(),
+        };
         for entry in entries {
-            events.insert(entry.event_id);
-            people.extend(entry.actor_person_id);
-            agents.extend(entry.actor_agent_id);
-            spaces.extend(entry.space_id);
+            sets.events.insert(entry.event_id);
+            sets.people.extend(entry.actor_person_id);
+            sets.agents.extend(entry.actor_agent_id);
+            sets.tokens.extend(entry.actor_token_id);
+            sets.spaces.extend(entry.space_id);
             if let (Some(kind), Some(id)) = (entry.target_kind.as_deref(), entry.target_id) {
-                match kind {
-                    "person" => {
-                        people.insert(id);
-                    }
-                    "agent" => {
-                        agents.insert(id);
-                    }
-                    "space" => {
-                        spaces.insert(id);
-                    }
-                    "task" => {
-                        tasks.insert(id);
-                    }
-                    "knowledge" => {
-                        knowledge.insert(id);
-                    }
-                    "file" => {
-                        files.insert(id);
-                    }
-                    "request" => {
-                        requests.insert(id);
-                    }
-                    "tenant" => {
-                        tenants.insert(id);
-                    }
-                    _ => {}
-                }
+                sets.push_target(kind, id);
             }
         }
         Self {
-            events: events.into_iter().collect(),
-            people: people.into_iter().collect(),
-            agents: agents.into_iter().collect(),
-            spaces: spaces.into_iter().collect(),
-            tasks: tasks.into_iter().collect(),
-            knowledge: knowledge.into_iter().collect(),
-            files: files.into_iter().collect(),
-            requests: requests.into_iter().collect(),
-            tenants: tenants.into_iter().collect(),
+            events: sets.events.into_iter().collect(),
+            people: sets.people.into_iter().collect(),
+            agents: sets.agents.into_iter().collect(),
+            tokens: sets.tokens.into_iter().collect(),
+            spaces: sets.spaces.into_iter().collect(),
+            tasks: sets.tasks.into_iter().collect(),
+            knowledge: sets.knowledge.into_iter().collect(),
+            files: sets.files.into_iter().collect(),
+            requests: sets.requests.into_iter().collect(),
+            tenants: sets.tenants.into_iter().collect(),
+            extra_targets: sets.extra_targets.into_iter().collect(),
         }
     }
+}
+
+fn is_space_erased(entry: &AuditEntry, core_names: &AuditNames) -> bool {
+    entry
+        .space_id
+        .is_some_and(|space_id| core_names.erased.contains(&space_id))
 }
 
 fn present_item(
@@ -230,13 +260,16 @@ fn present_actor(
     agent_names: &HashMap<Uuid, String>,
     facts: Option<&BTreeMap<Uuid, String>>,
 ) -> AuditActor {
+    let space_erased = is_space_erased(entry, core_names);
     match entry.actor_kind {
         Some(ActorKind::Person) => match (entry.actor_person_id, entry.actor_token_id) {
             (Some(person_id), Some(token_id)) => AuditActor::Token {
                 person: named_person(person_id, core_names, facts),
                 token: AuditNamedId {
                     id: token_id.to_string(),
-                    name: fact_name(facts, token_id),
+                    name: (!core_names.erased.contains(&token_id))
+                        .then(|| fact_name(facts, token_id))
+                        .flatten(),
                 },
             },
             (Some(person_id), None) => AuditActor::Person {
@@ -246,7 +279,7 @@ fn present_actor(
         },
         Some(ActorKind::Agent) => match (entry.actor_agent_id, entry.actor_person_id) {
             (Some(agent_id), Some(person_id)) => AuditActor::Agent {
-                agent: named_agent(agent_id, agent_names, facts),
+                agent: named_agent(agent_id, core_names, agent_names, facts, space_erased),
                 sponsor: named_person(person_id, core_names, facts),
             },
             _ => AuditActor::Lorebay,
@@ -265,30 +298,42 @@ fn present_target(
     let (Some(kind), Some(id)) = (&entry.target_kind, entry.target_id) else {
         return None;
     };
+    let space_erased = is_space_erased(entry, core_names);
     let live = core_names.targets.get(&id);
     let public_id = live
         .and_then(|target| target.public_id.clone())
+        .or_else(|| {
+            (kind == "task")
+                .then(|| entry.codes.get(TARGET_PUBLIC_ID).cloned())
+                .flatten()
+        })
         .unwrap_or_else(|| id.to_string());
     let key = entry
         .target_key
         .clone()
         .or_else(|| live.and_then(|target| target.key.clone()));
-    let name = match kind.as_str() {
-        "person" => named_person(id, core_names, facts).name,
-        "agent" => named_agent(id, agent_names, facts).name,
-        "space" => core_names
-            .spaces
-            .get(&id)
-            .map(|(_, name)| name.clone())
-            .or_else(|| fact_name(facts, id)),
-        "tenant" => core_names
-            .tenants
-            .get(&id)
-            .cloned()
-            .or_else(|| fact_name(facts, id)),
-        _ => live
-            .and_then(|target| target.name.clone())
-            .or_else(|| fact_name(facts, id)),
+    let erased = core_names.erased.contains(&id)
+        || (space_erased && !matches!(kind.as_str(), "person" | "tenant"));
+    let name = if erased {
+        None
+    } else {
+        match kind.as_str() {
+            "person" => named_person(id, core_names, facts).name,
+            "agent" => named_agent(id, core_names, agent_names, facts, space_erased).name,
+            "space" => core_names
+                .spaces
+                .get(&id)
+                .map(|(_, name)| name.clone())
+                .or_else(|| fact_name(facts, id)),
+            "tenant" => core_names
+                .tenants
+                .get(&id)
+                .cloned()
+                .or_else(|| fact_name(facts, id)),
+            _ => live
+                .and_then(|target| target.name.clone())
+                .or_else(|| fact_name(facts, id)),
+        }
     };
     let short_link = entry
         .target_token
@@ -328,9 +373,13 @@ fn present_space(
     facts: Option<&BTreeMap<Uuid, String>>,
 ) -> Option<AuditSpace> {
     let space_id = entry.space_id?;
-    let (slug, name) = match core_names.spaces.get(&space_id) {
-        Some((slug, name)) => (Some(slug.clone()), Some(name.clone())),
-        None => (None, fact_name(facts, space_id)),
+    let (slug, name) = if is_space_erased(entry, core_names) {
+        (None, None)
+    } else {
+        match core_names.spaces.get(&space_id) {
+            Some((slug, name)) => (Some(slug.clone()), Some(name.clone())),
+            None => (None, fact_name(facts, space_id)),
+        }
     };
     Some(AuditSpace {
         id: space_id.to_string(),
@@ -346,25 +395,35 @@ fn named_person(
 ) -> AuditNamedId {
     AuditNamedId {
         id: id.to_string(),
-        name: core_names
-            .people
-            .get(&id)
-            .cloned()
-            .or_else(|| fact_name(facts, id)),
+        name: (!core_names.erased.contains(&id))
+            .then(|| {
+                core_names
+                    .people
+                    .get(&id)
+                    .cloned()
+                    .or_else(|| fact_name(facts, id))
+            })
+            .flatten(),
     }
 }
 
 fn named_agent(
     id: Uuid,
+    core_names: &AuditNames,
     agent_names: &HashMap<Uuid, String>,
     facts: Option<&BTreeMap<Uuid, String>>,
+    space_erased: bool,
 ) -> AuditNamedId {
     AuditNamedId {
         id: id.to_string(),
-        name: agent_names
-            .get(&id)
-            .cloned()
-            .or_else(|| fact_name(facts, id)),
+        name: (!space_erased && !core_names.erased.contains(&id))
+            .then(|| {
+                agent_names
+                    .get(&id)
+                    .cloned()
+                    .or_else(|| fact_name(facts, id))
+            })
+            .flatten(),
     }
 }
 

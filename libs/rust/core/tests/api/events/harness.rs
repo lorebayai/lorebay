@@ -611,10 +611,16 @@ struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        [lorebay_core::migrations(), lorebay_jobs::migrations()]
-            .into_iter()
-            .flatten()
-            .collect()
+        let mut list: Vec<_> = [
+            lorebay_core::migrations(),
+            lorebay_jobs::migrations(),
+            lorebay_storage::migrations(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        list.sort_by(|left, right| left.name().cmp(right.name()));
+        list
     }
 }
 

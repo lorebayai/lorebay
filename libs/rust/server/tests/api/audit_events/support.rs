@@ -2,30 +2,37 @@ use std::collections::BTreeMap;
 use std::io::Error as IoError;
 use std::mem::take;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::http::{Extensions, HeaderMap};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use lorebay_auth::{AuthState, WEB_API_SURFACE, caller_resolver, state as auth_state};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Caller, Event, EventLog, EventWake, OrgRole, RecordRef, Refs,
-    TaskTarget, TenantKind, delete_task, keep_moment_facts, remove_person,
+    Actor, ActorChannel, ActorKind, Caller, CallerResolver, Event, EventLog, EventWake,
+    FactsReader, OrgRole, RecordRef, Refs, TaskTarget, TenantKind, delete_agent_file, delete_task,
+    fact_purge_functions, keep_moment_facts, moment_facts, remove_person,
 };
 use lorebay_database::{Database, DatabaseOptions};
+use lorebay_http::ListenerKind;
+use lorebay_jobs::ProcessRole;
+use lorebay_server::ServerConfig;
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Scope, ScopeKind, erase,
     purge_functions,
 };
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 use url::{Position, Url};
 use uuid::Uuid;
 
 use crate::auth_boundary::{mounted_body, mounted_upload};
 use crate::helpers::{
-    ConfigurableReadPolicy, Fixture, ReadPause, browser_session as helper_browser,
-    join_space_agent, json_call, mcp_tool_call, oauth_agent_connection, seed_library,
-    sign_in_config, users_file_builder, write_users_file,
+    ConfigurableReadPolicy, Fixture, ReadPause, browser_session, host_job, join_space_agent,
+    json_call, mcp_tool_call, oauth_agent_connection, seed_library, sign_in_config,
+    users_file_builder, write_users_file,
 };
 use crate::listeners::{configure, request_headers, serve};
 use crate::writes::promote_admin;
@@ -37,6 +44,8 @@ pub const WEB_BASE: &str = "https://lorebay.test:8443/web";
 
 pub struct AuditedWorld {
     pub fixture: Fixture,
+    pub auth: AuthState,
+    pub web_caller: Arc<dyn CallerResolver>,
     pub policy: Arc<ConfigurableReadPolicy>,
     pub pause: Arc<ReadPause>,
     pub alice: String,
@@ -88,7 +97,9 @@ pub struct ExpectedEvents {
     pub shared_slug: String,
     pub shared_knowledge_key: String,
     pub alice_task: Value,
+    pub direct_file_task: Value,
     pub uploaded_file: Value,
+    pub direct_file: Value,
     pub created_request: Value,
     pub host_ids: HostEventIds,
 }
@@ -103,16 +114,7 @@ pub async fn start_audited_server() -> AuditedWorld {
         "users.json",
         &["alice", "bob", "carol", "dave"],
     ));
-    let alice = sign_in_config(fixture.config.clone(), "alice")
-        .await
-        .unwrap();
-    let bob = sign_in_config(fixture.config.clone(), "bob").await.unwrap();
-    let carol = sign_in_config(fixture.config.clone(), "carol")
-        .await
-        .unwrap();
-    let dave = sign_in_config(fixture.config.clone(), "dave")
-        .await
-        .unwrap();
+    let [alice, bob, carol, dave] = sign_in_users(&fixture.config).await;
     let pause = Arc::new(ReadPause::default());
     let policy = Arc::new(
         ConfigurableReadPolicy::new(
@@ -123,19 +125,18 @@ pub async fn start_audited_server() -> AuditedWorld {
         )
         .with_pause(pause.clone()),
     );
-    let (serving, (public, internal, _)) =
-        serve(users_file_builder(fixture.config.clone()).caller_policy(policy.clone())).await;
-    let public = public.unwrap();
+    let (serving, public, internal, auth, web_caller) =
+        serve_with_auth(&fixture.config, policy.clone()).await;
     let ns = json_get(internal, "/v1/namespaces/team", &alice).await;
     let people = json_get(internal, "/v1/namespaces/team/people", &alice).await;
-    let alice_id = person_id_of(&people, "alice");
-    let bob_id = person_id_of(&people, "bob");
-    let carol_id = person_id_of(&people, "carol");
-    let dave_id = person_id_of(&people, "dave");
+    let [alice_id, bob_id, carol_id, dave_id] =
+        ["alice", "bob", "carol", "dave"].map(|name| person_id_of(&people, name));
     promote_admin(&fixture, &alice_id).await;
-    promote_admin(&fixture, &dave_id).await;
+    set_person_role(public, &alice, &dave_id, "admin").await;
     AuditedWorld {
         fixture,
+        auth,
+        web_caller,
         policy,
         pause,
         alice,
@@ -153,13 +154,66 @@ pub async fn start_audited_server() -> AuditedWorld {
     }
 }
 
+async fn serve_with_auth(
+    config: &ServerConfig,
+    policy: Arc<ConfigurableReadPolicy>,
+) -> (
+    JoinHandle<anyhow::Result<()>>,
+    SocketAddr,
+    SocketAddr,
+    AuthState,
+    Arc<dyn CallerResolver>,
+) {
+    let (send_auth, receive_auth) = oneshot::channel();
+    let capture = Mutex::new(Some(send_auth));
+    let (serving, (public, internal, _)) = serve(
+        users_file_builder(config.clone())
+            .caller_policy(policy)
+            .jobs(vec![host_job(
+                "audit.capture_auth",
+                ProcessRole::Work,
+                940,
+                move |context| {
+                    if let Some(tx) = capture.lock().unwrap().take() {
+                        let _ = tx.send((
+                            auth_state(context.parts())?,
+                            caller_resolver(context.parts(), WEB_API_SURFACE)?,
+                        ));
+                    }
+                    Ok(())
+                },
+            )]),
+    )
+    .await;
+    let (auth, web_caller) = timeout(WAIT_TIMEOUT, receive_auth).await.unwrap().unwrap();
+    (serving, public.unwrap(), internal, auth, web_caller)
+}
+
+async fn sign_in_users(config: &ServerConfig) -> [String; 4] {
+    [
+        sign_in_config(config.clone(), "alice").await.unwrap(),
+        sign_in_config(config.clone(), "bob").await.unwrap(),
+        sign_in_config(config.clone(), "carol").await.unwrap(),
+        sign_in_config(config.clone(), "dave").await.unwrap(),
+    ]
+}
+
+pub async fn resolve_caller_for_token(world: &AuditedWorld, token: &str) -> Caller {
+    let mut headers = HeaderMap::new();
+    headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+    let mut extensions = Extensions::new();
+    extensions.insert(ListenerKind::Internal);
+    world
+        .web_caller
+        .resolve(&headers, &extensions)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
 pub async fn stop_server(serving: JoinHandle<anyhow::Result<()>>) {
     serving.abort();
     let _ = serving.await;
-}
-
-pub async fn browser_session(internal: SocketAddr, username: &str) -> String {
-    helper_browser(internal, username).await
 }
 
 pub async fn personal_namespace_slug(internal: SocketAddr, browser: &str) -> String {
@@ -685,7 +739,11 @@ async fn append_with_library(
     let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
     let db = Database::connect(&options).await.unwrap();
     let log = EventLog::new(Vec::new(), EventWake::default());
-    let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
+    let registry = ErasureRegistry::new(
+        [purge_functions(), fact_purge_functions()].concat(),
+        Vec::new(),
+    )
+    .unwrap();
     db.write(async |tx| {
         if let Some(record_id) = erased_record {
             let erasure = Erasure::builder()
@@ -749,6 +807,95 @@ pub async fn delete_task_in_host(world: &AuditedWorld, space_slug: &str, task_id
     let _ = db.connection().clone().close().await;
 }
 
+pub async fn delete_agent_file_in_host(
+    world: &AuditedWorld,
+    space_slug: &str,
+    task_id: &str,
+    file_key: &str,
+) {
+    let options =
+        DatabaseOptions::from_url(world.fixture.config.database_url.clone().unwrap()).unwrap();
+    let db = Database::connect(&options).await.unwrap();
+    let library = seed_library(&world.fixture, &db).await.unwrap();
+    let caller = host_alice_caller(world);
+    library
+        .run_write(async |write| {
+            delete_agent_file(
+                write,
+                &caller,
+                TaskTarget {
+                    path_space: Some(space_slug),
+                    task_id,
+                },
+                file_key,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let _ = db.connection().clone().close().await;
+}
+
+pub async fn erase_scope_in_host(
+    world: &AuditedWorld,
+    kind: ScopeKind,
+    id: &str,
+    cause: ErasureCause,
+) {
+    let options =
+        DatabaseOptions::from_url(world.fixture.config.database_url.clone().unwrap()).unwrap();
+    let db = Database::connect(&options).await.unwrap();
+    let registry = ErasureRegistry::new(
+        [purge_functions(), fact_purge_functions()].concat(),
+        Vec::new(),
+    )
+    .unwrap();
+    let tenant_id = Uuid::parse_str(&world.tenant_id).unwrap();
+    let target_id = Uuid::parse_str(id).unwrap();
+    db.write(async |tx| {
+        let erasure = Erasure::builder()
+            .scope(Scope::builder().kind(kind).id(target_id).build())
+            .tenant_id(Some(tenant_id))
+            .space_id(None)
+            .cause(cause)
+            .class(PurgeClass::Hour)
+            .build();
+        erase(tx, &registry, &[erasure], &ErasureParts::new())
+            .await
+            .map_err(IoError::other)
+    })
+    .await
+    .unwrap();
+    let _ = db.connection().clone().close().await;
+}
+
+pub async fn read_public_audit_facts(
+    world: &AuditedWorld,
+    event_id: &str,
+) -> Option<BTreeMap<Uuid, String>> {
+    let tenant_id = Uuid::parse_str(&world.tenant_id).unwrap();
+    let ev_id = Uuid::parse_str(event_id).unwrap();
+    moment_facts(
+        world.auth.database.connection(),
+        &FactsReader::Audit { tenant_id },
+        &[ev_id],
+    )
+    .await
+    .unwrap()
+    .remove(&ev_id)
+}
+
+fn host_alice_caller(world: &AuditedWorld) -> Caller {
+    Caller::builder()
+        .tenant_id(world.tenant_id.clone())
+        .person_id(world.alice_id.clone())
+        .agent(None)
+        .agent_sign_in_id(None)
+        .tenant_kind(TenantKind::Org)
+        .org_role(Some(OrgRole::Admin))
+        .build()
+}
+
 pub async fn remove_person_in_host(world: &AuditedWorld, person_id: &str) {
     let options =
         DatabaseOptions::from_url(world.fixture.config.database_url.clone().unwrap()).unwrap();
@@ -761,7 +908,7 @@ pub async fn remove_person_in_host(world: &AuditedWorld, person_id: &str) {
     let _ = db.connection().clone().close().await;
 }
 
-pub async fn demote_person(public: SocketAddr, admin: &str, person_id: &str) {
+pub async fn set_person_role(public: SocketAddr, admin: &str, person_id: &str, role: &str) {
     json_call(
         public,
         (
@@ -769,10 +916,14 @@ pub async fn demote_person(public: SocketAddr, admin: &str, person_id: &str) {
             &format!("/api/v1/namespaces/team/people/{person_id}"),
         ),
         admin,
-        json!({"role": "member"}),
+        json!({"role": role}),
         200,
     )
     .await;
+}
+
+pub async fn demote_person(public: SocketAddr, admin: &str, person_id: &str) {
+    set_person_role(public, admin, person_id, "member").await;
 }
 
 fn host_event(id: Uuid, spec: HostEventSpec) -> Event {
@@ -805,14 +956,14 @@ pub async fn wait_for_events(address: SocketAddr, token: &str, expected: &Expect
         address,
         token,
         "/v1/namespaces/team/audit-events?kind=task.started",
-        2,
+        3,
     )
     .await;
     wait_for_items(
         address,
         token,
         "/v1/namespaces/team/audit-events?kind=file.uploaded",
-        1,
+        2,
     )
     .await;
     wait_for_items(
@@ -877,12 +1028,14 @@ pub async fn wait_for_items(
     .expect("audit entries should appear within timeout")
 }
 
-pub async fn wait_for_export_count(
+pub async fn wait_for_export_count_until(
     address: SocketAddr,
     token: &str,
     expected_count: usize,
+    deadline: Instant,
 ) -> Value {
-    timeout(EXPORT_TIMEOUT, async {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    timeout(remaining, async {
         loop {
             let page = json_get(
                 address,

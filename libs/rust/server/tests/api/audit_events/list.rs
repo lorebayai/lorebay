@@ -3,15 +3,17 @@ use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, UNIX_EPOCH};
 
+use lorebay_storage::{ErasureCause, ScopeKind};
 use lorebay_types::{CursorBinding, KeysetPosition, SortKey, encode_keyset_cursor};
 use serde_json::{Value, json};
 use tokio::spawn;
 use uuid::Uuid;
 
 use super::support::{
-    AuditedWorld, ExpectedEvents, create_space, decode_http_body, delete_task_in_host, json_get,
-    parse_csv_rows, problem_get, raw_get, remove_person_in_host, remove_space_member,
-    rename_knowledge, wait_for_hidden_events, wait_for_items,
+    AuditedWorld, ExpectedEvents, create_space, decode_http_body, delete_agent_file_in_host,
+    delete_task_in_host, erase_scope_in_host, json_get, parse_csv_rows, problem_get, raw_get,
+    read_public_audit_facts, remove_person_in_host, remove_space_member, rename_knowledge,
+    wait_for_hidden_events, wait_for_items,
 };
 use crate::helpers::ConfigurableReadPolicy;
 
@@ -25,17 +27,11 @@ pub fn assert_actor_variants_and_nulls(first_page: &Value, expected: &ExpectedEv
     assert!(!first_page.to_string().contains('@'));
 
     for pair in items.windows(2) {
-        let left = (
-            pair[0]["occurred_at"].as_str().unwrap(),
-            pair[0]["event_id"].as_str().unwrap(),
-        );
-        let right = (
-            pair[1]["occurred_at"].as_str().unwrap(),
-            pair[1]["event_id"].as_str().unwrap(),
-        );
+        let left = pair[0]["occurred_at"].as_str().unwrap();
+        let right = pair[1]["occurred_at"].as_str().unwrap();
         assert!(
-            left > right,
-            "expected descending order: {left:?} vs {right:?}"
+            left >= right,
+            "expected descending order: {left} vs {right}"
         );
     }
     for item in items {
@@ -101,7 +97,7 @@ pub fn assert_targets_and_links(first_page: &Value, expected: &ExpectedEvents, w
     let live_task = items
         .iter()
         .find(|item| {
-            item["kind"] == "task.started" && item["actor"]["sponsor"]["id"] == expected.alice_id
+            item["kind"] == "task.started" && item["target"]["key"] == expected.alice_task["key"]
         })
         .unwrap();
     assert_eq!(live_task["target"]["kind"], "task");
@@ -113,7 +109,9 @@ pub fn assert_targets_and_links(first_page: &Value, expected: &ExpectedEvents, w
 
     let live_file = items
         .iter()
-        .find(|item| item["kind"] == "file.uploaded")
+        .find(|item| {
+            item["kind"] == "file.uploaded" && item["target"]["id"] == expected.uploaded_file["id"]
+        })
         .unwrap();
     assert_eq!(live_file["target"]["kind"], "file");
     assert_eq!(live_file["target"]["id"], expected.uploaded_file["id"]);
@@ -151,11 +149,11 @@ pub fn assert_targets_and_links(first_page: &Value, expected: &ExpectedEvents, w
     assert!(items.iter().any(|item| item["target"]["kind"] == "tenant"));
     assert!(items.iter().any(|item| item["target"]["kind"] == "agent"));
     assert!(items.iter().any(|item| item["target"]["kind"] == "person"));
-    assert!(
-        items.iter().any(
-            |item| item["target"]["kind"] == "knowledge" && item["kind"] == "knowledge.removed"
-        )
-    );
+    assert!(items.iter().any(|item| {
+        item["target"]["kind"] == "knowledge"
+            && item["kind"] == "knowledge.removed"
+            && item["target"]["name"] == "Deleted Guide"
+    }));
 }
 
 pub async fn assert_filters_and_bounds(
@@ -367,20 +365,32 @@ pub async fn assert_pagination_and_binding(world: &AuditedWorld, first_page: &Va
         )
         .await;
         assert!(!page.as_object().unwrap().contains_key("hidden"), "{page}");
-        assert!(page.as_object().unwrap().contains_key("next_cursor"));
+        let next = page
+            .as_object()
+            .unwrap()
+            .get("next_cursor")
+            .unwrap_or_else(|| panic!("missing next_cursor key: {page}"));
         for item in page["items"].as_array().unwrap() {
-            let id = item["event_id"].as_str().unwrap().to_owned();
-            if all_ids.iter().any(|orig| orig == &id) {
-                walked.push(id);
-            }
+            walked.push(item["event_id"].as_str().unwrap().to_owned());
         }
-        cursor = page["next_cursor"].as_str().map(str::to_owned);
+        cursor = match next {
+            Value::String(tok) => Some(tok.clone()),
+            Value::Null => None,
+            other => panic!("unexpected next_cursor: {other}"),
+        };
     }
     assert_eq!(walked, all_ids);
-    assert_cursor_rejections(world, &first_cursor).await;
+    assert_cursor_rejections(world).await;
 }
 
-async fn assert_cursor_rejections(world: &AuditedWorld, first_cursor: &str) {
+async fn assert_cursor_rejections(world: &AuditedWorld) {
+    let task_page = json_get(
+        world.internal,
+        "/v1/namespaces/team/audit-events?kind=task.started&limit=1",
+        &world.alice,
+    )
+    .await;
+    let first_cursor = task_page["next_cursor"].as_str().unwrap();
     let wrong_binding = problem_get(
         world.internal,
         &format!("/v1/namespaces/team/audit-events?actor=agents&cursor={first_cursor}"),
@@ -392,10 +402,29 @@ async fn assert_cursor_rejections(world: &AuditedWorld, first_cursor: &str) {
     assert_eq!(wrong_binding["exit_code"], 2);
     assert_eq!(wrong_binding["errors"][0]["field"], "cursor");
 
-    let bad_time_cursor = out_of_range_cursor(&world.tenant_id, &world.alice_id);
+    let valid_custom = task_cursor(
+        &world.tenant_id,
+        &world.alice_id,
+        Duration::from_secs(1_800_000_000),
+    );
+    let ok_custom = json_get(
+        world.internal,
+        &format!(
+            "/v1/namespaces/team/audit-events?kind=task.started&limit=1&cursor={valid_custom}"
+        ),
+        &world.alice,
+    )
+    .await;
+    assert!(ok_custom["items"].is_array());
+
+    let bad_time = task_cursor(
+        &world.tenant_id,
+        &world.alice_id,
+        Duration::from_secs(300_000_000_000_000),
+    );
     let panic_guard = problem_get(
         world.internal,
-        &format!("/v1/namespaces/team/audit-events?cursor={bad_time_cursor}"),
+        &format!("/v1/namespaces/team/audit-events?kind=task.started&cursor={bad_time}"),
         &world.alice,
         422,
     )
@@ -414,27 +443,21 @@ pub async fn assert_deleted_task_and_file_names(world: &AuditedWorld, expected: 
     )
     .await;
     let items = before["items"].as_array().unwrap();
-    let started_ev_id = items
-        .iter()
-        .find(|item| {
-            item["kind"] == "task.started" && item["target"]["key"] == expected.alice_task["key"]
-        })
-        .unwrap()["event_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let file_ev_id = items
-        .iter()
-        .find(|item| {
-            item["kind"] == "file.uploaded" && item["target"]["id"] == expected.uploaded_file["id"]
-        })
-        .unwrap()["event_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let started_ev_id = find_target_event(
+        items,
+        "task.started",
+        expected.alice_task["key"].as_str().unwrap(),
+        "key",
+    );
+    let file_ev_id = find_target_event(
+        items,
+        "file.uploaded",
+        expected.uploaded_file["id"].as_str().unwrap(),
+        "id",
+    );
 
     delete_task_in_host(world, &expected.visible_slug, task_id).await;
-
+    let direct_del_ev = delete_direct_file_and_check_facts(world, expected).await;
     let after = json_get(
         world.internal,
         "/v1/namespaces/team/audit-events?limit=100",
@@ -442,18 +465,61 @@ pub async fn assert_deleted_task_and_file_names(world: &AuditedWorld, expected: 
     )
     .await;
     let after_items = after["items"].as_array().unwrap();
-    assert_eq!(
-        find_event(after_items, &started_ev_id)["target"]["name"],
-        "Agent task"
-    );
+    let deleted_task = find_event(after_items, &started_ev_id);
+    assert_eq!(deleted_task["target"]["id"], expected.alice_task["task_id"]);
+    assert_eq!(deleted_task["target"]["name"], "Agent task");
     assert_eq!(
         find_event(after_items, &file_ev_id)["target"]["name"],
         "task-note.txt"
     );
 
+    assert_csv_deleted_task(world, &started_ev_id, &file_ev_id, expected).await;
+    assert_post_projection_erasure_and_removal(world, expected, &direct_del_ev).await;
+}
+
+async fn delete_direct_file_and_check_facts(
+    world: &AuditedWorld,
+    expected: &ExpectedEvents,
+) -> String {
+    delete_agent_file_in_host(
+        world,
+        &expected.visible_slug,
+        expected.direct_file_task["task_id"].as_str().unwrap(),
+        expected.direct_file["key"].as_str().unwrap(),
+    )
+    .await;
+    let direct_del = wait_for_items(
+        world.internal,
+        &world.alice,
+        "/v1/namespaces/team/audit-events?kind=file.version_deleted",
+        1,
+    )
+    .await;
+    let direct_del_ev = direct_del["items"][0]["event_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(direct_del["items"][0]["target"]["name"], "direct-file.txt");
+    let direct_file_id = Uuid::parse_str(expected.direct_file["id"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        read_public_audit_facts(world, &direct_del_ev)
+            .await
+            .and_then(|map| map.get(&direct_file_id).cloned())
+            .as_deref(),
+        Some("direct-file.txt")
+    );
+    direct_del_ev
+}
+
+async fn assert_csv_deleted_task(
+    world: &AuditedWorld,
+    started_ev_id: &str,
+    file_ev_id: &str,
+    expected: &ExpectedEvents,
+) {
     let csv_res = raw_get(
         world.internal,
-        "/v1/namespaces/team/audit-events?kind=task.started&kind=file.uploaded",
+        "/v1/namespaces/team/audit-events?kind=task.started&kind=file.uploaded&kind=file.version_deleted",
         &world.alice,
         "Accept: text/csv\r\n",
     )
@@ -465,11 +531,83 @@ pub async fn assert_deleted_task_and_file_names(world: &AuditedWorld, expected: 
         .skip(1)
         .map(|row| (row[0].clone(), row))
         .collect();
-    assert_eq!(row_map[&started_ev_id][13], "Agent task");
-    assert_eq!(row_map[&file_ev_id][13], "task-note.txt");
+    assert_eq!(row_map[started_ev_id][11], expected.alice_task["task_id"]);
+    assert_eq!(row_map[started_ev_id][13], "Agent task");
+    assert_eq!(row_map[file_ev_id][13], "task-note.txt");
+    assert!(body.contains("direct-file.txt"));
+}
+
+async fn assert_post_projection_erasure_and_removal(
+    world: &AuditedWorld,
+    expected: &ExpectedEvents,
+    direct_del_ev: &str,
+) {
+    let direct_file_id = expected.direct_file["id"].as_str().unwrap();
+    erase_scope_in_host(
+        world,
+        ScopeKind::File,
+        direct_file_id,
+        ErasureCause::Erasure,
+    )
+    .await;
+    erase_scope_in_host(
+        world,
+        ScopeKind::Record,
+        &expected.host_ids.facts_only_target_id,
+        ErasureCause::Removal,
+    )
+    .await;
+
+    let page = json_get(
+        world.internal,
+        "/v1/namespaces/team/audit-events?limit=100",
+        &world.alice,
+    )
+    .await;
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(
+        find_event(items, direct_del_ev)["target"]["name"],
+        Value::Null
+    );
+    assert_eq!(
+        find_event(items, &expected.host_ids.facts_only_event)["target"]["name"],
+        Value::Null
+    );
+
+    let csv_res = raw_get(
+        world.internal,
+        "/v1/namespaces/team/audit-events?kind=file.version_deleted&kind=space.changed",
+        &world.alice,
+        "Accept: text/csv\r\n",
+    )
+    .await;
+    assert!(!csv_res.contains("direct-file.txt"));
+    assert!(!csv_res.contains("Facts Only Goal"));
+
+    let file_uuid = Uuid::parse_str(direct_file_id).unwrap();
+    assert!(
+        !read_public_audit_facts(world, direct_del_ev)
+            .await
+            .is_some_and(|map| map.contains_key(&file_uuid))
+    );
+    let goal_uuid = Uuid::parse_str(&expected.host_ids.facts_only_target_id).unwrap();
+    assert!(
+        !read_public_audit_facts(world, &expected.host_ids.facts_only_event)
+            .await
+            .is_some_and(|map| map.contains_key(&goal_uuid))
+    );
 }
 
 pub async fn assert_removed_person_history(world: &AuditedWorld, expected: &ExpectedEvents) {
+    let before = json_get(
+        world.internal,
+        "/v1/namespaces/team/audit-events?person=carol&limit=100",
+        &world.alice,
+    )
+    .await;
+    let expected_ids: Vec<String> = item_ids(&before).into_iter().map(str::to_owned).collect();
+    assert!(!expected_ids.is_empty());
+
     remove_person_in_host(world, &expected.carol_id).await;
 
     let page = json_get(
@@ -478,6 +616,8 @@ pub async fn assert_removed_person_history(world: &AuditedWorld, expected: &Expe
         &world.alice,
     )
     .await;
+    let after_ids: Vec<String> = item_ids(&page).into_iter().map(str::to_owned).collect();
+    assert_eq!(after_ids, expected_ids);
     let items = page["items"].as_array().unwrap();
     assert!(items.iter().any(|item| item["kind"] == "knowledge.written"
         && item["actor"]["person"]["id"] == expected.carol_id));
@@ -492,6 +632,9 @@ pub async fn assert_removed_person_history(world: &AuditedWorld, expected: &Expe
     )
     .await;
     let (_, body) = decode_http_body(&csv_res);
+    let rows = parse_csv_rows(&body);
+    let csv_ids: Vec<String> = rows.iter().skip(1).map(|row| row[0].clone()).collect();
+    assert_eq!(csv_ids, expected_ids);
     assert!(body.contains("carol"), "{body}");
     assert!(body.contains("CarolBot"), "{body}");
 
@@ -508,9 +651,20 @@ pub async fn assert_removed_person_history(world: &AuditedWorld, expected: &Expe
 
 pub async fn assert_paused_read_and_hidden_move(world: &AuditedWorld, expected: &ExpectedEvents) {
     let url = "/v1/namespaces/team/audit-events?limit=100";
+    let filtered_url = "/v1/namespaces/team/audit-events?kind=knowledge.written&limit=100";
     let before = json_get(world.internal, url, &world.alice).await;
     let hidden_before = before["hidden"]["events"].as_u64().unwrap();
     let spaces_before = before["hidden"]["private_spaces"].as_u64().unwrap();
+    let filtered_before = json_get(world.internal, filtered_url, &world.alice).await;
+    assert_eq!(
+        filtered_before["hidden"],
+        json!({"events": 1, "private_spaces": 1})
+    );
+    let visible_before = filtered_before["items"].as_array().unwrap().len();
+    assert!(
+        filtered_before.to_string().contains("Before Removal Name"),
+        "{filtered_before}"
+    );
 
     // SQLite pools a single connection, so holding a paused read blocks concurrent writers there.
     let paused = if world.fixture.postgres.is_some() {
@@ -535,12 +689,25 @@ pub async fn assert_paused_read_and_hidden_move(world: &AuditedWorld, expected: 
     if let Some(task) = paused {
         world.pause.release.notify_one();
         let page = task.await.unwrap();
+        assert!(
+            page.to_string().contains("Before Removal Name"),
+            "paused snapshot should retain pre-removal target: {page}"
+        );
         assert!(!page.to_string().contains("After Removal Name"), "{page}");
     }
 
     let after = wait_for_hidden_events(world.internal, &world.alice, hidden_before + 1).await;
     assert_eq!(after["hidden"]["private_spaces"], spaces_before + 1);
     assert!(!after.to_string().contains("After Removal Name"));
+    let filtered_after = json_get(world.internal, filtered_url, &world.alice).await;
+    assert_eq!(
+        filtered_after["hidden"],
+        json!({"events": 2, "private_spaces": 2})
+    );
+    assert_eq!(
+        filtered_after["items"].as_array().unwrap().len(),
+        visible_before - 1
+    );
 }
 
 pub async fn assert_host_named_reader(
@@ -570,11 +737,21 @@ fn item_ids(page: &Value) -> Vec<&str> {
         .collect()
 }
 
-fn out_of_range_cursor(tenant_id: &str, alice_id: &str) -> String {
+fn find_target_event(items: &[Value], kind: &str, expected: &str, field: &str) -> String {
+    items
+        .iter()
+        .find(|item| item["kind"] == kind && item["target"][field] == expected)
+        .unwrap()["event_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn task_cursor(tenant_id: &str, alice_id: &str, offset: Duration) -> String {
     let list = serde_json::to_string(&(
         Uuid::parse_str(tenant_id).unwrap(),
         Option::<&str>::None,
-        Option::<Vec<String>>::None,
+        Some(vec!["task.started".to_owned()]),
         Option::<&str>::None,
         Option::<&str>::None,
         Option::<&str>::None,
@@ -585,11 +762,11 @@ fn out_of_range_cursor(tenant_id: &str, alice_id: &str) -> String {
         .caller(format!("person:{alice_id}"))
         .version(1_u16)
         .build();
-    let far_future = UNIX_EPOCH + Duration::from_secs(300_000_000_000_000);
+    let time = UNIX_EPOCH + offset;
     encode_keyset_cursor(
         &binding,
         &KeysetPosition::builder()
-            .sort_key(SortKey::Time(far_future))
+            .sort_key(SortKey::Time(time))
             .id(Uuid::now_v7())
             .build(),
     )

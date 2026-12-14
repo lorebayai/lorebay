@@ -1,4 +1,5 @@
 use std::fmt::{Debug, Formatter, Result as FmtResult};
+use std::result::Result as StdResult;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
@@ -13,7 +14,9 @@ use typed_builder::TypedBuilder;
 
 use crate::AuthState;
 use crate::caller::bearer;
-use crate::domain::access::{AccessError, PersonSignIn, refresh_caller_in_transaction};
+use crate::domain::access::{
+    AccessError, PersonSignIn, read_caller_in_transaction, refresh_caller_in_transaction,
+};
 use crate::domain::caller::load_verified_caller;
 use crate::domain::named_agents;
 use crate::domain::person_sign_in::LoginError;
@@ -331,18 +334,22 @@ impl CallerResolver for SignInResolver {
             Ok(Some(library_caller))
         })
     }
+    fn read_caller_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Option<Caller>>> {
+        Box::pin(async move {
+            map_transaction_caller(read_caller_in_transaction(transaction, caller).await)
+        })
+    }
     fn refresh_caller_in_transaction<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
         caller: &'a Caller,
     ) -> BoxFuture<'a, Result<Option<Caller>>> {
         Box::pin(async move {
-            match refresh_caller_in_transaction(transaction, caller).await {
-                Ok(refreshed) => Ok(refreshed),
-                Err(AccessError::AccountDeleted) => Err(CallerError::AccountDeleted.into()),
-                Err(AccessError::Tenant(error)) => Err(error.into()),
-                Err(error) => Err(error.into()),
-            }
+            map_transaction_caller(refresh_caller_in_transaction(transaction, caller).await)
         })
     }
     fn select_agent<'a>(
@@ -373,5 +380,16 @@ impl CallerResolver for SignInResolver {
             })?;
             Ok(selected)
         })
+    }
+}
+
+fn map_transaction_caller(
+    result: StdResult<Option<Caller>, AccessError>,
+) -> Result<Option<Caller>> {
+    match result {
+        Ok(caller) => Ok(caller),
+        Err(AccessError::AccountDeleted) => Err(CallerError::AccountDeleted.into()),
+        Err(AccessError::Tenant(error)) => Err(error.into()),
+        Err(error) => Err(error.into()),
     }
 }

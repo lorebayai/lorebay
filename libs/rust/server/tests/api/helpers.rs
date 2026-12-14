@@ -20,6 +20,7 @@ use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, CallerResolver,
     DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState, NewTenant,
     OperationWriteRecord, Refusal, RefusalKind, WriteRecord, WriteScope, create_tenant,
+    person_by_id,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
@@ -1011,7 +1012,7 @@ impl CallerPolicy for ConfigurableReadPolicy {
 
     fn allow<'a>(
         &'a self,
-        _transaction: &'a DatabaseTransaction,
+        transaction: &'a DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
         let operation = self.operation;
@@ -1026,10 +1027,14 @@ impl CallerPolicy for ConfigurableReadPolicy {
         } else {
             None
         };
+        let tenant_id = call.caller.tenant_id.clone();
+        let person_id = call.caller.person_id().to_owned();
         Box::pin(async move {
             if let Some(gate) = pause
                 && gate.armed.swap(false, Ordering::SeqCst)
             {
+                // Establish the transaction snapshot on Postgres before notifying the waiter.
+                let _ = person_by_id(transaction, &tenant_id, &person_id).await?;
                 gate.entered.notify_one();
                 gate.release.notified().await;
             }

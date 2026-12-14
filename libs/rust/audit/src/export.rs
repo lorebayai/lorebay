@@ -14,15 +14,14 @@ use lorebay_core::{
     SpaceAccessError, active_member_space_subquery, check_audit_export_write, check_audit_read,
     keep_moment_facts,
 };
-use lorebay_database::{WriteError, begin_read, is_database_timeout};
-use lorebay_http::{server_internal, server_timeout};
+use lorebay_database::{WriteError, begin_read};
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 use uuid::Uuid;
 
 use crate::present::{AuditActor, AuditEventItem, hydrate_audit_items, item_occurred_at_string};
-use crate::routes::space_problem;
+use crate::routes::{internal, space_problem};
 use crate::{AuditCursor, AuditQuery, AuditUpperBound, list_audit_entries};
 
 /// Event kind emitted when a caller exports an organization's audit log as CSV.
@@ -55,7 +54,7 @@ pub(crate) async fn csv_export_response(
     let refreshed = record_export_event(auth, caller, namespace, filter.person.as_deref()).await?;
     let tx = begin_read(auth.database.connection())
         .await
-        .map_err(|error| read_problem(&error, "begin audit CSV export read"))?;
+        .map_err(|error| internal(&error, "begin audit CSV export read"))?;
     let context = match check_audit_read(
         &auth.library,
         &tx,
@@ -352,30 +351,11 @@ fn push_csv_field(out: &mut String, value: &str) {
     }
 }
 
-fn read_problem(error: &DbErr, operation: &'static str) -> AuthProblem {
-    if is_database_timeout(error) {
-        tracing::warn!(%error, "{operation} timed out");
-        server_timeout().into()
-    } else {
-        tracing::error!(%error, "{operation} failed");
-        server_internal().into()
-    }
-}
-
 fn write_problem(error: WriteError<ExportWriteError>) -> AuthProblem {
     match error {
-        WriteError::Timeout(error) => {
-            tracing::warn!(%error, "record audit export event timed out");
-            server_timeout().into()
-        }
-        WriteError::Database(error) => {
-            tracing::error!(%error, "record audit export event failed");
-            server_internal().into()
-        }
+        WriteError::Timeout(error) => internal(&error, "record audit export event"),
+        WriteError::Database(error) => internal(&error, "record audit export event"),
         WriteError::Operation(ExportWriteError::Access(error)) => space_problem(error),
-        WriteError::Operation(error) => {
-            tracing::error!(%error, "record audit export event failed");
-            server_internal().into()
-        }
+        WriteError::Operation(error) => internal(&error, "record audit export event"),
     }
 }

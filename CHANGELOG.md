@@ -771,14 +771,20 @@ that depends on a crate under `libs/rust/` can observe.
   `AuditUpperBound`, `count_hidden_audit_entries`, `HiddenAuditCounts`,
   `event_kinds`, `routes`, and `openapi`, and raises `AUDIT_HANDLER_VERSION`
   from `5` to `6`. Direct Hosts constructing `AuditConsumer::new` must merge
-  `lorebay_audit::event_kinds()` alongside `lorebay_core::event_kinds()` and
-  start version-6 workers before enabling export writes so `audit_log.exported`
-  entries are retained. `lorebay-core` adds `check_audit_read`,
+  `lorebay_audit::event_kinds()` alongside `lorebay_core::event_kinds()`,
+  drain or stop version-5 audit holders, run version-6 workers, and verify the
+  durable audit consumer position has `handler_version >= 6` before routing
+  export traffic to either listener so `audit_log.exported` entries are not
+  skipped. `lorebay-core` adds `fact_names: BTreeMap<Uuid, String>` to
+  `OperationWriteRecord` (Hosts without extra facts can pass
+  `fact_names: Default::default()`), adds `check_audit_read`,
   `check_audit_export_write`, `active_member_space_subquery`,
-  `read_audit_names`, `AuditContext`, `AuditNamesRequest`, `AuditNames`, and
-  `AuditTargetName`, and retains non-erased deletable target display names in
-  moment facts. `lorebay-auth` adds `audit_agent_names`, and `lorebay-database`
-  exports `cursor_timestamp`.
+  `read_audit_names`, `fact_purge_functions`, `TARGET_PUBLIC_ID`,
+  `AuditContext`, `AuditNamesRequest`, `AuditNames`, and `AuditTargetName`, and
+  retains non-erased deletable target display names and task public IDs in
+  moment facts and event metadata while purging covered retained names upon
+  erasure or removal. `lorebay-auth` adds `audit_agent_names`, and
+  `lorebay-database` exports `cursor_timestamp`.
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`
   and `lorebay_jobs::jobs`. `lorebay-auth` adds `agent_sign_in_limit` and
   `agent_sign_in_rate_limit` to `Config`, adds `retention` (`30d` default) to

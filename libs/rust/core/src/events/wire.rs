@@ -3,13 +3,19 @@ use std::collections::{BTreeMap, HashSet};
 use anyhow::{Context, Result};
 use chrono::Utc;
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
-use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, EntityTrait, PrimaryKeyTrait, QueryFilter, QuerySelect,
+};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::{Actor, ActorChannel, ActorKind, Event, OWNER_AUTHORIZED, keep_moment_facts};
+use super::{
+    Actor, ActorChannel, ActorKind, Event, OWNER_AUTHORIZED, TARGET_PUBLIC_ID, keep_moment_facts,
+    push_fact_key_scopes, target_scope_kind,
+};
 use crate::domain::display_name_or_derived;
+use crate::domain::id::encode_task_id;
 use crate::domain::role_in_space;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{
@@ -503,6 +509,7 @@ async fn complete(
     kind: EventKind,
     event: &mut Event,
 ) -> Result<()> {
+    record_task_public_id(transaction, event).await?;
     match kind {
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         AGENT_DECLINED | AGENT_REMOVED => {
@@ -519,10 +526,13 @@ async fn complete(
             }
             Ok(())
         }
-        MEMBER_ADDED | MEMBER_REMOVED => member_moment(transaction, event).await,
+        MEMBER_ADDED | MEMBER_REMOVED => {
+            member_moment(event);
+            Ok(())
+        }
         MEMBER_CHANGED => {
             if made_owner_or_viewer(transaction, event).await? {
-                member_moment(transaction, event).await?;
+                member_moment(event);
             }
             Ok(())
         }
@@ -549,6 +559,31 @@ async fn complete(
         TENANT_DELETED => tenant_moment(transaction, event).await,
         _ => Ok(()),
     }
+}
+
+// Carries the task's Base32 public ID on the event so it survives physical task deletion.
+async fn record_task_public_id(transaction: &DatabaseTransaction, event: &mut Event) -> Result<()> {
+    let Some(record) = event
+        .refs
+        .record
+        .as_ref()
+        .filter(|record| record.kind == "task")
+    else {
+        return Ok(());
+    };
+    if let Some(random_id) = space_task::Entity::find_by_id(record.id)
+        .select_only()
+        .column(space_task::Column::RandomId)
+        .into_tuple::<Uuid>()
+        .one(transaction)
+        .await?
+    {
+        event.metadata.insert(
+            TARGET_PUBLIC_ID.to_owned(),
+            Value::String(encode_task_id(random_id)),
+        );
+    }
+    Ok(())
 }
 
 // The audit log keeps a deleted version's entry only when Core authorized the actor as the space's Owner.
@@ -580,9 +615,8 @@ async fn made_owner_or_viewer(transaction: &DatabaseTransaction, event: &Event) 
     Ok(matches!(role, Some(SpaceRole::Owner | SpaceRole::Viewer)))
 }
 
-/// Makes the member's person the moment's recipient and keeps its names; an agent member has none.
-async fn member_moment(transaction: &DatabaseTransaction, event: &mut Event) -> Result<()> {
-    let _ = transaction;
+/// Makes a person member the moment's recipient; an agent member has none.
+fn member_moment(event: &mut Event) {
     event.recipients = event
         .refs
         .record
@@ -590,10 +624,9 @@ async fn member_moment(transaction: &DatabaseTransaction, event: &mut Event) -> 
         .filter(|record| record.kind == PERSON)
         .map(|record| record.id)
         .collect();
-    Ok(())
 }
 
-/// Makes the person the moment's recipient and keeps its names. Answers whether the person left.
+/// Makes the person the moment's recipient. Answers whether the person left.
 async fn person_moment(transaction: &DatabaseTransaction, event: &mut Event) -> Result<bool> {
     let person_id = event
         .refs
@@ -628,25 +661,37 @@ async fn keep_names(
     event: &Event,
     fact_names: &BTreeMap<Uuid, String>,
 ) -> Result<()> {
-    let erased = erased_scopes_for_event(transaction, event).await?;
-    if event.tenant_id.is_some_and(|id| erased.contains(&id)) {
+    let erased = erased_scopes_for_event(transaction, event, fact_names).await?;
+    if event.tenant_id.is_some_and(|id| erased.contains(&id))
+        || event.account_id.is_some_and(|id| erased.contains(&id))
+    {
         return Ok(());
     }
     let mut names = BTreeMap::new();
     keep_scope_names(transaction, event, &erased, &mut names).await?;
     let space_erased = event.refs.space_id.is_some_and(|id| erased.contains(&id));
+    let outermost_erased = event
+        .refs
+        .outermost
+        .as_ref()
+        .is_some_and(|outermost| erased.contains(&outermost.id));
     if !space_erased {
-        for reference in [&event.refs.record, &event.refs.outermost]
-            .into_iter()
-            .flatten()
+        if let Some(outermost) = &event.refs.outermost
+            && !erased.contains(&outermost.id)
         {
-            if !erased.contains(&reference.id) {
-                keep_reference_name(transaction, reference, &mut names).await?;
-            }
+            keep_reference_name(transaction, outermost, &mut names).await?;
         }
-        for (id, name) in fact_names {
-            if !erased.contains(id) {
-                names.entry(*id).or_insert_with(|| name.clone());
+        if let Some(record) = &event.refs.record
+            && !erased.contains(&record.id)
+            && !outermost_erased
+        {
+            keep_reference_name(transaction, record, &mut names).await?;
+        }
+        if !outermost_erased {
+            for (id, name) in fact_names {
+                if !erased.contains(id) {
+                    names.entry(*id).or_insert_with(|| name.clone());
+                }
             }
         }
     }
@@ -662,25 +707,36 @@ async fn keep_scope_names(
 ) -> Result<()> {
     if let Some(tenant_id) = event.tenant_id
         && !erased.contains(&tenant_id)
-        && let Some(tenant) = space_tenant::Entity::find_by_id(tenant_id)
+        && let Some(name) = space_tenant::Entity::find_by_id(tenant_id)
+            .select_only()
+            .column(space_tenant::Column::Name)
+            .into_tuple::<String>()
             .one(transaction)
             .await?
     {
-        names.insert(tenant_id, tenant.name);
+        names.insert(tenant_id, name);
     }
     if let Some(space_id) = event.refs.space_id
         && !erased.contains(&space_id)
-        && let Some(space) = space::Entity::find_by_id(space_id).one(transaction).await?
-    {
-        names.insert(space_id, space.name);
-    }
-    if let Some(actor) = &event.actor
-        && !erased.contains(&actor.person_id)
-        && let Some(person) = space_person::Entity::find_by_id(actor.person_id)
+        && let Some(name) = space::Entity::find_by_id(space_id)
+            .select_only()
+            .column(space::Column::Name)
+            .into_tuple::<String>()
             .one(transaction)
             .await?
     {
-        names.insert(actor.person_id, person.name);
+        names.insert(space_id, name);
+    }
+    if let Some(actor) = &event.actor
+        && !erased.contains(&actor.person_id)
+        && let Some(name) = space_person::Entity::find_by_id(actor.person_id)
+            .select_only()
+            .column(space_person::Column::Name)
+            .into_tuple::<String>()
+            .one(transaction)
+            .await?
+    {
+        names.insert(actor.person_id, name);
     }
     if let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
         && !erased.contains(&space)
@@ -700,8 +756,15 @@ async fn keep_scope_names(
 async fn erased_scopes_for_event(
     transaction: &DatabaseTransaction,
     event: &Event,
+    fact_names: &BTreeMap<Uuid, String>,
 ) -> Result<HashSet<Uuid>> {
     let mut scopes = Vec::new();
+    if let Some(account_id) = event.account_id {
+        scopes.push(Scope {
+            kind: ScopeKind::Account,
+            id: account_id,
+        });
+    }
     if let Some(tenant_id) = event.tenant_id {
         scopes.push(Scope {
             kind: ScopeKind::Tenant,
@@ -731,14 +794,22 @@ async fn erased_scopes_for_event(
         .flatten()
     {
         scopes.push(Scope {
-            kind: ScopeKind::Record,
+            kind: target_scope_kind(&reference.kind),
             id: reference.id,
         });
+    }
+    for &id in fact_names.keys() {
+        push_fact_key_scopes(id, &mut scopes);
     }
     let tombstones = covering_tombstones(transaction, &scopes).await?;
     Ok(tombstones
         .into_iter()
-        .filter(|tombstone| tombstone.cause == ErasureCause::Erasure)
+        .filter(|tombstone| {
+            matches!(
+                tombstone.cause,
+                ErasureCause::Erasure | ErasureCause::Removal
+            )
+        })
         .map(|tombstone| tombstone.scope.id)
         .collect())
 }
@@ -748,61 +819,74 @@ async fn keep_reference_name(
     reference: &super::RecordRef,
     names: &mut BTreeMap<Uuid, String>,
 ) -> Result<()> {
-    match reference.kind.as_str() {
+    let resolved = match reference.kind.as_str() {
         "task" => {
-            if let Some(task) = space_task::Entity::find_by_id(reference.id)
-                .one(transaction)
+            find_column::<space_task::Entity>(transaction, reference.id, space_task::Column::Title)
                 .await?
-            {
-                names.insert(reference.id, task.title);
-            }
         }
         "file" => {
-            if let Some(file) = space_agent_file::Entity::find_by_id(reference.id)
-                .one(transaction)
-                .await?
-            {
-                names.insert(reference.id, file.file_name);
-            }
+            find_column::<space_agent_file::Entity>(
+                transaction,
+                reference.id,
+                space_agent_file::Column::FileName,
+            )
+            .await?
         }
-        "knowledge" => {
-            if let Some(entry) = space_knowledge::Entity::find_by_id(reference.id)
-                .one(transaction)
-                .await?
-            {
-                names.insert(
-                    reference.id,
-                    display_name_or_derived(&entry.path, entry.display_name.as_deref()),
-                );
-            }
-        }
+        "knowledge" => knowledge_name(transaction, reference.id).await?,
         "person" => {
-            if let Some(person) = space_person::Entity::find_by_id(reference.id)
-                .one(transaction)
-                .await?
-            {
-                names.insert(reference.id, person.name);
-            }
+            find_column::<space_person::Entity>(
+                transaction,
+                reference.id,
+                space_person::Column::Name,
+            )
+            .await?
         }
         "space" => {
-            if let Some(space) = space::Entity::find_by_id(reference.id)
-                .one(transaction)
-                .await?
-            {
-                names.insert(reference.id, space.name);
-            }
+            find_column::<space::Entity>(transaction, reference.id, space::Column::Name).await?
         }
         "tenant" => {
-            if let Some(tenant) = space_tenant::Entity::find_by_id(reference.id)
-                .one(transaction)
-                .await?
-            {
-                names.insert(reference.id, tenant.name);
-            }
+            find_column::<space_tenant::Entity>(
+                transaction,
+                reference.id,
+                space_tenant::Column::Name,
+            )
+            .await?
         }
-        _ => {}
+        _ => None,
+    };
+    if let Some(name) = resolved {
+        names.insert(reference.id, name);
     }
     Ok(())
+}
+
+async fn find_column<E: EntityTrait>(
+    transaction: &DatabaseTransaction,
+    id: Uuid,
+    column: E::Column,
+) -> Result<Option<String>>
+where
+    <E::PrimaryKey as PrimaryKeyTrait>::ValueType: From<Uuid>,
+{
+    Ok(E::find_by_id(id)
+        .select_only()
+        .column(column)
+        .into_tuple::<String>()
+        .one(transaction)
+        .await?)
+}
+
+async fn knowledge_name(transaction: &DatabaseTransaction, id: Uuid) -> Result<Option<String>> {
+    let row = space_knowledge::Entity::find_by_id(id)
+        .select_only()
+        .columns([
+            space_knowledge::Column::Path,
+            space_knowledge::Column::DisplayName,
+        ])
+        .into_tuple::<(String, Option<String>)>()
+        .one(transaction)
+        .await?;
+    Ok(row.map(|(path, display_name)| display_name_or_derived(&path, display_name.as_deref())))
 }
 
 fn agent_subject(event: &Event) -> Option<Uuid> {

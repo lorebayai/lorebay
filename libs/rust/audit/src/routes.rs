@@ -442,31 +442,20 @@ fn decode_cursor(
 }
 
 fn select_representation(headers: &HeaderMap) -> AuditRepresentation {
-    let mut best_json: Option<(u8, u16)> = None;
-    let mut best_csv: Option<(u8, u16)> = None;
+    let mut best_json: Option<((u8, usize), u16)> = None;
+    let mut best_csv: Option<((u8, usize), u16)> = None;
     for value in headers.get_all(ACCEPT) {
         let Ok(raw) = value.to_str() else {
             continue;
         };
         for item in raw.split(',') {
-            let Some((media, q)) = parse_media_range(item) else {
+            let Some(range) = parse_media_range(item) else {
                 continue;
             };
-            let (json_spec, csv_spec) = if media.eq_ignore_ascii_case("application/json") {
-                (3, 0)
-            } else if media.eq_ignore_ascii_case("text/csv") {
-                (0, 3)
-            } else if media.eq_ignore_ascii_case("application/*") {
-                (2, 0)
-            } else if media.eq_ignore_ascii_case("text/*") {
-                (0, 2)
-            } else if media == "*/*" {
-                (1, 1)
-            } else {
-                (0, 0)
-            };
-            update_best(&mut best_json, json_spec, q);
-            update_best(&mut best_csv, csv_spec, q);
+            let json_spec = json_specificity(&range);
+            let csv_spec = csv_specificity(&range);
+            update_best(&mut best_json, json_spec, range.q);
+            update_best(&mut best_csv, csv_spec, range.q);
         }
     }
     let json_q = best_json.map_or(0, |(_, q)| q);
@@ -478,22 +467,75 @@ fn select_representation(headers: &HeaderMap) -> AuditRepresentation {
     }
 }
 
-fn parse_media_range(item: &str) -> Option<(&str, u16)> {
+struct MediaRange<'a> {
+    media: &'a str,
+    params: Vec<(&'a str, &'a str)>,
+    q: u16,
+}
+
+fn json_specificity(range: &MediaRange<'_>) -> Option<(u8, usize)> {
+    if !range.params.is_empty() {
+        return None;
+    }
+    if range.media.eq_ignore_ascii_case("application/json") {
+        Some((3, 0))
+    } else if range.media.eq_ignore_ascii_case("application/*") {
+        Some((2, 0))
+    } else if range.media == "*/*" {
+        Some((1, 0))
+    } else {
+        None
+    }
+}
+
+fn csv_specificity(range: &MediaRange<'_>) -> Option<(u8, usize)> {
+    for &(key, value) in &range.params {
+        if !key.eq_ignore_ascii_case("charset") || !value.eq_ignore_ascii_case("utf-8") {
+            return None;
+        }
+    }
+    let param_count = range.params.len();
+    if range.media.eq_ignore_ascii_case("text/csv") {
+        Some((3, param_count))
+    } else if range.media.eq_ignore_ascii_case("text/*") {
+        Some((2, param_count))
+    } else if range.media == "*/*" {
+        Some((1, param_count))
+    } else {
+        None
+    }
+}
+
+fn parse_media_range(item: &str) -> Option<MediaRange<'_>> {
     let mut parts = item.split(';');
     let media = parts.next()?.trim();
     if media.is_empty() {
         return None;
     }
+    let mut params = Vec::new();
     let mut q = 1000_u16;
     for param in parts {
-        if let Some((key, value)) = param.split_once('=')
-            && key.trim().eq_ignore_ascii_case("q")
-        {
-            q = parse_qvalue(value.trim())?;
+        let param = param.trim();
+        if param.is_empty() {
+            continue;
+        }
+        let (key, value) = param.split_once('=')?;
+        let key = key.trim();
+        let value = value.trim();
+        if key.is_empty() {
+            return None;
+        }
+        if key.eq_ignore_ascii_case("q") {
+            q = parse_qvalue(value)?;
             break;
         }
+        let unquoted = value
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .unwrap_or(value);
+        params.push((key, unquoted));
     }
-    Some((media, q))
+    Some(MediaRange { media, params, q })
 }
 
 fn parse_qvalue(value: &str) -> Option<u16> {
@@ -504,7 +546,6 @@ fn parse_qvalue(value: &str) -> Option<u16> {
         return Some(0);
     }
     if let Some(frac) = value.strip_prefix("0.")
-        && !frac.is_empty()
         && frac.len() <= 3
         && frac.bytes().all(|byte| byte.is_ascii_digit())
     {
@@ -517,7 +558,6 @@ fn parse_qvalue(value: &str) -> Option<u16> {
         return Some(total);
     }
     if let Some(frac) = value.strip_prefix("1.")
-        && !frac.is_empty()
         && frac.len() <= 3
         && frac.bytes().all(|byte| byte == b'0')
     {
@@ -526,10 +566,10 @@ fn parse_qvalue(value: &str) -> Option<u16> {
     None
 }
 
-fn update_best(best: &mut Option<(u8, u16)>, spec: u8, q: u16) {
-    if spec == 0 {
+fn update_best(best: &mut Option<((u8, usize), u16)>, spec: Option<(u8, usize)>, q: u16) {
+    let Some(spec) = spec else {
         return;
-    }
+    };
     let replace = match *best {
         None => true,
         Some((prev_spec, prev_q)) => spec > prev_spec || (spec == prev_spec && q > prev_q),
@@ -562,50 +602,12 @@ pub(crate) fn space_problem(error: SpaceAccessError) -> AuthProblem {
     }
 }
 
-fn internal(error: &(dyn Error + 'static), operation: &'static str) -> AuthProblem {
+pub(crate) fn internal(error: &(dyn Error + 'static), operation: &'static str) -> AuthProblem {
     if is_database_timeout(error) {
         tracing::warn!(%error, "{operation} timed out");
         server_timeout().into()
     } else {
         tracing::error!(%error, "{operation} failed");
         server_internal().into()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn accept(value: &str) -> AuditRepresentation {
-        let mut headers = HeaderMap::new();
-        headers.insert(ACCEPT, HeaderValue::from_str(value).unwrap());
-        select_representation(&headers)
-    }
-
-    #[test]
-    fn accept_negotiation_respects_weights_and_specificity() {
-        assert_eq!(
-            select_representation(&HeaderMap::new()),
-            AuditRepresentation::Json
-        );
-        assert_eq!(accept("text/csv"), AuditRepresentation::Csv);
-        assert_eq!(accept("TEXT/CSV;q=1.0"), AuditRepresentation::Csv);
-        assert_eq!(
-            accept("application/json, text/csv;q=0"),
-            AuditRepresentation::Json
-        );
-        assert_eq!(accept("*/*, text/csv;q=0"), AuditRepresentation::Json);
-        assert_eq!(
-            accept("text/csv, application/json;q=0.5"),
-            AuditRepresentation::Csv
-        );
-        assert_eq!(
-            accept("application/json;q=0.8, text/csv"),
-            AuditRepresentation::Csv
-        );
-        assert_eq!(
-            accept("application/json, text/csv"),
-            AuditRepresentation::Json
-        );
     }
 }

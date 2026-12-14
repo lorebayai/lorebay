@@ -5,8 +5,13 @@ mod support;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use tokio::time::sleep;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
+use sea_orm::{AccessMode, ConnectionTrait, DatabaseTransaction, IsolationLevel, TransactionTrait};
+use tokio::time::{sleep, timeout};
+use uuid::Uuid;
 
+use crate::auth_boundary::mounted_body;
+use crate::helpers::browser_session;
 use crate::listeners::serve;
 
 use self::export::{
@@ -19,9 +24,9 @@ use self::list::{
     assert_removed_person_history, assert_targets_and_links,
 };
 use self::support::{
-    AuditedWorld, ExpectedEvents, HostSetupIds, WEB_BASE, browser_session, connect_agent,
-    create_knowledge, create_request, create_space, create_task, delete_knowledge, json_get,
-    personal_namespace_slug, raw_get, seed_host_records, start_audited_server, stop_server,
+    AuditedWorld, ExpectedEvents, HostSetupIds, WEB_BASE, connect_agent, create_knowledge,
+    create_request, create_space, create_task, delete_knowledge, json_get, personal_namespace_slug,
+    raw_get, resolve_caller_for_token, seed_host_records, start_audited_server, stop_server,
     upload_task_file, wait_for_events, wait_for_hidden_events, wait_for_items,
 };
 use crate::helpers::users_file_builder;
@@ -46,61 +51,88 @@ async fn list_audit_events_returns_filtered_pages_for_admin() {
 }
 
 async fn seed_filtered_world(world: &AuditedWorld) -> ExpectedEvents {
-    let (alice, bob, carol) = (&world.alice, &world.bob, &world.carol);
+    let (visible_slug, shared_slug, shared_knowledge_key) = seed_spaces_and_knowledge(world).await;
     let (public, internal) = (world.public, world.internal);
-    let visible = create_space(public, alice, "Visible Space").await;
-    let visible_slug = visible["slug"].as_str().unwrap();
-    let bob_shared = create_space(public, bob, "Shared Policy Space").await;
-    let shared_slug = bob_shared["slug"].as_str().unwrap();
-    let hidden = create_space(public, bob, "Hidden Space").await;
-    let hidden_slug = hidden["slug"].as_str().unwrap();
-
-    support::add_space_member(public, bob, shared_slug, "alice", "contributor").await;
-    let shared_knowledge = create_knowledge(public, bob, shared_slug, "Before Removal Name").await;
-    create_knowledge(public, alice, visible_slug, "Alice Guide").await;
-    create_knowledge(public, bob, hidden_slug, "Secret Guide").await;
-    let deleted = create_knowledge(public, alice, visible_slug, "Deleted Guide").await;
-    delete_knowledge(
-        public,
-        alice,
-        visible_slug,
-        deleted["key"].as_str().unwrap(),
-    )
-    .await;
-    support::add_space_member(public, alice, visible_slug, "carol", "admin").await;
-    create_knowledge(public, carol, visible_slug, "Carol Note").await;
-
-    let alice_agent = connect_agent((public, internal), "alice", visible_slug, "Scout").await;
-    let carol_agent = connect_agent((public, internal), "carol", visible_slug, "CarolBot").await;
-    let alice_task = create_task(public, &alice_agent, visible_slug, "Agent task").await;
+    let alice_agent = connect_agent((public, internal), "alice", &visible_slug, "Scout").await;
+    let carol_agent = connect_agent((public, internal), "carol", &visible_slug, "CarolBot").await;
+    let alice_task = create_task(public, &alice_agent, &visible_slug, "Agent task").await;
     let task_id = alice_task["task_id"].as_str().unwrap();
     let uploaded_file = upload_task_file(
         public,
         &alice_agent,
-        (visible_slug, task_id),
+        (&visible_slug, task_id),
         ("task-note.txt", "Task file content"),
     )
     .await;
-    create_task(public, &carol_agent, visible_slug, "Carol task").await;
+    let direct_file_task =
+        create_task(public, &alice_agent, &visible_slug, "Direct File Task").await;
+    let direct_file = upload_task_file(
+        public,
+        &alice_agent,
+        (&visible_slug, direct_file_task["task_id"].as_str().unwrap()),
+        ("direct-file.txt", "Direct file content"),
+    )
+    .await;
+    create_task(public, &carol_agent, &visible_slug, "Carol task").await;
     let created_request = create_request(public, &alice_agent, task_id).await;
-    let setup = HostSetupIds {
-        space_slug: visible_slug.to_owned(),
-        carol_id: world.carol_id.clone(),
-    };
-    let host_ids = seed_host_records(world, setup).await;
+    let host_ids = seed_host_records(
+        world,
+        HostSetupIds {
+            space_slug: visible_slug.clone(),
+            carol_id: world.carol_id.clone(),
+        },
+    )
+    .await;
     ExpectedEvents {
         alice_id: world.alice_id.clone(),
         bob_id: world.bob_id.clone(),
         carol_id: world.carol_id.clone(),
-        carol_token: carol.clone(),
-        visible_slug: visible_slug.to_owned(),
-        shared_slug: shared_slug.to_owned(),
-        shared_knowledge_key: shared_knowledge["key"].as_str().unwrap().to_owned(),
+        carol_token: world.carol.clone(),
+        visible_slug,
+        shared_slug,
+        shared_knowledge_key,
         alice_task,
+        direct_file_task,
         uploaded_file,
+        direct_file,
         created_request,
         host_ids,
     }
+}
+
+async fn seed_spaces_and_knowledge(world: &AuditedWorld) -> (String, String, String) {
+    let (alice, bob, carol, public) = (&world.alice, &world.bob, &world.carol, world.public);
+    let visible_slug = create_space(public, alice, "Visible Space").await["slug"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let shared_slug = create_space(public, bob, "Shared Policy Space").await["slug"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let hidden_slug = create_space(public, bob, "Hidden Space").await["slug"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    support::add_space_member(public, bob, &shared_slug, "alice", "contributor").await;
+    let shared_knowledge = create_knowledge(public, bob, &shared_slug, "Before Removal Name").await;
+    create_knowledge(public, alice, &visible_slug, "Alice Guide").await;
+    create_knowledge(public, bob, &hidden_slug, "Secret Guide").await;
+    let deleted = create_knowledge(public, alice, &visible_slug, "Deleted Guide").await;
+    delete_knowledge(
+        public,
+        alice,
+        &visible_slug,
+        deleted["key"].as_str().unwrap(),
+    )
+    .await;
+    support::add_space_member(public, alice, &visible_slug, "carol", "admin").await;
+    create_knowledge(public, carol, &visible_slug, "Carol Note").await;
+    (
+        visible_slug,
+        shared_slug,
+        shared_knowledge["key"].as_str().unwrap().to_owned(),
+    )
 }
 
 #[tokio::test]
@@ -175,10 +207,32 @@ async fn list_audit_events_refuses_unauthorized_and_invalid_ranges() {
 #[tokio::test]
 async fn export_audit_events_csv_streams_filtered_view_and_records_export() {
     let world = start_audited_server().await;
-    let alice = &world.alice.clone();
-    let bob = &world.bob.clone();
-    let visible = create_space(world.public, alice, "Quoted, \"Space\"\nName").await;
+    let visible = create_space(world.public, &world.alice, "Quoted, \"Space\"\nName").await;
     let visible_slug = visible["slug"].as_str().unwrap();
+    let (live_task, batch_ids, host_ids) = seed_csv_world(&world, visible_slug).await;
+    wait_for_export_ready(&world).await;
+
+    let dave_before = resolve_caller_for_token(&world, &world.dave).await;
+    assert_csv_negotiation_and_guards(&world).await;
+    assert_csv_stream_and_cells(
+        &world,
+        &live_task,
+        visible_slug,
+        &batch_ids,
+        &host_ids.short_link_events,
+    )
+    .await;
+    assert_interrupted_export_records(&world).await;
+    assert_demoted_export_refused(&world, &dave_before).await;
+
+    world.shutdown().await;
+}
+
+async fn seed_csv_world(
+    world: &AuditedWorld,
+    visible_slug: &str,
+) -> (serde_json::Value, Vec<String>, support::HostEventIds) {
+    let (alice, bob) = (&world.alice, &world.bob);
     create_knowledge(world.public, alice, visible_slug, "CSV Entry 1").await;
     create_knowledge(world.public, alice, visible_slug, "CSV Entry 2").await;
     let agent = connect_agent(
@@ -197,30 +251,30 @@ async fn export_audit_events_csv_streams_filtered_view_and_records_export() {
         "Secret",
     )
     .await;
-
-    let _ = support::seed_csv_batch_events(&world, visible_slug, 102).await;
-    wait_for_items(
-        world.internal,
-        alice,
-        "/v1/namespaces/team/audit-events?kind=task.checkpoint_added&limit=100",
-        100,
+    let batch_ids = support::seed_csv_batch_events(world, visible_slug, 102).await;
+    let host_ids = seed_host_records(
+        world,
+        HostSetupIds {
+            space_slug: visible_slug.to_owned(),
+            carol_id: world.carol_id.clone(),
+        },
     )
     .await;
-    wait_for_items(
-        world.internal,
-        alice,
-        "/v1/namespaces/team/audit-events?kind=task.started",
-        1,
-    )
-    .await;
-    wait_for_hidden_events(world.internal, alice, 2).await;
+    (live_task, batch_ids, host_ids)
+}
 
-    assert_csv_negotiation_and_guards(&world).await;
-    assert_csv_stream_and_cells(&world, &live_task, visible_slug).await;
-    assert_interrupted_export_records(&world).await;
-    assert_demoted_export_refused(&world).await;
-
-    world.shutdown().await;
+async fn wait_for_export_ready(world: &AuditedWorld) {
+    for (url, min_items) in [
+        (
+            "/v1/namespaces/team/audit-events?kind=task.checkpoint_added&limit=100",
+            100,
+        ),
+        ("/v1/namespaces/team/audit-events?kind=task.started", 1),
+        ("/v1/namespaces/team/audit-events?kind=space.changed", 7),
+    ] {
+        wait_for_items(world.internal, &world.alice, url, min_items).await;
+    }
+    wait_for_hidden_events(world.internal, &world.alice, 2).await;
 }
 
 async fn assert_role_and_scope_refusals(world: &AuditedWorld, agent_token: &str) {
@@ -284,30 +338,7 @@ async fn assert_validation_and_policy_refusals(world: &AuditedWorld) {
         assert_eq!(body["exit_code"], 2, "{path}: {body}");
     }
 
-    world.policy.refuse_reads.store(true, Ordering::SeqCst);
-    let refused = support::problem_get(
-        world.internal,
-        "/v1/namespaces/team/audit-events",
-        &world.alice,
-        403,
-    )
-    .await;
-    assert_eq!(refused["code"], "test.audit_refused");
-    assert_eq!(refused["exit_code"], 1);
-    assert_eq!(refused["detail"], "This audit log read is refused.");
-
-    for foreign_slug in ["unknown", "bob"] {
-        let foreign = support::problem_get(
-            world.internal,
-            &format!("/v1/namespaces/{foreign_slug}/audit-events"),
-            &world.alice,
-            404,
-        )
-        .await;
-        assert_eq!(foreign["code"], "not_found.generic", "{foreign}");
-        assert_eq!(foreign["exit_code"], 4, "{foreign}");
-    }
-    world.policy.refuse_reads.store(false, Ordering::SeqCst);
+    assert_policy_refusals(world).await;
 
     let ignored = json_get(
         world.internal,
@@ -316,4 +347,91 @@ async fn assert_validation_and_policy_refusals(world: &AuditedWorld) {
     )
     .await;
     assert!(ignored["items"].is_array());
+}
+
+async fn assert_policy_refusals(world: &AuditedWorld) {
+    let lock_tx = hold_tenant_write_lock(world).await;
+    world.policy.refuse_reads.store(true, Ordering::SeqCst);
+    for accept in ["", "Accept: text/csv\r\n"] {
+        let refused_raw = timeout(
+            Duration::from_secs(3),
+            raw_get(
+                world.internal,
+                "/v1/namespaces/team/audit-events",
+                &world.alice,
+                accept,
+            ),
+        )
+        .await
+        .expect("policy refusal must refuse before waiting on database locks");
+        let refused = mounted_body(&refused_raw, 403);
+        assert_eq!(refused["code"], "test.audit_refused");
+        assert_eq!(refused["exit_code"], 1);
+        assert_eq!(refused["detail"], "This audit log read is refused.");
+
+        for foreign_slug in ["unknown", "bob"] {
+            let foreign_raw = raw_get(
+                world.internal,
+                &format!("/v1/namespaces/{foreign_slug}/audit-events"),
+                &world.alice,
+                accept,
+            )
+            .await;
+            let foreign = mounted_body(&foreign_raw, 404);
+            assert_eq!(foreign["code"], "not_found.generic", "{foreign}");
+            assert_eq!(foreign["exit_code"], 4, "{foreign}");
+        }
+    }
+    world.policy.refuse_reads.store(false, Ordering::SeqCst);
+    if let Some(tx) = lock_tx {
+        tx.rollback().await.unwrap();
+    }
+
+    assert_no_export_recorded_after_refusal(world).await;
+}
+
+async fn hold_tenant_write_lock(world: &AuditedWorld) -> Option<DatabaseTransaction> {
+    world.fixture.postgres.as_ref()?;
+    let tx = world
+        .auth
+        .database
+        .connection()
+        .begin_with_config(
+            Some(IsolationLevel::ReadCommitted),
+            Some(AccessMode::ReadWrite),
+        )
+        .await
+        .unwrap();
+    let tenant_uuid = Uuid::parse_str(&world.tenant_id).unwrap();
+    tx.query_all(
+        Query::select()
+            .column(Alias::new("id"))
+            .from(Alias::new("space_tenant"))
+            .and_where(Expr::col(Alias::new("id")).eq(tenant_uuid))
+            .lock(LockType::Update),
+    )
+    .await
+    .unwrap();
+    Some(tx)
+}
+
+async fn assert_no_export_recorded_after_refusal(world: &AuditedWorld) {
+    create_space(world.public, &world.alice, "Witness After CSV Refusal").await;
+    wait_for_items(
+        world.internal,
+        &world.alice,
+        "/v1/namespaces/team/audit-events?kind=space.created&limit=10",
+        2,
+    )
+    .await;
+    let exports = json_get(
+        world.internal,
+        "/v1/namespaces/team/audit-events?kind=audit_log.exported&limit=50",
+        &world.alice,
+    )
+    .await;
+    assert!(
+        exports["items"].as_array().unwrap().is_empty(),
+        "refused CSV must not record audit_log.exported: {exports}"
+    );
 }

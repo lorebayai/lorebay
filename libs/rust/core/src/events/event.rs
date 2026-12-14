@@ -8,6 +8,8 @@ use super::Position;
 
 /// Metadata key of a `file.version_deleted` event: `true` when Core authorized the actor as the space's Owner in that write.
 pub const OWNER_AUTHORIZED: &str = "owner_authorized";
+/// Metadata key holding a task target's public ID so deleted tasks retain their public identity in audit views.
+pub const TARGET_PUBLIC_ID: &str = "target_public_id";
 
 /// A recorded change carrying references, attribution, timing, and routing facts.
 /// Producers must keep record text and secrets out of events, including metadata.
