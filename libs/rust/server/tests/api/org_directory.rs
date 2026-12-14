@@ -10,10 +10,11 @@ use lorebay_server::default_org_directory;
 use lorebay_storage::{ErasureRegistry, purge_functions};
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
-use tokio::time::{Duration, timeout};
+use tokio::time::timeout;
 use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
 
+use crate::STARTUP_TIMEOUT;
 use crate::helpers::{
     Fixture, WriteBoundary, seed_library, seed_tenants, start_then_stop,
     wait_for_database_lock_waiters,
@@ -336,7 +337,7 @@ async fn assert_overlapping_starts(slugs: [&str; 2]) {
     }
     gate.rollback().await.unwrap();
     for task in starting {
-        timeout(Duration::from_secs(10), task)
+        timeout(STARTUP_TIMEOUT, task)
             .await
             .unwrap()
             .unwrap()

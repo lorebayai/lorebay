@@ -49,6 +49,7 @@ use uuid::Uuid;
 
 use url::{Url, form_urlencoded};
 
+use crate::STARTUP_TIMEOUT;
 use crate::auth_boundary::{
     CREDENTIAL_CHALLENGE, CREDENTIAL_REDIRECT, CREDENTIAL_VERIFIER, SESSION_DEVICE,
     credential_body, credential_request, credential_request_with_device, mounted_body,
@@ -278,8 +279,11 @@ pub async fn sign_in_config(mut config: ServerConfig, username: &str) -> Result<
         },
     )]);
     let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
-    let auth = receive.await?;
-    let result = sign_in_with(&auth, username).await;
+    let result = async {
+        let auth = timeout(STARTUP_TIMEOUT, receive).await??;
+        sign_in_with(&auth, username).await
+    }
+    .await;
     serving.abort();
     let _ = serving.await;
     result
@@ -492,7 +496,8 @@ pub async fn start_then_stop(mut config: ServerConfig) -> Result<()> {
             Ok(())
         })]);
     let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
-    if let Err(error) = ready.await {
+    let ready = timeout(STARTUP_TIMEOUT, ready).await;
+    if let Ok(Err(error)) = ready {
         serving.await??;
         return Err(error.into());
     }
@@ -502,6 +507,7 @@ pub async fn start_then_stop(mut config: ServerConfig) -> Result<()> {
         Err(error) if error.is_cancelled() => {}
         Err(error) => return Err(error.into()),
     }
+    ready??;
     Ok(())
 }
 
@@ -745,7 +751,7 @@ pub fn settings_starter(
             let dispatch = Dispatch::new(tracing_subscriber::registry().with(gate).with(boundary));
             let runtime = Builder::new_current_thread().enable_all().build()?;
             let result = runtime.block_on(async {
-                timeout(Duration::from_secs(10), Server::builder(config).build())
+                timeout(STARTUP_TIMEOUT, Server::builder(config).build())
                     .with_subscriber(dispatch)
                     .await
             });

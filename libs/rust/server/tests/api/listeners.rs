@@ -23,7 +23,7 @@ use tokio::time::{sleep, timeout};
 use tracing::instrument::WithSubscriber;
 
 use crate::helpers::{Fixture, ListenerAddresses, TEST_HASH_KEY, host_job, public_listener};
-use crate::{CONNECT_RETRY_DELAY, REQUEST_TIMEOUT};
+use crate::{CONNECT_RETRY_DELAY, REQUEST_TIMEOUT, STARTUP_TIMEOUT};
 
 #[tokio::test]
 async fn health_answers_on_both_listeners() {
@@ -226,7 +226,7 @@ async fn bind_failure_names_the_listener_key() {
             _ => fixture.config.render_listen_address = Some(address),
         }
         let error = timeout(
-            REQUEST_TIMEOUT,
+            STARTUP_TIMEOUT,
             Server::builder(fixture.config.clone())
                 .command(ServerCommand::Serve)
                 .run(),
@@ -265,7 +265,7 @@ async fn missing_listener_address_refuses_startup_naming_it() {
         settings.as_object_mut().unwrap().remove(key);
         let config = ServerConfig::load(&configuration_sources(&fixture, settings)).unwrap();
         let error = timeout(
-            REQUEST_TIMEOUT,
+            STARTUP_TIMEOUT,
             Server::builder(config).command(ServerCommand::Serve).run(),
         )
         .await
@@ -330,7 +330,7 @@ pub(super) async fn serve(
             .run()
             .with_subscriber(dispatch),
     );
-    let addresses = timeout(REQUEST_TIMEOUT, listening).await.unwrap().unwrap();
+    let addresses = timeout(STARTUP_TIMEOUT, listening).await.unwrap().unwrap();
     (serving, addresses)
 }
 
@@ -603,7 +603,7 @@ fn role_jobs() -> (Vec<Arc<dyn Job>>, Arc<AtomicUsize>) {
 }
 
 async fn assert_role_jobs(ran: &AtomicUsize, expected: usize) {
-    timeout(Duration::from_secs(5), async {
+    timeout(STARTUP_TIMEOUT, async {
         while ran.load(Ordering::Acquire) != expected {
             sleep(CONNECT_RETRY_DELAY).await;
         }
