@@ -52,7 +52,7 @@ export type SignUpForm =
   | RunSignUpForm
   | { mode: "hosted"; next: string; botCheck?: string; replaces?: string };
 
-/** Identifies the setup link used to start account creation. */
+/** Identifies the setup link that starts account creation. */
 export interface SetupLinkContext {
   code: string;
 }

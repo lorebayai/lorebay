@@ -272,7 +272,7 @@ const showOptions = [
 
 const sortOptions = [
   { value: "new", icon: ArrowDownWideNarrow, label: "Newest first" },
-  { value: "old", icon: ArrowUpNarrowWide, label: "Oldest first" },
+  { value: "oldest", icon: ArrowUpNarrowWide, label: "Oldest first" },
   { value: "space", icon: Layers, label: "By space" },
 ] as const;
 
@@ -366,7 +366,7 @@ export function ViewOptionsExample({
     .sort((a, b) => {
       const bySpace = sort === "space" ? a.space.localeCompare(b.space) : 0;
       const byAge = ageMinutes(a.age) - ageMinutes(b.age);
-      return bySpace || (sort === "old" ? -byAge : byAge);
+      return bySpace || (sort === "oldest" ? -byAge : byAge);
     })
     .slice(0, 6);
 

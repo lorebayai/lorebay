@@ -19,7 +19,7 @@ areas=(
   sign-up t tasks tokens u unsubscribe username web webhooks
 )
 
-sources=('*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.html' ':(exclude)tests' ':(exclude)*/tests' ':(exclude)*eslint.config.*' ':(exclude)libs/ts/web/src/api')
+sources=('*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.html' ':(exclude)tests' ':(exclude)*/tests' ':(exclude)*eslint.config.*' ':(exclude)libs/ts/web/src/api' ':(exclude)*.stories.tsx')
 
 used_parameters() {
   git grep -hoE \

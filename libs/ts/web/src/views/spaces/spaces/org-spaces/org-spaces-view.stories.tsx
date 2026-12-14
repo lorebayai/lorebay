@@ -329,17 +329,6 @@ export const FilteredPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-export const PrivateConfirm: Story = {
-  name: "Join as Space owner · legacy",
-  args: { state: "private-confirm" },
-};
-
-export const PrivateConfirmPhone: Story = {
-  name: "Join as Space owner · legacy on a phone",
-  args: { state: "private-confirm", phone: true },
-  globals: { viewport: { value: "phone", isRotated: false } },
-};
-
 export const Join: Story = {
   name: "Join an Open space",
   args: { state: "join" },

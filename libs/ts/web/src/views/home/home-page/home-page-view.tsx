@@ -283,11 +283,11 @@ function sameLayout(
   b: HomeLayout,
   projectedPinIds: readonly string[],
 ) {
-  const oldPins = a.pinIds ?? projectedPinIds;
+  const priorPins = a.pinIds ?? projectedPinIds;
   const newPins = b.pinIds ?? projectedPinIds;
   return (
-    oldPins.length === newPins.length &&
-    oldPins.every((id, index) => id === newPins[index]) &&
+    priorPins.length === newPins.length &&
+    priorPins.every((id, index) => id === newPins[index]) &&
     a.id === b.id &&
     a.trackTemplate === b.trackTemplate &&
     a.items.length === b.items.length &&
