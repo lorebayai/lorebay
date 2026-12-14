@@ -421,11 +421,23 @@ pub(super) async fn provision_space(
     let space = created(
         server
             .request(Method::POST, &path, Some(&owner.browser))
-            .json(&json!({"name":"Private sweep space", "summary":"tenant-private-marker"}))
+            .json(&json!({"name":"Private sweep space"}))
             .send()
             .await?,
     )
     .await?;
+    let space_path = format!("{path}/{}", text(&space, "slug")?);
+    let response = server
+        .request(Method::PATCH, &space_path, Some(&owner.browser))
+        .json(&json!({"about":"tenant-private-marker"}))
+        .send()
+        .await?;
+    let status = response.status();
+    let space: Value = response.json().await?;
+    ensure!(
+        status == StatusCode::OK,
+        "PATCH {space_path}: {status} {space}"
+    );
     Ok(space)
 }
 

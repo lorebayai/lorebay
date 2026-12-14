@@ -37,7 +37,7 @@ pub async fn caller_token(
         body(
             server
                 .request(Method::POST, &path, Some(&person.browser))
-                .json(&json!({"name":"Host case admission", "summary":"Host isolation"}))
+                .json(&json!({"name":"Host case admission"}))
                 .send()
                 .await?,
             StatusCode::CREATED,

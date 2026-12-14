@@ -36,7 +36,7 @@ async fn create_space_makes_creator_owner() {
     let server = Server::start().await;
     let person = server.tokens().await;
     for (name, slug) in [("Research", "research"), ("Field notes", "field-notes")] {
-        let space = create_space(&server, &person, name, "Shared research").await;
+        let space = create_space(&server, &person, name).await;
         assert_millis_rfc3339(&space["created_at"]);
         assert!(Uuid::parse_str(space["namespace"]["id"].as_str().unwrap()).is_ok());
         assert_eq!(space["namespace"]["slug"], "team");
@@ -45,8 +45,7 @@ async fn create_space_makes_creator_owner() {
             "slug": slug,
             "namespace": space["namespace"],
             "name": name,
-            "summary": "Shared research",
-            "about": "Shared research",
+            "about": null,
             "role": "owner",
             "caller_person": "alice",
             "agent_ok": false,
@@ -65,8 +64,8 @@ async fn create_space_makes_creator_owner() {
         );
     }
     let (third, fourth) = tokio::join!(
-        create_space(&server, &person, "Concurrent A", "Shared research"),
-        create_space(&server, &person, "Concurrent B", "Shared research"),
+        create_space(&server, &person, "Concurrent A"),
+        create_space(&server, &person, "Concurrent B"),
     );
     let mut keys = [
         third["slug"].as_str().unwrap(),
@@ -78,7 +77,7 @@ async fn create_space_makes_creator_owner() {
     let server = Server::restart(directory).await;
     let person = server.tokens().await;
     assert_eq!(
-        create_space(&server, &person, "After restart", "Shared research").await["slug"],
+        create_space(&server, &person, "After restart").await["slug"],
         "after-restart"
     );
     assert_eq!(read(&server, &person, "research").await["role"], "owner");
@@ -89,7 +88,7 @@ async fn create_space_makes_creator_owner() {
 async fn create_space_fails_when_caller_is_agent() {
     let server = Server::start().await;
     let person = server.tokens().await;
-    let mut space = create_space(&server, &person, "Research", "Shared research").await;
+    let mut space = create_space(&server, &person, "Research").await;
     let agent = server.authorize_agent("Research agent").await;
     space["counts"]["agents"] = json!(1);
     let refusal = assert_problem(
@@ -98,7 +97,7 @@ async fn create_space_fails_when_caller_is_agent() {
             &agent.tokens,
             Method::POST,
             &namespace_path("/spaces"),
-            json!({"name": "Forbidden", "summary": "Forbidden"}),
+            json!({"name": "Forbidden"}),
         )
         .await,
         StatusCode::FORBIDDEN,
@@ -141,18 +140,13 @@ async fn create_space_fails_when_name_is_empty() {
     let path = namespace_path("/spaces");
     let malformed = (StatusCode::BAD_REQUEST, "validation.malformed");
     let failed = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
-    assert_nul_space_fields(&server, &person, Method::POST, &path).await;
+    assert_nul_space_fields(&server, &person, Method::POST, &path, &["name"]).await;
     for (body, (status, code)) in [
-        (json!({"name": "", "summary": "Summary"}), failed),
-        (json!({"name": "   ", "summary": "Summary"}), failed),
-        (json!({"name": "Name", "summary": ""}), failed),
-        (json!({"summary": "Summary"}), malformed),
-        (json!({"name": "Name"}), malformed),
-        (
-            json!({"name": "a".repeat(101), "summary": "Summary"}),
-            failed,
-        ),
-        (json!({"name": "Name", "summary": "a".repeat(4097)}), failed),
+        (json!({"name": ""}), failed),
+        (json!({"name": "   "}), failed),
+        (json!({"name": "Name", "summary": "Summary"}), malformed),
+        (json!({}), malformed),
+        (json!({"name": "a".repeat(101)}), failed),
     ] {
         assert_problem(
             request(&server, &person, Method::POST, &path, body).await,
@@ -168,20 +162,20 @@ async fn create_space_fails_when_name_is_empty() {
         &person,
         Method::POST,
         &path,
-        json!({"name": "a".repeat(100), "summary": "a".repeat(4096)}),
+        json!({"name": "a".repeat(100)}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let original = response.json::<Value>().await.unwrap();
     assert_eq!(original["slug"], "a".repeat(63));
     let space = namespace_space_path("a".repeat(63));
-    assert_nul_space_fields(&server, &person, Method::PATCH, &space).await;
+    assert_nul_space_fields(&server, &person, Method::PATCH, &space, &["name", "about"]).await;
     for (body, (status, code)) in [
         (json!({}), failed),
         (json!({"name": ""}), failed),
-        (json!({"summary": ""}), failed),
+        (json!({"about": ""}), failed),
         (json!({"name": null}), malformed),
-        (json!({"summary": "a".repeat(4097)}), failed),
+        (json!({"about": "a".repeat(121)}), failed),
         (json!({"name": "a".repeat(101)}), failed),
     ] {
         assert_problem(
@@ -205,7 +199,7 @@ async fn list_spaces_returns_only_spaces_caller_is_in() {
         list_page(&server, &alice, &path, &[]).await,
         json!({"items": [], "next_cursor": null})
     );
-    create_space(&server, &bob, "Bob only", "Shared research").await;
+    create_space(&server, &bob, "Bob only").await;
     let (mut expected, filtered_expected) = seed_alice_spaces(&server, &alice).await;
     let agent = server.authorize_agent("Research agent").await;
     for space in &mut expected {
@@ -240,28 +234,13 @@ async fn list_spaces_returns_only_spaces_caller_is_in() {
 async fn seed_alice_spaces(server: &Server, alice: &Value) -> (Vec<Value>, Vec<Value>) {
     let mut expected = Vec::new();
     for number in 2..=27 {
-        expected
-            .push(create_space(server, alice, &format!("Space {number}"), "Shared research").await);
+        expected.push(create_space(server, alice, &format!("Space {number}")).await);
     }
-    let alpha = create_space(server, alice, "Alpha Research Lab", "Shared research").await;
-    let beta = create_space(server, alice, "Beta Research", "Shared research").await;
-    let tie_first = create_space_with_slug(
-        server,
-        alice,
-        "Tie research",
-        "Shared research",
-        "tie-research-1",
-    )
-    .await;
-    let tie_second = create_space_with_slug(
-        server,
-        alice,
-        "Tie research",
-        "Shared research",
-        "tie-research-2",
-    )
-    .await;
-    let lower_alpha = create_space(server, alice, "alpha research", "Shared research").await;
+    let alpha = create_space(server, alice, "Alpha Research Lab").await;
+    let beta = create_space(server, alice, "Beta Research").await;
+    let tie_first = create_space_with_slug(server, alice, "Tie research", "tie-research-1").await;
+    let tie_second = create_space_with_slug(server, alice, "Tie research", "tie-research-2").await;
+    let lower_alpha = create_space(server, alice, "alpha research").await;
     let mut filtered_expected = vec![alpha, beta, tie_first, tie_second, lower_alpha];
     expected.extend(filtered_expected.iter().cloned());
     let sort_spaces = |items: &mut Vec<Value>| {
@@ -359,10 +338,10 @@ async fn read_space_fails_when_caller_is_not_in_space() {
     let server = two_people().await;
     let alice = server.tokens().await;
     let bob = login(&server, "bob").await;
-    let original = create_space(&server, &bob, "Bob only", "Shared research").await;
-    create_space(&server, &bob, "Bob shared", "Shared research").await;
-    let alice_shared = create_space(&server, &alice, "Alice shared", "Shared research").await;
-    create_space(&server, &alice, "Alice other", "Shared research").await;
+    let original = create_space(&server, &bob, "Bob only").await;
+    create_space(&server, &bob, "Bob shared").await;
+    let alice_shared = create_space(&server, &alice, "Alice shared").await;
+    create_space(&server, &alice, "Alice other").await;
     let agent = server.authorize_agent("Research agent").await;
     let own_spaces =
         list_page(&server, &alice, &namespace_path("/spaces"), &[]).await["items"].clone();
@@ -441,17 +420,16 @@ async fn read_space_fails_when_caller_is_not_in_space() {
 }
 
 #[tokio::test]
-async fn change_space_updates_name_and_summary_when_caller_is_owner() {
+async fn change_space_updates_name_and_about_when_caller_is_owner() {
     let server = Server::start().await;
     let person = server.tokens().await;
-    let space = create_space(&server, &person, "Research", "Shared research").await;
+    let space = create_space(&server, &person, "Research").await;
     let mut expected = json!({
         "id": space["id"],
         "slug": "research",
         "namespace": space["namespace"],
         "name": "Research",
-        "summary": "Shared research",
-        "about": "Shared research",
+        "about": null,
         "role": "owner",
         "caller_person": "alice",
         "agent_ok": false,
@@ -461,14 +439,11 @@ async fn change_space_updates_name_and_summary_when_caller_is_owner() {
     });
     for changes in [
         json!({"name": "New name"}),
-        json!({"summary": "New summary"}),
-        json!({"name": "Final name", "summary": "Final summary"}),
+        json!({"about": "New about"}),
+        json!({"name": "Final name", "about": "Final about"}),
     ] {
         for (field, value) in changes.as_object().unwrap() {
             expected[field] = value.clone();
-            if field == "summary" {
-                expected["about"] = value.clone();
-            }
         }
         let response = request(
             &server,
@@ -502,9 +477,15 @@ async fn read(server: &Server, tokens: &Value, key: &str) -> Value {
     response.json().await.unwrap()
 }
 
-async fn assert_nul_space_fields(server: &Server, person: &Value, method: Method, path: &str) {
-    for field in ["name", "summary"] {
-        let mut body = json!({"name":"Name", "summary":"Summary"});
+async fn assert_nul_space_fields(
+    server: &Server,
+    person: &Value,
+    method: Method,
+    path: &str,
+    fields: &[&str],
+) {
+    for &field in fields {
+        let mut body = json!({"name":"Name"});
         body[field] = json!("Bad\0text");
         let problem = assert_problem(
             request(server, person, method.clone(), path, body).await,

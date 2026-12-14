@@ -717,12 +717,9 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
             tenant_kind: TenantKind::Org,
             org_role: Some(lorebay_core::OrgRole::Member),
         };
-        let space = create_space_as_owner(
-            &auth.library,
-            &caller,
-            NewSpace::new("Team".into(), "Work".into(), None)?,
-        )
-        .await?;
+        let space =
+            create_space_as_owner(&auth.library, &caller, NewSpace::new("Team".into(), None)?)
+                .await?;
         let records = Records::default();
         auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
         assert_steady_snapshot_sync(&auth, &fixture, &tenant, &records).await?;
@@ -1431,12 +1428,9 @@ async fn sync_people_removes_by_link_and_restores_the_linked_person_among_userna
             tenant_kind: TenantKind::Org,
             org_role: Some(lorebay_core::OrgRole::Member),
         };
-        let space = create_space_as_owner(
-            &auth.library,
-            &caller,
-            NewSpace::new("Team".into(), "Work".into(), None)?,
-        )
-        .await?;
+        let space =
+            create_space_as_owner(&auth.library, &caller, NewSpace::new("Team".into(), None)?)
+                .await?;
         apply_users(&auth, &fixture, SNAPSHOT, &tenant).await?;
         assert_sync_retains_survivor(&auth, &fixture).await?;
         let removed =
@@ -2826,7 +2820,7 @@ async fn mounted_callers_and_signed_files_keep_active_outcomes() {
         let owner = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
-        let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
+        let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team"}).to_string())).await, 201);
         join_mounted_agent((mounted.public, mounted.internal), &person, agent, space["slug"].as_str().unwrap()).await;
         assert_resolved_people(&fixture, (auth, &mounted.parts), agent, &owner.id, Some("Worker")).await?;
         let space_path = format!("/api/v1/namespaces/team/spaces/{}", space["slug"].as_str().unwrap());
@@ -2871,7 +2865,7 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let agent = credential_bearer(&tokens);
         let address = mounted.public;
         let json_header = "Content-Type: application/json\r\n";
-        let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team","summary":"Shared work"}).to_string())).await, 201);
+        let space = mounted_body(&mounted_request(address, ("POST", "/api/v1/namespaces/team/spaces", Some(&person), json_header, &json!({"name":"Team"}).to_string())).await, 201);
         join_mounted_agent((mounted.public, mounted.internal), &person, agent, space["slug"].as_str().unwrap()).await;
         let space_path = format!("/api/v1/namespaces/team/spaces/{}", space["slug"].as_str().unwrap());
         let task_path = format!("/api/v1/namespaces/team/spaces/{}/tasks", space["slug"].as_str().unwrap());
@@ -3259,7 +3253,7 @@ pub(super) async fn stored_content(fixture: &Fixture) -> Result<(String, String)
             "Content-Type: application/x-www-form-urlencoded\r\n", &form)).await,200);
         let agent = tokens["access_token"].as_str().context("missing agent")?;
         mounted_body(&mounted_request(address,("POST","/api/v1/namespaces/team/spaces",Some(person),json_header,
-            r#"{"name":"Team","summary":"Shared work"}"#)).await,201);
+            r#"{"name":"Team"}"#)).await,201);
         join_mounted_agent((mounted.public, mounted.internal), person, agent, "team").await;
         let task = mounted_body(&mounted_request(address,("POST","/api/v1/namespaces/team/spaces/team/tasks",Some(agent),json_header,
             r#"{"title":"Unavailable keys"}"#)).await,201);

@@ -149,6 +149,7 @@ pub(super) enum SpaceKnowledgeProposal {
 
 #[derive(DeriveIden)]
 pub(super) enum Space {
+    About,
     AgentOk,
     AgentRole,
     CreatedAt,
@@ -159,7 +160,6 @@ pub(super) enum Space {
     NextKnowledgeNumber,
     NextPersonRequestNumber,
     NextTaskNumber,
-    Summary,
     Table,
     TenantId,
     UpdatedAt,

@@ -62,8 +62,8 @@ async fn call_create_task_fails_with_error_result_when_argument_is_unknown() {
 #[tokio::test]
 async fn call_list_spaces_returns_spaces_with_capped_role() {
     let (server, person, agent) = tasks::setup().await;
-    create_space(&server, &person, "Second", "Second team").await;
-    create_space(&server, &person, "Third", "Third team").await;
+    create_space(&server, &person, "Second").await;
+    create_space(&server, &person, "Third").await;
     join_agent_in_space(&server, &person, &agent, "second", "Research agent").await;
     join_agent_in_space(&server, &person, &agent, "third", "Research agent").await;
     let mut rows = Vec::new();
@@ -159,12 +159,12 @@ async fn assert_list_spaces_q(server: &Server, person: &Value, agent: &Value) {
 async fn assert_mcp_q_tie_and_byte_order(server: &Server, person: &Value, agent: &Value) {
     let mut ties = Vec::new();
     for slug in ["tie-mcp-a", "tie-mcp-b"] {
-        let created = create_space_with_slug(server, person, "Tie mcp", "Tie", slug).await;
+        let created = create_space_with_slug(server, person, "Tie mcp", slug).await;
         ties.push((created["id"].as_str().unwrap().to_owned(), slug));
         join_agent_in_space(server, person, agent, slug, "Research agent").await;
     }
     ties.sort_by(|left, right| left.0.cmp(&right.0));
-    let alpha = create_space(server, person, "alpha mcp", "Lowercase").await;
+    let alpha = create_space(server, person, "alpha mcp").await;
     join_agent_in_space(server, person, agent, "alpha-mcp", "Research agent").await;
     let expected = [
         (ties[0].0.as_str(), ties[0].1),
@@ -229,7 +229,7 @@ async fn assert_space_cursor_isolation(server: &Server, person: &Value, agent: &
 async fn call_create_task_returns_task_id_and_key() {
     let server = two_people().await;
     let person = server.tokens().await;
-    create_space(&server, &person, "Team", "Shared work").await;
+    create_space(&server, &person, "Team").await;
     let client = server.register_client("Research agent").await;
     let code = server.approve_code(&client).await;
     let response = server.exchange_code(&client, &code).await;
@@ -475,7 +475,7 @@ async fn assert_multi_agent_selection(
         person,
         Method::POST,
         &namespace_path("/spaces"),
-        json!({"name":"Pending gate","summary":"Approval gate","agent_ok":true}),
+        json!({"name":"Pending gate","agent_ok":true}),
     )
     .await;
     assert_eq!(gated.status(), StatusCode::CREATED);
@@ -815,7 +815,6 @@ async fn assert_agent_creation(server: &Server, person: &Value, agent: &Value) {
     assert_eq!(created["space"]["slug"], "agent-planning");
     assert_eq!(created["space"]["namespace"]["slug"], "team");
     assert_eq!(created["space"]["role"], "contributor");
-    assert_eq!(created["space"]["summary"], "");
     assert_eq!(
         created["space"]
             .as_object()
@@ -871,7 +870,7 @@ async fn connect_personal_agent(server: &Server, alice: &Value) -> Value {
             "127.0.0.1",
         )
         .bearer_auth(bearer)
-        .json(&json!({"name":"Personal", "summary":"Own"}))
+        .json(&json!({"name":"Personal"}))
         .send()
         .await
         .unwrap();
@@ -1002,7 +1001,7 @@ async fn assert_duplicate_space_slug(server: &Server, person: &Value, agent: &Va
             person,
             Method::POST,
             &namespace_path("/spaces"),
-            json!({"name":"Duplicate", "summary":"Still taken", "slug":"agent-planning"}),
+            json!({"name":"Duplicate", "slug":"agent-planning"}),
         )
         .await,
         StatusCode::CONFLICT,

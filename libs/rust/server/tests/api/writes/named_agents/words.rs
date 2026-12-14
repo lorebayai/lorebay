@@ -104,7 +104,7 @@ async fn word_case(empty: bool) {
         addresses.0,
         ("POST", "/api/v1/namespaces/team/spaces"),
         &alice,
-        json!({"name":"Words", "summary":"Host words"}),
+        json!({"name":"Words"}),
         201,
     )
     .await;
@@ -707,7 +707,7 @@ async fn confirm_room_prompt(addresses: (SocketAddr, SocketAddr), alice: &str) -
         addresses.0,
         ("POST", "/api/v1/namespaces/team/spaces"),
         alice,
-        json!({"name":"Confirm room","summary":"HTTP confirmation channel"}),
+        json!({"name":"Confirm room"}),
         201,
     )
     .await;
@@ -933,7 +933,7 @@ async fn seed_bob_space_for_removal(
         addresses.0,
         ("POST", "/api/v1/namespaces/team/spaces"),
         bob,
-        json!({"name":"Bob room","summary":"Removal check"}),
+        json!({"name":"Bob room"}),
         201,
     )
     .await;
@@ -1076,7 +1076,7 @@ async fn seed_bulk_spaces_for_agent(
         let space = lorebay_core::create_space_as_owner(
             library,
             owner,
-            lorebay_core::NewSpace::from_mcp(format!("Bulk {idx}"), Some(format!("bulk-{idx}")))
+            lorebay_core::NewSpace::new(format!("Bulk {idx}"), Some(format!("bulk-{idx}")))
                 .unwrap(),
         )
         .await

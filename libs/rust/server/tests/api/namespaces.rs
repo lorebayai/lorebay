@@ -334,7 +334,7 @@ async fn create_team_space(internal: SocketAddr, token: &str) {
         internal,
         "POST",
         "/v1/namespaces/team/spaces",
-        r#"{"name":"Team","summary":"Shared"}"#,
+        r#"{"name":"Team"}"#,
         &format!("Authorization: Bearer {token}\r\nContent-Type: application/json\r\n"),
     )
     .await;
@@ -430,7 +430,6 @@ fn assert_spaces_openapi(document: &Value) {
         "slug",
         "namespace",
         "name",
-        "summary",
         "about",
         "role",
         "caller_person",

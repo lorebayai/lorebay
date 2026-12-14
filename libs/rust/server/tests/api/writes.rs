@@ -187,7 +187,7 @@ async fn writes_succeed_through_the_server_on_both_backends() {
     let space = expect_json(
         &router,
         (Method::POST, "/api/v1/namespaces/team/spaces"),
-        Some(json!({"name":"Bounded team", "summary":"Bounded writes"})),
+        Some(json!({"name":"Bounded team"})),
         (Some(&alice), None),
         StatusCode::CREATED,
     )
@@ -260,7 +260,7 @@ async fn assert_users_file_refusals(router: &Router, alice: &str, bob_id: &str) 
     expect_problem(
         router,
         (Method::POST, "/api/v1/namespaces/team/spaces"),
-        Some(json!({"name":"Key check", "summary":"Mount"})),
+        Some(json!({"name":"Key check"})),
         (Some(alice), Some("1")),
         (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed"),
     )
@@ -1494,7 +1494,7 @@ async fn assert_rollback_leaves_no_space(
     let write_err = expect_problem(
         &rollback_router,
         (Method::POST, "/namespaces/team/spaces"),
-        Some(json!({"name": "Rolled back", "summary": "Should not commit"})),
+        Some(json!({"name": "Rolled back"})),
         (None, None),
         (StatusCode::INTERNAL_SERVER_ERROR, "server.internal"),
     )
@@ -1629,7 +1629,7 @@ async fn create_space(router: &Router, token: &str) -> (StatusCode, Value) {
     request(
         router,
         "/api/v1/namespaces/team/spaces",
-        json!({"name":"Bounded team", "summary":"Bounded writes"}),
+        json!({"name":"Bounded team"}),
         Some(token),
     )
     .await

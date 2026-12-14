@@ -27,7 +27,7 @@ use crate::helpers::{
 async fn path_arguments_fail_without_request_when_segment_is_empty_or_dot() {
     let proxy = Proxy::start().await;
     proxy.login().await;
-    let space = create(&proxy.server, "Keep team", "Keep summary").await;
+    let space = create(&proxy.server, "Keep team").await;
     proxy.server.agent("Keep agent").await;
     let path = proxy.server.home().join(CREDENTIALS_FILE);
     let original = fs::read(&path).unwrap();
@@ -74,7 +74,7 @@ async fn path_arguments_fail_without_request_when_segment_is_empty_or_dot() {
     let shown = proxy.server.run(&["space", "show", &space, "--json"]).await;
     assert_success(&shown);
     assert_eq!(body(&shown)["name"], "Keep team");
-    assert_eq!(body(&shown)["summary"], "Keep summary");
+    assert!(body(&shown)["about"].is_null());
     let agents = proxy.server.run(&["agent", "list", "--json"]).await;
     assert_success(&agents);
     assert_eq!(list_items(&agents)[0]["name"], "Keep agent");
@@ -96,22 +96,14 @@ async fn space_create_repeats_json_body_when_sign_in_refreshes_after_unauthorize
     proxy.server.save_credentials(&saved);
     let output = proxy
         .server
-        .run(&[
-            "space",
-            "create",
-            "--name",
-            "Retry team",
-            "--summary",
-            "Real body",
-            "--json",
-        ])
+        .run(&["space", "create", "Retry team", "--json"])
         .await;
     assert_success(&output);
     let expected = body(&output);
     assert!(expected["id"].as_str().is_some());
     assert_eq!(expected["slug"], "retry-team");
     assert_eq!(expected["name"], "Retry team");
-    assert_eq!(expected["summary"], "Real body");
+    assert!(expected["about"].is_null());
     assert_eq!(expected["role"], "owner");
     assert_eq!(expected["caller_person"], proxy.server.username);
     assert_retried_write(&proxy).await;
@@ -147,15 +139,7 @@ async fn space_create_retries_in_progress_write_until_deadline() {
             Duration::from_secs(70),
             proxy
                 .server
-                .cli(&[
-                    "space",
-                    "create",
-                    "--name",
-                    name,
-                    "--summary",
-                    "Retry",
-                    "--json",
-                ])
+                .cli(&["space", "create", name, "--json"])
                 .output(),
         )
         .await
@@ -1334,7 +1318,7 @@ async fn assert_retried_write(proxy: &Proxy) {
     for request in requests.iter() {
         assert_eq!(
             serde_json::from_str::<Value>(request["body"].as_str().unwrap()).unwrap(),
-            json!({"name": "Retry team", "summary": "Real body"})
+            json!({"name": "Retry team"})
         );
         assert_eq!(request["content_type"], "application/json");
     }
@@ -1418,7 +1402,7 @@ async fn assert_missing_surfaces(proxy: &Proxy, space: &str, full: &str) {
 )]
 async fn assert_space_write_keys(proxy: &Proxy) {
     let commands = [
-        vec!["space", "change", "team/retry-team", "--summary", "Changed"],
+        vec!["space", "change", "team/retry-team", "--about", "Changed"],
         vec![
             "member",
             "add",
@@ -1481,15 +1465,7 @@ async fn assert_space_write_keys(proxy: &Proxy) {
     reason = "The scenario compares the retained key with real retry and refusal headers."
 )]
 async fn assert_retryable_write_key(proxy: &Proxy) {
-    let arguments = [
-        "space",
-        "create",
-        "--name",
-        "Retryable",
-        "--summary",
-        "Body",
-        "--json",
-    ];
+    let arguments = ["space", "create", "Retryable", "--json"];
     proxy.fault.store(WRITE_UNAVAILABLE, Ordering::SeqCst);
     let unavailable = proxy.server.run(&arguments).await;
     assert_eq!(unavailable.status.code(), Some(8));
@@ -1506,18 +1482,7 @@ async fn assert_retryable_write_key(proxy: &Proxy) {
     );
     drop(requests);
     assert!(pending_writes(proxy).is_empty());
-    let refused = proxy
-        .server
-        .run(&[
-            "space",
-            "create",
-            "--name",
-            "",
-            "--summary",
-            "Body",
-            "--json",
-        ])
-        .await;
+    let refused = proxy.server.run(&["space", "create", "", "--json"]).await;
     assert_eq!(refused.status.code(), Some(2));
     assert_eq!(
         serde_json::from_slice::<Value>(&refused.stderr).unwrap()["code"],

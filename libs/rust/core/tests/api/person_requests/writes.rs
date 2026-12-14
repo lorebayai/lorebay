@@ -67,7 +67,7 @@ async fn independent_spaces(
     let other = create_space_as_owner(
         &fixture.state,
         &fixture.person,
-        NewSpace::new("Other space".into(), "Independent turn".into(), None)?,
+        NewSpace::new("Other space".into(), None)?,
     )
     .await?;
     add_space_member(

@@ -28,7 +28,7 @@ async fn list_tasks_returns_only_matching_tasks_when_filtered_by_person_agent_an
         create(&server, tokens, SPACE, title).await;
     }
     end_task(&server, &person, 5).await;
-    create_space(&server, &person, "Other space", "Excluded").await;
+    create_space(&server, &person, "Other space").await;
     join_agent_in_space(&server, &person, &shared, "other-space", "Shared").await;
     create(&server, &shared, "other-space", "Outside list").await;
     for tokens in [&person, &agent] {

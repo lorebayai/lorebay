@@ -25,7 +25,7 @@ pub async fn setup() -> (Server, Value) {
 pub async fn setup_with_space() -> (Server, Value, Value) {
     let server = Server::restart_with_users(TempDir::new().unwrap(), USERS).await;
     let owner = server.tokens().await;
-    let space = create_space(&server, &owner, "Team", "Shared work").await;
+    let space = create_space(&server, &owner, "Team").await;
     (server, owner, space)
 }
 

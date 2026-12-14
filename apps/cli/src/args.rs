@@ -376,15 +376,15 @@ pub(crate) enum Role {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum SpaceCommand {
-    /// Change a space's name, summary or both.
-    #[command(group(ArgGroup::new("space_changes").required(true).multiple(true).args(["name","summary","agent_ok","agent_role"])))]
+    /// Change a space's name, About line or agent settings.
+    #[command(group(ArgGroup::new("space_changes").required(true).multiple(true).args(["name","about","agent_ok","agent_role"])))]
     Change {
         #[arg(help = "Space slug, such as team")]
         space: String,
         #[arg(long, help = "New space name")]
         name: Option<String>,
-        #[arg(long, help = "New space summary")]
-        summary: Option<String>,
+        #[arg(long, help = "New About line, at most 120 characters")]
+        about: Option<String>,
         #[arg(long, help = "Require a space lead to approve new agents")]
         agent_ok: Option<bool>,
         #[arg(long, value_enum, help = "Default role for joining agents")]
@@ -392,10 +392,8 @@ pub(crate) enum SpaceCommand {
     },
     /// Create a space you own.
     Create {
-        #[arg(long, help = "Space name")]
+        #[arg(help = "Space name, such as \"Annual plans\"")]
         name: String,
-        #[arg(long, help = "Short summary of the space")]
-        summary: String,
         #[arg(long, help = "Require a space lead to approve new agents")]
         agent_ok: Option<bool>,
         #[arg(long, value_enum, help = "Default role for joining agents")]

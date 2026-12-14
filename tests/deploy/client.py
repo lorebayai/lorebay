@@ -50,7 +50,7 @@ def journeys():
 
 def large():
     login(0)
-    space = cli("space", "create", "--name", "Streaming and persistence", "--summary", "Deployment operation")
+    space = cli("space", "create", "Streaming and persistence")
     agent = Agent(CLIENTS, 0, "Deployment probe")
     state = {"space": space["slug"], "agent": agent.token}
     task = agent.call("create_task", space_id=space["id"], title="Large file persistence")

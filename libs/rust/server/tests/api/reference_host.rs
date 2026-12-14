@@ -401,7 +401,7 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
     let space = body(
         server
             .request(Method::POST, &path, Some(&owner.browser))
-            .json(&json!({"name":"Frozen vault","summary":"Policy example"}))
+            .json(&json!({"name":"Frozen vault"}))
             .send()
             .await?,
         StatusCode::CREATED,
@@ -424,7 +424,7 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
 
     let response = server
         .request(Method::PATCH, &space_path, Some(&owner.browser))
-        .json(&json!({"summary":"Changed"}))
+        .json(&json!({"about":"Changed"}))
         .send()
         .await?;
     problem(response, StatusCode::FORBIDDEN, "ref.space_frozen").await?;

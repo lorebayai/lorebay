@@ -46,11 +46,7 @@ async fn race(fixture: &Fixture, guardian: &Caller, cause: &str, reopen: bool) -
     let space = create_space_as_owner(
         &fixture.state,
         &fixture.person,
-        NewSpace::new(
-            format!("Guard {cause} {reopen}"),
-            "Membership before task lock".into(),
-            None,
-        )?,
+        NewSpace::new(format!("Guard {cause} {reopen}"), None)?,
     )
     .await?;
     add_space_member(

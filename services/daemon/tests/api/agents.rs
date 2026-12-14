@@ -491,7 +491,7 @@ async fn disconnect_agent_fails_when_name_is_not_utf8() {
         )
         .await;
     assert_agent_not_found(response).await;
-    let sp = create_space(&server, &person, "S", "S").await;
+    let sp = create_space(&server, &person, "S").await;
     let sid = sp["id"].as_str().unwrap();
     let tok = person["access_token"].as_str();
     for id in ["not-a-uuid", "00000000000000000000000000000001"] {

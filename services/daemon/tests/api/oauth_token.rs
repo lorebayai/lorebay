@@ -138,7 +138,7 @@ async fn join_rejects_an_overlong_name_after_zero_agent_exchange() {
         .approve_code_for(&client, person["access_token"].as_str().unwrap(), None)
         .await;
     let tool = assert_tokens(server.exchange_code(&client, &code).await).await;
-    let space = create_space(&server, &person, "Team", "Named work").await;
+    let space = create_space(&server, &person, "Team").await;
     let prompt = list_page(
         &server,
         &person,

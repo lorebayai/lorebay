@@ -413,7 +413,7 @@ async fn namespace_entries(server: &Server, browser: &Value) -> Vec<Value> {
             browser,
             Method::POST,
             &spaces,
-            json!({"name":"Boundary","summary":"Isolation"}),
+            json!({"name":"Boundary"}),
         )
         .await;
         let root = format!("{spaces}/boundary/knowledge");

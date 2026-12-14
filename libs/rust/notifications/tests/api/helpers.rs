@@ -200,12 +200,7 @@ impl InboxHarness {
             .auth
             .library
             .run_write(async |write| {
-                create_space(
-                    write,
-                    &caller,
-                    NewSpace::new(username.to_owned(), "Updates".into(), None)?,
-                )
-                .await
+                create_space(write, &caller, NewSpace::new(username.to_owned(), None)?).await
             })
             .await?;
         Ok(space.id.parse()?)

@@ -22,7 +22,7 @@ use super::helpers::*;
 async fn waiting_requests_count_batches_and_keep_namespace_counts_when_filtered() {
     let server = two_people().await;
     let alice = server.tokens().await;
-    let team = create_space(&server, &alice, "Team", "Shared").await;
+    let team = create_space(&server, &alice, "Team").await;
     space_member(&server, &alice, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
     let (alice_agent, bob_agent) = assert_agent_counts(&server, &alice, &bob).await;
@@ -159,7 +159,7 @@ async fn assert_waiting_order_and_agent_filters(server: &Server, alice: &Value) 
 async fn namespace_request_reads_disambiguate_only_readable_spaces_and_hide_own_party() {
     let server = two_people().await;
     let alice = server.tokens().await;
-    create_space(&server, &alice, "Team", "Shared").await;
+    create_space(&server, &alice, "Team").await;
     space_member(&server, &alice, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
     let request1 = submit(&server, &alice, creation("team-entry")).await;
@@ -170,7 +170,7 @@ async fn namespace_request_reads_disambiguate_only_readable_spaces_and_hide_own_
     );
     assert_eq!(request1["target"]["version"], Value::Null);
     assert!(request1["target"]["id"].is_string());
-    create_space(&server, &alice, "Private", "Private").await;
+    create_space(&server, &alice, "Private").await;
     body(
         request(
             &server,
@@ -215,11 +215,11 @@ async fn namespace_request_reads_disambiguate_only_readable_spaces_and_hide_own_
 async fn waiting_resolved_uses_profile_day_and_keeps_passed_on_requests() {
     let server = two_people().await;
     let alice = server.tokens().await;
-    create_space(&server, &alice, "Team", "Shared").await;
+    create_space(&server, &alice, "Team").await;
     space_member(&server, &alice, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
     let resolved = resolve_passed_requests(&server, &alice, &bob).await;
-    create_space(&server, &alice, "Other", "Still waiting").await;
+    create_space(&server, &alice, "Other").await;
     let pending = body(
         request(
             &server,
@@ -332,7 +332,7 @@ async fn assert_waiting_page(
     assert_eq!(batch["requests"].as_array().unwrap().len(), 1);
     let human_bob = login(server, "bob").await;
     submit(server, &human_bob, creation("Human-bob")).await;
-    let other = create_space(server, alice, "Other", "Other work").await;
+    let other = create_space(server, alice, "Other").await;
     join_agent_in_space(server, alice, alice_agent, "other", "Harbor").await;
     body(
         request(

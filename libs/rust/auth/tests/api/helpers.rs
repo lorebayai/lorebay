@@ -1573,11 +1573,7 @@ pub(super) async fn join_agent_setup(
             lorebay_core::create_space_as_owner(
                 &state.library,
                 &sponsor,
-                lorebay_core::NewSpace::new(
-                    "Agent setup".into(),
-                    "Credential scenarios".into(),
-                    Some(slug.clone()),
-                )?,
+                lorebay_core::NewSpace::new("Agent setup".into(), Some(slug.clone()))?,
             )
             .await?;
         }

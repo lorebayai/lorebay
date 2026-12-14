@@ -512,7 +512,7 @@ pub async fn join_authorized_agent(server: &Server, person: &Value, tokens: &Val
             .json(
                 Method::POST,
                 &super::namespace_path("/spaces"),
-                json!({"name":format!("Agent setup {owner}"),"summary":"Credential setup"}),
+                json!({"name":format!("Agent setup {owner}")}),
                 person["access_token"].as_str(),
             )
             .await;

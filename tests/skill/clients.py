@@ -246,8 +246,7 @@ class Clients:
             namespace = urllib.parse.urlsplit(self.mcp).path.rstrip("/").rsplit("/", 1)[-1]
             spaces = self.cli("space", "list", "--namespace", namespace, person=person)
             if not spaces:
-                spaces = [self.cli("space", "create", "--name", f"Agent setup {person}", "--summary",
-                                   "Credential setup", "--namespace", namespace, person=person)]
+                spaces = [self.cli("space", "create", f"Agent setup {person}", "--namespace", namespace, person=person)]
             agent = Agent(self, person, name, token=token)
             for space in spaces:
                 prompt = self.cli("space", "join-prompt", f"{namespace}/{space['id']}", person=person)

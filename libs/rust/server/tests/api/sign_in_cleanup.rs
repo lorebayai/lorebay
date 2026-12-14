@@ -1543,12 +1543,7 @@ async fn create_team_space_prompt(
         tenant_kind: TenantKind::Org,
         org_role: Some(lorebay_core::OrgRole::Member),
     };
-    create_space_as_owner(
-        &auth.library,
-        &caller,
-        NewSpace::new(name.into(), "Retention check".into(), None)?,
-    )
-    .await?;
+    create_space_as_owner(&auth.library, &caller, NewSpace::new(name.into(), None)?).await?;
     Ok(get_space_join_prompt(&auth.library, &caller, slug).await?)
 }
 

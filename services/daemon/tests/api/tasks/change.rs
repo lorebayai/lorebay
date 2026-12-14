@@ -281,7 +281,7 @@ async fn change_task_fails_when_task_belongs_to_another_party() {
     let (server, person, owner_agent) = setup().await;
     let bob = login(&server, "bob").await;
     space_member(&server, &person, Method::POST, "contributor").await;
-    create_space(&server, &bob, "Bob only", "Bob work").await;
+    create_space(&server, &bob, "Bob only").await;
     let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
     let alice_task = create(&server, &owner_agent, SPACE, "Alice task").await;
     let bob_task = create(&server, &bob_agent, SPACE, "Bob task").await;
@@ -326,7 +326,7 @@ async fn change_task_fails_when_path_names_no_task_of_space() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Original").await;
     let original = read(&server, &person, &task_key(1)).await;
-    create_space(&server, &person, "Other", "Other work").await;
+    create_space(&server, &person, "Other").await;
     let id = task["task_id"].as_str().unwrap();
     let uppercase = id.to_uppercase();
     let mut expected = None;
@@ -464,7 +464,7 @@ async fn change_task_fails_when_person_became_viewer() {
 async fn change_task_fails_when_no_field_is_given() {
     let server = Server::executable().await;
     let person = server.tokens().await;
-    create_space(&server, &person, "Team", "Shared work").await;
+    create_space(&server, &person, "Team").await;
     let agent = authorize_for(&server, &person, "Research agent").await;
     let task = create(&server, &agent, SPACE, "Original").await;
     let original = read(&server, &person, &task_key(1)).await;

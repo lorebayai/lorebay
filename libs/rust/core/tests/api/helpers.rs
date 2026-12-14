@@ -66,7 +66,7 @@ impl Fixture {
                 create_space(
                     write,
                     &self.person,
-                    NewSpace::new("Team".to_owned(), "Shared work".to_owned(), None).unwrap(),
+                    NewSpace::new("Team".to_owned(), None).unwrap(),
                 )
                 .await
             })
@@ -358,12 +358,7 @@ pub async fn new_space(
     create_space(
         write,
         caller,
-        NewSpace::new(
-            "Team".to_owned(),
-            "Shared work".to_owned(),
-            Some(slug.to_owned()),
-        )
-        .unwrap(),
+        NewSpace::new("Team".to_owned(), Some(slug.to_owned())).unwrap(),
     )
     .await
 }

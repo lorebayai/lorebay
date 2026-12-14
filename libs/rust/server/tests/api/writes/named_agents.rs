@@ -33,7 +33,7 @@ async fn named_agents_follow_host_policy_and_all_required_approvals() {
         addresses.0,
         ("POST", "/api/v1/namespaces/team/spaces"),
         &alice,
-        json!({"name":"Admission","summary":"Host decisions"}),
+        json!({"name":"Admission"}),
         201,
     )
     .await;
@@ -806,7 +806,7 @@ async fn assert_host_only_waiter_case(
         public,
         ("POST", "/api/v1/namespaces/team/spaces"),
         alice,
-        json!({"name":"HostOnly","summary":"Host waiter only"}),
+        json!({"name":"HostOnly"}),
         201,
     )
     .await;

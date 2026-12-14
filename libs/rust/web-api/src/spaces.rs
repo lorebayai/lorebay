@@ -16,6 +16,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::knowledge::present_nullable_string;
 use crate::pagination::{api_page, page_options};
 use crate::problems::{ApiProblem, text_problem};
 use crate::tasks::TaskSpaceResponse;
@@ -26,7 +27,6 @@ use crate::times::api_time;
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateSpaceRequest {
     name: String,
-    summary: String,
     #[serde(default)]
     slug: Option<String>,
     #[serde(default)]
@@ -42,9 +42,9 @@ pub(crate) struct ChangeSpaceRequest {
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
     name: Option<String>,
-    #[serde(default, deserialize_with = "present_string")]
-    #[schema(nullable = false)]
-    summary: Option<String>,
+    /// The About line, at most 120 characters; null clears it.
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    about: Option<Option<String>>,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
     slug: Option<String>,
@@ -103,7 +103,7 @@ pub(crate) struct SpaceResponse {
     slug: String,
     namespace: SpaceNamespaceResponse,
     name: String,
-    summary: String,
+    /// The About line, at most 120 characters, or null.
     #[schema(required = true)]
     about: Option<String>,
     /// `owner`, `admin`, `contributor` or `viewer`.
@@ -129,7 +129,6 @@ impl TryFrom<Space> for SpaceResponse {
                     .build(),
             )
             .name(space.name)
-            .summary(space.summary)
             .about(space.about)
             .role(space.role.as_str())
             .caller_person(space.caller_person)
@@ -161,7 +160,7 @@ impl TryFrom<CreateSpaceRequest> for NewSpace {
     type Error = ApiProblem;
 
     fn try_from(request: CreateSpaceRequest) -> Result<Self, Self::Error> {
-        Self::new(request.name, request.summary, request.slug)?
+        Self::new(request.name, request.slug)?
             .agent_joining(
                 request.agent_ok.unwrap_or(false),
                 agent_role(request.agent_role.as_deref())?.unwrap_or(SpaceRole::Contributor),
@@ -176,7 +175,7 @@ impl TryFrom<ChangeSpaceRequest> for SpaceChanges {
     fn try_from(request: ChangeSpaceRequest) -> Result<Self, Self::Error> {
         Self::new(
             request.name,
-            request.summary,
+            request.about,
             request.slug,
             request.agent_ok,
             agent_role(request.agent_role.as_deref())?,

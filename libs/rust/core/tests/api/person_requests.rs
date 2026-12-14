@@ -705,7 +705,7 @@ async fn assert_other_space_policy(fixture: &Fixture, proposal: &str) -> anyhow:
     let other = create_space_as_owner(
         &fixture.state,
         &fixture.person,
-        NewSpace::new("Other".into(), "Another readable space".into(), None)?,
+        NewSpace::new("Other".into(), None)?,
     )
     .await?;
     fixture

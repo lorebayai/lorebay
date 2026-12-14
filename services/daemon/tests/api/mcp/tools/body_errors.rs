@@ -361,7 +361,7 @@ async fn assert_nul_task_body(
 async fn setup() -> (Server, Value, Value) {
     let server = Server::executable().await;
     let person = server.tokens().await;
-    create_space(&server, &person, "Team", "Shared work").await;
+    create_space(&server, &person, "Team").await;
     let agent = authorize_for(&server, &person, "Research agent").await;
     (server, person, agent)
 }

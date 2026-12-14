@@ -22,7 +22,7 @@ async fn create_space_claims_distinct_slugs_when_requests_contend_in_tenant() {
                 &person,
                 Method::POST,
                 &namespace_path("/spaces"),
-                json!({"name":format!("Team {number}"),"summary":"Shared work"}),
+                json!({"name":format!("Team {number}")}),
             )
         })
         .collect();

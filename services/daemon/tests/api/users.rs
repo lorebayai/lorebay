@@ -164,7 +164,7 @@ async fn list_users_fails_when_caller_is_agent() {
     )
     .await;
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Team", "Shared work").await;
+    create_space(&server, &owner, "Team").await;
     let agent = server.authorize_agent("Owner agent").await;
     assert_eq!(
         list(&server, &owner, &namespace_path("/people"))
@@ -658,7 +658,7 @@ async fn sync_people_keeps_prior_work_when_user_is_removed_and_readded() {
     let people = namespace_path("/people");
     let server = Server::start().await;
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Team", "Shared work").await;
+    create_space(&server, &owner, "Team").await;
     let directory = server.stop().await;
     let users = [("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)];
     let server = Server::restart_with_users(directory, &users).await;
@@ -879,7 +879,7 @@ async fn startup_without_org_keys_creates_the_default_org() {
         ]
     );
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Team", "Shared work").await;
+    create_space(&server, &owner, "Team").await;
     assert_org(&server, "Team", "team").await;
     let directory = server.stop().await;
     let mut server = Server::restart_configured(directory, |config| {
@@ -900,7 +900,7 @@ async fn startup_without_org_keys_creates_the_default_org() {
 async fn startup_keeps_spaces_when_org_slug_changes() {
     let server = Server::start().await;
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Team", "Shared work").await;
+    create_space(&server, &owner, "Team").await;
     let mut directory = server.stop().await;
     for slug in ["abc", "login-team", "acme"] {
         let server = Server::restart_configured(directory, |config| {
@@ -923,7 +923,7 @@ async fn startup_keeps_spaces_when_org_slug_changes() {
     let directory = server.stop().await;
     let server = Server::restart(directory).await;
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Next", "Next space").await;
+    create_space(&server, &owner, "Next").await;
     let spaces = list(&server, &owner, &namespace_path("/spaces")).await;
     assert_eq!(spaces[0]["slug"], "next");
     assert_eq!(spaces[1]["slug"], "team");
