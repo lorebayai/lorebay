@@ -218,35 +218,7 @@ async fn create_task_fails_when_title_is_empty() {
     let title = "\u{4e2d}".repeat(200);
     let task = create(&server, &agent, SPACE, &title).await;
     assert_eq!(task["key"], task_key(1));
-    for content in [
-        String::new(),
-        "  ".to_owned(),
-        "x".repeat(10_001),
-        "\u{4e2d}".repeat(10_001),
-    ] {
-        let error = assert_problem(
-            checkpoint_request(
-                &server,
-                &agent,
-                SPACE,
-                task["task_id"].as_str().unwrap(),
-                &content,
-            )
-            .await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-        assert_eq!(error["errors"][0]["field"], "content");
-    }
-    assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
-    let content = "\u{4e2d}".repeat(10_000);
-    append(&server, &agent, &task, &content).await;
     assert_eq!(read(&server, &person, &task_key(1)).await["title"], title);
-    assert_eq!(
-        outline(&server, &person, &task_key(1)).await[0]["content"],
-        content
-    );
     server.stop().await;
 }
 
@@ -292,16 +264,57 @@ async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
     let (server, person, agent) = setup().await;
     let author_id = named_agent_id(&server, &agent).await;
     let task = create(&server, &agent, SPACE, "Research").await;
-    let initial = read(&server, &person, &task_key(1)).await;
-    let checkpoint = append(&server, &agent, &task, "Found #K-999\nDetails").await;
-    assert_eq!(checkpoint["task_title"], "Research");
-    assert!(checkpoint["time"].as_str().unwrap() >= initial["started_at"].as_str().unwrap());
-    let mut expected = initial;
-    expected["last_activity_at"] = checkpoint["time"].clone();
+    let mut expected = read(&server, &person, &task_key(1)).await;
+    assert_eq!(expected.get("latest_checkpoint"), Some(&Value::Null));
+    assert_eq!(
+        list_page(&server, &person, &tasks_path(), &[]).await["items"][0]["latest_checkpoint"],
+        Value::Null
+    );
+    let first = append(&server, &agent, &task, "First pass done").await;
+    let first_record = &first["checkpoint"];
+    assert!(first_record["id"].is_string());
+    assert_eq!(
+        first,
+        json!({"outcome":"done","task_id":task["task_id"],"key":task["key"],"title":"Research",
+        "checkpoint":{"id":first_record["id"],"at":first_record["at"],"agent":{"id":author_id,"name":"Research agent"},
+        "headline":"First pass done","body":null,"steps":null,"chapter":2}})
+    );
+    expected["last_activity_at"] = first_record["at"].clone();
+    expected["latest_checkpoint"] = json!({"headline":"First pass done","at":first_record["at"]});
     assert_eq!(read(&server, &person, &task_key(1)).await, expected);
+    let waiting = call_tool(
+        &server,
+        &agent,
+        "update_task",
+        json!({"task_id":task["task_id"],"state":"waiting","state_reason":"Review"}),
+    )
+    .await;
+    assert_eq!(waiting["state"], "waiting");
+    let response = request(&server, &agent, Method::POST,
+        &format!("{}/{}/checkpoints",tasks_path(),task["task_id"].as_str().unwrap()),
+        json!({"headline":"Found #K-999","body":"Body starts differently\nTwo checks remain","steps":{"done":2,"of":4}})).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let second = response.json::<Value>().await.unwrap();
+    let second_record = &second["checkpoint"];
+    assert_eq!(second_record["headline"], "Found #K-999");
+    assert_eq!(
+        second_record["body"],
+        "Body starts differently\nTwo checks remain"
+    );
+    assert_eq!(second_record["steps"], json!({"done":2,"of":4}));
+    assert_eq!(second_record["chapter"], 3);
+    let latest = json!({"headline":"Found #K-999","at":second_record["at"]});
+    assert_eq!(
+        read(&server, &person, &task_key(1)).await["latest_checkpoint"],
+        latest
+    );
+    assert_eq!(
+        list_page(&server, &person, &tasks_path(), &[]).await["items"][0]["latest_checkpoint"],
+        latest
+    );
     assert_eq!(
         outline(&server, &person, &task_key(1)).await,
-        json!([{"time":checkpoint["time"], "agent_id":author_id,"agent_name":"Research agent", "content":"Found #K-999\nDetails"}])
+        json!([first_record, second_record])
     );
     server.stop().await;
 }
@@ -309,7 +322,6 @@ async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
 #[tokio::test]
 async fn add_checkpoint_gives_each_checkpoint_a_distinct_increasing_time() {
     let (server, person, agent) = setup().await;
-    let author_id = named_agent_id(&server, &agent).await;
     let task = create(&server, &agent, SPACE, "Concurrent checkpoints").await;
     let mut appends = JoinSet::new();
     for number in 0..50 {
@@ -321,37 +333,38 @@ async fn add_checkpoint_gives_each_checkpoint_a_distinct_increasing_time() {
             task["task_id"].as_str().unwrap()
         );
         let token = agent["access_token"].as_str().unwrap().to_owned();
-        let author_id = author_id.clone();
         appends.spawn(async move {
             let content = format!("Checkpoint {number}");
             let response = client
                 .post(url)
                 .bearer_auth(token)
-                .json(&json!({"content":content}))
+                .json(&json!({"headline":content}))
                 .send()
                 .await
                 .unwrap();
             assert_eq!(response.status(), StatusCode::CREATED);
             let checkpoint = response.json::<Value>().await.unwrap();
-            assert_eq!(checkpoint["task_title"], "Concurrent checkpoints");
-            json!({"time":checkpoint["time"], "agent_id":author_id,"agent_name":"Research agent", "content":content})
+            assert_eq!(checkpoint["title"], "Concurrent checkpoints");
+            assert_eq!(checkpoint["checkpoint"]["headline"], content);
+            checkpoint["checkpoint"].clone()
         });
     }
     let mut expected = Vec::new();
     while let Some(result) = appends.join_next().await {
         expected.push(result.unwrap());
     }
-    expected.sort_by(|left, right| left["time"].as_str().cmp(&right["time"].as_str()));
+    expected.sort_by(|left, right| left["at"].as_str().cmp(&right["at"].as_str()));
     assert_eq!(expected.len(), 50);
     assert!(
         expected
             .windows(2)
-            .all(|pair| pair[0]["time"].as_str() < pair[1]["time"].as_str())
+            .all(|pair| pair[0]["at"].as_str() < pair[1]["at"].as_str())
     );
     assert_eq!(
         outline(&server, &person, &task_key(1)).await,
         json!(expected)
     );
+    assert_checkpoint_correction(&server, &person, &agent, &task, &mut expected).await;
     let first_page = list_page(
         &server,
         &person,
@@ -363,9 +376,30 @@ async fn add_checkpoint_gives_each_checkpoint_a_distinct_increasing_time() {
     assert!(first_page["next_cursor"].is_string());
     assert_eq!(
         read(&server, &person, &task_key(1)).await["last_activity_at"],
-        expected.last().unwrap()["time"]
+        expected.last().unwrap()["at"]
     );
     server.stop().await;
+}
+
+async fn assert_checkpoint_correction(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    task: &Value,
+    expected: &mut Vec<Value>,
+) {
+    for (number, checkpoint) in expected.iter().enumerate() {
+        assert_eq!(checkpoint["chapter"], number + 2);
+    }
+    let correction = append(server, agent, task, "Correction to the earlier estimate").await;
+    assert_eq!(correction["checkpoint"]["chapter"], 52);
+    expected.push(correction["checkpoint"].clone());
+    assert_eq!(outline(server, person, &task_key(1)).await, json!(expected));
+    let latest = read(server, person, &task_key(1)).await;
+    assert_eq!(
+        latest["latest_checkpoint"],
+        json!({"headline":correction["checkpoint"]["headline"],"at":correction["checkpoint"]["at"]})
+    );
 }
 
 #[tokio::test]
@@ -464,14 +498,15 @@ async fn add_checkpoint_succeeds_when_task_was_created_by_another_agent_of_same_
     assert_task_space(&server, &second, &claimed).await;
     assert_eq!(claimed["task_id"], task["task_id"]);
     let checkpoint = append(&server, &second, &task, "Continuing").await;
-    assert_eq!(checkpoint["task_title"], "Shared party");
+    assert_eq!(checkpoint["checkpoint"]["agent"]["id"], author_id);
+    assert_eq!(checkpoint["title"], "Shared party");
     assert_eq!(
         read(&server, &person, &task_key(1)).await["agent_name"],
         "Other agent"
     );
     assert_eq!(
         outline(&server, &second, &task_key(1)).await,
-        json!([{"time":checkpoint["time"], "agent_id":author_id,"agent_name":"Other agent","content":"Continuing"}])
+        json!([checkpoint["checkpoint"]])
     );
     server.stop().await;
 }
@@ -577,7 +612,7 @@ async fn list_tasks_returns_newest_activity_first() {
         assert_eq!(task["agent_name"], "Research agent");
         assert_eq!(task["state"], "working");
         let checkpoint = append(&server, &agent, task, "Found by ID").await;
-        assert_eq!(checkpoint["task_title"], task["title"]);
+        assert_eq!(checkpoint["title"], task["title"]);
     }
     server.stop().await;
 }
@@ -594,9 +629,8 @@ async fn read_task_returns_outline_page_when_requested() {
     for number in 0..5 {
         let content = format!("Checkpoint {number}");
         let checkpoint = append(&server, &agent, &task, &content).await;
-        expected.push(
-            json!({"time":checkpoint["time"], "agent_id":author_id,"agent_name":"Research agent", "content":content}),
-        );
+        assert_eq!(checkpoint["checkpoint"]["agent"]["id"], author_id);
+        expected.push(checkpoint["checkpoint"].clone());
     }
     for tokens in [&bob, &other] {
         read_checkpoint_pages(&server, tokens, &task_key(1), &expected).await;
@@ -627,7 +661,7 @@ async fn read_task_returns_outline_page_when_requested() {
     assert!(
         expected
             .windows(2)
-            .all(|pair| pair[0]["time"].as_str() < pair[1]["time"].as_str())
+            .all(|pair| pair[0]["at"].as_str() < pair[1]["at"].as_str())
     );
     assert_checkpoint_cursors(&server, &person, &bob, &expected).await;
     server.stop().await;

@@ -12,13 +12,13 @@ use lorebay_core::{
     AgentFileCompleted, AgentFileError, AgentFileName, AgentFileStore, AgentFileSummary, AllowAll,
     Allowance, CallContext, CallOperation, Caller, CallerError, CallerPolicy, CallerResolver,
     CheckpointAdded, CreatedTask, DatabaseTransactions, Entitlements, FileAt, FileStreams,
-    LibraryInterfaces, LibrarySettings, LibraryState, NewAgentFile, NewAgentFileStore, NewSpace,
-    NewTenant, OperationWriteRecord, PageOptions, PersonDetails, Refusal, RefusalKind, Space,
-    SpaceError, SpaceReference, StorePart, StoreReport, TaskFilters, TaskInclude, TaskRead,
-    TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, Write, WriteRecord,
-    WriteScope, add_checkpoint, add_person, create_space, create_task, create_tenant,
-    delete_agent_file, put_agent_file_part, read_task, report_agent_file, space_of_target,
-    start_agent_file_store,
+    LibraryInterfaces, LibrarySettings, LibraryState, NewAgentFile, NewAgentFileStore,
+    NewCheckpoint, NewSpace, NewTenant, OperationWriteRecord, PageOptions, PersonDetails, Refusal,
+    RefusalKind, Space, SpaceError, SpaceReference, StorePart, StoreReport, TaskFilters,
+    TaskInclude, TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind,
+    Write, WriteRecord, WriteScope, add_checkpoint, add_person, create_space, create_task,
+    create_tenant, delete_agent_file, put_agent_file_part, read_task, report_agent_file,
+    space_of_target, start_agent_file_store,
 };
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_storage::{ErasureRegistry, purge_functions};
@@ -877,7 +877,11 @@ pub async fn append(
     task: &CreatedTask,
     content: &str,
 ) -> CheckpointAdded {
-    let content = content.to_owned().try_into().unwrap();
+    let content = NewCheckpoint {
+        headline: content.to_owned().try_into().unwrap(),
+        body: None,
+        steps: None,
+    };
     state
         .run_write(async |write| add_checkpoint(write, caller, target(task), content).await)
         .await

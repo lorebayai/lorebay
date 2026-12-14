@@ -129,12 +129,29 @@ async fn outline(space: &Space, task: &str, page: Page) -> Result<Outcome> {
                 output::shell_word(task),
                 space.argument()
             ))
-            .columns(vec!["Time", "Agent name", "Content"])
-            .fields(vec!["time", "agent_name", "content"])
-            .multiline_columns(vec![2])
+            .columns(vec![
+                "Chapter",
+                "At",
+                "Agent name",
+                "Headline",
+                "Steps",
+                "Body",
+            ])
+            .fields(vec!["chapter", "at", "agent", "headline", "steps", "body"])
+            .multiline_columns(vec![5])
+            .display_field(outline_field as fn(&Value, &str) -> String)
             .build(),
     )
     .await
+}
+
+fn outline_field(item: &Value, field: &str) -> String {
+    match field {
+        "agent" => display_value(&item["agent"]["name"]),
+        "steps" if item["steps"].is_null() => String::new(),
+        "steps" => format!("{} of {}", item["steps"]["done"], item["steps"]["of"]),
+        _ => display_field(item, field),
+    }
 }
 
 fn filter_query(filters: TaskFilters) -> Vec<(&'static str, String)> {

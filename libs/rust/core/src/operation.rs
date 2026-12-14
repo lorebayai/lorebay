@@ -1009,7 +1009,6 @@ pub enum WriteOperation {
     DeclineAgent,
     DeleteAccount,
     DeleteAgentFile,
-    DeleteCheckpoint,
     DeleteExpiredAuthorizationCodes,
     DeleteExpiredConsentHandOffs,
     DeleteExpiredDeviceSignInRequests,

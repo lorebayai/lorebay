@@ -577,8 +577,13 @@ async fn session_task_with_checkpoints(
                         .path_space(None)
                         .task_id(task.task_id.expose().as_str())
                         .build(),
-                    lorebay_core::CheckpointContent::try_from(format!("Checkpoint {checkpoint}"))
-                        .map_err(anyhow::Error::from)?,
+                    lorebay_core::NewCheckpoint {
+                        headline: format!("Checkpoint {checkpoint}")
+                            .try_into()
+                            .map_err(anyhow::Error::from)?,
+                        body: None,
+                        steps: None,
+                    },
                 )
                 .await
             })

@@ -156,7 +156,7 @@ fn arguments(name: &str, target: &Target) -> Value {
         "list_tasks" | "list_knowledge" | "list_requests" => json!({"space_id":target.space["id"]}),
         "update_task" => json!({"task_id":target.task["task_id"], "title":"foreign write"}),
         "add_checkpoint" => {
-            json!({"task_id":target.task["task_id"], "content":"foreign checkpoint"})
+            json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
         }
         "get_knowledge" => json!({"entry_id":target.entry["id"]}),
         "get_file_url" => json!({"file_id":target.file["id"]}),

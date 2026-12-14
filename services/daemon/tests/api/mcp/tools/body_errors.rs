@@ -194,7 +194,7 @@ async fn update_task_names_invalid_body_fields() {
         Method::POST,
         format!("{path}/checkpoints"),
     );
-    assert_nul_task_body(&server, &agent, checkpoint, body, "content").await;
+    assert_nul_task_body(&server, &agent, checkpoint, body, "headline").await;
     for (version, (status, code)) in [
         (json!(0), FAILED),
         (json!(-1), FAILED),

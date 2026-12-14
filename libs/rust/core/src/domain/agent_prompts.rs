@@ -280,7 +280,7 @@ async fn build_retry_prompt(
     let checkpoint = CheckpointRepository::builder()
         .connection(tx)
         .build()
-        .latest_content_for_task(task.id)
+        .latest_text_for_task(task.id)
         .await?;
     let result_at = TaskResultRepository::builder()
         .connection(tx)

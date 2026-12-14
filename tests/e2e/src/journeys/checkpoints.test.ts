@@ -15,6 +15,10 @@ import {
 } from "../flows";
 
 interface Shown extends TaskRecord {
+  readonly latest_checkpoint: {
+    readonly headline: string;
+    readonly at: string;
+  } | null;
   readonly files: readonly {
     readonly file_name: string;
     readonly agent_name: string;
@@ -59,7 +63,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
       toolRecord(
         await toolWrite(laptop, "add_checkpoint", {
           task_id: task.task_id,
-          content: "Moved the guides",
+          headline: "Moved the guides",
         }),
       );
       const notes = "Guides moved; reference next.";
@@ -81,7 +85,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
     toolRefusal(
       await toolWrite(server, "add_checkpoint", {
         task_id,
-        content: "Started the reference",
+        headline: "Started the reference",
       }),
     );
     const notes = "Reference migration notes";
@@ -98,18 +102,18 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
     toolRecord(
       await toolWrite(laptop, "add_checkpoint", {
         task_id,
-        content: "Moved the reference",
+        headline: "Moved the reference",
       }),
     );
   });
 
   await test.step("the person reads where the work stands", async () => {
     // TODO(#658): Read the same checkpoints from MCP when it lists newest first.
-    const outline = cliItems<{ agent_name: string; content: string }>(
+    const outline = cliItems<{ agent: { name: string }; headline: string }>(
       await session.cli.run("task", "outline", key, "--space", space.slug),
     );
     expect(
-      outline.map(({ agent_name, content }) => [agent_name, content]),
+      outline.map(({ agent, headline }) => [agent.name, headline]),
     ).toEqual([
       ["Laptop agent", "Moved the guides"],
       ["Laptop agent", "Moved the reference"],
@@ -118,6 +122,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
       await session.cli.run("task", "show", key, "--space", space.slug),
     );
     expect(shown.state).toBe("working");
+    expect(shown.latest_checkpoint?.headline).toBe("Moved the reference");
     expect(
       shown.files.map(({ file_name, agent_name }) => [file_name, agent_name]),
     ).toEqual([["progress.md", "Laptop agent"]]);

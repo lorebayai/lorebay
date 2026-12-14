@@ -1,3 +1,5 @@
+use std::process::Output;
+
 use serde_json::{Value, json};
 
 use crate::helpers::{
@@ -16,7 +18,8 @@ async fn task_list_returns_tasks_in_activity_order() {
     for number in 2..=26 {
         create_task(&server, &space, &agent, &format!("Task {number}")).await;
     }
-    let time = append_checkpoint(&server, &space, &first_task, &agent, "Newest activity").await;
+    let checkpoint = json!({"headline":"Newest activity"});
+    let time = append_checkpoint(&server, &space, &first_task, &agent, &checkpoint).await;
     for mode in ["human", "json"] {
         let (first, last) = task_pages(&server, &["task", "list", "--space", &space], mode).await;
         if mode == "json" {
@@ -281,17 +284,19 @@ async fn task_outline_prints_checkpoints_in_time_order() {
         read_task(&server, &space, task["key"].as_str().unwrap()).await["holder_id"].clone();
     let mut contents = vec!["**First**\n- detail\tcode\u{1b}[31m\r\u{7}\u{202e}".to_owned()];
     contents.extend((2..=26).map(|number| format!("Checkpoint {number}")));
-    let mut times = vec![append_checkpoint(&server, &space, &task, &agent, &contents[0]).await];
+    let first = json!({"headline":"First","body":contents[0],"steps":{"done":1,"of":26}});
+    let mut times = vec![append_checkpoint(&server, &space, &task, &agent, &first).await];
     let peer = server.agent("Continuing agent").await;
     take_over_task(&server, &task, &peer).await;
     for content in &contents[1..] {
-        times.push(append_checkpoint(&server, &space, &task, &peer, content).await);
+        let checkpoint = json!({"headline":content,"body":content});
+        times.push(append_checkpoint(&server, &space, &task, &peer, &checkpoint).await);
     }
     assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
     let peer_id =
         read_task(&server, &space, task["key"].as_str().unwrap()).await["holder_id"].clone();
     let expected: Vec<_> = contents.iter().zip(&times).enumerate().map(|(index, (content, time))|
-        json!({"time":time,"agent_id":if index == 0 { &first_id } else { &peer_id },"agent_name":if index == 0 { "Task agent" } else { "Continuing agent" },"content":content})).collect();
+        json!({"at":time,"agent":{"id":if index == 0 { &first_id } else { &peer_id },"name":if index == 0 { "Task agent" } else { "Continuing agent" }},"headline":if index == 0 { "First" } else { content },"body":content,"steps":if index == 0 {json!({"done":1,"of":26})} else {Value::Null},"chapter":index+2})).collect();
     for mode in ["human", "json"] {
         let (first, last) = task_pages(
             &server,
@@ -300,25 +305,28 @@ async fn task_outline_prints_checkpoints_in_time_order() {
         )
         .await;
         if mode == "json" {
-            assert_eq!(list_items(&first), expected[..25]);
+            assert_eq!(checkpoint_items(&first), expected[..25]);
         } else {
             let text = String::from_utf8(first.stdout).unwrap();
-            assert!(text.starts_with(&format!("Time\tAgent name\tContent\n{}\tTask agent\t**First**\n- detail\tcode\\u{{1b}}[31m\\r\\u{{7}}\\u{{202e}}\n", times[0])));
+            assert!(text.starts_with(&format!("Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n2\t{}\tTask agent\tFirst\t1 of 26\t**First**\n- detail\tcode\\u{{1b}}[31m\\r\\u{{7}}\\u{{202e}}\n", times[0])));
             for index in 1..25 {
                 assert!(text.contains(&format!(
-                    "{}\tContinuing agent\t{}\n",
-                    times[index], contents[index]
+                    "{}\t{}\tContinuing agent\t{}\t\t{}\n",
+                    index + 2,
+                    times[index],
+                    contents[index],
+                    contents[index]
                 )));
             }
         }
         if mode == "json" {
-            assert_eq!(list_items(&last), expected[25..]);
+            assert_eq!(checkpoint_items(&last), expected[25..]);
         } else {
             assert_eq!(
                 String::from_utf8_lossy(&last.stdout),
                 format!(
-                    "Time\tAgent name\tContent\n{}\tContinuing agent\t{}\n",
-                    times[25], contents[25]
+                    "Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n27\t{}\tContinuing agent\t{}\t\t{}\n",
+                    times[25], contents[25], contents[25]
                 )
             );
         }
@@ -330,6 +338,20 @@ async fn task_outline_prints_checkpoints_in_time_order() {
     assert_success(&empty);
     assert!(empty.stdout.is_empty());
     assert!(empty.stderr.is_empty());
+}
+
+fn checkpoint_items(output: &Output) -> Vec<Value> {
+    list_items(output)
+        .into_iter()
+        .map(|mut row| {
+            assert!(
+                row.as_object_mut()
+                    .and_then(|row| row.remove("id"))
+                    .is_some_and(|id| id.is_string())
+            );
+            row
+        })
+        .collect()
 }
 
 #[tokio::test]

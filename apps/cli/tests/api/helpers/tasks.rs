@@ -32,17 +32,17 @@ pub async fn append_checkpoint(
     space: &str,
     task: &Value,
     agent: &Value,
-    content: &str,
+    checkpoint: &Value,
 ) -> String {
     let id = task["task_id"].as_str().unwrap();
     server
         .json(
             Method::POST,
             &format!("{}/tasks/{id}/checkpoints", space_path(space)),
-            json!({"content": content}),
+            checkpoint.clone(),
             agent["access_token"].as_str(),
         )
-        .await["time"]
+        .await["checkpoint"]["at"]
         .as_str()
         .unwrap()
         .to_owned()

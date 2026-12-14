@@ -69,7 +69,6 @@ pub(super) enum TaskAction {
     CompleteAgentFile,
     Delete,
     DeleteAgentFile,
-    DeleteCheckpoint,
     RegisterAgentFile,
     Release,
     SubmitPersonRequest,
@@ -127,7 +126,7 @@ pub(super) async fn check_task(
     check_named_party(connection, &task, caller, role, check.action).await?;
     let observed_state = task.state.clone();
     let task = match (handle, check.action) {
-        (OperationHandle::Write(_), TaskAction::DeleteAgentFile | TaskAction::DeleteCheckpoint)
+        (OperationHandle::Write(_), TaskAction::DeleteAgentFile)
         | (OperationHandle::Read(_), _) => task,
         (OperationHandle::Write(_), _) => tasks
             .lock_by_id(&task.id.to_string())
@@ -249,10 +248,7 @@ fn check_party(
     }
     let may_manage_others = matches!(
         action,
-        TaskAction::Cancel
-            | TaskAction::Delete
-            | TaskAction::DeleteAgentFile
-            | TaskAction::DeleteCheckpoint
+        TaskAction::Cancel | TaskAction::Delete | TaskAction::DeleteAgentFile
     ) && matches!(role, SpaceRole::Owner | SpaceRole::Admin);
     if (Some(task.person_id) != stored_id(caller.person_id()) && !may_manage_others)
         || role == SpaceRole::Viewer

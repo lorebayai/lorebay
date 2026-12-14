@@ -92,13 +92,13 @@ test("core/spaces/tasks: Claim planned work without colliding", async ({
     toolRefusal(
       await toolWrite(planner, "add_checkpoint", {
         task_id,
-        content: "Drafted",
+        headline: "Drafted",
       }),
     );
     toolRecord(
       await toolWrite(worker, "add_checkpoint", {
         task_id,
-        content: "Drafted the notes",
+        headline: "Drafted the notes",
       }),
     );
   });
@@ -108,11 +108,11 @@ test("core/spaces/tasks: Claim planned work without colliding", async ({
     expect(
       toolRecord<TaskRecord>(await worker.call("get_task", { task_id })).holder,
     ).toBe("Worker");
-    const outline = cliItems<{ agent_name: string; content: string }>(
+    const outline = cliItems<{ agent: { name: string }; headline: string }>(
       await session.cli.run("task", "outline", key, "--space", space.slug),
     );
     expect(
-      outline.map(({ agent_name, content }) => [agent_name, content]),
+      outline.map(({ agent, headline }) => [agent.name, headline]),
     ).toEqual([["Worker", "Drafted the notes"]]);
   });
 });

@@ -7,10 +7,17 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
+    #[sea_orm(unique_key = "space_checkpoint_task_chapter")]
     pub task_id: Uuid,
     pub agent_id: Uuid,
     #[sea_orm(column_type = "Text")]
-    pub content: String,
+    pub headline: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub body: Option<String>,
+    pub steps_done: Option<i64>,
+    pub steps_of: Option<i64>,
+    #[sea_orm(unique_key = "space_checkpoint_task_chapter")]
+    pub chapter: i64,
     pub created_at: DateTimeWithTimeZone,
 }
 

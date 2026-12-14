@@ -1,10 +1,10 @@
 use std::env;
 
 use lorebay_core::{
-    Caller, CheckpointContent, CreatedTask, NewTenant, PersonDetails, PersonGrantChanges,
-    TaskInclude, TaskRead, TenantDetails, TenantKind, add_checkpoint, add_person,
-    change_person_grants, create_tenant, delete_agent_file, delete_checkpoint, delete_task,
-    delete_tenant, list_namespace_tasks, person_by_id, read_task, tenants_by_id,
+    Caller, CreatedTask, NewCheckpoint, NewTenant, PersonDetails, PersonGrantChanges, TaskInclude,
+    TaskRead, TenantDetails, TenantKind, add_checkpoint, add_person, change_person_grants,
+    create_tenant, delete_agent_file, delete_task, delete_tenant, list_namespace_tasks,
+    person_by_id, read_task, tenants_by_id,
 };
 use sea_orm::TransactionTrait;
 use uuid::Uuid;
@@ -38,14 +38,18 @@ async fn isolation(fixture: &Fixture) {
             .items
             .is_empty()
     );
-    let checkpoint = fixture
+    fixture
         .state
         .run_write(async |write| {
             add_checkpoint(
                 write,
                 &agent,
                 target(&task),
-                CheckpointContent::try_from("Other checkpoint".to_owned()).unwrap(),
+                NewCheckpoint {
+                    headline: "Other checkpoint".to_owned().try_into().unwrap(),
+                    body: None,
+                    steps: None,
+                },
             )
             .await
         })
@@ -54,7 +58,7 @@ async fn isolation(fixture: &Fixture) {
     let file = register(&fixture.state, &fixture.streams, &agent, &task).await;
     let completed = complete_registered_file(&fixture.state, &fixture.streams, &agent, &file).await;
     assert_eq!(completed.agent_file.id, file.id);
-    assert_foreign_deletes(fixture, &task, checkpoint.time, &file.key).await;
+    assert_foreign_deletes(fixture, &task, &file.key).await;
     let before = read_task(
         &fixture.state,
         &other,
@@ -116,18 +120,10 @@ pub(super) async fn other_tenant(fixture: &Fixture) -> Caller {
     caller
 }
 
-async fn assert_foreign_deletes(fixture: &Fixture, task: &CreatedTask, time: i64, file: &str) {
+async fn assert_foreign_deletes(fixture: &Fixture, task: &CreatedTask, file: &str) {
     let error = fixture
         .state
         .run_write(async |write| delete_task(write, &fixture.person, target(task)).await)
-        .await
-        .unwrap_err();
-    assert_eq!(error.code(), "task.not_found");
-    let error = fixture
-        .state
-        .run_write(async |write| {
-            delete_checkpoint(write, &fixture.person, target(task), time).await
-        })
         .await
         .unwrap_err();
     assert_eq!(error.code(), "task.not_found");
@@ -214,7 +210,7 @@ fn task_snapshot(read: &TaskRead) -> serde_json::Value {
     serde_json::json!({"task":read.task, "files":read.files,
     "outline":read.outline.as_ref().map(|outline| serde_json::json!({
         "items":outline.items.iter().map(|checkpoint| serde_json::json!({
-            "time":checkpoint.time, "agent_name":checkpoint.agent_name, "content":checkpoint.content
+            "at":checkpoint.at, "agent":checkpoint.agent, "headline":checkpoint.headline, "body":checkpoint.body, "steps":checkpoint.steps, "chapter":checkpoint.chapter, "id":checkpoint.id
         })).collect::<Vec<_>>(), "next_cursor":outline.next_cursor
     }))})
 }

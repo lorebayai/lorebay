@@ -93,7 +93,7 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     toolRefusal(
       await toolWrite(agent, "add_checkpoint", {
         task_id: canceled.task_id,
-        content: "Drafted the roadmap",
+        headline: "Drafted the roadmap",
       }),
     );
     for (const { task_id, state } of ended) {

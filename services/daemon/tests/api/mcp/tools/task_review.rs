@@ -193,7 +193,7 @@ async fn update_task_to_planned_hints_release_before_work_and_end_after_work() {
         &server,
         &agent,
         "add_checkpoint",
-        json!({"task_id":task["task_id"], "content":"Recorded work"}),
+        json!({"task_id":task["task_id"], "headline":"Recorded work"}),
     )
     .await;
     let after_checkpoint = tasks::read(&server, &person, &task_key(1)).await;
@@ -235,7 +235,7 @@ async fn assert_checkpoint_hint(
         server,
         agent,
         "add_checkpoint",
-        json!({"task_id":task["task_id"], "content":"Refused checkpoint"}),
+        json!({"task_id":task["task_id"], "headline":"Refused checkpoint"}),
     )
     .await;
     assert_eq!(error["code"], "task.state_invalid");

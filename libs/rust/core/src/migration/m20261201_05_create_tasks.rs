@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
-    uuid_null, uuid_uniq,
+    big_integer, big_integer_null, text, text_null, timestamp_with_time_zone,
+    timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
 };
 
 use super::identifiers::*;
@@ -37,6 +37,17 @@ impl MigrationTrait for Migration {
                 [SpaceCheckpoint::TaskId, SpaceCheckpoint::CreatedAt],
             ))
             .await?;
+        manager
+            .create_index(
+                index(
+                    "space_checkpoint_task_chapter",
+                    SpaceCheckpoint::Table,
+                    [SpaceCheckpoint::TaskId, SpaceCheckpoint::Chapter],
+                )
+                .unique()
+                .to_owned(),
+            )
+            .await?;
         Ok(())
     }
 }
@@ -67,6 +78,10 @@ fn task() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(SpaceTask::StartedAt))
         .col(timestamp_with_time_zone_null(SpaceTask::EndedAt))
         .col(timestamp_with_time_zone(SpaceTask::LastActivityAt))
+        // Denormalize checkpoint summaries so task lists avoid one query per row.
+        .col(text_null(SpaceTask::LatestCheckpointHeadline))
+        .col(timestamp_with_time_zone_null(SpaceTask::LatestCheckpointAt))
+        .col(big_integer(SpaceTask::CheckpointCount).default(0))
         .index(
             Index::create()
                 .name("space_task_space_number")
@@ -125,7 +140,27 @@ fn task_checks(table: &mut TableCreateStatement) {
                 .is_in(["waiting", "failed", "canceled"])
                 .eq(Expr::col(SpaceTask::StateReason).is_not_null()),
         )
-        .check(Expr::col(SpaceTask::WorkRecorded).is_in([0, 1]));
+        .check(Expr::col(SpaceTask::WorkRecorded).is_in([0, 1]))
+        .check((
+            "space_task_latest_checkpoint_headline_check",
+            Expr::col(SpaceTask::LatestCheckpointHeadline)
+                .is_null()
+                .or(length(SpaceTask::LatestCheckpointHeadline).between(1, 200)),
+        ))
+        .check((
+            "space_task_checkpoint_count_check",
+            Expr::col(SpaceTask::CheckpointCount).gte(0),
+        ))
+        .check(
+            Expr::col(SpaceTask::CheckpointCount)
+                .eq(0)
+                .eq(Expr::col(SpaceTask::LatestCheckpointAt).is_null()),
+        )
+        .check(
+            Expr::col(SpaceTask::LatestCheckpointHeadline)
+                .is_null()
+                .eq(Expr::col(SpaceTask::LatestCheckpointAt).is_null()),
+        );
 }
 
 fn task_result() -> TableCreateStatement {
@@ -164,7 +199,39 @@ fn checkpoint() -> TableCreateStatement {
         .col(uuid(SpaceCheckpoint::Id).primary_key())
         .col(uuid(SpaceCheckpoint::TaskId))
         .col(uuid(SpaceCheckpoint::AgentId))
-        .col(text(SpaceCheckpoint::Content))
+        .col(text(SpaceCheckpoint::Headline))
+        .col(text_null(SpaceCheckpoint::Body))
+        .col(big_integer_null(SpaceCheckpoint::StepsDone))
+        .col(big_integer_null(SpaceCheckpoint::StepsOf))
+        .col(big_integer(SpaceCheckpoint::Chapter))
+        .check((
+            "space_checkpoint_headline_check",
+            length(SpaceCheckpoint::Headline).between(1, 200),
+        ))
+        .check((
+            "space_checkpoint_body_check",
+            Expr::col(SpaceCheckpoint::Body)
+                .is_null()
+                .or(length(SpaceCheckpoint::Body).lte(10000)),
+        ))
+        .check((
+            "space_checkpoint_chapter_check",
+            Expr::col(SpaceCheckpoint::Chapter).gte(2),
+        ))
+        .check(
+            Expr::col(SpaceCheckpoint::StepsDone)
+                .is_null()
+                .and(Expr::col(SpaceCheckpoint::StepsOf).is_null())
+                .or(Expr::col(SpaceCheckpoint::StepsDone)
+                    .is_not_null()
+                    .and(Expr::col(SpaceCheckpoint::StepsOf).is_not_null())
+                    .and(Expr::col(SpaceCheckpoint::StepsDone).gte(0))
+                    .and(Expr::col(SpaceCheckpoint::StepsOf).gte(1))
+                    .and(
+                        Expr::col(SpaceCheckpoint::StepsDone)
+                            .lte(Expr::col(SpaceCheckpoint::StepsOf)),
+                    )),
+        )
         .col(timestamp_with_time_zone(SpaceCheckpoint::CreatedAt))
         .foreign_key(
             ForeignKey::create()

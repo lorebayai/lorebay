@@ -97,12 +97,12 @@ async fn authenticated_operations(
     let task_id = task["task_id"].as_str().unwrap();
     let mut mcp = request_body("tools/call", NEWEST_VERSION);
     mcp["params"]["name"] = json!("add_checkpoint");
-    mcp["params"]["arguments"] = json!({"task_id": task_id, "content": "MCP timeout"});
+    mcp["params"]["arguments"] = json!({"task_id": task_id, "headline": "MCP timeout"});
     let mut operations = Vec::new();
     for (path, body) in [
         (
             format!("/api{}/{task_id}/checkpoints", tasks_path()),
-            json!({"content": "Web API timeout"}),
+            json!({"headline": "Web API timeout"}),
         ),
         (mcp_path(), mcp),
     ] {

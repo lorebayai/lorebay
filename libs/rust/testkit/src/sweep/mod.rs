@@ -190,7 +190,6 @@ macro_rules! isolation_sweep {
             DeclineAgent => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeleteAccount => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
             DeleteAgentFile => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
-            DeleteCheckpoint => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeleteExpiredAuthorizationCodes => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DeleteExpiredConsentHandOffs => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DeleteExpiredDeviceSignInRequests => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),

@@ -569,48 +569,117 @@ async fn call_add_checkpoint_returns_task_title() {
             json!({"task_id":created["task_id"]}),
         )
         .await;
+        let before = call(
+            &server,
+            &peer,
+            "get_task",
+            json!({"task_id":created["task_id"]}),
+        )
+        .await;
+        assert_eq!(before.get("latest_checkpoint"), Some(&Value::Null));
         let result = call_version(
             &server,
             &peer,
             "add_checkpoint",
-            json!({"task_id":created["task_id"], "content":"Work recorded"}),
+            json!({"task_id":created["task_id"], "headline":"Work recorded","body":"Different body","steps":{"done":2,"of":4}}),
             version,
         )
         .await;
-        assert_eq!(result["task_title"], version);
-        assert!(result["time"].as_i64().unwrap() > 0);
-        let key = created["key"].as_str().unwrap();
-        assert_eq!(
-            with_millis(tasks::outline(&server, &person, key).await),
-            json!([{"time":result["time"], "agent_id":author_id,"agent_name":"Other agent in same party", "content":"Work recorded"}])
-        );
-        assert_eq!(
-            millis(&tasks::read(&server, &person, key).await["last_activity_at"]),
-            result["time"]
-        );
+        assert_mcp_checkpoint(&server, (&person, &peer), &created, (&result, &author_id)).await;
     }
     server.stop().await;
+}
+
+async fn assert_mcp_checkpoint(
+    server: &Server,
+    (person, peer): (&Value, &Value),
+    created: &Value,
+    (result, author_id): (&Value, &str),
+) {
+    assert_eq!(result["title"], created["task_title"]);
+    assert_eq!(result["outcome"], "done");
+    assert_eq!(result["task_id"], created["task_id"]);
+    assert_eq!(result["key"], created["key"]);
+    assert_eq!(
+        result["checkpoint"]["agent"],
+        json!({"id":author_id,"name":"Other agent in same party"})
+    );
+    assert_eq!(result["checkpoint"]["headline"], "Work recorded");
+    assert_eq!(result["checkpoint"]["body"], "Different body");
+    assert_eq!(result["checkpoint"]["steps"], json!({"done":2,"of":4}));
+    assert_eq!(result["checkpoint"]["chapter"], 2);
+    assert!(result["checkpoint"]["at"].as_i64().unwrap() > 0);
+    let key = created["key"].as_str().unwrap();
+    assert_eq!(
+        with_millis(tasks::outline(server, person, key).await),
+        json!([result["checkpoint"]])
+    );
+    assert_eq!(
+        millis(&tasks::read(server, person, key).await["last_activity_at"]),
+        result["checkpoint"]["at"]
+    );
+    let read = call(
+        server,
+        peer,
+        "get_task",
+        json!({"task_id":created["task_id"],"include_outline":true}),
+    )
+    .await;
+    assert_eq!(read["outline"]["items"], json!([result["checkpoint"]]));
+    assert_eq!(
+        read["latest_checkpoint"],
+        json!({"headline":"Work recorded","at":result["checkpoint"]["at"]})
+    );
+    let page = call(
+        server,
+        peer,
+        "list_tasks",
+        json!({"space_id":server.space_id()}),
+    )
+    .await;
+    assert_eq!(
+        page["items"][0]["latest_checkpoint"],
+        read["latest_checkpoint"]
+    );
+    let omitted = call(
+        server,
+        peer,
+        "add_checkpoint",
+        json!({"task_id":created["task_id"],"headline":"Headline only"}),
+    )
+    .await;
+    assert_eq!(omitted["checkpoint"]["body"], Value::Null);
+    assert_eq!(omitted["checkpoint"]["steps"], Value::Null);
 }
 
 #[tokio::test]
 async fn call_add_checkpoint_fails_when_content_is_invalid() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Valid title").await;
-    for content in [String::new(), "x".repeat(10_001)] {
-        let error = call_error(
+    for (body, field, code) in [
+        (json!({"body":"x"}), "headline", "required"),
+        (json!({"headline":"Line 1\nLine 2"}), "headline", "invalid"),
+        (
+            json!({"headline":"Valid","body":"x".repeat(10_001)}),
+            "body",
+            "too_long",
+        ),
+        (
+            json!({"headline":"Valid","steps":{"done":5,"of":4}}),
+            "steps",
+            "invalid",
+        ),
+    ] {
+        let response = request(
             &server,
             &agent,
-            "add_checkpoint",
-            json!({"task_id":task["task_id"], "content":content}),
-        )
-        .await;
-        assert_eq!(error["code"], "validation.failed");
-        let response = tasks::checkpoint_request(
-            &server,
-            &agent,
-            SPACE,
-            task["task_id"].as_str().unwrap(),
-            &content,
+            Method::POST,
+            &format!(
+                "{}/{}/checkpoints",
+                tasks::tasks_path(),
+                task["task_id"].as_str().unwrap()
+            ),
+            body.clone(),
         )
         .await;
         let problem = assert_problem(
@@ -619,13 +688,42 @@ async fn call_add_checkpoint_fails_when_content_is_invalid() {
             "validation.failed",
         )
         .await;
-        assert_eq!(problem["errors"], error["errors"]);
+        assert_eq!(problem["errors"][0]["field"], field);
+        assert_eq!(problem["errors"][0]["code"], code);
+        let mut arguments = body;
+        arguments["task_id"] = task["task_id"].clone();
+        let error = call_error(&server, &agent, "add_checkpoint", arguments).await;
+        assert_eq!(error["code"], "validation.failed");
+        assert_eq!(error["errors"].as_array().unwrap().len(), 1);
+        assert_eq!(error["errors"][0]["field"], field);
+        assert_eq!(error["errors"][0]["code"], code);
     }
+    assert_checkpoint_argument_errors(&server, &agent, &task).await;
     assert_eq!(
         tasks::outline(&server, &person, &task_key(1)).await,
         json!([])
     );
+    assert_eq!(
+        tasks::read(&server, &person, &task_key(1)).await["latest_checkpoint"],
+        Value::Null
+    );
     server.stop().await;
+}
+
+async fn assert_checkpoint_argument_errors(server: &Server, agent: &Value, task: &Value) {
+    let arguments =
+        json!({"task_id":task["task_id"],"headline":false,"body":3,"steps":{"done":-1,"of":0}});
+    let error = call_error(server, agent, "add_checkpoint", arguments).await;
+    assert_eq!(error["code"], "validation.failed");
+    assert_eq!(
+        error["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|error| error["field"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["body", "headline", "steps"]
+    );
 }
 
 #[tokio::test]
@@ -639,7 +737,7 @@ async fn call_add_checkpoint_fails_when_task_id_does_not_exist() {
         &server,
         &agent,
         "add_checkpoint",
-        json!({"task_id":"unknown", "content":"Forbidden"}),
+        json!({"task_id":"unknown", "headline":"Forbidden"}),
     )
     .await;
     assert_eq!(unknown["code"], "not_found.generic");
@@ -656,7 +754,7 @@ async fn call_add_checkpoint_fails_when_task_id_does_not_exist() {
                 &server,
                 &agent,
                 "add_checkpoint",
-                json!({"task_id":id, "content":"Forbidden"})
+                json!({"task_id":id, "headline":"Forbidden"})
             )
             .await,
             unknown
@@ -668,7 +766,7 @@ async fn call_add_checkpoint_fails_when_task_id_does_not_exist() {
             &server,
             &agent,
             "add_checkpoint",
-            json!({"task_id":task["task_id"], "content":"Forbidden"})
+            json!({"task_id":task["task_id"], "headline":"Forbidden"})
         )
         .await["code"],
         "space.sponsor_removed"
@@ -686,7 +784,7 @@ async fn call_add_checkpoint_fails_when_task_belongs_to_another_party() {
     let bob = login(&server, "bob").await;
     let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
     let task = tasks::create(&server, &agent, SPACE, "Alice task").await;
-    let arguments = json!({"task_id":task["task_id"], "content":"Forbidden"});
+    let arguments = json!({"task_id":task["task_id"], "headline":"Forbidden"});
     assert_eq!(
         call_error(&server, &bob_agent, "add_checkpoint", arguments.clone()).await["code"],
         "not_found.generic"
@@ -704,7 +802,7 @@ async fn call_add_checkpoint_fails_when_task_belongs_to_another_party() {
             &server,
             &bob_agent,
             "add_checkpoint",
-            json!({"task_id":own["task_id"], "content":"Forbidden"})
+            json!({"task_id":own["task_id"], "headline":"Forbidden"})
         )
         .await["code"],
         "space.permission_required"
@@ -766,12 +864,12 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
         &server,
         &agent,
         "add_checkpoint",
-        json!({"task_id":rows[23]["task_id"], "content":"Recovered ID"}),
+        json!({"task_id":rows[23]["task_id"], "headline":"Recovered ID"}),
     )
     .await;
-    assert_eq!(checkpoint["task_title"], "Third");
+    assert_eq!(checkpoint["title"], "Third");
     assert_eq!(
-        tasks::outline(&server, &person, &task_key(3)).await[0]["content"],
+        tasks::outline(&server, &person, &task_key(3)).await[0]["headline"],
         "Recovered ID"
     );
     server.stop().await;
@@ -785,9 +883,8 @@ async fn call_get_task_returns_outline_page_when_requested() {
     let mut expected = Vec::new();
     for content in ["First", "Second", "Third", "Fourth", "Fifth"] {
         let added = tasks::append(&server, &agent, &task, content).await;
-        expected.push(
-            json!({"time":millis(&added["time"]), "agent_id":author_id,"agent_name":"Research agent", "content":content}),
-        );
+        assert_eq!(added["checkpoint"]["agent"]["id"], author_id);
+        expected.push(with_millis(added["checkpoint"].clone()));
     }
     let mut arguments = json!({"task_id":task["task_id"], "include_outline":true, "limit":2});
     let mut rows = Vec::new();

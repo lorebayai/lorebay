@@ -71,9 +71,13 @@ pub(super) enum SpaceKnowledgeVersion {
 #[derive(DeriveIden)]
 pub(super) enum SpaceCheckpoint {
     AgentId,
-    Content,
+    Body,
+    Chapter,
     CreatedAt,
+    Headline,
     Id,
+    StepsDone,
+    StepsOf,
     Table,
     TaskId,
 }
@@ -198,11 +202,14 @@ pub(super) enum SpaceTenantSlug {
 #[derive(DeriveIden)]
 pub(super) enum SpaceTask {
     AgentId,
+    CheckpointCount,
     CreatedAt,
     EndedAt,
     Holder,
     Id,
     LastActivityAt,
+    LatestCheckpointAt,
+    LatestCheckpointHeadline,
     Number,
     PersonId,
     PlannerAgentId,

@@ -2,11 +2,12 @@ use std::collections::BTreeSet;
 
 use futures_util::future::join_all;
 use lorebay_core::{
-    Caller, CheckpointContent, CreatedTask, FileContentRead, LibraryState, NewAgentFileStore,
-    Space, SpaceChanges, SpaceIdentity, TaskChanges, TaskError, TaskFilterError, TaskInclude,
-    TaskKeyword, TaskResult, TaskState, TaskTextError, TaskTitle, WriteOperation, add_checkpoint,
-    change_space, change_task, delete_task, list_tasks, read_agent_file_content, read_space,
-    read_task, read_task_by_id, resolve_space, start_agent_file_store,
+    Caller, CheckpointBody, CheckpointHeadline, CreatedTask, FileContentRead, LibraryState,
+    NewAgentFileStore, NewCheckpoint, Space, SpaceChanges, SpaceIdentity, TaskChanges, TaskError,
+    TaskFilterError, TaskInclude, TaskKeyword, TaskResult, TaskState, TaskTextError, TaskTitle,
+    WriteOperation, add_checkpoint, change_space, change_task, delete_task, list_tasks,
+    read_agent_file_content, read_space, read_task, read_task_by_id, resolve_space,
+    start_agent_file_store,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use tokio::sync::{Barrier, mpsc};
@@ -56,8 +57,12 @@ async fn create_task_assigns_distinct_keys_when_created_concurrently() {
             TaskResult::try_from("Bad\0result".to_owned()).err(),
         ),
         (
-            "checkpoint",
-            CheckpointContent::try_from("Bad\0checkpoint".to_owned()).err(),
+            "checkpoint headline",
+            CheckpointHeadline::try_from("Bad\0checkpoint".to_owned()).err(),
+        ),
+        (
+            "checkpoint body",
+            CheckpointBody::try_from("Bad\0checkpoint".to_owned()).err(),
         ),
         (
             "keyword",
@@ -169,7 +174,7 @@ async fn add_checkpoint_keeps_times_increasing_when_appended_concurrently() {
         assert_eq!(checkpoints.len(), POSTGRES_CONNECTIONS);
         let mut times: Vec<i64> = checkpoints
             .iter()
-            .map(|checkpoint| checkpoint.time)
+            .map(|checkpoint| checkpoint.checkpoint.at)
             .collect();
         times.sort_unstable();
         assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
@@ -187,11 +192,18 @@ async fn add_checkpoint_keeps_times_increasing_when_appended_concurrently() {
             checkpoints
                 .items
                 .iter()
-                .map(|checkpoint| checkpoint.time)
+                .map(|checkpoint| checkpoint.at)
                 .collect::<Vec<_>>(),
             times
         );
         assert_eq!(read.task.last_activity_at, *times.last().unwrap());
+        for (index, checkpoint) in checkpoints.items.iter().enumerate() {
+            assert_eq!(checkpoint.chapter, index as i64 + 2);
+        }
+        let latest = read.task.latest_checkpoint.unwrap();
+        let final_checkpoint = checkpoints.items.last().unwrap();
+        assert_eq!(latest.headline, final_checkpoint.headline);
+        assert_eq!(latest.at, final_checkpoint.at);
     })
     .await;
 }
@@ -227,7 +239,11 @@ async fn add_checkpoint_fails_when_task_ends_concurrently() {
         let append = tokio::spawn(async move {
             appender
                 .run_write(async |write| {
-                    let content = CheckpointContent::try_from("After closure".to_owned()).unwrap();
+                    let content = NewCheckpoint {
+                        headline: "After closure".to_owned().try_into().unwrap(),
+                        body: None,
+                        steps: None,
+                    };
                     add_checkpoint(write, &writer, target(&appending), content).await
                 })
                 .await
@@ -298,10 +314,10 @@ async fn report_agent_file_keeps_last_activity_when_checkpoint_is_newer() {
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         checkpoint_pause.release();
         let checkpoint = checkpoint.await.unwrap();
-        assert!(checkpoint.time > older);
+        assert!(checkpoint.checkpoint.at > older);
         assert_eq!(complete.await.unwrap().unwrap().agent_file.size, 6);
         let read = fixture.read(&task).await;
-        assert_eq!(read.task.last_activity_at, checkpoint.time);
+        assert_eq!(read.task.last_activity_at, checkpoint.checkpoint.at);
         assert_eq!(read.files.len(), 1);
     })
     .await;
@@ -408,8 +424,8 @@ async fn delete_task_keeps_rows_and_files_when_product_rolls_back() {
         .unwrap();
         assert_eq!(read.task.key, task.key);
         let outline = read.outline.unwrap();
-        assert_eq!(outline.items[0].time, checkpoint.time);
-        assert_eq!(outline.items[0].content, "Keep this checkpoint");
+        assert_eq!(outline.items[0].at, checkpoint.checkpoint.at);
+        assert_eq!(outline.items[0].headline, "Keep this checkpoint");
         assert_eq!(read.files[0].key, agent_file.key);
         let content = read_agent_file_content(
             &fixture.state,
