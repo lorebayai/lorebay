@@ -455,22 +455,9 @@ async fn apply_ended_tasks<C: sea_orm::ConnectionTrait>(
     facts: &mut HashMap<Uuid, AgentListItemFacts>,
 ) -> Result<(), AgentListError> {
     let ended_tasks = task_repo.ended_for_agents(agent_ids, &catalog.ids).await?;
-    let mut best_ended: HashMap<Uuid, (i64, Uuid, String)> = HashMap::new();
-    for (task_id, agent_id, state, ended_at) in ended_tasks {
-        let (Some(agent_id), Some(ended_at)) = (agent_id, ended_at) else {
-            continue;
-        };
-        let ended_ms = wire_time(ended_at);
-        let replace = best_ended
-            .get(&agent_id)
-            .is_none_or(|(prev_at, prev_id, _)| (ended_ms, task_id) > (*prev_at, *prev_id));
-        if replace {
-            best_ended.insert(agent_id, (ended_ms, task_id, state));
-        }
-    }
-    for (agent_id, (ended_ms, _, state)) in best_ended {
+    for (agent_id, state, ended_at) in ended_tasks {
         let entry = facts.entry(agent_id).or_default();
-        entry.tasks.last_ended_at = Some(ended_ms);
+        entry.tasks.last_ended_at = Some(wire_time(ended_at));
         entry.tasks.latest_failed = state == "failed";
     }
     Ok(())

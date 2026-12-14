@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Alias, CaseStatement, Expr, ExprTrait, Func, LikeExpr, LockType, Order};
+use sea_orm::sea_query::{
+    Alias, CaseStatement, Expr, ExprTrait, Func, LikeExpr, LockType, Order, Query, WindowStatement,
+};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect,
@@ -101,16 +103,34 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         &self,
         agents: &[Uuid],
         spaces: &[Uuid],
-    ) -> Result<Vec<(Uuid, Option<Uuid>, String, Option<DateTimeWithTimeZone>)>, DbErr> {
+    ) -> Result<Vec<(Uuid, String, DateTimeWithTimeZone)>, DbErr> {
         if agents.is_empty() || spaces.is_empty() {
             return Ok(Vec::new());
         }
+        let ranked = Query::select()
+            .column(Column::Id)
+            .expr_window_as(
+                Func::cust(Alias::new("row_number")),
+                WindowStatement::partition_by(Column::AgentId)
+                    .order_by(Column::EndedAt, Order::Desc)
+                    .order_by(Column::Id, Order::Desc)
+                    .take(),
+                Alias::new("position"),
+            )
+            .from(Entity)
+            .and_where(Expr::col(Column::SpaceId).is_in(spaces.iter().copied()))
+            .and_where(Expr::col(Column::AgentId).is_in(agents.iter().copied()))
+            .and_where(Expr::col(Column::EndedAt).is_not_null())
+            .to_owned();
+        let latest = Query::select()
+            .column(Column::Id)
+            .from_subquery(ranked, Alias::new("ranked"))
+            .and_where(Expr::col(Alias::new("position")).eq(1))
+            .to_owned();
         Entity::find()
             .select_only()
-            .columns([Column::Id, Column::AgentId, Column::State, Column::EndedAt])
-            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
-            .filter(Column::AgentId.is_in(agents.iter().copied()))
-            .filter(Column::EndedAt.is_not_null())
+            .columns([Column::AgentId, Column::State, Column::EndedAt])
+            .filter(Column::Id.in_subquery(latest))
             .into_tuple()
             .all(self.connection)
             .await

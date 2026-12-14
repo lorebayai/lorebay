@@ -2,7 +2,10 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
+use lorebay_core::decode_task_id;
 use reqwest::{Method, Response, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use url::Url;
@@ -1436,6 +1439,12 @@ async fn list_agents_derives_status_and_sorts_by_attention() {
 }
 
 async fn assert_status_waiting_details(server: &Server, alice: &Value) {
+    let idle_detail: Value = get_agent_detail(server, alice, "/A-Idle")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(idle_detail["status"], "idle");
     let team_reqs = list_page(
         server,
         alice,
@@ -1512,10 +1521,7 @@ async fn seed_status_tasks(
     (a_idle, c_wait_other, d_failed, e_wait_you): (&Value, &Value, &Value, &Value),
     bob_slug: &str,
 ) {
-    let old_fail = tasks::create(server, a_idle, "team", "Earlier fail").await;
-    finish_task_state(server, a_idle, "team", &old_fail, ("failed", Some("old"))).await;
-    let done_task = tasks::create(server, a_idle, "team", "Done task").await;
-    finish_task_state(server, a_idle, "team", &done_task, ("done", None)).await;
+    seed_agent_ended_task_tie(server, a_idle).await;
     let fail_task = tasks::create(server, d_failed, "team", "Fail task").await;
     finish_task_state(
         server,
@@ -1555,6 +1561,29 @@ async fn seed_status_tasks(
         "2025-11-25",
     )
     .await;
+}
+
+async fn seed_agent_ended_task_tie(server: &Server, agent: &Value) {
+    let old_fail = tasks::create(server, agent, "team", "Earlier fail").await;
+    finish_task_state(server, agent, "team", &old_fail, ("failed", Some("old"))).await;
+    let done_task = tasks::create(server, agent, "team", "Done task").await;
+    finish_task_state(server, agent, "team", &done_task, ("done", None)).await;
+    let task_ids = [&old_fail, &done_task]
+        .map(|task| decode_task_id(task["task_id"].as_str().unwrap()).unwrap());
+    // Equal completion times cannot be requested through the task API.
+    let database = server.directory.open_database().await;
+    let updated = database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_task"))
+                .value(Alias::new("ended_at"), Utc::now().fixed_offset())
+                .and_where(Expr::col(Alias::new("random_id")).is_in(task_ids))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.rows_affected(), 2);
+    database.close().await.unwrap();
 }
 
 async fn assert_ordinary_proposal_stays_working(server: &Server, alice: &Value) {
