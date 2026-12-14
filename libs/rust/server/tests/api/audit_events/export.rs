@@ -14,7 +14,7 @@ use tokio::time::{Instant, sleep, timeout};
 
 use super::support::{
     AuditedWorld, EXPORT_TIMEOUT, create_space, decode_http_body, demote_person, json_get,
-    parse_csv_rows, problem_get, raw_get, seed_csv_batch_events, wait_for_export_count_until,
+    parse_csv_rows, problem_get, raw_get, seed_csv_backpressure_rows, wait_for_export_count_until,
     wait_for_items,
 };
 use crate::auth_boundary::mounted_body;
@@ -205,19 +205,8 @@ async fn assert_csv_matches_json(
 
 pub async fn assert_interrupted_export_records(world: &AuditedWorld, space_slug: &str) {
     assert_export_excludes_later_entry(world).await;
-    let ids = seed_csv_batch_events(world, space_slug, 12_000).await;
-    let path = "/v1/namespaces/team/audit-events?kind=task.checkpoint_added";
-    timeout(Duration::from_secs(10), async {
-        loop {
-            let page = json_get(world.internal, path, &world.alice).await;
-            if page["items"][0]["event_id"].as_str() == ids.last().map(String::as_str) {
-                break;
-            }
-            sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("all backpressure rows must reach the audit API");
+    seed_csv_backpressure_rows(world, space_slug).await;
+    let path = "/v1/namespaces/team/audit-events?kind=space.changed";
     let (stream, _) = open_csv_export(world, path).await;
     sleep(Duration::from_millis(500)).await;
     timeout(

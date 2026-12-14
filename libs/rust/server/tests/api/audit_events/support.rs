@@ -20,6 +20,8 @@ use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Scope, ScopeKind, erase,
     purge_functions,
 };
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Query};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -729,6 +731,58 @@ pub async fn seed_csv_batch_events(
         append_with_library(&world.fixture, tenant_id, batch, &facts, None).await;
     }
     ids
+}
+
+pub async fn seed_csv_backpressure_rows(world: &AuditedWorld, space_slug: &str) {
+    let space = json_get(
+        world.internal,
+        &format!("/v1/namespaces/team/spaces/{space_slug}"),
+        &world.alice,
+    )
+    .await;
+    let tenant_id = Uuid::parse_str(&world.tenant_id).unwrap();
+    let space_id = Uuid::parse_str(space["id"].as_str().unwrap()).unwrap();
+    let person_id = Uuid::parse_str(&world.alice_id).unwrap();
+    let at = (Utc::now() - ChronoDuration::seconds(5)).fixed_offset();
+    let tx = world.auth.database.begin_write().await.unwrap();
+    for _ in 0..16 {
+        let mut insert = Query::insert();
+        insert.into_table(Alias::new("audit_event")).columns(
+            [
+                "event_id",
+                "tenant_id",
+                "kind",
+                "actor_kind",
+                "actor_person_id",
+                "space_id",
+                "target_kind",
+                "target_id",
+                "codes",
+                "is_deletion",
+                "occurred_at",
+                "created_at",
+            ]
+            .map(Alias::new),
+        );
+        for _ in 0..500 {
+            insert.values_panic([
+                Uuid::now_v7().into(),
+                tenant_id.into(),
+                "space.changed".into(),
+                "person".into(),
+                person_id.into(),
+                space_id.into(),
+                "space".into(),
+                space_id.into(),
+                json!({}).into(),
+                false.into(),
+                at.into(),
+                at.into(),
+            ]);
+        }
+        tx.execute(&insert).await.unwrap();
+    }
+    world.auth.database.commit_write(tx).await.unwrap();
 }
 
 async fn append_with_library(
