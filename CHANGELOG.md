@@ -742,6 +742,15 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-server` removes unserved surfaces from Core's release
+  table: `home`, `feed`, `activity`, `overview`, `live_view`, `goal_page`,
+  `goals_timeline`, `goal_check_forms`, `copy_done_condition`,
+  `achievement_requests`, `template_suggestions`, `short_links`, `step_up`,
+  `mutes`, `me_tab`, `space_order`, `admin_links`, `search_by_key`,
+  `search_by_name`, `tokens`, `server_settings`, `suggestions`, `comments`,
+  `pins`, `board`, `goal_map`, `returned_failed`, `target_readings` and
+  `opened_signal`. Discovery omits them; their `release.<surface>` overrides
+  warn and are ignored unless the Host registers the surface.
 - **Breaking:** `lorebay-core` adds `SpaceNamespace`, `SpaceRoleCounts`,
   `SpaceCounts`, and required public fields `namespace`, `about`, `counts`,
   and `created_at` on `Space`, adds `q: Option<&TaskKeyword>` to

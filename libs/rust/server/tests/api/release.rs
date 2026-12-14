@@ -63,6 +63,12 @@ async fn default_release_set_holds_released_surfaces() {
         json!({"previews": true}),
         json!({"rich_previews": true}),
         json!({"previews": true, "rich_previews": true}),
+        Value::Object(
+            ABSENT_SURFACES
+                .split_whitespace()
+                .map(|name| (name.to_owned(), json!(true)))
+                .collect(),
+        ),
     ] {
         let sources = configuration_sources(&fixture, overrides);
         assert_eq!(
@@ -142,16 +148,13 @@ async fn unknown_release_surface_starts_and_names_it() {
         .with_ansi(false)
         .with_writer(File::create(&log_path).unwrap())
         .finish();
-    let overrides = json!({
-        "unknown_surface": true, "web_api": false,
-        "webhooks": true, "track_record": true, "lenses": true,
-        "layout_versions": true, "quick_cards": true, "canvas": true,
-        "nudges": true, "system_sources": true, "recent_files": true,
-        "previews": true, "rich_previews": true,
-        "seen_state": true, "knowledge_search": true, "knowledge_view": true,
-        "file_search": true, "library_view": true, "web_uploads": true,
-        "trim": true, "space_looks": true,
-    });
+    let mut overrides = Value::Object(
+        ABSENT_SURFACES
+            .split_whitespace()
+            .map(|name| (name.to_owned(), json!(true)))
+            .collect(),
+    );
+    overrides["web_api"] = json!(false);
     let sources = configuration_sources(&fixture, overrides.clone());
     let actual = reported(ServerConfig::load(&sources).unwrap(), &[])
         .with_subscriber(subscriber)
@@ -166,18 +169,7 @@ async fn unknown_release_surface_starts_and_names_it() {
         output.contains("release.webhooks is ignored: unknown surface"),
         "{output}"
     );
-    for name in [
-        "previews",
-        "rich_previews",
-        "seen_state",
-        "knowledge_search",
-        "knowledge_view",
-        "file_search",
-        "library_view",
-        "web_uploads",
-        "trim",
-        "space_looks",
-    ] {
+    for name in ABSENT_SURFACES.split_whitespace() {
         assert!(
             output.contains(&format!("release.{name} is ignored: unknown surface")),
             "{output}"
@@ -233,22 +225,19 @@ async fn non_boolean_release_override_refuses_loading_with_its_key() {
 
 pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference cli_sign_in web
     sign_in sign_up recovery social_sign_in second_step sign_in_security
-    account_deletion profile appearance single_key_shortcuts tokens notifications
-    unsubscribe server_settings inbox feed home mutes me_tab
-    opened_signal live presence short_links focused_view step_up namespace_page
-    namespace_settings members audit_log admin_links my_agents agent_view
-    agent_registry connector search_by_key search_by_name
-    comments pins target_readings returned_failed space_pages
-    live_view overview files_page activity space_settings goal_page
-    achievement_requests board goal_check_forms copy_done_condition goal_map
-    goals_timeline suggestions template_suggestions space_order
-    personal_spaces";
+    account_deletion profile appearance single_key_shortcuts notifications unsubscribe inbox
+    live presence focused_view namespace_page namespace_settings members audit_log my_agents
+    agent_view agent_registry connector space_pages files_page space_settings personal_spaces";
 pub(super) const DEFAULT_OFF_SURFACES: &str = "sign_in_security account_deletion appearance
     single_key_shortcuts notifications unsubscribe inbox live presence personal_spaces";
 const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
     previews rich_previews seen_state knowledge_search file_search space_looks
-    knowledge_view library_view web_uploads trim figures";
+    knowledge_view library_view web_uploads trim figures
+    home feed activity overview live_view goal_page goals_timeline goal_check_forms
+    copy_done_condition achievement_requests template_suggestions short_links step_up
+    mutes me_tab space_order admin_links search_by_key search_by_name tokens server_settings
+    suggestions comments pins board goal_map returned_failed target_readings opened_signal";
 
 fn configuration_sources(fixture: &Fixture, release: Value) -> SectionSources {
     configuration_values(fixture, json!({"release": release}))
