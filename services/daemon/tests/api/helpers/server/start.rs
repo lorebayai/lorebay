@@ -3,6 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use futures_util::future::LocalBoxFuture;
+use lorebay_core::person_name_search_key;
 use lorebay_testkit::{
     AuthKind, FixtureHost, HostCases, OrgHandle, PersonHandle, RunningServer, SetupLinks,
     TestConfig, TokenHandle,
@@ -227,7 +228,7 @@ impl DaemonHost {
             .expr(Expr::col(Alias::new("id")))
             .expr(Expr::value(username))
             .expr(Expr::value(username))
-            .expr(Expr::value(username.to_lowercase()))
+            .expr(Expr::value(person_name_search_key(username)))
             .expr(Expr::value(Utc::now().fixed_offset()))
             .expr(Expr::value(false))
             .from(Alias::new("space_tenant"))

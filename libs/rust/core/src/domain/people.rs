@@ -136,6 +136,12 @@ impl PersonDetails {
     }
 }
 
+/// Normalizes a display name or `find` query into the lowercase search key.
+pub fn person_name_search_key(name: &str) -> String {
+    // Map context-dependent final sigma to medial sigma so `Σ` queries match word-final `Σ`.
+    name.to_lowercase().replace('ς', "σ")
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PeopleSort {
@@ -616,7 +622,7 @@ async fn add_person_in_tenant(
         id: require_stored_id(id)?,
         tenant_id: require_stored_id(tenant)?,
         username: input.username,
-        name_folded: input.name.to_lowercase(),
+        name_folded: person_name_search_key(&input.name),
         name: input.name,
         created_at: stored_time(now_millis()?)?,
         removed_at: None,
@@ -719,7 +725,7 @@ async fn change_person_in_tenant(
     } else {
         let mut model = person.into_active_model();
         model.username = Set(change.details.username);
-        model.name_folded = Set(change.details.name.to_lowercase());
+        model.name_folded = Set(person_name_search_key(&change.details.name));
         model.name = Set(change.details.name);
         repository
             .update(model)

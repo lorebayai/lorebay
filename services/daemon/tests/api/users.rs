@@ -554,18 +554,29 @@ async fn assert_people_find_and_ids(
     let member_view = list_page(server, &member_caller, &namespace_path("/people"), &[]).await;
     assert_eq!(member_view["total"], 26);
     let admin = login(server, "user-24").await;
-    rename_person(server, &admin, &ids["user-03"], "Élodie").await;
-    for query in ["élodie", "ÉLODIE", "élod"] {
-        let matched = list_page(
-            server,
-            owner,
-            &namespace_path("/people"),
-            &[("find", query)],
-        )
-        .await;
-        assert_eq!(matched["total"], 1, "find={query}");
-        assert_eq!(matched["items"][0]["id"], ids["user-03"], "find={query}");
-        assert_eq!(matched["items"][0]["name"], "Élodie", "find={query}");
+    for (name, queries) in [
+        ("Élodie", &["élodie", "ÉLODIE", "élod"][..]),
+        ("ΝΙΚΟΣ", &["Σ", "σ", "ς"][..]),
+    ] {
+        rename_person(server, &admin, &ids["user-03"], name).await;
+        for query in queries {
+            let matched = list_page(
+                server,
+                owner,
+                &namespace_path("/people"),
+                &[("find", *query)],
+            )
+            .await;
+            assert_eq!(matched["total"], 1, "name={name} find={query}");
+            assert_eq!(
+                matched["items"][0]["id"], ids["user-03"],
+                "name={name} find={query}"
+            );
+            assert_eq!(
+                matched["items"][0]["name"], name,
+                "name={name} find={query}"
+            );
+        }
     }
 }
 

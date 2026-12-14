@@ -3,6 +3,8 @@ use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{text, text_null};
 use uuid::Uuid;
 
+use crate::domain::person_name_search_key;
+
 use super::identifiers::SpacePerson;
 
 #[derive(DeriveMigrationName)]
@@ -59,7 +61,7 @@ async fn backfill_name_folded(manager: &SchemaManager<'_>) -> Result<(), DbErr> 
             .execute(
                 Query::update()
                     .table(SpacePerson::Table)
-                    .value(SpacePerson::NameFolded, name.to_lowercase())
+                    .value(SpacePerson::NameFolded, person_name_search_key(&name))
                     .and_where(Expr::col(SpacePerson::Id).eq(id)),
             )
             .await?;

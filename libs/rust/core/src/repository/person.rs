@@ -12,6 +12,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::person_name_search_key;
 use crate::domain::stored::stored_id;
 use crate::entity::space_person::{ActiveModel, Column, Entity, Model};
 use crate::{OrgRole, PeopleSort};
@@ -260,8 +261,7 @@ fn base_people_query(backend: DbBackend, request: &PeopleQuery<'_>) -> SelectSta
         condition = condition.add(Expr::col((Entity, Column::RemovedAt)).is_null());
     }
     if let Some(find) = request.find {
-        let escaped = find
-            .to_lowercase()
+        let escaped = person_name_search_key(find)
             .replace('\\', "\\\\")
             .replace('%', "\\%")
             .replace('_', "\\_");
