@@ -178,7 +178,7 @@ async fn update_and_reopen(
         server,
         agent,
         "add_checkpoint",
-        json!({"task_id":task["task_id"], "content":"Refused"}),
+        json!({"task_id":task["task_id"], "headline":"Refused"}),
     )
     .await;
     assert_eq!(error["code"], "task.state_invalid");
@@ -204,14 +204,15 @@ async fn update_and_reopen(
         server,
         agent,
         "add_checkpoint",
-        json!({"task_id":task["task_id"], "content":"After reopening"}),
+        json!({"task_id":task["task_id"], "headline":"After reopening"}),
     )
     .await;
-    assert_eq!(checkpoint["task_title"], "Revised title");
+    assert_eq!(checkpoint["checkpoint"]["agent"]["id"], author_id);
+    assert_eq!(checkpoint["title"], "Revised title");
     let key = task["key"].as_str().unwrap();
     assert_eq!(
         with_millis(tasks::outline(server, person, key).await),
-        json!([{"time":checkpoint["time"], "agent_id":author_id,"agent_name":"Continuing agent", "content":"After reopening"}])
+        json!([checkpoint["checkpoint"]])
     );
 }
 

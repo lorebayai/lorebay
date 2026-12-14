@@ -28,13 +28,23 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     let released = resend(&server, &agent, "release_task", task_arguments.clone()).await;
     assert_eq!(released["state"], "planned");
     call(&server, &agent, "claim_task", task_arguments).await;
-    resend(
+    let checkpoint = resend(
         &server,
         &agent,
         "add_checkpoint",
-        json!({"task_id":task["task_id"], "content":"The plan"}),
+        json!({"task_id":task["task_id"], "headline":"The plan","body":"Plan details","steps":{"done":1,"of":3}}),
     )
     .await;
+    assert_eq!(checkpoint["outcome"], "done");
+    assert_eq!(checkpoint["checkpoint"]["chapter"], 2);
+    let read = call(
+        &server,
+        &agent,
+        "get_task",
+        json!({"task_id":task["task_id"],"include_outline":true}),
+    )
+    .await;
+    assert_eq!(read["outline"]["items"], json!([checkpoint["checkpoint"]]));
     let updated = resend(
         &server,
         &agent,

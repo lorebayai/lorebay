@@ -3,8 +3,8 @@ use std::error::Error as StdError;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallerError, KnowledgeError, KnowledgeInputError, PersonRequestError, Refusal,
-    SpaceAccessError, SpaceError, SpaceInputError, SpaceMemberError, TaskAccessError,
+    CallerError, CheckpointStepsError, KnowledgeError, KnowledgeInputError, PersonRequestError,
+    Refusal, SpaceAccessError, SpaceError, SpaceInputError, SpaceMemberError, TaskAccessError,
     TaskChangeError, TaskError, TaskFilterError, TaskStateError, TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
@@ -397,4 +397,10 @@ pub(crate) fn text_problem(field: &str, error: TaskTextError) -> ApiProblem {
         _ => "invalid",
     };
     ApiProblem::invalid(field, code, error.to_string())
+}
+
+impl From<CheckpointStepsError> for ApiProblem {
+    fn from(error: CheckpointStepsError) -> Self {
+        Self::invalid("steps", "invalid", error.to_string())
+    }
 }

@@ -56,7 +56,7 @@ pub async fn checkpoint_request(
         tokens,
         Method::POST,
         &format!("{}/tasks/{id}/checkpoints", namespace_space_path(space)),
-        json!({"content":content}),
+        json!({"headline":content}),
     )
     .await
 }
@@ -291,6 +291,7 @@ pub async fn assert_task_schema(server: &Server) {
     for schema in [summary, task] {
         assert!(schema["properties"].get("id").is_none());
     }
+    assert_checkpoint_schema(&document, summary);
     let space_ref = task["properties"]["space"]["$ref"].as_str().unwrap();
     assert_eq!(task["properties"]["space"], json!({"$ref":space_ref}));
     let space = document
@@ -459,4 +460,39 @@ async fn assert_namespace_task_tenant_boundary(
         .await,
         missing
     );
+}
+
+fn assert_checkpoint_schema(document: &Value, summary: &Value) {
+    assert!(
+        summary["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("latest_checkpoint"))
+    );
+    let schemas = &document["components"]["schemas"];
+    for (name, fields) in [
+        (
+            "CheckpointResponse",
+            vec!["id", "at", "agent", "headline", "body", "steps", "chapter"],
+        ),
+        (
+            "CheckpointAddedResponse",
+            vec!["outcome", "task_id", "key", "title", "checkpoint"],
+        ),
+    ] {
+        let schema = &schemas[name];
+        assert_eq!(
+            schema["properties"].as_object().unwrap().len(),
+            fields.len()
+        );
+        for field in fields {
+            assert!(
+                schema["required"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(field)),
+                "{schema}"
+            );
+        }
+    }
 }

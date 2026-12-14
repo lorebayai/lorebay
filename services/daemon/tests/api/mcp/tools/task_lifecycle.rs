@@ -169,7 +169,7 @@ async fn claim_task_moves_planned_task_and_release_restores_planner() {
         &server,
         &agent,
         "add_checkpoint",
-        json!({"task_id":task["task_id"],"content":"Started work"}),
+        json!({"task_id":task["task_id"],"headline":"Started work"}),
     )
     .await;
     assert_eq!(
@@ -312,7 +312,7 @@ async fn refused_hold(server: &Server, agent: &Value, task: &Value, tool: &str) 
 
 async fn assert_non_holder_refusals(server: &Server, peer: &Value, task: &Value) {
     for (tool, extra) in [
-        ("add_checkpoint", json!({"content":"Wrong writer"})),
+        ("add_checkpoint", json!({"headline":"Wrong writer"})),
         (
             "upload_file",
             json!({"name":"wrong.txt","description":"Wrong writer","size":0}),
@@ -565,7 +565,7 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
         server,
         agent,
         "add_checkpoint",
-        json!({"task_id":task["task_id"],"content":"Session progress"}),
+        json!({"task_id":task["task_id"],"headline":"Session progress"}),
     )
     .await;
     let store = call(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"session.txt","description":"Session evidence","size":8})).await;
@@ -637,7 +637,7 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
     assert_eq!(row["checkpoints"], web["outline"]);
     assert_eq!(row["files"], web["files"]);
     assert_eq!(
-        row["checkpoints"]["items"][0]["content"],
+        row["checkpoints"]["items"][0]["headline"],
         "Session progress"
     );
     assert_eq!(row["files"][0]["file_name"], "session.txt");

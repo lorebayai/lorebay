@@ -62,13 +62,13 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       toolRecord(
         await toolWrite(agent, "add_checkpoint", {
           task_id: task.task_id,
-          content: "Counted week 1",
+          headline: "Counted week 1",
         }),
       );
       toolRecord(
         await toolWrite(agent, "add_checkpoint", {
           task_id: task.task_id,
-          content: "Counted week 2",
+          headline: "Counted week 2",
         }),
       );
       toolRecord(
@@ -119,10 +119,10 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
     const [file] = shown.files;
     if (!file) throw new Error("The task shows no file");
     // TODO(#658): Read the same checkpoints from MCP when it lists newest first.
-    const outline = cliItems<{ content: string }>(
+    const outline = cliItems<{ headline: string }>(
       await session.cli.run("task", "outline", key, "--space", space.slug),
     );
-    expect(outline.map(({ content }) => content)).toEqual([
+    expect(outline.map(({ headline }) => headline)).toEqual([
       "Counted week 1",
       "Counted week 2",
     ]);

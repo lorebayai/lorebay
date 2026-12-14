@@ -40,6 +40,10 @@ pub struct Model {
     pub started_at: Option<DateTimeWithTimeZone>,
     pub ended_at: Option<DateTimeWithTimeZone>,
     pub last_activity_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub latest_checkpoint_headline: Option<String>,
+    pub latest_checkpoint_at: Option<DateTimeWithTimeZone>,
+    pub checkpoint_count: i64,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -25,30 +25,26 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
             .await
     }
 
-    pub async fn latest_time(&self, task_id: &str) -> Result<Option<DateTimeWithTimeZone>, DbErr> {
-        Entity::find()
-            .select_only()
-            .column(Column::CreatedAt)
-            .filter(Column::TaskId.eq(stored_id(task_id)))
-            .order_by_desc(Column::CreatedAt)
-            .into_tuple()
-            .one(self.connection)
-            .await
-    }
-
-    pub async fn latest_content_for_task(
+    pub async fn latest_text_for_task(
         &self,
         task_id: Uuid,
     ) -> Result<Option<(String, DateTimeWithTimeZone)>, DbErr> {
-        Entity::find()
+        let checkpoint: Option<(String, Option<String>, DateTimeWithTimeZone)> = Entity::find()
             .select_only()
-            .columns([Column::Content, Column::CreatedAt])
+            .columns([Column::Headline, Column::Body, Column::CreatedAt])
             .filter(Column::TaskId.eq(task_id))
             .order_by_desc(Column::CreatedAt)
             .order_by_desc(Column::Id)
             .into_tuple()
             .one(self.connection)
-            .await
+            .await?;
+        Ok(checkpoint.map(|(headline, body, at)| {
+            (
+                body.filter(|body| !body.trim().is_empty())
+                    .unwrap_or(headline),
+                at,
+            )
+        }))
     }
 
     pub async fn list(
@@ -86,7 +82,11 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
                 Column::Id,
                 Column::TaskId,
                 Column::AgentId,
-                Column::Content,
+                Column::Headline,
+                Column::Body,
+                Column::StepsDone,
+                Column::StepsOf,
+                Column::Chapter,
                 Column::CreatedAt,
             ])
             .from_subquery(ranked, Alias::new("ranked"))
@@ -101,14 +101,5 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
-    }
-
-    pub async fn delete_by_time(&self, task_id: &str, time: i64) -> Result<Option<Model>, DbErr> {
-        let result = Entity::delete_many()
-            .filter(Column::TaskId.eq(stored_id(task_id)))
-            .filter(Column::CreatedAt.eq(stored_time(time)?))
-            .exec_with_returning(self.connection)
-            .await?;
-        Ok(result.into_iter().next())
     }
 }

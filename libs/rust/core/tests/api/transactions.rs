@@ -1,7 +1,7 @@
 use lorebay_core::{
-    CreatedTask, LibraryState, RecordRef, Refs, WriteOperation, WriteOutcome, WriteScope,
-    add_checkpoint, create_task, delete_agent_file, delete_checkpoint, list_tasks, plan_task,
-    read_space, start_agent_file_store,
+    CreatedTask, LibraryState, NewCheckpoint, RecordRef, Refs, WriteOperation, WriteOutcome,
+    WriteScope, add_checkpoint, create_task, delete_agent_file, list_tasks, plan_task, read_space,
+    start_agent_file_store,
 };
 use std::slice::from_ref;
 use std::{sync::Arc, time::Duration};
@@ -275,7 +275,11 @@ async fn run_write_finishes_when_handed_transaction_refuses_existing_task() {
                 fixture
                     .wait_for_lock(super::helpers::next_pid(&mut pids).await)
                     .await;
-                let content = "Refused before task lock".to_owned().try_into().unwrap();
+                let content = NewCheckpoint {
+                    headline: "Refused before task lock".to_owned().try_into().unwrap(),
+                    body: None,
+                    steps: None,
+                };
                 add_checkpoint(write, &fixture.agent, target(&task), content).await
             });
         let error = timeout(TIMEOUT, result).await.unwrap().unwrap_err();
@@ -577,7 +581,7 @@ async fn handed_files(fixture: &Fixture, observer: &Fixture) {
 
 #[expect(
     clippy::unwrap_used,
-    reason = "scenario verifies real checkpoint add/delete identity before file deletion"
+    reason = "scenario verifies real checkpoint identity before file deletion"
 )]
 async fn checkpoint_records(
     fixture: &Fixture,
@@ -591,41 +595,27 @@ async fn checkpoint_records(
                 write,
                 &fixture.agent,
                 target(task),
-                "Checkpoint".to_owned().try_into().unwrap(),
+                NewCheckpoint {
+                    headline: "Checkpoint".to_owned().try_into().unwrap(),
+                    body: None,
+                    steps: None,
+                },
             )
             .await
         })
         .await
         .unwrap();
-    let row = fixture
-        .database
-        .query_one(
-            Query::select()
-                .columns([Alias::new("id"), Alias::new("task_id")])
-                .from(Alias::new("space_checkpoint")),
-        )
-        .await
-        .unwrap()
-        .unwrap();
     let (space, tasks) = persisted_ids(fixture).await;
-    assert_eq!(row.try_get_by_index::<Uuid>(1).unwrap(), tasks[0]);
-    let mut expected = expected_ref("checkpoint", row.try_get_by_index(0).unwrap(), space);
+    let mut expected = expected_ref(
+        "checkpoint",
+        Uuid::parse_str(&added.checkpoint.id).unwrap(),
+        space,
+    );
     expected.outermost = Some(RecordRef::builder().kind("task").id(tasks[0]).build());
-    state
-        .run_write(async |write| {
-            delete_checkpoint(write, &fixture.person, target(task), added.time).await
-        })
-        .await
-        .unwrap();
     let committed = records.lock().unwrap();
-    assert_eq!(committed.len(), 2);
-    for (records, operation) in committed.iter().zip([
-        WriteOperation::AddCheckpoint,
-        WriteOperation::DeleteCheckpoint,
-    ]) {
-        assert_eq!(records[0].operation, operation);
-        assert_eq!(records[0].refs.as_slice(), from_ref(&expected));
-    }
+    assert_eq!(committed.len(), 1);
+    assert_eq!(committed[0][0].operation, WriteOperation::AddCheckpoint);
+    assert_eq!(committed[0][0].refs.as_slice(), from_ref(&expected));
 }
 
 #[expect(

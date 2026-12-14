@@ -138,15 +138,13 @@ async fn add_checkpoint_fails_with_reopen_hint_when_task_is_done() {
     assert_eq!(read(&server, &person, &task_key(1)).await, ended);
     change(&server, &agent, &task, json!({"state":"working"})).await;
     let added = append(&server, &agent, &task, "After reopening").await;
-    assert_eq!(added["task_title"], "Paused work");
+    assert_eq!(added["checkpoint"]["agent"]["id"], author_id);
+    assert_eq!(added["title"], "Paused work");
     let checkpoints = outline(&server, &person, &task_key(1)).await;
     assert_eq!(checkpoints.as_array().unwrap().len(), 2);
-    assert_eq!(
-        checkpoints[1],
-        json!({"time":added["time"], "agent_id":author_id,"agent_name":"Research agent","content":"After reopening"})
-    );
+    assert_eq!(checkpoints[1], added["checkpoint"]);
     let reopened = read(&server, &person, &task_key(1)).await;
-    assert_eq!(reopened["last_activity_at"], added["time"]);
+    assert_eq!(reopened["last_activity_at"], added["checkpoint"]["at"]);
     assert_eq!(reopened["state"], "working");
     assert!(reopened["ended_at"].is_null());
     server.stop().await;

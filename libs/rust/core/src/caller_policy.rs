@@ -209,7 +209,6 @@ impl Entitlements for AllowAll {
             | WriteOperation::CreateTenant
             | WriteOperation::DeleteAccount
             | WriteOperation::DeleteAgentFile
-            | WriteOperation::DeleteCheckpoint
             | WriteOperation::DeleteExpiredAuthorizationCodes
             | WriteOperation::DeleteExpiredDeviceSignInRequests
             | WriteOperation::DeleteExpiredSignIns

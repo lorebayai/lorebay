@@ -2636,7 +2636,7 @@ async fn resume_and_finish_waiting_task(
         server,
         agent_tok,
         "add_checkpoint",
-        json!({"task_id": waiting_id, "content": "Resumed waiting work"}),
+        json!({"task_id": waiting_id, "headline": "Resumed waiting work"}),
         "2025-11-25",
     )
     .await;
@@ -2657,7 +2657,7 @@ async fn assert_retry_and_failed_follow_up(
         server,
         agent_tok,
         "add_checkpoint",
-        json!({"task_id": failed_id, "content": "**Next:** Old checkpoint step"}),
+        json!({"task_id": failed_id, "headline":"Earlier checkpoint", "body": "**Next:** Old checkpoint step"}),
         "2025-11-25",
     )
     .await;
@@ -2666,7 +2666,7 @@ async fn assert_retry_and_failed_follow_up(
         server,
         agent_tok,
         "add_checkpoint",
-        json!({"task_id": failed_id, "content": "**Next:** Check retry logs"}),
+        json!({"task_id": failed_id, "headline":"Retry checkpoint", "body": "**Next:** Check retry logs"}),
         "2025-11-25",
     )
     .await;
@@ -2689,7 +2689,15 @@ async fn assert_retry_and_failed_follow_up(
     .await;
 
     assert_retry_prompts_for_failed_task(server, cli, agent_tok, agent_id, &failed).await;
-    assert_reverse_retry_order(server, cli, agent_tok, agent_id).await;
+    assert_reverse_retry_order(
+        server,
+        cli,
+        agent_tok,
+        agent_id,
+        Some("**Next:** Newer checkpoint step"),
+    )
+    .await;
+    assert_reverse_retry_order(server, cli, agent_tok, agent_id, None).await;
     assert_bare_retry_and_ambiguous_key(server, cli, agent_tok, agent_id).await;
 }
 
@@ -2698,14 +2706,20 @@ async fn assert_reverse_retry_order(
     cli: &Value,
     agent_tok: &Value,
     agent_id: &str,
+    body: Option<&str>,
 ) {
     let rev = tasks::create(server, agent_tok, "space-a", "Reverse failing").await;
     let rev_id = rev["task_id"].as_str().unwrap();
+    let result = if body.is_some() {
+        "**Next:** Stale result step\n**Open:** Needs staging token"
+    } else {
+        "**Open:** Needs staging token"
+    };
     call_version(
         server,
         agent_tok,
         "update_task",
-        json!({"task_id": rev_id, "result": "**Next:** Stale result step\n**Open:** Needs staging token"}),
+        json!({"task_id": rev_id, "result": result}),
         "2025-11-25",
     )
     .await;
@@ -2714,16 +2728,20 @@ async fn assert_reverse_retry_order(
         server,
         agent_tok,
         "add_checkpoint",
-        json!({"task_id": rev_id, "content": "**Next:** Old reverse step"}),
+        json!({"task_id": rev_id, "headline":"Earlier reverse checkpoint", "body": "**Next:** Old reverse step"}),
         "2025-11-25",
     )
     .await;
     sleep(Duration::from_millis(5)).await;
+    let mut checkpoint = json!({"task_id":rev_id,"headline":"Headline-only fallback"});
+    if let Some(body) = body {
+        checkpoint["body"] = json!(body);
+    }
     call_version(
         server,
         agent_tok,
         "add_checkpoint",
-        json!({"task_id": rev_id, "content": "**Next:** Newer checkpoint step"}),
+        checkpoint,
         "2025-11-25",
     )
     .await;
@@ -2742,10 +2760,21 @@ async fn assert_reverse_retry_order(
             .await
             .unwrap();
     let text = prompt["prompt"].as_str().unwrap();
-    assert!(
-        text.contains("Last next step: Newer checkpoint step"),
-        "{text}"
-    );
+    assert_retry_checkpoint_text(text, body);
+}
+
+fn assert_retry_checkpoint_text(text: &str, body: Option<&str>) {
+    if body.is_some() {
+        assert!(
+            text.contains("Last next step: Newer checkpoint step"),
+            "{text}"
+        );
+    } else {
+        assert!(
+            text.contains("Last next step: Headline-only fallback"),
+            "{text}"
+        );
+    }
     assert!(!text.contains("Stale result step"), "{text}");
     assert!(!text.contains("Old reverse step"), "{text}");
     assert!(

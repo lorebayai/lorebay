@@ -1,6 +1,9 @@
+use serde::Serialize;
 use thiserror::Error;
+use typed_builder::TypedBuilder;
 
 pub const KEYWORD_MAX_CHARACTERS: usize = 200;
+pub const CHECKPOINT_HEADLINE_MAX_CHARACTERS: usize = 200;
 pub const CHECKPOINT_MAX_CHARACTERS: usize = 10_000;
 pub const RESULT_MAX_CHARACTERS: usize = 100_000;
 pub const TITLE_MAX_CHARACTERS: usize = 200;
@@ -10,6 +13,8 @@ pub const TITLE_MAX_CHARACTERS: usize = 200;
 pub enum TaskTextError {
     #[error("Must not be empty.")]
     Empty,
+    #[error("Must be a single line.")]
+    Newline,
     #[error("Must not contain NUL bytes.")]
     NulByte,
     #[error("Must be at most {0} characters.")]
@@ -27,8 +32,31 @@ pub struct TaskResult {
 }
 
 #[derive(Clone, Debug)]
-pub struct CheckpointContent {
+pub struct CheckpointHeadline {
     value: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct CheckpointBody {
+    value: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CheckpointSteps {
+    done: i64,
+    of: i64,
+}
+
+#[derive(Debug, Error)]
+#[error("Steps must satisfy 0 <= done <= of and of >= 1.")]
+pub struct CheckpointStepsError;
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NewCheckpoint {
+    pub headline: CheckpointHeadline,
+    pub body: Option<CheckpointBody>,
+    pub steps: Option<CheckpointSteps>,
 }
 
 #[derive(Clone, Debug)]
@@ -69,18 +97,56 @@ impl From<TaskResult> for String {
     }
 }
 
-impl TryFrom<String> for CheckpointContent {
+impl TryFrom<String> for CheckpointHeadline {
     type Error = TaskTextError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        validate_text(&value, CHECKPOINT_MAX_CHARACTERS)?;
+        validate_text(&value, CHECKPOINT_HEADLINE_MAX_CHARACTERS)?;
+        if value.contains(['\r', '\n']) {
+            return Err(TaskTextError::Newline);
+        }
         Ok(Self { value })
     }
 }
 
-impl From<CheckpointContent> for String {
-    fn from(checkpoint: CheckpointContent) -> Self {
+impl From<CheckpointHeadline> for String {
+    fn from(checkpoint: CheckpointHeadline) -> Self {
         checkpoint.value
+    }
+}
+
+impl TryFrom<String> for CheckpointBody {
+    type Error = TaskTextError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        super::reject_nul(&value, || TaskTextError::NulByte)?;
+        if value.chars().count() > CHECKPOINT_MAX_CHARACTERS {
+            return Err(TaskTextError::TooLong(CHECKPOINT_MAX_CHARACTERS));
+        }
+        Ok(Self { value })
+    }
+}
+
+impl From<CheckpointBody> for String {
+    fn from(body: CheckpointBody) -> Self {
+        body.value
+    }
+}
+
+impl CheckpointSteps {
+    pub fn try_new(done: i64, of: i64) -> Result<Self, CheckpointStepsError> {
+        if done < 0 || of < 1 || done > of {
+            return Err(CheckpointStepsError);
+        }
+        Ok(Self { done, of })
+    }
+
+    pub const fn done(&self) -> i64 {
+        self.done
+    }
+
+    pub const fn of(&self) -> i64 {
+        self.of
     }
 }
 

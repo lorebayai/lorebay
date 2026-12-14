@@ -6,8 +6,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use lorebay_core::{
-    CallTarget, Caller, PageOptions, TaskChanges, TaskFilters, TaskInclude, TaskKeyword,
-    TaskResult, TaskState, TaskStateError, TaskTitle, WriteOperation,
+    CallTarget, Caller, CheckpointBody, CheckpointHeadline, CheckpointSteps, NewCheckpoint,
+    PageOptions, TaskChanges, TaskFilters, TaskInclude, TaskKeyword, TaskResult, TaskState,
+    TaskStateError, TaskTitle, WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -122,6 +123,31 @@ impl Arguments {
             ));
         }
         Ok(None)
+    }
+
+    pub fn checkpoint(&self) -> Result<NewCheckpoint, ToolError> {
+        let headline = CheckpointHeadline::try_from(self.string("headline")?)
+            .map_err(|error| ToolError::task_text("headline", error))?;
+        let body = self
+            .optional_string("body")
+            .map(CheckpointBody::try_from)
+            .transpose()
+            .map_err(|error| ToolError::task_text("body", error))?;
+        let steps = self
+            .values
+            .get("steps")
+            .filter(|steps| !steps.is_null())
+            .map(|steps| {
+                let done = steps["done"].as_i64().ok_or_else(ToolError::internal)?;
+                let of = steps["of"].as_i64().ok_or_else(ToolError::internal)?;
+                CheckpointSteps::try_new(done, of).map_err(ToolError::from)
+            })
+            .transpose()?;
+        Ok(NewCheckpoint {
+            headline,
+            body,
+            steps,
+        })
     }
 
     pub fn changes(&self) -> Result<TaskChanges, ToolError> {
@@ -346,6 +372,10 @@ fn argument_error(name: &str, value: &Value, schema: &Value) -> Option<String> {
         Some("string") => (value.is_string(), "a string"),
         Some("boolean") => (value.is_boolean(), "a boolean"),
         Some("integer") => (value.is_i64() || value.is_u64(), "an integer"),
+        Some("object") => (
+            object_matches(value, schema),
+            "an object with the required fields",
+        ),
         _ => (false, "a valid value"),
     };
     let range_error = integer_error(name, value, schema, nullable);
@@ -376,6 +406,28 @@ fn argument_error(name: &str, value: &Value, schema: &Value) -> Option<String> {
         return Some(format!("`{name}` must be a UUID."));
     }
     None
+}
+
+fn object_matches(value: &Value, schema: &Value) -> bool {
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    let Some(properties) = schema["properties"].as_object() else {
+        return false;
+    };
+    let required = schema["required"].as_array().is_none_or(|required| {
+        required
+            .iter()
+            .filter_map(Value::as_str)
+            .all(|name| object.contains_key(name))
+    });
+    required
+        && object.iter().all(|(name, value)| {
+            properties.get(name).map_or_else(
+                || schema["additionalProperties"] != false,
+                |schema| argument_error(name, value, schema).is_none(),
+            )
+        })
 }
 
 fn integer_error(name: &str, value: &Value, schema: &Value, nullable: bool) -> Option<String> {

@@ -2,8 +2,8 @@ use std::error::Error;
 
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    AgentFileError, AgentFileTextError, KnowledgeError, KnowledgeInputError, PersonRequestError,
-    SpaceError, TaskChangeError, TaskError, TaskTextError,
+    AgentFileError, AgentFileTextError, CheckpointStepsError, KnowledgeError, KnowledgeInputError,
+    PersonRequestError, SpaceError, TaskChangeError, TaskError, TaskTextError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -372,4 +372,10 @@ fn problem_fields(errors: &[lorebay_problem::InvalidField]) -> Vec<Value> {
         .iter()
         .map(|error| json!({"field":error.field,"code":error.code,"detail":error.detail}))
         .collect()
+}
+
+impl From<CheckpointStepsError> for ToolError {
+    fn from(error: CheckpointStepsError) -> Self {
+        Self::validation_field("steps", "invalid", &error.to_string())
+    }
 }

@@ -2,9 +2,9 @@ use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{Value, json};
 
 use lorebay_core::{
-    AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS,
-    KEYWORD_MAX_CHARACTERS, RESULT_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS,
-    TITLE_MAX_CHARACTERS,
+    AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS,
+    CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, KEYWORD_MAX_CHARACTERS,
+    RESULT_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
 
@@ -71,7 +71,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         list_tasks(),
         tool(
             ToolName::GetTask,
-            "Read a task by task_id, including who set its state and when, its result and result_version, and files with each registering agent. Set include_outline for its checkpoints or include_results for result history, newest first with each writer and time. Choose at most one; limit and cursor page that history.",
+            "Read a task by task_id, including latest_checkpoint, who set its state and when, its result and result_version, and files with each registering agent. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), oldest first, or include_results for result history, newest first with each writer and time. Choose at most one; limit and cursor page that history.",
             paged(
                 json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
             ),
@@ -80,9 +80,11 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         ),
         tool(
             ToolName::AddCheckpoint,
-            "Append a nonempty Markdown checkpoint using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, reopen an own-party done one, or create a new task after failed or canceled. Returns the checkpoint time and task title.",
-            json!({"task_id":{"type":"string"}, "content":{"type":"string", "minLength":1, "maxLength":CHECKPOINT_MAX_CHARACTERS}}),
-            &["task_id", "content"],
+            "Append a checkpoint with a required one-line headline and optional body and steps using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, reopen an own-party done one, or create a new task after failed or canceled. Returns outcome done, task_id, key, title and the saved checkpoint.",
+            json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":CHECKPOINT_HEADLINE_MAX_CHARACTERS},
+                "body":{"type":["string","null"],"maxLength":CHECKPOINT_MAX_CHARACTERS},
+                "steps":{"type":["object","null"],"properties":{"done":{"type":"integer","minimum":0,"maximum":i64::MAX},"of":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["done","of"],"additionalProperties":false}}),
+            &["task_id", "headline"],
             false,
         ),
         tool(

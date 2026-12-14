@@ -28,8 +28,8 @@ use super::task_results::{record_result, result_page};
 use super::task_state::{change_state, validate_reason_characters};
 use super::time::now_millis;
 use super::{
-    AgentFile, CallerError, CheckpointContent, TaskFilterError, TaskFilters, TaskKeyword,
-    TaskResult, TaskResultVersion, TaskState, TaskTitle,
+    AgentFile, CallerError, CheckpointSteps, NewCheckpoint, TaskFilterError, TaskFilters,
+    TaskKeyword, TaskResult, TaskResultVersion, TaskState, TaskTitle,
 };
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{space, space_checkpoint as checkpoint, space_task as task};
@@ -40,8 +40,8 @@ use crate::repository::{
     SpaceRepository, TaskAfter, TaskListFilter, TaskRepository,
 };
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind,
-    Write, WriteOperation,
+    AgentIdentity, CallContext, CallOperation, CallTarget, Caller, LibraryState, OperationHandle,
+    TargetKind, Write, WriteOperation,
 };
 
 #[derive(Debug, Error)]
@@ -97,19 +97,29 @@ pub struct CreatedTask {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Checkpoint {
-    pub agent_name: String,
-    pub time: i64,
-    pub agent_id: String,
-    pub content: String,
+    pub id: String,
+    pub at: i64,
+    pub agent: AgentIdentity,
+    pub headline: String,
+    pub body: Option<String>,
+    pub steps: Option<CheckpointSteps>,
+    pub chapter: i64,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct CheckpointAdded {
-    #[serde(skip_serializing)]
-    pub id: String,
-    pub time: i64,
-    pub task_title: String,
+    pub task_id: Secret<String>,
+    pub key: String,
+    pub title: String,
+    pub checkpoint: Checkpoint,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct LatestCheckpoint {
+    pub headline: String,
+    pub at: i64,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -138,6 +148,7 @@ pub struct Task {
     pub started_at: Option<i64>,
     pub ended_at: Option<i64>,
     pub last_activity_at: i64,
+    pub latest_checkpoint: Option<LatestCheckpoint>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -188,6 +199,16 @@ impl TaskChanges {
     }
 }
 
+impl From<task::Model> for CreatedTask {
+    fn from(task: task::Model) -> Self {
+        Self {
+            task_title: task.title,
+            key: format_key(KeyKind::Task, task.number),
+            task_id: Secret::from(encode_task_id(task.random_id)),
+        }
+    }
+}
+
 impl TryFrom<(task::Model, String)> for Task {
     type Error = DbErr;
 
@@ -219,18 +240,42 @@ impl TryFrom<(task::Model, String)> for Task {
             .started_at(task.started_at.map(wire_time))
             .ended_at(task.ended_at.map(wire_time))
             .last_activity_at(wire_time(task.last_activity_at))
+            .latest_checkpoint(
+                task.latest_checkpoint_headline
+                    .zip(task.latest_checkpoint_at)
+                    .map(|(headline, at)| LatestCheckpoint {
+                        headline,
+                        at: wire_time(at),
+                    }),
+            )
             .build())
     }
 }
 
-impl From<(checkpoint::Model, String)> for Checkpoint {
-    fn from((checkpoint, name): (checkpoint::Model, String)) -> Self {
-        Self::builder()
-            .time(wire_time(checkpoint.created_at))
-            .agent_id(checkpoint.agent_id.to_string())
-            .agent_name(name)
-            .content(checkpoint.content)
-            .build()
+impl TryFrom<(checkpoint::Model, String)> for Checkpoint {
+    type Error = DbErr;
+
+    fn try_from((checkpoint, name): (checkpoint::Model, String)) -> Result<Self, Self::Error> {
+        let steps = match (checkpoint.steps_done, checkpoint.steps_of) {
+            (None, None) => None,
+            (Some(done), Some(of)) => Some(
+                CheckpointSteps::try_new(done, of)
+                    .map_err(|error| DbErr::Type(error.to_string()))?,
+            ),
+            _ => return Err(DbErr::Type("Incomplete checkpoint steps".into())),
+        };
+        Ok(Self::builder()
+            .id(checkpoint.id.to_string())
+            .at(wire_time(checkpoint.created_at))
+            .agent(AgentIdentity {
+                id: checkpoint.agent_id.to_string(),
+                name,
+            })
+            .headline(checkpoint.headline)
+            .body(checkpoint.body)
+            .steps(steps)
+            .chapter(checkpoint.chapter)
+            .build())
     }
 }
 
@@ -276,6 +321,7 @@ pub struct TaskSummary {
     pub planner: Option<String>,
     pub planner_agent_id: Option<String>,
     pub last_activity_at: i64,
+    pub latest_checkpoint: Option<LatestCheckpoint>,
 }
 
 impl From<Task> for TaskSummary {
@@ -295,6 +341,7 @@ impl From<Task> for TaskSummary {
             planner: task.planner,
             planner_agent_id: task.planner_agent_id.map(|id| id.to_string()),
             last_activity_at: task.last_activity_at,
+            latest_checkpoint: task.latest_checkpoint,
         }
     }
 }
@@ -321,7 +368,7 @@ pub async fn add_checkpoint(
     write: &mut Write<'_>,
     caller: &Caller,
     target: TaskTarget<'_>,
-    content: CheckpointContent,
+    input: NewCheckpoint,
 ) -> Result<CheckpointAdded, TaskError> {
     write
         .begin_operation(caller, WriteOperation::AddCheckpoint, target.into())
@@ -334,46 +381,52 @@ pub async fn add_checkpoint(
     )
     .await?;
     let transaction = write.transaction();
-    let checkpoints = CheckpointRepository::builder()
-        .connection(transaction)
-        .build();
-    let latest = checkpoints
-        .latest_time(&task.id.to_string())
-        .await?
+    let latest = task
+        .latest_checkpoint_at
         .unwrap_or(task.last_activity_at)
         .max(task.last_activity_at);
+    let next_count = task
+        .checkpoint_count
+        .checked_add(1)
+        .ok_or_else(|| DbErr::Type("Checkpoint count exhausted".into()))?;
+    let chapter = task
+        .checkpoint_count
+        .checked_add(2)
+        .ok_or_else(|| DbErr::Type("Checkpoint chapters exhausted".into()))?;
+    let headline = String::from(input.headline);
     let time = now_millis()?.max(
         wire_time(latest)
             .checked_add(1)
             .ok_or_else(|| DbErr::Type("Checkpoint times exhausted".into()))?,
     );
-    let checkpoint = checkpoints
+    let checkpoint = CheckpointRepository::builder()
+        .connection(transaction)
+        .build()
         .insert(checkpoint::ActiveModel {
             id: Set(primary_key()),
             task_id: Set(task.id),
             agent_id: Set(require_stored_id(caller.agent()?)?),
-            content: Set(content.into()),
+            headline: Set(headline.clone()),
+            body: Set(input.body.map(String::from)),
+            steps_done: Set(input.steps.as_ref().map(CheckpointSteps::done)),
+            steps_of: Set(input.steps.as_ref().map(CheckpointSteps::of)),
+            chapter: Set(chapter),
             created_at: Set(stored_time(time)?),
         })
         .await?;
-    let title = task.title.clone();
-    let space_id = task.space_id;
-    let mut refs = object_refs("checkpoint", checkpoint.id, Some(space_id));
+    let added = checkpoint_added(transaction, &task, checkpoint.clone()).await?;
+    let mut refs = object_refs("checkpoint", checkpoint.id, Some(task.space_id));
     refs.outermost = Some(object_ref("task", task.id));
     let mut task = task.into_active_model();
     task.last_activity_at = Set(stored_time(time)?);
     task.work_recorded = Set(1);
-    TaskRepository::builder()
-        .connection(transaction)
-        .build()
-        .update(task)
-        .await?;
+    task.latest_checkpoint_headline = Set(Some(headline));
+    task.latest_checkpoint_at = Set(Some(stored_time(time)?));
+    task.checkpoint_count = Set(next_count);
+    let tasks = TaskRepository::builder().connection(transaction).build();
+    tasks.update(task).await?;
     write.record(WriteOperation::AddCheckpoint, &caller.tenant_id, vec![refs]);
-    Ok(CheckpointAdded {
-        id: checkpoint.id.to_string(),
-        time,
-        task_title: title,
-    })
+    Ok(added)
 }
 
 pub async fn change_task(
@@ -470,41 +523,6 @@ pub async fn delete_task(
             .map_err(anyhow::Error::from)?;
         }
     }
-    Ok(())
-}
-
-pub async fn delete_checkpoint(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    target: TaskTarget<'_>,
-    time: i64,
-) -> Result<(), TaskError> {
-    write
-        .begin_operation(caller, WriteOperation::DeleteCheckpoint, target.into())
-        .await??;
-    caller.person()?;
-    let task = check_task(
-        write.access(),
-        caller,
-        target.check(TaskAction::DeleteCheckpoint),
-    )
-    .await?;
-    if !valid_wire_time(time) {
-        return Err(TaskError::CheckpointNotFound);
-    }
-    let deleted = CheckpointRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .delete_by_time(&task.id.to_string(), time)
-        .await?;
-    let deleted = deleted.ok_or(TaskError::CheckpointNotFound)?;
-    let mut refs = object_refs("checkpoint", deleted.id, Some(task.space_id));
-    refs.outermost = Some(object_ref("task", task.id));
-    write.record(
-        WriteOperation::DeleteCheckpoint,
-        &caller.tenant_id,
-        vec![refs],
-    );
     Ok(())
 }
 
@@ -796,11 +814,7 @@ pub async fn read_checkpoint(
                     .by_id(&task.id.to_string(), checkpoint_id)
                     .await?
                     .ok_or(TaskError::CheckpointNotFound)?;
-                Ok(CheckpointAdded {
-                    id: checkpoint.id.to_string(),
-                    time: wire_time(checkpoint.created_at),
-                    task_title: task.title,
-                })
+                checkpoint_added(handle.transaction(), &task, checkpoint).await
             },
         )
         .await
@@ -913,6 +927,9 @@ async fn create_new_task(
             state_changed_at: Set(stored_time(now)?),
             waiting_request_id: Set(None),
             work_recorded: Set(0),
+            latest_checkpoint_headline: Set(None),
+            latest_checkpoint_at: Set(None),
+            checkpoint_count: Set(0),
             created_at: Set(stored_time(now)?),
             title: Set(title.into()),
             state: Set(if planned { "planned" } else { "working" }.to_owned()),
@@ -928,11 +945,7 @@ async fn create_new_task(
         &caller.tenant_id,
         vec![object_refs("task", task.id, Some(space_id))],
     );
-    Ok(CreatedTask {
-        task_title: task.title,
-        key: format_key(KeyKind::Task, number),
-        task_id: Secret::from(encode_task_id(task_id)),
-    })
+    Ok(task.into())
 }
 
 fn changed_task(
@@ -1168,6 +1181,21 @@ async fn filter_person_id(
     Ok(person.map(|person| Some(person.id)))
 }
 
+async fn checkpoint_added(
+    transaction: &DatabaseTransaction,
+    task: &task::Model,
+    checkpoint: checkpoint::Model,
+) -> Result<CheckpointAdded, TaskError> {
+    let names = agent_names(transaction, from_ref(&task.space_id)).await?;
+    let name = agent_name(&names, checkpoint.agent_id)?;
+    Ok(CheckpointAdded {
+        task_id: Secret::from(encode_task_id(task.random_id)),
+        key: format_key(KeyKind::Task, task.number),
+        title: task.title.clone(),
+        checkpoint: Checkpoint::try_from((checkpoint, name))?,
+    })
+}
+
 async fn checkpoint_page(
     transaction: &DatabaseTransaction,
     caller: &Caller,
@@ -1222,7 +1250,7 @@ fn checkpoint_records(
                 .into_iter()
                 .map(|row| {
                     let name = agent_name(names, row.agent_id)?;
-                    Ok(Checkpoint::from((row, name)))
+                    Checkpoint::try_from((row, name))
                 })
                 .collect::<Result<Vec<_>, DbErr>>()?,
         )

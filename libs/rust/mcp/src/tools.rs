@@ -1,8 +1,8 @@
 use lorebay_core::{
-    CallTarget, Caller, CheckpointContent, CreatedTask, FileStreams, LibraryState, Page, TaskError,
-    TaskRead, TaskTarget, TaskTitle, Write, WriteOperation, add_checkpoint, change_task,
-    claim_task, create_task, decode_task_id, encode_task_id, get_agent_file_download, list_spaces,
-    list_tasks, plan_task, read_checkpoint, read_task_by_id, release_task,
+    CallTarget, Caller, CreatedTask, FileStreams, LibraryState, Page, TaskError, TaskRead,
+    TaskTarget, TaskTitle, Write, WriteOperation, add_checkpoint, change_task, claim_task,
+    create_task, decode_task_id, encode_task_id, get_agent_file_download, list_spaces, list_tasks,
+    plan_task, read_checkpoint, read_task_by_id, release_task,
 };
 use rmcp::model::CallToolResult;
 use serde::Serialize;
@@ -138,12 +138,11 @@ async fn append(
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
     let task_id = arguments.string("task_id")?;
-    let content = CheckpointContent::try_from(arguments.string("content")?)
-        .map_err(|error| ToolError::task_text("content", error))?;
+    let input = arguments.checkpoint()?;
     let call = arguments.write_call(caller, WriteOperation::AddCheckpoint, target(&task_id));
     let written = write_once(state, call, async |write| {
-        let checkpoint = add_checkpoint(write, caller, target(&task_id), content).await?;
-        let id = record_id(&checkpoint.id)?;
+        let checkpoint = add_checkpoint(write, caller, target(&task_id), input).await?;
+        let id = record_id(&checkpoint.checkpoint.id)?;
         Ok((checkpoint, id))
     })
     .await?;
@@ -151,7 +150,9 @@ async fn append(
         Written::First(checkpoint) => checkpoint,
         Written::Repeated(id) => read_checkpoint(state, caller, &task_id, &id.to_string()).await?,
     };
-    value(checkpoint)
+    let mut response = value(checkpoint)?;
+    response["outcome"] = json!("done");
+    Ok(response)
 }
 
 fn target(task_id: &str) -> TaskTarget<'_> {

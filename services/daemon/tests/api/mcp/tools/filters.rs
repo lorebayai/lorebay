@@ -309,12 +309,13 @@ async fn recover_own_task(server: &Server, person: &Value, agent: &Value, task: 
         server,
         agent,
         "add_checkpoint",
-        json!({"task_id":task["task_id"], "content":"Recovered own task"}),
+        json!({"task_id":task["task_id"], "headline":"Recovered own task"}),
     )
     .await;
-    assert_eq!(checkpoint["task_title"], "Own second");
+    assert_eq!(checkpoint["checkpoint"]["agent"]["id"], author_id);
+    assert_eq!(checkpoint["title"], "Own second");
     assert_eq!(
         with_millis(tasks::outline(server, person, &task_key(2)).await),
-        json!([{"time":checkpoint["time"], "agent_id":author_id,"agent_name":"Research agent", "content":"Recovered own task"}])
+        json!([checkpoint["checkpoint"]])
     );
 }

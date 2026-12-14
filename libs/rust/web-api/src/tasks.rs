@@ -3,11 +3,11 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    AgentFile, AgentFileRole, Checkpoint, CheckpointAdded, CheckpointContent, CreatedTask,
-    NamespaceTaskSummary, SpaceIdentity, TaskChanges, TaskFilters, TaskInclude, TaskKeyword,
-    TaskRead, TaskResult, TaskResultVersion, TaskState, TaskSummary, TaskTarget, TaskTitle,
-    add_checkpoint, change_task, claim_task, create_task, list_namespace_tasks, list_tasks,
-    plan_task, read_outline, read_task,
+    AgentFile, AgentFileRole, Checkpoint, CheckpointAdded, CheckpointSteps, CreatedTask,
+    LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, SpaceIdentity, TaskChanges, TaskFilters,
+    TaskInclude, TaskKeyword, TaskRead, TaskResult, TaskResultVersion, TaskState, TaskSummary,
+    TaskTarget, TaskTextError, TaskTitle, add_checkpoint, change_task, claim_task, create_task,
+    list_namespace_tasks, list_tasks, plan_task, read_outline, read_task,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -20,7 +20,7 @@ use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::pagination::{api_page, page_options};
 use crate::problems::{ApiProblem, text_problem};
-use crate::spaces::SpacePath;
+use crate::spaces::{AgentIdentityResponse, SpacePath};
 use crate::times::{api_time, optional_time};
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -44,7 +44,35 @@ pub(crate) struct CreateTaskRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AddCheckpointRequest {
-    content: String,
+    #[serde(default, deserialize_with = "present_string")]
+    #[schema(required = true, nullable = false)]
+    headline: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    steps: Option<CheckpointStepsRequest>,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CheckpointStepsRequest {
+    done: i64,
+    of: i64,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct CheckpointStepsResponse {
+    done: i64,
+    of: i64,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct LatestCheckpointResponse {
+    headline: String,
+    at: ApiTime,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
@@ -163,6 +191,8 @@ pub(crate) struct TaskSummaryResponse {
     planner_agent_id: Option<String>,
     planner_agent_name: Option<String>,
     last_activity_at: ApiTime,
+    #[schema(required = true)]
+    latest_checkpoint: Option<LatestCheckpointResponse>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -204,17 +234,26 @@ pub(crate) struct TaskResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CheckpointResponse {
-    time: ApiTime,
-    agent_id: String,
-    agent_name: String,
-    content: String,
+    id: String,
+    at: ApiTime,
+    agent: AgentIdentityResponse,
+    headline: String,
+    #[schema(required = true)]
+    body: Option<String>,
+    #[schema(required = true)]
+    steps: Option<CheckpointStepsResponse>,
+    chapter: i64,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CheckpointAddedResponse {
-    time: ApiTime,
-    task_title: String,
+    outcome: &'static str,
+    #[schema(value_type = String)]
+    task_id: Secret<String>,
+    key: String,
+    title: String,
+    checkpoint: CheckpointResponse,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -275,11 +314,47 @@ impl TryFrom<CreateTaskRequest> for TaskTitle {
     }
 }
 
-impl TryFrom<AddCheckpointRequest> for CheckpointContent {
+impl TryFrom<AddCheckpointRequest> for NewCheckpoint {
     type Error = ApiProblem;
 
     fn try_from(request: AddCheckpointRequest) -> Result<Self, Self::Error> {
-        Self::try_from(request.content).map_err(|error| text_problem("content", error))
+        Ok(Self {
+            headline: request
+                .headline
+                .ok_or_else(|| text_problem("headline", TaskTextError::Empty))?
+                .try_into()
+                .map_err(|error| text_problem("headline", error))?,
+            body: request
+                .body
+                .map(TryInto::try_into)
+                .transpose()
+                .map_err(|error| text_problem("body", error))?,
+            steps: request
+                .steps
+                .map(|steps| CheckpointSteps::try_new(steps.done, steps.of))
+                .transpose()
+                .map_err(ApiProblem::from)?,
+        })
+    }
+}
+
+impl From<CheckpointSteps> for CheckpointStepsResponse {
+    fn from(steps: CheckpointSteps) -> Self {
+        Self {
+            done: steps.done(),
+            of: steps.of(),
+        }
+    }
+}
+
+impl TryFrom<LatestCheckpoint> for LatestCheckpointResponse {
+    type Error = ApiProblem;
+
+    fn try_from(checkpoint: LatestCheckpoint) -> Result<Self, Self::Error> {
+        Ok(Self {
+            headline: checkpoint.headline,
+            at: api_time(checkpoint.at)?,
+        })
     }
 }
 
@@ -433,6 +508,7 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .planner_agent_id(task.planner_agent_id)
             .planner_agent_name(task.planner_agent_name)
             .last_activity_at(api_time(task.last_activity_at)?)
+            .latest_checkpoint(task.latest_checkpoint.map(TryInto::try_into).transpose()?)
             .build())
     }
 }
@@ -492,10 +568,18 @@ impl TryFrom<Checkpoint> for CheckpointResponse {
 
     fn try_from(checkpoint: Checkpoint) -> Result<Self, Self::Error> {
         Ok(Self::builder()
-            .time(api_time(checkpoint.time)?)
-            .agent_id(checkpoint.agent_id)
-            .agent_name(checkpoint.agent_name)
-            .content(checkpoint.content)
+            .id(checkpoint.id)
+            .at(api_time(checkpoint.at)?)
+            .agent(
+                AgentIdentityResponse::builder()
+                    .id(checkpoint.agent.id)
+                    .name(checkpoint.agent.name)
+                    .build(),
+            )
+            .headline(checkpoint.headline)
+            .body(checkpoint.body)
+            .steps(checkpoint.steps.map(Into::into))
+            .chapter(checkpoint.chapter)
             .build())
     }
 }
@@ -505,8 +589,11 @@ impl TryFrom<CheckpointAdded> for CheckpointAddedResponse {
 
     fn try_from(checkpoint: CheckpointAdded) -> Result<Self, Self::Error> {
         Ok(Self::builder()
-            .time(api_time(checkpoint.time)?)
-            .task_title(checkpoint.task_title)
+            .outcome("done")
+            .task_id(checkpoint.task_id)
+            .key(checkpoint.key)
+            .title(checkpoint.title)
+            .checkpoint(CheckpointResponse::try_from(checkpoint.checkpoint)?)
             .build())
     }
 }

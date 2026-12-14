@@ -237,6 +237,18 @@ that depends on a crate under `libs/rust/` can observe.
   including nested task histories. `get_knowledge` replaces `read_knowledge`
   in the tool catalog and shipped skill. `list_requests` advertises
   `_meta.ui.resourceUri` for the request card.
+- **Breaking:** Checkpoint writes over HTTP and MCP replace `content` with a
+  required one-line `headline` (up to 200 characters), optional `body`
+  (up to 10,000 characters), and optional `steps` (`done` and `of`, with
+  `0 <= done <= of` and `of >= 1`). Missing or invalid fields return
+  `validation.failed`. HTTP returns `201` with `outcome: "done"`, `task_id`,
+  `key`, `title`, and a nested `checkpoint` containing `id`, `at`, `agent`,
+  `headline`, nullable `body` and `steps`, and `chapter` starting at 2,
+  after Starting chapter 1. Task reads and lists add nullable
+  `latest_checkpoint` with `headline` and `at`; outlines return the
+  structured checkpoints through HTTP, MCP and `lorebay task outline`.
+  Failed-task retry prompts use the latest checkpoint's non-blank body,
+  falling back to that checkpoint's headline.
 - **Breaking:** `list_spaces` orders spaces by name in collated byte order
   with `space.id` tiebreak (`CURSOR_VERSION = 2`), instead of membership
   creation order. Removed `seen_state`, `knowledge_search`, `knowledge_view`,
@@ -777,6 +789,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** Removed `lorebay_core::delete_checkpoint` and
+  `WriteOperation::DeleteCheckpoint`; checkpoints are append-only. Replaced
+  `CheckpointContent` with `NewCheckpoint`, `CheckpointHeadline`,
+  `CheckpointBody` and checked `CheckpointSteps`. `Checkpoint` now exposes
+  `id`, `at`, `agent`, `headline`, `body`, `steps` and `chapter`;
+  `CheckpointAdded` exposes `task_id`, `key`, `title` and `checkpoint`.
+  `Task` and `TaskSummary` add `Option<LatestCheckpoint>`.
 - **Breaking:** `lorebay-server` removes unserved surfaces from Core's release
   table: `home`, `feed`, `activity`, `overview`, `live_view`, `goal_page`,
   `goals_timeline`, `goal_check_forms`, `copy_done_condition`,
