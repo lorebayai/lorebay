@@ -32,13 +32,18 @@ use lorebay_core::{
     create_space_as_owner, create_task, get_space_join_prompt, list_tasks, person_by_id,
     submit_person_request, tenant_slug_availability, tenants_by_id, tenants_by_slug,
 };
-use lorebay_http::{ApiTime, ListenerKind, TargetNamespace};
+use lorebay_database::Backend;
+use lorebay_http::{
+    ApiTime, AttemptLimit, Decision, ListenerKind, MemoryRateLimitStore, RateLimitCapabilities,
+    RateLimitReservation, RateLimitStore, TargetNamespace, TransactionHit,
+};
 use lorebay_storage::{KeyProvider, LocalKeyFile};
 use lorebay_types::{Bases, Clock, Parts, Secret, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement, TransactionTrait};
 use serde_json::{Value, json};
-use tokio::time::sleep;
+use tokio::sync::Notify;
+use tokio::time::{sleep, timeout};
 use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
@@ -3950,7 +3955,14 @@ async fn setup_limit_harness(
     db: &TestDatabase,
     config: Config,
 ) -> Result<(AuthHarness, AuthState, Uuid, Value)> {
-    let mut harness = AuthHarness::new(db).await?;
+    let harness = AuthHarness::new(db).await?;
+    finish_limit_harness(harness, config).await
+}
+
+async fn finish_limit_harness(
+    mut harness: AuthHarness,
+    config: Config,
+) -> Result<(AuthHarness, AuthState, Uuid, Value)> {
     let timers = timers_with_retention(Duration::from_secs(30 * 86_400));
     harness
         .configure_with_timers(config, timers, harness.store.clone(), Vec::new())
@@ -5226,6 +5238,7 @@ async fn rename_and_verify_handoff_replays(
 #[tokio::test]
 async fn sign_in_rate_limit_concurrency_abort_and_cancel_membership_race() -> Result<()> {
     with_database(async |db| verify_aborted_code_write_leaves_start_available(db).await).await?;
+    with_database(async |db| verify_dropped_commit_releases_memory_reservation(db).await).await?;
     with_database(async |db| verify_pg_concurrent_approvals_do_not_deadlock_pool(db).await).await?;
     with_database(async |db| {
         verify_pg_fresh_cancel_validates_locked_link_without_claiming_key(db).await
@@ -5233,34 +5246,110 @@ async fn sign_in_rate_limit_concurrency_abort_and_cancel_membership_race() -> Re
     .await
 }
 
+struct SynchronizedRateLimitStore {
+    inner: Arc<dyn RateLimitStore>,
+    debited: Arc<Notify>,
+    released: Arc<Notify>,
+}
+
+impl RateLimitStore for SynchronizedRateLimitStore {
+    fn capabilities(&self) -> RateLimitCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn check<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Decision>> {
+        self.inner.check(key)
+    }
+
+    fn hit<'a>(
+        &'a self,
+        key: &'a str,
+        window: Duration,
+        limit: &'a AttemptLimit,
+    ) -> BoxFuture<'a, Result<Decision>> {
+        self.inner.hit(key, window, limit)
+    }
+
+    fn hit_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        key: &'a str,
+        window: Duration,
+        limit: &'a AttemptLimit,
+    ) -> Option<BoxFuture<'a, Result<TransactionHit>>> {
+        let inner = self
+            .inner
+            .hit_in_transaction(transaction, key, window, limit)?;
+        let debited = Arc::clone(&self.debited);
+        Some(Box::pin(async move {
+            let hit = inner.await?;
+            debited.notify_one();
+            Ok(hit)
+        }))
+    }
+
+    fn release_reservation<'a>(
+        &'a self,
+        reservation: RateLimitReservation,
+    ) -> BoxFuture<'a, Result<()>> {
+        let inner = self.inner.release_reservation(reservation);
+        let released = Arc::clone(&self.released);
+        Box::pin(async move {
+            let outcome = inner.await;
+            released.notify_one();
+            outcome
+        })
+    }
+
+    fn reset<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>> {
+        self.inner.reset(key)
+    }
+}
+
+enum CommitFailureHook {
+    Install,
+    Remove,
+}
+
+async fn install_oauth_code_commit_failure(db: &TestDatabase) -> Result<()> {
+    configure_oauth_code_commit_failure(db, CommitFailureHook::Install).await
+}
+
+async fn remove_oauth_code_commit_failure(db: &TestDatabase) -> Result<()> {
+    configure_oauth_code_commit_failure(db, CommitFailureHook::Remove).await
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "sea-query has no deferred-FK trigger DDL for testing commit-time failures"
 )]
-async fn set_oauth_code_commit_failure(db: &TestDatabase, install: bool) -> Result<()> {
+async fn configure_oauth_code_commit_failure(
+    db: &TestDatabase,
+    action: CommitFailureHook,
+) -> Result<()> {
     let conn = db
         .observer
         .as_ref()
         .unwrap_or_else(|| db.database.connection());
     let backend = conn.get_database_backend();
-    let stmts: Vec<&str> = match (install, backend) {
-        (true, DbBackend::Sqlite) => vec![
+    let stmts: Vec<&str> = match (action, backend) {
+        (CommitFailureHook::Install, DbBackend::Sqlite) => vec![
             "CREATE TABLE test_commit_parent (id INTEGER PRIMARY KEY)",
             "CREATE TABLE test_commit_guard (parent_id INTEGER NOT NULL REFERENCES test_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)",
             "CREATE TRIGGER test_fail_commit_on_oauth_code AFTER INSERT ON oauth_code BEGIN INSERT INTO test_commit_guard (parent_id) VALUES (999); END",
         ],
-        (true, DbBackend::Postgres) => vec![
+        (CommitFailureHook::Install, DbBackend::Postgres) => vec![
             "CREATE TABLE test_commit_parent (id INTEGER PRIMARY KEY)",
             "CREATE TABLE test_commit_guard (parent_id INTEGER NOT NULL REFERENCES test_commit_parent(id) DEFERRABLE INITIALLY DEFERRED)",
             "CREATE FUNCTION test_fail_commit_on_oauth_code() RETURNS trigger AS $$ BEGIN INSERT INTO test_commit_guard (parent_id) VALUES (999); RETURN NEW; END; $$ LANGUAGE plpgsql",
             "CREATE TRIGGER test_fail_commit_on_oauth_code AFTER INSERT ON oauth_code FOR EACH ROW EXECUTE FUNCTION test_fail_commit_on_oauth_code()",
         ],
-        (false, DbBackend::Sqlite) => vec![
+        (CommitFailureHook::Remove, DbBackend::Sqlite) => vec![
             "DROP TRIGGER IF EXISTS test_fail_commit_on_oauth_code",
             "DROP TABLE IF EXISTS test_commit_guard",
             "DROP TABLE IF EXISTS test_commit_parent",
         ],
-        (false, DbBackend::Postgres) => vec![
+        (CommitFailureHook::Remove, DbBackend::Postgres) => vec![
             "DROP TRIGGER IF EXISTS test_fail_commit_on_oauth_code ON oauth_code",
             "DROP FUNCTION IF EXISTS test_fail_commit_on_oauth_code()",
             "DROP TABLE IF EXISTS test_commit_guard",
@@ -5275,13 +5364,44 @@ async fn set_oauth_code_commit_failure(db: &TestDatabase, install: bool) -> Resu
     Ok(())
 }
 
+async fn assert_retried_start_uses_last_slot(
+    auth: &AuthState,
+    tok: &str,
+    request: &Value,
+    key: &str,
+    next_client: &str,
+) -> Result<()> {
+    let retried = decide_json(
+        auth,
+        ("org-a", tok),
+        json!({"request": request, "decision": "connect", "posts": false}),
+        Some(key),
+        StatusCode::CREATED,
+    )
+    .await?;
+    assert!(code_from_redirect(&retried).is_ok());
+    let next = register_named_client(auth, next_client).await?;
+    let next_input = auth_input_for(auth, "org-a", &next);
+    read_sign_in_request(auth, tok, &next_input).await?;
+    let limited = decide_json(
+        auth,
+        ("org-a", tok),
+        json!({"request": next_input, "decision": "connect", "posts": false}),
+        None,
+        StatusCode::TOO_MANY_REQUESTS,
+    )
+    .await?;
+    assert_eq!(limited["code"], "agent_sign_in.too_many_connects");
+    Ok(())
+}
+
 async fn verify_aborted_code_write_leaves_start_available(db: &TestDatabase) -> Result<()> {
     let (_harness, auth, _org_b, browser) = setup_limit_harness(db, cap_rate_config(10, 1)).await?;
     let tok = token(&browser)?.to_owned();
     let c1 = register_named_client(&auth, "AbortCommit").await?;
     let i1 = auth_input_for(&auth, "org-a", &c1);
     read_sign_in_request(&auth, &tok, &i1).await?;
-    set_oauth_code_commit_failure(db, true).await?;
+    install_oauth_code_commit_failure(db).await?;
     let key = Uuid::now_v7().to_string();
     decide_json(
         &auth,
@@ -5291,29 +5411,58 @@ async fn verify_aborted_code_write_leaves_start_available(db: &TestDatabase) -> 
         StatusCode::INTERNAL_SERVER_ERROR,
     )
     .await?;
-    set_oauth_code_commit_failure(db, false).await?;
-    let retried = decide_json(
-        &auth,
-        ("org-a", &tok),
-        json!({"request": i1, "decision": "connect", "posts": false}),
-        Some(&key),
-        StatusCode::CREATED,
-    )
-    .await?;
-    assert!(code_from_redirect(&retried).is_ok());
-    let c2 = register_named_client(&auth, "AbortNext").await?;
-    let i2 = auth_input_for(&auth, "org-a", &c2);
-    read_sign_in_request(&auth, &tok, &i2).await?;
-    let limited = decide_json(
-        &auth,
-        ("org-a", &tok),
-        json!({"request": i2, "decision": "connect", "posts": false}),
-        None,
-        StatusCode::TOO_MANY_REQUESTS,
-    )
-    .await?;
-    assert_eq!(limited["code"], "agent_sign_in.too_many_connects");
-    Ok(())
+    remove_oauth_code_commit_failure(db).await?;
+    assert_retried_start_uses_last_slot(&auth, &tok, &i1, &key, "AbortNext").await
+}
+
+async fn verify_dropped_commit_releases_memory_reservation(db: &TestDatabase) -> Result<()> {
+    if db.database.backend() != Backend::Sqlite {
+        return Ok(());
+    }
+    let mut harness = AuthHarness::new(db).await?;
+    let debited = Arc::new(Notify::new());
+    let released = Arc::new(Notify::new());
+    let spy: Arc<dyn RateLimitStore> = Arc::new(SynchronizedRateLimitStore {
+        inner: Arc::new(MemoryRateLimitStore::new(harness.clock.clone())),
+        debited: Arc::clone(&debited),
+        released: Arc::clone(&released),
+    });
+    harness.set_rate_limits(spy)?;
+    let (_harness, auth, _org_b, browser) =
+        finish_limit_harness(harness, cap_rate_config(10, 1)).await?;
+    let tok = token(&browser)?.to_owned();
+    let c1 = register_named_client(&auth, "DropCommit").await?;
+    let i1 = auth_input_for(&auth, "org-a", &c1);
+    read_sign_in_request(&auth, &tok, &i1).await?;
+    install_oauth_code_commit_failure(db).await?;
+
+    let key = Uuid::now_v7().to_string();
+    {
+        let debited_wait = debited.notified();
+        tokio::pin!(debited_wait);
+        let request_fut = post_sign_in_decision(
+            &auth,
+            "org-a",
+            &tok,
+            json!({"request": i1, "decision": "connect", "posts": false}),
+            Some(&key),
+        );
+        tokio::pin!(request_fut);
+        tokio::select! {
+            biased;
+            () = &mut debited_wait => {}
+            response = &mut request_fut => {
+                let response = response?;
+                anyhow::bail!("request finished before rate-limit debit: {}", response.status());
+            }
+        }
+    }
+
+    timeout(Duration::from_secs(5), released.notified())
+        .await
+        .context("dropped request failed to release rate-limit reservation")?;
+    remove_oauth_code_commit_failure(db).await?;
+    assert_retried_start_uses_last_slot(&auth, &tok, &i1, &key, "DropNext").await
 }
 
 async fn verify_pg_concurrent_approvals_do_not_deadlock_pool(db: &TestDatabase) -> Result<()> {

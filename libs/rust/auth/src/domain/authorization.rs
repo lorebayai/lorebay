@@ -2,7 +2,9 @@ use chrono::{DateTime, Utc};
 use std::net::IpAddr;
 use std::num::NonZeroU32;
 use std::slice;
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::task::spawn;
 use uuid::Uuid;
 
 use lorebay_core::{Person, Tenant, TenantError, VendorMark, tenants_by_id};
@@ -195,16 +197,7 @@ pub(crate) async fn decide_authorization(
     .await;
     match outcome {
         Ok((result, reservation)) => {
-            if let Err(error) = state.database.commit_write(transaction).await {
-                if let Some(reservation) = reservation {
-                    let _ = state
-                        .identity
-                        .rate_limits
-                        .release_reservation(reservation)
-                        .await;
-                }
-                return Err(error.into());
-            }
+            commit_authorization_write(state, transaction, reservation).await?;
             Ok(result)
         }
         Err(error) => {
@@ -212,6 +205,29 @@ pub(crate) async fn decide_authorization(
             Err(error)
         }
     }
+}
+
+async fn commit_authorization_write(
+    state: &AuthState,
+    transaction: DatabaseTransaction,
+    reservation: Option<RateLimitReservation>,
+) -> Result<(), AuthorizationError> {
+    let Some(reservation) = reservation else {
+        return Ok(state.database.commit_write(transaction).await?);
+    };
+    let database = state.database.clone();
+    let rate_limits = Arc::clone(&state.identity.rate_limits);
+    // Commit and release share one spawned task so dropping the request future cannot leak a debit.
+    let commit = spawn(async move {
+        let outcome = database.commit_write(transaction).await;
+        if outcome.is_err() {
+            let _ = rate_limits.release_reservation(reservation).await;
+        }
+        outcome
+    })
+    .await
+    .map_err(|error| AuthorizationError::Internal(error.into()))?;
+    Ok(commit?)
 }
 
 async fn require_locked_linked_person(

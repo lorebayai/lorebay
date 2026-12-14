@@ -565,6 +565,12 @@ impl AuthHarness {
             .await
     }
 
+    pub fn set_rate_limits(&mut self, store: Arc<dyn RateLimitStore>) -> Result<()> {
+        let parts = Arc::get_mut(&mut self.parts).context("harness parts already shared")?;
+        parts.insert(store);
+        Ok(())
+    }
+
     pub async fn configure_with_timers(
         &mut self,
         config: Config,
