@@ -7,10 +7,9 @@ jobs, consumers, notifications, purges, migrations and surfaces, then calls
 `run()` to bind the role listeners until SIGINT or SIGTERM. It drains
 connections and jobs for at most ten seconds before closing the database.
 It also holds `OrgDirectory`, its default, Core's release table and create
-migration.
-`build().await?` opens stores, migrates, loads identity and constructs library,
-auth and Web API states, returning the
-Public router without binding listeners. Both entry points insert absent
+migration. `build().await?` opens stores, migrates, loads identity and
+constructs library, auth and Web API states, returning the Public router
+without binding listeners. Both entry points insert absent
 `server_setting` defaults: unlimited quotas, everyone as creators and admins
 as ownerless takers; existing values and timestamps survive restarts. It adds
 health, readiness, discovery, OpenAPI and problem fallback routes. With `org.bootstrap`
@@ -98,3 +97,4 @@ before method/media checks. Signed routes first read within body limits,
 then check the signature, returning its 401 as is. Unsigned 501 precedes
 body checks after bearer verification. `internal_only` requires `apply_problems`
 and `Listener::Internal`, and cannot be surfaced. Health stays ungated.
+Internal sign-in, CLI sign-in and consent routes omit `exit_code`, 501 included.
