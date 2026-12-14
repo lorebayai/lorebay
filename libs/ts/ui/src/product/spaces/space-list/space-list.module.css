@@ -323,6 +323,7 @@ button.rowButton:focus-visible {
   color: var(--color-on-surface-muted);
   inline-size: var(--space-icon-sm);
   block-size: var(--space-icon-sm);
+  scale: var(--inline-direction-sign) 1;
 }
 .rowControls {
   display: flex;

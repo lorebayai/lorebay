@@ -1,6 +1,5 @@
 import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
-import type { z } from "zod";
 
 import { getLink } from "../../api/keys";
 import { getNamespace } from "../../api/namespaces";
@@ -10,20 +9,16 @@ import {
   getKnowledge,
   getNamespaceRequest,
   getRequest,
-  getSpace,
   getTask,
 } from "../../api/objects";
 import { matchRoute, routePath, routes } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
-import { call, WebApiError } from "../../server/caller";
+import { call } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
-import {
-  AccountStoreUnreachable,
-  endSessionOnRefusal,
-  requireViewer,
-} from "../../server/session";
+import { requireViewer } from "../../server/session";
+import { readSpace } from "../../server/space";
 import {
   LinkNoticeView,
   type LinkNoticeViewProps,
@@ -38,9 +33,10 @@ import { requestNotice as noticeForRequest } from "../../tables/request-notice";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { readCheckFile, readFilePath } from "./notice-files";
 import { namespaceNotice } from "./notice-namespace";
+import { guardedRead } from "./read-guard";
 
 type Scope = { namespace: string; space: string };
-type SpaceRead = z.output<typeof getSpace.answer>;
+type SpaceRead = Awaited<ReturnType<typeof readSpace>>;
 type RouteMatch = NonNullable<ReturnType<typeof matchRoute>>;
 type Notice = Partial<
   Pick<LinkNoticeViewProps, "object" | "decide" | "change" | "join" | "address">
@@ -77,7 +73,7 @@ async function currentSpace(
   scope: Scope,
   query: URLSearchParams,
 ): Promise<SpaceRead> {
-  const space = await call(getSpace, scope);
+  const space = await readSpace(scope.namespace, scope.space);
   if (space.slug !== scope.space) {
     const target = webAddress(
       host.bases,
@@ -280,11 +276,13 @@ async function shortNotice(
       object: {
         kind: "suggestion",
         key: link.key,
-        space: link.space?.name ?? (await call(getSpace, scope)).name,
+        space:
+          link.space?.name ??
+          (await readSpace(scope.namespace, scope.space)).name,
       },
     };
   }
-  const space = await call(getSpace, scope);
+  const space = await readSpace(scope.namespace, scope.space);
   if (link.kind === "space") return spaceNotice(scope.namespace, space);
   // A link the server explains may name a version that's gone, so the object is read as it is now.
   const read = link.notice ? new URLSearchParams() : query;
@@ -367,14 +365,6 @@ async function resolveNotice(
   }
 }
 
-function isOutage(error: unknown): boolean {
-  return (
-    error instanceof AccountStoreUnreachable ||
-    (error instanceof WebApiError &&
-      (error.kind !== "problem" || error.status >= 500 || error.status === 429))
-  );
-}
-
 export default async function LinkNoticePage() {
   const address = await requestAddress();
   const parsed = new URL(address, host.bases.web);
@@ -386,7 +376,7 @@ export default async function LinkNoticePage() {
     parsed.pathname + parsed.search,
     new URL(host.bases.web).origin,
   );
-  const page = await (async () => {
+  const page = await guardedRead(address, async () => {
     await requireViewer(address);
     const access = await gate(match.id);
     const namespace = frame === "shell" ? await pageNamespace() : undefined;
@@ -398,22 +388,7 @@ export default async function LinkNoticePage() {
             parsed.searchParams,
             access.kind === "open" && audience === "space_lead",
           );
-    return { kind: "ready" as const, namespace, notice };
-  })().catch((error: unknown) => {
-    endSessionOnRefusal(error, address);
-    if (
-      error instanceof WebApiError &&
-      error.kind === "problem" &&
-      (error.code === "not_found.generic" ||
-        error.code === "validation.failed" ||
-        error.status === 403)
-    )
-      notFound();
-    if (!isOutage(error)) throw error;
-    return {
-      kind: "failed" as const,
-      detail: error instanceof WebApiError ? error.detail : undefined,
-    };
+    return { namespace, notice };
   });
   if (page.kind === "failed")
     return (
@@ -424,14 +399,13 @@ export default async function LinkNoticePage() {
         retryHref={full.href}
       />
     );
+  const { namespace, notice } = page.value;
   return (
     <>
-      {page.namespace && (
-        <DrawnNamespace id={page.namespace.id} address={address} />
-      )}
+      {namespace && <DrawnNamespace id={namespace.id} address={address} />}
       <LinkNoticeView
-        {...page.notice}
-        address={page.notice.address ?? full.href}
+        {...notice}
+        address={notice.address ?? full.href}
         frame={frame}
       />
     </>
