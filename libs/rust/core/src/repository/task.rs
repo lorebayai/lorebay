@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, LikeExpr, LockType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -77,6 +78,9 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         agents: &[Uuid],
         spaces: &[Uuid],
     ) -> Result<Vec<Model>, DbErr> {
+        if agents.is_empty() || spaces.is_empty() {
+            return Ok(Vec::new());
+        }
         Entity::find()
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
             .filter(
@@ -87,6 +91,29 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .filter(Column::State.is_in(["planned", "working", "waiting"]))
             .order_by_asc(Column::SpaceId)
             .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn ended_for_agents(
+        &self,
+        agents: &[Uuid],
+        spaces: &[Uuid],
+    ) -> Result<Vec<(Uuid, Option<Uuid>, String, Option<DateTimeWithTimeZone>)>, DbErr> {
+        if agents.is_empty() || spaces.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::AgentId, Column::State, Column::EndedAt])
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(
+                Condition::any()
+                    .add(Column::AgentId.is_in(agents.iter().copied()))
+                    .add(Column::Holder.is_in(agents.iter().copied())),
+            )
+            .filter(Column::EndedAt.is_not_null())
+            .into_tuple()
             .all(self.connection)
             .await
     }

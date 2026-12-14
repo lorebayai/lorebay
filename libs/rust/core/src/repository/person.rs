@@ -6,6 +6,7 @@ use sea_orm::{
     QueryOrder, QuerySelect, Select,
 };
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::domain::stored::stored_id;
 use crate::entity::space_person::{ActiveModel, Column, Entity, Model};
@@ -77,15 +78,13 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
     }
 
     pub async fn by_ids(&self, tenant: &str, ids: &[String]) -> Result<Vec<Model>, DbErr> {
+        let parsed: HashSet<Uuid> = ids.iter().filter_map(|id| stored_id(id)).collect();
+        if parsed.is_empty() {
+            return Ok(Vec::new());
+        }
         Entity::find()
             .filter(Column::TenantId.eq(stored_id(tenant)))
-            .filter(
-                Column::Id.is_in(
-                    ids.iter()
-                        .filter_map(|id| stored_id(id))
-                        .collect::<HashSet<_>>(),
-                ),
-            )
+            .filter(Column::Id.is_in(parsed))
             .all(self.connection)
             .await
     }

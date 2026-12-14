@@ -4,6 +4,7 @@ pub use agent_departure_notice::*;
 pub use agent_file_input::*;
 pub use agent_file_stores::*;
 pub use agent_files::*;
+pub use agent_list::*;
 pub use agent_members::*;
 pub use agent_space_access::*;
 pub use id::{decode_task_id, encode_task_id};
@@ -146,6 +147,7 @@ pub(super) fn reject_nul<E>(value: &str, error: impl FnOnce() -> E) -> Result<()
 mod agent_file_input;
 mod agent_file_stores;
 mod agent_files;
+mod agent_list;
 pub(crate) mod id;
 pub(crate) mod key;
 mod knowledge;

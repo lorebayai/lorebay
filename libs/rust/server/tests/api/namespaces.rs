@@ -272,6 +272,7 @@ async fn assert_openapi(address: SocketAddr) {
     assert_device_openapi(&document);
     assert_join_prompt_openapi(&document);
     assert_spaces_openapi(&document);
+    assert_agents_list_openapi(&document);
     let public_response = request(address, "GET", "/v1/openapi.json", "").await;
     assert!(
         public_response.starts_with("HTTP/1.1 200"),
@@ -379,6 +380,89 @@ fn assert_space_nested_openapi(schemas: &Value) {
                 .as_array()
                 .unwrap()
                 .contains(&json!(field))
+        );
+    }
+}
+
+fn assert_agents_list_openapi(document: &Value) {
+    let operation = &document["paths"]["/v1/namespaces/{namespace}/agents"]["get"];
+    let parameters = operation["parameters"].as_array().unwrap();
+    for name in [
+        "namespace",
+        "limit",
+        "cursor",
+        "all",
+        "sponsor",
+        "status",
+        "connection",
+        "vendor",
+        "space",
+        "q",
+        "sort",
+    ] {
+        assert!(
+            parameters.iter().any(|parameter| parameter["name"] == name),
+            "missing parameter {name}: {parameters:?}"
+        );
+    }
+    for array_param in ["status", "connection", "vendor", "space"] {
+        let param = parameters
+            .iter()
+            .find(|parameter| parameter["name"] == array_param)
+            .unwrap();
+        assert_eq!(param["style"], "form", "{param}");
+        assert_eq!(param["explode"], true, "{param}");
+    }
+    assert_eq!(
+        operation["responses"]["403"]["description"],
+        "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule"
+    );
+    assert_eq!(
+        operation["responses"]["422"]["description"],
+        "validation.failed"
+    );
+    assert_agents_list_schemas(document, operation);
+}
+
+fn assert_agents_list_schemas(document: &Value, operation: &Value) {
+    let page = resolve_schema(
+        document,
+        &operation["responses"]["200"]["content"]["application/json"]["schema"],
+    );
+    for field in ["items", "next_cursor"] {
+        assert!(page["required"].as_array().unwrap().contains(&json!(field)));
+    }
+    assert!(page["properties"]["counts"].is_object());
+    assert!(page["properties"]["total"].is_object());
+    let item = resolve_schema(document, &page["properties"]["items"]["items"]);
+    for field in [
+        "id",
+        "name",
+        "state",
+        "status",
+        "connection",
+        "spaces",
+        "private_spaces",
+        "current_task",
+        "last_task_at",
+        "joined_at",
+        "awaiting_first_space",
+        "sponsor",
+        "vendor",
+        "sign_ins",
+    ] {
+        assert!(
+            item["required"].as_array().unwrap().contains(&json!(field)),
+            "missing required {field}: {item}"
+        );
+    }
+    for conditional in ["sponsor_name", "last_used_at"] {
+        assert!(item["properties"][conditional].is_object());
+        assert!(
+            !item["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(conditional))
         );
     }
 }

@@ -16,6 +16,14 @@ that depends on a crate under `libs/rust/` can observe.
   `namespace` (`id` and `slug`), `about` (`summary` or `null` when empty),
   `counts` (`people`, `agents`, `by_role`, `tasks`, `knowledge`, `files`), and
   `created_at`.
+- `GET /v1/namespaces/{namespace}/agents` adds `status`, `connection`,
+  `vendor`, `space`, `q`, `sort` (`attention` and `name`), `all`, and
+  `sponsor` parameters (`manage_agents` required for `all` and `sponsor`),
+  per-agent `status`, `connection`, visible `spaces`, `private_spaces`,
+  `current_task`, `last_task_at`, `joined_at`, `awaiting_first_space`,
+  `all`-only `sponsor_name` and `last_used_at`, and first-page `counts` and
+  `total` over live agents in scope. `figures` is removed from the default
+  release surface table.
 - **Breaking:** Agent records include `disconnected`, with who disconnected
   the agent, why and when. An ended link between an agent and a connection
   keeps who ended the link after the agent comes back through another
@@ -713,6 +721,11 @@ that depends on a crate under `libs/rust/` can observe.
   `list_spaces` and `MembershipPage` (`read_agent_session_start_spaces` keeps
   its signature), and replaces `MembershipPosition.joined_at` with
   `space_name: &str`.
+- `lorebay-core` adds `load_agent_list_facts`, `AgentListFactsRequest`,
+  `AgentListFacts`, `AgentListItemFacts`, `AgentSpacesSummary`,
+  `AgentTaskSummary`, `AgentSpaceMembership`, `AgentCurrentTaskFacts`, and
+  `AgentListError` for batched read-snapshot agent list facts under the
+  `list_agents` caller policy.
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`
   and `lorebay_jobs::jobs`. `lorebay-auth` adds `agent_sign_in_limit` and
   `agent_sign_in_rate_limit` to `Config`, adds `retention` (`30d` default) to

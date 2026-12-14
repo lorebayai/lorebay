@@ -1,11 +1,18 @@
 use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 use std::time::{Duration, SystemTime};
 
-use lorebay_core::{Page, PageOptions};
+use chrono::DateTime;
+
+use lorebay_core::{
+    AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts, CallerError, Page,
+    PageOptions, Refusal, RefusalKind, SpaceRole, TenantError, VENDORS, load_agent_list_facts,
+};
 use lorebay_http::ApiTime;
 use lorebay_types::{
-    CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, encode_keyset_cursor, unix_millis,
+    CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, encode_keyset_cursor, sha256_hex,
+    unix_millis,
 };
 use sea_orm::{DatabaseTransaction, DbErr, TransactionTrait};
 use serde::Serialize;
@@ -29,10 +36,274 @@ pub(crate) enum AgentError {
     Caller(#[from] PersonCallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
     #[error("Invalid cursor")]
     InvalidCursor,
+    #[error("{detail}")]
+    InvalidFilter { field: &'static str, detail: String },
+    #[error(transparent)]
+    LibraryCaller(#[from] CallerError),
     #[error("Not found")]
     NotFound,
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
+}
+
+impl From<AgentListError> for AgentError {
+    fn from(error: AgentListError) -> Self {
+        match error {
+            AgentListError::Caller(error) => Self::LibraryCaller(error),
+            AgentListError::Database(error) => Self::Database(error),
+            AgentListError::Internal(error) => Self::Internal(error),
+            AgentListError::InvalidFilter { field, detail } => {
+                Self::InvalidFilter { field, detail }
+            }
+            AgentListError::Tenant(error) => Self::Tenant(error),
+            error => Self::Internal(error.into()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AgentStatus {
+    Blocked,
+    Failed,
+    Idle,
+    Quiet,
+    WaitingOn,
+    WaitingOnYou,
+    Working,
+}
+
+impl AgentStatus {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Blocked => "blocked",
+            Self::Failed => "failed",
+            Self::Idle => "idle",
+            Self::Quiet => "quiet",
+            Self::WaitingOn => "waiting_on",
+            Self::WaitingOnYou => "waiting_on_you",
+            Self::Working => "working",
+        }
+    }
+}
+
+impl TryFrom<&str> for AgentStatus {
+    type Error = ();
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "blocked" => Ok(Self::Blocked),
+            "failed" => Ok(Self::Failed),
+            "idle" => Ok(Self::Idle),
+            "quiet" => Ok(Self::Quiet),
+            "waiting_on" => Ok(Self::WaitingOn),
+            "waiting_on_you" => Ok(Self::WaitingOnYou),
+            "working" => Ok(Self::Working),
+            _ => Err(()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AgentConnection {
+    Connected,
+    Disconnected,
+    NeedsSignIn,
+    ReadsOnly,
+    Unused,
+    WaitingForOk,
+}
+
+impl AgentConnection {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Connected => "connected",
+            Self::Disconnected => "disconnected",
+            Self::NeedsSignIn => "needs_sign_in",
+            Self::ReadsOnly => "reads_only",
+            Self::Unused => "unused",
+            Self::WaitingForOk => "waiting_for_ok",
+        }
+    }
+}
+
+impl TryFrom<&str> for AgentConnection {
+    type Error = ();
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "connected" => Ok(Self::Connected),
+            "disconnected" => Ok(Self::Disconnected),
+            "needs_sign_in" => Ok(Self::NeedsSignIn),
+            "reads_only" => Ok(Self::ReadsOnly),
+            "unused" => Ok(Self::Unused),
+            "waiting_for_ok" => Ok(Self::WaitingForOk),
+            _ => Err(()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AgentSort {
+    #[default]
+    Attention,
+    Name,
+}
+
+impl AgentSort {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Attention => "attention",
+            Self::Name => "name",
+        }
+    }
+}
+
+impl TryFrom<&str> for AgentSort {
+    type Error = ();
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "attention" => Ok(Self::Attention),
+            "name" => Ok(Self::Name),
+            _ => Err(()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum AgentSpaceRole {
+    Admin,
+    Contributor,
+    Owner,
+    Viewer,
+}
+
+impl From<SpaceRole> for AgentSpaceRole {
+    fn from(role: SpaceRole) -> Self {
+        match role {
+            SpaceRole::Admin => Self::Admin,
+            SpaceRole::Contributor => Self::Contributor,
+            SpaceRole::Owner => Self::Owner,
+            SpaceRole::Viewer => Self::Viewer,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentSpace {
+    pub id: String,
+    pub slug: String,
+    pub name: String,
+    pub role: AgentSpaceRole,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentTaskSpace {
+    pub id: String,
+    pub slug: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentCurrentTask {
+    pub task_id: String,
+    pub key: String,
+    pub space: AgentTaskSpace,
+}
+
+#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentStatusCounts {
+    pub waiting_on_you: u64,
+    pub failed: u64,
+    pub quiet: u64,
+    pub waiting_on: u64,
+    pub blocked: u64,
+    pub working: u64,
+    pub idle: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentCounts {
+    pub status: AgentStatusCounts,
+    pub vendor: BTreeMap<String, u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub sponsor: Option<BTreeMap<String, u64>>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentListPage {
+    pub items: Vec<ListedAgent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub counts: Option<AgentCounts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub total: Option<u64>,
+    #[schema(required = true)]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentListOptions {
+    pub page: PageOptions,
+    pub all: bool,
+    pub sponsor: Option<String>,
+    pub status: Vec<String>,
+    pub connection: Vec<String>,
+    pub vendor: Vec<String>,
+    pub space: Vec<String>,
+    pub q: Option<String>,
+    pub sort: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ListedAgent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub notice: Option<String>,
+    pub id: String,
+    pub name: String,
+    pub state: String,
+    pub status: AgentStatus,
+    pub connection: AgentConnection,
+    #[schema(required = true)]
+    pub disconnected: Option<Ending>,
+    pub sponsor: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub sponsor_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub last_used_at: Option<ApiTime>,
+    pub vendor: AgentVendor,
+    pub spaces: Vec<AgentSpace>,
+    pub private_spaces: u64,
+    #[schema(required = true)]
+    pub current_task: Option<AgentCurrentTask>,
+    #[schema(required = true)]
+    pub last_task_at: Option<ApiTime>,
+    pub joined_at: ApiTime,
+    pub awaiting_first_space: bool,
+    #[schema(required = true)]
+    pub refusal: Option<String>,
+    pub sign_ins: Vec<AgentSignIn>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -236,68 +507,391 @@ pub async fn live_agent_tools(
     Ok(tools)
 }
 
+struct ParsedListOptions {
+    all: bool,
+    sponsor: Option<String>,
+    statuses: Vec<AgentStatus>,
+    connections: Vec<AgentConnection>,
+    vendors: Vec<String>,
+    spaces: Vec<String>,
+    q: Option<String>,
+    sort: AgentSort,
+}
+
+struct ProjectedCandidate {
+    item: ListedAgent,
+    disconnected: bool,
+    band: u8,
+    name_key: String,
+    id: Uuid,
+    sponsor_id: Uuid,
+    vendor_code: Option<String>,
+    active_space_ids: Vec<Uuid>,
+}
+
 pub(crate) async fn list(
     state: &AuthState,
     caller: &VerifiedCaller,
-    options: PageOptions,
-) -> Result<Page<Agent>, AgentError> {
+    options: AgentListOptions,
+    (can_manage, tenant_name): (bool, &str),
+) -> Result<AgentListPage, AgentError> {
     let person = caller.person()?;
-    let transaction = state.database.connection().begin().await?;
-    let tenant = require_stored_id(&person.tenant_id)?;
-    let sponsor = require_stored_id(&person.person_id)?;
-    let binding = CursorBinding::builder()
-        .list(format!("agents:{}", person.tenant_id))
-        .caller(person.account_id.clone())
-        .version(3_u16)
-        .build();
-    let after = decode_agent_cursor(&binding, options.cursor.as_deref())?;
+    if (options.all || options.sponsor.is_some()) && !can_manage {
+        return Err(CallerError::Refused(
+            Refusal::builder()
+                .kind(RefusalKind::Rule)
+                .code("access.role_not_allowed")
+                .sentence(format!(
+                    "Only Owners and Admins of {tenant_name} read every agent."
+                ))
+                .build(),
+        )
+        .into());
+    }
+    let parsed = parse_list_options(options.clone())?;
     let time = projection_time(state)?;
     let cutoff = time.0.saturating_sub(30 * 24 * 60 * 60 * 1000);
-    let limit = options.page_size.min(MAX_AGENT_PAGE_LIMIT);
-    let mut agents = AgentRepository::builder()
-        .connection(&transaction)
-        .build()
-        .in_sponsor(tenant, sponsor)
-        .await?
+    let sign_in_cutoff = retention_cutoff(state)?;
+    let tenant = require_stored_id(&person.tenant_id)?;
+    let sponsor = require_stored_id(&person.person_id)?;
+    let (candidates, auth_facts) = load_auth_candidates(
+        state,
+        (tenant, sponsor),
+        (parsed.all, cutoff, sign_in_cutoff),
+    )
+    .await?;
+    let core_facts = load_core_facts(
+        state,
+        caller,
+        &candidates,
+        parsed.all,
+        (parsed.sponsor.clone(), parsed.spaces.clone()),
+    )
+    .await?;
+    let binding = list_cursor_binding(&person.tenant_id, &person.account_id, &parsed, &core_facts)?;
+    let after = decode_agent_cursor(&binding, options.page.cursor.as_deref())?;
+    let limit = options.page.page_size.min(MAX_AGENT_PAGE_LIMIT);
+    let projected = build_projected_candidates(
+        candidates,
+        &auth_facts,
+        &core_facts,
+        time,
+        (parsed.all, parsed.sort),
+    )?;
+    let (counts, total) = if options.page.cursor.is_none() {
+        let (counts, total) = compute_live_counts(&projected, parsed.all);
+        (Some(counts), Some(total))
+    } else {
+        (None, None)
+    };
+    let (items, next_cursor) =
+        filter_sort_and_paginate(projected, (&parsed, &core_facts), (after, limit, &binding))?;
+    Ok(AgentListPage {
+        items,
+        counts,
+        total,
+        next_cursor,
+    })
+}
+
+fn parse_list_options(options: AgentListOptions) -> Result<ParsedListOptions, AgentError> {
+    if !options.all && options.sponsor.is_some() {
+        return Err(invalid_filter("sponsor", "Send `all=true` with `sponsor`."));
+    }
+    let statuses = parse_enum_filters(&options.status, "status", "Choose a valid status.")?;
+    let connections = parse_enum_filters(
+        &options.connection,
+        "connection",
+        "Choose a valid connection.",
+    )?;
+    let mut vendors = options.vendor;
+    for vendor in &vendors {
+        if !VENDORS.iter().any(|spec| spec.code == vendor) {
+            return Err(invalid_filter("vendor", "Choose a valid vendor."));
+        }
+    }
+    vendors.sort();
+    vendors.dedup();
+    let sort = options
+        .sort
+        .as_deref()
+        .map(|raw| {
+            AgentSort::try_from(raw)
+                .map_err(|()| invalid_filter("sort", "Send `attention` or `name`."))
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let q = parse_query_text(options.q)?;
+    Ok(ParsedListOptions {
+        all: options.all,
+        sponsor: options.sponsor,
+        statuses,
+        connections,
+        vendors,
+        spaces: options.space,
+        q,
+        sort,
+    })
+}
+
+fn parse_enum_filters<T: Ord + for<'a> TryFrom<&'a str>>(
+    values: &[String],
+    field: &'static str,
+    detail: &str,
+) -> Result<Vec<T>, AgentError> {
+    let mut parsed = values
+        .iter()
+        .map(|raw| T::try_from(raw.as_str()).map_err(|_| invalid_filter(field, detail)))
+        .collect::<Result<Vec<_>, _>>()?;
+    parsed.sort();
+    parsed.dedup();
+    Ok(parsed)
+}
+
+fn parse_query_text(q: Option<String>) -> Result<Option<String>, AgentError> {
+    let Some(raw) = q else {
+        return Ok(None);
+    };
+    if raw.contains('\0') {
+        return Err(invalid_filter(
+            "q",
+            "Search text must not contain NUL bytes.",
+        ));
+    }
+    let trimmed = raw.trim();
+    Ok((!trimmed.is_empty()).then(|| trimmed.to_lowercase()))
+}
+
+fn invalid_filter(field: &'static str, detail: &str) -> AgentError {
+    AgentError::InvalidFilter {
+        field,
+        detail: detail.to_owned(),
+    }
+}
+
+async fn load_auth_candidates(
+    state: &AuthState,
+    (tenant, sponsor): (Uuid, Uuid),
+    (all, cutoff, sign_in_cutoff): (bool, i64, i64),
+) -> Result<(Vec<agent::Model>, AgentFacts), AgentError> {
+    let transaction = state.database.connection().begin().await?;
+    let repo = AgentRepository::builder().connection(&transaction).build();
+    let rows = if all {
+        repo.in_tenant(tenant).await?
+    } else {
+        repo.in_sponsor(tenant, sponsor).await?
+    };
+    let candidates: Vec<agent::Model> = rows
         .into_iter()
         .filter(|agent| {
             agent
                 .disconnected_at
                 .is_none_or(|at| wire_time(at) >= cutoff)
         })
-        .filter(|agent| {
-            after.as_ref().is_none_or(|after| {
-                (agent.disconnected_at.is_some(), &agent.name_key, agent.id)
-                    > (after.0, &after.1, after.2)
-            })
-        })
-        .collect::<Vec<_>>();
-    agents.sort_by(|a, b| agent_sort_key(a).cmp(&agent_sort_key(b)));
-    let more = agents.len() as u64 > limit;
-    agents.truncate(limit as usize);
-    let next_cursor = agents
-        .last()
-        .filter(|_| more)
-        .map(|agent| encode_agent_cursor(&binding, agent))
-        .transpose()?;
-    let sign_in_cutoff = retention_cutoff(state)?;
-    let facts = facts_for_agents(&transaction, tenant, &agents, sign_in_cutoff).await?;
-    let items = agents
-        .into_iter()
-        .map(|agent| project_agent(agent, &facts, time))
-        .collect::<Result<Vec<_>, DbErr>>()?;
+        .collect();
+    let facts = facts_for_agents(&transaction, tenant, &candidates, sign_in_cutoff).await?;
     transaction.commit().await?;
-    Ok(Page { items, next_cursor })
+    Ok((candidates, facts))
 }
 
-fn agent_sort_key(agent: &agent::Model) -> (bool, &str, Uuid) {
-    (agent.disconnected_at.is_some(), &agent.name_key, agent.id)
+async fn load_core_facts(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    candidates: &[agent::Model],
+    all: bool,
+    (sponsor_filter, space_filters): (Option<String>, Vec<String>),
+) -> Result<AgentListFacts, AgentError> {
+    let agent_ids: Vec<Uuid> = candidates.iter().map(|agent| agent.id).collect();
+    let sponsor_ids = if all {
+        let mut ids: Vec<Uuid> = candidates
+            .iter()
+            .map(|agent| agent.sponsor_person_id)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    } else {
+        Vec::new()
+    };
+    let facts = load_agent_list_facts(
+        &state.library,
+        &caller.library_caller(),
+        AgentListFactsRequest::builder()
+            .agent_ids(agent_ids)
+            .sponsor_ids(sponsor_ids)
+            .sponsor_filter(sponsor_filter)
+            .space_filters(space_filters)
+            .build(),
+    )
+    .await?;
+    Ok(facts)
+}
+
+fn list_cursor_binding(
+    tenant_id: &str,
+    account_id: &str,
+    parsed: &ParsedListOptions,
+    core_facts: &AgentListFacts,
+) -> Result<CursorBinding, DbErr> {
+    let status_keys: Vec<&str> = parsed.statuses.iter().map(|s| s.as_str()).collect();
+    let connection_keys: Vec<&str> = parsed.connections.iter().map(|c| c.as_str()).collect();
+    let scope = serde_json::to_string(&(
+        parsed.all,
+        core_facts.resolved_sponsor,
+        status_keys,
+        connection_keys,
+        &parsed.vendors,
+        &core_facts.resolved_space_ids,
+        &parsed.q,
+        parsed.sort.as_str(),
+    ))
+    .map_err(|error| DbErr::Custom(error.to_string()))?;
+    Ok(CursorBinding::builder()
+        .list(format!("agents:{tenant_id}:{}", sha256_hex(&scope)))
+        .caller(account_id.to_owned())
+        .version(4_u16)
+        .build())
+}
+
+fn build_projected_candidates(
+    candidates: Vec<agent::Model>,
+    auth_facts: &AgentFacts,
+    core_facts: &AgentListFacts,
+    time: (i64, i64),
+    (all, sort): (bool, AgentSort),
+) -> Result<Vec<ProjectedCandidate>, DbErr> {
+    let empty_core = AgentListItemFacts::default();
+    candidates
+        .into_iter()
+        .map(|agent| {
+            let core = core_facts.agents.get(&agent.id).unwrap_or(&empty_core);
+            project_listed_agent(
+                agent,
+                auth_facts,
+                (core, &core_facts.sponsors),
+                time,
+                (all, sort),
+            )
+        })
+        .collect()
+}
+
+fn compute_live_counts(projected: &[ProjectedCandidate], all: bool) -> (AgentCounts, u64) {
+    let mut status = AgentStatusCounts::default();
+    let mut vendor: BTreeMap<String, u64> = BTreeMap::new();
+    let mut sponsor: BTreeMap<String, u64> = BTreeMap::new();
+    let mut total = 0_u64;
+    for entry in projected {
+        if entry.disconnected {
+            continue;
+        }
+        total += 1;
+        match entry.item.status {
+            AgentStatus::WaitingOnYou => status.waiting_on_you += 1,
+            AgentStatus::Failed => status.failed += 1,
+            AgentStatus::Quiet => status.quiet += 1,
+            AgentStatus::WaitingOn => status.waiting_on += 1,
+            AgentStatus::Blocked => status.blocked += 1,
+            AgentStatus::Working => status.working += 1,
+            AgentStatus::Idle => status.idle += 1,
+        }
+        if let Some(code) = &entry.vendor_code {
+            *vendor.entry(code.clone()).or_insert(0) += 1;
+        }
+        if all {
+            *sponsor.entry(entry.item.sponsor.clone()).or_insert(0) += 1;
+        }
+    }
+    (
+        AgentCounts {
+            status,
+            vendor,
+            sponsor: all.then_some(sponsor),
+        },
+        total,
+    )
+}
+
+type AgentCursorKey = (bool, u8, String, Uuid);
+
+fn filter_sort_and_paginate(
+    projected: Vec<ProjectedCandidate>,
+    (parsed, core_facts): (&ParsedListOptions, &AgentListFacts),
+    (after, limit, binding): (Option<AgentCursorKey>, u64, &CursorBinding),
+) -> Result<(Vec<ListedAgent>, Option<String>), DbErr> {
+    let mut filtered: Vec<ProjectedCandidate> = projected
+        .into_iter()
+        .filter(|entry| matches_filters(entry, parsed, core_facts))
+        .collect();
+    filtered.sort_by(|a, b| {
+        (a.disconnected, a.band, &a.name_key, a.id).cmp(&(
+            b.disconnected,
+            b.band,
+            &b.name_key,
+            b.id,
+        ))
+    });
+    if let Some(after) = after {
+        filtered.retain(|entry| {
+            (entry.disconnected, entry.band, &entry.name_key, entry.id)
+                > (after.0, after.1, &after.2, after.3)
+        });
+    }
+    let more = filtered.len() as u64 > limit;
+    filtered.truncate(limit as usize);
+    let next_cursor = filtered
+        .last()
+        .filter(|_| more)
+        .map(|entry| encode_agent_cursor(binding, entry))
+        .transpose()?;
+    let items = filtered.into_iter().map(|entry| entry.item).collect();
+    Ok((items, next_cursor))
+}
+
+fn matches_filters(
+    entry: &ProjectedCandidate,
+    parsed: &ParsedListOptions,
+    core_facts: &AgentListFacts,
+) -> bool {
+    if let Some(sponsor_id) = core_facts.resolved_sponsor
+        && entry.sponsor_id != sponsor_id
+    {
+        return false;
+    }
+    if !parsed.statuses.is_empty() && !parsed.statuses.contains(&entry.item.status) {
+        return false;
+    }
+    if !parsed.connections.is_empty() && !parsed.connections.contains(&entry.item.connection) {
+        return false;
+    }
+    if !parsed.vendors.is_empty()
+        && !entry
+            .vendor_code
+            .as_ref()
+            .is_some_and(|code| parsed.vendors.contains(code))
+    {
+        return false;
+    }
+    if !core_facts.resolved_space_ids.is_empty()
+        && !entry
+            .active_space_ids
+            .iter()
+            .any(|space_id| core_facts.resolved_space_ids.contains(space_id))
+    {
+        return false;
+    }
+    if let Some(q) = &parsed.q
+        && !entry.name_key.contains(q)
+    {
+        return false;
+    }
+    true
 }
 
 fn decode_agent_cursor(
     binding: &CursorBinding,
     cursor: Option<&str>,
-) -> Result<Option<(bool, String, Uuid)>, AgentError> {
+) -> Result<Option<AgentCursorKey>, AgentError> {
     let Some(cursor) = cursor else {
         return Ok(None);
     };
@@ -305,19 +899,22 @@ fn decode_agent_cursor(
     let SortKey::Text(payload) = position.sort_key else {
         return Err(AgentError::InvalidCursor);
     };
-    let (disconnected, name_key) =
-        serde_json::from_str::<(bool, String)>(&payload).map_err(|_| AgentError::InvalidCursor)?;
-    Ok(Some((disconnected, name_key, position.id)))
+    let (disconnected, band, name_key) = serde_json::from_str::<(bool, u8, String)>(&payload)
+        .map_err(|_| AgentError::InvalidCursor)?;
+    Ok(Some((disconnected, band, name_key, position.id)))
 }
 
-fn encode_agent_cursor(binding: &CursorBinding, agent: &agent::Model) -> Result<String, DbErr> {
-    let payload = serde_json::to_string(&(agent.disconnected_at.is_some(), &agent.name_key))
+fn encode_agent_cursor(
+    binding: &CursorBinding,
+    entry: &ProjectedCandidate,
+) -> Result<String, DbErr> {
+    let payload = serde_json::to_string(&(entry.disconnected, entry.band, &entry.name_key))
         .map_err(|error| DbErr::Custom(error.to_string()))?;
     Ok(encode_keyset_cursor(
         binding,
         &KeysetPosition::builder()
             .sort_key(SortKey::Text(payload))
-            .id(agent.id)
+            .id(entry.id)
             .build(),
     ))
 }
@@ -479,11 +1076,29 @@ fn carried_names(facts: &AgentFacts, connection: Uuid) -> Vec<CarriedAgent> {
         .collect()
 }
 
-fn project_agent(
-    agent: agent::Model,
+struct AgentBase {
+    sign_ins: Vec<AgentSignIn>,
+    usable: bool,
+    all_live_unused: bool,
+    state: String,
+    disconnected: Option<Ending>,
+    vendor: AgentVendor,
+}
+
+fn is_live_connection(row: &agent_sign_in::Model, now: i64) -> bool {
+    row.ended_at.is_none() && wire_time(row.refresh_expires_at) > now
+}
+
+fn is_unused_connection(row: &agent_sign_in::Model, (now, unused): (i64, i64)) -> bool {
+    let last_used = wire_time(row.last_used_at.unwrap_or(row.created_at));
+    now.saturating_sub(last_used) >= unused
+}
+
+fn build_agent_base(
+    agent: &agent::Model,
     facts: &AgentFacts,
     time: (i64, i64),
-) -> Result<Agent, DbErr> {
+) -> Result<AgentBase, DbErr> {
     let sign_ins = facts
         .connections
         .iter()
@@ -497,15 +1112,21 @@ fn project_agent(
             project_connection(row, client.as_ref(), carried_names(facts, row.id), time)
         })
         .collect::<Result<Vec<_>, DbErr>>()?;
-    let usable = facts.connections.iter().any(|(row, _)| {
-        row.ended_at.is_none()
-            && wire_time(row.refresh_expires_at) > time.0
-            && facts.links.iter().any(|link| {
-                link.agent_id == agent.id
-                    && link.agent_sign_in_id == row.id
-                    && link.ended_at.is_none()
-            })
-    });
+    let live_rows: Vec<&agent_sign_in::Model> = facts
+        .connections
+        .iter()
+        .filter(|(row, _)| {
+            is_live_connection(row, time.0)
+                && facts.links.iter().any(|link| {
+                    link.agent_id == agent.id
+                        && link.agent_sign_in_id == row.id
+                        && link.ended_at.is_none()
+                })
+        })
+        .map(|(row, _)| row)
+        .collect();
+    let usable = !live_rows.is_empty();
+    let all_live_unused = usable && live_rows.iter().all(|row| is_unused_connection(row, time));
     let state = if agent.disconnected_at.is_some() {
         "disconnected"
     } else if agent.refusal_code.is_some() {
@@ -515,34 +1136,196 @@ fn project_agent(
     } else {
         "needs-sign-in"
     };
+    let disconnected = agent
+        .disconnected_at
+        .zip(agent.disconnect_cause.clone())
+        .map(|(at, reason)| Ending {
+            at: ApiTime(at.with_timezone(&chrono::Utc)),
+            reason,
+            actor: agent.disconnected_by.map(|id| id.to_string()),
+        });
+    let vendor = AgentVendor {
+        code: agent.vendor_code.clone(),
+        name: agent.vendor_name.clone(),
+    };
+    Ok(AgentBase {
+        sign_ins,
+        usable,
+        all_live_unused,
+        state: state.into(),
+        disconnected,
+        vendor,
+    })
+}
+
+fn project_agent(
+    agent: agent::Model,
+    facts: &AgentFacts,
+    time: (i64, i64),
+) -> Result<Agent, DbErr> {
+    let base = build_agent_base(&agent, facts, time)?;
     Ok(Agent {
         notice: None,
         id: agent.id.to_string(),
         name: agent.name,
-        state: state.into(),
-        disconnected: agent
-            .disconnected_at
-            .zip(agent.disconnect_cause)
-            .map(|(at, reason)| Ending {
-                at: ApiTime(at.with_timezone(&chrono::Utc)),
-                reason,
-                actor: agent.disconnected_by.map(|id| id.to_string()),
-            }),
+        state: base.state,
+        disconnected: base.disconnected,
         sponsor: agent.sponsor_person_id.to_string(),
-        vendor: AgentVendor {
-            code: agent.vendor_code,
-            name: agent.vendor_name,
-        },
+        vendor: base.vendor,
         refusal: agent.refusal_detail,
-        sign_ins,
+        sign_ins: base.sign_ins,
     })
+}
+
+fn project_listed_agent(
+    agent: agent::Model,
+    auth_facts: &AgentFacts,
+    (core, sponsors): (&AgentListItemFacts, &HashMap<Uuid, String>),
+    time: (i64, i64),
+    (all, sort): (bool, AgentSort),
+) -> Result<ProjectedCandidate, DbErr> {
+    let base = build_agent_base(&agent, auth_facts, time)?;
+    let disconnected = agent.disconnected_at.is_some();
+    let status = derive_status(core);
+    let connection = derive_connection(disconnected, &base, core);
+    let band = sort_band(sort, disconnected, status);
+    let sponsor_name = all.then(|| {
+        sponsors
+            .get(&agent.sponsor_person_id)
+            .cloned()
+            .unwrap_or_default()
+    });
+    let last_used_at = all
+        .then(|| base.sign_ins.iter().filter_map(|s| s.last_used_at).max())
+        .flatten();
+    let last_task_at = map_last_task_at(core.tasks.last_ended_at)?;
+    let spaces = map_agent_spaces(core);
+    let current_task = map_current_task(core);
+    let item = ListedAgent {
+        notice: None,
+        id: agent.id.to_string(),
+        name: agent.name,
+        state: base.state,
+        status,
+        connection,
+        disconnected: base.disconnected,
+        sponsor: agent.sponsor_person_id.to_string(),
+        sponsor_name,
+        last_used_at,
+        vendor: base.vendor,
+        spaces,
+        private_spaces: core.spaces.private_count,
+        current_task,
+        last_task_at,
+        joined_at: ApiTime(agent.created_at.with_timezone(&chrono::Utc)),
+        awaiting_first_space: false,
+        refusal: agent.refusal_detail,
+        sign_ins: base.sign_ins,
+    };
+    Ok(ProjectedCandidate {
+        item,
+        disconnected,
+        band,
+        name_key: agent.name_key,
+        id: agent.id,
+        sponsor_id: agent.sponsor_person_id,
+        vendor_code: agent.vendor_code,
+        active_space_ids: core.spaces.active_ids.clone(),
+    })
+}
+
+fn map_last_task_at(last_ended_at: Option<i64>) -> Result<Option<ApiTime>, DbErr> {
+    last_ended_at
+        .map(|millis| {
+            DateTime::from_timestamp_millis(millis)
+                .map(ApiTime)
+                .ok_or_else(|| DbErr::Type(format!("Invalid ended_at millis: {millis}")))
+        })
+        .transpose()
+}
+
+fn map_agent_spaces(core: &AgentListItemFacts) -> Vec<AgentSpace> {
+    core.spaces
+        .visible
+        .iter()
+        .map(|space| AgentSpace {
+            id: space.id.clone(),
+            slug: space.slug.clone(),
+            name: space.name.clone(),
+            role: space.role.into(),
+        })
+        .collect()
+}
+
+fn map_current_task(core: &AgentListItemFacts) -> Option<AgentCurrentTask> {
+    core.tasks.current.as_ref().map(|task| AgentCurrentTask {
+        task_id: task.task_id.clone(),
+        key: task.key.clone(),
+        space: AgentTaskSpace {
+            id: task.space_id.clone(),
+            slug: task.space_slug.clone(),
+            name: task.space_name.clone(),
+        },
+    })
+}
+
+fn derive_status(core: &AgentListItemFacts) -> AgentStatus {
+    if core.waiting_on_you {
+        AgentStatus::WaitingOnYou
+    } else if core.tasks.latest_failed {
+        AgentStatus::Failed
+    } else if core.waiting_on {
+        AgentStatus::WaitingOn
+    } else if core.tasks.active {
+        AgentStatus::Working
+    } else {
+        AgentStatus::Idle
+    }
+}
+
+fn derive_connection(
+    disconnected: bool,
+    base: &AgentBase,
+    core: &AgentListItemFacts,
+) -> AgentConnection {
+    if disconnected {
+        AgentConnection::Disconnected
+    } else if core.spaces.active_ids.is_empty() && core.pending_join_approval {
+        AgentConnection::WaitingForOk
+    } else if !base.usable {
+        AgentConnection::NeedsSignIn
+    } else if base.all_live_unused {
+        AgentConnection::Unused
+    } else if core.spaces.reads_only {
+        AgentConnection::ReadsOnly
+    } else {
+        AgentConnection::Connected
+    }
+}
+
+fn sort_band(sort: AgentSort, disconnected: bool, status: AgentStatus) -> u8 {
+    match sort {
+        AgentSort::Attention => {
+            if disconnected {
+                4
+            } else {
+                match status {
+                    AgentStatus::WaitingOnYou => 0,
+                    AgentStatus::Failed | AgentStatus::Quiet => 1,
+                    AgentStatus::Working | AgentStatus::WaitingOn | AgentStatus::Blocked => 2,
+                    AgentStatus::Idle => 3,
+                }
+            }
+        }
+        AgentSort::Name => u8::from(disconnected),
+    }
 }
 
 fn project_connection(
     row: &agent_sign_in::Model,
     client: Option<&oauth_client::Model>,
     agents: Vec<CarriedAgent>,
-    (now, unused): (i64, i64),
+    time: (i64, i64),
 ) -> Result<AgentSignIn, DbErr> {
     let client = client.ok_or_else(|| DbErr::Type("Missing retained OAuth client".into()))?;
     let ending = row
@@ -553,10 +1336,9 @@ fn project_connection(
             reason: reason.clone(),
             actor: row.end_actor_id.map(|id| id.to_string()),
         });
-    let last_used = wire_time(row.last_used_at.unwrap_or(row.created_at));
-    let state = if row.ended_at.is_some() || wire_time(row.refresh_expires_at) <= now {
+    let state = if !is_live_connection(row, time.0) {
         "disconnected"
-    } else if now.saturating_sub(last_used) >= unused {
+    } else if is_unused_connection(row, time) {
         "unused"
     } else {
         "live"

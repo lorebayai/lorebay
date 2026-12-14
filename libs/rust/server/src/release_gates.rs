@@ -80,7 +80,6 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("search_by_name"), true),
     (Surface("comments"), true),
     (Surface("pins"), true),
-    (Surface("figures"), true),
     (Surface("target_readings"), true),
     (Surface("returned_failed"), true),
     (Surface("space_pages"), true),

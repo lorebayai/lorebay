@@ -45,6 +45,14 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
             .all(self.connection)
             .await
     }
+    pub async fn in_tenant(&self, tenant: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .order_by_asc(Column::NameKey)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
     pub async fn by_ids(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         self.query_by_ids(tenant, ids, false).await
     }
