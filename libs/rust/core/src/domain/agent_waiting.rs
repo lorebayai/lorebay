@@ -1,0 +1,296 @@
+use std::collections::BTreeSet;
+use std::iter::once;
+use std::slice::from_ref;
+
+use sea_orm::DatabaseTransaction;
+use serde::Serialize;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::repository::{PersonRepository, SpaceReach, WaitingRequestRepository, WaitingSelection};
+use crate::{
+    CallContext, CallTarget, Caller, CallerError, LibrarySettings, LibraryState, OperationHandle,
+    ServerWordPlace, ServerWordsInput,
+};
+
+use super::agent_space_access::agent_memberships;
+use super::person_request_list::{RequestProjectionMode, project_requests};
+use super::waiting_requests::check_waiting_person;
+use super::{
+    PersonRequestError, PersonRequestListItem, SpaceAccessError, WaitingRequestOrder,
+    WaitingRequestView, space_address, tenants_by_id,
+};
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentWaiting {
+    pub text: String,
+    pub items: Vec<WaitingRequest>,
+    pub more: u64,
+    pub elsewhere: u64,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct WaitingRequest {
+    pub request_id: String,
+    pub address: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request: Option<PersonRequestListItem>,
+}
+
+/// Reads what waits on the agent's sponsor, with details only from policy-allowed spaces.
+pub async fn read_agent_waiting(
+    state: &LibraryState,
+    caller: &Caller,
+    generic: bool,
+) -> Result<AgentWaiting, PersonRequestError> {
+    state
+        .run_read(
+            caller,
+            "get_session_start",
+            CallTarget::None,
+            async |handle| {
+                check_waiting_person(handle, caller).await?;
+                let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
+                let allowed = readable_spaces(state, handle.transaction(), caller).await?;
+                let (requests, readable, elsewhere) =
+                    waiting_requests(handle, caller, &allowed).await?;
+                if readable == 0 && elsewhere == 0 {
+                    return Ok(AgentWaiting {
+                        text: String::new(),
+                        items: Vec::new(),
+                        more: 0,
+                        elsewhere: 0,
+                    });
+                }
+                let settings = state.settings();
+                let input =
+                    waiting_words_input(settings, handle.transaction(), caller, &agent.name)
+                        .await?;
+                let tail = settings
+                    .server_words
+                    .render(ServerWordPlace::InboxTail, &input);
+                let candidates = requests
+                    .into_iter()
+                    .map(|request| worded_request(request, &input, generic));
+                fill_waiting(candidates, readable, elsewhere, &agent.name, tail)
+            },
+        )
+        .await
+}
+
+const WAITING_TEXT_LIMIT: usize = 2000;
+const WAITING_PAGE_LIMIT: u64 = 100;
+
+async fn readable_spaces(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<Vec<Uuid>, PersonRequestError> {
+    let active: BTreeSet<_> = agent_memberships(transaction, caller)
+        .await?
+        .into_iter()
+        .filter(|membership| membership.state == "active")
+        .map(|membership| membership.space_id)
+        .collect();
+    let mut allowed = Vec::new();
+    for id in active {
+        let space_id = id.to_string();
+        if matches!(
+            state
+                .allow_caller_policy(
+                    transaction,
+                    &CallContext {
+                        caller,
+                        operation: "get_session_start".into(),
+                        target: CallTarget::Space(&space_id),
+                    },
+                )
+                .await,
+            Ok(Ok(()))
+        ) {
+            allowed.push(id);
+        }
+    }
+    Ok(allowed)
+}
+
+async fn waiting_requests(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    allowed: &[Uuid],
+) -> Result<(Vec<PersonRequestListItem>, u64, u64), PersonRequestError> {
+    let repository = WaitingRequestRepository::builder()
+        .connection(handle.transaction())
+        .tenant(caller.tenant_id.as_str())
+        .person(caller.person_id())
+        .build();
+    let outside = WaitingSelection {
+        reach: (!allowed.is_empty()).then_some(SpaceReach::Outside(allowed)),
+        ..Default::default()
+    };
+    let (elsewhere, _) = repository.head(&outside).await?;
+    if allowed.is_empty() {
+        return Ok((Vec::new(), 0, elsewhere));
+    }
+    let inside = WaitingSelection {
+        reach: Some(SpaceReach::Inside(allowed)),
+        ..Default::default()
+    };
+    // 100 request lines never fit in 2,000 characters.
+    let rows = repository
+        .page(
+            &inside,
+            (WaitingRequestView::Waiting, WaitingRequestOrder::Oldest),
+            None,
+            WAITING_PAGE_LIMIT,
+        )
+        .await?;
+    let (readable, _) = repository.head(&inside).await?;
+    let requests = project_requests(handle, caller, &rows, RequestProjectionMode::Summary).await?;
+    Ok((requests, readable, elsewhere))
+}
+
+async fn waiting_words_input(
+    settings: &LibrarySettings,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    agent: &str,
+) -> Result<ServerWordsInput, PersonRequestError> {
+    let sponsor = PersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(&caller.tenant_id, caller.person_id())
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let tenant = tenants_by_id(transaction, from_ref(&caller.tenant_id))
+        .await
+        .map_err(SpaceAccessError::from)?
+        .remove(&caller.tenant_id)
+        .ok_or(PersonRequestError::NotFound)?;
+    Ok(ServerWordsInput::builder()
+        .sponsor(sponsor.name)
+        .agent(agent)
+        .host(settings.web_base.trim_end_matches('/'))
+        .namespace(tenant.slug)
+        .inbox_released(settings.inbox_released)
+        .build())
+}
+
+fn worded_request(
+    item: PersonRequestListItem,
+    words: &ServerWordsInput,
+    generic: bool,
+) -> (WaitingRequest, String) {
+    let address = format!(
+        "{}/requests/{}",
+        space_address(&words.host, &words.namespace, &item.space.slug),
+        item.key
+    );
+    let line = if generic {
+        format!("A request is waiting · open in Lorebay: {address}")
+    } else {
+        let asker = item.requester_agent_name.as_ref().map_or_else(
+            || item.requested_by.clone(),
+            |agent| format!("{agent} for {}", item.requested_by),
+        );
+        let blocking = if item.blocking { " · blocking" } else { "" };
+        format!(
+            "{} · {} · asked by {asker}{blocking} · {address} · {}",
+            item.space.name, item.verb, item.key
+        )
+    };
+    (
+        WaitingRequest {
+            request_id: item.id.clone(),
+            address,
+            request: (!generic).then_some(item),
+        },
+        line,
+    )
+}
+
+fn fill_waiting(
+    candidates: impl IntoIterator<Item = (WaitingRequest, String)>,
+    readable: u64,
+    elsewhere: u64,
+    agent: &str,
+    tail: String,
+) -> Result<AgentWaiting, PersonRequestError> {
+    let mut tail = if tail.is_empty() {
+        tail
+    } else {
+        format!(" {tail}")
+    };
+    if closing_lines(readable, elsewhere, agent, &tail)
+        .join("\n")
+        .chars()
+        .count()
+        >= WAITING_TEXT_LIMIT
+    {
+        tail.clear();
+    }
+    let count = if readable == 1 {
+        "1 request waits on you:".into()
+    } else {
+        format!("{readable} requests wait on you:")
+    };
+    let mut lines = vec![count];
+    let mut items = Vec::new();
+    let mut more = readable;
+    for (item, line) in candidates {
+        let Some(remaining) = more.checked_sub(1) else {
+            break;
+        };
+        let closing = closing_lines(remaining, elsewhere, agent, &tail);
+        let candidate = lines
+            .iter()
+            .chain(once(&line))
+            .chain(&closing)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        if candidate.chars().count() >= WAITING_TEXT_LIMIT {
+            break;
+        }
+        lines.push(line);
+        items.push(item);
+        more = remaining;
+    }
+    if items.is_empty() {
+        lines.clear();
+    }
+    lines.extend(closing_lines(more, elsewhere, agent, &tail));
+    let text = lines.join("\n");
+    if text.chars().count() >= WAITING_TEXT_LIMIT {
+        return Err(
+            anyhow::anyhow!("Agent name exceeds the session-start waiting text limit").into(),
+        );
+    }
+    Ok(AgentWaiting {
+        text,
+        items,
+        more,
+        elsewhere,
+    })
+}
+
+fn closing_lines(more: u64, elsewhere: u64, agent: &str, tail: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    match more {
+        0 => {}
+        1 => lines.push(format!("1 more request waits on you.{tail}")),
+        n => lines.push(format!("{n} more requests wait on you.{tail}")),
+    }
+    match elsewhere {
+        0 => {}
+        1 => lines.push(format!(
+            "1 more request waits on you in a space {agent} hasn't joined.{tail}"
+        )),
+        n => lines.push(format!(
+            "{n} more requests wait on you in spaces {agent} hasn't joined.{tail}"
+        )),
+    }
+    lines
+}

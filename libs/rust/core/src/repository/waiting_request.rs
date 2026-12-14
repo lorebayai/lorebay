@@ -33,12 +33,20 @@ pub(crate) struct WaitingAfter {
     pub id: Uuid,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum SpaceReach<'a> {
+    Inside(&'a [Uuid]),
+    Outside(&'a [Uuid]),
+}
+
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingSelection<'a> {
     pub space: Option<&'a str>,
     pub agent: Option<&'a str>,
     pub kind: Option<&'a str>,
+    #[builder(default)]
+    pub reach: Option<SpaceReach<'a>>,
 }
 
 impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
@@ -112,7 +120,15 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                 None => query.filter(Expr::val(false)),
             };
         }
-        query
+        match selection.reach {
+            Some(SpaceReach::Inside(spaces)) => {
+                query.filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            }
+            Some(SpaceReach::Outside(spaces)) => {
+                query.filter(Column::SpaceId.is_not_in(spaces.iter().copied()))
+            }
+            None => query,
+        }
     }
 
     fn pending(
