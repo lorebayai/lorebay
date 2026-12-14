@@ -383,7 +383,10 @@ pub(crate) enum SpaceCommand {
         space: String,
         #[arg(long, help = "New space name")]
         name: Option<String>,
-        #[arg(long, help = "New About line, at most 120 characters")]
+        #[arg(
+            long,
+            help = "New About line, at most 120 characters. An empty string clears the line"
+        )]
         about: Option<String>,
         #[arg(long, help = "Require a space lead to approve new agents")]
         agent_ok: Option<bool>,

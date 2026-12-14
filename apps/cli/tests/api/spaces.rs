@@ -116,10 +116,11 @@ async fn space_rename_updates_name_and_about() {
         command.extend(arguments);
         assert_success(&server.run(&command).await);
     }
+    assert_success(&server.run(&["space", "change", &space, "--about="]).await);
     let final_space = server.run(&["space", "show", &space, "--json"]).await;
     assert_success(&final_space);
     assert_eq!(body(&final_space)["name"], "Final");
-    assert_eq!(body(&final_space)["about"], "Final about");
+    assert_eq!(body(&final_space).get("about"), Some(&Value::Null));
     assert_eq!(body(&final_space)["id"], expected["id"]);
     assert_join_controls(&server, &space).await;
 }

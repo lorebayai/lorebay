@@ -104,7 +104,11 @@ fn space_request(
         request["name"] = json!(name);
     }
     if let Some(about) = about {
-        request["about"] = json!(about);
+        request["about"] = if about.is_empty() {
+            Value::Null
+        } else {
+            Value::String(about)
+        };
     }
     if let Some(approval) = agent_ok {
         request["agent_ok"] = json!(approval);
