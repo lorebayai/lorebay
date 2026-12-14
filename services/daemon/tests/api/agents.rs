@@ -1072,7 +1072,7 @@ async fn assert_admin_all_and_privacy(
     .await;
     assert_eq!(unknown_sponsor["exit_code"], 2);
     assert_eq!(unknown_sponsor["errors"][0]["field"], "sponsor");
-    let private_space = create_space(server, bob, "Bob Private", "Hidden").await;
+    let private_space = create_space(server, bob, "Bob Private").await;
     let private_slug = private_space["slug"].as_str().unwrap();
     join_agent_in_space(server, bob, bob_agent, private_slug, "Bob's worker").await;
     let task = tasks::create(server, bob_agent, private_slug, "Secret task").await;
@@ -1144,7 +1144,7 @@ async fn create_role_space(server: &Server, owner: &Value, name: &str, agent_rol
         .json(
             Method::POST,
             &namespace_path("/spaces"),
-            json!({"name": name, "summary": "S", "agent_ok": false, "agent_role": agent_role}),
+            json!({"name": name, "agent_ok": false, "agent_role": agent_role}),
             owner["access_token"].as_str(),
         )
         .await;
@@ -1427,8 +1427,8 @@ async fn list_agents_derives_status_and_sorts_by_attention() {
     let server = two_people().await;
     let alice = server.tokens().await;
     let bob = login(&server, "bob").await;
-    let team = create_space(&server, &alice, "Team", "Shared").await;
-    let bob_space = create_space(&server, &bob, "Bob Space", "Other").await;
+    let team = create_space(&server, &alice, "Team").await;
+    let bob_space = create_space(&server, &bob, "Bob Space").await;
     let bob_slug = bob_space["slug"].as_str().unwrap();
     let active_task = seed_status_agents(&server, &alice, &bob, bob_slug).await;
     let page = list_page(&server, &alice, &agents_path(), &[]).await;
@@ -1844,7 +1844,7 @@ async fn seed_connection_spaces(
         .json(
             Method::POST,
             &namespace_path("/spaces"),
-            json!({"name": "Approval Space", "summary": "S", "agent_ok": true, "agent_role": "contributor"}),
+            json!({"name": "Approval Space", "agent_ok": true, "agent_role": "contributor"}),
             alice["access_token"].as_str(),
         )
         .await;
