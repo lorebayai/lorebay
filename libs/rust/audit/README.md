@@ -33,7 +33,10 @@ map. `consumers(entitlements, kinds)` records the Host-supplied complete
 event-kind map, gated by `Entitlements::audit_enabled`; `lorebay-server`
 registers it and mounts `routes()` under `audit_log`. CSV export writes
 `audit_log.exported` with its actor and tenant moment facts before starting the
-snapshot read, committing through the Host transaction adapter.
+download, committing through the Host transaction adapter. Each CSV batch
+rechecks access and membership in its own short read transaction, at
+`REPEATABLE READ` on Postgres. Batches resume by keyset and include only events
+through the export event's time; client waits hold no database connection.
 Exported text cells starting with `=`, `+`, `-`, `@`, tab, or carriage return
 get a leading `'`. A Host that uses the crate directly constructs
 `AuditConsumer::new` with the Host's historical `AuditGate` and the map of

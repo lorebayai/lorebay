@@ -42,8 +42,7 @@ that depends on a crate under `libs/rust/` can observe.
   including historical entries kept while audit recording is turned off, with
   non-member spaces summarized in `hidden` on the first page. Sending
   `Accept: text/csv` streams the filtered view as CSV and records an
-  `audit_log.exported` event through the Host transaction adapter before
-  reading.
+  `audit_log.exported` event before the download starts.
   Exported text cells starting with `=`, `+`, `-`, `@`, tab, or carriage return
   get a leading `'`.
 - **Breaking:** Agent records include `disconnected`, with who disconnected
@@ -788,6 +787,9 @@ that depends on a crate under `libs/rust/` can observe.
   moment facts and event metadata while filtering covered retained names upon
   erasure or removal. `lorebay-auth` adds `audit_agent_names`, and
   `lorebay-database` exports `cursor_timestamp`.
+  `CallerResolver::read_caller_in_transaction` and `LibraryState::read_caller`
+  recheck callers during reads; the default clones the caller, so Host
+  resolvers should override it to read the current link and role.
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`
   and `lorebay_jobs::jobs`. `lorebay-auth` adds `agent_sign_in_limit` and
   `agent_sign_in_rate_limit` to `Config`, adds `retention` (`30d` default) to

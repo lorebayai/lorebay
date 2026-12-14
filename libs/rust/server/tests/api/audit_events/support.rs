@@ -9,9 +9,8 @@ use axum::http::{Extensions, HeaderMap};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use lorebay_auth::{AuthState, WEB_API_SURFACE, caller_resolver, state as auth_state};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Caller, CallerResolver, Event, EventLog, EventWake,
-    FactsReader, OrgRole, RecordRef, Refs, TaskTarget, TenantKind, delete_agent_file, delete_task,
-    keep_moment_facts, moment_facts, remove_person,
+    Actor, ActorChannel, ActorKind, Caller, CallerResolver, Event, EventLog, EventWake, OrgRole,
+    RecordRef, Refs, TaskTarget, TenantKind, delete_agent_file, delete_task, keep_moment_facts,
 };
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_http::ListenerKind;
@@ -696,7 +695,8 @@ pub async fn seed_csv_batch_events(
     let tenant_id = Uuid::parse_str(&world.tenant_id).unwrap();
     let space_id = Uuid::parse_str(space["id"].as_str().unwrap()).unwrap();
     let alice_id = Uuid::parse_str(&world.alice_id).unwrap();
-    let base_time = Utc::now() - ChronoDuration::seconds(5);
+    let base_time =
+        Utc::now() - ChronoDuration::seconds(5) - ChronoDuration::milliseconds(count as i64);
     let mut events = Vec::with_capacity(count);
     let mut facts = BTreeMap::new();
     for idx in 0..count {
@@ -725,7 +725,9 @@ pub async fn seed_csv_batch_events(
         );
     }
     let ids: Vec<String> = events.iter().map(|ev| ev.id.to_string()).collect();
-    append_with_library(&world.fixture, tenant_id, &events, &facts, None).await;
+    for batch in events.chunks(500) {
+        append_with_library(&world.fixture, tenant_id, batch, &facts, None).await;
+    }
     ids
 }
 
@@ -861,22 +863,6 @@ pub async fn erase_scope_in_host(
     let _ = db.connection().clone().close().await;
 }
 
-pub async fn read_public_audit_facts(
-    world: &AuditedWorld,
-    event_id: &str,
-) -> Option<BTreeMap<Uuid, String>> {
-    let tenant_id = Uuid::parse_str(&world.tenant_id).unwrap();
-    let ev_id = Uuid::parse_str(event_id).unwrap();
-    moment_facts(
-        world.auth.database.connection(),
-        &FactsReader::Audit { tenant_id },
-        &[ev_id],
-    )
-    .await
-    .unwrap()
-    .remove(&ev_id)
-}
-
 fn host_alice_caller(world: &AuditedWorld) -> Caller {
     Caller::builder()
         .tenant_id(world.tenant_id.clone())
@@ -888,16 +874,16 @@ fn host_alice_caller(world: &AuditedWorld) -> Caller {
         .build()
 }
 
-pub async fn remove_person_in_host(world: &AuditedWorld, person_id: &str) {
-    let options =
-        DatabaseOptions::from_url(world.fixture.config.database_url.clone().unwrap()).unwrap();
-    let db = Database::connect(&options).await.unwrap();
-    let library = seed_library(&world.fixture, &db).await.unwrap();
-    library
-        .run_write(async |write| remove_person(write, &world.tenant_id, person_id).await)
-        .await
-        .unwrap();
-    let _ = db.connection().clone().close().await;
+pub async fn restart_with_accounts(world: &mut AuditedWorld) {
+    stop_server(world.serving.take().unwrap()).await;
+    world.fixture.config.users_file = None;
+    let (serving, public, internal, auth, web_caller) =
+        serve_with_auth(&world.fixture.config, world.policy.clone()).await;
+    world.serving = Some(serving);
+    world.public = public;
+    world.internal = internal;
+    world.auth = auth;
+    world.web_caller = web_caller;
 }
 
 pub async fn set_person_role(public: SocketAddr, admin: &str, person_id: &str, role: &str) {

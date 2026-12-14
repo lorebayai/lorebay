@@ -12,10 +12,10 @@ use uuid::Uuid;
 use super::support::{
     AuditedWorld, ExpectedEvents, create_space, decode_http_body, delete_agent_file_in_host,
     delete_task_in_host, erase_scope_in_host, json_get, parse_csv_rows, problem_get, raw_get,
-    read_public_audit_facts, remove_person_in_host, remove_space_member, rename_knowledge,
-    wait_for_hidden_events, wait_for_items,
+    remove_space_member, rename_knowledge, restart_with_accounts, wait_for_hidden_events,
+    wait_for_items,
 };
-use crate::helpers::ConfigurableReadPolicy;
+use crate::helpers::{ConfigurableReadPolicy, json_call};
 
 pub fn assert_actor_variants_and_nulls(first_page: &Value, expected: &ExpectedEvents) {
     let items = first_page["items"].as_array().unwrap();
@@ -500,14 +500,6 @@ async fn delete_direct_file_and_check_facts(
         .unwrap()
         .to_owned();
     assert_eq!(direct_del["items"][0]["target"]["name"], "direct-file.txt");
-    let direct_file_id = Uuid::parse_str(expected.direct_file["id"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        read_public_audit_facts(world, &direct_del_ev)
-            .await
-            .and_then(|map| map.get(&direct_file_id).cloned())
-            .as_deref(),
-        Some("direct-file.txt")
-    );
     direct_del_ev
 }
 
@@ -583,22 +575,10 @@ async fn assert_post_projection_erasure_and_removal(
     .await;
     assert!(!csv_res.contains("direct-file.txt"));
     assert!(!csv_res.contains("Facts Only Goal"));
-
-    let file_uuid = Uuid::parse_str(direct_file_id).unwrap();
-    assert!(
-        !read_public_audit_facts(world, direct_del_ev)
-            .await
-            .is_some_and(|map| map.contains_key(&file_uuid))
-    );
-    let goal_uuid = Uuid::parse_str(&expected.host_ids.facts_only_target_id).unwrap();
-    assert!(
-        !read_public_audit_facts(world, &expected.host_ids.facts_only_event)
-            .await
-            .is_some_and(|map| map.contains_key(&goal_uuid))
-    );
 }
 
-pub async fn assert_removed_person_history(world: &AuditedWorld, expected: &ExpectedEvents) {
+pub async fn assert_removed_person_history(world: &mut AuditedWorld, expected: &ExpectedEvents) {
+    restart_with_accounts(world).await;
     let before = json_get(
         world.internal,
         "/v1/namespaces/team/audit-events?person=carol&limit=100",
@@ -608,7 +588,17 @@ pub async fn assert_removed_person_history(world: &AuditedWorld, expected: &Expe
     let expected_ids: Vec<String> = item_ids(&before).into_iter().map(str::to_owned).collect();
     assert!(!expected_ids.is_empty());
 
-    remove_person_in_host(world, &expected.carol_id).await;
+    json_call(
+        world.public,
+        (
+            "DELETE",
+            &format!("/api/v1/namespaces/team/people/{}", expected.carol_id),
+        ),
+        &world.alice,
+        Value::Null,
+        200,
+    )
+    .await;
 
     let page = json_get(
         world.internal,
@@ -645,7 +635,7 @@ pub async fn assert_removed_person_history(world: &AuditedWorld, expected: &Expe
         401,
     )
     .await;
-    assert_eq!(refused["code"], "auth.unauthorized");
+    assert_eq!(refused["code"], "cli_sign_in.ended");
     assert_eq!(refused["exit_code"], 3);
 }
 

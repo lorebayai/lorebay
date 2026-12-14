@@ -36,7 +36,7 @@ use crate::helpers::users_file_builder;
 
 #[tokio::test]
 async fn list_audit_events_returns_filtered_pages_for_admin() {
-    let world = start_audited_server().await;
+    let mut world = start_audited_server().await;
     let expected = seed_filtered_world(&world).await;
 
     wait_for_events(world.internal, &world.alice, &expected).await;
@@ -46,7 +46,7 @@ async fn list_audit_events_returns_filtered_pages_for_admin() {
     assert_filters_and_bounds(&world, &expected, &first_page).await;
     assert_pagination_and_binding(&world, &first_page).await;
     assert_deleted_task_and_file_names(&world, &expected).await;
-    assert_removed_person_history(&world, &expected).await;
+    assert_removed_person_history(&mut world, &expected).await;
     assert_paused_read_and_hidden_move(&world, &expected).await;
     assert_host_named_reader(world.internal, &world.bob, &world.policy).await;
 
@@ -225,7 +225,7 @@ async fn export_audit_events_csv_streams_filtered_view_and_records_export() {
         &host_ids.short_link_events,
     )
     .await;
-    assert_interrupted_export_records(&world).await;
+    assert_interrupted_export_records(&world, visible_slug).await;
     assert_demoted_export_refused(&world, &dave_before).await;
 
     world.shutdown().await;

@@ -6,13 +6,14 @@ use lorebay_core::{Caller, SpaceAccessError, check_audit_read};
 use lorebay_database::begin_read;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio::spawn;
 use tokio::time::{Instant, sleep, timeout};
 
 use super::support::{
     AuditedWorld, EXPORT_TIMEOUT, create_space, decode_http_body, demote_person, json_get,
-    parse_csv_rows, problem_get, raw_get, wait_for_export_count_until, wait_for_items,
+    parse_csv_rows, problem_get, raw_get, seed_csv_batch_events, wait_for_export_count_until,
+    wait_for_items,
 };
 use crate::auth_boundary::mounted_body;
 use crate::listeners::request_headers;
@@ -200,11 +201,81 @@ async fn assert_csv_matches_json(
     }));
 }
 
-pub async fn assert_interrupted_export_records(world: &AuditedWorld) {
-    let deadline = Instant::now() + EXPORT_TIMEOUT;
-    let mut stream = TcpStream::connect(world.internal).await.unwrap();
+pub async fn assert_interrupted_export_records(world: &AuditedWorld, space_slug: &str) {
+    assert_export_excludes_later_entry(world).await;
+    let ids = seed_csv_batch_events(world, space_slug, 12_000).await;
+    let path = "/v1/namespaces/team/audit-events?kind=task.checkpoint_added";
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let page = json_get(world.internal, path, &world.alice).await;
+            if page["items"][0]["event_id"].as_str() == ids.last().map(String::as_str) {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("all backpressure rows must reach the audit API");
+    let (stream, _) = open_csv_export(world, path).await;
+    sleep(Duration::from_millis(500)).await;
+    timeout(
+        Duration::from_secs(3),
+        json_get(
+            world.internal,
+            "/v1/namespaces/team/audit-events",
+            &world.alice,
+        ),
+    )
+    .await
+    .expect("an unread CSV response must not block a JSON audit read");
+    drop(stream);
+
+    let exported = wait_for_export_count_until(
+        world.internal,
+        &world.alice,
+        3,
+        Instant::now() + EXPORT_TIMEOUT,
+    )
+    .await;
+    assert_eq!(exported["items"].as_array().unwrap().len(), 3);
+}
+
+async fn assert_export_excludes_later_entry(world: &AuditedWorld) {
+    let (mut stream, mut raw) =
+        open_csv_export(world, "/v1/namespaces/team/audit-events?kind=space.created").await;
+    let space = create_space(world.public, &world.alice, "After Export Started").await;
+    let page = wait_for_items(
+        world.internal,
+        &world.alice,
+        "/v1/namespaces/team/audit-events?kind=space.created&limit=100",
+        2,
+    )
+    .await;
+    let later = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["target"]["id"] == space["id"])
+        .expect("the later entry must be visible through JSON");
+    timeout(Duration::from_secs(10), stream.read_to_end(&mut raw))
+        .await
+        .unwrap()
+        .unwrap();
+    let response = from_utf8(&raw).unwrap();
+    let (_, body) = decode_http_body(response);
+    assert!(
+        !body.contains(later["event_id"].as_str().unwrap()),
+        "{body}"
+    );
+    assert!(!body.contains("After Export Started"), "{body}");
+}
+
+async fn open_csv_export(world: &AuditedWorld, path: &str) -> (TcpStream, Vec<u8>) {
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(1024).unwrap();
+    let mut stream = socket.connect(world.internal).await.unwrap();
     let req = format!(
-        "GET /v1/namespaces/team/audit-events?kind=task.checkpoint_added HTTP/1.1\r\n\
+        "GET {path} HTTP/1.1\r\n\
          Host: 127.0.0.1\r\n\
          Authorization: Bearer {}\r\n\
          Accept: text/csv\r\n\
@@ -225,10 +296,7 @@ pub async fn assert_interrupted_export_records(world: &AuditedWorld) {
     .unwrap();
     let preview = from_utf8(&raw).unwrap();
     assert!(preview.starts_with("HTTP/1.1 200 OK"), "{preview}");
-    drop(stream);
-
-    let exported = wait_for_export_count_until(world.internal, &world.alice, 2, deadline).await;
-    assert_eq!(exported["items"].as_array().unwrap().len(), 2);
+    (stream, raw)
 }
 
 pub async fn assert_demoted_export_refused(world: &AuditedWorld, dave_before: &Caller) {

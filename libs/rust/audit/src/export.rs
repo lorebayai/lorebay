@@ -10,13 +10,11 @@ use chrono::{DateTime, Utc};
 use futures_util::stream::unfold;
 use lorebay_auth::{AuthProblem, AuthState, VerifiedCaller};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, AuditContext, Caller, Event, EventError, Refs,
-    SpaceAccessError, active_member_space_subquery, check_audit_export_write, check_audit_read,
-    keep_moment_facts,
+    Actor, ActorChannel, ActorKind, Caller, Event, EventError, Refs, SpaceAccessError,
+    active_member_space_subquery, check_audit_export_write, check_audit_read, keep_moment_facts,
 };
 use lorebay_database::begin_read;
-use sea_orm::sea_query::SelectStatement;
-use sea_orm::{DatabaseTransaction, DbErr};
+use sea_orm::DbErr;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -51,11 +49,12 @@ pub(crate) async fn csv_export_response(
     namespace: &str,
     filter: CsvFilter,
 ) -> Result<Response, AuthProblem> {
-    let refreshed = record_export_event(auth, caller, namespace, filter.person.as_deref()).await?;
+    let (refreshed, exported_at) =
+        record_export_event(auth, caller, namespace, filter.person.as_deref()).await?;
     let tx = begin_read(auth.database.connection())
         .await
         .map_err(|error| internal(&error, "begin audit CSV export read"))?;
-    let context = match check_audit_read(
+    match check_audit_read(
         &auth.library,
         &tx,
         &refreshed,
@@ -64,14 +63,22 @@ pub(crate) async fn csv_export_response(
     )
     .await
     {
-        Ok(context) => context,
+        Ok(_) => {}
         Err(error) => {
             let _ = tx.rollback().await;
             return Err(space_problem(error));
         }
     };
-    let visible_spaces = active_member_space_subquery(context.tenant_id, context.caller_person_id);
-    Ok(build_csv_response(tx, context, visible_spaces, filter))
+    tx.commit()
+        .await
+        .map_err(|error| internal(&error, "finish audit CSV export authorization"))?;
+    Ok(build_csv_response(
+        auth.clone(),
+        refreshed,
+        namespace.to_owned(),
+        filter,
+        exported_at,
+    ))
 }
 
 async fn record_export_event(
@@ -79,7 +86,7 @@ async fn record_export_event(
     caller: &VerifiedCaller,
     namespace: &str,
     person_filter: Option<&str>,
-) -> Result<Caller, AuthProblem> {
+) -> Result<(Caller, DateTime<Utc>), AuthProblem> {
     let raw_caller = caller.library_caller();
     let tx = auth
         .database
@@ -90,14 +97,15 @@ async fn record_export_event(
         let (refreshed, context) =
             check_audit_export_write(&auth.library, &tx, &raw_caller, namespace, person_filter)
                 .await
-                .map_err(ExportWriteError::Access)?;
+                .map_err(ExportError::Access)?;
         let channel = refreshed.channel.unwrap_or(ActorChannel::WebApi);
+        let exported_at = Utc::now();
         let event = Event::builder()
             .id(Uuid::now_v7())
             .kind(AUDIT_LOG_EXPORTED_KIND)
             .schema_version(AUDIT_LOG_EXPORTED_VERSION)
             .operation("ExportAuditEvents")
-            .occurred_at(Utc::now())
+            .occurred_at(exported_at)
             .tenant_id(Some(context.tenant_id))
             .actor(Some(
                 Actor::builder()
@@ -114,7 +122,7 @@ async fn record_export_event(
         ]);
         keep_moment_facts(&tx, &event, &names).await?;
         auth.library.events().append(&tx, &[event]).await?;
-        Ok::<_, ExportWriteError>(refreshed)
+        Ok::<_, ExportError>((refreshed, exported_at))
     }
     .await;
     match result {
@@ -135,16 +143,23 @@ async fn record_export_event(
 }
 
 fn build_csv_response(
-    tx: DatabaseTransaction,
-    context: AuditContext,
-    visible_spaces: SelectStatement,
+    auth: AuthState,
+    caller: Caller,
+    namespace: String,
     filter: CsvFilter,
+    exported_at: DateTime<Utc>,
 ) -> Response {
+    let to = match filter.to.map(AuditUpperBound::inclusive_millisecond) {
+        Some(AuditUpperBound::Exclusive(to)) if to <= exported_at => AuditUpperBound::Exclusive(to),
+        Some(AuditUpperBound::Inclusive(to)) if to < exported_at => AuditUpperBound::Inclusive(to),
+        _ => AuditUpperBound::Inclusive(exported_at),
+    };
     let state = CsvStreamState {
-        tx: Some(tx),
-        context,
-        visible_spaces,
+        auth,
+        caller,
+        namespace,
         filter,
+        to,
         cursor: None,
         header_sent: false,
         finished: false,
@@ -178,7 +193,7 @@ const CSV_BATCH_SIZE: u64 = 100;
 const CSV_HEADER: &str = "event_id,occurred_at,kind,actor_kind,actor_person_id,actor_person_name,actor_agent_id,actor_agent_name,actor_token_id,actor_token_name,target_kind,target_id,target_key,target_name,target_short_link,space_id,space_slug,space_name\r\n";
 
 #[derive(Debug, Error)]
-enum ExportWriteError {
+enum ExportError {
     #[error(transparent)]
     Access(#[from] SpaceAccessError),
     #[error(transparent)]
@@ -187,12 +202,12 @@ enum ExportWriteError {
     Event(#[from] EventError),
 }
 
-// Type-level invariant: the stream owns the single `RepeatableRead` transaction across all chunks.
 struct CsvStreamState {
-    tx: Option<DatabaseTransaction>,
-    context: AuditContext,
-    visible_spaces: SelectStatement,
+    auth: AuthState,
+    caller: Caller,
+    namespace: String,
     filter: CsvFilter,
+    to: AuditUpperBound,
     cursor: Option<AuditCursor>,
     header_sent: bool,
     finished: bool,
@@ -208,34 +223,15 @@ async fn next_csv_chunk(
         state.header_sent = true;
         return Some((Ok(Bytes::from_static(CSV_HEADER.as_bytes())), state));
     }
-    let Some(tx) = state.tx.as_ref() else {
-        state.finished = true;
-        return None;
-    };
-    let query = AuditQuery {
-        tenant_id: state.context.tenant_id,
-        actor_kind: state.filter.actor_kind.clone(),
-        actor_person_id: state.context.filter_person_id,
-        kinds: state.filter.kinds.as_deref(),
-        from: state.filter.from,
-        to: state.filter.to.map(AuditUpperBound::inclusive_millisecond),
-        visible_spaces: Some(&state.visible_spaces),
-        after: state.cursor.clone(),
-        limit: CSV_BATCH_SIZE,
-    };
-    match read_csv_batch(tx, &state.context, &query).await {
+    match read_csv_batch(&state).await {
         Ok((bytes, next)) => {
-            if bytes.is_empty() || next.is_none() {
-                close_read(state.tx.take()).await;
-                state.finished = true;
-            } else {
-                state.cursor = next;
-            }
+            state.finished = bytes.is_empty() || next.is_none();
+            state.cursor = next;
             (!bytes.is_empty()).then_some((Ok(bytes), state))
         }
+        Err(ExportError::Access(_)) => None,
         Err(error) => {
             tracing::error!(%error, "audit CSV export batch failed");
-            close_read(state.tx.take()).await;
             state.finished = true;
             Some((Err(io::Error::other(error)), state))
         }
@@ -243,26 +239,42 @@ async fn next_csv_chunk(
 }
 
 async fn read_csv_batch(
-    tx: &DatabaseTransaction,
-    context: &AuditContext,
-    query: &AuditQuery<'_>,
-) -> Result<(Bytes, Option<AuditCursor>), DbErr> {
-    let page = list_audit_entries(tx, query).await?;
-    if page.items.is_empty() {
-        return Ok((Bytes::new(), None));
+    state: &CsvStreamState,
+) -> Result<(Bytes, Option<AuditCursor>), ExportError> {
+    let tx = begin_read(state.auth.database.connection()).await?;
+    let result = async {
+        let context = check_audit_read(
+            &state.auth.library,
+            &tx,
+            &state.caller,
+            &state.namespace,
+            state.filter.person.as_deref(),
+        )
+        .await?;
+        let visible = active_member_space_subquery(context.tenant_id, context.caller_person_id);
+        let query = AuditQuery {
+            tenant_id: context.tenant_id,
+            actor_kind: state.filter.actor_kind.clone(),
+            actor_person_id: context.filter_person_id,
+            kinds: state.filter.kinds.as_deref(),
+            from: state.filter.from,
+            to: Some(state.to),
+            visible_spaces: Some(&visible),
+            after: state.cursor.clone(),
+            limit: CSV_BATCH_SIZE,
+        };
+        let page = list_audit_entries(&tx, &query).await?;
+        let items =
+            hydrate_audit_items(&tx, context.tenant_id, &context.web_base, &page.items).await?;
+        let mut out = String::new();
+        for item in &items {
+            write_csv_row(&mut out, item);
+        }
+        Ok::<_, ExportError>((Bytes::from(out), page.next))
     }
-    let items = hydrate_audit_items(tx, context.tenant_id, &context.web_base, &page.items).await?;
-    let mut out = String::new();
-    for item in &items {
-        write_csv_row(&mut out, item);
-    }
-    Ok((Bytes::from(out), page.next))
-}
-
-async fn close_read(tx: Option<DatabaseTransaction>) {
-    if let Some(tx) = tx {
-        let _ = tx.commit().await;
-    }
+    .await;
+    tx.commit().await?;
+    result
 }
 
 fn write_csv_row(out: &mut String, item: &AuditEventItem) {
@@ -369,9 +381,9 @@ fn push_csv_field(out: &mut String, value: &str) {
     }
 }
 
-fn write_problem(error: ExportWriteError) -> AuthProblem {
+fn write_problem(error: ExportError) -> AuthProblem {
     match error {
-        ExportWriteError::Access(error) => space_problem(error),
+        ExportError::Access(error) => space_problem(error),
         error => internal(&error, "record audit export event"),
     }
 }
