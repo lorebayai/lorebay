@@ -120,7 +120,7 @@ def rate():
     print(json.dumps(codes))
 
 
-def open_partial_post(path, length, body_prefix=b"{", headers=None):
+def open_partial_post(path, length, body_prefix=b"{", headers=None, content_type="application/json"):
     parsed = urllib.parse.urlsplit(ORIGIN)
     port = parsed.port or 443
     raw = socket.create_connection((parsed.hostname, port), timeout=20)
@@ -128,7 +128,7 @@ def open_partial_post(path, length, body_prefix=b"{", headers=None):
     lines = [
         f"POST {path} HTTP/1.1",
         f"Host: {parsed.netloc}",
-        "Content-Type: application/json",
+        f"Content-Type: {content_type}",
         f"Content-Length: {length}",
     ]
     for name, value in (headers or {}).items():
@@ -182,11 +182,16 @@ def readyz_check():
 
 
 def slow_body():
-    held = [open_partial_post("/api/oauth/token", 100) for _ in range(3)]
+    held = [
+        open_partial_post(
+            "/api/oauth/token", 100, body_prefix=b"x=", content_type="application/x-www-form-urlencoded"
+        )
+        for _ in range(3)
+    ]
     held += [open_partial_post("/api/v1/namespaces/team/spaces/probe/files/probe/upload/nested", 100) for _ in range(3)]
     try:
         hold_until_released()
-        held[0].sendall(b'"x":1}' + b" " * 93)
+        held[0].sendall(b"1" * 98)
         status, _, _ = read_http_head(held[0])
         require(status == 400, f"Completed credential slow body returned {status}, expected lorebayd 400")
         held[3].sendall(b'"x":1}' + b" " * 93)
