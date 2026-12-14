@@ -62,7 +62,7 @@ async fn assert_agent_waiting(server: &Server, alice: &Value, alice_agent: &Valu
     assert_eq!(own_first["waits_on"]["name"], "alice");
     let own_party = submit(server, alice_agent, creation("Agent-own-party")).await;
     assert_eq!(own_party["waits_on"]["name"], "bob");
-    create_space(server, alice, "Third", "Elsewhere").await;
+    create_space(server, alice, "Third").await;
     let tern = authorize_for(server, alice, "Tern").await;
     body(
         request(

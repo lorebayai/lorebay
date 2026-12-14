@@ -15,11 +15,13 @@ use crate::{
 
 use super::agent_space_access::agent_memberships;
 use super::person_request_list::{RequestProjectionMode, project_requests};
-use super::waiting_requests::check_waiting_person;
+use super::space_access::check_active_person;
 use super::{
     PersonRequestError, PersonRequestListItem, SpaceAccessError, WaitingRequestOrder,
     WaitingRequestView, space_address, tenants_by_id,
 };
+
+pub(super) const SESSION_START_OPERATION: &str = "get_session_start";
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -48,10 +50,10 @@ pub async fn read_agent_waiting(
     state
         .run_read(
             caller,
-            "get_session_start",
+            SESSION_START_OPERATION,
             CallTarget::None,
             async |handle| {
-                check_waiting_person(handle, caller).await?;
+                check_active_person(handle, caller).await?;
                 let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
                 let allowed = readable_spaces(state, handle.transaction(), caller).await?;
                 let (requests, readable, elsewhere) =
@@ -96,24 +98,30 @@ async fn readable_spaces(
         .collect();
     let mut allowed = Vec::new();
     for id in active {
-        let space_id = id.to_string();
-        if matches!(
-            state
-                .allow_caller_policy(
-                    transaction,
-                    &CallContext {
-                        caller,
-                        operation: "get_session_start".into(),
-                        target: CallTarget::Space(&space_id),
-                    },
-                )
-                .await,
-            Ok(Ok(()))
-        ) {
+        if session_start_space_allowed(state, transaction, caller, &id.to_string()).await? {
             allowed.push(id);
         }
     }
     Ok(allowed)
+}
+
+pub(super) async fn session_start_space_allowed(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space_id: &str,
+) -> anyhow::Result<bool> {
+    Ok(state
+        .allow_caller_policy(
+            transaction,
+            &CallContext {
+                caller,
+                operation: SESSION_START_OPERATION.into(),
+                target: CallTarget::Space(space_id),
+            },
+        )
+        .await?
+        .is_ok())
 }
 
 async fn waiting_requests(

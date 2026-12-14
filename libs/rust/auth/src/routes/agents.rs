@@ -592,7 +592,7 @@ pub(crate) async fn decline(
 ) -> Result<Json<DeclinedAgentResponse>, AuthProblem> {
     caller.person()?;
     let library = caller.library_caller();
-    let namespace = read_namespace(&state.library, &library, &path.namespace).await?;
+    read_namespace(&state.library, &library, &path.namespace).await?;
     let pending = lorebay_core::resolve_waiting_agent_join(
         &state.library,
         &library,
@@ -615,11 +615,7 @@ pub(crate) async fn decline(
             };
             named_problem(error.into())
         })?;
-    let can_manage = namespace
-        .permissions
-        .iter()
-        .any(|permission| permission == "manage_agents");
-    let agent = agents::read_decided_agent(&state, &caller, &pending.agent.id, can_manage)
+    let agent = agents::read_decided_agent(&state, &caller, &pending.agent.id)
         .await
         .map_err(agent_problem)?;
     Ok(Json(DeclinedAgentResponse {

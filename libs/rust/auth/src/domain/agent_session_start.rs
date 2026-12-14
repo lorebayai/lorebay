@@ -179,10 +179,10 @@ async fn named_start(
     let binding = json!({"connection":connection.agent_sign_in_id,"session":session.unwrap_or(&connection.agent_sign_in_id),"agent":agent.id});
     let admissions =
         lorebay_core::read_agent_admissions(&state.library, &caller, &agent.id).await?;
+    let has_active_memberships = admissions.iter().any(|row| row.state == "active");
     let pending = admissions
-        .iter()
+        .into_iter()
         .filter(|row| row.state == "pending")
-        .cloned()
         .collect::<Vec<_>>();
     let transaction = state.database.connection().begin().await?;
     let sponsor = person_by_id(&transaction, &caller.tenant_id, caller.person_id())
@@ -190,13 +190,14 @@ async fn named_start(
         .ok_or(NamedAgentError::NotFound)?;
     transaction.commit().await?;
     let spaces = read_agent_session_start_spaces(&state.library, &caller, page()).await?;
-    if spaces.items.is_empty() && !pending.is_empty() {
+    let without_active_memberships = spaces.items.is_empty() && !has_active_memberships;
+    if without_active_memberships && !pending.is_empty() {
         return Ok(
             json!({"status":pending.iter().filter_map(|row| row.status.as_deref()).collect::<Vec<_>>().join("\n"),"joins":pending}),
         );
     }
     let waiting = read_agent_waiting(&state.library, &caller, generic).await?;
-    if spaces.items.is_empty() {
+    if without_active_memberships {
         return Ok(
             json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"waiting_count":waiting.elsewhere,"next_step":state.library.settings().server_words.render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &lorebay_core::agent_space_words(&state.library, &caller).await?)}),
         );

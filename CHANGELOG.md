@@ -1034,7 +1034,13 @@ that depends on a crate under `libs/rust/` can observe.
   `CreatedAgentSpace`, `get_space_join_prompt_for_tool`,
   `remove_agent_for_sponsor` and its input.
 - **Breaking:** Auth's `JoinSpaceInput::name` is optional and it adds
-  `new_agent`. Core adds `space_address`, `and_list`, `read_agent_waiting`,
+  `new_agent`. Auth adds `NamedAgentError::NotNamed` and
+  `NamedAgentError::SignInHasAgent`.
+  `get_session_start` and `get_space_session_start` remove `work[].requests`.
+  The no-space `waiting_count` counts requests that wait on the agent's
+  sponsor instead of the agent's own open requests. Core adds
+  `ServerWordsInput::namespace` and `ServerWordsInput::inbox_released`, plus
+  `space_address`, `and_list`, `read_agent_waiting`,
   `AgentWaiting`, `WaitingRequest`, `resolve_waiting_agent_join`,
   `PendingAgentJoin`, `ServerWordPlace::InboxTail` and
   `AgentMembershipError::AmbiguousAgent`, `NotWaiting` and `SeveralWaiting`,

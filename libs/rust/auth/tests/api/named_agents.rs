@@ -673,6 +673,7 @@ async fn assert_join_event_facts(
 
 async fn decline_event_flow(
     auth: &lorebay_auth::AuthState,
+    unrestricted: &lorebay_core::LibraryState,
     owner: &Caller,
     token: &str,
     agent: &str,
@@ -680,13 +681,13 @@ async fn decline_event_flow(
     let space = create_space_as_owner(
         &auth.library,
         owner,
-        NewSpace::new("Decline audit".into(), None)?,
+        NewSpace::new("Decline audit".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
     )
     .await?;
     let second = create_space_as_owner(
         &auth.library,
         owner,
-        NewSpace::new("Decline audit two".into(), "Decline moments".into(), None)?,
+        NewSpace::new("Decline audit two".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
     )
     .await?;
     for space in [&space, &second] {
@@ -704,6 +705,9 @@ async fn decline_event_flow(
     let several = decline_as(auth, agent, json!({}), StatusCode::UNPROCESSABLE_ENTITY).await?;
     assert_eq!(several["code"], "validation.failed");
     assert_eq!(several["errors"][0]["field"], "space");
+    let lead_request =
+        lorebay_core::resolve_waiting_agent_join(&auth.library, owner, agent, Some(&space.id))
+            .await?;
     let declined = decide(auth, "bob", agent, &space.id, "decline").await?;
     assert_eq!(declined["outcome"], "done");
     assert_eq!(declined["agent"]["id"], agent);
@@ -713,7 +717,89 @@ async fn decline_event_flow(
     assert_eq!(unknown["code"], "not_found.generic");
     let by_name = decline_as(auth, "Alpha", json!({}), StatusCode::OK).await?;
     assert_eq!(by_name["outcome"], "done");
-    assert_decline_events(auth, owner, &space.id, agent).await
+    assert_decline_events(auth, owner, &space.id, agent).await?;
+    refuse_historical_lead(auth, owner, &space.id, agent, &lead_request.request).await?;
+    let mut current = auth.clone();
+    current.library = unrestricted.clone();
+    refuse_previous_host(&current, owner, token, agent, &second.id).await
+}
+
+async fn refuse_historical_lead(
+    auth: &lorebay_auth::AuthState,
+    owner: &Caller,
+    space: &str,
+    agent: &str,
+    request: &str,
+) -> Result<()> {
+    lorebay_core::add_space_member(&auth.library, owner, space, "carol", SpaceRole::Contributor)
+        .await?;
+    lorebay_core::change_space_member_role(&auth.library, owner, space, "carol", SpaceRole::Owner)
+        .await?;
+    let carol = cli_sign_in(auth, "carol").await?;
+    let carol = token_caller(auth, token(&carol)?, "org-a").await?;
+    let alice = create_browser_session(auth, "alice").await?;
+    lorebay_core::change_space_member_role(
+        &auth.library,
+        &carol,
+        space,
+        "alice",
+        SpaceRole::Viewer,
+    )
+    .await?;
+    for (status, code) in [
+        (StatusCode::FORBIDDEN, "access.role_not_allowed"),
+        (StatusCode::NOT_FOUND, "not_found.generic"),
+    ] {
+        if status == StatusCode::NOT_FOUND {
+            lorebay_core::remove_space_member(&auth.library, &carol, space, "alice").await?;
+        }
+        let refusal = auth_json(
+            auth,
+            (
+                Method::POST,
+                &format!("/namespaces/org-a/agents/{agent}/decline"),
+            ),
+            json!({"space":space}),
+            Some(token(&alice)?),
+            status,
+        )
+        .await?;
+        assert_eq!(refusal["code"], code);
+        assert!(matches!(
+            lorebay_core::decide_agent_join(&auth.library, owner, request, false).await,
+            Err(lorebay_core::AgentMembershipError::PermissionRequired)
+        ));
+    }
+    Ok(())
+}
+
+async fn refuse_previous_host(
+    auth: &lorebay_auth::AuthState,
+    owner: &Caller,
+    bearer: &str,
+    agent: &str,
+    space: &str,
+) -> Result<()> {
+    let prompt = get_space_join_prompt(&auth.library, owner, space).await?;
+    let pending = join(
+        auth,
+        bearer,
+        (space, &prompt.join_code),
+        "Alpha",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    assert_eq!(pending["agent"]["id"], agent);
+    let refusal = decline_as(auth, agent, json!({"space":space}), StatusCode::NOT_FOUND).await?;
+    assert_eq!(refusal["code"], "not_found.generic");
+    lorebay_core::add_space_member(&auth.library, owner, space, "bob", SpaceRole::Contributor)
+        .await?;
+    let refusal = decline_as(auth, agent, json!({"space":space}), StatusCode::FORBIDDEN).await?;
+    assert_eq!(refusal["code"], "access.role_not_allowed");
+    let request =
+        lorebay_core::resolve_waiting_agent_join(&auth.library, owner, agent, Some(space)).await?;
+    assert_eq!(pending["admission"]["request"], request.request);
+    Ok(())
 }
 
 async fn assert_decline_events(
@@ -2705,7 +2791,7 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         let again = decide(&auth, "bob", alpha, &prompt.space.id, "ok").await?;
         assert_eq!(again["state"], "active");
         // A later decline occurrence makes the prefix include the repeated OK too.
-        decline_event_flow(&auth, &owner, token(&tool)?, alpha).await?;
+        decline_event_flow(&auth, &unrestricted.library, &owner, token(&tool)?, alpha).await?;
         let team_space = uuid::Uuid::parse_str(&prompt.space.id)?;
         let events = wait_for_events(auth.database.connection(), 4, |event| {
             event.refs.space_id == Some(team_space)

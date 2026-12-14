@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::CallerError;
 use super::TaskKeyword;
+use super::agent_waiting::{SESSION_START_OPERATION, session_start_space_allowed};
 use super::id::primary_key;
 use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
@@ -448,7 +449,7 @@ pub async fn read_agent_session_start_spaces(
     caller: &Caller,
     options: PageOptions,
 ) -> Result<Page<Space>, SpaceError> {
-    space_page(state, caller, options, None, "get_session_start").await
+    space_page(state, caller, options, None, SESSION_START_OPERATION).await
 }
 
 async fn space_page(
@@ -483,10 +484,24 @@ async fn space_page(
                 limit: options.page_size + 1,
                 q,
             };
-            let mut memberships = caller_memberships(handle, caller, request).await?;
-            let has_more = memberships.len() as u64 > options.page_size;
-            memberships.truncate(options.page_size as usize);
-            let items = membership_spaces(handle, caller, &caller_person, memberships).await?;
+            let (spaces, has_more) = if operation == SESSION_START_OPERATION {
+                session_space_page(state, handle, caller, request).await?
+            } else {
+                let mut memberships = caller_memberships(handle, caller, request).await?;
+                let has_more = memberships.len() as u64 > options.page_size;
+                memberships.truncate(options.page_size as usize);
+                (
+                    membership_spaces(handle, caller, memberships).await?,
+                    has_more,
+                )
+            };
+            let items = build_spaces(
+                handle.transaction(),
+                &caller.tenant_id,
+                spaces,
+                &caller_person,
+            )
+            .await?;
             let next_cursor = items
                 .last()
                 .filter(|_| has_more)
@@ -501,6 +516,54 @@ async fn space_page(
             Ok(Page { items, next_cursor })
         })
         .await
+}
+
+async fn session_space_page(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    request: MembershipPage<'_>,
+) -> Result<(Vec<AuthorizedSpace>, bool), SpaceError> {
+    // Continue past denied memberships so only allowed spaces fill the page or set its cursor.
+    let mut position: Option<(String, String)> = None;
+    let mut allowed = Vec::new();
+    loop {
+        let batch = MembershipPage {
+            after: position
+                .as_ref()
+                .map(|(name, id)| MembershipPosition {
+                    space_name: name,
+                    space_id: id,
+                })
+                .or(request.after),
+            ..request.clone()
+        };
+        let memberships = caller_memberships(handle, caller, batch).await?;
+        let full_batch = memberships.len() as u64 == request.limit;
+        let spaces = membership_spaces(handle, caller, memberships).await?;
+        position = spaces
+            .last()
+            .map(|row| (row.space.name.clone(), row.space.id.to_string()));
+        for space in spaces {
+            if !session_start_space_allowed(
+                state,
+                handle.transaction(),
+                caller,
+                &space.space.id.to_string(),
+            )
+            .await?
+            {
+                continue;
+            }
+            if allowed.len() as u64 + 1 == request.limit {
+                return Ok((allowed, true));
+            }
+            allowed.push(space);
+        }
+        if !full_batch || position.is_none() {
+            return Ok((allowed, false));
+        }
+    }
 }
 
 async fn caller_memberships(
@@ -800,9 +863,8 @@ async fn insert_owner(
 async fn membership_spaces(
     handle: OperationHandle<'_>,
     caller: &Caller,
-    caller_person: &str,
     memberships: Vec<Membership>,
-) -> Result<Vec<Space>, SpaceError> {
+) -> Result<Vec<AuthorizedSpace>, SpaceError> {
     let ids = memberships
         .iter()
         .map(|record| record.space_id.clone())
@@ -825,7 +887,7 @@ async fn membership_spaces(
         .map(|row| (row.space_id, row.slug))
         .collect();
     let tenant_id = stored_id(&caller.tenant_id);
-    let authorized: Vec<_> = memberships
+    Ok(memberships
         .into_iter()
         .filter_map(|membership| {
             let space = spaces
@@ -838,14 +900,7 @@ async fn membership_spaces(
                 role: membership.role.for_caller(caller),
             })
         })
-        .collect();
-    build_spaces(
-        handle.transaction(),
-        &caller.tenant_id,
-        authorized,
-        caller_person,
-    )
-    .await
+        .collect())
 }
 
 fn space_position(

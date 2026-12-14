@@ -471,15 +471,11 @@ async fn join_decision_target<'a>(
     // must not satisfy a second OK. Host approvals still require their named person.
     rows.iter()
         .find(|row| {
-            if row.person_id.to_string() != caller.person_id {
-                return false;
-            }
-            if approve {
-                manager || row.origin == "host"
-            } else {
-                // A closed parent gives the stale refusal even after this approval is decided.
-                manager || parent.status != "pending" || row.state == "pending"
-            }
+            // A closed parent gives the stale refusal even after this approval is decided.
+            row.person_id.to_string() == caller.person_id
+                && (manager
+                    || (row.origin == "host"
+                        && (approve || parent.status != "pending" || row.state == "pending")))
         })
         .or_else(|| {
             if !manager {
@@ -723,24 +719,13 @@ async fn find_waiting_join(
 ) -> Result<PendingAgentJoin, AgentMembershipError> {
     let person = require_stored_id(caller.person_id())?;
     let (members, approvals) = waiting_join_members(transaction, scope).await?;
-    if scope.named && scope.roles.is_empty() && !approvals.iter().any(|row| row.person_id == person)
+    if scope.named
+        && scope.roles.is_empty()
+        && !approvals.iter().any(|row| own_host_approval(row, person))
     {
         return Err(AgentMembershipError::NotFound);
     }
-    let requests = PersonRequestRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_ids(
-            &approvals
-                .iter()
-                .map(|row| row.request_id)
-                .collect::<Vec<_>>(),
-        )
-        .await?
-        .into_iter()
-        .filter(|row| row.kind == "agent_join" && row.status == "pending")
-        .map(|row| (row.id, row))
-        .collect::<HashMap<_, _>>();
+    let requests = pending_join_requests(transaction, &approvals).await?;
     let mut approvals_by_member = HashMap::<_, Vec<_>>::new();
     for row in approvals {
         approvals_by_member
@@ -766,7 +751,8 @@ async fn find_waiting_join(
         let lead = scope.is_lead(member.space_id);
         if let Some(request) = waiting_join_request(member, rows, &requests, person, lead) {
             matches.push((member, request));
-        } else if let Some(error) = waiting_join_refusal(scope, member, person, rows, id.is_some())
+        } else if let Some(error) =
+            waiting_join_refusal(scope, member, person, (rows, &requests), id.is_some())
         {
             refusal = error;
         }
@@ -796,6 +782,29 @@ async fn waiting_join_members(
     Ok((members, approvals))
 }
 
+async fn pending_join_requests(
+    transaction: &DatabaseTransaction,
+    approvals: &[space_agent_approval::Model],
+) -> Result<HashMap<Uuid, space_person_request::Model>, AgentMembershipError> {
+    let request_ids = approvals
+        .iter()
+        .map(|row| row.request_id)
+        .collect::<Vec<_>>();
+    Ok(PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&request_ids)
+        .await?
+        .into_iter()
+        .filter(|row| row.kind == "agent_join" && row.status == "pending")
+        .map(|row| (row.id, row))
+        .collect())
+}
+
+fn own_host_approval(row: &space_agent_approval::Model, person: Uuid) -> bool {
+    row.person_id == person && row.origin == "host"
+}
+
 fn waiting_join_request<'a>(
     member: &member::Model,
     approvals: &[space_agent_approval::Model],
@@ -808,7 +817,7 @@ fn waiting_join_request<'a>(
     }
     approvals
         .iter()
-        .filter(|row| lead || (row.person_id == person && row.state == "pending"))
+        .filter(|row| lead || (own_host_approval(row, person) && row.state == "pending"))
         .find_map(|row| requests.get(&row.request_id))
 }
 
@@ -816,11 +825,17 @@ fn waiting_join_refusal(
     scope: &WaitingJoinScope,
     member: &member::Model,
     person: Uuid,
-    approvals: &[space_agent_approval::Model],
+    (approvals, requests): (
+        &[space_agent_approval::Model],
+        &HashMap<Uuid, space_person_request::Model>,
+    ),
     named_by_id: bool,
 ) -> Option<AgentMembershipError> {
-    let decider =
-        scope.is_lead(member.space_id) || approvals.iter().any(|row| row.person_id == person);
+    let decider = scope.is_lead(member.space_id)
+        || approvals.iter().any(|row| {
+            own_host_approval(row, person)
+                && (member.state != "pending" || requests.contains_key(&row.request_id))
+        });
     if decider && named_by_id {
         let space = scope
             .named
@@ -1095,17 +1110,17 @@ async fn open_join_request(
     let models = waiters
         .iter()
         .map(|person| {
-            join_approval(
+            Ok(join_approval(
                 id,
                 membership.id,
-                person,
+                require_stored_id(person)?,
                 if host_waiters.contains(person) {
                     "host"
                 } else {
                     "lead"
                 },
                 time,
-            )
+            ))
         })
         .collect::<Result<Vec<_>, DbErr>>()?;
     AgentApprovalRepository::builder()
@@ -1119,22 +1134,22 @@ async fn open_join_request(
 fn join_approval(
     request: Uuid,
     member: Uuid,
-    person: &str,
+    person: Uuid,
     origin: &str,
     now: DateTimeWithTimeZone,
-) -> Result<space_agent_approval::ActiveModel, DbErr> {
-    Ok(space_agent_approval::ActiveModel {
+) -> space_agent_approval::ActiveModel {
+    space_agent_approval::ActiveModel {
         id: Set(Uuid::now_v7()),
         request_id: Set(request),
         member_id: Set(member),
-        person_id: Set(require_stored_id(person)?),
+        person_id: Set(person),
         state: Set("pending".into()),
         origin: Set(origin.into()),
         created_at: Set(now),
         updated_at: Set(now),
         decided_by: Set(None),
         decided_at: Set(None),
-    })
+    }
 }
 
 pub(crate) async fn pending_waiters_phrase(
@@ -1283,19 +1298,7 @@ async fn apply_join_decision(
 ) -> Result<(), AgentMembershipError> {
     let now = stored_time(super::time::now_millis()?)?;
     let decider = require_stored_id(caller.person_id())?;
-    // A lead can decline the whole join while a named Host approval belongs to its own decider.
-    if approve || target.origin != "host" || target.person_id == decider {
-        let mut decision = target.clone().into_active_model();
-        decision.state = Set(if approve { "approved" } else { "declined" }.into());
-        decision.decided_at = Set(Some(now));
-        decision.updated_at = Set(now);
-        decision.decided_by = Set(Some(decider));
-        AgentApprovalRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .update(decision)
-            .await?;
-    }
+    save_join_decision(write.transaction(), target, approve, decider, now).await?;
     let remaining: Vec<_> = rows
         .iter()
         .filter(|row| row.id != target.id && row.state == "pending")
@@ -1334,6 +1337,35 @@ async fn apply_join_decision(
         .build()
         .update(parent)
         .await?;
+    Ok(())
+}
+
+async fn save_join_decision(
+    transaction: &DatabaseTransaction,
+    target: &space_agent_approval::Model,
+    approve: bool,
+    decider: Uuid,
+    now: DateTimeWithTimeZone,
+) -> Result<(), DbErr> {
+    // The fallback reaches another person's Host row only when the lead has no row of their own.
+    let insert = !approve && target.origin == "host" && target.person_id != decider;
+    let mut decision = if insert {
+        join_approval(target.request_id, target.member_id, decider, "lead", now)
+    } else {
+        target.clone().into_active_model()
+    };
+    decision.state = Set(if approve { "approved" } else { "declined" }.into());
+    decision.decided_at = Set(Some(now));
+    decision.updated_at = Set(now);
+    decision.decided_by = Set(Some(decider));
+    let approvals = AgentApprovalRepository::builder()
+        .connection(transaction)
+        .build();
+    if insert {
+        approvals.insert_many(vec![decision]).await?;
+    } else {
+        approvals.update(decision).await?;
+    }
     Ok(())
 }
 
