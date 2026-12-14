@@ -64,12 +64,18 @@ that depends on a crate under `libs/rust/` can observe.
   including historical entries kept while audit recording is turned off, with
   non-member spaces summarized in `hidden` on the first page. Sending
   `Accept: text/csv` streams the filtered view as CSV and records an
-  `audit_log.exported` event before the download starts.
+  `audit_log.exported` event before the download starts. Every CSV response
+  carries `Lorebay-Hidden-Events` and `Lorebay-Hidden-Private-Spaces` counts
+  over the filtered export range, including zero.
   Exported text cells starting with `=`, `+`, `-`, `@`, tab, or carriage return
   get a leading `'`.
 - Space task records include `group`; space task list rows include
   `state_changed_at`.
 - Space member rows include `name`; the members list takes `kind`.
+- `lorebay audit list` reads the organization's audit log with person, actor,
+  kind and UTC date filters and `--after` pagination. `--json` prints JSON
+  lines with first-page `hidden` counts and a `next` command; `--csv` writes
+  CSV to stdout and nonzero hidden counts alone to stderr.
 - **Breaking:** Agent records include `disconnected`, with who disconnected
   the agent, why and when. An ended link between an agent and a connection
   keeps who ended the link after the agent comes back through another

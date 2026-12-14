@@ -120,7 +120,7 @@ pub async fn assert_csv_stream_and_cells(
     )
     .await;
     let (head, body) = decode_http_body(&csv_res);
-    assert_csv_headers(&head);
+    assert_csv_headers(&head, 1, 1);
 
     let exported =
         wait_for_export_count_until(world.internal, &world.alice, 1, export_deadline).await;
@@ -164,6 +164,7 @@ pub async fn assert_csv_stream_and_cells(
     }
 
     assert_csv_matches_json(world, filter_qs, data_rows, live_task, visible_slug).await;
+    assert_csv_hidden_counts(world, filter_qs).await;
 }
 
 fn assert_export_event_recorded(world: &AuditedWorld, exported: &Value) {
@@ -224,11 +225,11 @@ pub async fn assert_interrupted_export_records(world: &AuditedWorld, space_slug:
     let exported = wait_for_export_count_until(
         world.internal,
         &world.alice,
-        3,
+        5,
         Instant::now() + EXPORT_TIMEOUT,
     )
     .await;
-    assert_eq!(exported["items"].as_array().unwrap().len(), 3);
+    assert_eq!(exported["items"].as_array().unwrap().len(), 5);
 }
 
 async fn assert_export_excludes_later_entry(world: &AuditedWorld) {
@@ -386,7 +387,14 @@ async fn assert_export_access_loss(world: &AuditedWorld) {
     );
 }
 
-fn assert_csv_headers(head: &str) {
+pub(super) fn assert_csv_headers(head: &str, events: u64, private_spaces: u64) {
+    for (name, count) in [("events", events), ("private-spaces", private_spaces)] {
+        assert!(
+            head.to_ascii_lowercase()
+                .contains(&format!("lorebay-hidden-{name}: {count}\r\n")),
+            "{head}"
+        );
+    }
     let lower = head.to_ascii_lowercase();
     assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
     assert!(
@@ -409,6 +417,40 @@ fn assert_csv_headers(head: &str) {
         lower.contains("content-security-policy: sandbox\r\n"),
         "{head}"
     );
+}
+
+async fn assert_csv_hidden_counts(world: &AuditedWorld, filter_qs: &str) {
+    let page = json_get(
+        world.internal,
+        &format!("/v1/namespaces/team/audit-events?{filter_qs}"),
+        &world.alice,
+    )
+    .await;
+    assert_eq!(page["hidden"]["events"], 1);
+    assert_eq!(page["hidden"]["private_spaces"], 1);
+    assert_hidden_csv_counts(world, "", 2, 1).await;
+    assert_hidden_csv_counts(world, "kind=task.started", 0, 0).await;
+}
+
+pub(super) async fn assert_hidden_csv_counts(
+    world: &AuditedWorld,
+    query: &str,
+    events: u64,
+    spaces: u64,
+) {
+    let path = format!("/v1/namespaces/team/audit-events?{query}");
+    let page = json_get(world.internal, &path, &world.alice).await;
+    assert_eq!(page["hidden"]["events"], events);
+    assert_eq!(page["hidden"]["private_spaces"], spaces);
+    let response = raw_get(
+        world.internal,
+        &format!("{path}&limit=0&cursor=not-a-cursor"),
+        &world.alice,
+        "Accept: text/csv\r\n",
+    )
+    .await;
+    let (head, _) = decode_http_body(&response);
+    assert_csv_headers(&head, events, spaces);
 }
 
 async fn fetch_all_json_items(world: &AuditedWorld, filter_qs: &str) -> Vec<Value> {

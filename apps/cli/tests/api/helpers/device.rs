@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::Path;
 use std::process::Output;
 use std::str;
 use std::time::Duration;
@@ -210,6 +211,7 @@ pub async fn assert_namespace_refusals(server: &Server) {
     assert_eq!(error["code"], "cli.usage");
     assert!(error["detail"].as_str().unwrap().contains("team"));
     assert!(error["detail"].as_str().unwrap().contains("other"));
+    assert_audit_surface(server, &path, &mut saved).await;
     for entry in saved["sign_ins"].as_array_mut().unwrap() {
         entry["surfaces"] = json!([]);
     }
@@ -238,6 +240,35 @@ pub async fn assert_namespace_refusals(server: &Server) {
             .is_err()
     );
     fs::write(path, original).unwrap();
+}
+
+async fn assert_audit_surface(server: &Server, path: &Path, saved: &mut Value) {
+    for entry in saved["sign_ins"].as_array_mut().unwrap() {
+        entry["surfaces"] = json!(["web_api", "audit_log"]);
+    }
+    fs::write(path, saved.to_string()).unwrap();
+    let help = server.run(&["--help"]).await;
+    assert_success(&help);
+    assert!(String::from_utf8_lossy(&help.stdout).contains("Read and export"));
+    for entry in saved["sign_ins"].as_array_mut().unwrap() {
+        entry["surfaces"] = json!(["web_api", "cli_sign_in", "oauth"]);
+    }
+    fs::write(path, saved.to_string()).unwrap();
+    for args in [
+        vec!["audit", "list", "--namespace", "team", "--json"],
+        vec!["audit", "list", "--csv", "--namespace", "team"],
+    ] {
+        let refused = server.run(&args).await;
+        assert_eq!(refused.status.code(), Some(7));
+        assert!(refused.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&refused.stderr)
+                .contains("This Lorebay server doesn't support `audit`.")
+        );
+    }
+    let help = server.run(&["--help"]).await;
+    assert!(!String::from_utf8_lossy(&help.stdout).contains("Read and export"));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("Manage your agents"));
 }
 
 pub fn add_namespace(server: &Server) -> Value {

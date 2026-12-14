@@ -77,6 +77,25 @@ impl Outcome {
         outcome
     }
 
+    pub fn streamed() -> Self {
+        let mut outcome = Self::plain(String::new());
+        outcome.shape = JsonShape::Streamed;
+        outcome
+    }
+
+    pub fn with_human_footer(mut self, line: String) -> Self {
+        self.human = shared(
+            Stack::builder()
+                .parts(vec![
+                    self.human,
+                    shared(Sentence::builder().text(line).build()),
+                ])
+                .separator("\n")
+                .build(),
+        );
+        self
+    }
+
     pub fn plain(text: String) -> Self {
         let mut outcome = Self::new(json!(text), PlainText(text));
         outcome.shape = JsonShape::Plain;
@@ -146,6 +165,9 @@ impl Render for Table {
 }
 
 pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<()> {
+    if matches!(outcome.shape, JsonShape::Streamed) {
+        return Ok(());
+    }
     let mut stdout = io::stdout().lock();
     if matches!(outcome.shape, JsonShape::Plain) {
         writeln!(stdout, "{}", outcome.human.human())?;
@@ -241,6 +263,7 @@ enum JsonShape {
     List,
     Plain,
     Record,
+    Streamed,
 }
 
 #[derive(Clone, Debug)]

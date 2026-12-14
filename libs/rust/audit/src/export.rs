@@ -3,24 +3,29 @@ use std::io;
 
 use axum::body::Body;
 use axum::http::header;
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use futures_util::stream::unfold;
 use lorebay_auth::{AuthProblem, AuthState, VerifiedCaller};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Caller, Event, EventError, Refs, SpaceAccessError,
-    active_member_space_subquery, check_audit_export_write, check_audit_read, keep_moment_facts,
+    Actor, ActorChannel, ActorKind, AuditContext, Caller, Event, EventError, Refs,
+    SpaceAccessError, active_member_space_subquery, check_audit_export_write, check_audit_read,
+    keep_moment_facts,
 };
 use lorebay_database::begin_read;
 use sea_orm::DbErr;
+use sea_orm::sea_query::SelectStatement;
 use thiserror::Error;
 use uuid::Uuid;
 
 use crate::present::{AuditActor, AuditEventItem, hydrate_audit_items, item_occurred_at_string};
 use crate::routes::{internal, space_problem};
-use crate::{AuditCursor, AuditQuery, AuditUpperBound, list_audit_entries};
+use crate::{
+    AuditCursor, AuditQuery, AuditUpperBound, HiddenAuditCounts, count_hidden_audit_entries,
+    list_audit_entries,
+};
 
 /// Event kind emitted when a caller exports an organization's audit log as CSV.
 pub const AUDIT_LOG_EXPORTED_KIND: &str = "audit_log.exported";
@@ -51,10 +56,11 @@ pub(crate) async fn csv_export_response(
 ) -> Result<Response, AuthProblem> {
     let (refreshed, exported_at) =
         record_export_event(auth, caller, namespace, filter.person.as_deref()).await?;
+    let to = effective_upper_bound(filter.to, exported_at);
     let tx = begin_read(auth.database.connection())
         .await
         .map_err(|error| internal(&error, "begin audit CSV export read"))?;
-    match check_audit_read(
+    let context = match check_audit_read(
         &auth.library,
         &tx,
         &refreshed,
@@ -63,10 +69,19 @@ pub(crate) async fn csv_export_response(
     )
     .await
     {
-        Ok(_) => {}
+        Ok(context) => context,
         Err(error) => {
             let _ = tx.rollback().await;
             return Err(space_problem(error));
+        }
+    };
+    let visible = active_member_space_subquery(context.tenant_id, context.caller_person_id);
+    let query = csv_audit_query(&context, &filter, to, &visible, (None, 0));
+    let hidden = match count_hidden_audit_entries(&tx, &query).await {
+        Ok(hidden) => hidden,
+        Err(error) => {
+            let _ = tx.rollback().await;
+            return Err(internal(&error, "count hidden audit entries"));
         }
     };
     tx.commit()
@@ -77,7 +92,7 @@ pub(crate) async fn csv_export_response(
         refreshed,
         namespace.to_owned(),
         filter,
-        exported_at,
+        (to, hidden),
     ))
 }
 
@@ -147,13 +162,8 @@ fn build_csv_response(
     caller: Caller,
     namespace: String,
     filter: CsvFilter,
-    exported_at: DateTime<Utc>,
+    (to, hidden): (AuditUpperBound, HiddenAuditCounts),
 ) -> Response {
-    let to = match filter.to.map(AuditUpperBound::inclusive_millisecond) {
-        Some(AuditUpperBound::Exclusive(to)) if to <= exported_at => AuditUpperBound::Exclusive(to),
-        Some(AuditUpperBound::Inclusive(to)) if to < exported_at => AuditUpperBound::Inclusive(to),
-        _ => AuditUpperBound::Inclusive(exported_at),
-    };
     let state = CsvStreamState {
         auth,
         caller,
@@ -166,6 +176,11 @@ fn build_csv_response(
     };
     let stream = unfold(state, next_csv_chunk);
     let mut headers = HeaderMap::new();
+    headers.insert(HIDDEN_EVENTS_HEADER, HeaderValue::from(hidden.events));
+    headers.insert(
+        HIDDEN_PRIVATE_SPACES_HEADER,
+        HeaderValue::from(hidden.private_spaces),
+    );
     headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/csv; charset=utf-8"),
@@ -188,6 +203,10 @@ fn build_csv_response(
     );
     (StatusCode::OK, headers, Body::from_stream(stream)).into_response()
 }
+
+const HIDDEN_EVENTS_HEADER: HeaderName = HeaderName::from_static("lorebay-hidden-events");
+const HIDDEN_PRIVATE_SPACES_HEADER: HeaderName =
+    HeaderName::from_static("lorebay-hidden-private-spaces");
 
 const CSV_BATCH_SIZE: u64 = 100;
 const CSV_HEADER: &str = "event_id,occurred_at,kind,actor_kind,actor_person_id,actor_person_name,actor_agent_id,actor_agent_name,actor_token_id,actor_token_name,target_kind,target_id,target_key,target_name,target_short_link,space_id,space_slug,space_name\r\n";
@@ -255,17 +274,13 @@ async fn read_csv_batch(
         )
         .await?;
         let visible = active_member_space_subquery(context.tenant_id, context.caller_person_id);
-        let query = AuditQuery {
-            tenant_id: context.tenant_id,
-            actor_kind: state.filter.actor_kind.clone(),
-            actor_person_id: context.filter_person_id,
-            kinds: state.filter.kinds.as_deref(),
-            from: state.filter.from,
-            to: Some(state.to),
-            visible_spaces: Some(&visible),
-            after: state.cursor.clone(),
-            limit: CSV_BATCH_SIZE,
-        };
+        let query = csv_audit_query(
+            &context,
+            &state.filter,
+            state.to,
+            &visible,
+            (state.cursor.clone(), CSV_BATCH_SIZE),
+        );
         let page = list_audit_entries(&tx, &query).await?;
         let items =
             hydrate_audit_items(&tx, context.tenant_id, &context.web_base, &page.items).await?;
@@ -278,6 +293,34 @@ async fn read_csv_batch(
     .await;
     tx.commit().await?;
     result
+}
+
+fn effective_upper_bound(to: Option<DateTime<Utc>>, exported_at: DateTime<Utc>) -> AuditUpperBound {
+    match to.map(AuditUpperBound::inclusive_millisecond) {
+        Some(AuditUpperBound::Exclusive(to)) if to <= exported_at => AuditUpperBound::Exclusive(to),
+        Some(AuditUpperBound::Inclusive(to)) if to < exported_at => AuditUpperBound::Inclusive(to),
+        _ => AuditUpperBound::Inclusive(exported_at),
+    }
+}
+
+fn csv_audit_query<'a>(
+    context: &AuditContext,
+    filter: &'a CsvFilter,
+    to: AuditUpperBound,
+    visible: &'a SelectStatement,
+    (after, limit): (Option<AuditCursor>, u64),
+) -> AuditQuery<'a> {
+    AuditQuery {
+        tenant_id: context.tenant_id,
+        actor_kind: filter.actor_kind.clone(),
+        actor_person_id: context.filter_person_id,
+        kinds: filter.kinds.as_deref(),
+        from: filter.from,
+        to: Some(to),
+        visible_spaces: Some(visible),
+        after,
+        limit,
+    }
 }
 
 fn write_csv_row(out: &mut String, item: &AuditEventItem) {

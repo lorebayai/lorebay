@@ -6,6 +6,7 @@
 mod helpers;
 
 mod agents;
+mod audit;
 mod cli_sign_in;
 mod device;
 mod login;

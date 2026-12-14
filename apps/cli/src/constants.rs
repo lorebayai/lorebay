@@ -1,4 +1,8 @@
 pub(crate) const AGENT_GROUP: &str = "agent";
+pub(crate) const AUDIT_GROUP: &str = "audit";
+pub(crate) const AUDIT_LOG_SURFACE: &str = "audit_log";
+pub(crate) const HIDDEN_EVENTS_HEADER: &str = "Lorebay-Hidden-Events";
+pub(crate) const HIDDEN_PRIVATE_SPACES_HEADER: &str = "Lorebay-Hidden-Private-Spaces";
 pub(crate) const CLIENT_ID_FIELD: &str = "client_id";
 pub(crate) const CLI_BROWSER_STEP: &str = "cli.browser_step";
 pub(crate) const CLI_CANCELLED: &str = "cli.cancelled";
@@ -44,8 +48,9 @@ pub(crate) const SPACE_GROUP: &str = "space";
 pub(crate) const SPACES: &str = "spaces";
 pub(crate) const TASK_GROUP: &str = "task";
 pub(crate) const USER_GROUP: &str = "user";
-pub(crate) const WEB_API_GROUPS: [&str; 9] = [
+pub(crate) const WEB_API_GROUPS: [&str; 10] = [
     AGENT_GROUP,
+    AUDIT_GROUP,
     KNOWLEDGE_GROUP,
     REQUEST_GROUP,
     FILE_GROUP,

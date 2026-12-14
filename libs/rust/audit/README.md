@@ -57,6 +57,11 @@ export traffic to either listener. All holders sharing a consumer position must
 use the same bus configuration. For built-in adapters, migration, and job
 setup, see [Live usage](../live/README.md#usage).
 
+CSV export counts hidden entries in its pre-stream read transaction
+(`REPEATABLE READ` on Postgres), capped at the export event's time, and always
+sends `Lorebay-Hidden-Events` and `Lorebay-Hidden-Private-Spaces`,
+including `0`.
+
 ## Invariants
 
 - An `AuditGate` answers for the supplied event time and returns false for a

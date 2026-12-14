@@ -2968,6 +2968,7 @@ dependencies = [
  "lorebay-types",
  "percent-encoding",
  "reqwest",
+ "sea-orm",
  "serde",
  "serde_json",
  "sha2",

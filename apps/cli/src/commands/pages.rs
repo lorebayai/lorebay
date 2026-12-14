@@ -53,6 +53,11 @@ pub(crate) fn api_path(segments: &[&str]) -> Result<String> {
 }
 
 pub(crate) async fn list_page(session: &Session, page: Page, listing: Listing) -> Result<Outcome> {
+    let body = read_page(session, &page, &listing).await?;
+    page_outcome(&listing, &body)
+}
+
+pub(crate) async fn read_page(session: &Session, page: &Page, listing: &Listing) -> Result<Value> {
     let mut url = Url::parse(API_ROOT)
         .and_then(|url| url.join(&listing.path))
         .map_err(|_| Failure::local(CLI_USAGE, "Could not construct the list path."))?;
@@ -62,9 +67,12 @@ pub(crate) async fn list_page(session: &Session, page: Page, listing: Listing) -
     if let Some(cursor) = &page.after {
         url.query_pairs_mut().append_pair("cursor", cursor);
     }
-    let body = Http::new()?
+    Http::new()?
         .authorized(session, Method::GET, &url[Position::BeforePath..], None)
-        .await?;
+        .await
+}
+
+pub(crate) fn page_outcome(listing: &Listing, body: &Value) -> Result<Outcome> {
     let items = body["items"]
         .as_array()
         .ok_or_else(|| Failure::local(CLI_CONNECTION, "The server returned an invalid list."))?;
@@ -85,14 +93,14 @@ pub(crate) async fn list_page(session: &Session, page: Page, listing: Listing) -
     let mut outcome = Outcome::list(
         items.clone(),
         Table::builder()
-            .columns(listing.columns)
+            .columns(listing.columns.clone())
             .rows(rows)
-            .multiline_columns(listing.multiline_columns)
+            .multiline_columns(listing.multiline_columns.clone())
             .build(),
     );
     outcome.next = next;
     if matches!(listing.paging, Paging::Grouped) {
-        let grouped_next = group_pages(&body, &listing.command);
+        let grouped_next = group_pages(body, &listing.command);
         match grouped_next.as_slice() {
             [(_, command)] => outcome.next = Some(command.clone()),
             _ => outcome.grouped_next = grouped_next,
