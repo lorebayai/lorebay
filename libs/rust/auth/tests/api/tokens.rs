@@ -54,11 +54,11 @@ use super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT,
     PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, agent_sign_in, aligned_now, approved_device_code,
     assert_agent_ended, assert_agent_ended_detail, assert_cli_ended, assert_cli_ended_http,
-    auth_json, auth_request, auth_request_on_listener, auth_request_with_headers, cli_sign_in,
-    create_browser_session, decode_claims_payload, default_bases, future_org_id, hold_row,
-    join_agent_setup, load_users_into, past_org_id, person_id_in, read_sign_in_request,
-    register_and_authorize, resolve_agent, response_json, timers_with_retention, token, token_sid,
-    token_sub, until, verify_token, wait_for_database_lock_waiters, with_database,
+    auth_json, auth_request, auth_request_with_headers, cli_sign_in, create_browser_session,
+    decode_claims_payload, default_bases, future_org_id, hold_row, join_agent_setup,
+    load_users_into, past_org_id, person_id_in, read_sign_in_request, register_and_authorize,
+    resolve_agent, response_json, timers_with_retention, token, token_sid, token_sub, until,
+    verify_token, wait_for_database_lock_waiters, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
@@ -860,7 +860,7 @@ async fn verify_token_continuity(
         .context("missing agent verified after rename")?;
     assert_eq!(agent_after.account, agent_before.account);
     assert_eq!(agent_after.session, agent_before.session);
-    assert_refreshed_identity(auth_a, parts_a, cli, cli_before, None).await?;
+    assert_refreshed_identity(auth_a, parts_a, cli, cli_before, Some("lorebay-cli")).await?;
     assert_refreshed_identity(auth_a, parts_a, agent, agent_before, Some(agent_client)).await?;
     Ok(())
 }
@@ -1009,7 +1009,7 @@ async fn assert_refreshed_identity(
     let (path, body) = client.map_or_else(
         || {
             (
-                "/sign-in/refresh",
+                "/me/sessions/refresh",
                 json!({"refresh_token": tokens["refresh_token"]}),
             )
         },
@@ -1195,8 +1195,8 @@ async fn assert_bound_cli_and_device_refreshes(
         auth_request(
             auth_b,
             Method::POST,
-            "/sign-in/refresh",
-            json!({ "refresh_token": cli_refresh }),
+            "/oauth/token",
+            json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token": cli_refresh }),
             None,
         )
         .await?,
@@ -1283,8 +1283,8 @@ async fn assert_bound_after_removal_from_b(
         auth_request(
             auth_b,
             Method::POST,
-            "/sign-in/refresh",
-            json!({ "refresh_token": tokens_a["refresh_token"] }),
+            "/oauth/token",
+            json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token": tokens_a["refresh_token"] }),
             None,
         )
         .await?,
@@ -1355,7 +1355,7 @@ async fn refresh_web_response(state: &AuthState, refresh_token: &str) -> Result<
     auth_request(
         state,
         Method::POST,
-        "/sign-in/refresh",
+        "/me/sessions/refresh",
         json!({ "refresh_token": refresh_token }),
         None,
     )
@@ -2014,20 +2014,13 @@ async fn concurrent_refresh_retries_return_same_successor_without_revoking_owner
         let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
 
         let browser = create_browser_session(&auth, "alice").await?;
-        assert_concurrent_family_retry(
-            (db, &auth, &parts),
-            ("session", None),
-            &browser,
-            RetryEndpointMode::SameEndpoint,
-        )
-        .await?;
+        assert_concurrent_family_retry((db, &auth, &parts), ("session", None), &browser).await?;
 
         let cli = cli_sign_in(&auth, "alice").await?;
         let c_next = assert_concurrent_family_retry(
             (db, &auth, &parts),
             ("person_sign_in", Some("lorebay-cli")),
             &cli,
-            RetryEndpointMode::CrossEndpoint,
         )
         .await?;
 
@@ -2036,7 +2029,6 @@ async fn concurrent_refresh_retries_return_same_successor_without_revoking_owner
             (db, &auth, &parts),
             ("agent_sign_in", Some(agent_client.as_str())),
             &agent,
-            RetryEndpointMode::SameEndpoint,
         )
         .await?;
         Ok(())
@@ -2044,17 +2036,10 @@ async fn concurrent_refresh_retries_return_same_successor_without_revoking_owner
     .await
 }
 
-#[derive(Clone, Copy)]
-enum RetryEndpointMode {
-    CrossEndpoint,
-    SameEndpoint,
-}
-
 async fn assert_concurrent_family_retry(
     (db, auth, parts): (&TestDatabase, &AuthState, &Parts),
     (table, client_id): (&str, Option<&str>),
     initial: &Value,
-    endpoint_mode: RetryEndpointMode,
 ) -> Result<Value> {
     let r0 = initial["refresh_token"].as_str().context("r0")?.to_owned();
     let (a1, a2) = (auth.clone(), auth.clone());
@@ -2066,13 +2051,9 @@ async fn assert_concurrent_family_retry(
         auth,
         (table, token_sid(initial)?),
         move || async move {
-            match (endpoint_mode, cid1.as_deref()) {
-                (RetryEndpointMode::CrossEndpoint, _) | (RetryEndpointMode::SameEndpoint, None) => {
-                    refresh_web_response(&a1, &r1).await
-                }
-                (RetryEndpointMode::SameEndpoint, Some(client)) => {
-                    refresh_oauth_response(&a1, client, &r1).await
-                }
+            match cid1.as_deref() {
+                Some(client) => refresh_oauth_response(&a1, client, &r1).await,
+                None => refresh_web_response(&a1, &r1).await,
             }
         },
         move || async move {
@@ -2275,15 +2256,12 @@ async fn assert_cross_client_and_endpoint_grace_preserves_owner(
     (b0, b1, c0, c1): (&str, &str, &str, &str),
     (agent_client, other_client, a0, a1): (&str, &str, &str, &str),
 ) -> Result<(String, Value, String, Value, String, Value)> {
-    let ext_b = auth_request_on_listener(
-        auth,
-        ListenerKind::Public,
-        (Method::POST, "/sign-in/refresh"),
-        json!({ "refresh_token": b0 }),
-        None,
+    let refused = response_json(
+        refresh_web_response(auth, c0).await?,
+        StatusCode::UNAUTHORIZED,
     )
     .await?;
-    assert_eq!(ext_b.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(refused["code"], "auth.unauthorized");
     assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", b0).await?).await?;
 
     assert_oauth_invalid_grant(refresh_oauth_response(auth, agent_client, c0).await?).await?;
@@ -2311,10 +2289,12 @@ async fn assert_cross_client_and_endpoint_late_revokes_owner(
 ) -> Result<()> {
     assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", b0).await?).await?;
     assert_access_invalid(parts, b_access, None, CliSignInEndReason::RefreshReused).await?;
-    assert_eq!(
-        refresh_web_response(auth, b2).await?.status(),
-        StatusCode::UNAUTHORIZED
-    );
+    let ended = response_json(
+        refresh_web_response(auth, b2).await?,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await?;
+    assert_eq!(ended["code"], "session.ended");
 
     assert_oauth_invalid_grant(refresh_oauth_response(auth, agent_client, c0).await?).await?;
     assert_access_invalid(
@@ -2622,10 +2602,12 @@ async fn assert_cleared_successors_fail_500_then_end_at_ten_seconds(
         refresh_web_response(auth, b0).await?.status(),
         StatusCode::UNAUTHORIZED
     );
-    assert_eq!(
-        refresh_web_response(auth, &b2).await?.status(),
-        StatusCode::UNAUTHORIZED
-    );
+    let ended = response_json(
+        refresh_web_response(auth, &b2).await?,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await?;
+    assert_eq!(ended["code"], "session.ended");
     assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", c0).await?).await?;
     assert_oauth_invalid_grant(refresh_oauth_response(auth, "lorebay-cli", &c2).await?).await?;
     assert_oauth_invalid_grant(refresh_oauth_response(auth, agent_client, a0).await?).await?;

@@ -83,7 +83,7 @@ const jwtSubjectSchema = z.object({ sub: z.string().min(1) });
 
 const refreshSession = {
   method: "POST",
-  path: "/v1/sign-in/refresh",
+  path: "/v1/me/sessions/refresh",
   input: z.object({ refresh_token: z.string() }),
   answer: z.object({
     access_token: z.string(),

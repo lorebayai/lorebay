@@ -8,6 +8,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Internal-only `POST /v1/me/sessions/refresh` behind `sign_in` refreshes
+  browser sessions, with rotating tokens, no-store cache headers and a
+  10-second retry window. Internal `/openapi.json` documents it; Public
+  `/v1/openapi.json` omits it. CLI and agent tokens use `POST /oauth/token`
+  alone.
 - `GET /v1/namespaces/{namespace}/tasks` lists the reader's agents' working
   and waiting tasks across readable spaces, with each task's current space.
 - `GET /v1/namespaces/{namespace}/spaces` and MCP `list_spaces` accept `q`,
@@ -131,7 +136,7 @@ that depends on a crate under `libs/rust/` can observe.
 - Browser sessions and devices (`session` and `device` tables) with
   Internal-only `POST /v1/me/sessions` behind `release.sign_in`, checking
   `Lorebay-Device`, recording `CreateSession`, rotating refresh tokens on
-  `/v1/sign-in/refresh` with replay revocation across refresh endpoints and
+  `/v1/me/sessions/refresh` with replay revocation across refresh endpoints and
   a 400-day inactivity limit, and enforcing password rate limits with 429
   `sign_in.locked` (`retry_at` and `Retry-After`).
 - `RetentionJob` deletes browser sessions unused for 430 days or ended for 30
@@ -229,6 +234,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** remove `POST /v1/sign-in/refresh` from both listeners, where
+  it answers `404 not_found.generic`. Browser sessions refresh through Internal
+  `POST /v1/me/sessions/refresh`; CLI and
+  agent sign-ins refresh through `POST /oauth/token`. Ended browser sessions
+  keep their current refresh-token hash and answer `401 session.ended` until
+  the ended row is erased, with deleted-account refusals taking precedence.
 - **Breaking:** MCP refusals carry `detail` and field errors with `detail`,
   without `message` or `exit_code`. Argument refusals use `validation.failed`;
   missing or inaccessible objects use `not_found.generic` with a detail
@@ -349,7 +360,7 @@ that depends on a crate under `libs/rust/` can observe.
   (`unused`), late refresh reuse (`refresh_reused`), org removal (`removed`),
   account recovery (`recovered`), sign-out elsewhere (`signed_out_elsewhere`),
   and refresh expiry (`expired`), while account and org deletion still erase
-  them. API calls and `/v1/sign-in/refresh` on retained ended CLI sign-ins
+  them. API calls on retained ended CLI sign-ins
   (`signed_out`, `unused`, `refresh_reused`, `removed`, `recovered`,
   `signed_out_elsewhere`) answer 401 `cli_sign_in.ended` with `exit_code: 3`
   and `WWW-Authenticate: Bearer` (OAuth `/oauth/token` answers `400
@@ -438,7 +449,7 @@ that depends on a crate under `libs/rust/` can observe.
   `lorebayd` serves no device verification page.
 - The server registers Core's saved file locations and tenant file purge
   with its erasure registry.
-- **Breaking:** auth routes (`/v1/sign-in`, `/v1/sign-in/refresh`,
+- **Breaking:** auth routes (`/v1/sign-in`, `/v1/me/sessions/refresh`,
   `/v1/authorization-request`, `/v1/authorization-decision`, `/v1/me/sessions`
   and device request approval) and `VerifiedCaller` answer contract
   `application/problem+json` errors (`validation.malformed`,
@@ -456,9 +467,9 @@ that depends on a crate under `libs/rust/` can observe.
   `retry_at`; `POST /v1/me/sessions` aligns `sign_in.failed` (`exit_code: 3`)
   and body errors (`validation.*`).
 - **Breaking:** an ended browser session whose row still exists answers 401
-  `session.ended` on Internal and `/v1/sign-in/refresh`, and a CLI sign-in
-  unused for 90 days answers 401 `cli_sign_in.ended` with `device` and
-  `host`.
+  `session.ended` on Internal, including `/v1/me/sessions/refresh`; a CLI
+  sign-in unused for 90 days answers 401 `cli_sign_in.ended` with `device`
+  and `host`.
 - **Breaking:** `POST /oauth/token` limits request bodies to 64 KB and 10
   seconds; OAuth protocol timeouts answer 503 `server.timeout` in the
   contract problem shape with `no-store` cache headers.
@@ -796,6 +807,9 @@ that depends on a crate under `libs/rust/` can observe.
   `id`, `at`, `agent`, `headline`, `body`, `steps` and `chapter`;
   `CheckpointAdded` exposes `task_id`, `key`, `title` and `checkpoint`.
   `Task` and `TaskSummary` add `Option<LatestCheckpoint>`.
+- **Breaking:** `lorebay_auth::routes()` stops exporting the refresh route;
+  Hosts mount `session_routes()` on Internal behind `sign_in` to serve
+  `POST /me/sessions/refresh` for browser sessions.
 - **Breaking:** `lorebay-server` removes unserved surfaces from Core's release
   table: `home`, `feed`, `activity`, `overview`, `live_view`, `goal_page`,
   `goals_timeline`, `goal_check_forms`, `copy_done_condition`,

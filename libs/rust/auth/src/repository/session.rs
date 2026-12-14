@@ -11,12 +11,6 @@ use crate::entity::session::{ActiveModel, Column, Entity, Model};
 
 pub(crate) const SESSION_ID_BATCH_SIZE: usize = 500;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SessionRefreshToken {
-    Clear,
-    Keep,
-}
-
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct EndOthers<'a> {
@@ -97,13 +91,7 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         ended_at: DateTimeWithTimeZone,
         reason: &str,
     ) -> Result<u64, DbErr> {
-        self.end_matching(
-            Column::Id.eq(id),
-            ended_at,
-            reason,
-            SessionRefreshToken::Clear,
-        )
-        .await
+        self.end_matching(Column::Id.eq(id), ended_at, reason).await
     }
 
     pub async fn end_open_for_account(
@@ -111,15 +99,9 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         account_id: Uuid,
         ended_at: DateTimeWithTimeZone,
         reason: &str,
-        refresh_token: SessionRefreshToken,
     ) -> Result<(), DbErr> {
-        self.end_matching(
-            Column::AccountId.eq(account_id),
-            ended_at,
-            reason,
-            refresh_token,
-        )
-        .await?;
+        self.end_matching(Column::AccountId.eq(account_id), ended_at, reason)
+            .await?;
         Ok(())
     }
 
@@ -149,7 +131,6 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
                 Column::Id.is_in(batch.iter().copied()),
                 end.ended_at,
                 end.reason,
-                SessionRefreshToken::Clear,
             )
             .await?;
         }
@@ -207,19 +188,12 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         filter: SimpleExpr,
         ended_at: DateTimeWithTimeZone,
         reason: &str,
-        refresh_token: SessionRefreshToken,
     ) -> Result<u64, DbErr> {
-        let mut query = Entity::update_many()
+        let query = Entity::update_many()
             .col_expr(Column::EndedAt, Expr::value(ended_at))
             .col_expr(Column::EndReason, Expr::value(reason))
             .filter(filter)
             .filter(Column::EndedAt.is_null());
-        if matches!(refresh_token, SessionRefreshToken::Clear) {
-            query = query.col_expr(
-                Column::RefreshTokenHash,
-                Expr::value(Option::<String>::None),
-            );
-        }
         let result = query.exec(self.connection).await?;
         Ok(result.rows_affected)
     }

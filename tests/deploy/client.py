@@ -182,13 +182,13 @@ def readyz_check():
 
 
 def slow_body():
-    held = [open_partial_post("/api/v1/sign-in/refresh", 100) for _ in range(3)]
+    held = [open_partial_post("/api/oauth/token", 100) for _ in range(3)]
     held += [open_partial_post("/api/v1/namespaces/team/spaces/probe/files/probe/upload/nested", 100) for _ in range(3)]
     try:
         hold_until_released()
         held[0].sendall(b'"x":1}' + b" " * 93)
         status, _, _ = read_http_head(held[0])
-        require(status in (400, 422), f"Completed credential slow body returned {status}, expected lorebayd 400/422")
+        require(status == 400, f"Completed credential slow body returned {status}, expected lorebayd 400")
         held[3].sendall(b'"x":1}' + b" " * 93)
         nested_status, _, _ = read_http_head(held[3])
         require(nested_status == 404, f"Completed nested file slow body returned {nested_status}, expected 404")

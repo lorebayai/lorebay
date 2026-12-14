@@ -88,7 +88,7 @@ async fn request_device_code_recovers_when_first_allocation_collides() {
 
 async fn expire_one_refresh_history(server: &Server, person: &Value) -> Value {
     let refreshed = server
-        .refresh(person["refresh_token"].as_str().unwrap())
+        .refresh_oauth("lorebay-cli", person["refresh_token"].as_str().unwrap())
         .await;
     assert_eq!(refreshed.status(), StatusCode::OK);
     server

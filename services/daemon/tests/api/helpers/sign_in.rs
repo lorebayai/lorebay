@@ -95,13 +95,11 @@ impl Server {
     }
 
     pub async fn refresh(&self, token: &str) -> Response {
-        self.json(
-            Method::POST,
-            &api("/sign-in/refresh"),
-            json!({"refresh_token": token}),
-            None,
-        )
-        .await
+        self.internal(Method::POST, "/v1/me/sessions/refresh", "127.0.0.1")
+            .json(&json!({"refresh_token": token}))
+            .send()
+            .await
+            .unwrap()
     }
 
     pub async fn log_out(&self, token: Option<&str>) -> Response {

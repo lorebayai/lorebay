@@ -322,15 +322,8 @@ async fn check_in_slot(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum RefreshListener {
-    External,
-    Internal,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RefreshTransport<'a> {
     BrowserInternal,
-    External,
     OAuthToken {
         client_id: &'a str,
         target_tenant: Option<&'a str>,
@@ -338,16 +331,9 @@ pub(crate) enum RefreshTransport<'a> {
 }
 
 impl<'a> RefreshTransport<'a> {
-    fn client_id(self) -> &'a str {
-        match self {
-            Self::BrowserInternal | Self::External => CLI_CLIENT_ID,
-            Self::OAuthToken { client_id, .. } => client_id,
-        }
-    }
-
     fn target_tenant(self) -> Option<&'a str> {
         match self {
-            Self::BrowserInternal | Self::External => None,
+            Self::BrowserInternal => None,
             Self::OAuthToken { target_tenant, .. } => target_tenant,
         }
     }
@@ -476,12 +462,16 @@ impl LockedOwner {
         match self {
             Self::Session(_) => match transport {
                 RefreshTransport::BrowserInternal => Ok(()),
-                RefreshTransport::External | RefreshTransport::OAuthToken { .. } => {
-                    Err(LoginError::Unauthorized)
-                }
+                RefreshTransport::OAuthToken { .. } => Err(LoginError::Unauthorized),
             },
             Self::PersonSignIn(_) => {
-                if transport.client_id() == CLI_CLIENT_ID {
+                if matches!(
+                    transport,
+                    RefreshTransport::OAuthToken {
+                        client_id: CLI_CLIENT_ID,
+                        ..
+                    }
+                ) {
                     Ok(())
                 } else {
                     Err(LoginError::Unauthorized)
@@ -579,17 +569,12 @@ impl LockedOwner {
     }
 }
 
-pub(crate) async fn refresh(
+pub(crate) async fn refresh_browser_session(
     state: &AuthState,
     database: &Database,
     token: &str,
-    listener: RefreshListener,
 ) -> Result<Tokens, LoginError> {
-    let transport = match listener {
-        RefreshListener::External => RefreshTransport::External,
-        RefreshListener::Internal => RefreshTransport::BrowserInternal,
-    };
-    refresh_with_transport(state, database, token, transport).await
+    refresh_with_transport(state, database, token, RefreshTransport::BrowserInternal).await
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -1379,9 +1364,12 @@ async fn discover_session_owner_by_refresh_hash(
 async fn missing_tenant_sign_in_account(
     context: &RefreshContext<'_>,
 ) -> Result<(Uuid, Uuid), LoginError> {
+    let RefreshTransport::OAuthToken { client_id, .. } = context.transport else {
+        return Err(LoginError::Unauthorized);
+    };
     let transaction = context.transaction;
     let hash = context.hash.expose();
-    if context.transport.client_id() == CLI_CLIENT_ID {
+    if client_id == CLI_CLIENT_ID {
         return PersonSignInRepository::builder()
             .connection(transaction)
             .build()
@@ -1396,7 +1384,7 @@ async fn missing_tenant_sign_in_account(
             .ok_or(LoginError::Unauthorized);
     }
     let client = OAuthClientRepository::new(transaction)
-        .by_client_id(context.transport.client_id())
+        .by_client_id(client_id)
         .await?
         .ok_or(LoginError::Unauthorized)?;
     AgentSignInRepository::builder()

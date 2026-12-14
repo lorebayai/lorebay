@@ -353,10 +353,8 @@ async fn seed_cli_rows(auth: &AuthState) -> Result<(String, String, String, Stri
         epoch_time()?,
     )
     .await?;
-    let pre_expired = refresh_session(auth, &cli_expired_refresh, StatusCode::UNAUTHORIZED).await?;
-    assert_eq!(pre_expired["code"], "auth.unauthorized");
-    assert_eq!(pre_expired["exit_code"], 3);
-    assert_eq!(pre_expired["detail"], "Sign in to continue.");
+    let pre_expired = credential_body(credential_request(auth, (Method::POST, "/oauth/token", json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":&cli_expired_refresh}), None)).await?, StatusCode::BAD_REQUEST).await?;
+    assert_eq!(pre_expired["error"], "invalid_grant");
     let idle_at = timestamp_from(auth.clock.now() - 90 * DAY)?;
     let cli_idle_access = cli_idle["access_token"].as_str().unwrap().to_owned();
     let cli_idle_refresh = cli_idle["refresh_token"].as_str().unwrap().to_owned();
@@ -397,19 +395,10 @@ async fn assert_cli_tombstones(
             .unwrap()
             .contains("ended after 90 days unused")
     );
-    let unused = refresh_session(auth, cli_idle, StatusCode::UNAUTHORIZED).await?;
-    assert_eq!(unused["code"], "cli_sign_in.ended");
-    assert_eq!(unused["exit_code"], 3);
-    assert!(
-        unused["detail"]
-            .as_str()
-            .unwrap()
-            .contains("ended after 90 days unused")
-    );
-    let expired = refresh_session(auth, cli_expired, StatusCode::UNAUTHORIZED).await?;
-    assert_eq!(expired["code"], "auth.unauthorized");
-    assert_eq!(expired["exit_code"], 3);
-    assert_eq!(expired["detail"], "Sign in to continue.");
+    for refresh_token in [cli_idle, cli_expired] {
+        let refused = credential_body(credential_request(auth, (Method::POST, "/oauth/token", json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":refresh_token}), None)).await?, StatusCode::BAD_REQUEST).await?;
+        assert_eq!(refused["error"], "invalid_grant");
+    }
     Ok(())
 }
 
@@ -656,7 +645,7 @@ async fn assert_future_rows_work(auth: &AuthState, future: &FutureRows) -> Resul
             auth,
             (
                 Method::POST,
-                "/sign-in/refresh",
+                "/me/sessions/refresh",
                 json!({ "refresh_token": future.session_replaced }),
                 None,
             ),
@@ -668,7 +657,8 @@ async fn assert_future_rows_work(auth: &AuthState, future: &FutureRows) -> Resul
     assert_eq!(grace["refresh_token"], future.session_current);
     age_rotated_at(auth, &future.session_replaced).await?;
     refresh_session(auth, &future.session_replaced, StatusCode::UNAUTHORIZED).await?;
-    refresh_session(auth, &future.session_current, StatusCode::UNAUTHORIZED).await?;
+    let ended = refresh_session(auth, &future.session_current, StatusCode::UNAUTHORIZED).await?;
+    assert_eq!(ended["code"], "session.ended");
 
     assert_code_replay_ends_agent(auth, future).await?;
 
@@ -931,8 +921,8 @@ async fn assert_parent_history_renewal_lock(
             auth,
             (
                 Method::POST,
-                "/sign-in/refresh",
-                json!({ "refresh_token": &initial }),
+                "/oauth/token",
+                json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token": &initial }),
                 None,
             ),
         )
@@ -942,8 +932,10 @@ async fn assert_parent_history_renewal_lock(
     .await?;
     assert_eq!(grace["refresh_token"], current);
     age_rotated_at(auth, &initial).await?;
-    refresh_session(auth, &initial, StatusCode::UNAUTHORIZED).await?;
-    refresh_session(auth, &current, StatusCode::UNAUTHORIZED).await?;
+    for refresh_token in [&initial, &current] {
+        let refused = credential_body(credential_request(auth, (Method::POST, "/oauth/token", json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":refresh_token}), None)).await?, StatusCode::BAD_REQUEST).await?;
+        assert_eq!(refused["error"], "invalid_grant");
+    }
     Ok(())
 }
 
@@ -1219,7 +1211,7 @@ async fn refresh_session(auth: &AuthState, token: &str, expected: StatusCode) ->
             auth,
             (
                 Method::POST,
-                "/sign-in/refresh",
+                "/me/sessions/refresh",
                 json!({"refresh_token": token}),
                 None,
             ),
@@ -1235,20 +1227,7 @@ async fn cli_login(auth: &AuthState) -> Result<Value> {
 }
 
 async fn refresh_cli(auth: &AuthState, refresh_token: &str) -> Result<Value> {
-    credential_body(
-        credential_request(
-            auth,
-            (
-                Method::POST,
-                "/sign-in/refresh",
-                json!({"refresh_token": refresh_token}),
-                None,
-            ),
-        )
-        .await?,
-        StatusCode::OK,
-    )
-    .await
+    refresh_oauth(auth, "lorebay-cli", refresh_token).await
 }
 
 async fn refresh_oauth(auth: &AuthState, client: &str, refresh_token: &str) -> Result<Value> {
