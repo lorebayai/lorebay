@@ -33,8 +33,9 @@ that depends on a crate under `libs/rust/` can observe.
   first-page `counts` and `total` over live agents in scope.
 - `GET /v1/namespaces/{namespace}/people` returns `name`, `role`, `added_at`,
   `removed_at`, `left`, `agents` (live sponsored agent count), `photo` (null),
-  and `total`, and accepts `former`, `find` (matching substrings
-  case-insensitively for all letters), `role`, repeatable `person_id`, and
+  and `total`, and accepts `former`, `find` (matching name substrings after
+  applying Rust's `to_lowercase` and mapping final sigma `ς` to medial sigma
+  `σ` in both the stored name and query), `role`, repeatable `person_id`, and
   `sort` (`name` or `role`).
 - **Breaking:** Agent records include `disconnected`, with who disconnected
   the agent, why and when. An ended link between an agent and a connection
@@ -747,8 +748,9 @@ that depends on a crate under `libs/rust/` can observe.
   default, and uses `people` v2 keyset cursors (prior `users` v1 cursors return
   `422 validation.failed`). `m20261214_11_person_name_folded` adds
   `space_person.name_folded` (backfilled from `name`, with an empty-string
-  default for previous-release writers), and `find` matches it
-  case-insensitively for all letters. `restore_person` resets
+  default for previous-release writers). `find` matches name substrings after
+  applying Rust's `to_lowercase` and mapping final sigma `ς` to medial sigma
+  `σ` in both the stored name and query. `restore_person` resets
   `space_person.created_at` (returned as `added_at` on people lists and
   `joined_at` on `GET /v1/namespaces`) on rejoin.
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`

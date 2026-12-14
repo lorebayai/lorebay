@@ -4,7 +4,9 @@ use axum::{
     http::{StatusCode, request::Parts},
 };
 use lorebay_core::{PageOptions, SpaceError, resolve_caller_namespace as read_namespace};
-use lorebay_http::{IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall, malformed, server_internal};
+use lorebay_http::{
+    IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall, malformed, server_internal,
+};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};

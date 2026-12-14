@@ -13,7 +13,7 @@ use crate::helpers::{
     agent_path, agents_path, assert_problem, authorize_for, authorize_for_client,
     authorize_for_client_with, call_version, create_space, decode_claims, exchange_client_with,
     initialize, join_agent_in_space, list_page, list_response, login, named_agent_id,
-    namespace_path, namespace_space_path, request, promote_person_admin, two_people, walk,
+    namespace_path, namespace_space_path, promote_person_admin, request, two_people, walk,
 };
 use crate::tasks::helpers as tasks;
 
