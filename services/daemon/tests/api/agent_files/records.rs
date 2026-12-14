@@ -220,7 +220,7 @@ async fn assert_file_visibility(
         .await["id"],
         file["id"]
     );
-    create_space(server, alice, "Private", "Wrong space").await;
+    create_space(server, alice, "Private").await;
     assert_problem(
         request(
             server,

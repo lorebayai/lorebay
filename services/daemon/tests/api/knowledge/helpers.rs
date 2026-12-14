@@ -15,7 +15,7 @@ pub fn knowledge_path() -> String {
 pub async fn setup() -> (Server, Value) {
     let server = Server::executable().await;
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Team", "Shared work").await;
+    create_space(&server, &owner, "Team").await;
     (server, owner)
 }
 

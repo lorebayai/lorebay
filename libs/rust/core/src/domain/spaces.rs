@@ -39,7 +39,7 @@ use crate::{
 };
 
 pub const SPACE_NAME_MAX_CHARS: usize = 100;
-pub const SPACE_SUMMARY_MAX_BYTES: usize = 4096;
+pub const SPACE_ABOUT_MAX_CHARS: usize = 120;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -92,14 +92,12 @@ pub enum SpaceInputError {
         "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit, other than {SETTINGS_SLUG}."
     )]
     InvalidSlug,
-    #[error("Provide a name, summary or slug.")]
+    #[error("Provide a name, slug, about, agent_ok or agent_role.")]
     NoChanges,
     #[error("Must not contain NUL bytes.")]
     NulByte(&'static str),
     #[error("Give a slug: the name has no letters or digits to make one.")]
     SlugRequired,
-    #[error("Must be at most {1} UTF-8 bytes.")]
-    TooLong(&'static str, usize),
     #[error("Must be at most {1} characters.")]
     TooManyChars(&'static str, usize),
 }
@@ -107,10 +105,7 @@ pub enum SpaceInputError {
 impl SpaceInputError {
     pub const fn field(&self) -> &'static str {
         match self {
-            Self::Empty(field)
-            | Self::NulByte(field)
-            | Self::TooLong(field, _)
-            | Self::TooManyChars(field, _) => field,
+            Self::Empty(field) | Self::NulByte(field) | Self::TooManyChars(field, _) => field,
             Self::InvalidSlug | Self::SlugRequired => "slug",
             Self::InvalidAgentRole => "agent_role",
             Self::NoChanges => "body",
@@ -121,7 +116,7 @@ impl SpaceInputError {
         match self {
             Self::Empty(_) | Self::NoChanges | Self::SlugRequired => "required",
             Self::InvalidAgentRole | Self::InvalidSlug | Self::NulByte(_) => "invalid",
-            Self::TooLong(_, _) | Self::TooManyChars(_, _) => "too_long",
+            Self::TooManyChars(_, _) => "too_long",
         }
     }
 }
@@ -129,42 +124,24 @@ impl SpaceInputError {
 #[derive(Clone, Debug)]
 pub struct NewSpace {
     name: String,
-    summary: String,
     slug: String,
     agent_ok: bool,
     agent_role: SpaceRole,
 }
 
 impl NewSpace {
-    /// MCP creation needs only a name and optional slug; HTTP and CLI creation still require a summary.
-    pub fn from_mcp(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
+    /// A new space has no About line; `change_space` sets one.
+    pub fn new(name: String, slug: Option<String>) -> Result<Self, SpaceInputError> {
         validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
         let slug = slug.map_or_else(|| slug_from_name(&name), checked_slug)?;
         Ok(Self {
             name,
-            summary: String::new(),
             slug,
             agent_ok: false,
             agent_role: SpaceRole::Contributor,
         })
     }
 
-    pub fn new(
-        name: String,
-        summary: String,
-        slug: Option<String>,
-    ) -> Result<Self, SpaceInputError> {
-        validate_chars("name", &name, SPACE_NAME_MAX_CHARS)?;
-        validate_field("summary", &summary, SPACE_SUMMARY_MAX_BYTES)?;
-        let slug = slug.map_or_else(|| slug_from_name(&name), checked_slug)?;
-        Ok(Self {
-            name,
-            summary,
-            slug,
-            agent_ok: false,
-            agent_role: SpaceRole::Contributor,
-        })
-    }
     pub fn agent_joining(
         mut self,
         approval: bool,
@@ -213,7 +190,6 @@ pub struct Space {
     pub slug: String,
     pub namespace: SpaceNamespace,
     pub name: String,
-    pub summary: String,
     pub about: Option<String>,
     pub role: SpaceRole,
     pub caller_person: String,
@@ -258,15 +234,12 @@ async fn build_spaces(
         .into_iter()
         .map(|authorized| {
             let space_id = authorized.space.id;
-            let about = (!authorized.space.summary.trim().is_empty())
-                .then(|| authorized.space.summary.clone());
             Space {
                 id: space_id.to_string(),
                 slug: authorized.slug,
                 namespace: namespace.clone(),
                 name: authorized.space.name,
-                summary: authorized.space.summary,
-                about,
+                about: authorized.space.about,
                 role: authorized.role,
                 caller_person: caller_person.to_owned(),
                 agent_ok: authorized.space.agent_ok,
@@ -344,22 +317,23 @@ impl From<AuthorizedSpace> for SpaceIdentity {
 #[derive(Clone, Debug)]
 pub struct SpaceChanges {
     name: Option<String>,
-    summary: Option<String>,
+    about: Option<Option<String>>,
     slug: Option<String>,
     agent_ok: Option<bool>,
     agent_role: Option<SpaceRole>,
 }
 
 impl SpaceChanges {
+    /// `about` is `Some(None)` to clear the About line.
     pub fn new(
         name: Option<String>,
-        summary: Option<String>,
+        about: Option<Option<String>>,
         slug: Option<String>,
         agent_ok: Option<bool>,
         agent_role: Option<SpaceRole>,
     ) -> Result<Self, SpaceInputError> {
         if name.is_none()
-            && summary.is_none()
+            && about.is_none()
             && slug.is_none()
             && agent_ok.is_none()
             && agent_role.is_none()
@@ -369,8 +343,8 @@ impl SpaceChanges {
         if let Some(name) = &name {
             validate_chars("name", name, SPACE_NAME_MAX_CHARS)?;
         }
-        if let Some(summary) = &summary {
-            validate_field("summary", summary, SPACE_SUMMARY_MAX_BYTES)?;
+        if let Some(Some(about)) = &about {
+            validate_chars("about", about, SPACE_ABOUT_MAX_CHARS)?;
         }
         if agent_role
             .is_some_and(|role| !matches!(role, SpaceRole::Contributor | SpaceRole::Viewer))
@@ -380,7 +354,7 @@ impl SpaceChanges {
         let slug = slug.map(checked_slug).transpose()?;
         Ok(Self {
             name,
-            summary,
+            about,
             slug,
             agent_ok,
             agent_role,
@@ -605,7 +579,7 @@ pub async fn change_space(
     let model = space_change_model(
         &locked.space,
         changes.name,
-        changes.summary,
+        changes.about,
         changes.agent_ok,
         changes.agent_role,
     );
@@ -632,7 +606,7 @@ pub async fn change_space(
 fn space_change_model(
     space: &space::Model,
     name: Option<String>,
-    summary: Option<String>,
+    about: Option<Option<String>>,
     agent_ok: Option<bool>,
     agent_role: Option<SpaceRole>,
 ) -> space::ActiveModel {
@@ -640,8 +614,8 @@ fn space_change_model(
     if let Some(name) = name {
         model.name = Set(name);
     }
-    if let Some(summary) = summary {
-        model.summary = Set(summary);
+    if let Some(about) = about {
+        model.about = Set(about);
     }
     if let Some(approval) = agent_ok {
         model.agent_ok = Set(approval);
@@ -784,7 +758,7 @@ async fn insert_space(
             id: Set(primary_key()),
             tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             name: Set(input.name.clone()),
-            summary: Set(input.summary.clone()),
+            about: Set(None),
             join_code: Set(Uuid::now_v7().simple().to_string()),
             agent_ok: Set(input.agent_ok),
             agent_role: Set(input.agent_role.as_str().to_owned()),
@@ -910,18 +884,6 @@ fn validate_chars(
     validate_required(field, value)?;
     if value.chars().count() > max_chars {
         return Err(SpaceInputError::TooManyChars(field, max_chars));
-    }
-    Ok(())
-}
-
-fn validate_field(
-    field: &'static str,
-    value: &str,
-    max_bytes: usize,
-) -> Result<(), SpaceInputError> {
-    validate_required(field, value)?;
-    if value.len() > max_bytes {
-        return Err(SpaceInputError::TooLong(field, max_bytes));
     }
     Ok(())
 }

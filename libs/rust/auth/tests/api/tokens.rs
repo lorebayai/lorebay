@@ -885,12 +885,7 @@ pub(super) async fn token_caller(
 
 async fn earlier_task(auth: &AuthState, owner: &Caller, author: &Caller) -> Result<String> {
     let library = &auth.library;
-    create_space_as_owner(
-        library,
-        owner,
-        NewSpace::new("Earlier".into(), "Before rename".into(), None)?,
-    )
-    .await?;
+    create_space_as_owner(library, owner, NewSpace::new("Earlier".into(), None)?).await?;
     add_space_member(library, owner, "earlier", "bob", SpaceRole::Contributor).await?;
     let prompt = lorebay_core::get_space_join_prompt(library, owner, "earlier").await?;
     lorebay_auth::join_space_as_caller(
@@ -3669,7 +3664,7 @@ async fn setup_waiting_request(
     create_space_as_owner(
         &harness.state.library,
         &alice,
-        NewSpace::new("Shared".into(), "Work".into(), None)?,
+        NewSpace::new("Shared".into(), None)?,
     )
     .await?;
     add_space_member(
@@ -4195,12 +4190,7 @@ async fn verify_cancel_and_handoff_idempotency(
     c2: &str,
 ) -> Result<()> {
     let owner = token_caller(auth, token(&cli_sign_in(auth, "alice").await?)?, "org-a").await?;
-    create_space_as_owner(
-        &auth.library,
-        &owner,
-        NewSpace::new("Team".into(), "Cap".into(), None)?,
-    )
-    .await?;
+    create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
     let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
     let c3 = register_named_client(auth, "CapCancel").await?;
     let i3 = auth_input_for(auth, "org-a", &c3);
@@ -4375,15 +4365,9 @@ async fn join_alpha_agent(
 async fn setup_space_and_alpha(
     auth: &AuthState,
     tok: &str,
-    name: &str,
 ) -> Result<(SpaceJoinPrompt, Value, String)> {
     let owner = token_caller(auth, token(&cli_sign_in(auth, "alice").await?)?, "org-a").await?;
-    create_space_as_owner(
-        &auth.library,
-        &owner,
-        NewSpace::new("Team".into(), name.into(), None)?,
-    )
-    .await?;
+    create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
     let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
     let (c1, code1) = register_and_authorize(auth, tok, "SharedTool").await?;
     let t1 = response_json(
@@ -4398,7 +4382,7 @@ async fn setup_space_and_alpha(
 async fn verify_handoffs_at_cap_and_with_one_remaining_start(db: &TestDatabase) -> Result<()> {
     let (_harness, auth, _org_b, browser) = setup_limit_harness(db, cap_rate_config(3, 3)).await?;
     let tok = token(&browser)?.to_owned();
-    let (prompt, _, alpha) = setup_space_and_alpha(&auth, &tok, "RemCap").await?;
+    let (prompt, _, alpha) = setup_space_and_alpha(&auth, &tok).await?;
     let (c2, code2) = register_and_authorize(&auth, &tok, "SharedTool").await?;
     let t2 = response_json(
         exchange_code_response(&auth, &c2, &code2).await?,
@@ -5006,12 +4990,7 @@ async fn verify_handoff_allowed_under_rate_limit(
     agent_tok: &Value,
 ) -> Result<()> {
     let owner = token_caller(auth, token(&cli_sign_in(auth, "alice").await?)?, "org-a").await?;
-    create_space_as_owner(
-        &auth.library,
-        &owner,
-        NewSpace::new("Rate".into(), "Handoff".into(), None)?,
-    )
-    .await?;
+    create_space_as_owner(&auth.library, &owner, NewSpace::new("Rate".into(), None)?).await?;
     let prompt = get_space_join_prompt(&auth.library, &owner, "rate").await?;
     let join_path = format!("/namespaces/org-a/spaces/{}/join", prompt.space.id);
     let alpha = auth_json(
@@ -5037,7 +5016,7 @@ async fn verify_second_account_and_one_remaining_handoff_rate(db: &TestDatabase)
     let (auth, _) = harness.apply_org(org_a, "org-a", &["alice", "bob"]).await?;
     let tok = token(&create_browser_session(&auth, "alice").await?)?.to_owned();
     let bob_tok = token(&create_browser_session(&auth, "bob").await?)?.to_owned();
-    let (prompt, t1, alpha) = setup_space_and_alpha(&auth, &tok, "OneRem").await?;
+    let (prompt, t1, alpha) = setup_space_and_alpha(&auth, &tok).await?;
     let req_beta = handoff_request_id(&auth, &tok, &t1, &prompt, "Beta").await?;
     decide_json(&auth, ("org-a", &tok), json!({"request": req_beta, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), None, StatusCode::OK).await?;
     let (c_last, code_last) = register_and_authorize(&auth, &tok, "SharedTool").await?;
@@ -5159,7 +5138,7 @@ async fn verify_handoff_replay_across_rename_and_sweep(db: &TestDatabase) -> Res
     let (harness, auth, _org_b, browser) = setup_limit_harness(db, cap_rate_config(50, 50)).await?;
     let tok = token(&browser)?.to_owned();
     let t0 = harness.clock.now();
-    let (prompt, t1, alpha) = setup_space_and_alpha(&auth, &tok, "ReplayLife").await?;
+    let (prompt, t1, alpha) = setup_space_and_alpha(&auth, &tok).await?;
     let req_agent = handoff_request_id(&auth, &tok, &t1, &prompt, "Beta").await?;
     let c_agent = confirm_replay_case(&auth, &tok, json!({"request": req_agent, "decision": "connect", "agent": alpha, "name": "Beta", "posts": false}), ReplayExpectation::Connected).await?;
     let beta = c_agent.first["join"]["agent"]["id"]

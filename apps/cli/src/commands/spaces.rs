@@ -18,29 +18,22 @@ pub(super) async fn run(command: SpaceCommand, store: &Store) -> Result<Outcome>
         SpaceCommand::Change {
             space,
             name,
-            summary,
+            about,
             agent_ok,
             agent_role,
         } => {
             change(
                 store,
                 &space,
-                space_request(name, summary, agent_ok, agent_role),
+                space_request(name, about, agent_ok, agent_role),
             )
             .await
         }
         SpaceCommand::Create {
             name,
-            summary,
             agent_ok,
             agent_role,
-        } => {
-            create(
-                store,
-                space_request(Some(name), Some(summary), agent_ok, agent_role),
-            )
-            .await
-        }
+        } => create(store, space_request(Some(name), None, agent_ok, agent_role)).await,
         SpaceCommand::JoinPrompt {
             space,
             tool,
@@ -55,8 +48,8 @@ pub(super) async fn run(command: SpaceCommand, store: &Store) -> Result<Outcome>
                 Listing::builder()
                     .path(api_path(&[NAMESPACES, namespace, SPACES])?)
                     .command(format!("space list --namespace {}", shell_word(namespace)))
-                    .columns(vec!["Slug", "Name", "Summary", "Role"])
-                    .fields(vec!["slug", "name", "summary", "role"])
+                    .columns(vec!["Slug", "Name", "About", "Role"])
+                    .fields(vec!["slug", "name", "about", "role"])
                     .build(),
             )
             .await
@@ -102,7 +95,7 @@ async fn create(store: &Store, request: Value) -> Result<Outcome> {
 
 fn space_request(
     name: Option<String>,
-    summary: Option<String>,
+    about: Option<String>,
     agent_ok: Option<bool>,
     agent_role: Option<AddedRole>,
 ) -> Value {
@@ -110,8 +103,12 @@ fn space_request(
     if let Some(name) = name {
         request["name"] = json!(name);
     }
-    if let Some(summary) = summary {
-        request["summary"] = json!(summary);
+    if let Some(about) = about {
+        request["about"] = if about.is_empty() {
+            Value::Null
+        } else {
+            Value::String(about)
+        };
     }
     if let Some(approval) = agent_ok {
         request["agent_ok"] = json!(approval);
@@ -148,20 +145,13 @@ fn space_output(body: Value) -> Outcome {
             [
                 ("Slug", "slug"),
                 ("Name", "name"),
-                ("Summary", "summary"),
+                ("About", "about"),
                 ("Role", "role"),
                 ("Agent approval required", "agent_ok"),
                 ("Agent role", "agent_role"),
             ]
             .into_iter()
-            .map(|(label, field)| {
-                let value = super::display_field(&body, field);
-                if field == "summary" {
-                    Field::Multiline(label, value)
-                } else {
-                    Field::SingleLine(label, value)
-                }
-            })
+            .map(|(label, field)| Field::SingleLine(label, super::display_field(&body, field)))
             .collect::<Vec<_>>(),
         )
         .build();

@@ -456,7 +456,7 @@ async fn assert_erased_tenant(fixture: &Fixture) {
             .code(),
         "not_found.generic"
     );
-    let input = NewSpace::new("New space".to_owned(), "summary".to_owned(), None).unwrap();
+    let input = NewSpace::new("New space".to_owned(), None).unwrap();
     assert_eq!(
         fixture
             .state
@@ -1218,7 +1218,7 @@ async fn assert_file_read_policy(
     let other = create_space_as_owner(
         &fixture.state,
         &fixture.person,
-        NewSpace::new("Other".into(), "Another readable space".into(), None)?,
+        NewSpace::new("Other".into(), None)?,
     )
     .await?;
     for operation in ["list_files", "get_file"] {

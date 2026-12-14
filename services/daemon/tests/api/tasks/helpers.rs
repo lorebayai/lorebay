@@ -26,7 +26,7 @@ pub fn mcp_task(task: Value) -> Value {
 pub async fn setup() -> (Server, Value, Value) {
     let server = two_people().await;
     let person = server.tokens().await;
-    create_space(&server, &person, "Team", "Shared work").await;
+    create_space(&server, &person, "Team").await;
     let agent = authorize_for(&server, &person, "Research agent").await;
     (server, person, agent)
 }
@@ -210,7 +210,7 @@ pub async fn assert_task_cursors(server: &Server, person: &Value, bob: &Value) {
         "validation.failed",
     )
     .await;
-    create_space(server, person, "Other", "Other work").await;
+    create_space(server, person, "Other").await;
     assert_problem(
         list_response(
             &format!("{}/tasks", namespace_space_path("other")),

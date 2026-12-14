@@ -52,12 +52,7 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
         let person = cli_sign_in(&auth, "alice").await?;
         let browser = create_browser_session(&auth, "alice").await?;
         let owner = token_caller(&auth, token(&person)?, "org-a").await?;
-        create_space_as_owner(
-            &auth.library,
-            &owner,
-            NewSpace::new("Team".into(), "Named work".into(), None)?,
-        )
-        .await?;
+        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
         let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
         let first = connection(&auth, token(&person)?, "Workbench").await?;
         let zero = start(&auth, token(&first)?, "").await?;
@@ -385,12 +380,8 @@ async fn session_work_pages(
     let tool = connection(auth, token(person)?, "Session pages").await?;
     let mut spaces = Vec::new();
     for name in ["Page one", "Page two"] {
-        let created = create_space_as_owner(
-            &auth.library,
-            &owner,
-            NewSpace::new(name.into(), "Session work".into(), None)?,
-        )
-        .await?;
+        let created =
+            create_space_as_owner(&auth.library, &owner, NewSpace::new(name.into(), None)?).await?;
         let prompt = get_space_join_prompt(&auth.library, &owner, &created.id).await?;
         join(
             auth,
@@ -666,7 +657,7 @@ async fn decline_event_flow(
     let space = create_space_as_owner(
         &auth.library,
         owner,
-        NewSpace::new("Decline audit".into(), "Decline moments".into(), None)?,
+        NewSpace::new("Decline audit".into(), None)?,
     )
     .await?;
     let prompt = get_space_join_prompt(&auth.library, owner, &space.id).await?;
@@ -1169,11 +1160,7 @@ async fn rename_preserves_work(
     let other = create_space_as_owner(
         &auth.library,
         &owner,
-        NewSpace::new(
-            "Unjoined rename".into(),
-            "Membership is required".into(),
-            None,
-        )?,
+        NewSpace::new("Unjoined rename".into(), None)?,
     )
     .await?;
     let other = get_space_join_prompt(&auth.library, &owner, &other.id).await?;
@@ -1637,12 +1624,7 @@ async fn create_space_and_bind_agent_enforce_locks_roles_and_endings() -> Result
         let alice = cli_sign_in(&auth, "alice").await?;
         let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
         seed_org_admin(&harness, &owner.person_id).await?;
-        create_space_as_owner(
-            &auth.library,
-            &owner,
-            NewSpace::new("Team".into(), "Named space creation".into(), None)?,
-        )
-        .await?;
+        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
         for username in ["bob", "carol"] {
             lorebay_core::add_space_member(
                 &auth.library,
@@ -1711,7 +1693,7 @@ async fn assert_agent_space_creation_and_locks(
         .await?;
         let auth_clone = auth.clone();
         let member_caller = bob_admin_agent.clone();
-        let ordered_input = NewSpace::from_mcp("Tenant lock order".into(), None)?;
+        let ordered_input = NewSpace::new("Tenant lock order".into(), None)?;
         let creating = tokio::spawn(async move {
             lorebay_auth::create_space_for_agent(&auth_clone, &member_caller, ordered_input, None)
                 .await
@@ -1746,7 +1728,7 @@ async fn assert_agent_space_creation_and_locks(
     let refused = lorebay_auth::create_space_for_agent(
         &policy_auth,
         &bob_admin_agent,
-        NewSpace::from_mcp("Stale admin space".into(), None)?,
+        NewSpace::new("Stale admin space".into(), None)?,
         None,
     )
     .await
@@ -1778,7 +1760,7 @@ async fn assert_agent_space_creation_and_locks(
     let (created, fresh_caller) = lorebay_auth::create_space_for_agent(
         &entitled_auth,
         &bob_admin_agent,
-        NewSpace::from_mcp("Refreshed role space".into(), None)?,
+        NewSpace::new("Refreshed role space".into(), None)?,
         None,
     )
     .await?;
@@ -1804,7 +1786,7 @@ async fn assert_agent_space_creation_and_locks(
         tokio::pin!(entered);
         let paused_auth = policy_auth.clone();
         let before_pause = space_creation_record_count(harness);
-        let paused_input = NewSpace::from_mcp("Paused stale space".into(), None)?;
+        let paused_input = NewSpace::new("Paused stale space".into(), None)?;
         let raced = tokio::spawn(async move {
             lorebay_auth::create_space_for_agent(&paused_auth, &fresh_admin, paused_input, None)
                 .await
@@ -1857,7 +1839,7 @@ async fn assert_agent_space_creation_and_locks(
     let disabled = lorebay_auth::create_space_for_agent(
         auth,
         &personal_caller,
-        NewSpace::from_mcp("Personal off".into(), None)?,
+        NewSpace::new("Personal off".into(), None)?,
         None,
     )
     .await
@@ -1875,7 +1857,7 @@ async fn assert_agent_space_creation_and_locks(
     let taken = lorebay_auth::create_space_for_agent(
         auth,
         &bob_admin_agent,
-        NewSpace::from_mcp("Team".into(), Some("team".into()))?,
+        NewSpace::new("Team".into(), Some("team".into()))?,
         None,
     )
     .await
@@ -1970,7 +1952,7 @@ async fn assert_create_and_bind_connection_classification(
     let shared_create = lorebay_auth::create_space_for_agent(
         auth,
         &shared_a_selected,
-        NewSpace::from_mcp("Disconnected shared space".into(), None)?,
+        NewSpace::new("Disconnected shared space".into(), None)?,
         None,
     )
     .await
@@ -2042,7 +2024,7 @@ async fn assert_create_and_bind_connection_classification(
     let excl_create = lorebay_auth::create_space_for_agent(
         auth,
         &excl_selected,
-        NewSpace::from_mcp("Ended excl space".into(), None)?,
+        NewSpace::new("Ended excl space".into(), None)?,
         None,
     )
     .await
@@ -2128,7 +2110,7 @@ async fn assert_create_and_bind_connection_classification(
             lorebay_auth::create_space_for_agent(
                 auth,
                 &carol_selected,
-                NewSpace::from_mcp("Departed space".into(), None)?,
+                NewSpace::new("Departed space".into(), None)?,
                 None,
             )
             .await
@@ -2179,7 +2161,7 @@ async fn assert_ended_sign_in_lock_order(
             .await?;
     let before = space_creation_record_count(harness);
     let auth_clone = auth.clone();
-    let input = NewSpace::from_mcp("Ordered ended space".into(), None)?;
+    let input = NewSpace::new("Ordered ended space".into(), None)?;
     let waiting = tokio::spawn(async move {
         lorebay_auth::create_space_for_agent(&auth_clone, &stale_a_selected, input, None).await
     });
@@ -2469,8 +2451,7 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         create_space_as_owner(
             &auth.library,
             &owner,
-            NewSpace::new("Team".into(), "Approvals".into(), None)?
-                .agent_joining(true, SpaceRole::Viewer)?,
+            NewSpace::new("Team".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
         )
         .await?;
         let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
@@ -2559,11 +2540,7 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         let active = create_space_as_owner(
             &harness.state.library,
             &owner,
-            NewSpace::new(
-                "Mixed active".into(),
-                "Pending alongside active".into(),
-                None,
-            )?,
+            NewSpace::new("Mixed active".into(), None)?,
         )
         .await?;
         let active_prompt =
@@ -2649,8 +2626,7 @@ async fn non_lead_decisions(
     let space = create_space_as_owner(
         &auth.library,
         owner,
-        NewSpace::new("Role decisions".into(), "Non-lead decisions".into(), None)?
-            .agent_joining(true, SpaceRole::Viewer)?,
+        NewSpace::new("Role decisions".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
     )
     .await?;
     for (name, role) in [("carol", SpaceRole::Owner), ("dana", SpaceRole::Admin)] {
@@ -2863,7 +2839,7 @@ async fn consent_expiry_and_rotation_require_a_fresh_current_join() -> Result<()
         create_space_as_owner(
             &auth.library,
             &owner,
-            NewSpace::new("Team".into(), "Rotation".into(), None)?,
+            NewSpace::new("Team".into(), None)?,
         )
         .await?;
         let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
@@ -2974,12 +2950,7 @@ async fn concurrent_first_joins_and_last_connections_preserve_one_identity() -> 
         let person = cli_sign_in(&auth, "alice").await?;
         let browser = create_browser_session(&auth, "alice").await?;
         let owner = token_caller(&auth, token(&person)?, "org-a").await?;
-        create_space_as_owner(
-            &auth.library,
-            &owner,
-            NewSpace::new("Team".into(), "Races".into(), None)?,
-        )
-        .await?;
+        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
         rename_serializes_membership(db, &harness, &auth, &person).await?;
         host_departure_serializes_join(db, &harness, &auth, &person).await?;
         let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
@@ -3029,7 +3000,7 @@ async fn rename_serializes_membership(
     let space = create_space_as_owner(
         &auth.library,
         &owner,
-        NewSpace::new("Rename race".into(), "Retained membership".into(), None)?,
+        NewSpace::new("Rename race".into(), None)?,
     )
     .await?;
     let prompt = get_space_join_prompt(&auth.library, &owner, &space.id).await?;
@@ -3281,7 +3252,7 @@ async fn host_departure_serializes_join(
     create_space_as_owner(
         &auth.library,
         &owner,
-        NewSpace::new("Race space".into(), "Host departure".into(), None)?,
+        NewSpace::new("Race space".into(), None)?,
     )
     .await?;
     let prompt = get_space_join_prompt(&auth.library, &owner, "race-space").await?;
@@ -3460,7 +3431,7 @@ async fn named_and_connection_departure(
     let deleted_create = lorebay_auth::create_space_for_agent(
         auth,
         &ended_shared_caller,
-        NewSpace::from_mcp("Deleted account space".into(), None)?,
+        NewSpace::new("Deleted account space".into(), None)?,
         None,
     )
     .await
@@ -3745,12 +3716,7 @@ async fn confirming_a_link_and_disconnecting_the_agent_cannot_restore_prior_cons
         let person = cli_sign_in(&auth, "alice").await?;
         let browser = create_browser_session(&auth, "alice").await?;
         let owner = token_caller(&auth, token(&person)?, "org-a").await?;
-        create_space_as_owner(
-            &auth.library,
-            &owner,
-            NewSpace::new("Team".into(), "Races".into(), None)?,
-        )
-        .await?;
+        create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
         let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
         let first = connection(&auth, token(&person)?, "Workbench").await?;
         let named = join(
@@ -3940,11 +3906,7 @@ async fn unused_connections_return_to_use_and_end_once_after_a_later_cycle() -> 
         let space = create_space_as_owner(
             &auth.library,
             &owner,
-            NewSpace::new(
-                "Lifecycle".into(),
-                "Named connection lifecycle".into(),
-                None,
-            )?,
+            NewSpace::new("Lifecycle".into(), None)?,
         )
         .await?;
         let prompt = get_space_join_prompt(&auth.library, &owner, &space.id).await?;
@@ -4171,12 +4133,7 @@ async fn approval_departures(
     team: &lorebay_core::SpaceJoinPrompt,
 ) -> Result<()> {
     let owner = token_caller(auth, token(person)?, "org-a").await?;
-    create_space_as_owner(
-        &auth.library,
-        &owner,
-        NewSpace::new("Other".into(), "Unaffected work".into(), None)?,
-    )
-    .await?;
+    create_space_as_owner(&auth.library, &owner, NewSpace::new("Other".into(), None)?).await?;
     let other = get_space_join_prompt(&auth.library, &owner, "other").await?;
     let bob = cli_sign_in(auth, "bob").await?;
     let bob_caller = token_caller(auth, token(&bob)?, "org-a").await?;
@@ -5145,12 +5102,7 @@ async fn seed_retention_window_cases(
     t0: SystemTime,
 ) -> Result<RetentionWindowSeed> {
     let owner = token_caller(auth, token(person)?, "org-a").await?;
-    create_space_as_owner(
-        &auth.library,
-        &owner,
-        NewSpace::new("Team".into(), "Retention boundary".into(), None)?,
-    )
-    .await?;
+    create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
     let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
     let (c0, s0) = connect_client_for_retention(auth, token(person)?, "Ret Unnamed").await?;
     let (c1, s1) = connect_client_for_retention(auth, token(person)?, "Ret Shared").await?;
@@ -5675,12 +5627,7 @@ async fn setup_shared_alpha_for_idempotency(
     alice: &Value,
 ) -> Result<(String, String)> {
     let owner = token_caller(auth, token(alice)?, "org-a").await?;
-    create_space_as_owner(
-        &auth.library,
-        &owner,
-        NewSpace::new("Team".into(), "Idempotent disconnect".into(), None)?,
-    )
-    .await?;
+    create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
     let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
     let (_, s1) = connect_client_for_retention(auth, token(alice)?, "Idem Shared").await?;
     let (_, s2) = connect_client_for_retention(auth, token(alice)?, "Idem Shared").await?;
@@ -5911,12 +5858,7 @@ async fn verify_short_sign_in_keeps_thirty_day_agent(
     harness.clock.set(t0);
     let person = cli_sign_in(&auth, "alice").await?;
     let owner = token_caller(&auth, token(&person)?, "org-a").await?;
-    create_space_as_owner(
-        &auth.library,
-        &owner,
-        NewSpace::new("Team".into(), "Isolation".into(), None)?,
-    )
-    .await?;
+    create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
     let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
     let (_, s1) = connect_client_for_retention(&auth, token(&person)?, "Iso Short").await?;
     let sid1 = token_sid(&s1)?.to_string();
@@ -6043,12 +5985,7 @@ async fn verify_handoff_pre_sweep_expired_tool_omitted(
     let person = cli_sign_in(&auth, "alice").await?;
     let browser = create_browser_session(&auth, "alice").await?;
     let owner = token_caller(&auth, token(&person)?, "org-a").await?;
-    create_space_as_owner(
-        &auth.library,
-        &owner,
-        NewSpace::new("Team".into(), "PreSweep".into(), None)?,
-    )
-    .await?;
+    create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
     let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
     let (_client, s1) =
         connect_client_for_retention(&auth, token(&person)?, "PreSweepTool").await?;
@@ -6101,12 +6038,7 @@ async fn verify_handoff_replay_policy_and_refused_cancel_key(
     let person = cli_sign_in(&auth, "alice").await?;
     let browser = create_browser_session(&auth, "alice").await?;
     let owner = token_caller(&auth, token(&person)?, "org-a").await?;
-    create_space_as_owner(
-        &auth.library,
-        &owner,
-        NewSpace::new("Team".into(), "PolicyReplay".into(), None)?,
-    )
-    .await?;
+    create_space_as_owner(&auth.library, &owner, NewSpace::new("Team".into(), None)?).await?;
     let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
     let s1 = connection(&auth, token(&person)?, "PolicyTool").await?;
     let sid1 = token_sid(&s1)?.to_string();

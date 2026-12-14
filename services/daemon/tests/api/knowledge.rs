@@ -16,7 +16,7 @@ mod identification;
 async fn list_knowledge_versions_returns_every_version_with_who_applied_it() {
     let server = two_people().await;
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Team", "Shared").await;
+    create_space(&server, &owner, "Team").await;
     space_member(&server, &owner, Method::POST, "contributor").await;
     space_member(&server, &owner, Method::PATCH, "admin").await;
     let bob = login(&server, "bob").await;
@@ -71,7 +71,7 @@ async fn list_knowledge_versions_returns_every_version_with_who_applied_it() {
 async fn list_knowledge_versions_succeeds_when_caller_is_viewer() {
     let server = two_people().await;
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Team", "Shared").await;
+    create_space(&server, &owner, "Team").await;
     space_member(&server, &owner, Method::POST, "viewer").await;
     let bob = login(&server, "bob").await;
     let first = seed(&server, &owner, "Guide").await;
@@ -92,7 +92,7 @@ async fn list_knowledge_versions_succeeds_when_caller_is_viewer() {
         read(&server, &bob, &format!("{}?r=1", by_key(&knowledge_key(1)))).await,
         first
     );
-    create_space(&server, &owner, "Private", "Other space").await;
+    create_space(&server, &owner, "Private").await;
     let agent = authorize_for(&server, &bob, "Reader").await;
     for caller in [&bob, &agent] {
         assert_history_target_error(
@@ -223,7 +223,7 @@ async fn roll_back_knowledge_entry_adds_version_copying_prior_content() {
     let key = knowledge_key(1);
     let server = two_people().await;
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Team", "Shared").await;
+    create_space(&server, &owner, "Team").await;
     space_member(&server, &owner, Method::POST, "contributor").await;
     space_member(&server, &owner, Method::PATCH, "admin").await;
     let bob = login(&server, "bob").await;
@@ -422,7 +422,7 @@ async fn roll_back_knowledge_entry_fails_when_version_is_deletion() {
 async fn roll_back_knowledge_entry_fails_when_caller_is_contributor() {
     let server = two_people().await;
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Team", "Shared").await;
+    create_space(&server, &owner, "Team").await;
     space_member(&server, &owner, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
     let first = seed(&server, &owner, "Guide").await;
@@ -484,7 +484,7 @@ async fn create_knowledge_entry_returns_key_and_first_version() {
 async fn create_knowledge_entry_fails_when_caller_is_contributor() {
     let server = two_people().await;
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Team", "Shared").await;
+    create_space(&server, &owner, "Team").await;
     let bob = login(&server, "bob").await;
     for role in ["contributor", "viewer"] {
         if role == "contributor" {
@@ -783,10 +783,7 @@ async fn create_knowledge_entry_fails_when_content_exceeds_size_limit() {
         )
         .await;
     }
-    let body = padded_body(
-        json!({"name":"Space","summary":"Summary"}).to_string(),
-        CONTENT_LIMIT + 1,
-    );
+    let body = padded_body(json!({"name":"Space"}).to_string(), CONTENT_LIMIT + 1);
     assert_problem(
         raw(
             &server,
@@ -1096,7 +1093,7 @@ async fn read_knowledge_entry_finds_entry_by_key() {
 async fn read_knowledge_entry_fails_when_caller_is_not_in_space() {
     let server = two_people().await;
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Team", "Shared").await;
+    create_space(&server, &owner, "Team").await;
     seed(&server, &owner, "Guide").await;
     let bob = login(&server, "bob").await;
     for method in [Method::GET, Method::PATCH, Method::DELETE] {

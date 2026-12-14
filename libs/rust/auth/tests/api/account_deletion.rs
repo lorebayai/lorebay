@@ -1938,7 +1938,7 @@ async fn setup_removal_interleaving(
     create_space_as_owner(
         &state.library,
         &bob_caller,
-        NewSpace::new("Shared".into(), "Space".into(), None)?,
+        NewSpace::new("Shared".into(), None)?,
     )
     .await?;
     let (alice_client, alice_agent) =

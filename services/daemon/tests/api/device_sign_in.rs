@@ -233,7 +233,7 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
         .json(
             Method::POST,
             &api("/namespaces/alice/spaces"),
-            json!({"name":"Personal device space","summary":"CLI sign-in"}),
+            json!({"name":"Personal device space"}),
             Some(token(&personal)),
         )
         .await;
@@ -548,7 +548,7 @@ async fn assert_cli_sign_in(server: &Server, accepted: Response, person: &Value)
     server.assert_token_issuer(&tokens).await;
     assert_eq!(tokens["token_type"], "Bearer");
     assert_eq!(tokens["namespace"], "team");
-    create_space(server, &tokens, "Device space", "CLI sign-in").await;
+    create_space(server, &tokens, "Device space").await;
     let listed = request(
         server,
         &tokens,

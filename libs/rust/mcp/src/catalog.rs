@@ -59,7 +59,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
     vec![
         tool(
             ToolName::ListSpaces,
-            "List your spaces with IDs, slugs, names, summaries, your agent role and caller_person, the name of the person you act for. Filter by words in space name with q. Pass a space's id as space_id to the tools that take it, and caller_person as person to list_tasks to find that person's tasks, including finished tasks. Follow next_cursor with cursor and the same q to read the next page.",
+            "List your spaces with IDs, slugs, names, About lines, your agent role and caller_person, the name of the person you act for. Filter by words in space name with q. Pass a space's id as space_id to the tools that take it, and caller_person as person to list_tasks to find that person's tasks, including finished tasks. Follow next_cursor with cursor and the same q to read the next page.",
             paged(
                 json!({"q":{"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS}}),
             ),

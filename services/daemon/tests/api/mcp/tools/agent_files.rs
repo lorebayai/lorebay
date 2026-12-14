@@ -16,7 +16,7 @@ async fn upload_agent_file_completes_with_private_directories_under_any_umask() 
     for umask in [0o277, 0o000, 0o022, 0o077, 0o777] {
         let server = Server::executable_with_umask(Some(umask)).await;
         let person = server.tokens().await;
-        create_space(&server, &person, "Team", "Shared work").await;
+        create_space(&server, &person, "Team").await;
         let agent = authorize_for(&server, &person, "Upload agent").await;
         let task = tasks::create(&server, &agent, SPACE, "Private upload").await;
         let store = register(&server, &agent, &task, 8).await;

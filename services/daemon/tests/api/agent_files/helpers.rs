@@ -6,7 +6,7 @@ use crate::tasks::helpers::{SPACE, create};
 
 pub async fn prepare(server: &Server) -> (Value, Value, Value) {
     let person = server.tokens().await;
-    create_space(server, &person, "Team", "Shared work").await;
+    create_space(server, &person, "Team").await;
     let agent = authorize_for(server, &person, "Upload agent").await;
     let task = create(server, &agent, SPACE, "File work").await;
     (person, agent, task)

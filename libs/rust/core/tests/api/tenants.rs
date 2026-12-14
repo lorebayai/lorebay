@@ -196,7 +196,7 @@ async fn create_space_refuses_taken_slug_when_creates_race_in_tenant() {
             .await
             .unwrap();
         assert_eq!(read.name, first.name);
-        assert_eq!(read.summary, first.summary);
+        assert_eq!(read.about, first.about);
         space_changes(fixture).await;
         fixture.join_agent(&fixture.agent, SPACE).await;
         assert_agent_roster(fixture).await;
@@ -325,21 +325,14 @@ async fn tenant_name_takes_100_characters() {
         ));
     }
     for (field, error) in [
-        (
-            "name",
-            NewSpace::new(nul.clone(), "Summary".to_owned(), None).unwrap_err(),
-        ),
-        (
-            "summary",
-            NewSpace::new("Name".to_owned(), nul.clone(), None).unwrap_err(),
-        ),
+        ("name", NewSpace::new(nul.clone(), None).unwrap_err()),
         (
             "name",
             SpaceChanges::new(Some(nul.clone()), None, None, None, None).unwrap_err(),
         ),
         (
-            "summary",
-            SpaceChanges::new(None, Some(nul), None, None, None).unwrap_err(),
+            "about",
+            SpaceChanges::new(None, Some(Some(nul)), None, None, None).unwrap_err(),
         ),
     ] {
         assert!(matches!(error, SpaceInputError::NulByte(f) if f == field));
@@ -1164,7 +1157,7 @@ async fn space_changes(fixture: &Fixture) {
     wait_until_after(now_millis()).await;
     for changes in [
         SpaceChanges::new(Some("Team".into()), None, None, None, None).unwrap(),
-        SpaceChanges::new(None, Some("Changed".into()), None, None, None).unwrap(),
+        SpaceChanges::new(None, Some(Some("Changed".into())), None, None, None).unwrap(),
     ] {
         state
             .run_write(async |write| change_space(write, &fixture.person, "team", changes).await)
@@ -1173,7 +1166,7 @@ async fn space_changes(fixture: &Fixture) {
     }
     let space = read_space(&state, &fixture.person, "team").await.unwrap();
     assert_eq!(space.name, "Team");
-    assert_eq!(space.summary, "Changed");
+    assert_eq!(space.about.as_deref(), Some("Changed"));
     let committed = records.lock().unwrap();
     assert_eq!(committed.len(), 2);
     assert!(committed[0].is_empty());
@@ -1198,12 +1191,7 @@ async fn person_history_keeps_identity_when_active_username_is_reused() {
 async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
     let records = Records::default();
     let state = fixture.recording_state(&records);
-    create_space_as_owner(
-        &state,
-        &fixture.person,
-        NewSpace::new("Team".into(), "History".into(), None)?,
-    )
-    .await?;
+    create_space_as_owner(&state, &fixture.person, NewSpace::new("Team".into(), None)?).await?;
     let original = state
         .run_write(async |write| {
             change_person(
@@ -1468,14 +1456,10 @@ async fn assert_removed_space_refused(
     records: &Records,
 ) -> anyhow::Result<()> {
     let before = records.lock().map_err(|e| anyhow::anyhow!("{e}"))?.len();
-    let error = create_space_as_owner(
-        state,
-        caller,
-        NewSpace::new("Late".into(), "After removal".into(), None)?,
-    )
-    .await
-    .err()
-    .context("removed caller must not create a space")?;
+    let error = create_space_as_owner(state, caller, NewSpace::new("Late".into(), None)?)
+        .await
+        .err()
+        .context("removed caller must not create a space")?;
     assert!(matches!(error, SpaceError::Tenant(TenantError::NotFound)));
     assert_eq!(error.code(), "not_found.generic");
     assert!(
@@ -1731,7 +1715,7 @@ async fn tenant_lock_races(fixture: &Fixture, other: &Fixture) -> anyhow::Result
     create_space_as_owner(
         &fixture.state,
         &fixture.person,
-        lorebay_core::NewSpace::new("Team".into(), "Work".into(), None)?,
+        lorebay_core::NewSpace::new("Team".into(), None)?,
     )
     .await?;
     let bob = Uuid::now_v7().to_string();
@@ -2150,7 +2134,7 @@ async fn mixed_membership_removal(fixture: &Fixture, local: &str) -> anyhow::Res
         &foreign.person_id,
     )
     .await?;
-    let input = NewSpace::new("Other".into(), "Work".into(), None)?;
+    let input = NewSpace::new("Other".into(), None)?;
     let space = create_space_as_owner(&fixture.state, &foreign, input).await?;
     let foreign_missing = fixture
         .state

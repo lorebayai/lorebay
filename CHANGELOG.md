@@ -15,7 +15,7 @@ that depends on a crate under `libs/rust/` can observe.
   validation.failed` or `request.invalid_query` on empty, NUL, or >200-char
   values), and bind `q` and tenant into keyset cursors. Space responses across
   create, list, read, change, MCP `list_spaces`, and MCP `create_space` add
-  `namespace` (`id` and `slug`), `about` (`summary` or `null` when empty),
+  `namespace` (`id` and `slug`), `about` (the About line, or null),
   `counts` (`people`, `agents`, `by_role`, `tasks`, `knowledge`, `files`), and
   `created_at`.
 - `GET /v1/namespaces/{namespace}/agents/{agent}/prompt` (`get_agent_prompt`)
@@ -242,6 +242,14 @@ that depends on a crate under `libs/rust/` can observe.
   `AgentDetail` with `waiting` sponsor-waiting Knowledge proposals
   (`short_link: null`). `Agent` and `ListedAgent` drop the unused `notice`
   field (`get_session_start` keeps its `notice`).
+- **Breaking:** A space's About line, `about`, replaces `summary` in every
+  space record over the Web API, MCP and the CLI. The value is null or at
+  most 120 characters. `POST …/spaces` creates a space from its name alone
+  and refuses `summary` and `about`. A new space's `about` is null.
+  `PATCH …/spaces/<space>` takes `about`, and null clears it.
+  `lorebay space create <name>` takes the name as its argument,
+  `lorebay space change --about` replaces `--summary`, and `space show` and
+  `space list` print an About field.
 - **Breaking:** Server configuration adds `timers.sign_in_retention` (`30d`,
   `1s..=3650d`), `identity.agent_sign_in_limit` (`25`, `>= 1`), and
   `identity.agent_sign_in_rate_limit` (`20`, `>= 1`), defaulting omitted or
@@ -716,7 +724,7 @@ that depends on a crate under `libs/rust/` can observe.
   agent controls preserve the deleted-account refusal.
 - Task titles, results, checkpoints, keywords and state reasons; task,
   Knowledge, request, waiting-request and space-file filters; space names
-  and summaries; agent file names, descriptions and the `text` field; and
+  and About lines; agent file names, descriptions and the `text` field; and
   person usernames, person names and tenant names reject NUL bytes before
   database operations. The Web API returns `422 validation.failed`; MCP returns
   `request.invalid_body` or `request.invalid_query`, keeping
@@ -842,6 +850,12 @@ that depends on a crate under `libs/rust/` can observe.
   `CallerResolver::read_caller_in_transaction` and `LibraryState::read_caller`
   recheck callers during reads; the default clones the caller, so Host
   resolvers should override it to read the current link and role.
+- **Breaking:** `NewSpace::new` takes a name and an optional slug.
+  `Space` drops `summary`. `SpaceChanges::new` takes `about` as
+  `Option<Option<String>>`, where `Some(None)` clears it.
+  `SPACE_ABOUT_MAX_CHARS` (120) replaces `SPACE_SUMMARY_MAX_BYTES`, and
+  `SpaceInputError::TooLong` is removed. The `space` table's `summary`
+  column becomes the nullable `about`, at most 120 characters.
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`
   and `lorebay_jobs::jobs`. `lorebay-auth` adds `agent_sign_in_limit` and
   `agent_sign_in_rate_limit` to `Config`, adds `retention` (`30d` default) to
@@ -978,9 +992,8 @@ that depends on a crate under `libs/rust/` can observe.
   Client namespace and request reads retain their original names and guards.
 - Core adds `ServerWords`, `ServerWordPlace`, `ServerWordsInput`,
   `LibrarySettings::server_words` and `personal_spaces_released`,
-  `NewSpace::from_mcp`, `create_space_for_agent`, `CreatedAgentSpace`,
+  `create_space_for_agent`, `CreatedAgentSpace`,
   `get_space_join_prompt_for_tool`, `remove_agent_for_sponsor` and its input.
-  Existing HTTP/CLI space creation still requires a summary.
 - Core adds a departure-notice table and nullable member departure fields.
   `consume_departure_notice` commits consumption before business work;
   Hosts surface its returned sentence. `read_agent_session_start_spaces`

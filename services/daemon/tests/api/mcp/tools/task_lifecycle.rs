@@ -511,7 +511,7 @@ async fn assert_agent_waiting_requests(
 
 async fn nonmember_admin_waiting(server: &Server, alice: &Value, bob: &Value) {
     grant_org_admin(server, bob, "bob").await;
-    let alice_only = create_space(server, alice, "Alice Only Space", "Sponsor only").await;
+    let alice_only = create_space(server, alice, "Alice Only Space").await;
     let alice_slug = alice_only["slug"].as_str().unwrap();
     let agent = authorize_for(server, alice, "Research agent").await;
     join_agent_in_space(server, alice, &agent, alice_slug, "Research agent").await;

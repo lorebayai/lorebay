@@ -14,22 +14,12 @@ pub async fn team() -> Server {
     server
 }
 
-pub async fn create(server: &Server, name: &str, summary: &str) -> String {
-    let output = server
-        .run(&[
-            "space",
-            "create",
-            "--name",
-            name,
-            "--summary",
-            summary,
-            "--json",
-        ])
-        .await;
+pub async fn create(server: &Server, name: &str) -> String {
+    let output = server.run(&["space", "create", name, "--json"]).await;
     assert_success(&output);
     let body = body(&output);
     assert_eq!(body["name"], name);
-    assert_eq!(body["summary"], summary);
+    assert!(body["about"].is_null());
     assert_eq!(body["role"], "owner");
     body["slug"].as_str().unwrap().to_owned()
 }

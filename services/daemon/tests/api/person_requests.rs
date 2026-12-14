@@ -85,7 +85,7 @@ async fn submit_person_request_records_source_task_when_agent_submits() {
     .await;
     assert_ne!(human["id"], expected["id"]);
     assert_eq!(human["from_task_key"], task["key"]);
-    create_space(&server, &owner, "Other", "Other work").await;
+    create_space(&server, &owner, "Other").await;
     let other_path = format!("{}/knowledge/propose", namespace_space_path("other"));
     assert_problem(
         request(
@@ -667,7 +667,7 @@ async fn approve_person_request_succeeds_when_another_contributor_approves() {
     )
     .await;
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Team", "Shared").await;
+    create_space(&server, &owner, "Team").await;
     for person in ["bob", "charlie"] {
         body(
             request(

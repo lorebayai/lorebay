@@ -235,7 +235,7 @@ async fn three_people_with_space() -> (Server, Value, Value, Value) {
     )
     .await;
     let owner = server.tokens().await;
-    create_space(&server, &owner, "Team", "Shared").await;
+    create_space(&server, &owner, "Team").await;
     for person in ["bob", "charlie"] {
         person_requests::body(
             request(

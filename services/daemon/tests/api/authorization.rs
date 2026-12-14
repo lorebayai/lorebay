@@ -605,7 +605,7 @@ async fn authorization_keeps_tool_name_until_join_chooses_valid_name() {
     let server = Server::start().await;
     let session = create_password_session_ok(&server, DEVICE_A).await;
     let person = server.tokens().await;
-    let space = create_space(&server, &person, "Team", "Named work").await;
+    let space = create_space(&server, &person, "Team").await;
     let mut names = Vec::new();
     for (client_name, agent_name) in [
         ("c".repeat(101), "c".repeat(100)),
@@ -643,7 +643,7 @@ async fn authorization_keeps_tool_name_until_join_chooses_valid_name() {
 async fn join_refuses_dot_segment_names_after_authorization() {
     let server = Server::start().await;
     let person = server.tokens().await;
-    let space = create_space(&server, &person, "Team", "Named work").await;
+    let space = create_space(&server, &person, "Team").await;
     let root = namespace_space_path(space["id"].as_str().unwrap());
     let prompt = list_page(
         &server,
@@ -1181,7 +1181,7 @@ async fn authorize_bound_agent(
             "127.0.0.1",
         )
         .bearer_auth(person_token)
-        .json(&json!({"name":format!("Binding {name}"),"summary":"Resource binding"}))
+        .json(&json!({"name":format!("Binding {name}")}))
         .send()
         .await
         .unwrap();

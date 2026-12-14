@@ -67,7 +67,7 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
     let other = create_space_as_owner(
         state,
         &fixture.person,
-        NewSpace::new("Other control space".into(), "Unaffected work".into(), None)?,
+        NewSpace::new("Other control space".into(), None)?,
     )
     .await?;
     fixture.join_agent(&fixture.agent, &other.slug).await;
@@ -342,7 +342,7 @@ async fn assert_departure_once(fixture: &Fixture, last_space: &str) -> Result<()
         lorebay_core::create_space_for_agent(
             state,
             &personal,
-            NewSpace::from_mcp("Unavailable".into(), None)?
+            NewSpace::new("Unavailable".into(), None)?
         )
         .await,
         Err(lorebay_core::SpaceError::FeatureUnsupported)
@@ -350,7 +350,7 @@ async fn assert_departure_once(fixture: &Fixture, last_space: &str) -> Result<()
     let created = lorebay_core::create_space_for_agent(
         state,
         &fixture.agent,
-        NewSpace::from_mcp("Agent-owned work".into(), None)?,
+        NewSpace::new("Agent-owned work".into(), None)?,
     )
     .await?;
     assert_eq!(created.space.role, lorebay_core::SpaceRole::Contributor);
@@ -445,13 +445,13 @@ async fn assert_concurrent_last_two_space_removal(fixture: &Fixture) -> Result<(
     let first_space = create_space_as_owner(
         state,
         &fixture.person,
-        NewSpace::new("Race A".into(), "First race space".into(), None)?,
+        NewSpace::new("Race A".into(), None)?,
     )
     .await?;
     let second_space = create_space_as_owner(
         state,
         &fixture.person,
-        NewSpace::new("Race B".into(), "Second race space".into(), None)?,
+        NewSpace::new("Race B".into(), None)?,
     )
     .await?;
     let agent = Caller {
@@ -539,13 +539,13 @@ async fn assert_first_join_removal_race(fixture: &Fixture) -> Result<()> {
     let space_b = create_space_as_owner(
         state,
         &fixture.person,
-        NewSpace::new("Join race B".into(), "Active before race".into(), None)?,
+        NewSpace::new("Join race B".into(), None)?,
     )
     .await?;
     let space_c = create_space_as_owner(
         state,
         &fixture.person,
-        NewSpace::new("Join race C".into(), "First join held".into(), None)?,
+        NewSpace::new("Join race C".into(), None)?,
     )
     .await?;
     let agent = Caller {
@@ -643,21 +643,13 @@ async fn setup_reclaimed_slug_race(
     let space_a = create_space_as_owner(
         state,
         &fixture.person,
-        NewSpace::new(
-            "Reclaim A".into(),
-            "First space".into(),
-            Some("reclaim-a".into()),
-        )?,
+        NewSpace::new("Reclaim A".into(), Some("reclaim-a".into()))?,
     )
     .await?;
     let space_b = create_space_as_owner(
         state,
         &fixture.person,
-        NewSpace::new(
-            "Reclaim B".into(),
-            "Second space".into(),
-            Some("reclaim-b".into()),
-        )?,
+        NewSpace::new("Reclaim B".into(), Some("reclaim-b".into()))?,
     )
     .await?;
     state

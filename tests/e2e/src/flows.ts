@@ -172,16 +172,7 @@ export async function spaceWith(
   name: string,
   members: readonly (readonly [Person, AddedRole])[] = [],
 ): Promise<Space> {
-  const space = cliRecord<Space>(
-    await owner.cli.run(
-      "space",
-      "create",
-      "--name",
-      name,
-      "--summary",
-      "Journey work",
-    ),
-  );
+  const space = cliRecord<Space>(await owner.cli.run("space", "create", name));
   for (const [person, role] of members) {
     const added = await owner.cli.run(
       "member",

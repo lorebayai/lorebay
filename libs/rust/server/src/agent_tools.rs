@@ -164,15 +164,14 @@ fn validation_failure(errors: Vec<InvalidField>) -> anyhow::Error {
 
 async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::Result<Value> {
     let args: CreateArguments = serde_json::from_value(value).map_err(invalid_input)?;
-    let input = lorebay_core::NewSpace::from_mcp(args.name.clone(), args.slug.clone()).map_err(
-        |error| {
+    let input =
+        lorebay_core::NewSpace::new(args.name.clone(), args.slug.clone()).map_err(|error| {
             validation_failure(vec![invalid_field(
                 error.field(),
                 error.field_code(),
                 error.to_string(),
             )])
-        },
-    )?;
+        })?;
     if args.visibility.is_some() {
         return Err(McpToolFailure::from(lorebay_http::feature_unsupported("visibility")).into());
     }

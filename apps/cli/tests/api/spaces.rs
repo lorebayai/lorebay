@@ -14,7 +14,7 @@ use crate::helpers::{
 #[tokio::test]
 async fn member_add_lets_second_person_list_space() {
     let server = team().await;
-    let space = create(&server, "Team", "Team work").await;
+    let space = create(&server, "Team").await;
     for mode in ["human", "json"] {
         let users = server.run(&output_args(mode, &["user", "list"])).await;
         assert_success(&users);
@@ -64,16 +64,16 @@ async fn member_add_lets_second_person_list_space() {
         } else {
             assert_eq!(
                 String::from_utf8(list.stdout).unwrap(),
-                format!("Slug\tName\tSummary\tRole\n{space}\tTeam\tTeam work\tviewer\n")
+                format!("Slug\tName\tAbout\tRole\n{space}\tTeam\t\tviewer\n")
             );
         }
     }
 }
 
 #[tokio::test]
-async fn space_rename_updates_name_and_summary() {
+async fn space_rename_updates_name_and_about() {
     let server = team().await;
-    let space = create(&server, "Team", "Team work").await;
+    let space = create(&server, "Team").await;
     let qualified = format!("team/{space}");
     let changed = server
         .run(&[
@@ -84,8 +84,8 @@ async fn space_rename_updates_name_and_summary() {
             "ignored",
             "--name",
             "Renamed",
-            "--summary",
-            "New summary",
+            "--about",
+            "New about",
             "--json",
         ])
         .await;
@@ -94,7 +94,7 @@ async fn space_rename_updates_name_and_summary() {
     assert!(expected["id"].as_str().is_some());
     assert_eq!(expected["slug"], space);
     assert_eq!(expected["name"], "Renamed");
-    assert_eq!(expected["summary"], "New summary");
+    assert_eq!(expected["about"], "New about");
     assert_eq!(expected["role"], "owner");
     assert_eq!(expected["caller_person"], server.username);
     for reference in [&space, &qualified] {
@@ -107,19 +107,20 @@ async fn space_rename_updates_name_and_summary() {
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
-            "Slug: {space}\nName: Renamed\nSummary: New summary\nRole: owner\nAgent approval required: false\nAgent role: contributor\n"
+            "Slug: {space}\nName: Renamed\nAbout: New about\nRole: owner\nAgent approval required: false\nAgent role: contributor\n"
         )
     );
     assert_space_opened(&server, &space, &expected).await;
-    for arguments in [vec!["--name", "Final"], vec!["--summary", "Final summary"]] {
+    for arguments in [vec!["--name", "Final"], vec!["--about", "Final about"]] {
         let mut command = vec!["space", "change", &space];
         command.extend(arguments);
         assert_success(&server.run(&command).await);
     }
+    assert_success(&server.run(&["space", "change", &space, "--about="]).await);
     let final_space = server.run(&["space", "show", &space, "--json"]).await;
     assert_success(&final_space);
     assert_eq!(body(&final_space)["name"], "Final");
-    assert_eq!(body(&final_space)["summary"], "Final summary");
+    assert_eq!(body(&final_space).get("about"), Some(&Value::Null));
     assert_eq!(body(&final_space)["id"], expected["id"]);
     assert_join_controls(&server, &space).await;
 }
@@ -127,7 +128,7 @@ async fn space_rename_updates_name_and_summary() {
 #[tokio::test]
 async fn member_set_role_changes_role_in_member_list() {
     let server = team().await;
-    let space = create(&server, "Team", "Team work").await;
+    let space = create(&server, "Team").await;
     for mode in ["human", "json"] {
         assert_success(
             &server
@@ -187,7 +188,7 @@ async fn member_set_role_changes_role_in_member_list() {
 #[tokio::test]
 async fn member_add_fails_with_server_error_when_caller_is_contributor() {
     let server = team().await;
-    let space = create(&server, "Team", "Team work").await;
+    let space = create(&server, "Team").await;
     assert_success(
         &server
             .run(&[
@@ -241,7 +242,7 @@ async fn lists_return_one_page_and_preserve_roster_order() {
     let (server, people) = paging_team().await;
     let mut spaces = Vec::new();
     for index in 0..26 {
-        spaces.push(create(&server, &format!("Space {index:02}"), "Summary").await);
+        spaces.push(create(&server, &format!("Space {index:02}")).await);
     }
     server.agent("Beta").await;
     let alpha = server.agent("Alpha").await;
@@ -302,17 +303,20 @@ async fn lists_return_one_page_and_preserve_roster_order() {
 }
 
 #[tokio::test]
-async fn space_output_preserves_multiline_text_and_escapes_terminal_controls() {
+async fn space_output_escapes_terminal_controls() {
     let server = team().await;
     let name = "Team\u{1b}[31m\n\t\r\u{7}";
-    let summary = "Line one\nLine two\tTab\u{1b}[0m\r";
-    let created = server
-        .run(&["space", "create", "--name", name, "--summary", summary])
-        .await;
+    let about = "Line one\nLine two\tTab\u{1b}[0m\r";
+    let created = server.run(&["space", "create", name]).await;
     assert_success(&created);
     let human = String::from_utf8(created.stdout).unwrap();
     assert!(human.contains("Name: Team\\u{1b}[31m\\n\\t\\r\\u{7}"));
-    assert!(human.contains("Summary: Line one\nLine two\tTab\\u{1b}[0m\\r"));
+    let changed = server
+        .run(&["space", "change", "team-31m", "--about", about])
+        .await;
+    assert_success(&changed);
+    let human = String::from_utf8(changed.stdout).unwrap();
+    assert!(human.contains("About: Line one\\nLine two\\tTab\\u{1b}[0m\\r"));
     let list = server.run(&["space", "list"]).await;
     assert_success(&list);
     let list = String::from_utf8(list.stdout).unwrap();
@@ -321,13 +325,13 @@ async fn space_output_preserves_multiline_text_and_escapes_terminal_controls() {
     let shown = server.run(&["space", "show", "team-31m", "--json"]).await;
     assert_success(&shown);
     assert_eq!(body(&shown)["name"], name);
-    assert_eq!(body(&shown)["summary"], summary);
+    assert_eq!(body(&shown)["about"], about);
 }
 
 #[tokio::test]
 async fn commands_reject_invalid_arguments_before_calling_server() {
     let mut server = team().await;
-    let space = create(&server, "Team", "Team work").await;
+    let space = create(&server, "Team").await;
     server.stop();
     for role in ["admin", "owner", "vewer"] {
         assert_usage(
@@ -363,7 +367,7 @@ async fn commands_reject_invalid_arguments_before_calling_server() {
     }
     for arguments in [
         vec!["space", "change", &space],
-        vec!["space", "create", "--name", "Missing summary"],
+        vec!["space", "create"],
         vec!["member", "add", SECOND_USERNAME, "--space", &space],
         vec!["task", "show", "T-1"],
         vec!["task", "show", "#T-1"],
@@ -383,10 +387,10 @@ async fn commands_reject_invalid_arguments_before_calling_server() {
 #[tokio::test]
 async fn commands_preserve_server_validation_and_hidden_space_errors() {
     let server = team().await;
-    let space = create(&server, "Team", "Team work").await;
+    let space = create(&server, "Team").await;
     for mode in ["human", "json"] {
         for arguments in [
-            vec!["space", "create", "--name", "", "--summary", "Summary"],
+            vec!["space", "create", ""],
             vec!["space", "list", "--after", "invalid"],
             vec!["user", "list", "--after", "invalid"],
             vec!["member", "list", "--space", &space, "--after", "invalid"],

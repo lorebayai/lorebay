@@ -20,7 +20,7 @@ async fn agent_file_download_saves_authenticated_uploaded_bytes() {
     let proxy = Proxy::start().await;
     proxy.login().await;
     let server = &proxy.server;
-    let space = create(server, "Team", "Files").await;
+    let space = create(server, "Team").await;
     let agent = server.agent("File agent").await;
     let task = task_with_agent_files(server, &space, &agent, "Download file", "Report ready").await;
     let file = &task["files"][0];
@@ -72,7 +72,7 @@ async fn assert_download_refusals(server: &Server, space: &str, key: &str, direc
         serde_json::from_slice::<Value>(&denied.stderr).unwrap()["status"],
         404
     );
-    let other = create(server, "Other space", "No file").await;
+    let other = create(server, "Other space").await;
     for (space, target) in [
         (space, file_key(3)),
         (space, file_key(999)),

@@ -21,10 +21,10 @@ cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent disconnect '<agent-id>' --yes
 cargo run -p lorebay-cli -- agent disconnect-sign-in '<sign-in-id>' --yes
 cargo run -p lorebay-cli -- space list --json
-cargo run -p lorebay-cli -- space create --name Team --summary 'Team work'
+cargo run -p lorebay-cli -- space create Team
 cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
 cargo run -p lorebay-cli -- space show acme/team
-cargo run -p lorebay-cli -- space change acme/team --name 'New team' --summary 'New work'
+cargo run -p lorebay-cli -- space change acme/team --name 'New team' --about 'New work'
 cargo run -p lorebay-cli -- user list
 cargo run -p lorebay-cli -- member list --space acme/team
 cargo run -p lorebay-cli -- member add alice --role viewer --space acme/team

@@ -71,7 +71,7 @@ async fn create_task_returns_task_id_and_key() {
 #[tokio::test]
 async fn create_task_takes_next_key_in_space() {
     let (server, person, agent) = setup().await;
-    create_space(&server, &person, "Other", "Other work").await;
+    create_space(&server, &person, "Other").await;
     join_agent_in_space(&server, &person, &agent, "other", "Research agent").await;
     assert_eq!(
         create(&server, &agent, SPACE, "First").await["key"],
@@ -372,7 +372,7 @@ async fn add_checkpoint_gives_each_checkpoint_a_distinct_increasing_time() {
 async fn add_checkpoint_fails_when_task_id_does_not_exist() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Original").await;
-    create_space(&server, &person, "Other", "Other work").await;
+    create_space(&server, &person, "Other").await;
     let id = task["task_id"].as_str().unwrap();
     let mut expected = None;
     for (space, id) in [
@@ -415,7 +415,7 @@ async fn add_checkpoint_fails_when_task_belongs_to_another_party() {
         .await;
     }
     space_member(&server, &person, Method::DELETE, "").await;
-    create_space(&server, &bob, "Bob only", "Bob work").await;
+    create_space(&server, &bob, "Bob only").await;
     assert_problem(
         checkpoint_request(&server, &bob_agent, "bob-only", id, "Forbidden").await,
         StatusCode::NOT_FOUND,
@@ -637,7 +637,7 @@ async fn read_task_returns_outline_page_when_requested() {
 async fn read_task_fails_when_task_is_in_another_space() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Original").await;
-    create_space(&server, &person, "Other", "Other work").await;
+    create_space(&server, &person, "Other").await;
     let mut expected = None;
     for path in [
         format!("{}/tasks/{}", namespace_space_path("other"), task_key(1)),
@@ -681,7 +681,7 @@ async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() 
         list_page(&server, &person, &path, &[]).await,
         json!({"items":[], "next_cursor":null})
     );
-    create_space(&server, &person, "Other", "Other work").await;
+    create_space(&server, &person, "Other").await;
     let worker = authorize_for(&server, &person, "Worker").await;
     let oldest = create(&server, &worker, SPACE, "Older work").await;
     let waiting = create(&server, &worker, SPACE, "Waiting work").await;

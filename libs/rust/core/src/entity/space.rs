@@ -10,8 +10,8 @@ pub struct Model {
     pub tenant_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub name: String,
-    #[sea_orm(column_type = "Text")]
-    pub summary: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub about: Option<String>,
     #[sea_orm(column_type = "Text")]
     pub join_code: String,
     pub agent_ok: bool,

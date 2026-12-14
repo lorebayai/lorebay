@@ -862,7 +862,7 @@ async fn admission_sources(harness: &InboxHarness, space: &str) -> Result<(Strin
     let created = lorebay_core::create_space_for_agent(
         state,
         &named,
-        lorebay_core::NewSpace::from_mcp("Agent board".into(), None)?,
+        lorebay_core::NewSpace::new("Agent board".into(), None)?,
     )
     .await?;
     state

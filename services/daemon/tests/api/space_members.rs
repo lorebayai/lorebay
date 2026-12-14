@@ -171,14 +171,14 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
         &bob,
         Method::PATCH,
         &namespace_space_path("team"),
-        json!({"name":"Renamed", "summary":"Admin summary"}),
+        json!({"name":"Renamed", "about":"Admin about"}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let space = response.json::<Value>().await.unwrap();
     let expected = expected_space(
         &created,
-        ("Renamed", "Admin summary"),
+        ("Renamed", Some("Admin about")),
         ("admin", "bob"),
         (2, 1),
         [1, 1, 0, 0],
@@ -279,7 +279,7 @@ async fn change_space_fails_when_caller_is_contributor() {
                 &bob,
                 Method::PATCH,
                 &namespace_space_path("team"),
-                json!({"name":"Denied", "summary":"Denied"}),
+                json!({"name":"Denied", "about":"Denied"}),
             )
             .await,
             StatusCode::FORBIDDEN,
@@ -299,7 +299,7 @@ async fn change_space_fails_when_caller_is_contributor() {
             body,
             expected_space(
                 &created,
-                ("Team", "Shared work"),
+                ("Team", None),
                 ("owner", "alice"),
                 (2, 0),
                 [
@@ -494,7 +494,7 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     let bob = login(&server, "bob").await;
     add(&server, &owner, "bob", "contributor").await;
     let agent = authorize_for(&server, &bob, "Bob agent").await;
-    create_space(&server, &owner, "Second team", "Shared work").await;
+    create_space(&server, &owner, "Second team").await;
     let response = request(
         &server,
         &owner,
@@ -567,7 +567,7 @@ fn expected_counts(
 
 fn expected_space(
     created: &Value,
-    (name, summary): (&str, &str),
+    (name, about): (&str, Option<&str>),
     (role, caller_person): (&str, &str),
     members: (u64, u64),
     roles: [u64; 4],
@@ -577,8 +577,7 @@ fn expected_space(
         "slug": "team",
         "namespace": created["namespace"],
         "name": name,
-        "summary": summary,
-        "about": summary,
+        "about": about,
         "role": role,
         "caller_person": caller_person,
         "agent_ok": false,
@@ -683,7 +682,7 @@ async fn assert_roster_cursors(server: &Server, owner: &Value, agent: &Value) {
         "validation.failed",
     )
     .await;
-    create_space(server, owner, "Second team", "Shared work").await;
+    create_space(server, owner, "Second team").await;
     let second = format!("{}/members", namespace_space_path("second-team"));
     let second_roster = list(server, owner, &second).await;
     assert_eq!(second_roster.as_array().unwrap().len(), 1);

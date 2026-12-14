@@ -59,7 +59,7 @@ async fn task_list_returns_tasks_in_activity_order() {
             assert!(last_text.contains("T-2\tTask 2\t"));
         }
     }
-    let empty = create(&server, "Empty", "No tasks").await;
+    let empty = create(&server, "Empty").await;
     let list = server
         .run(&["task", "list", "--space", &empty, "--json"])
         .await;
@@ -97,7 +97,7 @@ async fn task_show_prints_result_task_id_and_agent_files() {
         assert_success(&read);
         assert_eq!(body(&read), expected);
     }
-    let another = create(&server, "Another", "Different space").await;
+    let another = create(&server, "Another").await;
     assert_task_error(
         &server
             .run(&["task", "show", id, "--space", &another, "--json"])
@@ -222,7 +222,7 @@ async fn task_cancel_fails_with_server_error_when_given_unknown_task() {
 #[tokio::test]
 async fn task_cancel_fails_with_server_error_when_task_belongs_to_another_person() {
     let server = team().await;
-    let space = create(&server, "Team", "Shared work").await;
+    let space = create(&server, "Team").await;
     assert_success(
         &server
             .run(&[

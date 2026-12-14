@@ -12,7 +12,7 @@ use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
     let server = Server::executable().await;
     let person = server.tokens().await;
-    create_space(&server, &person, "Team", "Shared work").await;
+    create_space(&server, &person, "Team").await;
     let agent = authorize_for(&server, &person, "Planning agent").await;
     let other = add_bob_agent(&server, &person).await;
     let mut planned = Vec::new();

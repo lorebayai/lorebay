@@ -435,7 +435,7 @@ impl Server {
                 self.internal_json(
                     Method::POST,
                     root,
-                    json!({"name":format!("Agent setup {username}"),"summary":"Credential setup"}),
+                    json!({"name":format!("Agent setup {username}")}),
                     bearer,
                 )
                 .await,

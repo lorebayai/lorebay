@@ -14,7 +14,7 @@ use super::{
 pub async fn knowledge_context() -> (Server, String) {
     let server = Server::start().await;
     server.login().await;
-    let space = create(&server, "Team", "Shared Knowledge").await;
+    let space = create(&server, "Team").await;
     (server, space)
 }
 
@@ -409,12 +409,7 @@ pub async fn assert_foreign_knowledge_id(server: &Server, space: &str) {
     let token = browser["access_token"].as_str();
     let root = format!("/v1/namespaces/{}/spaces", server.username);
     server
-        .internal_json(
-            Method::POST,
-            &root,
-            json!({"name":"Foreign","summary":"Foreign"}),
-            token,
-        )
+        .internal_json(Method::POST, &root, json!({"name":"Foreign"}), token)
         .await;
     let path = format!("{root}/foreign/knowledge");
     let foreign = server

@@ -62,7 +62,7 @@ async fn pending_departure_request(router: &Router, alice: &str, bob: &str) -> (
     let space = expect_json(
         router,
         (Method::POST, "/api/v1/namespaces/team/spaces"),
-        Some(json!({"name":"Succession","summary":"Review continues"})),
+        Some(json!({"name":"Succession"})),
         (Some(alice), None),
         StatusCode::CREATED,
     )

@@ -23,7 +23,7 @@ async fn authorize_client_keeps_first_code_when_cleanup_contends() {
     let gate = Gate::authorization(&server).await;
     let cleanup = Gate::credential_cleanup(&server).await;
     let person = expire_one_refresh_history(&server, &server.tokens().await).await;
-    create_space(&server, &person, "Team", "Shared work").await;
+    create_space(&server, &person, "Team").await;
     let client = server.register_client("Concurrent consent").await;
     expire_client(&server, &client).await;
     wait(&server, 1).await;
