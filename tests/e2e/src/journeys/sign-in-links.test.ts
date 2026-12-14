@@ -1,4 +1,4 @@
-import { isSignInFor, sameAddress } from "../address";
+import { at, isSignInFor, sameAddress } from "../address";
 import { listedCapabilities } from "../capabilities";
 import { test } from "../fixtures";
 import {
@@ -55,6 +55,11 @@ test("web/account/accounts: Sign in from a link and land on it", async ({
     await new SignInPage(page, web).submit(person.username, person.password);
     await page.waitForURL((url) => sameAddress(url, link));
     await expectInboxOpens(page, web, org.name);
+  });
+
+  await test.step("the signed-in start address follows the released start surfaces", async () => {
+    await page.goto(at(web, "").href);
+    await waitForStartPage(page, web);
   });
 
   await test.step("a sign-in with no link lands on the start page", () =>
