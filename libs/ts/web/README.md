@@ -45,6 +45,13 @@ Standalone account and consent pages use `strict-origin` to keep codes out of re
 | `/oauth/authorize` | `consent` |
 | `/c/<token>` | `consent-link` |
 
+### Other shared routes
+
+A host serves every other route in `src/routes/index.ts` that has no page
+export with `link-notice`. Signed in, it names the address's object and how
+to read it through an agent or the Lorebay CLI, or shows the generic page
+when the reader can't open it. Signed out, it opens sign-in.
+
 ## Configuration
 
 Hosts serving the account pages must set `logging.serverFunctions` to `false`
