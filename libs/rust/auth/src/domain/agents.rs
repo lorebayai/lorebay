@@ -1028,6 +1028,38 @@ pub(crate) async fn read_agent(
     id: &str,
     can_manage: bool,
 ) -> Result<Agent, AgentError> {
+    read_agent_inner(
+        state,
+        caller,
+        id,
+        can_manage,
+        AgentReadAccess::SponsorOrManager,
+    )
+    .await
+}
+
+/// Reads the agent after Core authorizes the caller to decide its join.
+pub(crate) async fn read_decided_agent(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    id: &str,
+    can_manage: bool,
+) -> Result<Agent, AgentError> {
+    read_agent_inner(state, caller, id, can_manage, AgentReadAccess::Decider).await
+}
+
+enum AgentReadAccess {
+    Decider,
+    SponsorOrManager,
+}
+
+async fn read_agent_inner(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    id: &str,
+    can_manage: bool,
+    access: AgentReadAccess,
+) -> Result<Agent, AgentError> {
     let person = caller.person()?;
     let transaction = state.database.connection().begin().await?;
     let row = AgentRepository::builder()
@@ -1039,12 +1071,19 @@ pub(crate) async fn read_agent(
         )
         .await?
         .into_iter()
-        .find(|row| can_manage || row.sponsor_person_id.to_string() == person.person_id)
+        .next()
         .ok_or(AgentError::NotFound)?;
+    let can_read_sign_ins = can_manage || row.sponsor_person_id.to_string() == person.person_id;
+    if !can_read_sign_ins && matches!(access, AgentReadAccess::SponsorOrManager) {
+        return Err(AgentError::NotFound);
+    }
     let sign_in_cutoff = retention_cutoff(state)?;
     let facts =
         facts_for_agents(&transaction, row.tenant_id, from_ref(&row), sign_in_cutoff).await?;
-    let result = project_agent(row, &facts, projection_time(state)?)?;
+    let mut result = project_agent(row, &facts, projection_time(state)?)?;
+    if !can_read_sign_ins {
+        result.sign_ins.clear();
+    }
     transaction.commit().await?;
     Ok(result)
 }

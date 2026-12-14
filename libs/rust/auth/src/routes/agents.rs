@@ -68,6 +68,21 @@ pub(crate) struct JoinDecision {
     space: String,
 }
 
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AgentDeclineRequest {
+    #[serde(default)]
+    space: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct DeclinedAgentResponse {
+    outcome: String,
+    agent: Agent,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct NamedAgentResponse {
@@ -553,14 +568,51 @@ pub(crate) async fn approve(
     decide_join(&state, &caller, path, input, true).await
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/decline",operation_id="decline_agent",extensions(("x-internal" = json!(true))),params(("namespace"=String,Path),("agent"=String,Path)),request_body=JoinDecision,responses((status=200,body=AdmissionResponse),(status=403,description="caller.browser_only",body=ProblemDocument)))]
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/agents/{agent}/decline",
+    operation_id = "decline_agent",
+    params(("namespace" = String, Path), ("agent" = String, Path)),
+    request_body = AgentDeclineRequest,
+    responses(
+        (status = 200, body = DeclinedAgentResponse),
+        (status = 403, description = "caller.person_only or access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "agent.not_waiting", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+    ),
+)]
 pub(crate) async fn decline(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     Path(path): Path<AgentPath>,
-    Json(input): Json<JoinDecision>,
-) -> Result<Json<AdmissionResponse>, AuthProblem> {
-    decide_join(&state, &caller, path, input, false).await
+    Json(input): Json<AgentDeclineRequest>,
+) -> Result<Json<DeclinedAgentResponse>, AuthProblem> {
+    caller.person()?;
+    let library = caller.library_caller();
+    let namespace = read_namespace(&state.library, &library, &path.namespace).await?;
+    let pending = lorebay_core::resolve_waiting_agent_join(
+        &state.library,
+        &library,
+        &path.agent,
+        input.space.as_deref(),
+    )
+    .await
+    .map_err(|error| named_problem(error.into()))?;
+    lorebay_core::decide_agent_join(&state.library, &library, &pending.request, false)
+        .await
+        .map_err(|error| named_problem(error.into()))?;
+    let can_manage = namespace
+        .permissions
+        .iter()
+        .any(|permission| permission == "manage_agents");
+    let agent = agents::read_decided_agent(&state, &caller, &pending.agent.id, can_manage)
+        .await
+        .map_err(agent_problem)?;
+    Ok(Json(DeclinedAgentResponse {
+        outcome: "done".into(),
+        agent,
+    }))
 }
 
 async fn decide_join(
