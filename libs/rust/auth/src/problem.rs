@@ -368,9 +368,9 @@ pub(crate) fn field_problem(
     ])
 }
 
-pub(crate) fn require_non_empty(field: &str, value: &str) -> Result<(), Problem> {
+pub(crate) fn require_non_empty(field: &str, value: &str) -> Result<(), AuthProblem> {
     if value.is_empty() {
-        return Err(field_problem(field, "required", "Must not be empty."));
+        return Err(field_problem(field, "required", "Must not be empty.").into());
     }
     Ok(())
 }
@@ -378,7 +378,7 @@ pub(crate) fn require_non_empty(field: &str, value: &str) -> Result<(), Problem>
 pub(crate) async fn read_json<T: DeserializeOwned>(
     mut request: Request,
     state: &AuthState,
-) -> Result<T, Problem> {
+) -> Result<T, AuthProblem> {
     let content_type = request
         .headers()
         .get(CONTENT_TYPE)
@@ -398,11 +398,12 @@ pub(crate) async fn read_json<T: DeserializeOwned>(
             content_type
                 .as_deref()
                 .unwrap_or("a body without a Content-Type"),
-        )),
+        )
+        .into()),
         Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-            Err(payload_too_large(DEFAULT_BODY_LIMIT))
+            Err(payload_too_large(DEFAULT_BODY_LIMIT).into())
         }
-        Err(_) => Err(malformed()),
+        Err(_) => Err(malformed().into()),
     }
 }
 

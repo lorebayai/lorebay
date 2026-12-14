@@ -83,12 +83,12 @@ async fn verify(
         if media_required {
             request.extensions_mut().insert(BodyMediaRequired);
         }
-        Ok::<_, Problem>(request)
+        Ok::<_, ProblemResponse>(request)
     }
     .await;
     match checked {
         Ok(request) => next.run(request).await,
-        Err(problem) => ProblemResponse::from(problem).into_response(),
+        Err(problem) => problem.into_response(),
     }
 }
 
@@ -97,9 +97,9 @@ async fn read_body(
     limits: &RouteLimits,
     started: Instant,
     declared: Option<Result<usize, ParseIntError>>,
-) -> Result<Vec<u8>, Problem> {
+) -> Result<Vec<u8>, ProblemResponse> {
     if declared.is_some_and(|length| length.ok().is_none_or(|length| length > limits.body_limit)) {
-        return Err(payload_too_large(limits.body_limit));
+        return Err(payload_too_large(limits.body_limit).into());
     }
     let mut bytes = Vec::new();
     if body.is_end_stream() {
@@ -112,11 +112,11 @@ async fn read_body(
     loop {
         let read = poll_fn(|context| {
             if whole_by.is_some_and(|deadline| Instant::now() >= deadline) {
-                return Poll::Ready(Err(request_timeout()));
+                return Poll::Ready(Err(request_timeout().into()));
             }
             Pin::new(&mut body)
                 .poll_frame(context)
-                .map(|frame| frame.transpose().map_err(|_| malformed()))
+                .map(|frame| frame.transpose().map_err(|_| malformed().into()))
         });
         let frame = match whole_by.into_iter().chain(idle_by).min() {
             Some(deadline) => timeout_at(deadline, read)
@@ -133,7 +133,7 @@ async fn read_body(
         };
         if let Ok(chunk) = frame.into_data() {
             if chunk.len() > limits.body_limit.saturating_sub(bytes.len()) {
-                return Err(payload_too_large(limits.body_limit));
+                return Err(payload_too_large(limits.body_limit).into());
             }
             bytes.extend_from_slice(&chunk);
             if !chunk.is_empty() {
@@ -147,11 +147,11 @@ async fn read_body(
 }
 
 fn complete(
-    result: Result<Vec<u8>, Problem>,
+    result: Result<Vec<u8>, ProblemResponse>,
     whole_by: Option<Instant>,
-) -> Result<Vec<u8>, Problem> {
+) -> Result<Vec<u8>, ProblemResponse> {
     if whole_by.is_some_and(|deadline| Instant::now() >= deadline) {
-        return Err(request_timeout());
+        return Err(request_timeout().into());
     }
     result
 }
@@ -177,7 +177,7 @@ async fn run_handler(
         .is_some()
         && let Err(problem) = check_media(request.headers(), &limits)
     {
-        return ProblemResponse::from(problem).into_response();
+        return problem.into_response();
     }
     timeout(
         limits.timeout.saturating_sub(started.elapsed()),
@@ -187,7 +187,7 @@ async fn run_handler(
     .unwrap_or_else(|_| ProblemResponse::from(server_timeout()).into_response())
 }
 
-fn check_media(headers: &HeaderMap, limits: &RouteLimits) -> Result<(), Problem> {
+fn check_media(headers: &HeaderMap, limits: &RouteLimits) -> Result<(), ProblemResponse> {
     let content_type = headers
         .get(CONTENT_TYPE)
         .ok_or_else(|| unsupported_media_type("a body without a Content-Type"))?;
@@ -205,5 +205,5 @@ fn check_media(headers: &HeaderMap, limits: &RouteLimits) -> Result<(), Problem>
     {
         return Ok(());
     }
-    Err(unsupported_media_type(&essence))
+    Err(unsupported_media_type(&essence).into())
 }
