@@ -681,7 +681,7 @@ async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() 
         list_page(&server, &person, &path, &[]).await,
         json!({"items":[], "next_cursor":null})
     );
-    create_space(&server, &person, "Other", "Other work").await;
+    create_space(&server, &person, "Other").await;
     let worker = authorize_for(&server, &person, "Worker").await;
     let oldest = create(&server, &worker, SPACE, "Older work").await;
     let waiting = create(&server, &worker, SPACE, "Waiting work").await;
