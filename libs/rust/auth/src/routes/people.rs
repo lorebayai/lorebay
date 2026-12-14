@@ -284,18 +284,18 @@ pub(super) fn person_response(
         .build())
 }
 
-fn optional_time(millis: Option<i64>) -> Result<Option<ApiTime>, ProblemResponse> {
-    millis
-        .map(|millis| {
-            DateTime::from_timestamp_millis(millis)
-                .filter(|time| (0..=9999).contains(&time.year()))
-                .map(ApiTime)
-                .ok_or_else(|| {
-                    tracing::error!(millis, "stored time is out of range");
-                    ProblemResponse::from(server_internal())
-                })
+pub(super) fn required_time(millis: i64) -> Result<ApiTime, ProblemResponse> {
+    DateTime::from_timestamp_millis(millis)
+        .filter(|time| (0..=9999).contains(&time.year()))
+        .map(ApiTime)
+        .ok_or_else(|| {
+            tracing::error!(millis, "stored time is out of range");
+            ProblemResponse::from(server_internal())
         })
-        .transpose()
+}
+
+pub(super) fn optional_time(millis: Option<i64>) -> Result<Option<ApiTime>, ProblemResponse> {
+    millis.map(required_time).transpose()
 }
 
 fn people_problem(error: PeopleError) -> ProblemResponse {

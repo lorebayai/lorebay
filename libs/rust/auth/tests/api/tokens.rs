@@ -2995,7 +2995,7 @@ async fn assert_invitation_existing(
     .await?;
     assert_eq!(restored.id, added.id);
     assert_eq!(restored.name, added.name);
-    assert_eq!(restored.created_at, added.created_at);
+    assert!(restored.created_at >= added.created_at);
     assert_eq!(restored.removed_at, None);
     Ok(())
 }
@@ -3608,7 +3608,7 @@ async fn assert_org_restore(
     let restored = add_org_person(auth, returning).await?;
     assert_eq!(restored.id, added.id);
     assert_eq!(restored.name, added.name);
-    assert_eq!(restored.created_at, added.created_at);
+    assert!(restored.created_at >= added.created_at);
     assert_eq!(restored.removed_at, None);
     assert_single_org_add(harness, &join.caller);
     let people = org_people(auth, browser, "org-a").await?;

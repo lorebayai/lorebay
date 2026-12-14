@@ -405,7 +405,7 @@ fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
     clippy::disallowed_methods,
     reason = "sea-query has no expression-level collation builder"
 )]
-fn collated(backend: DbBackend, expression: Expr) -> Expr {
+pub(crate) fn collated(backend: DbBackend, expression: Expr) -> Expr {
     if backend == DbBackend::Postgres {
         Expr::cust_with_expr("$1 COLLATE \"C\"", expression)
     } else {

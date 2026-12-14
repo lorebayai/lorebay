@@ -4,7 +4,7 @@ pub(crate) use checkpoint::CheckpointRepository;
 pub(crate) use knowledge::{KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository};
 pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionRow};
 pub(crate) use member::{MemberRecord, MemberRepository, RosterAfter};
-pub(crate) use person::PersonRepository;
+pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 pub(crate) use person_request::{
     PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
 };

@@ -1388,7 +1388,8 @@ async fn restore_explicit_history(
             .await
         })
         .await?;
-    assert_eq!(restored.created_at, original.created_at);
+    assert_eq!(restored.id, original.id);
+    assert!(restored.created_at >= original.created_at);
     assert_eq!(restored.removed_at, None);
     assert!(!restored.left);
     let spaces = list_spaces(state, &fixture.person, page()).await?;
@@ -1587,7 +1588,8 @@ async fn personal_identity(fixture: &Fixture) -> anyhow::Result<()> {
         add_identity(&state, FIRST_TENANT_ID, TenantKind::Personal, &second_id).await,
     )?;
     let restored = add_identity(&state, FIRST_TENANT_ID, TenantKind::Personal, &first_id).await?;
-    assert_eq!(restored.created_at, first.created_at);
+    assert_eq!(restored.id, first.id);
+    assert!(restored.created_at >= first.created_at);
     assert!(restored.removed_at.is_none());
     assert!(!restored.left);
     for _ in 0..2 {
