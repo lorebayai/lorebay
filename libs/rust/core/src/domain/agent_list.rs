@@ -143,7 +143,7 @@ where
         .await
 }
 
-async fn load_facts_in_tx(
+pub(super) async fn load_facts_in_tx(
     tx: &DatabaseTransaction,
     caller: &Caller,
     request: AgentListFactsRequest,

@@ -16,6 +16,7 @@ use crate::me::{self, namespaces};
     people::remove,
     agents::list,
     agents::read,
+    agents::prompt,
     agents::list_sign_ins,
     agents::read_sign_in,
     agents::disconnect,

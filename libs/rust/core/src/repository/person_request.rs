@@ -10,6 +10,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::knowledge::keyword_condition;
+use super::member::reader_active_spaces;
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model, Relation};
@@ -55,22 +56,36 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         person: &str,
         number: i64,
     ) -> Result<Vec<Model>, DbErr> {
+        let Some(person) = stored_id(person) else {
+            return Ok(Vec::new());
+        };
         Entity::find()
             .join(JoinType::InnerJoin, Relation::Space.def())
             .filter(space::Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::Number.eq(number))
-            .filter(
-                Column::SpaceId.in_subquery(
-                    Query::select()
-                        .column(member::Column::SpaceId)
-                        .from(member::Entity)
-                        .and_where(Expr::col(member::Column::AccountId).eq(stored_id(person)))
-                        .and_where(member::Column::AgentId.is_null())
-                        .and_where(member::Column::State.eq("active"))
-                        .to_owned(),
-                ),
-            )
+            .filter(Column::SpaceId.in_subquery(reader_active_spaces(person)))
             .limit(2)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn waiting_for_agent(
+        &self,
+        tenant: Uuid,
+        reader: Uuid,
+        agent: Uuid,
+        sponsor: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .join(JoinType::InnerJoin, Relation::Space.def())
+            .filter(space::Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.in_subquery(reader_active_spaces(reader)))
+            .filter(Column::Kind.eq("knowledge"))
+            .filter(Column::Status.eq("pending"))
+            .filter(Column::RequesterAgentId.eq(agent))
+            .filter(Column::WaitsOn.eq(sponsor))
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
             .all(self.connection)
             .await
     }

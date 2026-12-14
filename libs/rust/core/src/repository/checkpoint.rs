@@ -36,6 +36,18 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
             .await
     }
 
+    pub async fn latest_content_for_task(&self, task_id: Uuid) -> Result<Option<String>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Content)
+            .filter(Column::TaskId.eq(task_id))
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Id)
+            .into_tuple()
+            .one(self.connection)
+            .await
+    }
+
     pub async fn list(
         &self,
         task_id: &str,

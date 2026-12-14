@@ -1,6 +1,9 @@
 use axum::{
     Json,
-    extract::{FromRequestParts, Path, Query, State, rejection::PathRejection},
+    extract::{
+        FromRequestParts, Path, Query, State,
+        rejection::{PathRejection, QueryRejection},
+    },
     http::{StatusCode, request::Parts},
 };
 use lorebay_core::{PageOptions, SpaceError, resolve_caller_namespace as read_namespace};
@@ -15,14 +18,14 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::AuthState;
 use crate::domain::agents::{
-    self, Agent, AgentConnection, AgentError, AgentListOptions, AgentListPage, AgentSort,
-    AgentStatus,
+    self, Agent, AgentConnection, AgentDetail, AgentError, AgentListOptions, AgentListPage,
+    AgentPromptKind, AgentPromptResponse, AgentSort, AgentStatus, RawPromptQuery,
 };
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::named_agents::{self, AgentControl, JoinSpaceInput, NamedAgentError, NamedJoin};
 use crate::problem::{
-    AuthProblem, SPACE_SLUG_TAKEN, field_problem, idempotency_problem, internal_problem, not_found,
-    not_found_problem, tenant_problem,
+    AuthProblem, SPACE_SLUG_TAKEN, field_detail_problem, field_problem, idempotency_problem,
+    internal_problem, not_found, not_found_problem, tenant_problem,
 };
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -715,33 +718,118 @@ pub(crate) async fn agent_session_start(
     ))
 }
 
-#[utoipa::path(get,path="/v1/namespaces/{namespace}/agents/{agent}",operation_id="get_agent",params(("namespace"=String,Path),("agent"=String,Path)),responses((status=200,body=Agent)))]
+#[derive(Clone, Debug, Default, Deserialize, IntoParams, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[into_params(parameter_in = Query)]
+pub(crate) struct GetAgentQuery {
+    sponsor: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, IntoParams, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[into_params(parameter_in = Query)]
+pub(crate) struct GetAgentPromptQuery {
+    #[param(required = true, inline, value_type = AgentPromptKind)]
+    kind: Option<String>,
+    task: Option<String>,
+    name: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/agents/{agent}",
+    operation_id = "get_agent",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("agent" = String, Path, description = "The agent's ID or name"),
+        GetAgentQuery,
+    ),
+    responses(
+        (status = 200, body = AgentDetail),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
 pub(crate) async fn read(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
-    Path(path): Path<AgentPath>,
-) -> Result<Json<Agent>, AuthProblem> {
-    let namespace =
-        read_namespace(&state.library, &caller.library_caller(), &path.namespace).await?;
-    let mut agent = agents::read_agent(
+    path: Result<Path<AgentPath>, PathRejection>,
+    query: Result<Query<GetAgentQuery>, QueryRejection>,
+) -> Result<Json<AgentDetail>, ProblemResponse> {
+    let Path(path) = path.map_err(|_| not_found())?;
+    let namespace = read_namespace(&state.library, &caller.library_caller(), &path.namespace)
+        .await
+        .map_err(tenant_problem)?;
+    let can_manage = namespace
+        .permissions
+        .iter()
+        .any(|permission| permission == "manage_agents");
+    let sponsor_query = match query {
+        Ok(Query(query)) => Ok(query.sponsor),
+        Err(_) => Err(()),
+    };
+    let agent = agents::read_agent_detail(
         &state,
         &caller,
-        &path.agent,
-        namespace
-            .permissions
-            .iter()
-            .any(|permission| permission == "manage_agents"),
+        (&path.agent, sponsor_query),
+        (can_manage, &namespace.name),
     )
     .await
-    .map_err(agent_problem)?;
-    if matches!(caller, VerifiedCaller::Agent(_)) {
-        agent.notice =
-            lorebay_core::consume_departure_notice(&state.library, &caller.library_caller())
-                .await
-                .map_err(|error| internal_problem(error.as_ref(), "departure notice"))?
-                .map(|notice| notice.sentence);
-    }
+    .map_err(|error| agent_problem(error).into_problem())?;
     Ok(Json(agent))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/agents/{agent}/prompt",
+    operation_id = "get_agent_prompt",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("agent" = String, Path, description = "The agent's ID or name"),
+        GetAgentPromptQuery,
+    ),
+    responses(
+        (status = 200, body = AgentPromptResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
+    )
+)]
+pub(crate) async fn prompt(
+    State(state): State<AuthState>,
+    caller: VerifiedCaller,
+    path: Result<Path<AgentPath>, PathRejection>,
+    query: Result<Query<GetAgentPromptQuery>, QueryRejection>,
+) -> Result<Json<AgentPromptResponse>, ProblemResponse> {
+    let Path(path) = path.map_err(|_| not_found())?;
+    read_namespace(&state.library, &caller.library_caller(), &path.namespace)
+        .await
+        .map_err(tenant_problem)?;
+    let query = match query {
+        Ok(Query(query)) => Ok(RawPromptQuery {
+            kind: query.kind,
+            task: query.task,
+            name: query.name,
+        }),
+        Err(_) => Err(()),
+    };
+    let response = agents::read_agent_prompt(&state, &caller, &path.agent, query)
+        .await
+        .map_err(|error| agent_problem(error).into_problem())?;
+    Ok(Json(response))
 }
 
 #[utoipa::path(get,path="/v1/namespaces/{namespace}/sign-ins",operation_id="list_agent_sign_ins",params(("namespace"=String,Path),PageQuery),responses((status=200,body=Page<agents::AgentSignIn>)))]
@@ -803,6 +891,11 @@ fn agent_problem(error: AgentError) -> AuthProblem {
         AgentError::InvalidFilter { field, detail } => {
             field_problem(field, "invalid", detail).into()
         }
+        AgentError::InvalidInput {
+            field,
+            code,
+            detail,
+        } => field_detail_problem(field, code, detail).into(),
         AgentError::NotFound => not_found_problem().into(),
         error => internal_problem(&error, "agent read failed").into(),
     }

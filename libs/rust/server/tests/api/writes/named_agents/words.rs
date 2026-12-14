@@ -498,19 +498,32 @@ async fn allowed_departures(
     assert!(again["structuredContent"].get("notice").is_none());
     join(addresses.0, token, prompt, "Alpha", 200).await;
     remove(addresses.0, person, prompt, id).await;
-    let status_path = format!("/api/v1/namespaces/team/agents/{id}");
-    let status = json_call(addresses.0, ("GET", &status_path), token, Value::Null, 200).await;
-    assert!(status["notice"].is_string());
-    let status = json_call(addresses.0, ("GET", &status_path), token, Value::Null, 200).await;
-    assert!(status.get("notice").is_none());
-    let joined = join(addresses.0, token, prompt, "Alpha", 200).await;
+    assert_get_agent_no_space_refusals(addresses.0, token, id).await;
+    assert_session_start_departure_notice(addresses.0, person, token, prompt, id).await;
+}
+
+async fn assert_session_start_departure_notice(
+    public: SocketAddr,
+    person: &str,
+    token: &str,
+    prompt: &Value,
+    id: &str,
+) {
+    let joined = join(public, token, prompt, "Alpha", 200).await;
     assert!(joined.get("notice").is_none());
-    remove(addresses.0, person, prompt, id).await;
-    let joined = join(addresses.0, token, prompt, "Alpha", 200).await;
+    remove(public, person, prompt, id).await;
+    let start = mcp(public, token, "get_session_start", json!({})).await;
+    assert!(start["structuredContent"]["notice"].is_string());
+    let start_again = mcp(public, token, "get_session_start", json!({})).await;
+    assert!(start_again["structuredContent"].get("notice").is_none());
+    let joined = join(public, token, prompt, "Alpha", 200).await;
+    assert!(joined.get("notice").is_none());
+    remove(public, person, prompt, id).await;
+    let joined = join(public, token, prompt, "Alpha", 200).await;
     assert!(joined["notice"].is_string());
-    remove(addresses.0, person, prompt, id).await;
+    remove(public, person, prompt, id).await;
     let created = mcp(
-        addresses.0,
+        public,
         token,
         "create_space",
         json!({"name":"Agent's home"}),
@@ -519,6 +532,16 @@ async fn allowed_departures(
     assert_eq!(created["isError"], false);
     assert!(created["structuredContent"]["notice"].is_string());
     assert_eq!(created["structuredContent"]["space"]["role"], "contributor");
+}
+
+async fn assert_get_agent_no_space_refusals(public: SocketAddr, token: &str, id: &str) {
+    let status_path = format!("/api/v1/namespaces/team/agents/{id}");
+    let refused = json_call(public, ("GET", &status_path), token, Value::Null, 403).await;
+    assert_eq!(refused["code"], "agent.disconnected");
+    assert_eq!(refused["exit_code"], 3);
+    let refused = json_call(public, ("GET", &status_path), token, Value::Null, 403).await;
+    assert_eq!(refused["code"], "agent.no_space");
+    assert_eq!(refused["exit_code"], 1);
 }
 
 async fn assert_ext_timeout(
@@ -732,22 +755,25 @@ async fn assert_narrow_own_status(
         ("GET", &format!("/api/v1/namespaces/team/agents/{beta_id}")),
         &second,
         Value::Null,
-        200,
+        403,
     )
     .await;
-    assert_eq!(own["sign_ins"].as_array().unwrap().len(), 1, "{own}");
-    let serialized = own.to_string();
-    assert!(!serialized.contains(x_id), "{own}");
-    assert!(!serialized.contains(gamma_id), "{own}");
-    assert!(!serialized.contains("Gamma"), "{own}");
-    json_call(
+    assert_eq!(own["code"], "caller.person_only");
+    let other = json_call(
         addresses.0,
         ("GET", &format!("/api/v1/namespaces/team/agents/{gamma_id}")),
         &second,
         Value::Null,
-        404,
+        403,
     )
     .await;
+    assert_eq!(other["code"], "caller.person_only");
+    let own_start = mcp(addresses.0, &second, "get_session_start", json!({})).await;
+    assert_eq!(own_start["structuredContent"]["agent"]["id"], beta_id);
+    let serialized = own_start["structuredContent"].to_string();
+    assert!(!serialized.contains(x_id), "{own_start}");
+    assert!(!serialized.contains(gamma_id), "{own_start}");
+    assert!(!serialized.contains("Gamma"), "{own_start}");
     let full = json_call(
         addresses.0,
         ("GET", &format!("/api/v1/namespaces/team/agents/{beta_id}")),
@@ -1235,19 +1261,15 @@ async fn create_selected_space(public: SocketAddr, token: &str, selected: &str, 
 }
 
 async fn assert_bound_own_status(public: SocketAddr, token: &str, default: &str) {
-    let own_bound = json_call(
+    let refused = json_call(
         public,
         ("GET", &format!("/api/v1/namespaces/team/agents/{default}")),
         token,
         Value::Null,
-        200,
+        403,
     )
     .await;
-    let sign_ins = own_bound["sign_ins"].as_array().unwrap();
-    assert_eq!(sign_ins.len(), 1, "{own_bound}");
-    let nested = sign_ins[0]["agents"].as_array().unwrap();
-    assert_eq!(nested.len(), 1, "{own_bound}");
-    assert_eq!(nested[0]["id"], default, "{own_bound}");
+    assert_eq!(refused["code"], "caller.person_only");
 }
 
 async fn assert_agent_scoped_create_replay(

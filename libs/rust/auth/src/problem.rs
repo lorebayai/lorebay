@@ -368,6 +368,17 @@ pub(crate) fn field_problem(
     ])
 }
 
+pub(crate) fn field_detail_problem(
+    field: impl Into<String>,
+    code: impl Into<String>,
+    detail: impl Into<String>,
+) -> Problem {
+    let detail = detail.into();
+    let mut problem = field_problem(field, code, detail.clone());
+    problem.detail = detail;
+    problem
+}
+
 pub(crate) fn require_non_empty(field: &str, value: &str) -> Result<(), AuthProblem> {
     if value.is_empty() {
         return Err(field_problem(field, "required", "Must not be empty.").into());

@@ -2,8 +2,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, assert_problem, authorize_for, call, call_error, list_page, login, request, task_key,
-    upload_ok, with_millis,
+    Server, assert_problem, authorize_for, call, call_error, create_space, join_agent_in_space,
+    list_page, login, namespace_path, request, task_key, upload_ok, with_millis,
 };
 use crate::person_requests::helpers::{proposal_path, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -271,6 +271,9 @@ async fn create_request_waits_until_approved_or_withdrawn() {
         assert_eq!(response.status(), StatusCode::OK);
         let after = tasks::read(&server, &person, task["key"].as_str().unwrap()).await;
         assert_eq!(after["state"], if index == 2 { "done" } else { "working" });
+        if index == 0 {
+            assert_agent_waiting_requests(&server, (&person, &bob), &proposed, true).await;
+        }
         assert_attribution(
             &after,
             if index == 0 { "bob" } else { "alice" },
@@ -470,6 +473,123 @@ async fn assert_waiting_request_appends(
     );
     let requests = list_page(server, person, &requests_path(), &[]).await;
     assert_eq!(requests["items"].as_array().unwrap().len(), 1);
+    assert_agent_waiting_requests(server, (person, person), original, false).await;
+}
+
+async fn assert_agent_waiting_requests(
+    server: &Server,
+    (sponsor, nonmember_admin): (&Value, &Value),
+    proposal: &Value,
+    resolved: bool,
+) {
+    let detail_resp = request(
+        server,
+        sponsor,
+        Method::GET,
+        &namespace_path("/agents/Research agent"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(detail_resp.status(), StatusCode::OK);
+    let detail: Value = detail_resp.json().await.unwrap();
+    if resolved {
+        assert_eq!(detail["waiting"], json!([]));
+        assert_eq!(
+            nonmember_admin_waiting(server, sponsor, nonmember_admin).await,
+            json!([])
+        );
+    } else {
+        assert_eq!(
+            detail["waiting"],
+            json!([{
+                "id": proposal["id"],
+                "key": proposal["key"],
+                "kind": "proposal",
+                "short_link": Value::Null,
+            }])
+        );
+    }
+}
+
+async fn promote_bob_admin(server: &Server, bob: &Value) {
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+    use uuid::Uuid;
+
+    let people = list_page(server, bob, &namespace_path("/people"), &[]).await;
+    let bob_id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["username"] == "bob")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    let database = server.directory.open_database().await;
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("account_person"))
+                .value(Alias::new("role"), "admin")
+                .and_where(Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(bob_id).unwrap()))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    database.close().await.unwrap();
+}
+
+async fn nonmember_admin_waiting(server: &Server, alice: &Value, bob: &Value) -> Value {
+    promote_bob_admin(server, bob).await;
+    let alice_only = create_space(server, alice, "Alice Only Space", "Sponsor only").await;
+    let alice_slug = alice_only["slug"].as_str().unwrap();
+    let agent = authorize_for(server, alice, "Research agent").await;
+    join_agent_in_space(server, alice, &agent, alice_slug, "Research agent").await;
+    let task = tasks::create(server, &agent, alice_slug, "Hidden wait").await;
+    let hidden_req = call(
+        server,
+        &agent,
+        "create_request",
+        json!({
+            "task_id": task["task_id"],
+            "wait": true,
+            "action": "create",
+            "path": "hidden-guide",
+            "summary": "Hidden",
+            "content": "Hidden body"
+        }),
+    )
+    .await;
+    let alice_detail: Value = request(
+        server,
+        alice,
+        Method::GET,
+        &namespace_path("/agents/Research agent"),
+        Value::Null,
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert!(
+        alice_detail["waiting"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == hidden_req["id"])
+    );
+    let bob_detail = request(
+        server,
+        bob,
+        Method::GET,
+        &namespace_path("/agents/Research%20agent?sponsor=alice"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(bob_detail.status(), StatusCode::OK);
+    let bob_json: Value = bob_detail.json().await.unwrap();
+    assert_eq!(bob_json["waiting"], json!([]));
+    bob_json["waiting"].clone()
 }
 
 #[expect(

@@ -61,6 +61,7 @@ struct TestCallerPolicy {
     create_space_paused: Notify,
     resume_create_space: Notify,
     deny_session_work: AtomicBool,
+    deny_agent_reads: AtomicBool,
     fail_session_spaces: AtomicBool,
     fail_create_space: AtomicBool,
 }
@@ -143,21 +144,31 @@ impl CallerPolicy for TestCallerPolicy {
         {
             return ready(Err(anyhow::anyhow!(PRIVATE_SESSION_POLICY_CAUSE))).boxed();
         }
-        if (self.deny_get_knowledge.load(Ordering::SeqCst)
-            && call.operation == CallOperation::Read("get_knowledge"))
+        if self.should_refuse_operation(&call.operation) {
+            return rule_refusal("test.policy_refused", POLICY_REFUSED_DETAIL);
+        }
+        ready(Ok(Allowance::Allowed)).boxed()
+    }
+}
+
+impl TestCallerPolicy {
+    fn should_refuse_operation(&self, operation: &CallOperation) -> bool {
+        (self.deny_get_knowledge.load(Ordering::SeqCst)
+            && *operation == CallOperation::Read("get_knowledge"))
             || (self.deny_session_work.load(Ordering::SeqCst)
-                && call.operation == CallOperation::Read("list_tasks"))
+                && *operation == CallOperation::Read("list_tasks"))
+            || (self.deny_agent_reads.load(Ordering::SeqCst)
+                && matches!(
+                    *operation,
+                    CallOperation::Read("get_agent" | "get_agent_prompt")
+                ))
             || (self.armed.load(Ordering::SeqCst)
                 && matches!(
-                    call.operation,
+                    *operation,
                     CallOperation::Write(
                         WriteOperation::ChangePerson | WriteOperation::RemovePerson
                     )
                 ))
-        {
-            return rule_refusal("test.policy_refused", POLICY_REFUSED_DETAIL);
-        }
-        ready(Ok(Allowance::Allowed)).boxed()
     }
 }
 

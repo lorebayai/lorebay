@@ -39,6 +39,7 @@ async fn named_agents_follow_host_policy_and_all_required_approvals() {
         space["slug"].as_str().unwrap()
     );
     let prompt = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
+    assert_agent_policy_gates(addresses.0, &alice, &policy).await;
     tool_timeouts(addresses, &alice, &prompt, &policy).await;
     refused_continuations(addresses, &alice, &prompt, &policy).await;
     refused_second_agent(addresses, &alice, &prompt, &policy).await;
@@ -48,6 +49,27 @@ async fn named_agents_follow_host_policy_and_all_required_approvals() {
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+async fn assert_agent_policy_gates(public: SocketAddr, person: &str, policy: &TestCallerPolicy) {
+    policy.deny_agent_reads.store(true, Ordering::SeqCst);
+    for path in [
+        "/api/v1/namespaces/team/agents/019b0200-0000-7000-8000-000000000099",
+        "/api/v1/namespaces/team/agents/019b0200-0000-7000-8000-000000000099/prompt",
+    ] {
+        let refused = json_call(public, ("GET", path), person, Value::Null, 403).await;
+        assert_eq!(refused["code"], "test.policy_refused");
+    }
+    let list = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team/agents"),
+        person,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert!(list["items"].is_array());
+    policy.deny_agent_reads.store(false, Ordering::SeqCst);
 }
 
 async fn tool_timeouts(

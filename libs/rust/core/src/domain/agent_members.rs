@@ -966,6 +966,9 @@ async fn apply_join_decision(
             .ok_or(AgentMembershipError::NotFound)?;
         let mut membership = membership.into_active_model();
         membership.state = Set(if approve { "active" } else { "declined" }.into());
+        if approve {
+            membership.admitted_at = Set(Some(now));
+        }
         membership.updated_at = Set(now);
         MemberRepository::builder()
             .connection(write.transaction())
@@ -1048,6 +1051,7 @@ async fn save_agent_membership(
         removed_cause: Set(None),
         removed_actor_name: Set(None),
         removed_at: Set(None),
+        admitted_at: Set((state == "active").then_some(now)),
     };
     let repo = MemberRepository::builder()
         .connection(write.transaction())

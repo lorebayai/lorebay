@@ -1,6 +1,6 @@
 use anyhow::Error;
 use axum::extract::{FromRef, FromRequestParts, MatchedPath};
-use axum::http::{HeaderMap, Method, header, request::Parts};
+use axum::http::{HeaderMap, header, request::Parts};
 use lorebay_core::{Caller, CallerError, TenantError};
 use lorebay_http::{TargetNamespace, mark_target_namespace};
 use lorebay_types::Secret;
@@ -176,14 +176,7 @@ async fn agent_namespace_boundary(
         .as_ref()
         .ok_or(PersonCallerError::PersonRequired)?;
     connection.agent = selected.agent.clone();
-    let own_status = parts.method == Method::GET
-        && selected
-            .agent
-            .as_ref()
-            .is_some_and(|agent| path.ends_with(&format!("/agents/{}", agent.id)));
-    if !own_status {
-        require_agent_work_space(state, &selected).await?;
-    }
+    require_agent_work_space(state, &selected).await?;
     Ok(VerifiedCaller::Agent(connection))
 }
 

@@ -123,6 +123,36 @@ async fn assert_agents_list_policy(
     .await;
     assert!(role_refusal.starts_with("HTTP/1.1 403"), "{role_refusal}");
     assert_eq!(body(&role_refusal)["code"], "access.role_not_allowed");
+    assert_agent_prompt_sweep(internal, token).await;
+}
+
+async fn assert_agent_prompt_sweep(internal: SocketAddr, token: &str) {
+    let prompt_in_tenant = request_headers(
+        internal,
+        "GET",
+        "/v1/namespaces/team/agents/unknown/prompt",
+        "",
+        &format!("Authorization: Bearer {token}\r\n"),
+    )
+    .await;
+    assert!(
+        prompt_in_tenant.starts_with("HTTP/1.1 422"),
+        "{prompt_in_tenant}"
+    );
+    assert_eq!(body(&prompt_in_tenant)["code"], "validation.failed");
+    let prompt_foreign = request_headers(
+        internal,
+        "GET",
+        "/v1/namespaces/unknown/agents/unknown/prompt",
+        "",
+        &format!("Authorization: Bearer {token}\r\n"),
+    )
+    .await;
+    assert!(
+        prompt_foreign.starts_with("HTTP/1.1 404"),
+        "{prompt_foreign}"
+    );
+    assert_eq!(body(&prompt_foreign)["code"], "not_found.generic");
 }
 
 async fn assert_unknown_namespaces(internal: SocketAddr, token: &str) {
@@ -277,6 +307,7 @@ async fn assert_openapi(address: SocketAddr) {
     assert_audit_events_openapi(&document);
     assert_spaces_openapi(&document);
     assert_agents_list_openapi(&document);
+    assert_agent_detail_and_prompt_openapi(&document);
     let public_response = request(address, "GET", "/v1/openapi.json", "").await;
     assert!(
         public_response.starts_with("HTTP/1.1 200"),
@@ -495,6 +526,93 @@ fn assert_agents_list_schemas(document: &Value, operation: &Value) {
     let space_schema = resolve_schema(document, &item["properties"]["spaces"]["items"]);
     let role_schema = resolve_schema(document, &space_schema["properties"]["role"]);
     assert_eq!(role_schema["enum"], json!(["contributor", "viewer"]));
+    let vendor_schema = resolve_schema(document, &item["properties"]["vendor"]);
+    assert_eq!(vendor_schema["properties"]["strength"]["type"], "string");
+    assert!(
+        !vendor_schema["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("strength"))
+    );
+}
+
+fn assert_agent_detail_and_prompt_openapi(document: &Value) {
+    assert_agent_detail_openapi(document);
+    assert_agent_prompt_openapi(document);
+}
+
+fn assert_agent_detail_openapi(document: &Value) {
+    let detail = &document["paths"]["/v1/namespaces/{namespace}/agents/{agent}"]["get"];
+    assert!(
+        detail["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|param| param["name"] == "sponsor" && param["in"] == "query")
+    );
+    for status in ["401", "402", "403", "404", "422", "500", "501", "503"] {
+        assert!(detail["responses"][status].is_object(), "detail {status}");
+    }
+    let detail_schema = resolve_schema(
+        document,
+        &detail["responses"]["200"]["content"]["application/json"]["schema"],
+    );
+    let waiting_prop = detail_schema
+        .pointer("/properties/waiting")
+        .or_else(|| {
+            detail_schema["allOf"].as_array().and_then(|parts| {
+                parts
+                    .iter()
+                    .find_map(|p| p.get("properties")?.get("waiting"))
+            })
+        })
+        .expect("AgentDetail.waiting");
+    let waiting_item = resolve_schema(document, &waiting_prop["items"]);
+    for field in ["id", "key", "kind", "short_link"] {
+        assert!(
+            waiting_item["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(field)),
+            "waiting missing {field}: {waiting_item}"
+        );
+    }
+    assert!(
+        waiting_item["properties"]["short_link"]
+            .to_string()
+            .contains("null")
+    );
+}
+
+fn assert_agent_prompt_openapi(document: &Value) {
+    let prompt = &document["paths"]["/v1/namespaces/{namespace}/agents/{agent}/prompt"]["get"];
+    let params = prompt["parameters"].as_array().unwrap();
+    let kind_param = params.iter().find(|p| p["name"] == "kind").unwrap();
+    assert_eq!(kind_param["required"], true);
+    let kind_schema = resolve_schema(document, &kind_param["schema"]);
+    assert_eq!(
+        kind_schema["enum"],
+        json!(["follow_up", "rename", "retry", "stop"])
+    );
+    for optional in ["task", "name"] {
+        let param = params.iter().find(|p| p["name"] == optional).unwrap();
+        assert_ne!(param.get("required").and_then(Value::as_bool), Some(true));
+    }
+    for status in ["401", "402", "403", "404", "422", "500", "501", "503"] {
+        assert!(prompt["responses"][status].is_object(), "prompt {status}");
+    }
+    let prompt_schema = resolve_schema(
+        document,
+        &prompt["responses"]["200"]["content"]["application/json"]["schema"],
+    );
+    for field in ["kind", "prompt"] {
+        assert!(
+            prompt_schema["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(field))
+        );
+    }
 }
 
 fn assert_audit_events_openapi(document: &Value) {

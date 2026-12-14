@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, LikeExpr, LockType};
+use sea_orm::sea_query::{Alias, CaseStatement, Expr, ExprTrait, Func, LikeExpr, LockType, Order};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     QueryFilter, QueryOrder, QuerySelect,
@@ -9,8 +9,10 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::member::reader_active_spaces;
 use crate::domain::id::decode_task_id;
 use crate::domain::stored::{stored_id, stored_time};
+use crate::entity::space;
 use crate::entity::space_task::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -231,6 +233,99 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         Entity::delete_by_id(id).exec(self.connection).await?;
         Ok(())
     }
+
+    pub async fn visible_by_random_id(
+        &self,
+        tenant: Uuid,
+        reader: Uuid,
+        task_id: &str,
+    ) -> Result<Option<(Model, space::Model)>, DbErr> {
+        let Some(random_id) = decode_task_id(task_id) else {
+            return Ok(None);
+        };
+        let row = visible_task_query(tenant, reader)
+            .filter(Column::RandomId.eq(random_id))
+            .one(self.connection)
+            .await?;
+        Ok(row.and_then(|(task, space)| space.map(|space| (task, space))))
+    }
+
+    pub async fn visible_by_key_number(
+        &self,
+        tenant: Uuid,
+        reader: Uuid,
+        number: i64,
+    ) -> Result<Vec<(Model, space::Model)>, DbErr> {
+        let rows = visible_task_query(tenant, reader)
+            .filter(Column::Number.eq(number))
+            .limit(2)
+            .all(self.connection)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(task, space)| space.map(|space| (task, space)))
+            .collect())
+    }
+
+    pub async fn latest_live_for_agent(
+        &self,
+        tenant: Uuid,
+        reader: Uuid,
+        agent: Uuid,
+    ) -> Result<Option<(Model, space::Model)>, DbErr> {
+        let row = visible_task_query(tenant, reader)
+            .filter(agent_task_condition(agent))
+            .filter(Column::State.is_in(["working", "waiting"]))
+            .order_by_desc(Column::LastActivityAt)
+            .order_by_desc(Column::Id)
+            .limit(1)
+            .one(self.connection)
+            .await?;
+        Ok(row.and_then(|(task, space)| space.map(|space| (task, space))))
+    }
+
+    pub async fn latest_for_follow_up(
+        &self,
+        tenant: Uuid,
+        reader: Uuid,
+        agent: Uuid,
+    ) -> Result<Option<(Model, space::Model)>, DbErr> {
+        let live_rank = CaseStatement::new()
+            .case(
+                Expr::col((Entity, Column::State)).is_in(["working", "waiting"]),
+                1,
+            )
+            .finally(0);
+        let row = visible_task_query(tenant, reader)
+            .filter(agent_task_condition(agent))
+            .filter(Column::State.is_in(["working", "waiting", "done", "failed", "canceled"]))
+            .order_by(
+                Func::coalesce([
+                    Expr::col((Entity, Column::EndedAt)),
+                    Expr::col((Entity, Column::LastActivityAt)),
+                ]),
+                Order::Desc,
+            )
+            .order_by(Expr::expr(live_rank), Order::Desc)
+            .order_by_desc(Column::Id)
+            .limit(1)
+            .one(self.connection)
+            .await?;
+        Ok(row.and_then(|(task, space)| space.map(|space| (task, space))))
+    }
+}
+
+fn visible_task_query(tenant: Uuid, reader: Uuid) -> sea_orm::SelectTwo<Entity, space::Entity> {
+    Entity::find()
+        .find_also_related(space::Entity)
+        .filter(space::Column::TenantId.eq(tenant))
+        .filter(Column::SpaceId.in_subquery(reader_active_spaces(reader)))
+}
+
+fn agent_task_condition(agent: Uuid) -> Condition {
+    Condition::any()
+        .add(Column::Holder.eq(agent))
+        .add(Column::AgentId.eq(agent))
 }
 
 fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {

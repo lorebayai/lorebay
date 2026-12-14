@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    CaseStatement, Cond, Expr, ExprTrait, IntoColumnRef, JoinType, LockType, Order, Query,
+    CaseStatement, Cond, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LockType, Order, Query,
     SelectStatement,
 };
 use sea_orm::{
@@ -480,6 +480,48 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await?;
         Ok(())
     }
+
+    pub async fn latest_agent_space(
+        &self,
+        tenant: Uuid,
+        sponsor: Uuid,
+        agent: Uuid,
+    ) -> Result<Option<space::Model>, DbErr> {
+        let spaces = space::Entity::find()
+            .select_only()
+            .column(space::Column::Id)
+            .filter(space::Column::TenantId.eq(tenant))
+            .into_query();
+        let row = Entity::find()
+            .filter(Column::AccountId.eq(sponsor))
+            .filter(Column::AgentId.eq(agent))
+            .filter(Column::State.eq("active"))
+            .filter(Column::SpaceId.in_subquery(spaces))
+            .filter(Column::SpaceId.in_subquery(reader_active_spaces(sponsor)))
+            .order_by(
+                Func::coalesce([
+                    Expr::col((Entity, Column::AdmittedAt)),
+                    Expr::col((Entity, Column::CreatedAt)),
+                ]),
+                Order::Desc,
+            )
+            .order_by_desc(Column::SpaceId)
+            .find_also_related(space::Entity)
+            .limit(1)
+            .one(self.connection)
+            .await?;
+        Ok(row.and_then(|(_, space)| space))
+    }
+}
+
+pub(crate) fn reader_active_spaces(person: Uuid) -> SelectStatement {
+    Query::select()
+        .column(Column::SpaceId)
+        .from(Entity)
+        .and_where(Expr::col(Column::AccountId).eq(person))
+        .and_where(Column::AgentId.is_null())
+        .and_where(Column::State.eq("active"))
+        .to_owned()
 }
 
 async fn finish_membership_page<C: ConnectionTrait>(
