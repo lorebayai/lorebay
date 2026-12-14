@@ -1,7 +1,10 @@
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
+use futures_util::future::BoxFuture;
+use lorebay_core::{Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy};
+use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -24,8 +27,35 @@ const ADMIN: &[&str] = &[
 ];
 const NARROWED: &[&str] = &["read_tenant", "read_content", "test.review"];
 
-fn namespace_policy() -> ConfigurableReadPolicy {
-    ConfigurableReadPolicy::new(
+struct RecordingNamespacePolicy {
+    inner: ConfigurableReadPolicy,
+    calls: Mutex<Vec<(CallOperation, String)>>,
+}
+
+impl CallerPolicy for RecordingNamespacePolicy {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        self.inner.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((call.operation, format!("{:?}", call.target)));
+        self.inner.allow(transaction, call)
+    }
+}
+
+fn namespace_policy() -> RecordingNamespacePolicy {
+    let inner = ConfigurableReadPolicy::new(
         "get_namespace",
         "test.namespace_refused",
         "This namespace read is refused.",
@@ -36,6 +66,15 @@ fn namespace_policy() -> ConfigurableReadPolicy {
         "test.agents_list_refused",
         "This agent list read is refused.",
     )
+    .with_refusal(
+        "list_tasks",
+        "test.tasks_list_refused",
+        "This task list read is refused.",
+    );
+    RecordingNamespacePolicy {
+        inner,
+        calls: Mutex::new(Vec::new()),
+    }
 }
 
 #[tokio::test]
@@ -67,7 +106,10 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     assert_eq!(answer["person_id"], alice["id"]);
     create_team_space(internal, &token).await;
     assert_openapi(internal).await;
-    policy.override_permissions.store(true, Ordering::SeqCst);
+    policy
+        .inner
+        .override_permissions
+        .store(true, Ordering::SeqCst);
     let narrowed = get(internal, "/v1/namespaces/team", &token).await;
     assert_namespace(&narrowed, "team", NARROWED);
     for key in ["id", "slug", "name", "kind", "address", "role", "person_id"] {
@@ -83,10 +125,10 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
 
 async fn assert_agents_list_policy(
     internal: SocketAddr,
-    policy: &ConfigurableReadPolicy,
+    policy: &RecordingNamespacePolicy,
     token: &str,
 ) {
-    policy.refuse_reads.store(true, Ordering::SeqCst);
+    policy.inner.refuse_reads.store(true, Ordering::SeqCst);
     let refusal = request_headers(
         internal,
         "GET",
@@ -112,7 +154,7 @@ async fn assert_agents_list_policy(
         body(&list_refusal)["detail"],
         "This agent list read is refused."
     );
-    policy.refuse_reads.store(false, Ordering::SeqCst);
+    assert_namespace_tasks_policy(internal, policy, token).await;
     let role_refusal = request_headers(
         internal,
         "GET",
@@ -124,6 +166,44 @@ async fn assert_agents_list_policy(
     assert!(role_refusal.starts_with("HTTP/1.1 403"), "{role_refusal}");
     assert_eq!(body(&role_refusal)["code"], "access.role_not_allowed");
     assert_agent_prompt_sweep(internal, token).await;
+}
+
+async fn assert_namespace_tasks_policy(
+    internal: SocketAddr,
+    policy: &RecordingNamespacePolicy,
+    token: &str,
+) {
+    policy.calls.lock().unwrap().clear();
+    let tasks = request_headers(
+        internal,
+        "GET",
+        "/v1/namespaces/team/tasks",
+        "",
+        &format!("Authorization: Bearer {token}\r\n"),
+    )
+    .await;
+    assert!(tasks.starts_with("HTTP/1.1 403"), "{tasks}");
+    assert_eq!(body(&tasks)["code"], "test.tasks_list_refused");
+    assert_eq!(body(&tasks)["detail"], "This task list read is refused.");
+    assert_eq!(
+        policy
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(operation, _)| *operation == CallOperation::Read("list_tasks"))
+            .cloned()
+            .collect::<Vec<_>>(),
+        vec![(
+            CallOperation::Read("list_tasks"),
+            format!("{:?}", CallTarget::None)
+        )]
+    );
+    policy.inner.refuse_reads.store(false, Ordering::SeqCst);
+    assert_eq!(
+        get(internal, "/v1/namespaces/team/tasks", token).await["items"],
+        json!([])
+    );
 }
 
 async fn assert_agent_prompt_sweep(internal: SocketAddr, token: &str) {
@@ -220,13 +300,13 @@ fn assert_namespace(answer: &Value, slug: &str, expected: &[&str]) {
 
 async fn assert_renamed_slug(
     fixture: &Fixture,
-    policy: Arc<ConfigurableReadPolicy>,
+    policy: Arc<RecordingNamespacePolicy>,
     token: &str,
     original: &Value,
 ) {
     let mut config = fixture.config.clone();
     config.org.slug = Some("acme".into());
-    policy.refuse_reads.store(false, Ordering::SeqCst);
+    policy.inner.refuse_reads.store(false, Ordering::SeqCst);
     let (serving, (_, internal, _)) = serve(users_file_builder(config).caller_policy(policy)).await;
     let prior = request_headers(
         internal,
@@ -313,6 +393,12 @@ async fn assert_openapi(address: SocketAddr) {
         public_response.starts_with("HTTP/1.1 200"),
         "{public_response}"
     );
+    for document in [&document, &body(&public_response)] {
+        assert_eq!(
+            document["paths"]["/v1/namespaces/{namespace}/tasks"]["get"]["operationId"],
+            "list_namespace_tasks"
+        );
+    }
     assert_spaces_openapi(&body(&public_response));
 }
 

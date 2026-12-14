@@ -7,8 +7,9 @@ use tokio::task::JoinSet;
 use crate::helpers::join_agent_in_space;
 use crate::helpers::named_agent_id;
 use crate::helpers::{
-    Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, list_page, list_response,
-    login, millis, namespace_path, namespace_space_path, request, task_key, walk,
+    Server, TEST_PASSWORD, assert_invalid_cursor_times, assert_problem, authorize_for,
+    call as call_tool, create_space, list_page, list_response, login, millis, namespace_path,
+    namespace_space_path, request, task_key, walk,
 };
 
 use helpers::*;
@@ -668,4 +669,175 @@ async fn read_task_fails_when_task_is_in_another_space() {
         task["task_id"]
     );
     server.stop().await;
+}
+
+#[tokio::test]
+async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() {
+    let (server, person, reader) = setup().await;
+    let path = namespace_path("/tasks");
+    assert_eq!(
+        list_page(&server, &person, &path, &[]).await,
+        json!({"items":[], "next_cursor":null})
+    );
+    create_space(&server, &person, "Other", "Other work").await;
+    let worker = authorize_for(&server, &person, "Worker").await;
+    let oldest = create(&server, &worker, SPACE, "Older work").await;
+    let waiting = create(&server, &worker, SPACE, "Waiting work").await;
+    call_tool(
+        &server,
+        &worker,
+        "update_task",
+        json!({"task_id":waiting["task_id"],"state":"waiting","state_reason":"Review"}),
+    )
+    .await;
+    create(&server, &worker, "other", "Other work").await;
+    let bob = namespace_task_exclusions(&server, &person, &worker).await;
+    append(&server, &worker, &oldest, "Latest activity across spaces").await;
+    let expected = namespace_task_items(&server, &person).await;
+    assert_eq!(expected.len(), 3);
+    assert_eq!(expected[0]["task_id"], oldest["task_id"]);
+    assert_eq!(
+        list_page(&server, &person, &path, &[]).await["items"],
+        json!(expected)
+    );
+    let visible = list_page(&server, &reader, &path, &[]).await;
+    let shared: Vec<_> = expected
+        .iter()
+        .filter(|task| task["space"]["slug"] == SPACE)
+        .collect();
+    assert_eq!(visible["items"], json!(shared));
+    assert!(
+        shared
+            .iter()
+            .any(|task| task["task_id"] == waiting["task_id"])
+    );
+    assert_namespace_task_pages(&server, &person, &worker, &bob, &expected).await;
+    assert_namespace_task_spaceless(&server, &person, &reader).await;
+    server.stop().await;
+}
+
+async fn namespace_task_exclusions(server: &Server, person: &Value, worker: &Value) -> Value {
+    let planned = request(
+        server,
+        worker,
+        Method::POST,
+        &tasks_path(),
+        json!({"title":"Planned work","planned":true}),
+    )
+    .await;
+    assert_eq!(planned.status(), StatusCode::CREATED);
+    let ended = create(server, worker, SPACE, "Ended work").await;
+    let canceled = request(
+        server,
+        person,
+        Method::POST,
+        &format!(
+            "{}/{}/cancel",
+            tasks_path(),
+            ended["task_id"].as_str().unwrap()
+        ),
+        json!({"reason":"No longer needed"}),
+    )
+    .await;
+    assert_eq!(canceled.status(), StatusCode::OK);
+    let bob = login(server, "bob").await;
+    space_member(server, person, Method::POST, "contributor").await;
+    let other = authorize_for(server, &bob, "Bob worker").await;
+    create(server, &other, SPACE, "Bob work").await;
+    let renamed = request(
+        server,
+        person,
+        Method::PATCH,
+        &namespace_space_path("other"),
+        json!({"slug":"elsewhere","name":"Elsewhere"}),
+    )
+    .await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    bob
+}
+
+async fn namespace_task_items(server: &Server, person: &Value) -> Vec<Value> {
+    let mut expected = Vec::new();
+    for slug in [SPACE, "elsewhere"] {
+        let space = list_page(server, person, &namespace_space_path(slug), &[]).await;
+        let page = list_page(
+            server,
+            person,
+            &format!("{}/tasks", namespace_space_path(slug)),
+            &[("own_open", "true")],
+        )
+        .await;
+        for task in page["items"].as_array().unwrap() {
+            let mut item = task.clone();
+            assert!(item.get("id").is_none());
+            assert!(item["task_id"].is_string());
+            item["space"] = json!({"id":space["id"],"slug":space["slug"],"name":space["name"]});
+            expected.push(item);
+        }
+    }
+    expected.sort_by(|a, b| {
+        b["last_activity_at"]
+            .as_str()
+            .cmp(&a["last_activity_at"].as_str())
+    });
+    expected
+}
+
+async fn assert_namespace_task_pages(
+    server: &Server,
+    person: &Value,
+    worker: &Value,
+    bob: &Value,
+    expected: &[Value],
+) {
+    let path = namespace_path("/tasks");
+    let first = list_page(server, person, &path, &[("limit", "2")]).await;
+    assert_eq!(first["items"], json!(&expected[..2]));
+    let cursor = first["next_cursor"].as_str().unwrap();
+    create(server, worker, SPACE, "New work between pages").await;
+    let last = list_page(server, person, &path, &[("limit", "2"), ("cursor", cursor)]).await;
+    assert_eq!(last["items"], json!(&expected[2..]));
+    assert!(last["next_cursor"].is_null());
+    assert_eq!(walk(server, person, &path, "2", 4).await.len(), 4);
+    let per_space = list_page(server, person, &tasks_path(), &[("limit", "1")]).await;
+    for (tokens, invalid) in [
+        (bob, cursor),
+        (person, per_space["next_cursor"].as_str().unwrap()),
+        (person, "invalid"),
+    ] {
+        let error = assert_problem(
+            list_response(&path, server, tokens, &[("cursor", invalid)]).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(error["errors"][0]["field"], "cursor");
+        assert_eq!(error["errors"][0]["code"], "invalid");
+    }
+    assert_invalid_cursor_times(server, person, &path, cursor, |time| time.to_string()).await;
+}
+
+async fn assert_namespace_task_spaceless(server: &Server, person: &Value, reader: &Value) {
+    let id = named_agent_id(server, reader).await;
+    let removed = request(
+        server,
+        person,
+        Method::DELETE,
+        &format!("{}/agents/{id}", namespace_space_path(SPACE)),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    assert_problem(
+        list_response(&namespace_path("/tasks"), server, reader, &[]).await,
+        StatusCode::FORBIDDEN,
+        "agent.disconnected",
+    )
+    .await;
+    assert_problem(
+        list_response(&namespace_path("/tasks"), server, reader, &[]).await,
+        StatusCode::FORBIDDEN,
+        "agent.no_space",
+    )
+    .await;
 }

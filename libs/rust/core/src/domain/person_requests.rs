@@ -95,7 +95,7 @@ pub async fn read_person_request_in_namespace(
     };
     let request_id = state
         .run_server_read(async |handle| {
-            super::waiting_requests::check_waiting_person(handle, caller).await?;
+            super::space_access::check_active_person(handle, caller).await?;
             let rows = PersonRequestRepository::builder()
                 .connection(handle.transaction())
                 .build()
@@ -645,7 +645,7 @@ async fn request_in_space(
             .iter()
             .any(|approval| approval.person_id.to_string() == caller.person_id());
     if assigned {
-        super::waiting_requests::check_waiting_person(handle, caller).await?;
+        super::space_access::check_active_person(handle, caller).await?;
         let request = person_request_result(caller, handle, &observed.id.to_string(), item).await?;
         return Ok((
             request,

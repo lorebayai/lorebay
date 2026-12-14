@@ -362,20 +362,13 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         request: MembershipPage<'_>,
         agent: &str,
     ) -> Result<Vec<Model>, DbErr> {
-        let sponsored = Entity::find()
-            .select_only()
-            .column(Column::SpaceId)
-            .filter(Column::AccountId.eq(stored_id(request.person_id)))
-            .filter(Column::AgentId.is_null())
-            .filter(Column::State.eq("active"))
-            .into_query();
         let query = Entity::find()
             .join(JoinType::InnerJoin, Relation::Space.def())
             .filter(space::Column::TenantId.eq(stored_id(request.tenant_id)))
             .filter(Column::AccountId.eq(stored_id(request.person_id)))
             .filter(Column::AgentId.eq(stored_id(agent)))
             .filter(Column::State.eq("active"))
-            .filter(Column::SpaceId.in_subquery(sponsored));
+            .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(request.person_id, None)));
         finish_membership_page(
             self.connection,
             query,
@@ -643,4 +636,20 @@ enum SpacePerson {
 #[derive(DeriveIden)]
 enum SponsorMember {
     Table,
+}
+
+pub(crate) fn readable_spaces_subquery(person_id: &str, agent_id: Option<Uuid>) -> SelectStatement {
+    let mut query = Entity::find()
+        .select_only()
+        .column(Column::SpaceId)
+        .filter(Column::AccountId.eq(stored_id(person_id)))
+        .filter(Column::State.eq("active"));
+    query = if let Some(agent_id) = agent_id {
+        query
+            .filter(Column::AgentId.eq(agent_id))
+            .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(person_id, None)))
+    } else {
+        query.filter(Column::AgentId.is_null())
+    };
+    query.into_query()
 }

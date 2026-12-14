@@ -24,6 +24,7 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "DELETE",
         "/v1/namespaces/{namespace}/spaces/{space}/members/{member}",
     ),
+    ("GET", "/v1/namespaces/{namespace}/tasks"),
     ("GET", "/v1/namespaces/{namespace}"),
     ("GET", "/v1/namespaces/{namespace}/agents"),
     ("GET", "/v1/namespaces/{namespace}/agents/{agent}"),

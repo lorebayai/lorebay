@@ -6,16 +6,31 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect,
+    JoinType, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::member::reader_active_spaces;
+use super::member::{readable_spaces_subquery, reader_active_spaces};
 use crate::domain::id::decode_task_id;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space;
-use crate::entity::space_task::{ActiveModel, Column, Entity, Model};
+use crate::entity::space_task::{ActiveModel, Column, Entity, Model, Relation};
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct NamespaceTaskAfter {
+    pub last_activity_at: i64,
+    pub id: Uuid,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct NamespaceTaskQuery<'a> {
+    pub tenant_id: &'a str,
+    pub person_id: &'a str,
+    pub agent_id: Option<Uuid>,
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -187,6 +202,40 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .filter(Column::SpaceId.eq(stored_id(space_id)))
             .filter(Column::Number.eq(number))
             .one(self.connection)
+            .await
+    }
+
+    pub async fn list_namespace(
+        &self,
+        query: &NamespaceTaskQuery<'_>,
+        after: Option<&NamespaceTaskAfter>,
+        limit: u64,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .join(JoinType::InnerJoin, Relation::Space.def())
+            .filter(space::Column::TenantId.eq(stored_id(query.tenant_id)))
+            .filter(
+                Column::SpaceId
+                    .in_subquery(readable_spaces_subquery(query.person_id, query.agent_id)),
+            )
+            .filter(Column::PersonId.eq(stored_id(query.person_id)))
+            .filter(Column::State.is_in(["working", "waiting"]));
+        if let Some(after) = after {
+            query = query.filter(
+                Condition::any()
+                    .add(Column::LastActivityAt.lt(stored_time(after.last_activity_at)?))
+                    .add(
+                        Condition::all()
+                            .add(Column::LastActivityAt.eq(stored_time(after.last_activity_at)?))
+                            .add(Column::Id.lt(after.id)),
+                    ),
+            );
+        }
+        query
+            .order_by_desc(Column::LastActivityAt)
+            .order_by_desc(Column::Id)
+            .limit(limit)
+            .all(self.connection)
             .await
     }
 

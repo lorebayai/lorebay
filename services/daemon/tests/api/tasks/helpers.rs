@@ -3,6 +3,8 @@ use std::collections::BTreeSet;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
+use crate::device_sign_in::{codes, decide, exchange};
+
 use crate::helpers::{
     DEVICE_A, Server, assert_invalid_cursor_times, assert_problem, authorize_for,
     create_password_session_ok, create_space, list_page, list_response, namespace_space_path,
@@ -304,6 +306,7 @@ pub async fn assert_task_schema(server: &Server) {
         );
         assert_eq!(space["properties"][field]["type"], "string");
     }
+    assert_namespace_task_schema(&document, summary_ref, &task["properties"]["space"]);
 }
 
 pub async fn assert_task_paths(server: &Server, callers: &[&Value], expected: &Value) {
@@ -347,6 +350,7 @@ pub async fn assert_task_tenant_boundary(
     let personal = personal.json::<Value>().await.unwrap();
     assert_eq!(personal["kind"], "personal");
     assert_ne!(personal["id"], team["id"]);
+    assert_namespace_task_tenant_boundary(server, person, &session, missing).await;
     for space in [SPACE, space["id"].as_str().unwrap()] {
         let path = format!(
             "/v1/namespaces/alice/spaces/{space}/tasks/{}",
@@ -372,4 +376,87 @@ pub async fn assert_task_tenant_boundary(
             missing
         );
     }
+}
+
+fn assert_namespace_task_schema(document: &Value, summary: &str, space: &Value) {
+    let operation = &document["paths"]["/v1/namespaces/{namespace}/tasks"]["get"];
+    assert_eq!(operation["operationId"], "list_namespace_tasks");
+    let reference = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+        .as_str()
+        .unwrap();
+    let page = document
+        .pointer(reference.strip_prefix('#').unwrap())
+        .unwrap();
+    let parts = page["properties"]["items"]["items"]["allOf"]
+        .as_array()
+        .unwrap();
+    assert_eq!(parts[0], json!({"$ref":summary}));
+    assert_eq!(parts[1]["properties"]["space"], *space);
+    assert_eq!(parts[1]["required"], json!(["space"]));
+    for (status, codes) in [
+        ("401", vec!["agent_sign_in.ended"]),
+        (
+            "403",
+            vec![
+                "agent.no_space",
+                "agent.disconnected",
+                "agent.declined",
+                "agent.join_waiting",
+                "space.sponsor_removed",
+            ],
+        ),
+    ] {
+        let description = operation["responses"][status]["description"]
+            .as_str()
+            .unwrap();
+        for code in codes {
+            assert!(description.contains(code), "{description}");
+        }
+    }
+}
+
+async fn assert_namespace_task_tenant_boundary(
+    server: &Server,
+    person: &Value,
+    session: &Value,
+    missing: &Value,
+) {
+    assert_eq!(
+        &assert_problem(
+            request(
+                server,
+                person,
+                Method::GET,
+                "/v1/namespaces/alice/tasks",
+                Value::Null
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic"
+        )
+        .await,
+        missing
+    );
+    let codes = codes(server).await;
+    let decision = decide(server, &codes, session, "confirm", Some("alice")).await;
+    assert_eq!(decision.status(), StatusCode::OK);
+    let personal_token = exchange(server, "lorebay-cli", &codes).await;
+    assert_eq!(personal_token.status(), StatusCode::OK);
+    let personal_token = personal_token.json::<Value>().await.unwrap();
+    assert_eq!(
+        &assert_problem(
+            request(
+                server,
+                &personal_token,
+                Method::GET,
+                "/v1/namespaces/team/tasks",
+                Value::Null
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic"
+        )
+        .await,
+        missing
+    );
 }

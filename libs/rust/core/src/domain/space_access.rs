@@ -10,7 +10,7 @@ use super::stored::{require_stored_id, stored_id};
 use crate::entity::member;
 use crate::entity::space::Model;
 use crate::operation::{OperationAccess, OperationHandle};
-use crate::repository::MemberRepository;
+use crate::repository::{MemberRepository, PersonRepository};
 use crate::repository::{SpaceRepository, SpaceSlugRepository};
 use crate::{
     CallTarget, Caller, LibraryState, OrgRole, TenantError, TenantKind, person_by_id, read_role,
@@ -441,4 +441,19 @@ async fn refuse_membership(
         }
         _ => SpaceAccessError::Database(DbErr::Type("Invalid agent membership state".into())),
     })
+}
+
+pub(crate) async fn check_active_person(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+) -> Result<(), SpaceAccessError> {
+    handle.check_live_tenant(&caller.tenant_id).await?;
+    PersonRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(&caller.tenant_id, caller.person_id())
+        .await?
+        .filter(|person| person.removed_at.is_none())
+        .ok_or(TenantError::NotFound)?;
+    Ok(())
 }

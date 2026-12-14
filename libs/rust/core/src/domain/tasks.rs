@@ -5,7 +5,7 @@ use std::iter::empty;
 use std::slice::from_ref;
 
 use lorebay_storage::{PurgeClass, record_bytes, take_bytes};
-use lorebay_types::{CursorBinding, Secret, SortKey};
+use lorebay_types::{CursorBinding, Secret, SortKey, sha256_hex};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use thiserror::Error;
@@ -19,7 +19,9 @@ use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
 use super::people::{people_names, person_by_username};
-use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space};
+use super::space_access::{
+    READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
+};
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task, resolve_task};
 use super::task_results::{record_result, result_page};
@@ -34,8 +36,8 @@ use crate::entity::{space, space_checkpoint as checkpoint, space_task as task};
 use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::{
-    AgentFileRepository, CheckpointRepository, SpaceRepository, TaskAfter, TaskListFilter,
-    TaskRepository,
+    AgentFileRepository, CheckpointRepository, NamespaceTaskAfter, NamespaceTaskQuery,
+    SpaceRepository, TaskAfter, TaskListFilter, TaskRepository,
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind,
@@ -73,6 +75,15 @@ pub enum TaskError {
     NotFound,
     #[error("The result version changed; read the latest result before updating it")]
     ResultChanged,
+}
+
+/// An active task belonging to the reader's party, with its current space identity.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NamespaceTaskSummary {
+    pub space: SpaceIdentity,
+    #[serde(flatten)]
+    pub summary: TaskSummary,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -495,6 +506,52 @@ pub async fn delete_checkpoint(
         vec![refs],
     );
     Ok(())
+}
+
+/// Lists the party's working and waiting tasks across spaces the caller can open.
+pub async fn list_namespace_tasks(
+    state: &LibraryState,
+    caller: &Caller,
+    options: PageOptions,
+) -> Result<Page<NamespaceTaskSummary>, TaskError> {
+    options.validate()?;
+    let binding = cursor_binding(
+        format!("namespace-tasks:{}", sha256_hex(&caller.tenant_id)),
+        1,
+        caller,
+    );
+    let after = namespace_task_position(&options, &binding)?;
+    state
+        .run_read(caller, "list_tasks", CallTarget::None, async |handle| {
+            check_active_person(handle, caller).await?;
+            let agent_id = if caller.is_agent() {
+                Some(require_stored_id(caller.agent()?)?)
+            } else {
+                None
+            };
+            let query = NamespaceTaskQuery {
+                tenant_id: &caller.tenant_id,
+                person_id: caller.person_id(),
+                agent_id,
+            };
+            let mut records = TaskRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .list_namespace(&query, after.as_ref(), options.page_size + 1)
+                .await?;
+            let has_more = records.len() as u64 > options.page_size;
+            records.truncate(options.page_size as usize);
+            let next_cursor = records.last().filter(|_| has_more).map(|row| {
+                encode_keyset(
+                    &binding,
+                    SortKey::Integer(wire_time(row.last_activity_at)),
+                    row.id,
+                )
+            });
+            let items = namespace_task_items(handle, caller, records).await?;
+            Ok(Page { items, next_cursor })
+        })
+        .await
 }
 
 pub async fn list_tasks(
@@ -1253,4 +1310,63 @@ fn unknown_task_access(error: TaskAccessError) -> TaskError {
         TaskAccessError::NotFound => TaskError::NotFound,
         error => error.into(),
     }
+}
+
+fn namespace_task_position(
+    options: &PageOptions,
+    binding: &CursorBinding,
+) -> Result<Option<NamespaceTaskAfter>, TaskError> {
+    decode_keyset(binding, options.cursor.as_deref(), TaskError::InvalidCursor)?
+        .map(|position| match position.sort_key {
+            SortKey::Integer(time) if valid_wire_time(time) => Ok(NamespaceTaskAfter {
+                last_activity_at: time,
+                id: position.id,
+            }),
+            _ => Err(TaskError::InvalidCursor),
+        })
+        .transpose()
+}
+
+async fn namespace_task_items(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    records: Vec<task::Model>,
+) -> Result<Vec<NamespaceTaskSummary>, TaskError> {
+    if records.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut ids: Vec<_> = records.iter().map(|row| row.space_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let spaces: HashMap<_, _> = SpaceRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .current_identities(&ids)
+        .await?
+        .into_iter()
+        .map(|(id, name, slug)| {
+            (
+                id,
+                SpaceIdentity {
+                    id: id.to_string(),
+                    slug,
+                    name,
+                },
+            )
+        })
+        .collect();
+    let names = names_for(&caller.tenant_id, handle, &records, empty()).await?;
+    records
+        .into_iter()
+        .map(|row| {
+            let space = spaces
+                .get(&row.space_id)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Space has no current identity"))?;
+            Ok(NamespaceTaskSummary {
+                space,
+                summary: TaskSummary::from(named_task(row, &names)?),
+            })
+        })
+        .collect()
 }

@@ -19,6 +19,7 @@ use crate::{files, knowledge, namespaces, person_requests, space_members, spaces
     space_members::change,
     space_members::remove,
     tasks::list,
+    tasks::list_namespace,
     tasks::create,
     tasks::read,
     tasks::change,
