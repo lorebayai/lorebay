@@ -157,7 +157,7 @@ impl Arguments {
         self.optional_string("q")
             .map(TaskKeyword::try_from)
             .transpose()
-            .map_err(|error| ToolError::keyword("q", error))
+            .map_err(|error| ToolError::task_text("q", error))
     }
 
     pub fn tasks(&self) -> Result<(PageOptions, TaskFilters), ToolError> {
@@ -172,7 +172,7 @@ impl Arguments {
             .optional_string("keyword")
             .map(TaskKeyword::try_from)
             .transpose()
-            .map_err(|error| ToolError::keyword("keyword", error))?;
+            .map_err(|error| ToolError::task_text("keyword", error))?;
         let filters = TaskFilters {
             person: self.optional_string("person"),
             agent: self.optional_string("agent"),

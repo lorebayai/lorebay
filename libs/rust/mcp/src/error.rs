@@ -131,10 +131,6 @@ impl ToolError {
         Self::validation_field(field, task_text_code(&error), &error.to_string())
     }
 
-    pub fn keyword(field: &str, error: TaskTextError) -> Self {
-        Self::validation_field(field, task_text_code(&error), &error.to_string())
-    }
-
     pub fn agent_file_text(field: &str, error: AgentFileTextError) -> Self {
         let code = match error {
             AgentFileTextError::Empty => "required",
