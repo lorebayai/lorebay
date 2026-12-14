@@ -559,19 +559,6 @@ pub async fn create_space_with_slug(
     .await
 }
 
-async fn create_space_body(server: &Server, tokens: &Value, body: Value) -> Value {
-    let response = request(
-        server,
-        tokens,
-        Method::POST,
-        &namespace_path("/spaces"),
-        body,
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    response.json().await.unwrap()
-}
-
 pub async fn list_page(
     server: &Server,
     tokens: &Value,
@@ -766,6 +753,19 @@ impl Drop for ServerTask {
             let _ = thread.join();
         }
     }
+}
+
+async fn create_space_body(server: &Server, tokens: &Value, body: Value) -> Value {
+    let response = request(
+        server,
+        tokens,
+        Method::POST,
+        &namespace_path("/spaces"),
+        body,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json().await.unwrap()
 }
 
 async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Value {
