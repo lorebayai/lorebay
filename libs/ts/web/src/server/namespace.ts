@@ -26,6 +26,8 @@ export interface PageNamespace {
   name: string;
   kind: "org" | "personal";
   permissions: ReadonlySet<string>;
+  /** The viewer's person in this namespace, when the server answers it. */
+  person_id?: string;
 }
 
 /** Reads the viewer's full namespace list once for this request. */

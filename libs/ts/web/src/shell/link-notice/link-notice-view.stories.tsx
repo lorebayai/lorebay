@@ -5,11 +5,17 @@ import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { routePath } from "../../routes";
 import {
+  agentJoinRequest,
   defaultNoticeFrame,
+  earlierVersion,
   knowledgeBatch,
   longKnowledgeChange,
+  longRemovedEntry,
   namespaceNotice,
   oneKnowledgeChange,
+  removedEntry,
+  spaceWithJoin,
+  startPage,
   unassignedKnowledgeBatch,
   type LinkNoticeSample,
 } from "../../sample/link-notice";
@@ -67,8 +73,8 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const [task] = world.tasks;
-const [, ops, crew] = world.spaces;
-if (!task || !ops || !crew) {
+const [, ops] = world.spaces;
+if (!task || !ops) {
   throw new Error("Link notice stories require the task and space records.");
 }
 const namespace = world.org.slug;
@@ -107,11 +113,32 @@ export const UnassignedKnowledgeBatch: Story = {
 
 export const Space: Story = {
   name: "Link notice for a space",
-  args: {
-    object: { kind: "space", key: crew.id, title: crew.name },
-    address: origin + routePath("space", { namespace, space: crew.id }),
-    frame: "standalone",
-  },
+  args: spaceWithJoin,
+};
+
+export const AgentJoinRequest: Story = {
+  name: "Link notice for an agent's join request",
+  args: agentJoinRequest,
+};
+
+export const StartPage: Story = {
+  name: "Link notice for the start page",
+  args: startPage,
+};
+
+export const RemovedEntry: Story = {
+  name: "Link notice for a removed entry",
+  args: removedEntry,
+};
+
+export const LongRemovedEntry: Story = {
+  name: "A removed entry with long names",
+  args: longRemovedEntry,
+};
+
+export const EarlierVersion: Story = {
+  name: "Link notice for an earlier version",
+  args: earlierVersion,
 };
 
 export const Namespace: Story = {

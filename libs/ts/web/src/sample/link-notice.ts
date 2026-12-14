@@ -2,9 +2,10 @@ import { world } from "@lorebay/ui/story-data";
 import { routePath } from "../routes";
 import type { AppFrameProps } from "../shell/app-frame";
 import type { LinkNoticeViewProps } from "../shell/link-notice/link-notice-view";
-import { requestCommands } from "../tables/request-commands";
-import { knowledgeProposalName } from "../tables/request-name";
+import { newerChange, removedChange } from "../tables/notice-change";
+import { requestNotice, type RequestRead } from "../tables/request-notice";
 import { sampleCounts, sharedFrame, spaceReaderFrame } from "./frame";
+import { goalNow } from "./goal";
 import { requiredFixture } from "./required-fixture";
 import { sampleBases } from "./ways-in";
 
@@ -15,24 +16,6 @@ type NoticeFrame = Pick<
 
 /** A link notice and the frame of the reader it's drawn for. */
 export type LinkNoticeSample = LinkNoticeViewProps & { appFrame?: NoticeFrame };
-
-type ProposalRead = {
-  kind: string;
-  key: string;
-  status: string;
-  space: { id: string; slug: string; name: string };
-  task: { key: string } | null;
-  requested_by: string;
-  requester_agent_name: string | null;
-  waits_on: { id: string; name: string } | null;
-  target: { kind: string; path: string } | null;
-  proposals: readonly { decisions: readonly string[] }[];
-};
-
-const knowledgeOperations: ReadonlyMap<string, string> = new Map([
-  ["approve", "approve_knowledge"],
-  ["decline", "decline_knowledge"],
-]);
 
 const reader = requiredFixture(
   world.people.find(({ name }) => name === world.me.name),
@@ -58,6 +41,14 @@ const opsFrameSpace = requiredFixture(
 const refundPolicy = requiredFixture(
   world.knowledge.find(({ id }) => id === "refund-policy"),
   "the refund policy entry",
+);
+const vendorList = requiredFixture(
+  world.knowledge.find(({ id }) => id === "vendor-list"),
+  "the vendor list entry",
+);
+const scout = requiredFixture(
+  world.agents.find(({ id }) => id === "scout"),
+  "Scout",
 );
 const opsRead = {
   id: "019ba8d1-c480-7a57-9d1e-3f8a2c7b5e14",
@@ -132,22 +123,17 @@ function readerFrame(
 }
 
 function proposalNotice(
-  read: ProposalRead,
+  read: RequestRead,
   appFrame: NoticeFrame,
   namespace = world.org.slug,
 ): LinkNoticeSample {
-  const [proposal] = read.proposals;
   return {
-    object: {
-      kind: "request",
-      key: read.key,
-      title: knowledgeProposalName(read),
-      space: read.space.name,
-      waitsOn:
-        read.status === "pending" && read.waits_on
-          ? { name: read.waits_on.name, you: read.waits_on.id === readerId }
-          : undefined,
-    },
+    ...requestNotice(
+      read,
+      read.key,
+      `${namespace}/${read.space.slug}`,
+      readerId,
+    ),
     address:
       sampleBases.web +
       routePath("request", {
@@ -155,21 +141,6 @@ function proposalNotice(
         space: read.space.slug,
         key: read.key,
       }),
-    decide:
-      read.target && proposal
-        ? requestCommands(
-            {
-              kind: read.kind,
-              target: read.target,
-              decisions: proposal.decisions.flatMap((decision) => {
-                const operation = knowledgeOperations.get(decision);
-                return operation ? [{ operation }] : [];
-              }),
-            },
-            read.key,
-            `${namespace}/${read.space.slug}`,
-          )
-        : undefined,
     frame: "shell",
     appFrame,
   };
@@ -177,7 +148,9 @@ function proposalNotice(
 
 export const oneKnowledgeChange = proposalNotice(
   {
+    id: "019ba8d1-c480-7e21-9a4b-6c0d8e2f1a35",
     kind: "proposal",
+    verb: "review",
     key: "R-20",
     status: "pending",
     space: opsRead,
@@ -185,15 +158,23 @@ export const oneKnowledgeChange = proposalNotice(
     requested_by: "Miles Carter",
     requester_agent_name: "Harbor",
     waits_on: { id: readerId, name: reader.name },
-    target: { kind: "entry", path: refundPolicy.path },
+    target: {
+      kind: "entry",
+      key: "K-3",
+      path: refundPolicy.path,
+      title: refundPolicy.title,
+    },
     proposals: [{ decisions: ["approve", "decline"] }],
+    decisions: [],
   },
   readerFrame(opsRead.id, true, 1),
 );
 
 export const knowledgeBatch = proposalNotice(
   {
+    id: "019ba8d1-c480-7a3e-8d1f-2b7c9e04a6d1",
     kind: "proposal",
+    verb: "review",
     key: "R-21",
     status: "pending",
     space: crewRead,
@@ -207,13 +188,16 @@ export const knowledgeBatch = proposalNotice(
       { decisions: ["approve", "decline"] },
       { decisions: ["approve", "decline"] },
     ],
+    decisions: [],
   },
   readerFrame(crewRead.id, crew.lead ?? false, 0),
 );
 
 export const unassignedKnowledgeBatch = proposalNotice(
   {
+    id: "019ba8d1-c480-7b5c-9e2a-3c8d0f15b7e2",
     kind: "proposal",
+    verb: "review",
     key: "R-22",
     status: "pending",
     space: crewRead,
@@ -226,13 +210,16 @@ export const unassignedKnowledgeBatch = proposalNotice(
       { decisions: ["approve", "decline"] },
       { decisions: ["approve", "decline"] },
     ],
+    decisions: [],
   },
   readerFrame(crewRead.id, false, 0),
 );
 
 export const longKnowledgeChange = proposalNotice(
   {
+    id: "019ba8d1-c480-7c6d-af3b-4d9e1026c8f3",
     kind: "proposal",
+    verb: "review",
     key: "R-20",
     status: "pending",
     space: longSpaceRead,
@@ -245,9 +232,12 @@ export const longKnowledgeChange = proposalNotice(
     },
     target: {
       kind: "entry",
+      key: "K-9",
+      title: "Partner orders shipped outside the EU before the holiday cutoff",
       path: "policies/refunds/partner-orders-shipped-outside-the-eu-before-the-holiday-cutoff",
     },
     proposals: [{ decisions: ["approve", "decline"] }],
+    decisions: [],
   },
   {
     namespace: {
@@ -272,4 +262,102 @@ export const namespaceNotice = {
   address:
     sampleBases.web + routePath("namespace", { namespace: world.org.slug }),
   frame: "shell",
+} satisfies LinkNoticeSample;
+
+export const agentJoinRequest = proposalNotice(
+  {
+    id: "019ba8d1-c480-7d7e-b04c-5e0f2137d9a4",
+    kind: "agent_join",
+    verb: "approve",
+    key: "R-42",
+    status: "pending",
+    space: opsRead,
+    task: null,
+    requested_by: scout.sponsor,
+    requester_agent_name: scout.name,
+    waits_on: { id: readerId, name: reader.name },
+    target: null,
+    proposals: [],
+    decisions: ["ok_agent", "decline_agent"],
+  },
+  readerFrame(opsRead.id, true, 1),
+);
+
+export const spaceWithJoin = {
+  object: { kind: "space", key: opsRead.slug, title: opsRead.name },
+  join: `${world.org.slug}/${opsRead.slug}`,
+  address:
+    sampleBases.web +
+    routePath("space", { namespace: world.org.slug, space: opsRead.slug }),
+  frame: "shell",
+  appFrame: readerFrame(opsRead.id, true, 0),
+} satisfies LinkNoticeSample;
+
+export const startPage = {
+  ...namespaceNotice,
+  frame: "standalone",
+} satisfies LinkNoticeSample;
+
+function knowledgeAddress(
+  namespace: string,
+  space: string,
+  path: string,
+  query = "",
+): string {
+  return (
+    sampleBases.web + routePath("knowledge", { namespace, space, path }) + query
+  );
+}
+
+export const removedEntry = {
+  object: {
+    kind: "knowledge",
+    key: "K-7",
+    title: vendorList.title,
+    space: opsRead.name,
+  },
+  change: removedChange(dana.name, "2026-11-19T10:00:00Z", "UTC", goalNow),
+  address: knowledgeAddress(world.org.slug, opsRead.slug, vendorList.path),
+  frame: "shell",
+  appFrame: readerFrame(opsRead.id, true, 0),
+} satisfies LinkNoticeSample;
+
+export const longRemovedEntry = {
+  object: {
+    kind: "knowledge",
+    key: "K-9",
+    title: "Partner orders shipped outside the EU before the holiday cutoff",
+    space: longSpaceRead.name,
+  },
+  change: removedChange(
+    world.worstCase.long.name,
+    "2025-12-19T10:00:00Z",
+    "UTC",
+    goalNow,
+  ),
+  address: knowledgeAddress(
+    longOrg.slug,
+    longSpaceRead.slug,
+    "policies/refunds/partner-orders-shipped-outside-the-eu-before-the-holiday-cutoff",
+  ),
+  frame: "shell",
+  appFrame: longKnowledgeChange.appFrame,
+} satisfies LinkNoticeSample;
+
+export const earlierVersion = {
+  object: {
+    kind: "knowledge",
+    key: "K-3",
+    title: refundPolicy.title,
+    space: opsRead.name,
+  },
+  change: newerChange(5, 2),
+  address: knowledgeAddress(
+    world.org.slug,
+    opsRead.slug,
+    refundPolicy.path,
+    "?r=2",
+  ),
+  frame: "shell",
+  appFrame: readerFrame(opsRead.id, true, 0),
 } satisfies LinkNoticeSample;

@@ -5,9 +5,13 @@ import { isReleased, releasedSurfaces } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { readDiscovery } from "../../server/discovery";
-import { lostNamespaceMove } from "../../server/namespace";
+import {
+  lostNamespaceMove,
+  readNamespaceResolution,
+} from "../../server/namespace";
 import { endSessionOnRefusal, getViewer } from "../../server/session";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
+import { namespaceNotice } from "./notice-namespace";
 
 export default async function StartPage() {
   const address = await requestAddress();
@@ -42,5 +46,20 @@ export default async function StartPage() {
     redirect(next.href);
   }
 
-  return <LinkNoticeView address={start.href} frame="standalone" />;
+  const resolution = await readNamespaceResolution().catch((error: unknown) => {
+    endSessionOnRefusal(error, address);
+    throw error;
+  });
+  if (resolution.kind === "move") redirect(resolution.address);
+  const notice =
+    resolution.kind === "current"
+      ? namespaceNotice(resolution.namespace)
+      : undefined;
+  return (
+    <LinkNoticeView
+      object={notice?.object}
+      address={notice?.address ?? start.href}
+      frame="standalone"
+    />
+  );
 }

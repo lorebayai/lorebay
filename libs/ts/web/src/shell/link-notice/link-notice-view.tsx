@@ -1,5 +1,6 @@
 "use client";
 
+import { Banner } from "@lorebay/ui/banner";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { CodeBlock } from "@lorebay/ui/code-block";
 import { Icon } from "@lorebay/ui/icon";
@@ -9,6 +10,7 @@ import { StatusLabel } from "@lorebay/ui/status-label";
 import {
   BookOpen,
   File,
+  History,
   Layers,
   ListChecks,
   MessageSquare,
@@ -39,10 +41,18 @@ type NoticeObject = { key: string; space?: string } & (
   | { kind: "namespace"; title: string; host: string }
 );
 
+export type NoticeChange = {
+  kind: "removed" | "version" | "server";
+  title: string;
+  detail?: string;
+};
+
 export type LinkNoticeViewProps = {
   object?: NoticeObject;
   address: string;
   decide?: { verb?: string; commands: readonly string[] };
+  change?: NoticeChange;
+  join?: string;
   frame: "shell" | "standalone";
 };
 
@@ -83,6 +93,8 @@ export function LinkNoticeView({
   object,
   address,
   decide,
+  change,
+  join,
   frame,
 }: LinkNoticeViewProps) {
   const [refused, setRefused] = useState<symbol>();
@@ -93,7 +105,7 @@ export function LinkNoticeView({
   const waitsOn = record?.kind === "request" ? record.waitsOn : undefined;
   const verb = decide?.verb?.trim() || "decide";
   const groups: {
-    id: "read" | "decide";
+    id: "read" | "decide" | "join";
     sentence: string;
     commands: readonly string[];
   }[] = [];
@@ -114,9 +126,27 @@ export function LinkNoticeView({
       commands: decide.commands,
     });
   }
+  if (object?.kind === "space" && join) {
+    groups.push({
+      id: "join",
+      sentence:
+        "To bring an agent in, get its join prompt with the Lorebay CLI:",
+      commands: [`lorebay space join-prompt ${quoteCliArgument(join)}`],
+    });
+  }
 
   return (
     <Container className={styles.notice} data-frame={frame}>
+      {change && (
+        <Banner
+          tone="neutral"
+          titleElement="span"
+          icon={change.kind === "version" ? History : undefined}
+          title={change.title}
+        >
+          {change.detail}
+        </Banner>
+      )}
       <PageHeader
         variant="record"
         recordKey={keyed ? record.key : undefined}
