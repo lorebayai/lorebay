@@ -1,8 +1,10 @@
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
+use tokio::time::sleep;
 
 use crate::helpers::join_agent_in_space;
 use crate::helpers::named_agent_id;
@@ -690,11 +692,15 @@ async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() 
         json!({"task_id":waiting["task_id"],"state":"waiting","state_reason":"Review"}),
     )
     .await;
+    sleep(Duration::from_millis(2)).await;
     create(&server, &worker, "other", "Other work").await;
     let bob = namespace_task_exclusions(&server, &person, &worker).await;
+    sleep(Duration::from_millis(2)).await;
     append(&server, &worker, &oldest, "Latest activity across spaces").await;
     let expected = namespace_task_items(&server, &person).await;
     assert_eq!(expected.len(), 3);
+    assert!(expected.windows(2).all(|pair|
+        pair[0]["last_activity_at"].as_str() > pair[1]["last_activity_at"].as_str()));
     assert_eq!(expected[0]["task_id"], oldest["task_id"]);
     assert_eq!(
         list_page(&server, &person, &path, &[]).await["items"],

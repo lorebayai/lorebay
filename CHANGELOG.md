@@ -10,7 +10,6 @@ that depends on a crate under `libs/rust/` can observe.
 
 - `GET /v1/namespaces/{namespace}/tasks` lists the reader's agents' working
   and waiting tasks across readable spaces, with each task's current space.
-
 - `GET /v1/namespaces/{namespace}/spaces` and MCP `list_spaces` accept `q`,
   matching all whitespace-separated words against space names (`422
   validation.failed` or `request.invalid_query` on empty, NUL, or >200-char
@@ -782,7 +781,6 @@ that depends on a crate under `libs/rust/` can observe.
   **Breaking:** a Host's `CallerPolicy` also receives
   `CallOperation::Read("list_tasks")` with `CallTarget::None` for the
   namespace-wide form; the per-space form retains `CallTarget::Space`.
-
 - **Breaking:** `lorebay-core` adds `SpaceNamespace`, `SpaceRoleCounts`,
   `SpaceCounts`, and required public fields `namespace`, `about`, `counts`,
   and `created_at` on `Space`, adds `q: Option<&TaskKeyword>` to
