@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::env;
 use std::time::Duration;
 
+use chrono::Utc;
 use lorebay_auth::Config as IdentityConfig;
 use lorebay_database::{DatabaseOptions, HostMigrations, MIGRATION_LOCK, MigrateError, migrate};
 use lorebay_server::{
@@ -18,6 +19,7 @@ use sea_orm::{
 use sea_orm_migration::{MigrationName, MigrationTrait, MigratorTrait, SchemaManager, async_trait};
 use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
+use uuid::Uuid;
 
 use crate::helpers::{
     Fixture as ServerFixture, TEST_HASH_KEY, users_file_builder, write_users_file,
@@ -537,6 +539,35 @@ async fn oss_migrations_create_exactly_the_listed_tables() {
     assert_eq!(
         actual,
         OSS_TABLES.iter().map(|table| (*table).to_owned()).collect()
+    );
+    let tenant_id = Uuid::now_v7();
+    let now = Utc::now().fixed_offset();
+    database
+        .execute(
+            Query::insert()
+                .into_table(Alias::new("space_tenant"))
+                .columns(["id", "name", "slug", "created_at"].map(Alias::new))
+                .values_panic([tenant_id.into(), "Team".into(), "team".into(), now.into()]),
+        )
+        .await
+        .unwrap();
+    assert!(
+        database
+            .execute(
+                Query::insert()
+                    .into_table(Alias::new("space_person"))
+                    .columns(["id", "tenant_id", "username", "name", "created_at"].map(Alias::new))
+                    .values_panic([
+                        Uuid::now_v7().into(),
+                        tenant_id.into(),
+                        "alice".into(),
+                        "Alice".into(),
+                        now.into(),
+                    ]),
+            )
+            .await
+            .is_ok(),
+        "previous-release writers omit name_folded"
     );
     database.close().await.unwrap();
     fixture.close().await;

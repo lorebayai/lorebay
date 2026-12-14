@@ -746,7 +746,8 @@ that depends on a crate under `libs/rust/` can observe.
   person, returns `ListedPeoplePage` with `total`, sorts by `name` then `id` by
   default, and uses `people` v2 keyset cursors (prior `users` v1 cursors return
   `422 validation.failed`). `m20261214_11_person_name_folded` adds
-  `space_person.name_folded` (backfilled from `name`), and `find` matches it
+  `space_person.name_folded` (backfilled from `name`, with an empty-string
+  default for previous-release writers), and `find` matches it
   case-insensitively for all letters. `restore_person` resets
   `space_person.created_at` (returned as `added_at` on people lists and
   `joined_at` on `GET /v1/namespaces`) on rejoin.

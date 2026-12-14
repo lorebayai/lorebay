@@ -27,7 +27,12 @@ impl MigrationTrait for Migration {
                 .alter_table(
                     Table::alter()
                         .table(SpacePerson::Table)
-                        .modify_column(ColumnDef::new(SpacePerson::NameFolded).not_null().take())
+                        .modify_column(
+                            ColumnDef::new(SpacePerson::NameFolded)
+                                .not_null()
+                                .default("")
+                                .take(),
+                        )
                         .to_owned(),
                 )
                 .await
