@@ -1,5 +1,6 @@
 pub(crate) const AGENT_GROUP: &str = "agent";
 pub(crate) const CLIENT_ID_FIELD: &str = "client_id";
+pub(crate) const CLI_BROWSER_STEP: &str = "cli.browser_step";
 pub(crate) const CLI_CANCELLED: &str = "cli.cancelled";
 pub(crate) const CLI_CONNECTION: &str = "cli.connection";
 pub(crate) const CLI_CREDENTIALS: &str = "cli.credentials";
@@ -25,20 +26,25 @@ pub(crate) const IDEMPOTENCY_IN_PROGRESS: &str = "idempotency.in_progress";
 pub(crate) const IDEMPOTENCY_KEY: &str = "Idempotency-Key";
 pub(crate) const INVALID_GRANT: &str = "invalid_grant";
 pub(crate) const LOGIN_REQUIRED_EXIT: u8 = 3;
+pub(crate) const NOT_FOUND_EXIT: u8 = 4;
+pub(crate) const NOT_FOUND_GENERIC: &str = "not_found.generic";
 pub(crate) const OAUTH_SURFACE: &str = "oauth";
+pub(crate) const OPEN_COMMAND: &str = "open";
 pub(crate) const REFRESH_TOKEN: &str = "refresh_token";
 pub(crate) const RESOURCE: &str = "resource";
 pub(crate) const SIGN_IN_PATH: &str = "/v1/sign-in";
 pub(crate) const UNSUPPORTED_EXIT: u8 = 7;
 pub(crate) const USAGE_EXIT: u8 = 2;
+pub(crate) const WAITING_EXIT: u8 = 5;
 pub(crate) const WEB_API_SURFACE: &str = "web_api";
 pub(crate) const MEMBER_GROUP: &str = "member";
 pub(crate) const NAMESPACES: &str = "namespaces";
+pub(crate) const NOTICE: &str = "notice";
 pub(crate) const SPACE_GROUP: &str = "space";
 pub(crate) const SPACES: &str = "spaces";
 pub(crate) const TASK_GROUP: &str = "task";
 pub(crate) const USER_GROUP: &str = "user";
-pub(crate) const WEB_API_GROUPS: [&str; 8] = [
+pub(crate) const WEB_API_GROUPS: [&str; 9] = [
     AGENT_GROUP,
     KNOWLEDGE_GROUP,
     REQUEST_GROUP,
@@ -47,4 +53,5 @@ pub(crate) const WEB_API_GROUPS: [&str; 8] = [
     MEMBER_GROUP,
     TASK_GROUP,
     USER_GROUP,
+    OPEN_COMMAND,
 ];

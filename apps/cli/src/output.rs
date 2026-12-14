@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 
-use crate::constants::{CLI_CANCELLED, DETAIL};
+use crate::constants::{CLI_CANCELLED, DETAIL, NOTICE};
 
 use crate::args::OutputMode;
 use crate::error::{Failure, Result};
@@ -78,6 +78,39 @@ impl Outcome {
         let mut outcome = Self::new(json!(text), PlainText(text));
         outcome.shape = JsonShape::Plain;
         outcome
+    }
+
+    pub fn followed_by(self, then: Self) -> Self {
+        let human = Stack::builder()
+            .parts(vec![self.human, then.human])
+            .separator("\n\n")
+            .build();
+        Self::list(vec![self.body, then.body], human)
+    }
+
+    pub fn with_notice(mut self, notice: &str) -> Self {
+        let record = match &mut self.body {
+            Value::Array(items) => items.last_mut(),
+            body => Some(body),
+        };
+        if let Some(Value::Object(record)) = record {
+            let text = match record.get(NOTICE).and_then(Value::as_str) {
+                Some(earlier) => format!("{earlier} {notice}"),
+                None => notice.to_owned(),
+            };
+            record.insert(NOTICE.to_owned(), json!(text));
+        }
+        let sentence: Arc<dyn Render> = Arc::new(Sentence::builder().text(notice).build());
+        let human = Stack::builder()
+            .parts(vec![self.human, sentence])
+            .separator("\n")
+            .build();
+        Self {
+            body: self.body,
+            shape: self.shape,
+            human: shared(human),
+            next: self.next,
+        }
     }
 
     pub fn completion(message: &'static str) -> Self {
@@ -216,10 +249,43 @@ struct Completion {
     message: &'static str,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Sentence {
+    text: String,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Stack {
+    parts: Vec<Arc<dyn Render>>,
+    separator: &'static str,
+}
+
+impl Render for Sentence {
+    fn human(&self) -> String {
+        safe(&self.text)
+    }
+}
+
+impl Render for Stack {
+    fn human(&self) -> String {
+        self.parts
+            .iter()
+            .map(|part| part.human())
+            .collect::<Vec<_>>()
+            .join(self.separator)
+    }
+}
+
 impl Render for Completion {
     fn human(&self) -> String {
         self.message.to_owned()
     }
+}
+
+fn shared(human: impl Render + 'static) -> Arc<dyn Render> {
+    Arc::new(human)
 }
 
 fn multiline(text: &str) -> String {

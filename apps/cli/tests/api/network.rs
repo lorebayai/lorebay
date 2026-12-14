@@ -15,7 +15,7 @@ use tokio::sync::Mutex;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, sleep, timeout};
 use typed_builder::TypedBuilder;
-use url::form_urlencoded;
+use url::{Url, form_urlencoded};
 
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
@@ -1102,7 +1102,9 @@ async fn assert_context_refusals(proxy: &Proxy, space: &str) {
     let original = fs::read(&path).unwrap();
     let calls = proxy.calls.load(Ordering::SeqCst);
     assert_reference_refusals(proxy, space).await;
+    assert_link_refusals(proxy, space).await;
     assert_eq!(proxy.calls.load(Ordering::SeqCst), calls);
+    assert_eq!(fs::read(&path).unwrap(), original);
     assert_namespace_context(proxy, space).await;
     let calls = proxy.calls.load(Ordering::SeqCst);
     let mut selected = proxy.server.credentials();
@@ -1112,6 +1114,79 @@ async fn assert_context_refusals(proxy: &Proxy, space: &str) {
     assert_eq!(proxy.calls.load(Ordering::SeqCst), calls);
     assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 0);
     fs::write(path, original).unwrap();
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario reads its saved web base and the refusals' JSON."
+)]
+async fn assert_link_refusals(proxy: &Proxy, space: &str) {
+    let web = Url::parse(proxy.server.credentials()["bases"]["web"].as_str().unwrap()).unwrap();
+    let signed_in = format!("{}:{}", web.host_str().unwrap(), web.port().unwrap());
+    for (link, host) in [
+        (
+            format!("https://other.example/team/{space}/tasks/T-1"),
+            "other.example",
+        ),
+        (
+            "other.example:8443/r/7hq2xk4p".to_owned(),
+            "other.example:8443",
+        ),
+    ] {
+        let refused = proxy.server.run(&["open", &link, "--json"]).await;
+        assert_eq!(refused.status.code(), Some(3));
+        assert!(refused.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
+        assert_eq!(error["code"], "cli.login_required");
+        assert_eq!(
+            error["detail"],
+            format!(
+                "This link is for {host}, and this CLI is signed in to {signed_in}. Run lorebay login --server {host} first."
+            )
+        );
+    }
+    assert_local_link_answers(proxy, space).await;
+}
+
+#[expect(clippy::unwrap_used, reason = "The scenario reads the refusals' JSON.")]
+async fn assert_local_link_answers(proxy: &Proxy, space: &str) {
+    let base = format!("{}/team/{space}", proxy.url);
+    for link in [
+        format!("{base}/tasks/T-1#x"),
+        "not a link".to_owned(),
+        ".".to_owned(),
+    ] {
+        assert_usage(&proxy.server.run(&["open", &link, "--json"]).await);
+    }
+    for (link, exit, code) in [
+        (format!("{base}/goals/G-1"), 7, "server.feature_unsupported"),
+        (
+            format!("{base}/files/F-1?v=2"),
+            7,
+            "server.feature_unsupported",
+        ),
+        (
+            format!("{}/g/3vb8yt6c", proxy.url),
+            7,
+            "server.feature_unsupported",
+        ),
+        (
+            format!("{}/settings/profile", proxy.url),
+            4,
+            "not_found.generic",
+        ),
+        (
+            format!("{base}/files/other/report.txt"),
+            4,
+            "not_found.generic",
+        ),
+        (format!("{}/u/7hq2xk4p", proxy.url), 5, "cli.browser_step"),
+    ] {
+        let refused = proxy.server.run(&["open", &link, "--json"]).await;
+        assert_eq!(refused.status.code(), Some(exit), "{link}");
+        let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
+        assert_eq!(error["code"], code);
+    }
 }
 
 async fn assert_reference_refusals(proxy: &Proxy, space: &str) {

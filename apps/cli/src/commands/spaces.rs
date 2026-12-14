@@ -66,6 +66,13 @@ pub(super) async fn run(command: SpaceCommand, store: &Store) -> Result<Outcome>
     }
 }
 
+pub(super) async fn read(space: &Space) -> Result<Outcome> {
+    let body = Http::new()?
+        .authorized(&space.session, Method::GET, &space.path(&[])?, None)
+        .await?;
+    Ok(space_output(body))
+}
+
 async fn change(store: &Store, space: &str, request: Value) -> Result<Outcome> {
     let space = Space::resolve(store, space, SPACE_GROUP)?;
     let body = Http::new()?
@@ -132,11 +139,7 @@ async fn rotate_prompt(store: &Store, space: &str) -> Result<Outcome> {
 }
 
 async fn show(store: &Store, space: &str) -> Result<Outcome> {
-    let space = Space::resolve(store, space, SPACE_GROUP)?;
-    let body = Http::new()?
-        .authorized(&space.session, Method::GET, &space.path(&[])?, None)
-        .await?;
-    Ok(space_output(body))
+    read(&Space::resolve(store, space, SPACE_GROUP)?).await
 }
 
 fn space_output(body: Value) -> Outcome {

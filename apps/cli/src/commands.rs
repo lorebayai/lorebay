@@ -11,6 +11,7 @@ mod agent_files;
 mod agents;
 mod content;
 mod knowledge;
+mod open;
 mod pages;
 mod person_requests;
 mod space_members;
@@ -35,6 +36,7 @@ pub(crate) async fn run(command: Command, namespace: Option<String>) -> Result<O
             Ok(Outcome::completion("Signed in."))
         }
         Command::Member { command } => space_members::run(command, &store).await,
+        Command::Open { link, space } => open::run(&store, &link, space.as_deref()).await,
         Command::PersonRequest { command } => person_requests::run(command, &store).await,
         Command::Space { command } => spaces::run(command, &store).await,
         Command::Task { command } => tasks::run(command, &store).await,

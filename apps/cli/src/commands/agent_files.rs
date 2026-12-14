@@ -2,9 +2,11 @@ use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 
-use reqwest::Response;
 use reqwest::header::CONTENT_DISPOSITION;
+use reqwest::{Method, Response};
+use serde_json::Value;
 use tempfile::NamedTempFile;
+use url::form_urlencoded;
 
 use crate::addressing::Space;
 use crate::args::AgentFileCommand;
@@ -12,7 +14,9 @@ use crate::constants::{CLI_CONNECTION, CLI_USAGE, FILE_GROUP};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
 use crate::http::Http;
-use crate::output::Outcome;
+use crate::output::{Field, Fields, Outcome};
+
+use super::{display_field, display_value};
 
 pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outcome> {
     let AgentFileCommand::Download {
@@ -29,7 +33,7 @@ pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outc
         ));
     }
     let response = Http::new()?
-        .content(&space.session, &space.path(&["files", &file, "content"])?)
+        .content(&space.session, &space.path(&[FILES, &file, "content"])?)
         .await?;
     let filename = response
         .headers()
@@ -39,6 +43,69 @@ pub(super) async fn run(command: AgentFileCommand, store: &Store) -> Result<Outc
         .ok_or_else(invalid_download)?;
     save(response, &to, &filename, replace).await?;
     Ok(Outcome::completion("File downloaded."))
+}
+
+pub(super) async fn read(space: &Space, file: &str) -> Result<Outcome> {
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&[FILES, file])?,
+            None,
+        )
+        .await?;
+    Ok(file_output(body))
+}
+
+pub(super) async fn read_on_task(space: &Space, task: &str, name: &str) -> Result<Outcome> {
+    let filter = form_urlencoded::Serializer::new(String::new())
+        .append_pair("name", &format!("{task}/{name}"))
+        .finish();
+    let path = format!("{}?{filter}", space.path(&[FILES])?);
+    let page = Http::new()?
+        .authorized(&space.session, Method::GET, &path, None)
+        .await?;
+    let id = page["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|group| group["task"]["key"] == task)
+        .find_map(|group| group["files"][0]["id"].as_str().map(str::to_owned))
+        .ok_or_else(Failure::not_found)?;
+    read(space, &id).await
+}
+
+const FILES: &str = "files";
+
+const FILE_FIELDS: [(&str, &str); 7] = [
+    ("Key", "key"),
+    ("Name", "name"),
+    ("Title", "title"),
+    ("Kind", "kind"),
+    ("Summary", "summary"),
+    ("Size", "size"),
+    ("Agent name", "agent_name"),
+];
+
+fn file_output(body: Value) -> Outcome {
+    let mut values: Vec<_> = FILE_FIELDS
+        .into_iter()
+        .map(|(label, field)| Field::SingleLine(label, display_field(&body, field)))
+        .collect();
+    values.push(Field::SingleLine(
+        "Task",
+        display_value(&body["task"]["key"]),
+    ));
+    values.push(Field::SingleLine(
+        "Created at",
+        display_field(&body, "created_at"),
+    ));
+    values.push(Field::SingleLine(
+        "Completed at",
+        display_field(&body, "completed_at"),
+    ));
+    values.push(Field::Multiline("Text", display_field(&body, "text")));
+    Outcome::new(body, Fields::builder().values(values).build())
 }
 
 async fn save(

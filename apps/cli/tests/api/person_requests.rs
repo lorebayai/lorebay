@@ -7,12 +7,12 @@ use crate::helpers::{
     SECOND_USERNAME, Server, assert_current_request_approval, assert_human_request_creation,
     assert_keyword_request_pages, assert_no_knowledge, assert_pending_request_listing,
     assert_person_request_error, assert_person_request_fields, assert_person_request_pages,
-    assert_person_request_sources, assert_person_request_usage, assert_success, assert_usage,
-    assert_withdrawn_request, body, contributor, create_contributor_request, create_entry,
-    create_person_request, create_task, knowledge_context, knowledge_json, knowledge_key,
-    output_args, parent_submission, person_request_json, propose_rollback, read_entry_version,
-    request_key, request_proposal_id, show_entry, show_person_request, space_path,
-    submit_agent_person_request,
+    assert_person_request_sources, assert_person_request_usage, assert_request_opened,
+    assert_success, assert_usage, assert_withdrawn_request, body, contributor,
+    create_contributor_request, create_entry, create_person_request, create_task,
+    knowledge_context, knowledge_json, knowledge_key, output_args, parent_submission,
+    person_request_json, propose_rollback, read_entry_version, request_key, request_proposal_id,
+    show_entry, show_person_request, space_path, submit_agent_person_request,
 };
 
 #[tokio::test]
@@ -401,6 +401,7 @@ async fn person_request_show_marks_outdated() {
             .unwrap()
             .contains("Outdated: true\n")
     );
+    assert_request_opened(&server, &space, &shown).await;
     assert_current_request_approval(&server, &space, &person_request).await;
 }
 

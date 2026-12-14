@@ -110,6 +110,7 @@ async fn space_rename_updates_name_and_summary() {
             "Slug: {space}\nName: Renamed\nSummary: New summary\nRole: owner\nAgent approval required: false\nAgent role: contributor\n"
         )
     );
+    assert_space_opened(&server, &space, &expected).await;
     for arguments in [vec!["--name", "Final"], vec!["--summary", "Final summary"]] {
         let mut command = vec!["space", "change", &space];
         command.extend(arguments);
@@ -542,4 +543,18 @@ async fn assert_prompt_in_terminal(server: &Server, space: &str) {
     assert!(text.contains("join_space"), "{text}");
     let omitted = server.run(&["space", "join-prompt", space, "--json"]).await;
     assert_eq!(omitted.status.code(), Some(2));
+}
+
+async fn assert_space_opened(server: &Server, space: &str, expected: &Value) {
+    let address = format!("{}/team/{space}", server.url);
+    let section = format!("{address}/tasks");
+    for link in [&address, &section] {
+        let opened = server.run(&["open", link, "--json"]).await;
+        assert_success(&opened);
+        assert_eq!(body(&opened), *expected);
+    }
+    let shown = server.run(&["space", "show", space]).await;
+    let opened = server.run(&["open", &address]).await;
+    assert_success(&opened);
+    assert_eq!(opened.stdout, shown.stdout);
 }

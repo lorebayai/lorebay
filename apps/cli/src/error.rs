@@ -6,9 +6,10 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::constants::{
-    CLI_CANCELLED, CLI_CONNECTION, CLI_CREDENTIALS, CLI_LOGIN_REQUIRED, CLI_USAGE, CODE,
-    CONNECTION_EXIT, DETAIL, EXIT_CODE, FAILURE_EXIT, FEATURE_UNSUPPORTED, LOGIN_REQUIRED_EXIT,
-    UNSUPPORTED_EXIT, USAGE_EXIT,
+    CLI_BROWSER_STEP, CLI_CANCELLED, CLI_CONNECTION, CLI_CREDENTIALS, CLI_LOGIN_REQUIRED,
+    CLI_USAGE, CODE, CONNECTION_EXIT, DETAIL, EXIT_CODE, FAILURE_EXIT, FEATURE_UNSUPPORTED,
+    LOGIN_REQUIRED_EXIT, NOT_FOUND_EXIT, NOT_FOUND_GENERIC, UNSUPPORTED_EXIT, USAGE_EXIT,
+    WAITING_EXIT,
 };
 
 pub(crate) type Result<T> = StdResult<T, Failure>;
@@ -48,6 +49,13 @@ impl Failure {
         )
     }
 
+    pub fn not_found() -> Self {
+        Self::local(
+            NOT_FOUND_GENERIC,
+            "It doesn't exist or you don't have access.",
+        )
+    }
+
     pub fn connection(error: reqwest::Error) -> Self {
         Self::local(
             CLI_CONNECTION,
@@ -70,6 +78,14 @@ impl Failure {
                 code: CLI_LOGIN_REQUIRED,
                 ..
             } => LOGIN_REQUIRED_EXIT,
+            Self::Local {
+                code: NOT_FOUND_GENERIC,
+                ..
+            } => NOT_FOUND_EXIT,
+            Self::Local {
+                code: CLI_BROWSER_STEP,
+                ..
+            } => WAITING_EXIT,
             Self::Local {
                 code: FEATURE_UNSUPPORTED,
                 ..

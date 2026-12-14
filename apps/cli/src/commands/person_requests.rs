@@ -54,6 +54,16 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
     }
 }
 
+pub(super) async fn show(space: &Space, person_request: &str) -> Result<Outcome> {
+    request(
+        space,
+        (Method::GET, space.path(&[PERSON_REQUESTS, person_request])?),
+        None,
+        None,
+    )
+    .await
+}
+
 const PERSON_REQUESTS: &str = "requests";
 
 fn context(command: &PersonRequestCommand, store: &Store) -> Result<(Space, String)> {
@@ -224,6 +234,16 @@ fn person_request_field(request: &Value, field: &str) -> String {
                     .join("\n")
             })
             .unwrap_or_default(),
+        "decisions" => request["decisions"]
+            .as_array()
+            .map(|decisions| {
+                decisions
+                    .iter()
+                    .map(display_value)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default(),
         field => display_field(request, field),
     }
 }
@@ -253,6 +273,7 @@ async fn request(
         ("Created at", "created_at"),
         ("Decided by", "decided_by"),
         ("Decided at", "decided_at"),
+        ("Decisions", "decisions"),
     ]
     .into_iter()
     .map(|(label, field)| {
@@ -291,16 +312,6 @@ fn assignment_fields(request: &Value) -> Vec<Field> {
             )
         })
         .collect()
-}
-
-async fn show(space: &Space, person_request: &str) -> Result<Outcome> {
-    request(
-        space,
-        (Method::GET, space.path(&[PERSON_REQUESTS, person_request])?),
-        None,
-        None,
-    )
-    .await
 }
 
 async fn submit(space: &Space, body: &Value, digest: Option<&str>) -> Result<Outcome> {
@@ -368,6 +379,7 @@ fn proposal_fields(proposal: &Value) -> Vec<Field> {
         ("Decided by", "decided_by"),
         ("Decided at", "decided_at"),
         ("Rejection reason", "reject_reason"),
+        ("Decisions", "decisions"),
     ]
     .into_iter()
     .map(|(label, field)| {

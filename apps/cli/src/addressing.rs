@@ -18,15 +18,19 @@ pub(crate) struct Space {
 
 impl Space {
     pub fn resolve(store: &Store, input: &str, group: &str) -> Result<Self> {
-        let mut store = store.clone();
-        let slug = if input.contains('/') {
+        if input.contains('/') {
             let (namespace, slug) = qualified_space(input)?;
-            store.namespace = Some(namespace.to_owned());
-            slug
-        } else {
-            api_path(&[input])?;
-            input
-        };
+            return Self::named(store, namespace, slug, group);
+        }
+        api_path(&[input])?;
+        let session = resolve_sign_in(store, group)?;
+        Ok(Self::builder().session(session).slug(input).build())
+    }
+
+    pub fn named(store: &Store, namespace: &str, slug: &str, group: &str) -> Result<Self> {
+        api_path(&[namespace, slug])?;
+        let mut store = store.clone();
+        store.namespace = Some(namespace.to_owned());
         let session = resolve_sign_in(&store, group)?;
         Ok(Self::builder().session(session).slug(slug).build())
     }
@@ -149,7 +153,7 @@ pub(crate) fn qualified_space(input: &str) -> Result<(&str, &str)> {
     Ok((namespace, slug))
 }
 
-fn invalid_reference() -> Failure {
+pub(crate) fn invalid_reference() -> Failure {
     Failure::local(
         CLI_USAGE,
         "Use #key or namespace/space#key with exactly one '#'.",

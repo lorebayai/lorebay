@@ -249,6 +249,8 @@ async fn help_and_usage_use_documented_exit_codes() {
         vec!["task", "cancel", "team"],
         vec!["task", "delete", "team"],
         vec!["task", "outline"],
+        vec!["open"],
+        vec!["open", "T-1", "--json"],
     ] {
         let output = server.run(&arguments).await;
         assert_eq!(output.status.code(), Some(2));
@@ -266,6 +268,7 @@ async fn help_and_usage_use_documented_exit_codes() {
     assert_eq!(error["exit_code"], 7);
     assert_eq!(error["code"], "server.feature_unsupported");
     assert!(!server.home().exists());
+    assert_version_preserves_credentials(&server).await;
 }
 
 const HELP_COMMANDS: &[&[&str]] = &[
@@ -291,6 +294,7 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["member", "list", "--help"],
     &["member", "remove", "--help"],
     &["member", "set-role", "--help"],
+    &["open", "--help"],
     &["request", "--help"],
     &["request", "approve", "--help"],
     &["request", "change", "--help"],
@@ -314,6 +318,32 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["user", "--help"],
     &["user", "list", "--help"],
 ];
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario owns its temporary credentials file."
+)]
+async fn assert_version_preserves_credentials(server: &Server) {
+    let home = server.home();
+    let credentials = home.join(CREDENTIALS_FILE);
+    let invalid = b"invalid credentials";
+    fs::create_dir(home).unwrap();
+    fs::write(&credentials, invalid).unwrap();
+    fs::set_permissions(&credentials, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let version = server.run(&["--version"]).await;
+    assert_success(&version);
+    assert_eq!(
+        version.stdout,
+        format!("lorebay {}\n", env!("CARGO_PKG_VERSION")).as_bytes()
+    );
+    assert!(version.stderr.is_empty());
+    assert_eq!(fs::read(&credentials).unwrap(), invalid);
+    assert_eq!(
+        fs::metadata(credentials).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+}
 
 async fn assert_command_help_documented(server: &Server) {
     for arguments in HELP_COMMANDS {

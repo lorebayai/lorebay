@@ -3,7 +3,7 @@ use std::process::Output;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use super::{Server, create, mcp_path, output_args, space_path};
+use super::{Server, assert_success, body, create, mcp_path, output_args, space_path};
 
 pub const AGENT_FILE_BYTES: &str = "Scenario file\n";
 
@@ -98,6 +98,48 @@ pub fn assert_task_error(output: &Output, mode: &str, code: &str) {
         assert!(
             String::from_utf8_lossy(&output.stderr).starts_with(&format!("{code} (exit {exit}): "))
         );
+    }
+}
+
+pub async fn assert_task_opened(server: &Server, space: &str, expected: &Value, human: &[u8]) {
+    let base = format!("{}/team/{space}/tasks", server.url);
+    let address = format!("{base}/T-1");
+    let live = format!("{address}/live?at=1");
+    let task_id = expected["task_id"].as_str().unwrap();
+    let by_id = format!("{base}/{task_id}");
+    let live_by_id = format!("{by_id}/live?at=1");
+    let schemeless = address.trim_start_matches("http://").to_owned();
+    let lowercase = format!("{base}/t-1");
+    let reference = format!("team/{space}#T-1");
+    for arguments in [
+        vec!["open", &address],
+        vec!["open", &live],
+        vec!["open", &by_id],
+        vec!["open", &live_by_id],
+        vec!["open", &schemeless],
+        vec!["open", &lowercase],
+        vec!["open", "#T-1", "--space", space],
+        vec!["open", &reference],
+    ] {
+        let read = server.run(&output_args("json", &arguments)).await;
+        assert_success(&read);
+        assert_eq!(body(&read), *expected);
+    }
+    let opened = server.run(&["open", &address]).await;
+    assert_success(&opened);
+    assert!(opened.stderr.is_empty());
+    assert_eq!(opened.stdout, human);
+    assert_file_opened(server, space, &expected["files"][0]).await;
+}
+
+pub async fn assert_unknown_links(server: &Server, space: &str, mode: &str) {
+    for link in [
+        format!("{}/team/{space}/tasks/T-99", server.url),
+        format!("{}/t/9kd3mx2q", server.url),
+        format!("{}/team/{space}/unknown", server.url),
+    ] {
+        let output = server.run(&output_args(mode, &["open", &link])).await;
+        assert_task_error(&output, mode, "not_found.generic");
     }
 }
 
@@ -208,6 +250,42 @@ pub async fn assert_waiting_task_listed(server: &Server, space: &str) {
             "Awaiting answer"
         );
     }
+}
+
+async fn assert_file_opened(server: &Server, space: &str, file: &Value) {
+    let base = format!("{}/team/{space}/files", server.url);
+    let by_key = format!("{base}/{}", file["key"].as_str().unwrap());
+    let by_name = format!("{base}/T-1/{}", file["file_name"].as_str().unwrap());
+    let opened_by_key = server.run(&["open", &by_key, "--json"]).await;
+    assert_success(&opened_by_key);
+    let record = body(&opened_by_key);
+    assert_eq!(record["id"], file["id"]);
+    let opened_by_name = server.run(&["open", &by_name, "--json"]).await;
+    assert_success(&opened_by_name);
+    assert_eq!(body(&opened_by_name), record);
+    let human = server.run(&["open", &by_key]).await;
+    assert_success(&human);
+    let field = |name: &str| match &record[name] {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        value => value.to_string(),
+    };
+    assert_eq!(
+        String::from_utf8(human.stdout).unwrap(),
+        format!(
+            "Key: {}\nName: {}\nTitle: {}\nKind: {}\nSummary: {}\nSize: {}\nAgent name: {}\nTask: T-1\nCreated at: {}\nCompleted at: {}\nText: {}\n",
+            field("key"),
+            field("name"),
+            field("title"),
+            field("kind"),
+            field("summary"),
+            field("size"),
+            field("agent_name"),
+            field("created_at"),
+            field("completed_at"),
+            field("text"),
+        )
+    );
 }
 
 async fn call_task_tool(
