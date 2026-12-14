@@ -2574,6 +2574,8 @@ Version 0.1.0, the first version, not yet tagged.
   `ProblemDocument`, and every auth refusal, `sign_in.locked`,
   `agent_sign_in.too_many_connects` and `tenant.slug_taken` included, renders
   through `apply_problems`.
+  `Problem` now exceeds Clippy's `result_large_err` threshold, so functions
+  returning `Result<_, Problem>` may need an `allow` or `expect`.
   `lorebay-http` adds `without_exit_codes` and `omit_exit_codes`, and
   `apply_problems` honors an `ExitCodes` response extension over its setting.
 

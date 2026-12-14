@@ -71,9 +71,11 @@ pub struct ProblemDocument {
     pub exit_code: Option<u8>,
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub suggestion: Option<Box<str>>,
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(format = DateTime, nullable = false)]
     pub retry_at: Option<Box<str>>,
 }
 

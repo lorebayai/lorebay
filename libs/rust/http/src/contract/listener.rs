@@ -278,8 +278,8 @@ async fn limit_request(
     next: Next,
 ) -> Response {
     let started = Instant::now();
-    if let Err(problem) = check_body_headers(&request, &limits) {
-        return refusal_response(*problem);
+    if let Err(refusal) = check_body_headers(&request, &limits) {
+        return refusal.into_response();
     }
     if request.body().is_end_stream() {
         let remaining = limits.timeout.saturating_sub(started.elapsed());
@@ -320,7 +320,7 @@ async fn limit_request(
     })
 }
 
-fn check_body_headers(request: &Request, limits: &RouteLimits) -> Result<(), Box<Problem>> {
+fn check_body_headers(request: &Request, limits: &RouteLimits) -> Result<(), ProblemResponse> {
     let headers = request.headers();
     let declared = headers
         .get(CONTENT_LENGTH)
@@ -334,9 +334,9 @@ fn check_body_headers(request: &Request, limits: &RouteLimits) -> Result<(), Box
         || headers.contains_key(TRANSFER_ENCODING)
         || !request.body().is_end_stream()
     {
-        let content_type = headers
-            .get(CONTENT_TYPE)
-            .ok_or_else(|| Box::new(unsupported_media_type("a body without a Content-Type")))?;
+        let content_type = headers.get(CONTENT_TYPE).ok_or_else(|| {
+            ProblemResponse::from(unsupported_media_type("a body without a Content-Type"))
+        })?;
         let essence = String::from_utf8_lossy(content_type.as_bytes());
         let essence = essence
             .split(';')
@@ -349,11 +349,11 @@ fn check_body_headers(request: &Request, limits: &RouteLimits) -> Result<(), Box
             .iter()
             .any(|configured| configured.eq_ignore_ascii_case(&essence))
         {
-            return Err(Box::new(unsupported_media_type(&essence)));
+            return Err(unsupported_media_type(&essence).into());
         }
     }
     if declared.is_some_and(|length| length.ok().is_none_or(|length| length > limits.body_limit)) {
-        return Err(Box::new(payload_too_large(limits.body_limit)));
+        return Err(payload_too_large(limits.body_limit).into());
     }
     Ok(())
 }
