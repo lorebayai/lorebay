@@ -370,7 +370,7 @@ async fn assert_people_sort_and_roles(
     )
     .await;
     assert_eq!(by_name["total"], 26);
-    assert_eq!(by_name["next_cursor"], Value::Null);
+    assert_eq!(by_name.get("next_cursor"), Some(&Value::Null));
     assert_eq!(by_name["items"].as_array().unwrap().len(), 26);
     assert_ordered_prefix(
         by_name["items"].as_array().unwrap(),
