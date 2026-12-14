@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, FixedOffset};
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockBehavior, LockType};
 use sea_orm::{
@@ -20,6 +22,19 @@ pub(crate) struct AgentFileRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
+    pub async fn count_by_spaces(&self, spaces: &[Uuid]) -> Result<HashMap<Uuid, u64>, DbErr> {
+        super::count_by_space(
+            self.connection,
+            Entity::find()
+                .filter(Column::CompletedAt.is_not_null())
+                .filter(Column::RefusedAt.is_null()),
+            Column::SpaceId,
+            Column::Id,
+            spaces,
+        )
+        .await
+    }
+
     fn space_files(
         &self,
         space: &str,

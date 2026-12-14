@@ -20,12 +20,12 @@ pub(crate) async fn depart_memberships(
     let repository = MemberRepository::builder()
         .connection(write.transaction())
         .build();
-    let mut memberships = repository.memberships(person, None, None).await?;
+    let mut memberships = repository.memberships(person).await?;
     memberships.sort_by_key(|member| member.space_id);
     let spaces = departure_spaces(write.transaction(), tenant, person, &memberships).await?;
     repository.lock_spaces(&spaces).await?;
     // Discovery supplies lock IDs only; promotion uses the membership state after those locks.
-    memberships = repository.memberships(person, None, None).await?;
+    memberships = repository.memberships(person).await?;
     let people = PersonRepository::builder()
         .connection(write.transaction())
         .build()

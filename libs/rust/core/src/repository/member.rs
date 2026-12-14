@@ -1,17 +1,37 @@
+use std::collections::HashMap;
+
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    CaseStatement, Cond, Expr, ExprTrait, JoinType, LockType, Order, Query, SelectStatement,
+    CaseStatement, Cond, Expr, ExprTrait, IntoColumnRef, JoinType, LockType, Order, Query,
+    SelectStatement,
 };
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, DeriveIden, EntityTrait,
-    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
+    EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::MembershipPage;
+use super::knowledge::{collated, keyword_condition};
 use crate::domain::stored::{stored_id, stored_time};
-use crate::entity::member::{ActiveModel, Column, Entity, Model};
+use crate::entity::member::{ActiveModel, Column, Entity, Model, Relation};
+use crate::entity::space;
+use crate::{MembershipPage, MembershipPosition, SpaceRoleCounts, TaskKeyword};
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SpaceMemberCounts {
+    pub people: u64,
+    pub agents: u64,
+    pub by_role: SpaceRoleCounts,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct SpaceMemberCountRow {
+    space_id: Uuid,
+    role: String,
+    kind: String,
+    total: i64,
+}
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -307,84 +327,110 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         request: MembershipPage<'_>,
         agent: &str,
     ) -> Result<Vec<Model>, DbErr> {
-        let MembershipPage {
-            tenant_id: tenant,
-            person_id: sponsor,
-            after,
-            limit,
-        } = request;
-        let after = after
-            .map(|at| {
-                Ok::<_, DbErr>((
-                    stored_time(at.joined_at)?,
-                    stored_id(at.space_id).ok_or_else(|| DbErr::Type("Invalid space ID".into()))?,
-                ))
-            })
-            .transpose()?;
-        use crate::entity::space;
-        let spaces = space::Entity::find()
-            .select_only()
-            .column(space::Column::Id)
-            .filter(space::Column::TenantId.eq(stored_id(tenant)))
-            .into_query();
         let sponsored = Entity::find()
             .select_only()
             .column(Column::SpaceId)
-            .filter(Column::AccountId.eq(stored_id(sponsor)))
+            .filter(Column::AccountId.eq(stored_id(request.person_id)))
             .filter(Column::AgentId.is_null())
             .filter(Column::State.eq("active"))
             .into_query();
-        let mut query = Entity::find()
-            .filter(Column::AccountId.eq(stored_id(sponsor)))
+        let query = Entity::find()
+            .join(JoinType::InnerJoin, Relation::Space.def())
+            .filter(space::Column::TenantId.eq(stored_id(request.tenant_id)))
+            .filter(Column::AccountId.eq(stored_id(request.person_id)))
             .filter(Column::AgentId.eq(stored_id(agent)))
             .filter(Column::State.eq("active"))
-            .filter(Column::SpaceId.in_subquery(spaces))
             .filter(Column::SpaceId.in_subquery(sponsored));
-        if let Some((at, id)) = after {
-            query = query.filter(
-                Cond::any().add(Column::CreatedAt.gt(at)).add(
-                    Cond::all()
-                        .add(Column::CreatedAt.eq(at))
-                        .add(Column::SpaceId.gt(id)),
-                ),
-            );
-        }
-        query
+        finish_membership_page(
+            self.connection,
+            query,
+            request.after,
+            request.limit,
+            request.q,
+        )
+        .await
+    }
+
+    pub async fn person_membership_page(
+        &self,
+        request: MembershipPage<'_>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let query = Entity::find()
+            .join(JoinType::InnerJoin, Relation::Space.def())
+            .filter(space::Column::TenantId.eq(stored_id(request.tenant_id)))
+            .filter(Column::AccountId.eq(stored_id(request.person_id)))
+            .filter(Column::AgentId.is_null())
+            .filter(Column::State.eq("active"));
+        finish_membership_page(
+            self.connection,
+            query,
+            request.after,
+            request.limit,
+            request.q,
+        )
+        .await
+    }
+
+    pub async fn memberships(&self, account_id: &str) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::AccountId.eq(stored_id(account_id)))
+            .filter(Column::AgentId.is_null())
+            .filter(Column::State.eq("active"))
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::SpaceId)
-            .limit(limit)
             .all(self.connection)
             .await
     }
 
-    pub async fn memberships(
+    /// Counts active people (total and by role) and active sponsored agents per space.
+    pub async fn space_member_counts(
         &self,
-        account_id: &str,
-        after: Option<(DateTimeWithTimeZone, Uuid)>,
-        limit: Option<u64>,
-    ) -> Result<Vec<Model>, DbErr> {
-        let mut query = Entity::find()
-            .filter(Column::AccountId.eq(stored_id(account_id)))
-            .filter(Column::AgentId.is_null())
-            .filter(Column::State.eq("active"));
-        if let Some((at, id)) = after {
-            query = query.filter(
-                Cond::any().add(Column::CreatedAt.gt(at)).add(
-                    Cond::all()
-                        .add(Column::CreatedAt.eq(at))
-                        .add(Column::SpaceId.gt(id)),
-                ),
-            );
+        tenant: &str,
+        spaces: &[Uuid],
+    ) -> Result<HashMap<Uuid, SpaceMemberCounts>, DbErr> {
+        if spaces.is_empty() {
+            return Ok(HashMap::new());
         }
-        let query = query
-            .order_by_asc(Column::CreatedAt)
-            .order_by_asc(Column::SpaceId);
-        let query = if let Some(limit) = limit {
-            query.limit(limit)
-        } else {
-            query
-        };
-        query.all(self.connection).await
+        let mut query = active_roster_base(tenant);
+        query
+            .column((Entity, Column::SpaceId))
+            .column((Entity, Column::Role))
+            .expr_as(
+                CaseStatement::new()
+                    .case(
+                        Expr::col((Entity, Column::AgentId)).is_null(),
+                        Expr::val("human"),
+                    )
+                    .finally(Expr::val("agent")),
+                Roster::Kind,
+            )
+            .expr_as(Expr::col((Entity, Column::Id)).count(), Roster::Total)
+            .and_where(Expr::col((Entity, Column::SpaceId)).is_in(spaces.iter().copied()))
+            .group_by_columns([(Entity, Column::SpaceId), (Entity, Column::Role)])
+            .group_by_col(Roster::Kind);
+        let rows = SpaceMemberCountRow::find_by_statement(
+            self.connection.get_database_backend().build(&query),
+        )
+        .all(self.connection)
+        .await?;
+        let mut counts = HashMap::<Uuid, SpaceMemberCounts>::new();
+        for row in rows {
+            let total = row.total as u64;
+            let entry = counts.entry(row.space_id).or_default();
+            if row.kind == "human" {
+                entry.people += total;
+                match row.role.as_str() {
+                    "owner" => entry.by_role.owner += total,
+                    "admin" => entry.by_role.admin += total,
+                    "contributor" => entry.by_role.contributor += total,
+                    "viewer" => entry.by_role.viewer += total,
+                    _ => {}
+                }
+            } else {
+                entry.agents += total;
+            }
+        }
+        Ok(counts)
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
@@ -401,6 +447,44 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     }
 }
 
+async fn finish_membership_page<C: ConnectionTrait>(
+    connection: &C,
+    mut query: sea_orm::Select<Entity>,
+    after: Option<MembershipPosition<'_>>,
+    limit: u64,
+    q: Option<&TaskKeyword>,
+) -> Result<Vec<Model>, DbErr> {
+    let backend = connection.get_database_backend();
+    if let Some(q) = q {
+        let space_name = (space::Entity, space::Column::Name).into_column_ref();
+        let mut condition = Condition::all();
+        for word in q.as_str().split_whitespace() {
+            condition = condition.add(keyword_condition(backend, word, [space_name.clone()]));
+        }
+        query = query.filter(condition);
+    }
+    let space_name = collated(backend, Expr::col((space::Entity, space::Column::Name)));
+    if let Some(after) = after {
+        let after_id =
+            stored_id(after.space_id).ok_or_else(|| DbErr::Type("Invalid space ID".into()))?;
+        query = query.filter(
+            Cond::any()
+                .add(space_name.clone().gt(after.space_name))
+                .add(
+                    Cond::all()
+                        .add(space_name.clone().eq(after.space_name))
+                        .add(space::Column::Id.gt(after_id)),
+                ),
+        );
+    }
+    query
+        .order_by_asc(space_name)
+        .order_by_asc(space::Column::Id)
+        .limit(limit)
+        .all(connection)
+        .await
+}
+
 #[derive(DeriveIden)]
 enum Roster {
     AgentId,
@@ -408,11 +492,12 @@ enum Roster {
     Kind,
     Role,
     Table,
+    Total,
     Username,
 }
 
 fn roster_query(tenant: &str, space_id: &str) -> SelectStatement {
-    let mut query = Query::select();
+    let mut query = active_roster_base(tenant);
     query
         .column((SpacePerson::Table, SpacePerson::Username))
         .expr_as(
@@ -435,6 +520,13 @@ fn roster_query(tenant: &str, space_id: &str) -> SelectStatement {
                 .finally(Expr::val("agent")),
             Roster::Kind,
         )
+        .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(space_id)));
+    query
+}
+
+fn active_roster_base(tenant: &str) -> SelectStatement {
+    let mut query = Query::select();
+    query
         .from(Entity)
         .join_as(
             JoinType::InnerJoin,
@@ -456,7 +548,6 @@ fn roster_query(tenant: &str, space_id: &str) -> SelectStatement {
             SpacePerson::Table,
             Expr::col((Entity, Column::AccountId)).equals((SpacePerson::Table, SpacePerson::Id)),
         )
-        .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(space_id)))
         .and_where(Expr::col((Entity, Column::State)).eq("active"))
         .and_where(Expr::col((SpacePerson::Table, SpacePerson::RemovedAt)).is_null())
         .and_where(Expr::col((SpacePerson::Table, SpacePerson::TenantId)).eq(stored_id(tenant)));

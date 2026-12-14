@@ -25,7 +25,15 @@ pub(super) async fn call(
     arguments: Arguments,
 ) -> Result<CallToolResult, ToolError> {
     let result = match name {
-        ToolName::ListSpaces => page_response(list_spaces(state, caller, arguments.page()?).await?),
+        ToolName::ListSpaces => page_response(
+            list_spaces(
+                state,
+                caller,
+                arguments.page()?,
+                arguments.spaces_q()?.as_ref(),
+            )
+            .await?,
+        ),
         ToolName::CreateTask => create(state, caller, &arguments).await,
         ToolName::ClaimTask | ToolName::ReleaseTask => hold(state, caller, name, &arguments).await,
         ToolName::UpdateTask => update(state, caller, &arguments).await,

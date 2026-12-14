@@ -226,7 +226,7 @@ pub(super) const WRITE_ROLES: &[SpaceRole] =
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(super) struct AuthorizedSpace {
+pub(crate) struct AuthorizedSpace {
     pub space: Model,
     pub slug: String,
     pub role: SpaceRole,

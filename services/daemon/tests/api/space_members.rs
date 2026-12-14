@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use super::helpers::{
     Server, agent_path, agents_path, assert_problem, authorize_for, create_space, decode_claims,
-    list, list_response, login, namespace_path, namespace_space_path, request, walk,
+    list, list_page, list_response, login, namespace_path, namespace_space_path, request, walk,
 };
 use crate::helpers::{join_agent_in_space, named_agent_id};
 use helpers::*;
@@ -176,29 +176,20 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let space = response.json::<Value>().await.unwrap();
-    assert_eq!(
-        space,
-        json!({"id":created["id"], "slug":"team", "name":"Renamed", "summary":"Admin summary", "role":"admin", "caller_person":"bob", "agent_ok":false,"agent_role":"contributor"})
+    let expected = expected_space(
+        &created,
+        ("Renamed", "Admin summary"),
+        ("admin", "bob"),
+        (2, 1),
+        [1, 1, 0, 0],
     );
+    assert_eq!(space, expected);
     assert_role(&server, &bob, "admin").await;
     assert_eq!(
         list(&server, &bob, &namespace_path("/spaces")).await,
         json!([space])
     );
-    add(&server, &bob, "carol", "viewer").await;
-    change(&server, &bob, "carol", "contributor").await;
-    change(&server, &bob, "carol", "viewer").await;
-    assert_target_role(&server, &owner, "carol", "viewer").await;
-    let response = mutation(&server, &bob, Method::DELETE, "carol", "").await;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert!(
-        !list(&server, &owner, &members_path())
-            .await
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| row["username"] == "carol")
-    );
+    assert_admin_carol_management(&server, &owner, &bob).await;
     change(&server, &owner, "bob", "viewer").await;
     assert_role(&server, &agent, "viewer").await;
     assert_problem(
@@ -215,6 +206,23 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
     )
     .await;
     server.stop().await;
+}
+
+async fn assert_admin_carol_management(server: &Server, owner: &Value, bob: &Value) {
+    add(server, bob, "carol", "viewer").await;
+    change(server, bob, "carol", "contributor").await;
+    change(server, bob, "carol", "viewer").await;
+    assert_target_role(server, owner, "carol", "viewer").await;
+    let response = mutation(server, bob, Method::DELETE, "carol", "").await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(
+        !list(server, owner, &members_path())
+            .await
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["username"] == "carol")
+    );
 }
 
 #[tokio::test]
@@ -289,7 +297,18 @@ async fn change_space_fails_when_caller_is_contributor() {
         let body = response.json::<Value>().await.unwrap();
         assert_eq!(
             body,
-            json!({"id":created["id"], "slug":"team", "name":"Team", "summary":"Shared work", "role":"owner", "caller_person":"alice", "agent_ok":false,"agent_role":"contributor"})
+            expected_space(
+                &created,
+                ("Team", "Shared work"),
+                ("owner", "alice"),
+                (2, 0),
+                [
+                    1,
+                    0,
+                    u64::from(role == "contributor"),
+                    u64::from(role == "viewer"),
+                ],
+            )
         );
     }
     server.stop().await;
@@ -429,31 +448,44 @@ async fn list_space_members_includes_agents_with_capped_roles() {
         list(&server, &owner, &members_path()).await,
         json!(expected)
     );
+    assert_space_counts(&server, &owner, "team", (4, 5), [1, 1, 1, 1]).await;
     assert_roster_cursors(&server, &owner, &agent).await;
+    assert_disconnect_reconnect(&server, &owner, &agent, &second_id, &mut expected).await;
+    server.stop().await;
+}
+
+async fn assert_disconnect_reconnect(
+    server: &Server,
+    owner: &Value,
+    agent: &Value,
+    second_id: &str,
+    expected: &mut Vec<Value>,
+) {
     let response = request(
-        &server,
-        &owner,
+        server,
+        owner,
         Method::POST,
-        &format!("{}/disconnect", agent_path(&second_id)),
+        &format!("{}/disconnect", agent_path(second_id)),
         json!({"confirm":true}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     expected.remove(1);
     assert_eq!(
-        walk(&server, &agent, &members_path(), "2", 99).await,
-        expected
+        walk(server, agent, &members_path(), "2", 99).await,
+        *expected
     );
-    authorize_for(&server, &owner, "Second agent").await;
+    assert_space_counts(server, owner, "team", (4, 4), [1, 1, 1, 1]).await;
+    authorize_for(server, owner, "Second agent").await;
     expected.insert(
         1,
         json!({"type":"agent","username":"alice","agent_name":"Second agent","agent_id":second_id,"role":"contributor"}),
     );
     assert_eq!(
-        walk(&server, &agent, &members_path(), "2", 99).await,
-        expected
+        walk(server, agent, &members_path(), "2", 99).await,
+        *expected
     );
-    server.stop().await;
+    assert_space_counts(server, owner, "team", (4, 5), [1, 1, 1, 1]).await;
 }
 
 #[tokio::test]
@@ -481,6 +513,7 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
             list(&server, &owner, &path).await,
             json!([{"type":"human","username":"alice","role":"owner"}])
         );
+        assert_space_counts(&server, &owner, key, (1, 0), [1, 0, 0, 0]).await;
     }
     assert_member_list_unauthorized(&server, &bob, "cli_sign_in.ended").await;
     assert_member_list_unauthorized(&server, &agent, "agent_sign_in.ended").await;
@@ -511,6 +544,61 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     assert_target_role(&server, &owner, "alice", "owner").await;
     assert_hidden_space(&server, &bob).await;
     server.stop().await;
+}
+
+fn expected_counts(
+    (people, agents): (u64, u64),
+    [owner, admin, contributor, viewer]: [u64; 4],
+) -> Value {
+    json!({
+        "people": people,
+        "agents": agents,
+        "by_role": {
+            "owner": owner,
+            "admin": admin,
+            "contributor": contributor,
+            "viewer": viewer,
+        },
+        "tasks": 0,
+        "knowledge": 0,
+        "files": 0,
+    })
+}
+
+fn expected_space(
+    created: &Value,
+    (name, summary): (&str, &str),
+    (role, caller_person): (&str, &str),
+    members: (u64, u64),
+    roles: [u64; 4],
+) -> Value {
+    json!({
+        "id": created["id"],
+        "slug": "team",
+        "namespace": created["namespace"],
+        "name": name,
+        "summary": summary,
+        "about": summary,
+        "role": role,
+        "caller_person": caller_person,
+        "agent_ok": false,
+        "agent_role": "contributor",
+        "counts": expected_counts(members, roles),
+        "created_at": created["created_at"],
+    })
+}
+
+async fn assert_space_counts(
+    server: &Server,
+    tokens: &Value,
+    slug: &str,
+    members: (u64, u64),
+    roles: [u64; 4],
+) {
+    assert_eq!(
+        list_page(server, tokens, &namespace_space_path(slug), &[]).await["counts"],
+        expected_counts(members, roles)
+    );
 }
 
 async fn assert_member_list_unauthorized(server: &Server, tokens: &Value, code: &str) {

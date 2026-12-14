@@ -1218,7 +1218,7 @@ async fn assert_s1_tombstones_and_privacy(harness: &AuthHarness, setup: &S1Setup
         .await?;
     assert_eq!(org_rows, 0, "org departure notice must be purged");
     let page = PageOptions::new(None, None)?;
-    let err = lorebay_core::list_spaces(&auth_b.library, &bob_agent, page)
+    let err = lorebay_core::list_spaces(&auth_b.library, &bob_agent, page, None)
         .await
         .err()
         .context("surviving")?;

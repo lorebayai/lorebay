@@ -95,6 +95,7 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     let answer = get(internal, "/v1/namespaces/team", &token).await;
     assert_namespace(&answer, "team", ADMIN);
     assert_eq!(answer["person_id"], alice["id"]);
+    create_team_space(internal, &token).await;
     assert_openapi(internal).await;
     policy.narrowed.store(true, Ordering::SeqCst);
     let narrowed = get(internal, "/v1/namespaces/team", &token).await;
@@ -102,18 +103,7 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     for key in ["id", "slug", "name", "kind", "address", "role", "person_id"] {
         assert_eq!(answer[key], narrowed[key]);
     }
-    for slug in ["unknown", "bob"] {
-        let response = request_headers(
-            internal,
-            "GET",
-            &format!("/v1/namespaces/{slug}"),
-            "",
-            &format!("Authorization: Bearer {token}\r\n"),
-        )
-        .await;
-        assert!(response.starts_with("HTTP/1.1 404"), "{response}");
-        assert_eq!(body(&response)["code"], "not_found.generic");
-    }
+    assert_unknown_namespaces(internal, &token).await;
     policy.refused.store(true, Ordering::SeqCst);
     let refusal = request_headers(
         internal,
@@ -130,6 +120,21 @@ async fn namespace_read_returns_host_permissions_and_canonical_address() {
     let _ = serving.await;
     assert_renamed_slug(&fixture, policy, &token, &answer).await;
     fixture.close().await;
+}
+
+async fn assert_unknown_namespaces(internal: SocketAddr, token: &str) {
+    for slug in ["unknown", "bob"] {
+        let response = request_headers(
+            internal,
+            "GET",
+            &format!("/v1/namespaces/{slug}"),
+            "",
+            &format!("Authorization: Bearer {token}\r\n"),
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+        assert_eq!(body(&response)["code"], "not_found.generic");
+    }
 }
 
 async fn sign_in(fixture: &Fixture, public: SocketAddr, internal: SocketAddr) -> String {
@@ -202,8 +207,25 @@ async fn assert_renamed_slug(
     let current = get(internal, "/v1/namespaces/acme", token).await;
     assert_namespace(&current, "acme", NARROWED);
     assert_eq!(current["id"], original["id"]);
+    let spaces = get(internal, "/v1/namespaces/acme/spaces", token).await;
+    assert_eq!(
+        spaces["items"][0]["namespace"],
+        json!({"id": original["id"], "slug": "acme"})
+    );
     serving.abort();
     let _ = serving.await;
+}
+
+async fn create_team_space(internal: SocketAddr, token: &str) {
+    let created = request_headers(
+        internal,
+        "POST",
+        "/v1/namespaces/team/spaces",
+        r#"{"name":"Team","summary":"Shared"}"#,
+        &format!("Authorization: Bearer {token}\r\nContent-Type: application/json\r\n"),
+    )
+    .await;
+    assert!(created.starts_with("HTTP/1.1 201"), "{created}");
 }
 
 async fn assert_openapi(address: SocketAddr) {
@@ -249,6 +271,116 @@ async fn assert_openapi(address: SocketAddr) {
     assert_list_openapi(&document);
     assert_device_openapi(&document);
     assert_join_prompt_openapi(&document);
+    assert_spaces_openapi(&document);
+    let public_response = request(address, "GET", "/v1/openapi.json", "").await;
+    assert!(
+        public_response.starts_with("HTTP/1.1 200"),
+        "{public_response}"
+    );
+    assert_spaces_openapi(&body(&public_response));
+}
+
+fn assert_spaces_openapi(document: &Value) {
+    let list_op = &document["paths"]["/v1/namespaces/{namespace}/spaces"]["get"];
+    let q_param = list_op["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|parameter| parameter["name"] == "q" && parameter["in"] == "query")
+        .unwrap_or_else(|| panic!("missing q parameter: {list_op}"));
+    assert_eq!(q_param["required"], false, "{q_param}");
+    assert!(
+        !q_param["description"].as_str().unwrap_or("").is_empty(),
+        "{q_param}"
+    );
+    assert_eq!(q_param["schema"]["type"], "string", "{q_param}");
+    assert_eq!(q_param["schema"]["minLength"], 1, "{q_param}");
+    assert_eq!(q_param["schema"]["maxLength"], 200, "{q_param}");
+    assert_eq!(
+        list_op["responses"]["422"]["description"],
+        "validation.failed"
+    );
+    let schemas = &document["components"]["schemas"];
+    let space = &schemas["SpaceResponse"];
+    let required = space["required"].as_array().unwrap();
+    for field in [
+        "id",
+        "slug",
+        "namespace",
+        "name",
+        "summary",
+        "about",
+        "role",
+        "caller_person",
+        "agent_ok",
+        "agent_role",
+        "counts",
+        "created_at",
+    ] {
+        assert!(required.contains(&json!(field)), "{field}: {space}");
+    }
+    assert_eq!(
+        space["properties"]["namespace"]["$ref"],
+        "#/components/schemas/SpaceNamespaceResponse"
+    );
+    assert!(
+        space["properties"]["about"].to_string().contains("null"),
+        "{space}"
+    );
+    assert_eq!(
+        space["properties"]["counts"]["$ref"],
+        "#/components/schemas/SpaceCountsResponse"
+    );
+    assert_eq!(
+        resolve_schema(document, &space["properties"]["created_at"])["format"],
+        "date-time"
+    );
+    assert_space_nested_openapi(schemas);
+}
+
+fn assert_space_nested_openapi(schemas: &Value) {
+    let namespace = &schemas["SpaceNamespaceResponse"];
+    for field in ["id", "slug"] {
+        assert_eq!(namespace["properties"][field]["type"], "string");
+        assert!(
+            namespace["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(field))
+        );
+    }
+    let counts = &schemas["SpaceCountsResponse"];
+    for field in ["people", "agents", "tasks", "knowledge", "files"] {
+        assert_eq!(counts["properties"][field]["type"], "integer");
+        assert_eq!(counts["properties"][field]["minimum"], 0);
+        assert!(
+            counts["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(field))
+        );
+    }
+    assert_eq!(
+        counts["properties"]["by_role"]["$ref"],
+        "#/components/schemas/SpaceRoleCountsResponse"
+    );
+    assert!(
+        counts["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("by_role"))
+    );
+    let by_role = &schemas["SpaceRoleCountsResponse"];
+    for field in ["owner", "admin", "contributor", "viewer"] {
+        assert_eq!(by_role["properties"][field]["type"], "integer");
+        assert_eq!(by_role["properties"][field]["minimum"], 0);
+        assert!(
+            by_role["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(field))
+        );
+    }
 }
 
 fn assert_join_prompt_openapi(document: &Value) {

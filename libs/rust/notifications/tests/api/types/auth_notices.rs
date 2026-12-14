@@ -262,6 +262,7 @@ async fn produced_removal(harness: &InboxHarness, first: &Event) -> Result<(Even
         &harness.auth.library,
         &person,
         lorebay_core::PageOptions::new(None, None)?,
+        None,
     )
     .await?;
     let space = &spaces.items[0].id;

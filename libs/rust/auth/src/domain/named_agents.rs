@@ -7,7 +7,7 @@ use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller,
     CallerError, CreatedAgentSpace, NewSpace, SpaceError, TenantError, Write, WriteOperation,
     admit_named_agent, create_begun_space_for_agent, read_space, rename_agent_memberships,
-    space_for_join, tenants_by_id,
+    space_for_join,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -410,7 +410,7 @@ enum RoleRefreshStep {
 }
 
 enum CreateSpaceAttempt {
-    Created((CreatedAgentSpace, Caller)),
+    Created(Box<(CreatedAgentSpace, Caller)>),
     Repeated((Uuid, Caller)),
 }
 
@@ -501,7 +501,7 @@ pub async fn create_space_for_agent(
         )
         .await?
         {
-            Ok(CreateSpaceAttempt::Created(created)) => return Ok(created),
+            Ok(CreateSpaceAttempt::Created(created)) => return Ok(*created),
             Ok(CreateSpaceAttempt::Repeated((space_id, fresh_caller))) => {
                 return replay_created_space(state, fresh_caller, space_id).await;
             }
@@ -519,19 +519,12 @@ async fn replay_created_space(
     space_id: Uuid,
 ) -> Result<(CreatedAgentSpace, Caller), NamedAgentError> {
     let space = read_space(&state.library, &fresh_caller, &space_id.to_string()).await?;
-    let transaction = state.database.connection().begin().await?;
-    let tenant = tenants_by_id(&transaction, from_ref(&fresh_caller.tenant_id))
-        .await
-        .map_err(anyhow::Error::from)?
-        .remove(&fresh_caller.tenant_id)
-        .ok_or(NamedAgentError::NotFound)?;
-    transaction.commit().await?;
     Ok((
         CreatedAgentSpace {
             address: format!(
                 "{}/{}/spaces/{}",
                 state.library.settings().web_base.trim_end_matches('/'),
-                tenant.slug,
+                space.namespace.slug,
                 space.slug
             ),
             short_link: None,
@@ -616,7 +609,7 @@ async fn try_create_space_for_agent(
                 )
                 .await?;
             }
-            Ok::<_, RoleRefreshStep>(CreateSpaceAttempt::Created((space, fresh_caller)))
+            Ok::<_, RoleRefreshStep>(CreateSpaceAttempt::Created(Box::new((space, fresh_caller))))
         })
         .await;
     finish_role_refresh_attempt(

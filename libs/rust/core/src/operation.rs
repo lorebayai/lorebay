@@ -21,8 +21,8 @@ use uuid::Uuid;
 use crate::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError, CallerPolicy,
     Entitlements, EventKind, EventLog, EventWake, OperationWriteRecord, OrgRole, RecordRef, Refs,
-    SpaceRole, StoreAsk, TenantError, TenantKind, WriteAsk, WriteOutcome, WriteSubject,
-    append_write_events, lock_tenant_for_write, require_live_tenant, space_of_target,
+    SpaceRole, StoreAsk, TaskKeyword, TenantError, TenantKind, WriteAsk, WriteOutcome,
+    WriteSubject, append_write_events, lock_tenant_for_write, require_live_tenant, space_of_target,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
@@ -535,7 +535,7 @@ pub struct Membership {
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct MembershipPosition<'a> {
-    pub joined_at: i64,
+    pub space_name: &'a str,
     pub space_id: &'a str,
 }
 
@@ -544,9 +544,11 @@ pub struct MembershipPosition<'a> {
 pub struct MembershipPage<'a> {
     pub person_id: &'a str,
     pub tenant_id: &'a str,
-    /// Memberships after this one, ordered by `joined_at` then `space_id`.
+    /// Memberships after this one, ordered by `space.name` (byte order) then `space.id`.
     pub after: Option<MembershipPosition<'a>>,
     pub limit: u64,
+    #[builder(default = None)]
+    pub q: Option<&'a TaskKeyword>,
 }
 
 pub struct Write<'a> {

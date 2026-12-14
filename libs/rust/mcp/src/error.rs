@@ -139,10 +139,10 @@ impl ToolError {
         Self::body_field(field, task_text_code(&error), &error.to_string())
     }
 
-    pub fn keyword(error: TaskTextError) -> Self {
+    pub fn keyword(field: &str, error: TaskTextError) -> Self {
         Self::field(
             "request.invalid_query",
-            "keyword",
+            field,
             task_text_code(&error),
             &error.to_string(),
         )

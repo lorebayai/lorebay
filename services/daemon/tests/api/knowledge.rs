@@ -1330,6 +1330,10 @@ async fn list_knowledge_ignores_prior_versions_and_deleted_entries_when_searchin
         list_page(&server, &owner, &knowledge_path(), &[("keyword", "new")]).await["items"][0]["key"],
         knowledge_key(1)
     );
+    assert_eq!(
+        list_page(&server, &owner, &namespace_space_path("team"), &[]).await["counts"]["knowledge"],
+        1
+    );
 }
 
 #[tokio::test]

@@ -526,28 +526,7 @@ async fn assert_tools(version: &str, response: Response) {
     ];
     assert_agent_tools(tools, expected.len());
     for (tool, (name, read_only)) in tools.iter().zip(expected) {
-        assert_eq!(tool["name"], name);
-        assert!(!tool["description"].as_str().unwrap().is_empty());
-        assert_eq!(tool["inputSchema"]["type"], "object");
-        assert_eq!(tool["inputSchema"]["additionalProperties"], false);
-        assert_eq!(
-            tool["inputSchema"]["properties"]["idempotency_key"].is_null(),
-            read_only
-        );
-        assert_eq!(tool["annotations"]["readOnlyHint"], read_only);
-        assert_eq!(
-            tool["annotations"]["destructiveHint"],
-            name == "update_task"
-        );
-        assert_eq!(tool["annotations"]["openWorldHint"], false);
-        if matches!(name, "create_request" | "get_request" | "revise_request") {
-            assert_eq!(
-                tool["_meta"]["ui"],
-                json!({"resourceUri": REQUEST_CARD_URI})
-            );
-        } else {
-            assert!(tool["_meta"].get("ui").is_none());
-        }
+        assert_tool_entry(tool, name, read_only);
     }
     if version == NEWEST_VERSION {
         assert_eq!(body["result"]["resultType"], "complete");
@@ -555,6 +534,38 @@ async fn assert_tools(version: &str, response: Response) {
         assert_eq!(body["result"]["cacheScope"], "private");
     } else {
         assert!(body["result"].get("resultType").is_none());
+    }
+}
+
+fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
+    assert_eq!(tool["name"], name);
+    assert!(!tool["description"].as_str().unwrap().is_empty());
+    assert_eq!(tool["inputSchema"]["type"], "object");
+    assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+    assert_eq!(
+        tool["inputSchema"]["properties"]["idempotency_key"].is_null(),
+        read_only
+    );
+    assert_eq!(tool["annotations"]["readOnlyHint"], read_only);
+    assert_eq!(
+        tool["annotations"]["destructiveHint"],
+        name == "update_task"
+    );
+    assert_eq!(tool["annotations"]["openWorldHint"], false);
+    if name == "list_spaces" {
+        assert_eq!(
+            tool["inputSchema"]["properties"]["q"],
+            json!({"type": "string", "minLength": 1, "maxLength": 200})
+        );
+        assert_eq!(tool["inputSchema"]["required"], json!([]));
+    }
+    if matches!(name, "create_request" | "get_request" | "revise_request") {
+        assert_eq!(
+            tool["_meta"]["ui"],
+            json!({"resourceUri": REQUEST_CARD_URI})
+        );
+    } else {
+        assert!(tool["_meta"].get("ui").is_none());
     }
 }
 

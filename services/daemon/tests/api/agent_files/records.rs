@@ -15,6 +15,9 @@ async fn space_files_keep_task_groups_and_filter_files_before_reading_details() 
     let first = create(&server, &agent, SPACE, "Newer files").await;
     let created = upload_record_files(&server, &agent, (&first, &second)).await;
     let incomplete = register(&server, &agent, &first, 1).await;
+    let space = list_page(&server, &alice, &namespace_space_path(SPACE), &[]).await;
+    assert_eq!(space["counts"]["files"], 7);
+    assert_eq!(space["counts"]["tasks"], 2);
     let root = format!("{}/files", namespace_space_path(SPACE));
     let by_task = assert_file_groups(&server, (&alice, &agent), (&first, &second), &created).await;
     assert_file_details(&server, (&alice, &agent), &first, &created).await;

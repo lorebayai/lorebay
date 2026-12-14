@@ -218,7 +218,7 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
         );
         assert_eq!(problem.detail, "It doesn't exist or you don't have access.");
         let refused =
-            lorebay_core::list_spaces(&auth.library, &owner, PageOptions::new(None, None)?)
+            lorebay_core::list_spaces(&auth.library, &owner, PageOptions::new(None, None)?, None)
                 .await
                 .err()
                 .context("deleted tenant read")?;
@@ -953,6 +953,7 @@ async fn assert_multiple_agents(
         2
     );
     assert!(unbound.get("work").is_none());
+    let mut space_times = Vec::new();
     for id in [alpha, beta] {
         let selected = start(auth, token(first)?, &format!("/agents/{id}")).await?;
         assert_eq!(selected["agent"]["id"], id);
@@ -961,8 +962,28 @@ async fn assert_multiple_agents(
         for future in ["goals", "bearings", "rules", "map"] {
             assert!(selected.get(future).is_none());
         }
+        let created_at = selected["spaces"][0]["created_at"]
+            .as_str()
+            .context("selected session-start space created_at must be an RFC 3339 string")?;
+        assert!(
+            created_at
+                .split_once('.')
+                .is_some_and(|(_, frac)| frac.len() == 4 && frac.ends_with('Z')),
+            "{created_at}"
+        );
+        DateTime::parse_from_rfc3339(created_at)?;
+        space_times.push((
+            selected["spaces"][0]["id"]
+                .as_str()
+                .context("space id")?
+                .to_owned(),
+            created_at.to_owned(),
+        ));
     }
-    assert_eq!(start(auth, token(first)?, "").await?["agent"]["id"], beta);
+    let default = start(auth, token(first)?, "").await?;
+    assert_eq!(default["agent"]["id"], beta);
+    assert_eq!(default["spaces"][0]["id"], space_times[1].0);
+    assert_eq!(default["spaces"][0]["created_at"], space_times[1].1);
     let caller = token_caller(auth, token(first)?, "org-a")
         .await
         .context("verified multi-agent caller")?;
@@ -1741,9 +1762,13 @@ async fn assert_agent_space_creation_and_locks(
         ("access.role_not_allowed", 403, 1)
     );
     assert_eq!(space_creation_record_count(harness), before_records);
-    let spaces =
-        lorebay_core::list_spaces(&auth.library, &bob_caller, PageOptions::new(None, None)?)
-            .await?;
+    let spaces = lorebay_core::list_spaces(
+        &auth.library,
+        &bob_caller,
+        PageOptions::new(None, None)?,
+        None,
+    )
+    .await?;
     assert!(spaces.items.iter().any(|s| s.name == "Team"));
     assert!(spaces.items.iter().all(|s| s.name != "Stale admin space"));
 
@@ -1814,9 +1839,13 @@ async fn assert_agent_space_creation_and_locks(
             ("access.role_not_allowed", 403, 1)
         );
         assert_eq!(space_creation_record_count(harness), before_pause + 1);
-        let spaces =
-            lorebay_core::list_spaces(&auth.library, &bob_caller, PageOptions::new(None, None)?)
-                .await?;
+        let spaces = lorebay_core::list_spaces(
+            &auth.library,
+            &bob_caller,
+            PageOptions::new(None, None)?,
+            None,
+        )
+        .await?;
         assert!(spaces.items.iter().any(|s| s.name == "Team"));
         assert!(spaces.items.iter().all(|s| s.name != "Paused stale space"));
     }
@@ -2481,6 +2510,7 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
             &auth.library,
             &waiting_caller,
             PageOptions::new(None, None)?,
+            None,
         )
         .await
         .err()
@@ -3553,6 +3583,7 @@ async fn shared_only_and_no_space(
             .page_size(25_u64)
             .cursor(None)
             .build(),
+        None,
     )
     .await
     .err()

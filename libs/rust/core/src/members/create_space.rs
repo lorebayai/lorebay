@@ -1,5 +1,5 @@
 use crate::{
-    CallTarget, Caller, LibraryState, NewSpace, Space, SpaceError, WriteOperation,
+    CallTarget, Caller, LibraryState, NewSpace, Space, SpaceError, WriteOperation, build_space,
     create_begun_space,
 };
 
@@ -15,8 +15,14 @@ pub async fn create_space_as_owner(
                 .begin_operation(caller, WriteOperation::CreateSpace, CallTarget::None)
                 .await??;
             caller.person()?;
-            let (space, _) = create_begun_space(write, caller, input).await?;
-            Ok(space)
+            let (authorized, caller_person, _) = create_begun_space(write, caller, input).await?;
+            build_space(
+                write.transaction(),
+                &caller.tenant_id,
+                authorized,
+                caller_person,
+            )
+            .await
         })
         .await
 }

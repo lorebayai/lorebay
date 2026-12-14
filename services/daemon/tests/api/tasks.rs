@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -8,7 +8,7 @@ use crate::helpers::join_agent_in_space;
 use crate::helpers::named_agent_id;
 use crate::helpers::{
     Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, list_page, list_response,
-    login, millis, namespace_space_path, request, task_key, walk,
+    login, millis, namespace_path, namespace_space_path, request, task_key, walk,
 };
 
 use helpers::*;
@@ -87,6 +87,7 @@ async fn create_task_takes_next_key_in_space() {
     assert_ne!(second["task_id"], third["task_id"]);
     let other = create(&server, &agent, "other", "Other first").await;
     assert_eq!(other["key"], task_key(1));
+    assert_space_task_counts(&server, &person, 3, 1).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(
         directory,
@@ -101,7 +102,34 @@ async fn create_task_takes_next_key_in_space() {
         create(&server, &agent, "other", "Other second").await["key"],
         task_key(2)
     );
+    let person = server.tokens().await;
+    assert_space_task_counts(&server, &person, 4, 2).await;
     server.stop().await;
+}
+
+async fn assert_space_task_counts(server: &Server, person: &Value, team: u64, other: u64) {
+    let page = list_page(server, person, &namespace_path("/spaces"), &[]).await;
+    let by_slug: HashMap<&str, u64> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|space| {
+            (
+                space["slug"].as_str().unwrap(),
+                space["counts"]["tasks"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(by_slug[SPACE], team);
+    assert_eq!(by_slug["other"], other);
+    assert_eq!(
+        list_page(server, person, &namespace_space_path(SPACE), &[]).await["counts"]["tasks"],
+        team
+    );
+    assert_eq!(
+        list_page(server, person, &namespace_space_path("other"), &[]).await["counts"]["tasks"],
+        other
+    );
 }
 
 #[tokio::test]

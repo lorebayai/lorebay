@@ -8,6 +8,14 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- `GET /v1/namespaces/{namespace}/spaces` and MCP `list_spaces` accept `q`,
+  matching all whitespace-separated words against space names (`422
+  validation.failed` or `request.invalid_query` on empty, NUL, or >200-char
+  values), and bind `q` and tenant into keyset cursors. Space responses across
+  create, list, read, change, MCP `list_spaces`, and MCP `create_space` add
+  `namespace` (`id` and `slug`), `about` (`summary` or `null` when empty),
+  `counts` (`people`, `agents`, `by_role`, `tasks`, `knowledge`, `files`), and
+  `created_at`.
 - **Breaking:** Agent records include `disconnected`, with who disconnected
   the agent, why and when. An ended link between an agent and a connection
   keeps who ended the link after the agent comes back through another
@@ -182,6 +190,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** `list_spaces` orders spaces by name in collated byte order
+  with `space.id` tiebreak (`CURSOR_VERSION = 2`), instead of membership
+  creation order. Removed `seen_state`, `knowledge_search`, `knowledge_view`,
+  `file_search`, `library_view`, `web_uploads`, `trim`, and `space_looks` from
+  `CORE_RELEASES` so `/v1/discovery` omits them.
 - **Breaking:** Server configuration adds `timers.sign_in_retention` (`30d`,
   `1s..=3650d`), `identity.agent_sign_in_limit` (`25`, `>= 1`), and
   `identity.agent_sign_in_rate_limit` (`20`, `>= 1`), defaulting omitted or
@@ -694,6 +707,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-core` adds `SpaceNamespace`, `SpaceRoleCounts`,
+  `SpaceCounts`, and required public fields `namespace`, `about`, `counts`,
+  and `created_at` on `Space`, adds `q: Option<&TaskKeyword>` to
+  `list_spaces` and `MembershipPage` (`read_agent_session_start_spaces` keeps
+  its signature), and replaces `MembershipPosition.joined_at` with
+  `space_name: &str`.
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`
   and `lorebay_jobs::jobs`. `lorebay-auth` adds `agent_sign_in_limit` and
   `agent_sign_in_rate_limit` to `Config`, adds `retention` (`30d` default) to
