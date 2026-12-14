@@ -1439,12 +1439,14 @@ async fn list_agents_derives_status_and_sorts_by_attention() {
 }
 
 async fn assert_status_waiting_details(server: &Server, alice: &Value) {
-    let idle_detail: Value = get_agent_detail(server, alice, "/A-Idle")
-        .await
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(idle_detail["status"], "idle");
+    for (agent, status) in [("/A-Idle", "idle"), ("/D-Failed", "failed")] {
+        let detail: Value = get_agent_detail(server, alice, agent)
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(detail["status"], status);
+    }
     let team_reqs = list_page(
         server,
         alice,
@@ -1523,6 +1525,9 @@ async fn seed_status_tasks(
 ) {
     seed_agent_ended_task_tie(server, a_idle).await;
     let fail_task = tasks::create(server, d_failed, "team", "Fail task").await;
+    let done_task = tasks::create(server, d_failed, "team", "Earlier done").await;
+    finish_task_state(server, d_failed, "team", &done_task, ("done", None)).await;
+    sleep(Duration::from_millis(2)).await;
     finish_task_state(
         server,
         d_failed,
