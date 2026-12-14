@@ -5,5 +5,8 @@ import { host } from "./host";
 export const proxy = createProxy(host);
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon\\.ico$|email/).*)"],
+  // Static files skip the proxy, which reads the session and may refresh it.
+  matcher: [
+    "/((?!_next/static|_next/image|favicon\\.ico$|icon\\.svg$|apple-icon\\.png$|email/).*)",
+  ],
 };
