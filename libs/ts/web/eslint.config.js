@@ -57,6 +57,7 @@ function isDecisionPosition(node) {
       parent.type === "TSAsExpression" ||
       parent.type === "TSSatisfiesExpression" ||
       parent.type === "TSNonNullExpression" ||
+      (parent.type === "LogicalExpression" && parent.right === current) ||
       (parent.type === "UnaryExpression" && parent.operator === "!")
     ) {
       current = parent;
@@ -66,8 +67,7 @@ function isDecisionPosition(node) {
       (parent.type === "IfStatement" && parent.test === current) ||
       (parent.type === "ConditionalExpression" && parent.test === current) ||
       (parent.type === "SwitchStatement" && parent.discriminant === current) ||
-      (parent.type === "LogicalExpression" &&
-        (parent.left === current || parent.right === current)) ||
+      (parent.type === "LogicalExpression" && parent.left === current) ||
       (parent.type === "BinaryExpression" &&
         comparisonOps.has(parent.operator) &&
         (parent.left === current || parent.right === current))
