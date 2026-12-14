@@ -10,9 +10,9 @@ use sea_orm::{
 use serde_json::{Value, from_value, to_value};
 use uuid::Uuid;
 
-use super::entity::event::{Column as EventColumn, Entity as EventEntity};
-use super::entity::moment_fact::{ActiveModel, Column, Entity, Model};
 use super::{Actor, Event, Refs};
+use crate::entity::event::{Column as EventColumn, Entity as EventEntity};
+use crate::entity::moment_fact::{ActiveModel, Column, Entity, Model};
 use crate::entity::space_agent_file;
 
 /// Maps an audit/event target kind string to its owning storage scope kind.

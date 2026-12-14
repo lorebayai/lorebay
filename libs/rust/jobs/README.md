@@ -28,9 +28,12 @@ Run from the repository root:
 moon run libs/rust/jobs:format libs/rust/jobs:lint libs/rust/jobs:build
 moon run libs/rust/jobs:integration
 moon run libs/rust/jobs:integration-postgres
+moon run root:generate-entities-jobs
+moon run root:entities-check-jobs
 ```
 
-The Postgres scenarios use Docker.
+Entity tasks start disposable Postgres, apply migrations and generate or
+check this crate's entities. The Postgres scenarios use Docker.
 
 ## Configuration
 

@@ -42,7 +42,7 @@ const goals: readonly EvidenceGoal[] = world.goals.map((goal) => {
   };
 });
 
-export const storyEvidenceForChecksInput = {
+const storyEvidenceForChecksInput = {
   goals,
   evidence,
   accessReports,

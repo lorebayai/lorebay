@@ -12,13 +12,13 @@ use tracing::error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::entity::parked_event::{ActiveModel, Column, Entity, Model};
 use super::job::{ConsumerRun, StepError, apply_part, failure_code};
 use super::log::events_by_id;
 use super::positions::{
     Progress, Taken, advance, ensure_held, event_write_error, fence, nullable_uuid,
 };
 use super::{Applied, Event, EventError, Position};
+use crate::entity::parked_event::{ActiveModel, Column, Entity, Model};
 
 /// An event a consumer could not apply, including its last failure code and replay status.
 #[derive(Clone, Debug, TypedBuilder)]

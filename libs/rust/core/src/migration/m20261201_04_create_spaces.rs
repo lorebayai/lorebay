@@ -5,7 +5,9 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::*;
-use super::index;
+use super::{index, length};
+
+const DEPARTURE_CAUSES: [&str; 3] = ["agent_removed", "sponsor_removed", "sponsor_left"];
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -35,6 +37,7 @@ impl MigrationTrait for Migration {
             ))
             .await?;
         manager.create_table(space_slug()).await?;
+        manager.create_table(agent_departure_notice()).await?;
         manager
             .create_index(index(
                 "space_slug_space_id_idx",
@@ -52,6 +55,7 @@ fn space() -> TableCreateStatement {
         .col(uuid(Space::Id).primary_key())
         .col(uuid(Space::TenantId))
         .col(text(Space::Name))
+        .check(("space_name_check", length(Space::Name).between(1, 100)))
         .col(text(Space::Summary))
         .col(text(Space::JoinCode))
         .col(boolean(Space::AgentOk))
@@ -82,12 +86,26 @@ fn member() -> TableCreateStatement {
         .col(uuid(Member::AccountId))
         .col(uuid_null(Member::AgentId))
         .col(text_null(Member::AgentName))
+        .check((
+            "member_agent_name_check",
+            Expr::col(Member::AgentName)
+                .is_null()
+                .or(length(Member::AgentName).between(1, 100)),
+        ))
         .col(text(Member::State))
         .check((
             "member_state_check",
             Expr::col(Member::State).is_in(["active", "pending", "declined", "removed"]),
         ))
         .col(text(Member::Role))
+        .col(timestamp_with_time_zone_null(Member::AdmittedAt))
+        .col(timestamp_with_time_zone_null(Member::RemovedAt))
+        .col(text_null(Member::RemovedCause))
+        .col(text_null(Member::RemovedActorName))
+        .check((
+            "member_removed_cause_check",
+            Expr::col(Member::RemovedCause).is_in(DEPARTURE_CAUSES),
+        ))
         .col(timestamp_with_time_zone(Member::CreatedAt))
         .col(timestamp_with_time_zone(Member::UpdatedAt))
         .index(
@@ -145,8 +163,25 @@ fn space_slug() -> TableCreateStatement {
         .to_owned()
 }
 
-fn length(column: impl IntoColumnRef) -> Expr {
-    Func::cust(Alias::new("length"))
-        .arg(Expr::col(column))
-        .into()
+fn agent_departure_notice() -> TableCreateStatement {
+    Table::create()
+        .table(AgentDepartureNotice::Table)
+        .col(uuid(AgentDepartureNotice::AgentId).primary_key())
+        .col(uuid(AgentDepartureNotice::TenantId))
+        .col(uuid(AgentDepartureNotice::SpaceId))
+        .col(text(AgentDepartureNotice::SpaceName))
+        .check((
+            "agent_departure_notice_space_name_check",
+            length(AgentDepartureNotice::SpaceName).between(1, 100),
+        ))
+        .col(text(AgentDepartureNotice::AgentName))
+        .col(text(AgentDepartureNotice::SponsorName))
+        .col(text(AgentDepartureNotice::Cause))
+        .col(text_null(AgentDepartureNotice::ActorName))
+        .col(timestamp_with_time_zone(AgentDepartureNotice::OccurredAt))
+        .check((
+            "agent_departure_notice_cause_check",
+            Expr::col(AgentDepartureNotice::Cause).is_in(DEPARTURE_CAUSES),
+        ))
+        .to_owned()
 }

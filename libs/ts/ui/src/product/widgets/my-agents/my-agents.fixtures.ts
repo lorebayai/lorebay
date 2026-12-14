@@ -97,10 +97,6 @@ export const storyMyAgentsHome = { records } satisfies Pick<
   MyAgentsProps,
   "records"
 >;
-export const storyMyAgentsGallery = { records, size: "M" } satisfies Pick<
-  MyAgentsProps,
-  "records" | "size"
->;
 
 export const storyMyAgentsWorstCase: readonly MyAgentsRecord[] =
   worstAgentRoster;

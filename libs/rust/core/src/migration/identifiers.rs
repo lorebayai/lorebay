@@ -267,3 +267,17 @@ pub(super) enum SpaceAgentApproval {
     Table,
     UpdatedAt,
 }
+
+#[derive(DeriveIden)]
+pub(super) enum AgentDepartureNotice {
+    ActorName,
+    AgentId,
+    AgentName,
+    Cause,
+    OccurredAt,
+    SpaceId,
+    SpaceName,
+    SponsorName,
+    Table,
+    TenantId,
+}

@@ -18,14 +18,14 @@ pub struct Model {
     pub state: String,
     #[sea_orm(column_type = "Text")]
     pub role: String,
-    pub created_at: DateTimeWithTimeZone,
-    pub updated_at: DateTimeWithTimeZone,
+    pub admitted_at: Option<DateTimeWithTimeZone>,
+    pub removed_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub removed_cause: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub removed_actor_name: Option<String>,
-    pub removed_at: Option<DateTimeWithTimeZone>,
-    pub admitted_at: Option<DateTimeWithTimeZone>,
+    pub created_at: DateTimeWithTimeZone,
+    pub updated_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

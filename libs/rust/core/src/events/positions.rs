@@ -12,11 +12,11 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::entity::consumer_position::{ActiveModel, Column, Entity, Model};
-use super::entity::{event, parked_event};
 use super::{
     ChangeConsumer, EventError, HandlerVersion, LogHandler, Start, backfill_position, head_position,
 };
+use crate::entity::consumer_position::{ActiveModel, Column, Entity, Model};
+use crate::entity::{event, parked_event};
 
 /// The advisory lock class of the event retention lock; its second key is 1.
 pub const EVENT_LOCK_CLASS: i32 = 0x6576_6e74;

@@ -50,7 +50,7 @@ import {
 import { count } from "./records";
 import type { PlanRevision } from "./records";
 import local from "./live-header.module.css";
-export interface LiveHeaderRecord {
+interface LiveHeaderRecord {
   goal: string;
   goalHref: string;
   liveHref: string;

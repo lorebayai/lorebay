@@ -8,7 +8,7 @@ import { RequestRowHeld } from "../../requests/request-row";
 import type { WaitingOnYouAnswer } from "./waiting-on-you";
 import styles from "./waiting-on-you.module.css";
 
-export const holdMilliseconds = 10_000;
+const holdMilliseconds = 10_000;
 
 type Option = { id: string; label: string };
 type OptionAnswer = Extract<WaitingOnYouAnswer, { kind: "option" }>;

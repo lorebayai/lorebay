@@ -36,7 +36,7 @@ import {
 import styles from "./token-input.stories.module.css";
 
 export const phoneGlobals = { viewport: { value: "phone", isRotated: false } };
-export const commentLabel = "Comment on Refund policy";
+const commentLabel = "Comment on Refund policy";
 export const draftStart = "Looks good to me. ";
 export const acceptedDraft: TokenInputValue = [
   draftStart,

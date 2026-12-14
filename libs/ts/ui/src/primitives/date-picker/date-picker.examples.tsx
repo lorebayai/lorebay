@@ -9,7 +9,7 @@ import { DatePicker, type DatePickerProps } from "./";
 import styles from "./date-picker.stories.module.css";
 
 export const today = "2026-11-21";
-export const initialDeadline = "2026-12-12";
+const initialDeadline = "2026-12-12";
 export const phoneGlobals = { viewport: { value: "phone", isRotated: false } };
 
 export function DeadlineExample({

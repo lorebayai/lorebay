@@ -71,7 +71,7 @@ const refund: ThisWeekDeadline = {
   recipient: { id: reader.id, name: reader.name },
 };
 
-export const storyThisWeekDeadlines = [
+const storyThisWeekDeadlines = [
   refund,
   goal(calendarGoal("G-4"), "2026-11-23", "risk"),
   goal(calendarGoal("G-6"), "2026-11-25", "risk"),

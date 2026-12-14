@@ -1,0 +1,31 @@
+{
+  "workspaces": {
+    ".": {
+      "entry": [".moon/check-request-card.mjs"],
+      "ignoreDependencies": ["prettier"]
+    },
+    "libs/ts/ui": {
+      "entry": ["scripts/tokens.ts"],
+      "ignoreDependencies": [
+        "@fontsource-variable/fraunces",
+        "@fontsource-variable/instrument-sans",
+        "@fontsource/google-sans",
+        "@fontsource/ibm-plex-mono",
+        "stylelint"
+      ]
+    },
+    "libs/ts/web": {
+      "ignoreDependencies": ["@host", "stylelint"]
+    },
+    "apps/app": {
+      "ignoreDependencies": ["@lorebay/ui"]
+    },
+    "tests/e2e": {
+      "entry": [
+        "src/stories/{stories.test.ts,storybooks.ts}",
+        "stories.config.ts"
+      ],
+      "ignoreDependencies": ["@axe-core/playwright"]
+    }
+  }
+}

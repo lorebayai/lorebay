@@ -1,4 +1,9 @@
+agent_departure_notice
+consumer_position
+event
 member
+moment_fact
+parked_event
 space
 space_agent_approval
 space_agent_file
@@ -15,4 +20,3 @@ space_task
 space_task_result
 space_tenant
 space_tenant_slug
-agent_departure_notice

@@ -49,7 +49,7 @@ import {
 } from "./toggle-chips";
 import styles from "./toggle-chips-stories.module.css";
 
-export type GoalExample = {
+type GoalExample = {
   name: string;
   space: string;
   owner: string;

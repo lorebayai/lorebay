@@ -31,14 +31,14 @@ function action(id: string, text: string, when: string): ChapterSpineEvent {
 
 export const refundTask = task("T-41");
 export const refundStarted = "Nov 20";
-export const refundDone = "Done in 1 d";
-export const refundCheckpointHeadline = "Drafted 11 refunds";
-export const refundWaiting = {
+const refundDone = "Done in 1 d";
+const refundCheckpointHeadline = "Drafted 11 refunds";
+const refundWaiting = {
   kind: "waiting",
   who: world.me.name,
   viewer: world.me.name,
 } satisfies ChapterSpineEvent;
-export const refundAnswered = action("elena", "answered", "10:24");
+const refundAnswered = action("elena", "answered", "10:24");
 
 export const refundChapters: readonly ChapterSpineChapter[] = [
   {

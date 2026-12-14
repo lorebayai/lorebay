@@ -5,7 +5,7 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::*;
-use super::index;
+use super::{index, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -34,7 +34,15 @@ fn agent_file() -> TableCreateStatement {
         .col(uuid(SpaceAgentFile::AgentId))
         .col(big_integer(SpaceAgentFile::Number))
         .col(text(SpaceAgentFile::FileName))
+        .check((
+            "space_agent_file_file_name_check",
+            length(SpaceAgentFile::FileName).between(1, 255),
+        ))
         .col(text(SpaceAgentFile::Summary))
+        .check((
+            "space_agent_file_summary_check",
+            length(SpaceAgentFile::Summary).between(1, 500),
+        ))
         .col(text(SpaceAgentFile::Role).default("requested"))
         .col(text_null(SpaceAgentFile::Text))
         .check(Expr::col(SpaceAgentFile::Role).is_in(["requested", "supporting"]))

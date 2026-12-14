@@ -128,7 +128,7 @@ type ExampleTask = ListTask & {
   state: Exclude<ListTask["state"], "Delivered" | "To review">;
 };
 
-export function isExampleTask(task: ListTask): task is ExampleTask {
+function isExampleTask(task: ListTask): task is ExampleTask {
   return task.state !== "Delivered" && task.state !== "To review";
 }
 

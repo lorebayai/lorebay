@@ -2,7 +2,7 @@ import type { ConnectedToolRowProps } from "../../agents/connected-tool-row";
 
 type SignInRow = Extract<ConnectedToolRowProps, { variant: "sign-in" }>;
 
-export const signInStates = [
+const signInStates = [
   "needs-sign-in",
   "waiting-ok",
   "unused",

@@ -25,7 +25,12 @@ Run from the repository root:
 ```bash
 moon run libs/rust/http:format libs/rust/http:lint libs/rust/http:build \
   libs/rust/http:integration libs/rust/http:integration-postgres
+moon run root:generate-entities-http
+moon run root:entities-check-http
 ```
+
+Entity tasks start disposable Postgres, apply migrations and generate or
+check this crate's entities.
 
 ## Configuration
 

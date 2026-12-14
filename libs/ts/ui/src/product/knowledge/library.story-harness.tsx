@@ -49,8 +49,8 @@ export const reference = fixture(
   world.knowledge.find(({ state }) => state === "Current"),
 );
 export const quill = fixture(agent(entry.by));
-export const approver = fixture(person(reference.by));
-export const sponsor = fixture(person(quill.sponsor));
+const approver = fixture(person(reference.by));
+const sponsor = fixture(person(quill.sponsor));
 export const longName = world.worstCase.longNonLatinName;
 export const longWord = "uninterrupted".repeat(8);
 export const longTitle = `${longName} ${longWord}`.slice(0, 60);

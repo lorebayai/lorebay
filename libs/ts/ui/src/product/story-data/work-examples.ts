@@ -159,7 +159,6 @@ export const refundEntries = {
 
 const miles = required(person("miles"));
 const dana = required(person("dana"));
-export const refundCommentAuthors = { miles, dana } as const;
 
 export function refundCommentSeeds(worst: boolean) {
   const author = worst ? scenarioPeople.bartholomew : miles;
@@ -278,7 +277,7 @@ export const scenarioCloseBatches = [
   title: `Close batch ${String(index + 1)}`,
   due,
 }));
-export const namesakeViewer = {
+const namesakeViewer = {
   id: "elena-namesake",
   name: ` ${world.me.name} `,
 } as const;
@@ -373,12 +372,8 @@ export const diffReviewTask = {
   title: "Review the partner refund exception",
 } as const;
 
-export const feedActors = ["Scout", "Harbor", "Quill", "Tide"] as const;
-export const auditActors = [
-  "Alex Novak",
-  "Elena Ortiz",
-  "Dana Brooks",
-] as const;
+const feedActors = ["Scout", "Harbor", "Quill", "Tide"] as const;
+const auditActors = ["Alex Novak", "Elena Ortiz", "Dana Brooks"] as const;
 export function feedPreviewRecord(
   index: number,
   worst: boolean,

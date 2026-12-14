@@ -5,7 +5,7 @@ use sea_orm_migration::schema::{
 };
 
 use super::identifiers::*;
-use super::index;
+use super::{index, length};
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -93,6 +93,20 @@ fn task() -> TableCreateStatement {
 
 fn task_checks(table: &mut TableCreateStatement) {
     table
+        .check((
+            "space_task_title_check",
+            length(SpaceTask::Title).between(1, 200),
+        ))
+        .check((
+            "space_task_state_reason_check",
+            Expr::col(SpaceTask::StateReason)
+                .is_null()
+                .or(length(SpaceTask::StateReason).between(1, 2000)),
+        ))
+        .check((
+            "space_task_result_check",
+            length(SpaceTask::Result).lte(100000),
+        ))
         .check(Expr::col(SpaceTask::State).is_in([
             "planned", "working", "waiting", "done", "failed", "canceled",
         ]))
@@ -121,6 +135,10 @@ fn task_result() -> TableCreateStatement {
         .col(uuid(SpaceTaskResult::TaskId))
         .col(big_integer(SpaceTaskResult::Version))
         .col(text(SpaceTaskResult::Result))
+        .check((
+            "space_task_result_result_check",
+            length(SpaceTaskResult::Result).lte(100000),
+        ))
         .col(uuid(SpaceTaskResult::PersonId))
         .col(uuid(SpaceTaskResult::AgentId))
         .col(timestamp_with_time_zone(SpaceTaskResult::CreatedAt))

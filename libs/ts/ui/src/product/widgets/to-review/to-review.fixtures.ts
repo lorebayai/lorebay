@@ -22,41 +22,38 @@ function reader(name: string) {
 const elena = reader(world.me.name);
 const org = world.org.name.toLowerCase();
 
-export const storyToReviewResults: readonly ToReviewResult[] =
-  storyLatestResults.map(
-    ({
+const storyToReviewResults: readonly ToReviewResult[] = storyLatestResults.map(
+  ({
+    id,
+    taskKey,
+    title,
+    space,
+    goal,
+    agent,
+    file,
+    review,
+    waitsOn,
+    ageMinutes,
+    reviewHref,
+  }) => {
+    const result = {
       id,
       taskKey,
       title,
-      space,
-      goal,
-      agent,
+      spaceId: space.id,
+      goal: resultGoal(goal, space.id),
+      agentName: agent.name,
       file,
-      review,
-      waitsOn,
       ageMinutes,
-      reviewHref,
-    }) => {
-      const result = {
-        id,
-        taskKey,
-        title,
-        spaceId: space.id,
-        goal: resultGoal(goal, space.id),
-        agentName: agent.name,
-        file,
-        ageMinutes,
-      };
-      if (review === "to-review") {
-        if (!waitsOn)
-          throw new Error(
-            "A task awaiting review must have a review recipient.",
-          );
-        return { ...result, review, waitsOn, reviewHref };
-      }
-      return { ...result, review };
-    },
-  );
+    };
+    if (review === "to-review") {
+      if (!waitsOn)
+        throw new Error("A task awaiting review must have a review recipient.");
+      return { ...result, review, waitsOn, reviewHref };
+    }
+    return { ...result, review };
+  },
+);
 
 export const storyToReviewInput = {
   results: storyToReviewResults,

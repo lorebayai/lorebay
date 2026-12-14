@@ -17,13 +17,13 @@ pub struct Model {
     pub username: String,
     #[sea_orm(column_type = "Text")]
     pub name: String,
+    #[sea_orm(column_type = "Text")]
+    pub name_folded: String,
     pub created_at: DateTimeWithTimeZone,
     pub removed_at: Option<DateTimeWithTimeZone>,
     pub left: bool,
     #[sea_orm(column_type = "Text", nullable)]
     pub takes_ownerless: Option<String>,
-    #[sea_orm(column_type = "Text")]
-    pub name_folded: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

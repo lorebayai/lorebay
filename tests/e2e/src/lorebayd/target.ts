@@ -27,7 +27,7 @@ export interface Pool {
 }
 
 /** The variable naming the empty Postgres database an org of its own runs on, beside the run's own. */
-export const ownDatabaseVariable = "LOREBAY_E2E_OWN_DATABASE_URL";
+const ownDatabaseVariable = "LOREBAY_E2E_OWN_DATABASE_URL";
 
 function runFolder(): string {
   const folder = process.env[folderVariable];

@@ -11,8 +11,8 @@ use sea_orm::{
 use serde_json::{from_value, to_value};
 use uuid::Uuid;
 
-use super::entity::event::{Column, Entity, Model};
 use super::{ChangeConsumer, Event, EventError, EventScopes, EventWake, Position};
+use crate::entity::event::{Column, Entity, Model};
 
 /// Appends events in the write's transaction and runs every in-write consumer on them.
 #[derive(Clone)]

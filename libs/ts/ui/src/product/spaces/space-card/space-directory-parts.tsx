@@ -225,7 +225,7 @@ const markIcons: Partial<Record<Health, LucideIcon>> = {
   proposed: CircleDashed,
 };
 
-export function HealthMark({
+function HealthMark({
   health,
   boxed = false,
 }: {
