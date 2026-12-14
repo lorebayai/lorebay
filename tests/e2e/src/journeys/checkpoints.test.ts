@@ -3,6 +3,7 @@ import {
   agentNeeds,
   cliItems,
   cliRecord,
+  joinSpace,
   needsWithRefusals,
   personAt,
   signInNeeds,
@@ -44,6 +45,8 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
   const space = await spaceWith(session, `Checkpoints ${person.username}`);
   const laptop = await connect(org, person, "Laptop agent");
   const server = await connect(org, person, "Server agent");
+  await joinSpace(session, laptop, space, "Laptop agent");
+  await joinSpace(session, server, space, "Server agent");
 
   const { task_id, key } =
     await test.step("an agent records its work", async () => {

@@ -2,6 +2,7 @@ import { expect, test } from "../fixtures";
 import {
   agentNeeds,
   cliRecord,
+  joinSpace,
   needsWithRefusals,
   personAt,
   signInNeeds,
@@ -35,6 +36,7 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
   const session = await signIn(org, person);
   const space = await spaceWith(session, `Endings ${person.username}`);
   const agent = await connect(org, person, "Finisher");
+  await joinSpace(session, agent, space, "Finisher");
   const start = async (title: string) =>
     toolRecord<{ task_id: string; key: string }>(
       await toolWrite(agent, "create_task", { space_id: space.id, title }),

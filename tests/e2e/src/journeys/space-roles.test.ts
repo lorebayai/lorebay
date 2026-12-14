@@ -5,6 +5,7 @@ import {
   cliRecord,
   cliRefusal,
   cliSignInNeeds,
+  joinSpace,
   needsWithRefusals,
   personAt,
   spaceWith,
@@ -54,6 +55,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
         [member, "viewer"],
       ]);
       const reviewer = await connect(org, member, "Reviewer");
+      await joinSpace(members, reviewer, space, "Reviewer");
       return { space, reviewer };
     });
   const setRole = async (role: "contributor" | "admin") =>

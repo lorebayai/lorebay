@@ -101,6 +101,6 @@ test("web/account/accounts: Sign this browser out and keep my other sign-ins", a
   await test.step("my other browser, my CLI and my agent stay signed in", async () => {
     await openInbox(other.page, web, org.slug, org.name);
     if (cliReads) cliItems(await other.cli.run("space", "list"));
-    if (agent) toolRecord(await agent.call("list_spaces"));
+    if (agent) toolRecord(await agent.call("get_session_start"));
   });
 });

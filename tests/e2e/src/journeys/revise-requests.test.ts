@@ -4,6 +4,7 @@ import {
   cliRecord,
   cliRefusal,
   createEntry,
+  joinSpace,
   needsWithRefusals,
   onlyProposal,
   personAt,
@@ -62,6 +63,7 @@ test("core/spaces/knowledge: Propose a change to Knowledge", async ({
   const { editor, task_id } =
     await test.step("Editor starts refreshing onboarding", async () => {
       const editor = await connect(org, owner, "Editor");
+      await joinSpace(owners, editor, space, "Editor");
       const { task_id } = toolRecord<{ task_id: string }>(
         await toolWrite(editor, "create_task", {
           space_id: space.id,

@@ -24,6 +24,7 @@ export {
   expectSignInRequired,
   httpRefusal,
   inboxAddress,
+  joinSpace,
   needsAll,
   needsWithRefusals,
   onlyProposal,

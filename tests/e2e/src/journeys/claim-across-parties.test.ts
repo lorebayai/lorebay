@@ -3,6 +3,7 @@ import {
   agentNeeds,
   cliItems,
   cliRecord,
+  joinSpace,
   needsWithRefusals,
   personAt,
   signInNeeds,
@@ -35,11 +36,14 @@ test("core/spaces/tasks: Claim planned work without colliding", async ({
   const owner = personAt(org, 0);
   const teammate = personAt(org, 1);
   const session = await signIn(org, owner);
+  const teammateSession = await signIn(org, teammate);
   const space = await spaceWith(session, `Claims ${owner.username}`, [
     [teammate, "contributor"],
   ]);
   const planner = await connect(org, owner, "Planner");
   const worker = await connect(org, teammate, "Worker");
+  await joinSpace(session, planner, space, "Planner");
+  await joinSpace(teammateSession, worker, space, "Worker");
 
   const { task_id, key } =
     await test.step("an agent plans a task while it works", async () => {
@@ -65,7 +69,6 @@ test("core/spaces/tasks: Claim planned work without colliding", async ({
     });
 
   await test.step("another party's agent finds and claims it", async () => {
-    const teammateSession = await signIn(org, teammate);
     const { caller_person } = cliRecord<{ caller_person: string }>(
       await teammateSession.cli.run("space", "show", space.slug),
     );
