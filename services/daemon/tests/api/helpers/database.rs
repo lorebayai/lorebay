@@ -12,6 +12,7 @@ use tempfile::TempDir;
 use tokio::runtime::Builder;
 use tokio::task::yield_now;
 use tokio::time::timeout;
+use uuid::Uuid;
 
 use super::TEST_TIMEOUT;
 
@@ -84,6 +85,24 @@ impl Directory {
         }
         sqlite_database(&self.path().join("data/lorebay.sqlite3")).await
     }
+}
+
+pub async fn promote_person_admin(directory: &Directory, person_id: &str) {
+    // The Users file fixture provisions no org admin, so this role cannot be granted through its API.
+    let database = directory.open_database().await;
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("account_person"))
+                .value(Alias::new("role"), "admin")
+                .and_where(
+                    Expr::col(Alias::new("person_id")).eq(Uuid::parse_str(person_id).unwrap()),
+                )
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    database.close().await.unwrap();
 }
 
 impl Drop for Directory {

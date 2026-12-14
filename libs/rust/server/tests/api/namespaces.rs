@@ -653,13 +653,14 @@ fn assert_list_openapi(document: &Value) {
 
 fn assert_people_openapi(document: &Value) {
     let people_op = &document["paths"]["/v1/namespaces/{namespace}/people"]["get"];
-    let param_names: Vec<_> = people_op["parameters"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|param| param["name"].as_str().unwrap())
-        .collect();
-    for param in [
+    let params = people_op["parameters"].as_array().unwrap();
+    let param = |name: &str| {
+        params
+            .iter()
+            .find(|param| param["name"] == name)
+            .unwrap_or_else(|| panic!("missing param {name}: {params:?}"))
+    };
+    for name in [
         "namespace",
         "limit",
         "cursor",
@@ -669,8 +670,18 @@ fn assert_people_openapi(document: &Value) {
         "person_id",
         "sort",
     ] {
-        assert!(param_names.contains(&param), "{param}: {param_names:?}");
+        let p = param(name);
+        if name == "namespace" {
+            assert_eq!(p["in"], "path");
+        } else {
+            assert_eq!(p["in"], "query", "{p}");
+        }
     }
+    assert_people_query_schemas(document, &param);
+    assert_people_response_schema(document, people_op);
+}
+
+fn assert_people_response_schema(document: &Value, people_op: &Value) {
     let people_page_ref =
         people_op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
             .as_str()
@@ -712,6 +723,39 @@ fn assert_people_openapi(document: &Value) {
             .contains("null"),
         "{person_item}"
     );
+}
+
+fn assert_people_query_schemas<'a>(document: &'a Value, param: &impl Fn(&str) -> &'a Value) {
+    let former = param("former");
+    assert_ne!(former["required"], json!(true));
+    assert_eq!(
+        resolve_schema(document, &former["schema"])["type"],
+        "boolean"
+    );
+    let find = param("find");
+    assert_eq!(resolve_schema(document, &find["schema"])["type"], "string");
+    let role = param("role");
+    assert_eq!(
+        resolve_schema(document, &role["schema"])["enum"],
+        json!(["admin", "member"])
+    );
+    let sort = param("sort");
+    assert_eq!(
+        resolve_schema(document, &sort["schema"])["enum"],
+        json!(["name", "role"])
+    );
+    let person_id = param("person_id");
+    assert_ne!(person_id["required"], json!(true));
+    let style = person_id["style"].as_str().unwrap_or("form");
+    assert_eq!(style, "form");
+    assert_ne!(person_id["explode"], json!(false));
+    let pid_schema = resolve_schema(document, &person_id["schema"]);
+    assert_eq!(pid_schema["type"], "array", "{pid_schema}");
+    assert_eq!(pid_schema["minItems"], 1, "{pid_schema}");
+    assert_eq!(pid_schema["maxItems"], 100, "{pid_schema}");
+    let item_schema = resolve_schema(document, &pid_schema["items"]);
+    assert_eq!(item_schema["type"], "string", "{item_schema}");
+    assert_eq!(item_schema["format"], "uuid", "{item_schema}");
 }
 
 fn resolve_schema<'a>(document: &'a Value, schema: &'a Value) -> &'a Value {

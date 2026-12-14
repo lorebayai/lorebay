@@ -258,7 +258,7 @@ fn parse_role(value: &Value, kind: TenantKind) -> Result<OrgRole, InvalidField> 
     }
 }
 
-fn invalid_field(
+pub(super) fn invalid_field(
     field: impl Into<String>,
     code: impl Into<String>,
     detail: impl Into<String>,

@@ -7,7 +7,7 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 pub use addresses::*;
-pub use database::{Directory, sqlite_database, wait_for_postgres_locks};
+pub use database::{Directory, promote_person_admin, sqlite_database, wait_for_postgres_locks};
 pub use files::*;
 pub use fixtures::write_users;
 pub use mcp::*;

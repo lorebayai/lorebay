@@ -20,25 +20,20 @@ use crate::AuthState;
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::stored::stored_id;
 use crate::domain::{DirectoryPerson, list_users};
+use crate::me::namespaces::NamespaceListRole;
 use crate::problem::{not_found, person_problem, tenant_problem};
 
-use super::people::{optional_time, required_time};
+use super::people::{invalid_field, optional_time, required_time};
 
-#[derive(Clone, Copy, Debug, Serialize, ToSchema)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum PeopleRoleParam {
-    Admin,
-    Member,
-}
-
-impl From<OrgRole> for PeopleRoleParam {
-    fn from(role: OrgRole) -> Self {
-        match role {
-            OrgRole::Admin => Self::Admin,
-            OrgRole::Member => Self::Member,
-        }
-    }
-}
+#[derive(Clone, Debug, ToSchema)]
+#[schema(
+    value_type = String,
+    format = "uuid",
+    pattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+)]
+pub(crate) struct CanonicalUuidParam(
+    #[expect(dead_code, reason = "utoipa query item schema")] String,
+);
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
@@ -48,23 +43,29 @@ pub(crate) enum PeopleSortParam {
     Role,
 }
 
-#[derive(Clone, Debug, IntoParams)]
+#[derive(Clone, Debug, IntoParams, TypedBuilder)]
 #[into_params(parameter_in = Query)]
+#[builder(field_defaults(setter(into)))]
 #[expect(dead_code, reason = "utoipa parameter schema for PeopleListQuery")]
 pub(crate) struct PeopleListParams {
     /// Substring match against display name.
+    #[builder(default = None)]
     find: Option<String>,
     /// Include former members who left or were removed.
     #[param(required = false)]
+    #[builder(default = None)]
     former: Option<bool>,
-    /// Filter to specific person IDs (repeatable, 1 to 100).
-    #[param(required = false, max_items = 100)]
-    person_id: Option<Vec<String>>,
+    /// Filter to specific person IDs (repeatable, 1 to 100 canonical lowercase hyphenated UUIDs).
+    #[param(required = false, inline, min_items = 1, max_items = 100)]
+    #[builder(default = None)]
+    person_id: Option<Vec<CanonicalUuidParam>>,
     /// Filter by org role.
     #[param(inline)]
-    role: Option<PeopleRoleParam>,
+    #[builder(default = None)]
+    role: Option<NamespaceListRole>,
     /// Order by `name` (default) or `role`.
     #[param(inline)]
+    #[builder(default = None)]
     sort: Option<PeopleSortParam>,
 }
 
@@ -122,7 +123,7 @@ impl PeopleQueryBuilder {
     }
 
     fn push_duplicate(&mut self, field: &str) {
-        self.errors.push(invalid_query_field(
+        self.errors.push(invalid_field(
             field,
             "invalid",
             format!("Send `{field}` once."),
@@ -136,7 +137,7 @@ impl PeopleQueryBuilder {
         match value {
             "true" => self.former = Some(true),
             "false" => self.former = Some(false),
-            _ => self.errors.push(invalid_query_field(
+            _ => self.errors.push(invalid_field(
                 "former",
                 "invalid",
                 "Send `true` or `false`.",
@@ -150,7 +151,7 @@ impl PeopleQueryBuilder {
         }
         match OrgRole::parse(value) {
             Some(role) => self.role = Some(role),
-            None => self.errors.push(invalid_query_field(
+            None => self.errors.push(invalid_field(
                 "role",
                 "invalid",
                 "Send `admin` or `member`.",
@@ -165,11 +166,9 @@ impl PeopleQueryBuilder {
         match value {
             "name" => self.sort = Some(PeopleSort::Name),
             "role" => self.sort = Some(PeopleSort::Role),
-            _ => self.errors.push(invalid_query_field(
-                "sort",
-                "invalid",
-                "Send `name` or `role`.",
-            )),
+            _ => self
+                .errors
+                .push(invalid_field("sort", "invalid", "Send `name` or `role`.")),
         }
     }
 
@@ -178,7 +177,7 @@ impl PeopleQueryBuilder {
         if self.person_id_count > MAX_PEOPLE_FILTER_IDS {
             if !self.too_many_ids {
                 self.too_many_ids = true;
-                self.errors.push(invalid_query_field(
+                self.errors.push(invalid_field(
                     "person_id",
                     "too_many",
                     "Send at most 100 `person_id` values.",
@@ -190,7 +189,7 @@ impl PeopleQueryBuilder {
             Some(id) => {
                 self.person_ids.insert(id);
             }
-            None => self.errors.push(invalid_query_field(
+            None => self.errors.push(invalid_field(
                 "person_id",
                 "invalid",
                 "Send each `person_id` as a UUID.",
@@ -236,7 +235,7 @@ pub(crate) struct PersonListItem {
     username: String,
     name: String,
     #[schema(required = true)]
-    role: Option<PeopleRoleParam>,
+    role: Option<NamespaceListRole>,
     added_at: ApiTime,
     #[schema(required = true)]
     removed_at: Option<ApiTime>,
@@ -312,7 +311,7 @@ fn person_list_item(item: DirectoryPerson) -> Result<PersonListItem, ProblemResp
         .as_deref()
         .map(|value| {
             OrgRole::parse(value)
-                .map(PeopleRoleParam::from)
+                .map(NamespaceListRole::from)
                 .ok_or_else(|| {
                     tracing::error!(role = value, "stored account_person role is invalid");
                     ProblemResponse::from(server_internal())
@@ -331,16 +330,4 @@ fn person_list_item(item: DirectoryPerson) -> Result<PersonListItem, ProblemResp
         .agents(item.agents)
         .photo(None)
         .build())
-}
-
-fn invalid_query_field(
-    field: impl Into<String>,
-    code: impl Into<String>,
-    detail: impl Into<String>,
-) -> InvalidField {
-    InvalidField::builder()
-        .field(field)
-        .code(code)
-        .detail(detail)
-        .build()
 }
