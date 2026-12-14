@@ -92,7 +92,9 @@ export function RequestReview({
           setOpenChange={setOpen}
           viewed={viewed}
           view={(id) => {
-            setViewed((old) => (old.includes(id) ? old : [...old, id]));
+            setViewed((current) =>
+              current.includes(id) ? current : [...current, id],
+            );
           }}
           settled={settled}
           approve={decisions?.approve ?? (() => undefined)}

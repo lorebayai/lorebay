@@ -199,11 +199,11 @@ export function spaceKnowledgeRoot(space: string): Folder {
 export function spaceKnowledgeLocation(
   root: Folder,
   path: readonly string[],
-  legacyEntryId?: string,
+  fallbackEntryId?: string,
 ): Location | undefined {
-  if (legacyEntryId) {
-    const legacy = entryAddress(root, legacyEntryId);
-    if (legacy) return legacy;
+  if (fallbackEntryId) {
+    const fallback = entryAddress(root, fallbackEntryId);
+    if (fallback) return fallback;
   }
   let folder = root;
   const ids: string[] = [];

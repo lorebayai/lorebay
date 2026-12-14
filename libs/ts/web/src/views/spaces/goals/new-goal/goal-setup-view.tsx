@@ -675,8 +675,8 @@ export function GoalSetupView({
                 leadingIcon={Plus}
                 type="button"
                 onClick={() => {
-                  setDraft((old) => [
-                    ...old,
+                  setDraft((current) => [
+                    ...current,
                     blankCheck(checkCounter.current++, owner),
                   ]);
                 }}
