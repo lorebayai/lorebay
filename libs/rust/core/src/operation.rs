@@ -1,22 +1,33 @@
-use crate::ServerWords;
-use crate::domain::agent_departure_notice::take_departure;
-use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
-use crate::domain::stored::require_stored_id;
-use crate::repository::AgentDepartureNoticeRepository;
 use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::fmt;
+use std::num::NonZeroU32;
 use std::result::Result;
 use std::slice::from_ref;
 use std::sync::Arc;
 
-use anyhow::Result as InterfaceResult;
+use anyhow::{Context, Result as InterfaceResult};
+use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
+use lorebay_http::{
+    ApiTime, AttemptLimit, Decision, MemoryRateLimitStore, RateLimitReservation, RateLimitStore,
+    TransactionHit,
+};
+use lorebay_types::{Clock, HashKey, SystemClock};
+
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
+
+use crate::ServerWords;
+use crate::domain::agent_departure_notice::take_departure;
+use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
+use crate::domain::stored::require_stored_id;
+use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
+use crate::repository::AgentDepartureNoticeRepository;
+use crate::{AGENT_WRITE_LIMIT, AGENT_WRITE_WINDOW};
 
 use crate::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError, CallerPolicy,
@@ -162,6 +173,9 @@ pub struct LibraryState {
     database: Arc<dyn DatabaseTransactions>,
     entitlements: Arc<dyn Entitlements>,
     events: EventLog,
+    clock: Arc<dyn Clock>,
+    rate_limits: Arc<dyn RateLimitStore>,
+    hash_key: HashKey,
 }
 
 enum ReadFailure<E> {
@@ -177,15 +191,26 @@ impl<E> From<anyhow::Error> for ReadFailure<E> {
 }
 
 impl LibraryState {
-    pub fn new(settings: LibrarySettings, interfaces: LibraryInterfaces) -> Self {
-        Self {
+    pub fn new(settings: LibrarySettings, interfaces: LibraryInterfaces) -> InterfaceResult<Self> {
+        let clock = interfaces.clock;
+        let rate_limits = interfaces
+            .rate_limits
+            .unwrap_or_else(|| Arc::new(MemoryRateLimitStore::new(clock.clone())));
+        let hash_key = match interfaces.hash_key {
+            Some(key) => key,
+            None => HashKey::random()?,
+        };
+        Ok(Self {
+            clock,
+            rate_limits,
+            hash_key,
             settings: Arc::new(settings),
             caller: interfaces.caller,
             caller_policy: interfaces.caller_policy,
             database: interfaces.database,
             entitlements: interfaces.entitlements,
             events: interfaces.events,
-        }
+        })
     }
 
     pub fn settings(&self) -> &LibrarySettings {
@@ -265,7 +290,12 @@ impl LibraryState {
                 return Err(error);
             }
         };
-        self.finish_write(transaction, &outcome.records).await?;
+        self.finish_write(
+            transaction,
+            &outcome.records,
+            outcome.rate_limit_reservation,
+        )
+        .await?;
         Ok(outcome.value)
     }
 
@@ -274,19 +304,40 @@ impl LibraryState {
         &self,
         transaction: DatabaseTransaction,
         records: &[OperationWriteRecord],
+        reservation: Option<RateLimitReservation>,
     ) -> InterfaceResult<()> {
         if let Err(error) = append_write_events(self, &transaction, records).await {
             if let Err(cause) = self.database.abandon_write(transaction).await {
                 tracing::error!(%cause, "could not abandon write");
             }
+            if let Some(reservation) = reservation {
+                self.rate_limits.release_reservation(reservation).await?;
+            }
             return Err(error);
         }
-        let records: Vec<_> = records
-            .iter()
-            .map(OperationWriteRecord::as_record)
-            .collect();
-        self.database.commit_write(transaction, &records).await?;
-        Ok(())
+        let Some(reservation) = reservation else {
+            let records: Vec<_> = records
+                .iter()
+                .map(OperationWriteRecord::as_record)
+                .collect();
+            return self.database.commit_write(transaction, &records).await;
+        };
+        let database = self.database.clone();
+        let rate_limits = self.rate_limits.clone();
+        let records = records.to_vec();
+        // Commit and release stay together if the request future is dropped.
+        tokio::spawn(async move {
+            let refs: Vec<_> = records
+                .iter()
+                .map(OperationWriteRecord::as_record)
+                .collect();
+            let result = database.commit_write(transaction, &refs).await;
+            if result.is_err() {
+                rate_limits.release_reservation(reservation).await?;
+            }
+            result
+        })
+        .await?
     }
 
     /// The product owns commit/rollback and must roll back on error.
@@ -307,14 +358,34 @@ impl LibraryState {
             caller_policy_asked: None,
             first_authorized_caller: None,
             records: Vec::new(),
+            rate_limit_reservation: None,
+            write_limit_charged: false,
         };
-        let value = write(&mut context).await?;
-        if !matches!(context.progress, WriteProgress::Completed) {
-            return Err(anyhow::anyhow!("A write must complete every library operation").into());
+        let result = async {
+            let value = write(&mut context).await?;
+            if !matches!(context.progress, WriteProgress::Completed) {
+                return Err(
+                    anyhow::anyhow!("A write must complete every library operation").into(),
+                );
+            }
+            Ok(value)
         }
+        .await;
+        let value = match result {
+            Ok(value) => value,
+            Err(error) => {
+                if let Some(reservation) = context.rate_limit_reservation.take()
+                    && let Err(cause) = self.rate_limits.release_reservation(reservation).await
+                {
+                    tracing::error!(%cause, "could not release agent write reservation");
+                }
+                return Err(error);
+            }
+        };
         Ok(WriteOutcome {
             value,
             records: context.records,
+            rate_limit_reservation: context.rate_limit_reservation,
         })
     }
 
@@ -487,6 +558,12 @@ impl fmt::Debug for LibraryState {
 #[derive(TypedBuilder)]
 #[non_exhaustive]
 pub struct LibraryInterfaces {
+    #[builder(default = Arc::new(SystemClock))]
+    pub clock: Arc<dyn Clock>,
+    #[builder(default = None)]
+    pub rate_limits: Option<Arc<dyn RateLimitStore>>,
+    #[builder(default = None, setter(strip_option))]
+    pub hash_key: Option<HashKey>,
     pub caller: Arc<dyn CallerResolver>,
     #[builder(default = Arc::new(AllowAll))]
     pub caller_policy: Arc<dyn CallerPolicy>,
@@ -573,6 +650,8 @@ pub struct MembershipPage<'a> {
 }
 
 pub struct Write<'a> {
+    rate_limit_reservation: Option<RateLimitReservation>,
+    write_limit_charged: bool,
     state: &'a LibraryState,
     transaction: &'a DatabaseTransaction,
     operations: usize,
@@ -652,6 +731,13 @@ impl Write<'_> {
             }
         }
         let entitled = self.allow_write(caller, operation, target, subject).await?;
+        if entitled.is_ok()
+            && counts_toward_agent_write_limit(operation)
+            && let Some(agent) = &caller.agent
+            && let Err(refused) = self.charge_agent_write(&agent.id, &agent.name).await?
+        {
+            return Ok(Err(refused));
+        }
         if self.operations == 1 && entitled.is_ok() {
             self.first_authorized_caller = Some(caller.clone());
         }
@@ -672,7 +758,62 @@ impl Write<'_> {
             .begin_operation(&sponsor, WriteOperation::CreateSpace, CallTarget::None)
             .await?;
         self.caller = Some(caller.clone());
+        if result.is_ok()
+            && let Some(agent) = &caller.agent
+        {
+            return self.charge_agent_write(&agent.id, &agent.name).await;
+        }
         Ok(result)
+    }
+
+    /// Charges one named-agent write, after authorization and before domain mutations.
+    pub async fn charge_agent_write(
+        &mut self,
+        agent_id: &str,
+        agent_name: &str,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        if self.write_limit_charged {
+            return Ok(Ok(()));
+        }
+        let key = self
+            .state
+            .hash_key
+            .limiter_key(AGENT_WRITE_PREFIX, agent_id);
+        let limit = AttemptLimit::builder()
+            .attempts(NonZeroU32::new(AGENT_WRITE_LIMIT).context("agent write limit is positive")?)
+            .build();
+        let hit = match self.state.rate_limits.hit_in_transaction(
+            self.transaction,
+            key.as_str(),
+            AGENT_WRITE_WINDOW,
+            &limit,
+        ) {
+            Some(hit) => hit.await?,
+            None => TransactionHit::builder()
+                .decision(
+                    self.state
+                        .rate_limits
+                        .hit(key.as_str(), AGENT_WRITE_WINDOW, &limit)
+                        .await?,
+                )
+                .build(),
+        };
+        if let Decision::Limited { retry_after } = hit.decision {
+            if let Some(reservation) = hit.reservation {
+                self.state
+                    .rate_limits
+                    .release_reservation(reservation)
+                    .await?;
+            }
+            return Ok(Err(CallerError::AgentTooManyWrites {
+                agent: agent_name.to_owned(),
+                retry_after,
+                retry_at: ApiTime(DateTime::<Utc>::from(self.state.clock.now() + retry_after)),
+            }));
+        }
+        self.write_limit_charged = true;
+        self.rate_limit_reservation = hit.reservation;
+        Ok(Ok(()))
     }
 
     async fn allow_write(

@@ -15,6 +15,7 @@ impl CallerError {
             Self::AgentSignInEnded { .. } | Self::AgentSponsorDeparted(_) => {
                 (401, "Agent connection refused", 3)
             }
+            Self::AgentTooManyWrites { .. } => (429, "Too many writes", 1),
             Self::CliSignInEnded { .. } | Self::SessionEnded => (401, "Sign-in ended", 3),
             Self::InvalidSession => (422, "Validation failed", 2),
             Self::PersonRequired => (403, "People only", 1),
@@ -31,6 +32,9 @@ impl CallerError {
             }
         };
         let mut problem = refusal(self.code(), status, title, exit_code, self.to_string());
+        if let Self::AgentTooManyWrites { retry_after, .. } = self {
+            problem.retry_after = Some(*retry_after);
+        }
         if matches!(self, Self::InvalidSession) {
             problem.errors.push(
                 InvalidField::builder()

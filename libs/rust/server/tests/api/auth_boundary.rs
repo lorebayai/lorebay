@@ -1657,7 +1657,11 @@ async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() 
             .await?;
         let syncing = sync_against_writer(actor, users, &observer, &tenant).await?;
         auth.library
-            .finish_write(transaction, &outcome.records)
+            .finish_write(
+                transaction,
+                &outcome.records,
+                outcome.rate_limit_reservation,
+            )
             .await?;
         syncing.await??;
         assert_eq!(outcome.value.tenant_id, original.tenant_id);

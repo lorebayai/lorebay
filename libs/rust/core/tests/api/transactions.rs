@@ -161,7 +161,11 @@ async fn ordered_records(fixture: &Fixture) {
     assert_eq!(outcome.records.len(), 4);
     assert!(records.lock().unwrap().is_empty());
     state
-        .finish_write(transaction, &outcome.records)
+        .finish_write(
+            transaction,
+            &outcome.records,
+            outcome.rate_limit_reservation,
+        )
         .await
         .unwrap();
     assert_ordered_records(fixture, &records, &space.id).await;
@@ -630,7 +634,11 @@ async fn reject_handed_file(fixture: &Fixture, task: &CreatedTask, key: &str, re
     });
     let (transaction, outcome) = pending_delete(fixture, &state, task, key).await;
     let error = state
-        .finish_write(transaction, &outcome.records)
+        .finish_write(
+            transaction,
+            &outcome.records,
+            outcome.rate_limit_reservation,
+        )
         .await
         .unwrap_err();
     assert!(error.to_string().contains("commit refused"));
@@ -656,8 +664,15 @@ async fn finish_handed_file(
         ..Gates::default()
     });
     let (transaction, outcome) = pending_delete(fixture, &state, task, key).await;
-    let finish =
-        tokio::spawn(async move { state.finish_write(transaction, &outcome.records).await });
+    let finish = tokio::spawn(async move {
+        state
+            .finish_write(
+                transaction,
+                &outcome.records,
+                outcome.rate_limit_reservation,
+            )
+            .await
+    });
     gate.reached().await;
     assert_eq!(observer.read(task).await.files.len(), 1);
     gate.release();

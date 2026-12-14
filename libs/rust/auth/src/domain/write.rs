@@ -1,10 +1,13 @@
 use lorebay_core::{LibraryState, OperationWriteRecord, WriteOutcome};
+use lorebay_http::RateLimitReservation;
 use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PreparedWrite<T> {
+    #[builder(default = None)]
+    pub rate_limit_reservation: Option<RateLimitReservation>,
     pub value: T,
     #[builder(default = Vec::new())]
     pub records: Vec<OperationWriteRecord>,
@@ -15,17 +18,23 @@ impl<T> PreparedWrite<T> {
         Self {
             value,
             records: Vec::new(),
+            rate_limit_reservation: None,
         }
     }
 
     pub(crate) fn records(value: T, records: Vec<OperationWriteRecord>) -> Self {
-        Self { value, records }
+        Self {
+            value,
+            records,
+            rate_limit_reservation: None,
+        }
     }
 
     pub(super) fn with_value<U>(self, value: U) -> PreparedWrite<U> {
         PreparedWrite {
             value,
             records: self.records,
+            rate_limit_reservation: self.rate_limit_reservation,
         }
     }
 }
@@ -35,6 +44,7 @@ impl<T> From<WriteOutcome<T>> for PreparedWrite<T> {
         Self {
             value: outcome.value,
             records: outcome.records,
+            rate_limit_reservation: outcome.rate_limit_reservation,
         }
     }
 }
@@ -50,7 +60,13 @@ where
 {
     match result {
         Ok(prepared) => {
-            library.finish_write(transaction, &prepared.records).await?;
+            library
+                .finish_write(
+                    transaction,
+                    &prepared.records,
+                    prepared.rate_limit_reservation,
+                )
+                .await?;
             Ok(prepared.value)
         }
         Err(error) => {

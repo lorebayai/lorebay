@@ -1,7 +1,8 @@
 # lorebay-types
 
 Shared primitives for library consumers include the redacted `Secret<T>`,
-`sha256_hex`, the cursor codec, conversion from `SystemTime` to Unix
+`sha256_hex`, `HashKey` and `LimiterKey` for keyed hashes, the cursor codec,
+conversion from `SystemTime` to Unix
 milliseconds, `now_millis`, the injectable `Clock` and `SystemClock`,
 `Parts`, a map holding one value per type, `Bases`, the surface addresses a Host
 puts in `Parts`, `Surface`, the name of a part of the product that release gates

@@ -402,7 +402,37 @@ async fn assert_openapi(address: SocketAddr) {
     assert_spaces_openapi(&body(&public_response));
 }
 
+fn assert_agent_write_limit_openapi(document: &Value) {
+    for id in [
+        "create_task",
+        "change_task",
+        "claim_task",
+        "add_checkpoint",
+        "finish_task",
+        "cancel_task",
+        "propose_knowledge",
+        "revise_request",
+        "upload_file",
+        "join_space",
+    ] {
+        let operation = document["paths"]
+            .as_object()
+            .unwrap()
+            .values()
+            .flat_map(|path| path.as_object().unwrap().values())
+            .find(|operation| operation["operationId"] == id)
+            .unwrap_or_else(|| panic!("missing operation {id}"));
+        let response = &operation["responses"]["429"];
+        assert_eq!(
+            response["description"], "agent.too_many_writes",
+            "{operation}"
+        );
+        assert!(response["headers"]["Retry-After"].is_object(), "{response}");
+    }
+}
+
 fn assert_spaces_openapi(document: &Value) {
+    assert_agent_write_limit_openapi(document);
     let list_op = &document["paths"]["/v1/namespaces/{namespace}/spaces"]["get"];
     let q_param = list_op["parameters"]
         .as_array()

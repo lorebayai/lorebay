@@ -418,7 +418,11 @@ async fn try_join_with_code(
         JoinExecution::Completed(_) => {
             state
                 .library
-                .finish_write(transaction, &outcome.records)
+                .finish_write(
+                    transaction,
+                    &outcome.records,
+                    outcome.rate_limit_reservation,
+                )
                 .await?;
         }
         JoinExecution::RefreshName(_) => transaction.rollback().await?,
@@ -564,7 +568,11 @@ async fn finish_role_refresh_attempt<T>(
         Ok(outcome) => {
             state
                 .library
-                .finish_write(transaction, &outcome.records)
+                .finish_write(
+                    transaction,
+                    &outcome.records,
+                    outcome.rate_limit_reservation,
+                )
                 .await?;
             Ok(Ok(outcome.value))
         }
@@ -762,7 +770,11 @@ pub async fn bind_agent_session(
         .await?;
     state
         .library
-        .finish_write(transaction, &outcome.records)
+        .finish_write(
+            transaction,
+            &outcome.records,
+            outcome.rate_limit_reservation,
+        )
         .await?;
     Ok(outcome.value)
 }
@@ -972,7 +984,11 @@ pub(crate) async fn decide_hand_off_keyed(
         Ok(outcome) => {
             state
                 .library
-                .finish_write(transaction, &outcome.records)
+                .finish_write(
+                    transaction,
+                    &outcome.records,
+                    outcome.rate_limit_reservation,
+                )
                 .await
                 .map_err(NamedAgentError::from)?;
             let (sign_in_id, attempt) = outcome.value;
@@ -1962,6 +1978,11 @@ async fn finish_join(
         intent.now,
     )
     .await?;
+    if !matches!(intent.allowance, Allowance::Refused(_)) {
+        write
+            .charge_agent_write(&named.id.to_string(), &named.name)
+            .await??;
+    }
     attach_and_admit(write, caller, named, intent).await
 }
 
@@ -1981,6 +2002,9 @@ async fn rename_join(
     if let Allowance::Refused(refusal) = intent.allowance {
         return retain_policy_refusal(write, target, refusal, intent.now).await;
     }
+    write
+        .charge_agent_write(&target.id.to_string(), &target.name)
+        .await??;
     intent.graph_changed = target.name != intent.input.name;
     let mut renamed = target.clone();
     renamed.name = intent.input.name;
@@ -2030,6 +2054,11 @@ async fn continue_named_join(
         return Err(NamedAgentError::VendorMismatch);
     }
     if carried.iter().any(|agent| agent.id == named.id) && named.disconnected_at.is_none() {
+        if !matches!(intent.allowance, Allowance::Refused(_)) {
+            write
+                .charge_agent_write(&named.id.to_string(), &named.name)
+                .await??;
+        }
         return attach_and_admit(write, caller, named, intent).await;
     }
     let history = AgentSignInAgentRepository::builder()
@@ -2039,6 +2068,11 @@ async fn continue_named_join(
         .await?;
     if named.refusal_code.is_some() && history.is_empty() {
         if carried.is_empty() {
+            if !matches!(intent.allowance, Allowance::Refused(_)) {
+                write
+                    .charge_agent_write(&named.id.to_string(), &named.name)
+                    .await??;
+            }
             return attach_and_admit(write, caller, named, intent).await;
         }
         return hand_off_second_agent(write, caller, intent, Some(named.id), carried).await;

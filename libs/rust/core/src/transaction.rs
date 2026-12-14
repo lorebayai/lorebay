@@ -1,3 +1,4 @@
+use lorebay_http::RateLimitReservation;
 use std::collections::BTreeMap;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -23,6 +24,8 @@ pub struct OperationWriteRecord {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct WriteOutcome<T> {
+    #[builder(default = None)]
+    pub rate_limit_reservation: Option<RateLimitReservation>,
     pub value: T,
     pub records: Vec<OperationWriteRecord>,
 }
