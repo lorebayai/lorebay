@@ -31,6 +31,10 @@ that depends on a crate under `libs/rust/` can observe.
   `viewer`), `private_spaces`, `current_task`, `last_task_at`, `joined_at`,
   `awaiting_first_space`, `all`-only `sponsor_name` and `last_used_at`, and
   first-page `counts` and `total` over live agents in scope.
+- `GET /v1/namespaces/{namespace}/people` returns `name`, `role`, `added_at`,
+  `removed_at`, `left`, `agents` (live sponsored agent count), `photo` (null),
+  and `total`, and accepts `former`, `find`, `role`, repeatable `person_id`,
+  and `sort` (`name` or `role`).
 - **Breaking:** Agent records include `disconnected`, with who disconnected
   the agent, why and when. An ended link between an agent and a connection
   keeps who ended the link after the agent comes back through another
@@ -736,6 +740,12 @@ that depends on a crate under `libs/rust/` can observe.
   `Surface("figures")` from `CORE_RELEASES` (**Breaking** for Hosts reading
   `release.figures`; a `release.figures` override warns and is ignored unless
   the Host registers the surface).
+- **Breaking:** `lorebay_core::list_people` takes `PeopleListOptions` and an
+  optional role `SelectStatement`, returns `ListedPeoplePage` with `total`,
+  sorts by `name` then `id` by default, and uses `people` v2 keyset cursors
+  (prior `users` v1 cursors return `422 validation.failed`). `restore_person`
+  resets `space_person.created_at` (returned as `added_at` on people lists
+  and `joined_at` on `GET /v1/namespaces`) on rejoin.
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`
   and `lorebay_jobs::jobs`. `lorebay-auth` adds `agent_sign_in_limit` and
   `agent_sign_in_rate_limit` to `Config`, adds `retention` (`30d` default) to

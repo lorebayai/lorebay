@@ -107,7 +107,7 @@ async fn own_people_refusals(
     fixture: &TwoTenants,
     org: &OrgHandle,
 ) -> Result<()> {
-    let before = people(server, &fixture.alice, org).await?;
+    let mut callers = Vec::new();
     for (person, kind, status, code) in [
         (
             &fixture.alice,
@@ -129,6 +129,10 @@ async fn own_people_refusals(
         ),
     ] {
         let token = caller_token(server, person, org, kind).await?;
+        callers.push((token, status, code));
+    }
+    let before = people(server, &fixture.alice, org).await?;
+    for (token, status, code) in callers {
         let response = server
             .client
             .post(format!(

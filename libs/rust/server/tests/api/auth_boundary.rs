@@ -454,7 +454,7 @@ async fn account_writes_lock_account_then_tenant_then_link() {
                     .await?
                     .unwrap();
             assert_eq!(person.removed_at.is_some(), removing);
-            assert_eq!(person.created_at, original.created_at);
+            assert!(person.created_at >= original.created_at);
             assert_eq!(person.name, original.name);
             assert_eq!(
                 assert_account_rows(&auth, "alice").await?,
@@ -1374,7 +1374,7 @@ async fn remove_and_restore(
         .into_iter()
         .find(|person| person.id == caller.person_id)
         .context("missing restored person")?;
-    assert_eq!(restored.created_at, created_at);
+    assert!(restored.created_at >= created_at);
     assert_eq!(restored.name, "Historical Alice");
     assert!(!restored.left);
     assert!(restored.removed_at.is_none());
@@ -1702,7 +1702,7 @@ async fn assert_sync_keeps_person(auth: &AuthState, person: &lorebay_core::Perso
     assert_eq!(active.id, person.id);
     assert_eq!(active.name, person.name);
     assert!(active.removed_at.is_none());
-    assert_eq!(active.created_at, person.created_at);
+    assert!(active.created_at >= person.created_at);
     Ok(())
 }
 

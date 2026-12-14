@@ -1,23 +1,25 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use lorebay_database::begin_read;
-use lorebay_types::SortKey;
+use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use sea_orm::sea_query::SelectStatement;
 use sea_orm::{ConnectionTrait, DatabaseExecutor, DbErr, IntoActiveModel, Set, SqlErr};
+use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::space_person;
 use crate::members::depart_memberships;
 use crate::operation::object_refs;
-use crate::repository::PersonRepository;
+use crate::repository::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 use crate::{
-    CallTarget, Caller, CallerError, LibraryState, TenantKind, Write, WriteOperation, WriteSubject,
+    CallTarget, Caller, CallerError, LibraryState, OrgRole, TenantKind, Write, WriteOperation,
+    WriteSubject,
 };
 
-use super::pagination::{
-    Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
-};
+use super::pagination::{PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset};
 use super::tenants::{TenantError, lock_tenant_for_person_change, require_live_tenant};
 use super::time::now_millis;
 
@@ -34,6 +36,11 @@ pub enum PersonError {
     Internal(#[from] anyhow::Error),
     #[error("Invalid cursor")]
     InvalidCursor,
+    #[error("{detail}")]
+    InvalidFilter {
+        field: &'static str,
+        detail: &'static str,
+    },
     #[error("Grants require an org person and takes_ownerless first, fallback or none.")]
     InvalidGrants,
     #[error(
@@ -57,6 +64,7 @@ impl PersonError {
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::IdTaken => "person.id_taken",
             Self::InvalidName | Self::InvalidGrants => "request.invalid_body",
+            Self::InvalidFilter { .. } => "validation.failed",
             Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
             Self::NotFound => "person.not_found",
             Self::Tenant(error) => error.code(),
@@ -337,45 +345,214 @@ fn person_update_error(error: DbErr) -> PersonError {
     }
 }
 
+pub const MAX_PEOPLE_FILTER_IDS: usize = 100;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PeopleSort {
+    #[default]
+    Name,
+    Role,
+}
+
+impl PeopleSort {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Role => "role",
+        }
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PeopleListOptions {
+    #[builder(default = false)]
+    pub former: bool,
+    #[builder(default = None)]
+    pub find: Option<String>,
+    #[builder(default = None)]
+    pub role: Option<OrgRole>,
+    #[builder(default = None)]
+    pub person_ids: Option<BTreeSet<Uuid>>,
+    #[builder(default = PeopleSort::Name)]
+    pub sort: PeopleSort,
+    pub page: PageOptions,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ListedPerson {
+    pub person: Person,
+    pub role: Option<String>,
+}
+
+impl From<PersonListRow> for ListedPerson {
+    fn from(row: PersonListRow) -> Self {
+        Self {
+            person: Person {
+                id: row.id.to_string(),
+                tenant_id: row.tenant_id.to_string(),
+                username: row.username,
+                name: row.name,
+                created_at: wire_time(row.created_at),
+                removed_at: row.removed_at.map(wire_time),
+                left: row.left,
+                grants: super::PersonGrants {
+                    takes_ownerless: row.takes_ownerless,
+                },
+            },
+            role: row.role,
+        }
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ListedPeoplePage {
+    pub items: Vec<ListedPerson>,
+    pub total: u64,
+    pub next_cursor: Option<String>,
+}
+
 pub async fn list_people(
     state: &LibraryState,
     caller: &Caller,
-    options: PageOptions,
-) -> Result<Page<Person>, PersonError> {
-    options.validate()?;
-    let binding = cursor_binding(format!("users:{}", caller.tenant_id), 1, caller);
-    let after = match decode_keyset(
-        &binding,
-        options.cursor.as_deref(),
-        PersonError::InvalidCursor,
-    )? {
-        Some(position) => match position.sort_key {
-            SortKey::Text(username) if !username.is_empty() => Some(username),
-            _ => return Err(PersonError::InvalidCursor),
-        },
-        None => None,
-    };
+    options: PeopleListOptions,
+    role_source: Option<SelectStatement>,
+) -> Result<ListedPeoplePage, PersonError> {
+    options.page.validate()?;
+    if options
+        .person_ids
+        .as_ref()
+        .is_some_and(|ids| ids.len() > MAX_PEOPLE_FILTER_IDS)
+    {
+        return Err(PersonError::InvalidFilter {
+            field: "person_id",
+            detail: "Send at most 100 `person_id` values.",
+        });
+    }
+    let find = options
+        .find
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
+    let binding = people_cursor_binding(caller, &options, find.as_deref())?;
+    let after = decode_people_after(&binding, options.page.cursor.as_deref(), options.sort)?;
     state
         .run_read(caller, "list_people", CallTarget::None, async |handle| {
             caller.person()?;
             require_live_tenant(handle.transaction(), &caller.tenant_id).await?;
-            let mut rows = PersonRepository::builder()
+            let page_size = options.page.page_size;
+            let page = PersonRepository::builder()
                 .connection(handle.transaction())
                 .build()
-                .list_active(&caller.tenant_id, after.as_deref(), options.page_size + 1)
+                .query_page(PeopleQuery {
+                    tenant: &caller.tenant_id,
+                    former: options.former,
+                    find: find.as_deref(),
+                    role: options.role,
+                    person_ids: options.person_ids.as_ref(),
+                    sort: options.sort,
+                    after,
+                    limit: page_size + 1,
+                    role_source,
+                })
                 .await?;
-            let more = rows.len() as u64 > options.page_size;
-            rows.truncate(options.page_size as usize);
+            let mut rows = page.items;
+            let more = rows.len() as u64 > page_size;
+            rows.truncate(page_size as usize);
             let next_cursor = rows
                 .last()
                 .filter(|_| more)
-                .map(|row| encode_keyset(&binding, SortKey::Text(row.username.clone()), row.id));
-            Ok(Page {
+                .map(|row| encode_people_after(&binding, options.sort, row));
+            Ok(ListedPeoplePage {
                 items: rows.into_iter().map(Into::into).collect(),
+                total: page.total,
                 next_cursor,
             })
         })
         .await
+}
+
+fn people_cursor_binding(
+    caller: &Caller,
+    options: &PeopleListOptions,
+    find: Option<&str>,
+) -> Result<CursorBinding, PersonError> {
+    let scope_ids: Option<Vec<String>> = options
+        .person_ids
+        .as_ref()
+        .map(|ids| ids.iter().map(Uuid::to_string).collect());
+    let scope = serde_json::to_string(&(
+        &caller.tenant_id,
+        options.former,
+        find,
+        options.role.map(OrgRole::as_str),
+        scope_ids,
+        options.sort.as_str(),
+    ))
+    .map_err(anyhow::Error::from)?;
+    Ok(cursor_binding(
+        format!("people:{}", sha256_hex(&scope)),
+        2,
+        caller,
+    ))
+}
+
+fn decode_people_after(
+    binding: &CursorBinding,
+    cursor: Option<&str>,
+    sort: PeopleSort,
+) -> Result<Option<PeopleAfter>, PersonError> {
+    let Some(position) = decode_keyset(binding, cursor, PersonError::InvalidCursor)? else {
+        return Ok(None);
+    };
+    let SortKey::Text(text) = position.sort_key else {
+        return Err(PersonError::InvalidCursor);
+    };
+    match sort {
+        PeopleSort::Name if !text.is_empty() => Ok(Some(PeopleAfter::Name {
+            name: text,
+            id: position.id,
+        })),
+        PeopleSort::Role => {
+            let Some((rank, name)) = text.split_once(':') else {
+                return Err(PersonError::InvalidCursor);
+            };
+            let rank = match rank {
+                "0" => 0,
+                "1" => 1,
+                "2" => 2,
+                _ => return Err(PersonError::InvalidCursor),
+            };
+            if name.is_empty() {
+                return Err(PersonError::InvalidCursor);
+            }
+            Ok(Some(PeopleAfter::Role {
+                rank,
+                name: name.to_owned(),
+                id: position.id,
+            }))
+        }
+        PeopleSort::Name => Err(PersonError::InvalidCursor),
+    }
+}
+
+fn encode_people_after(binding: &CursorBinding, sort: PeopleSort, row: &PersonListRow) -> String {
+    let key = match sort {
+        PeopleSort::Name => row.name.clone(),
+        PeopleSort::Role => {
+            let rank = match row.role.as_deref() {
+                Some("admin") => 0,
+                Some("member") => 1,
+                _ => 2,
+            };
+            format!("{rank}:{}", row.name)
+        }
+    };
+    encode_keyset(binding, SortKey::Text(key), row.id)
 }
 
 /// Reads retained display names for IDs in one tenant, for a Host's event facts.
@@ -485,6 +662,7 @@ async fn restore_person<C: ConnectionTrait>(
     username: String,
 ) -> Result<space_person::Model, PersonError> {
     let mut model = person.into_active_model();
+    model.created_at = Set(stored_time(now_millis()?)?);
     model.removed_at = Set(None);
     model.left = Set(false);
     model.takes_ownerless = Set(None);

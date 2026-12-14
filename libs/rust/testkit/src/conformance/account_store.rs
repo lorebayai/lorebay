@@ -1467,11 +1467,41 @@ macro_rules! __identity_account_support {
                     StatusCode::OK,
                 )
                 .await?;
-                let expected: Vec<_> = people
+                let mut ordered = people;
+                ordered.sort_by(|left, right| {
+                    left.name
+                        .cmp(&right.name)
+                        .then_with(|| left.id.cmp(&right.id))
+                });
+                let expected: Vec<_> = ordered
                     .iter()
-                    .map(|person| json!({"id": person.id, "username": person.username}))
-                    .collect();
-                assert_eq!(roster, json!({"items": expected, "next_cursor": null}));
+                    .map(|person| {
+                        let person_role = if profile["username"] == person.username {
+                            role
+                        } else {
+                            "admin"
+                        };
+                        let added_at = to_value(ApiTime(
+                            DateTime::<Utc>::from_timestamp_millis(person.created_at)
+                                .context("invalid person created_at")?,
+                        ))?;
+                        Ok::<_, anyhow::Error>(json!({
+                            "id": person.id,
+                            "username": person.username,
+                            "name": person.name,
+                            "role": person_role,
+                            "added_at": added_at,
+                            "removed_at": null,
+                            "left": null,
+                            "agents": 0,
+                            "photo": null,
+                        }))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                assert_eq!(
+                    roster,
+                    json!({"items": expected, "total": expected.len(), "next_cursor": null})
+                );
                 Ok(())
             }
 

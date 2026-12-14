@@ -648,6 +648,70 @@ fn assert_list_openapi(document: &Value) {
         document["components"]["schemas"]["NamespaceListRole"]["enum"],
         json!(["admin", "member"])
     );
+    assert_people_openapi(document);
+}
+
+fn assert_people_openapi(document: &Value) {
+    let people_op = &document["paths"]["/v1/namespaces/{namespace}/people"]["get"];
+    let param_names: Vec<_> = people_op["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|param| param["name"].as_str().unwrap())
+        .collect();
+    for param in [
+        "namespace",
+        "limit",
+        "cursor",
+        "former",
+        "find",
+        "role",
+        "person_id",
+        "sort",
+    ] {
+        assert!(param_names.contains(&param), "{param}: {param_names:?}");
+    }
+    let people_page_ref =
+        people_op["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+            .as_str()
+            .unwrap();
+    let people_page = document
+        .pointer(people_page_ref.strip_prefix('#').unwrap())
+        .unwrap();
+    let people_page_req = people_page["required"].as_array().unwrap();
+    for field in ["items", "total", "next_cursor"] {
+        assert!(
+            people_page_req.contains(&json!(field)),
+            "{field}: {people_page}"
+        );
+    }
+    assert_eq!(people_page["properties"]["total"]["type"], "integer");
+    let person_item = resolve_schema(document, &people_page["properties"]["items"]["items"]);
+    let person_req = person_item["required"].as_array().unwrap();
+    for field in [
+        "id",
+        "username",
+        "name",
+        "role",
+        "added_at",
+        "removed_at",
+        "left",
+        "agents",
+        "photo",
+    ] {
+        assert!(person_req.contains(&json!(field)), "{field}: {person_item}");
+    }
+    assert_eq!(
+        resolve_schema(document, &person_item["properties"]["added_at"])["format"],
+        "date-time"
+    );
+    assert_eq!(person_item["properties"]["agents"]["type"], "integer");
+    assert!(
+        person_item["properties"]["photo"]
+            .to_string()
+            .contains("null"),
+        "{person_item}"
+    );
 }
 
 fn resolve_schema<'a>(document: &'a Value, schema: &'a Value) -> &'a Value {

@@ -4,7 +4,7 @@ use axum::{
     http::{StatusCode, request::Parts},
 };
 use lorebay_core::{PageOptions, SpaceError, resolve_caller_namespace as read_namespace};
-use lorebay_http::{IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall, malformed};
+use lorebay_http::{IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall, malformed, server_internal};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
@@ -193,7 +193,7 @@ fn session_response(value: serde_json::Value) -> Result<SessionStartResponse, Au
     {
         for space in spaces {
             if let Some(millis) = space.get("created_at").and_then(serde_json::Value::as_i64) {
-                let time = super::people::api_time(millis)?;
+                let time = super::people::required_time(millis).map_err(|_| server_internal())?;
                 space["created_at"] = serde_json::to_value(time)
                     .map_err(|error| internal_problem(&error, "session start space time"))?;
             }
