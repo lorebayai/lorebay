@@ -2,14 +2,15 @@ use std::collections::BTreeSet;
 
 use futures_util::future::join_all;
 use lorebay_core::{
-    Caller, CheckpointBody, CheckpointHeadline, CreatedTask, FileContentRead, LibraryState,
-    NewAgentFileStore, NewCheckpoint, Space, SpaceChanges, SpaceIdentity, TaskChanges, TaskError,
-    TaskFilterError, TaskInclude, TaskKeyword, TaskResult, TaskState, TaskTextError, TaskTitle,
-    WriteOperation, add_checkpoint, change_space, change_task, delete_task, list_tasks,
-    read_agent_file_content, read_space, read_task, read_task_by_id, resolve_space,
-    start_agent_file_store,
+    Caller, CheckpointBody, CheckpointHeadline, CreatedTask, FileContentRead, LatestCheckpoint,
+    LibraryState, NewAgentFileStore, NewCheckpoint, Space, SpaceChanges, SpaceIdentity,
+    TaskChanges, TaskError, TaskFilterError, TaskGroupQuery, TaskInclude, TaskKeyword, TaskResult,
+    TaskState, TaskTextError, TaskTitle, WriteOperation, add_checkpoint, change_space, change_task,
+    delete_task, list_namespace_tasks, list_task_groups, list_tasks, read_agent_file_content,
+    read_space, read_task, read_task_by_id, resolve_space, start_agent_file_store,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
+use serde_json::{json, to_value};
 use tokio::sync::{Barrier, mpsc};
 
 use helpers::{
@@ -204,8 +205,41 @@ async fn add_checkpoint_keeps_times_increasing_when_appended_concurrently() {
         let final_checkpoint = checkpoints.items.last().unwrap();
         assert_eq!(latest.headline, final_checkpoint.headline);
         assert_eq!(latest.at, final_checkpoint.at);
+        assert_checkpoint_task_lists(fixture, &latest).await;
     })
     .await;
+}
+
+async fn assert_checkpoint_task_lists(fixture: &helpers::Fixture, latest: &LatestCheckpoint) {
+    let grouped = list_task_groups(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        page(),
+        TaskGroupQuery {
+            filters: filters(None),
+            group: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(grouped.items.len(), 1);
+    let mut expected = to_value(&grouped.items[0]).unwrap();
+    let summary = expected.as_object_mut().unwrap();
+    assert_eq!(summary.remove("group"), Some(json!("working")));
+    assert!(summary.remove("state_changed_at").is_some());
+    assert_eq!(
+        summary.get("latest_checkpoint"),
+        Some(&to_value(latest).unwrap())
+    );
+
+    let namespace = list_namespace_tasks(&fixture.state, &fixture.person, page())
+        .await
+        .unwrap();
+    assert_eq!(namespace.items.len(), 1);
+    let row = &namespace.items[0];
+    expected["space"] = to_value(&row.space).unwrap();
+    assert_eq!(to_value(row).unwrap(), expected);
 }
 
 #[tokio::test]

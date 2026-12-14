@@ -5,7 +5,8 @@ use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     CallerError, CheckpointStepsError, KnowledgeError, KnowledgeInputError, PersonRequestError,
     Refusal, SpaceAccessError, SpaceError, SpaceInputError, SpaceMemberError, TaskAccessError,
-    TaskChangeError, TaskError, TaskFilterError, TaskStateError, TaskTextError, TenantError,
+    TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskStateError, TaskTextError,
+    TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -300,6 +301,12 @@ impl From<TaskStateError> for ApiProblem {
 impl From<TaskFilterError> for ApiProblem {
     fn from(error: TaskFilterError) -> Self {
         Self::invalid(error.field(), "invalid", error.to_string())
+    }
+}
+
+impl From<TaskGroupError> for ApiProblem {
+    fn from(error: TaskGroupError) -> Self {
+        Self::invalid(TaskGroupError::FIELD, "invalid", error.to_string())
     }
 }
 

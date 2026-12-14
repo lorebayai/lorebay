@@ -4,8 +4,9 @@ use crate::{Membership, MembershipPage, OperationHandle, SpaceRole, TenantError}
 
 pub use create_space::create_space_as_owner;
 pub use rules::{
-    MemberAddition, SpaceMember, SpaceMemberError, add_space_member, change_space_member_role,
-    list_space_members, read_role, remove_space_member,
+    MemberAddition, SpaceMember, SpaceMemberError, SpaceMemberKind, add_space_member,
+    change_space_member_role, list_space_members, list_space_members_by_kind, read_role,
+    remove_space_member,
 };
 
 /// Reads one person's memberships in a live tenant.

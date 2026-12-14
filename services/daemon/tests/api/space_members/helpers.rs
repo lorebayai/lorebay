@@ -52,7 +52,7 @@ pub async fn add(server: &Server, tokens: &Value, username: &str, role: &str) {
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"type":"human", "username":username, "role":role})
+        json!({"type":"human", "username":username, "name":username, "role":role})
     );
 }
 
@@ -61,7 +61,7 @@ pub async fn change(server: &Server, tokens: &Value, username: &str, role: &str)
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"type":"human", "username":username, "role":role})
+        json!({"type":"human", "username":username, "name":username, "role":role})
     );
 }
 
@@ -94,6 +94,6 @@ pub async fn assert_target_role(server: &Server, tokens: &Value, username: &str,
         .unwrap();
     assert_eq!(
         person,
-        &json!({"username":username, "type":"human", "role":role})
+        &json!({"username":username, "name":username, "type":"human", "role":role})
     );
 }

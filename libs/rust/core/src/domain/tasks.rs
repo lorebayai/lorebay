@@ -7,9 +7,11 @@ use std::slice::from_ref;
 use lorebay_storage::{PurgeClass, record_bytes, take_bytes};
 use lorebay_types::{CursorBinding, Secret, SortKey, sha256_hex};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
-use serde::Serialize;
+use serde::ser::SerializeMap;
+use serde::{Serialize, Serializer};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::agent_files::agent_file_refs;
 use super::agent_names::{agent_name, agent_names};
@@ -24,12 +26,13 @@ use super::space_access::{
 };
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task, resolve_task};
+use super::task_list::summaries;
 use super::task_results::{record_result, result_page};
 use super::task_state::{change_state, validate_reason_characters};
 use super::time::now_millis;
 use super::{
     AgentFile, CallerError, CheckpointSteps, NewCheckpoint, TaskFilterError, TaskFilters,
-    TaskKeyword, TaskResult, TaskResultVersion, TaskState, TaskTitle,
+    TaskGroup, TaskKeyword, TaskResult, TaskResultVersion, TaskState, TaskTitle,
 };
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{space, space_checkpoint as checkpoint, space_task as task};
@@ -78,11 +81,10 @@ pub enum TaskError {
 }
 
 /// An active task belonging to the reader's party, with its current space identity.
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NamespaceTaskSummary {
     pub space: SpaceIdentity,
-    #[serde(flatten)]
     pub summary: TaskSummary,
 }
 
@@ -133,6 +135,7 @@ pub struct Task {
     pub task_id: Secret<String>,
     pub title: String,
     pub state: TaskState,
+    pub group: Option<TaskGroup>,
     pub person: String,
     pub agent_id: Option<String>,
     pub holder: Option<String>,
@@ -221,6 +224,7 @@ impl TryFrom<(task::Model, String)> for Task {
                 TaskState::try_from(task.state.as_str())
                     .map_err(|_| DbErr::Type("Invalid task state".into()))?,
             )
+            .group(None)
             .person(person)
             .agent_id(task.agent_id.map(|id| id.to_string()))
             .holder(task.holder.map(|id| id.to_string()))
@@ -314,10 +318,12 @@ pub struct TaskSummary {
     pub task_id: Secret<String>,
     pub title: String,
     pub state: TaskState,
+    pub group: Option<TaskGroup>,
     pub person: String,
     pub agent_id: Option<String>,
     pub holder: Option<String>,
     pub state_reason: Option<String>,
+    pub state_changed_at: i64,
     pub planner: Option<String>,
     pub planner_agent_id: Option<String>,
     pub last_activity_at: i64,
@@ -333,16 +339,42 @@ impl From<Task> for TaskSummary {
             task_id: task.task_id,
             title: task.title,
             state: task.state,
+            group: task.group,
             person: task.person,
             agent_id: task.agent_id.map(|id| id.to_string()),
             holder_id: task.holder_id,
             holder: task.holder,
             state_reason: task.state_reason,
+            state_changed_at: task.state_changed_at,
             planner: task.planner,
             planner_agent_id: task.planner_agent_id.map(|id| id.to_string()),
             last_activity_at: task.last_activity_at,
             latest_checkpoint: task.latest_checkpoint,
         }
+    }
+}
+
+impl Serialize for NamespaceTaskSummary {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let task = &self.summary;
+        let mut row = serializer.serialize_map(None)?;
+        row.serialize_entry("space", &self.space)?;
+        row.serialize_entry("holder_id", &task.holder_id)?;
+        row.serialize_entry("agent_name", &task.agent_name)?;
+        row.serialize_entry("planner_agent_name", &task.planner_agent_name)?;
+        row.serialize_entry("key", &task.key)?;
+        row.serialize_entry("task_id", &task.task_id)?;
+        row.serialize_entry("title", &task.title)?;
+        row.serialize_entry("state", &task.state)?;
+        row.serialize_entry("person", &task.person)?;
+        row.serialize_entry("agent_id", &task.agent_id)?;
+        row.serialize_entry("holder", &task.holder)?;
+        row.serialize_entry("state_reason", &task.state_reason)?;
+        row.serialize_entry("planner", &task.planner)?;
+        row.serialize_entry("planner_agent_id", &task.planner_agent_id)?;
+        row.serialize_entry("last_activity_at", &task.last_activity_at)?;
+        row.serialize_entry("latest_checkpoint", &task.latest_checkpoint)?;
+        row.end()
     }
 }
 
@@ -584,13 +616,7 @@ pub async fn list_tasks(
     let target = CallTarget::Space(space);
     state
         .run_read(caller, "list_tasks", target, async |handle| {
-            let roles = if filters.claimable {
-                WRITE_ROLES
-            } else {
-                READ_ROLES
-            };
-            let authorized =
-                check_space(OperationAccess::Read(handle), caller, space, roles).await?;
+            let space_id = listing_space(handle, caller, space, &filters).await?;
             let list = filters.cursor_version(space).map_err(anyhow::Error::from)?;
             let binding = cursor_binding(list, 2, caller);
             let after = task_position(&options, &binding)?;
@@ -603,7 +629,7 @@ pub async fn list_tasks(
                 .connection(handle.transaction())
                 .build()
                 .list(
-                    &authorized.space.id.to_string(),
+                    &space_id.to_string(),
                     &filter,
                     after.as_ref(),
                     options.page_size + 1,
@@ -615,11 +641,7 @@ pub async fn list_tasks(
                 let key = format!("{}:{}", wire_time(task.last_activity_at), task.number);
                 encode_keyset(&binding, SortKey::Text(key), task.id)
             });
-            let people = names_for(&caller.tenant_id, handle, &records, empty()).await?;
-            let items = records
-                .into_iter()
-                .map(|task| named_task(task, &people).map(TaskSummary::from))
-                .collect::<Result<_, _>>()?;
+            let items = summaries(handle, caller, records, now_millis()?).await?;
             Ok(Page { items, next_cursor })
         })
         .await
@@ -740,6 +762,7 @@ async fn task_read_pages(
     records: Vec<task::Model>,
     page_size: u64,
 ) -> Result<Vec<TaskRead>, TaskError> {
+    let now = now_millis()?;
     let transaction = handle.transaction();
     let names = names_for(
         &caller.tenant_id,
@@ -755,15 +778,7 @@ async fn task_read_pages(
     ids.dedup();
     let agents = agent_names(transaction, &[require_stored_id(space)?]).await?;
     let identity = space_identity(transaction, space).await?;
-    let mut checkpoints: HashMap<_, Vec<_>> = HashMap::new();
-    for row in CheckpointRepository::builder()
-        .connection(transaction)
-        .build()
-        .first_pages(&ids, page_size + 1)
-        .await?
-    {
-        checkpoints.entry(row.task_id).or_default().push(row);
-    }
+    let checkpoints = first_checkpoint_pages(transaction, &ids, page_size).await?;
     let mut files: HashMap<_, Vec<_>> = HashMap::new();
     for row in AgentFileRepository::builder()
         .connection(transaction)
@@ -789,6 +804,7 @@ async fn task_read_pages(
                 &agents,
             )?;
             let files = files.get(&task.id).cloned().unwrap_or_default();
+            let task = named_task(task, &names, Some(now))?;
             task_record(task, &names, identity.clone(), Some(outline), files)
         })
         .collect()
@@ -995,7 +1011,7 @@ fn changed_task(
     Ok(task)
 }
 
-async fn names_for(
+pub(super) async fn names_for(
     tenant: &str,
     handle: OperationHandle<'_>,
     tasks: &[task::Model],
@@ -1030,7 +1046,11 @@ async fn names_for(
     Ok(names)
 }
 
-fn named_task(task: task::Model, names: &HashMap<String, String>) -> Result<Task, DbErr> {
+pub(super) fn named_task(
+    task: task::Model,
+    names: &HashMap<String, String>,
+    group_at: Option<i64>,
+) -> Result<Task, DbErr> {
     let name = names
         .get(&task.person_id.to_string())
         .cloned()
@@ -1046,6 +1066,8 @@ fn named_task(task: task::Model, names: &HashMap<String, String>) -> Result<Task
         })
         .transpose()?;
     let mut result = Task::try_from((task, name))?;
+    result.group =
+        group_at.and_then(|now| TaskGroup::of(result.state, result.state_changed_at, now));
     result.planner = planner;
     result.agent_name = result
         .agent_id
@@ -1072,6 +1094,7 @@ pub(super) async fn full_task(
     task: task::Model,
     checkpoints: Option<Page<Checkpoint>>,
 ) -> Result<TaskRead, TaskError> {
+    let now = now_millis()?;
     let names = names_for(
         tenant,
         handle,
@@ -1081,17 +1104,17 @@ pub(super) async fn full_task(
     .await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
     let files = completed_agent_files(handle.transaction(), &task.id.to_string()).await?;
+    let task = named_task(task, &names, Some(now))?;
     task_record(task, &names, space, checkpoints, files)
 }
 
 fn task_record(
-    task: task::Model,
+    mut task: Task,
     names: &HashMap<String, String>,
     space: SpaceIdentity,
     checkpoints: Option<Page<Checkpoint>>,
     files: Vec<AgentFile>,
 ) -> Result<TaskRead, TaskError> {
-    let mut task = named_task(task, names)?;
     task.state_changed_by = task
         .state_changed_by
         .map(|id| {
@@ -1167,7 +1190,22 @@ async fn completed_agent_files(
         .collect()
 }
 
-async fn filter_person_id(
+pub(super) async fn listing_space(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: &str,
+    filters: &TaskFilters,
+) -> Result<Uuid, TaskError> {
+    let roles = if filters.claimable {
+        WRITE_ROLES
+    } else {
+        READ_ROLES
+    };
+    let authorized = check_space(OperationAccess::Read(handle), caller, space, roles).await?;
+    Ok(authorized.space.id)
+}
+
+pub(super) async fn filter_person_id(
     handle: OperationHandle<'_>,
     caller: &Caller,
     filters: &TaskFilters,
@@ -1229,6 +1267,23 @@ fn checkpoint_binding(space: &str, number: i64, caller: &Caller) -> CursorBindin
     cursor_binding(format!("checkpoints:{space}:{number}"), 1, caller)
 }
 
+async fn first_checkpoint_pages(
+    transaction: &DatabaseTransaction,
+    ids: &[Uuid],
+    page_size: u64,
+) -> Result<HashMap<Uuid, Vec<checkpoint::Model>>, DbErr> {
+    let mut checkpoints: HashMap<_, Vec<_>> = HashMap::new();
+    for row in CheckpointRepository::builder()
+        .connection(transaction)
+        .build()
+        .first_pages(ids, page_size + 1)
+        .await?
+    {
+        checkpoints.entry(row.task_id).or_default().push(row);
+    }
+    Ok(checkpoints)
+}
+
 fn checkpoint_records(
     mut records: Vec<checkpoint::Model>,
     page_size: u64,
@@ -1286,7 +1341,10 @@ fn task_position(
     ))
 }
 
-fn listing_filter<'a>(filters: &'a TaskFilters, person_id: Option<&'a str>) -> TaskListFilter<'a> {
+pub(super) fn listing_filter<'a>(
+    filters: &'a TaskFilters,
+    person_id: Option<&'a str>,
+) -> TaskListFilter<'a> {
     TaskListFilter {
         person_id,
         agent: filters.agent.as_deref(),
@@ -1393,7 +1451,7 @@ async fn namespace_task_items(
                 .ok_or_else(|| anyhow::anyhow!("Space has no current identity"))?;
             Ok(NamespaceTaskSummary {
                 space,
-                summary: TaskSummary::from(named_task(row, &names)?),
+                summary: TaskSummary::from(named_task(row, &names, None)?),
             })
         })
         .collect()

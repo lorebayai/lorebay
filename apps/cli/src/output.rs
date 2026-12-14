@@ -34,6 +34,8 @@ pub(crate) struct Outcome {
     pub human: Arc<dyn Render>,
     #[builder(default = None)]
     pub next: Option<String>,
+    #[builder(default = Vec::new())]
+    pub grouped_next: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -65,6 +67,7 @@ impl Outcome {
             shape: JsonShape::Record,
             human: Arc::new(human),
             next: None,
+            grouped_next: Vec::new(),
         }
     }
 
@@ -110,6 +113,7 @@ impl Outcome {
             shape: self.shape,
             human: shared(human),
             next: self.next,
+            grouped_next: self.grouped_next,
         }
     }
 
@@ -168,6 +172,13 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<()> {
                 writeln!(stdout, "{}", json!({"next": format!("{next} --json")}))?;
             }
         }
+    }
+    let mode_arg = match mode {
+        OutputMode::Human => "",
+        OutputMode::Json => " --json",
+    };
+    for (group, next) in outcome.grouped_next {
+        hint(&format!("Next page ({group}): {next}{mode_arg}"))?;
     }
     Ok(())
 }

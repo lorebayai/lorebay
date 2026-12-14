@@ -1,0 +1,308 @@
+use std::collections::HashMap;
+use std::iter::empty;
+
+use lorebay_types::{CursorBinding, SortKey};
+use sea_orm::{ConnectionTrait, DbErr};
+use serde::Serialize;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
+use super::stored::{require_stored_id, valid_wire_time, wire_time};
+use super::tasks::{filter_person_id, listing_filter, listing_space, named_task, names_for};
+use super::time::now_millis;
+use super::{DONE_WINDOW_MS, Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
+use crate::entity::space_task as task;
+use crate::repository::{TaskListFilter, TaskRepository};
+use crate::{CallTarget, Caller, LibraryState, OperationHandle};
+
+/// The first read gives every group's page and counts; a group read gives one page.
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskGroups {
+    pub items: Vec<TaskSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groups: Option<Vec<TaskGroupPage>>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskGroupPage {
+    pub group: TaskGroup,
+    pub count: u64,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskGroupQuery {
+    pub filters: TaskFilters,
+    pub group: Option<TaskGroup>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GroupPosition {
+    pub group: TaskGroup,
+    pub flag: i32,
+    pub time: Option<i64>,
+    pub agent: Option<Uuid>,
+    pub number: i64,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GroupQuery<'a> {
+    pub space_id: Uuid,
+    pub filter: &'a TaskListFilter<'a>,
+    pub group: TaskGroup,
+    pub after: Option<&'a GroupPosition>,
+    pub limit: u64,
+    pub reader: Uuid,
+    pub done_after: i64,
+}
+
+pub async fn list_task_groups(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    options: PageOptions,
+    query: TaskGroupQuery,
+) -> Result<TaskGroups, TaskError> {
+    let filters = query.filters;
+    filters.validate()?;
+    options.validate()?;
+    state
+        .run_read(
+            caller,
+            "list_tasks",
+            CallTarget::Space(space),
+            async |handle| {
+                let space_id = listing_space(handle, caller, space, &filters).await?;
+                let list = filters
+                    .cursor_version(&space_id.to_string())
+                    .map_err(anyhow::Error::from)?;
+                let binding = cursor_binding(format!("task_groups:{list}"), 1, caller);
+                let after = group_position(&options, &binding)?;
+                let group = selected_group(query.group, after.as_ref())?;
+                let Some(person_id) = filter_person_id(handle, caller, &filters).await? else {
+                    return Ok(TaskGroups {
+                        items: Vec::new(),
+                        groups: group.is_none().then(empty_groups),
+                        next_cursor: None,
+                    });
+                };
+                let now = now_millis()?;
+                let read = GroupRead {
+                    repository: TaskRepository::builder()
+                        .connection(handle.transaction())
+                        .build(),
+                    filter: listing_filter(&filters, person_id.as_deref()),
+                    space_id,
+                    binding,
+                    reader: require_stored_id(&caller.person_id)?,
+                    done_after: now - DONE_WINDOW_MS,
+                    page_size: options.page_size,
+                };
+                let (records, groups, next_cursor) = match group {
+                    Some(group) => {
+                        let page = read.page(group, after.as_ref()).await?;
+                        (page.items, None, page.next_cursor)
+                    }
+                    None => {
+                        let (records, groups) = read.first_pages().await?;
+                        (records, Some(groups), None)
+                    }
+                };
+                Ok(TaskGroups {
+                    items: summaries(handle, caller, records, now).await?,
+                    groups,
+                    next_cursor,
+                })
+            },
+        )
+        .await
+}
+
+pub(super) async fn summaries(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    records: Vec<task::Model>,
+    now: i64,
+) -> Result<Vec<TaskSummary>, TaskError> {
+    let names = names_for(&caller.tenant_id, handle, &records, empty()).await?;
+    Ok(records
+        .into_iter()
+        .map(|record| named_task(record, &names, Some(now)).map(TaskSummary::from))
+        .collect::<Result<_, _>>()?)
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct GroupRead<'a, C> {
+    repository: TaskRepository<'a, C>,
+    filter: TaskListFilter<'a>,
+    space_id: Uuid,
+    binding: CursorBinding,
+    reader: Uuid,
+    done_after: i64,
+    page_size: u64,
+}
+
+impl<C: ConnectionTrait> GroupRead<'_, C> {
+    async fn first_pages(&self) -> Result<(Vec<task::Model>, Vec<TaskGroupPage>), TaskError> {
+        let counts: HashMap<_, _> = self
+            .repository
+            .group_counts(self.space_id, &self.filter, self.done_after)
+            .await?
+            .into_iter()
+            .collect();
+        let mut items = Vec::new();
+        let mut groups = empty_groups();
+        for entry in &mut groups {
+            entry.count = counts
+                .get(entry.group.state().as_str())
+                .copied()
+                .unwrap_or(0) as u64;
+            if entry.count > 0 {
+                let page = self.page(entry.group, None).await?;
+                items.extend(page.items);
+                entry.next_cursor = page.next_cursor;
+            }
+        }
+        Ok((items, groups))
+    }
+
+    async fn page(
+        &self,
+        group: TaskGroup,
+        after: Option<&GroupPosition>,
+    ) -> Result<Page<task::Model>, TaskError> {
+        let mut records = self
+            .repository
+            .list_group(GroupQuery {
+                space_id: self.space_id,
+                filter: &self.filter,
+                group,
+                after,
+                limit: self.page_size + 1,
+                reader: self.reader,
+                done_after: self.done_after,
+            })
+            .await?;
+        let has_more = records.len() as u64 > self.page_size;
+        records.truncate(self.page_size as usize);
+        let next_cursor = records.last().filter(|_| has_more).map(|row| {
+            let key = group_sort_key(group, &row.task, row.flag);
+            encode_keyset(&self.binding, SortKey::Text(key), row.task.id)
+        });
+        Ok(Page {
+            items: records.into_iter().map(|row| row.task).collect(),
+            next_cursor,
+        })
+    }
+}
+
+fn empty_groups() -> Vec<TaskGroupPage> {
+    TaskGroup::ORDER
+        .into_iter()
+        .map(|group| TaskGroupPage {
+            group,
+            count: 0,
+            next_cursor: None,
+        })
+        .collect()
+}
+
+fn selected_group(
+    requested: Option<TaskGroup>,
+    after: Option<&GroupPosition>,
+) -> Result<Option<TaskGroup>, TaskError> {
+    let Some(after) = after else {
+        return Ok(requested);
+    };
+    if requested.is_some_and(|group| group != after.group) {
+        return Err(TaskError::InvalidCursor);
+    }
+    Ok(Some(after.group))
+}
+
+fn group_sort_key(group: TaskGroup, task: &task::Model, flag: i32) -> String {
+    let group_word = group.as_str();
+    let number = task.number;
+    match group {
+        TaskGroup::Planned => {
+            let agent = task
+                .planner_agent_id
+                .map(|id| id.to_string())
+                .unwrap_or_default();
+            format!("{group_word}:{agent}:{number}")
+        }
+        TaskGroup::WaitingOnPeople => {
+            format!(
+                "{group_word}:{flag}:{}:{number}",
+                wire_time(task.state_changed_at)
+            )
+        }
+        TaskGroup::Working => {
+            format!("{group_word}:{}:{number}", wire_time(task.last_activity_at))
+        }
+        _ => format!("{group_word}:{}:{number}", wire_time(task.state_changed_at)),
+    }
+}
+
+fn group_position(
+    options: &PageOptions,
+    binding: &CursorBinding,
+) -> Result<Option<GroupPosition>, TaskError> {
+    let Some(position) =
+        decode_keyset(binding, options.cursor.as_deref(), TaskError::InvalidCursor)?
+    else {
+        return Ok(None);
+    };
+    let SortKey::Text(value) = position.sort_key else {
+        return Err(TaskError::InvalidCursor);
+    };
+    parse_group_position(&value)
+        .map(Some)
+        .ok_or(TaskError::InvalidCursor)
+}
+
+fn parse_group_position(value: &str) -> Option<GroupPosition> {
+    let (group, value) = value.split_once(':')?;
+    let (key, number) = value.rsplit_once(':')?;
+    let group = TaskGroup::try_from(group).ok()?;
+    let number = number.parse::<i64>().ok().filter(|number| *number > 0)?;
+    let (flag, time, agent) = match group {
+        TaskGroup::Planned => (
+            0,
+            None,
+            if key.is_empty() {
+                None
+            } else {
+                Some(Uuid::parse_str(key).ok()?)
+            },
+        ),
+        TaskGroup::WaitingOnPeople => {
+            let (flag, time) = key.split_once(':')?;
+            let flag = flag
+                .parse::<i32>()
+                .ok()
+                .filter(|flag| matches!(flag, 0 | 1))?;
+            (flag, Some(parse_time(time)?), None)
+        }
+        _ => (0, Some(parse_time(key)?), None),
+    };
+    Some(GroupPosition {
+        group,
+        flag,
+        time,
+        agent,
+        number,
+    })
+}
+
+fn parse_time(value: &str) -> Option<i64> {
+    value.parse().ok().filter(|time| valid_wire_time(*time))
+}

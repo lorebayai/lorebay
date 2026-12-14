@@ -445,7 +445,7 @@ pub(crate) enum TaskCommand {
         #[arg(long, help = "One-line reason for canceling the task")]
         reason: String,
     },
-    /// List one page of tasks, newest activity first.
+    /// List a space's tasks in their groups, a page of each.
     List {
         #[arg(long, help = "Space to list tasks from")]
         space: String,

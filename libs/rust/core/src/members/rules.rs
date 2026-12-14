@@ -13,7 +13,7 @@ use crate::domain::tenant_space;
 use crate::entity::member;
 use crate::operation::object_refs;
 use crate::repository::{
-    MemberRecord, MemberRepository, PersonRepository, RosterAfter, SpaceRepository,
+    MemberRecord, MemberRepository, PersonRepository, RosterAfter, RosterQuery, SpaceRepository,
 };
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, Page, PageOptions, SpaceAccessError,
@@ -44,9 +44,20 @@ pub enum SpaceMemberError {
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceMember {
     pub username: String,
+    /// The person's display name, or the sponsor's for an agent.
+    pub name: String,
     pub role: SpaceRole,
     pub agent_name: Option<String>,
     pub agent_id: Option<String>,
+}
+
+/// The kind of membership to include in a space roster.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpaceMemberKind {
+    Agent,
+    #[serde(rename = "human")]
+    Person,
 }
 
 /// `added` is false when the person was already in the space; the call then changed nothing.
@@ -88,6 +99,17 @@ pub async fn list_space_members(
     slug: &str,
     options: PageOptions,
 ) -> Result<Page<SpaceMember>, SpaceMemberError> {
+    list_space_members_by_kind(state, caller, slug, options, None).await
+}
+
+/// Lists space members, optionally restricted to one kind before pagination.
+pub async fn list_space_members_by_kind(
+    state: &LibraryState,
+    caller: &Caller,
+    slug: &str,
+    options: PageOptions,
+    kind: Option<SpaceMemberKind>,
+) -> Result<Page<SpaceMember>, SpaceMemberError> {
     state
         .run_read(
             caller,
@@ -96,36 +118,23 @@ pub async fn list_space_members(
             async |handle| {
                 let transaction = handle.transaction();
                 let authorized = check_space(transaction, caller, slug, READ_ROLES).await?;
-                let binding = cursor_binding(format!("members:{slug}"), 2, caller);
-                let after = match decode_keyset(
-                    &binding,
-                    options.cursor.as_deref(),
-                    SpaceMemberError::InvalidCursor,
-                )? {
-                    Some(position) => {
-                        let SortKey::Text(value) = position.sort_key else {
-                            return Err(SpaceMemberError::InvalidCursor);
-                        };
-                        let position: RosterPosition = serde_json::from_str(&value)
-                            .map_err(|_| SpaceMemberError::InvalidCursor)?;
-                        if position.username.is_empty()
-                            || matches!(position.kind, SpaceMemberKind::Person)
-                                && !position.agent_name.is_empty()
-                        {
-                            return Err(SpaceMemberError::InvalidCursor);
-                        }
-                        Some(RosterAfter::from(&position))
-                    }
-                    None => None,
+                let list = match kind {
+                    Some(kind) => format!("members_{}:{slug}", kind.as_str()),
+                    None => format!("members:{slug}"),
                 };
+                let binding = cursor_binding(list, 2, caller);
+                let after = roster_after(&binding, &options, kind)?;
                 let mut records = MemberRepository::builder()
                     .connection(transaction)
                     .build()
                     .list(
-                        &caller.tenant_id,
-                        &authorized.space.id,
-                        after.as_ref(),
-                        options.page_size + 1,
+                        RosterQuery::builder()
+                            .tenant(caller.tenant_id.as_str())
+                            .space_id(authorized.space.id.as_str())
+                            .kind(kind.map(SpaceMemberKind::as_str))
+                            .after(after.as_ref())
+                            .limit(options.page_size + 1)
+                            .build(),
                     )
                     .await?;
                 let has_more = records.len() as u64 > options.page_size;
@@ -183,7 +192,7 @@ pub async fn add_space_member(
                 .await?;
             if let Some(existing) = existing {
                 write.finish_without_record();
-                return existing_member(username, &existing);
+                return existing_member(username, account.name, &existing);
             }
             let space_id = require_stored_id(&authorized.space.id)?;
             let id = Uuid::now_v7();
@@ -209,7 +218,7 @@ pub async fn add_space_member(
                 &caller.tenant_id,
                 vec![object_refs("person", person_id, Some(space_id))],
             );
-            Ok(member_addition(username, role, true))
+            Ok(member_addition(username, account.name, role, true))
         })
         .await
 }
@@ -231,7 +240,7 @@ pub async fn change_space_member_role(
                 )
                 .await??;
             caller.person()?;
-            let target =
+            let (target, name) =
                 mutation_target(write.transaction(), caller, slug, username, Some(role)).await?;
             let affected_space = target.space_id;
             let changed_person = target.account_id;
@@ -263,12 +272,7 @@ pub async fn change_space_member_role(
             )
             .await?;
             write.record(WriteOperation::ChangeMember, &caller.tenant_id, vec![refs]);
-            Ok(SpaceMember::builder()
-                .username(username)
-                .role(role)
-                .agent_name(None)
-                .agent_id(None)
-                .build())
+            Ok(person_member(username, name, role))
         })
         .await
 }
@@ -289,7 +293,8 @@ pub async fn remove_space_member(
                 )
                 .await??;
             caller.person()?;
-            let target = mutation_target(write.transaction(), caller, slug, username, None).await?;
+            let (target, _) =
+                mutation_target(write.transaction(), caller, slug, username, None).await?;
             let affected_space = target.space_id;
             let changed_person = target.account_id;
             let removing_lead = (target.account_id.to_string() != caller.person_id)
@@ -353,6 +358,7 @@ fn space_member_from_record(record: MemberRecord) -> Result<SpaceMember, DbErr> 
     }
     Ok(SpaceMember::builder()
         .username(record.username)
+        .name(record.name)
         .role(role)
         .agent_name(record.agent_name)
         .agent_id(record.agent_id.map(|id| id.to_string()))
@@ -361,25 +367,56 @@ fn space_member_from_record(record: MemberRecord) -> Result<SpaceMember, DbErr> 
 
 fn existing_member(
     username: &str,
+    name: String,
     existing: &member::Model,
 ) -> Result<MemberAddition, SpaceMemberError> {
     let role = SpaceRole::try_from(existing.role.as_str())
         .map_err(|error| DbErr::Type(error.to_string()))?;
-    Ok(member_addition(username, role, false))
+    Ok(member_addition(username, name, role, false))
 }
 
-fn member_addition(username: &str, role: SpaceRole, added: bool) -> MemberAddition {
+fn member_addition(username: &str, name: String, role: SpaceRole, added: bool) -> MemberAddition {
     MemberAddition::builder()
-        .member(
-            SpaceMember::builder()
-                .username(username)
-                .role(role)
-                .agent_name(None)
-                .agent_id(None)
-                .build(),
-        )
+        .member(person_member(username, name, role))
         .added(added)
         .build()
+}
+
+fn person_member(username: &str, name: String, role: SpaceRole) -> SpaceMember {
+    SpaceMember::builder()
+        .username(username)
+        .name(name)
+        .role(role)
+        .agent_name(None)
+        .agent_id(None)
+        .build()
+}
+
+fn roster_after(
+    binding: &CursorBinding,
+    options: &PageOptions,
+    kind: Option<SpaceMemberKind>,
+) -> Result<Option<RosterAfter>, SpaceMemberError> {
+    let Some(position) = decode_keyset(
+        binding,
+        options.cursor.as_deref(),
+        SpaceMemberError::InvalidCursor,
+    )?
+    else {
+        return Ok(None);
+    };
+    let SortKey::Text(value) = position.sort_key else {
+        return Err(SpaceMemberError::InvalidCursor);
+    };
+    let position: RosterPosition =
+        serde_json::from_str(&value).map_err(|_| SpaceMemberError::InvalidCursor)?;
+    if position.username.is_empty()
+        || kind.is_some_and(|kind| position.kind != kind)
+        || position.kind == SpaceMemberKind::Person && !position.agent_name.is_empty()
+    {
+        return Err(SpaceMemberError::InvalidCursor);
+    }
+    Ok(Some(RosterAfter::from(&position)))
 }
 
 fn roster_cursor(
@@ -401,7 +438,7 @@ async fn mutation_target(
     slug: &str,
     username: &str,
     role: Option<SpaceRole>,
-) -> Result<member::Model, SpaceMemberError> {
+) -> Result<(member::Model, String), SpaceMemberError> {
     lock_tenant_for_write(transaction, &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
@@ -439,7 +476,7 @@ async fn mutation_target(
             return Err(SpaceAccessError::PermissionRequired.into());
         }
     }
-    Ok(target)
+    Ok((target, account.name))
 }
 
 struct AuthorizedSpace {
@@ -487,14 +524,6 @@ async fn check_role(
         return Err(SpaceAccessError::PermissionRequired);
     }
     Ok(AuthorizedSpace { space, role })
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum SpaceMemberKind {
-    Agent,
-    #[serde(rename = "human")]
-    Person,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]

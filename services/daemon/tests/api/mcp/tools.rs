@@ -861,30 +861,25 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
         tasks::create(&server, &agent, SPACE, &format!("Task {index}")).await;
     }
     let mut arguments = json!({"space_id":server.space_id()});
-    let mut rows = Vec::new();
-    loop {
-        let page = call(&server, &agent, "list_tasks", arguments.clone()).await;
-        rows.extend(page["items"].as_array().unwrap().iter().cloned());
-        let expected = if arguments["cursor"].is_null() { 25 } else { 1 };
-        assert_eq!(page["items"].as_array().unwrap().len(), expected);
-        let mut query = vec![("limit", "25")];
-        if let Some(cursor) = arguments["cursor"].as_str() {
-            query.push(("cursor", cursor));
-        }
-        let path = format!("{}/tasks", namespace_space_path(server.space_id()));
-        let web = with_millis(list_page(&server, &agent, &path, &query).await);
-        assert_eq!(
-            (&page["items"], &page["next_cursor"]),
-            (&web["items"], &web["next_cursor"])
-        );
-        if let Some(cursor) = page["next_cursor"].as_str() {
-            arguments["cursor"] = json!(cursor);
-        } else {
-            assert_eq!(page.get("next_cursor"), Some(&Value::Null));
-            break;
-        }
-        assert!(rows.len() < 26);
-    }
+    let first = call(&server, &agent, "list_tasks", arguments.clone()).await;
+    filters::assert_api_page(&server, &agent, &arguments, &first).await;
+    assert_eq!(first.get("next_cursor"), Some(&Value::Null));
+    let first_rows = first["items"].as_array().unwrap();
+    assert_eq!(first_rows.len(), 20);
+    let working = &first["groups"][2];
+    let cursor = working["next_cursor"].as_str().unwrap();
+    assert_eq!(
+        working,
+        &json!({"group":"working","count":26,"next_cursor":cursor})
+    );
+    arguments["cursor"] = json!(cursor);
+    let last = call(&server, &agent, "list_tasks", arguments.clone()).await;
+    filters::assert_api_page(&server, &agent, &arguments, &last).await;
+    assert_eq!(last.get("next_cursor"), Some(&Value::Null));
+    assert!(last.get("groups").is_none());
+    let last_rows = last["items"].as_array().unwrap();
+    assert_eq!(last_rows.len(), 6);
+    let rows = first_rows.iter().chain(last_rows).collect::<Vec<_>>();
     assert_eq!(rows.len(), 26);
     assert_eq!(
         rows.iter()

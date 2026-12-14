@@ -273,6 +273,7 @@ async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
     let first = append(&server, &agent, &task, "First pass done").await;
     let first_record = &first["checkpoint"];
     assert!(first_record["id"].is_string());
+    assert!(first_record["at"].as_str().unwrap() >= expected["started_at"].as_str().unwrap());
     assert_eq!(
         first,
         json!({"outcome":"done","task_id":task["task_id"],"key":task["key"],"title":"Research",
@@ -588,7 +589,7 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
 }
 
 #[tokio::test]
-async fn list_tasks_returns_newest_activity_first() {
+async fn list_tasks_returns_working_group_in_activity_order() {
     let (server, person, agent) = setup().await;
     let bob = login(&server, "bob").await;
     space_member(&server, &person, Method::POST, "viewer").await;
@@ -603,16 +604,35 @@ async fn list_tasks_returns_newest_activity_first() {
     }
     append(&server, &agent, &tasks[0], "Newest activity").await;
     append(&server, &agent, &tasks[0], "Still newest").await;
-    let expected = walk(&server, &person, &tasks_path(), "2", 5).await;
+    let path = tasks_path();
+    let page = list_page(&server, &person, &path, &[("limit", "2")]).await;
+    let row = &page["items"][0];
+    assert_eq!(row["key"], task_key(1));
+    assert_eq!(row["group"], "working");
+    assert_eq!(row["latest_checkpoint"]["headline"], "Still newest");
+    let detail = read(&server, &person, &task_key(1)).await;
+    assert_eq!(row["state_changed_at"], detail["state_changed_at"]);
+    let cursor = page["groups"][2]["next_cursor"].as_str().unwrap();
+    let next = list_page(
+        &server,
+        &person,
+        &path,
+        &[("cursor", cursor), ("limit", "2")],
+    )
+    .await;
+    assert!(next.get("groups").is_none());
+    let group_path = format!("{path}?group=working");
+    let expected = walk(&server, &person, &group_path, "2", 5).await;
     assert_eq!(expected.len(), 5);
     assert_eq!(expected[0]["key"], task_key(1));
+    assert_eq!(next["items"], json!(expected[2..4]));
     assert!(
         expected.windows(2).all(
             |pair| pair[0]["last_activity_at"].as_str() >= pair[1]["last_activity_at"].as_str()
         )
     );
     for tokens in [&bob, &other] {
-        assert_eq!(walk(&server, tokens, &tasks_path(), "2", 5).await, expected);
+        assert_eq!(walk(&server, tokens, &group_path, "2", 5).await, expected);
     }
     assert_task_cursors(&server, &person, &bob).await;
     let ids: HashSet<_> = expected
@@ -751,6 +771,10 @@ async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() 
         pair[0]["last_activity_at"].as_str() > pair[1]["last_activity_at"].as_str()));
     assert_eq!(expected[0]["task_id"], oldest["task_id"]);
     assert_eq!(
+        expected[0]["latest_checkpoint"]["headline"],
+        "Latest activity across spaces"
+    );
+    assert_eq!(
         list_page(&server, &person, &path, &[]).await["items"],
         json!(expected)
     );
@@ -825,6 +849,9 @@ async fn namespace_task_items(server: &Server, person: &Value) -> Vec<Value> {
             let mut item = task.clone();
             assert!(item.get("id").is_none());
             assert!(item["task_id"].is_string());
+            let summary = item.as_object_mut().unwrap();
+            summary.remove("group");
+            summary.remove("state_changed_at");
             item["space"] = json!({"id":space["id"],"slug":space["slug"],"name":space["name"]});
             expected.push(item);
         }
@@ -853,7 +880,13 @@ async fn assert_namespace_task_pages(
     assert_eq!(last["items"], json!(&expected[2..]));
     assert!(last["next_cursor"].is_null());
     assert_eq!(walk(server, person, &path, "2", 4).await.len(), 4);
-    let per_space = list_page(server, person, &tasks_path(), &[("limit", "1")]).await;
+    let per_space = list_page(
+        server,
+        person,
+        &tasks_path(),
+        &[("limit", "1"), ("group", "working")],
+    )
+    .await;
     for (tokens, invalid) in [
         (bob, cursor),
         (person, per_space["next_cursor"].as_str().unwrap()),

@@ -2,11 +2,12 @@ use std::collections::HashMap;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, CaseStatement, Expr, ExprTrait, Func, LikeExpr, LockType, Order, Query, WindowStatement,
+    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LikeExpr, LockType, Order, Query,
+    WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    JoinType, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
+    FromQueryResult, JoinType, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -14,7 +15,9 @@ use uuid::Uuid;
 use super::member::{readable_spaces_subquery, reader_active_spaces};
 use crate::domain::id::decode_task_id;
 use crate::domain::stored::{stored_id, stored_time};
+use crate::domain::{GroupPosition, GroupQuery, TaskGroup};
 use crate::entity::space;
+use crate::entity::space_person_request as request;
 use crate::entity::space_task::{ActiveModel, Column, Entity, Model, Relation};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -53,6 +56,14 @@ pub(crate) struct TaskListFilter<'a> {
     pub state: Option<&'a str>,
     pub own_open: bool,
     pub keyword: Option<&'a str>,
+}
+
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GroupTask {
+    #[sea_orm(nested)]
+    pub task: Model,
+    pub flag: i32,
 }
 
 impl TaskListFilter<'_> {
@@ -268,6 +279,66 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
+    pub async fn group_counts(
+        &self,
+        space_id: Uuid,
+        filter: &TaskListFilter<'_>,
+        done_after: i64,
+    ) -> Result<Vec<(String, i64)>, DbErr> {
+        Entity::find()
+            .filter(Column::SpaceId.eq(space_id))
+            .filter(filter.condition(self.connection.get_database_backend()))
+            .filter(
+                Condition::all()
+                    .add(Column::State.eq(TaskGroup::Done.state().as_str()))
+                    .add(Column::StateChangedAt.lt(stored_time(done_after)?))
+                    .not(),
+            )
+            .select_only()
+            .column(Column::State)
+            .column_as(Expr::col(Asterisk).count(), "total")
+            .group_by(Column::State)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn list_group(&self, group: GroupQuery<'_>) -> Result<Vec<GroupTask>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::SpaceId.eq(group.space_id))
+            .filter(Column::State.eq(group.group.state().as_str()))
+            .filter(
+                group
+                    .filter
+                    .condition(self.connection.get_database_backend()),
+            )
+            .limit(group.limit);
+        if group.group == TaskGroup::WaitingOnPeople {
+            return waiting_order(query, group.reader, group.after)?
+                .into_model()
+                .all(self.connection)
+                .await;
+        }
+        let query = match group.group {
+            TaskGroup::Planned => planned_order(query, group.after),
+            TaskGroup::Working => newest_first(query, Column::LastActivityAt, group.after)?,
+            _ => {
+                let query = if group.group == TaskGroup::Done {
+                    query.filter(Column::StateChangedAt.gte(stored_time(group.done_after)?))
+                } else {
+                    query
+                };
+                newest_first(query, Column::StateChangedAt, group.after)?
+            }
+        };
+        Ok(query
+            .all(self.connection)
+            .await?
+            .into_iter()
+            .map(|task| GroupTask { task, flag: 0 })
+            .collect())
+    }
+
     pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
@@ -395,6 +466,93 @@ fn agent_task_condition(agent: Uuid) -> Condition {
     Condition::any()
         .add(Column::Holder.eq(agent))
         .add(Column::AgentId.eq(agent))
+}
+
+fn waiting_order(
+    mut query: Select<Entity>,
+    reader: Uuid,
+    after: Option<&GroupPosition>,
+) -> Result<Select<Entity>, DbErr> {
+    let waiting = Query::select()
+        .expr(Expr::val(1))
+        .from(request::Entity)
+        .and_where(
+            Expr::col((request::Entity, request::Column::OpenTaskId)).equals((Entity, Column::Id)),
+        )
+        .and_where(request::Column::WaitsOn.eq(reader))
+        .take();
+    let mine: Expr = CaseStatement::new()
+        .case(Expr::exists(waiting), 1)
+        .finally(0)
+        .into();
+    if let Some(after) = after
+        && let Some(time) = after.time
+    {
+        let time = stored_time(time)?;
+        query = query.filter(
+            Condition::any().add(mine.clone().lt(after.flag)).add(
+                Condition::all().add(mine.clone().eq(after.flag)).add(
+                    Condition::any().add(Column::StateChangedAt.gt(time)).add(
+                        Condition::all()
+                            .add(Column::StateChangedAt.eq(time))
+                            .add(Column::Number.gt(after.number)),
+                    ),
+                ),
+            ),
+        );
+    }
+    Ok(query
+        .column_as(mine, "flag")
+        .order_by_desc(Expr::col(Alias::new("flag")))
+        .order_by_asc(Column::StateChangedAt)
+        .order_by_asc(Column::Number))
+}
+
+fn planned_order(mut query: Select<Entity>, after: Option<&GroupPosition>) -> Select<Entity> {
+    if let Some(after) = after {
+        let condition = match after.agent {
+            Some(agent) => Condition::any()
+                .add(Column::PlannerAgentId.is_null())
+                .add(Column::PlannerAgentId.gt(agent))
+                .add(
+                    Condition::all()
+                        .add(Column::PlannerAgentId.eq(agent))
+                        .add(Column::Number.gt(after.number)),
+                ),
+            None => Condition::all()
+                .add(Column::PlannerAgentId.is_null())
+                .add(Column::Number.gt(after.number)),
+        };
+        query = query.filter(condition);
+    }
+    let unplanned: Expr = CaseStatement::new()
+        .case(Column::PlannerAgentId.is_null(), 1)
+        .finally(0)
+        .into();
+    query
+        .order_by_asc(unplanned)
+        .order_by_asc(Column::PlannerAgentId)
+        .order_by_asc(Column::Number)
+}
+
+fn newest_first(
+    mut query: Select<Entity>,
+    column: Column,
+    after: Option<&GroupPosition>,
+) -> Result<Select<Entity>, DbErr> {
+    if let Some(after) = after
+        && let Some(time) = after.time
+    {
+        let time = stored_time(time)?;
+        query = query.filter(
+            Condition::any().add(column.lt(time)).add(
+                Condition::all()
+                    .add(column.eq(time))
+                    .add(Column::Number.lt(after.number)),
+            ),
+        );
+    }
+    Ok(query.order_by_desc(column).order_by_desc(Column::Number))
 }
 
 fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {

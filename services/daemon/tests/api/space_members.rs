@@ -91,7 +91,7 @@ async fn add_space_member_fails_when_role_is_admin() {
     }
     assert_eq!(
         list(&server, &owner, &members_path()).await,
-        json!([{"type":"human", "username":"alice", "role":"owner"}])
+        json!([{"type":"human", "username":"alice", "name":"alice", "role":"owner"}])
     );
     server.stop().await;
 }
@@ -110,7 +110,7 @@ async fn add_space_member_fails_when_username_is_not_in_users_file() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
-        json!({"type":"human", "username":"bob", "role":"viewer"})
+        json!({"type":"human", "username":"bob", "name":"bob", "role":"viewer"})
     );
     assert_target_role(&server, &owner, "bob", "viewer").await;
     for username in ["carol", "unknown"] {
@@ -359,7 +359,7 @@ async fn remove_space_member_blocks_person_and_their_agent() {
     }
     assert_eq!(
         list(&server, &owner, &members_path()).await,
-        json!([{"type":"human", "username":"alice", "role":"owner"}])
+        json!([{"type":"human", "username":"alice", "name":"alice", "role":"owner"}])
     );
     add(&server, &owner, "bob", "viewer").await;
     join_agent_in_space(&server, &bob, &agent, "team", "Bob agent").await;
@@ -421,9 +421,9 @@ async fn list_space_members_includes_agents_with_capped_roles() {
     let first_id = named_agent_id(&server, &agent).await;
     let second_id = named_agent_id(&server, &second).await;
     let mut expected = vec![
-        json!({"type":"human","username":"alice","role":"owner"}),
-        json!({"type":"agent","username":"alice","agent_name":"Second agent","agent_id":second_id,"role":"contributor"}),
-        json!({"type":"agent","username":"alice","agent_name":"Shared agent","agent_id":first_id,"role":"contributor"}),
+        json!({"type":"human","username":"alice","name":"alice","role":"owner"}),
+        json!({"type":"agent","username":"alice","name":"alice","agent_name":"Second agent","agent_id":second_id,"role":"contributor"}),
+        json!({"type":"agent","username":"alice","name":"alice","agent_name":"Shared agent","agent_id":first_id,"role":"contributor"}),
     ];
     for (username, role) in [
         ("bob", "admin"),
@@ -435,8 +435,8 @@ async fn list_space_members_includes_agents_with_capped_roles() {
         let tokens = login(&server, username).await;
         let joined = authorize_for(&server, &tokens, "Shared agent").await;
         let agent_id = named_agent_id(&server, &joined).await;
-        expected.push(json!({"type":"human","username":username,"role":role}));
-        expected.push(json!({"type":"agent","username":username,"agent_name":"Shared agent","agent_id":agent_id,"role":if role == "viewer" {"viewer"} else {"contributor"}}));
+        expected.push(json!({"type":"human","username":username,"name":username,"role":role}));
+        expected.push(json!({"type":"agent","username":username,"name":username,"agent_name":"Shared agent","agent_id":agent_id,"role":if role == "viewer" {"viewer"} else {"contributor"}}));
     }
     for size in ["1", "2", "4"] {
         assert_eq!(
@@ -479,7 +479,7 @@ async fn assert_disconnect_reconnect(
     authorize_for(server, owner, "Second agent").await;
     expected.insert(
         1,
-        json!({"type":"agent","username":"alice","agent_name":"Second agent","agent_id":second_id,"role":"contributor"}),
+        json!({"type":"agent","username":"alice","name":"alice","agent_name":"Second agent","agent_id":second_id,"role":"contributor"}),
     );
     assert_eq!(
         walk(server, agent, &members_path(), "2", 99).await,
@@ -511,7 +511,7 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
         let path = format!("{}/members", namespace_space_path(key));
         assert_eq!(
             list(&server, &owner, &path).await,
-            json!([{"type":"human","username":"alice","role":"owner"}])
+            json!([{"type":"human","username":"alice","name":"alice","role":"owner"}])
         );
         assert_space_counts(&server, &owner, key, (1, 0), [1, 0, 0, 0]).await;
     }
