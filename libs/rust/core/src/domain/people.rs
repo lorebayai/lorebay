@@ -23,6 +23,8 @@ use super::pagination::{PageOptions, PageSizeError, cursor_binding, decode_keyse
 use super::tenants::{TenantError, lock_tenant_for_person_change, require_live_tenant};
 use super::time::now_millis;
 
+pub const MAX_PEOPLE_FILTER_IDS: usize = 100;
+
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum PersonError {
@@ -132,6 +134,74 @@ impl PersonDetails {
         }
         Ok(Self { username, name })
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PeopleSort {
+    #[default]
+    Name,
+    Role,
+}
+
+impl PeopleSort {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Role => "role",
+        }
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PeopleListOptions {
+    #[builder(default = false)]
+    pub former: bool,
+    #[builder(default = None)]
+    pub find: Option<String>,
+    #[builder(default = None)]
+    pub role: Option<OrgRole>,
+    #[builder(default = None)]
+    pub person_ids: Option<BTreeSet<Uuid>>,
+    #[builder(default = PeopleSort::Name)]
+    pub sort: PeopleSort,
+    pub page: PageOptions,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ListedPerson {
+    pub person: Person,
+    pub role: Option<String>,
+}
+
+impl From<PersonListRow> for ListedPerson {
+    fn from(row: PersonListRow) -> Self {
+        Self::builder()
+            .person(Person {
+                id: row.id.to_string(),
+                tenant_id: row.tenant_id.to_string(),
+                username: row.username,
+                name: row.name,
+                created_at: wire_time(row.created_at),
+                removed_at: row.removed_at.map(wire_time),
+                left: row.left,
+                grants: super::PersonGrants {
+                    takes_ownerless: row.takes_ownerless,
+                },
+            })
+            .role(row.role)
+            .build()
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ListedPeoplePage {
+    pub items: Vec<ListedPerson>,
+    pub total: u64,
+    pub next_cursor: Option<String>,
 }
 
 /// The product supplies a stable person ID; re-adding a removed person restores only their record.
@@ -345,81 +415,12 @@ fn person_update_error(error: DbErr) -> PersonError {
     }
 }
 
-pub const MAX_PEOPLE_FILTER_IDS: usize = 100;
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PeopleSort {
-    #[default]
-    Name,
-    Role,
-}
-
-impl PeopleSort {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Name => "name",
-            Self::Role => "role",
-        }
-    }
-}
-
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct PeopleListOptions {
-    #[builder(default = false)]
-    pub former: bool,
-    #[builder(default = None)]
-    pub find: Option<String>,
-    #[builder(default = None)]
-    pub role: Option<OrgRole>,
-    #[builder(default = None)]
-    pub person_ids: Option<BTreeSet<Uuid>>,
-    #[builder(default = PeopleSort::Name)]
-    pub sort: PeopleSort,
-    pub page: PageOptions,
-}
-
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct ListedPerson {
-    pub person: Person,
-    pub role: Option<String>,
-}
-
-impl From<PersonListRow> for ListedPerson {
-    fn from(row: PersonListRow) -> Self {
-        Self {
-            person: Person {
-                id: row.id.to_string(),
-                tenant_id: row.tenant_id.to_string(),
-                username: row.username,
-                name: row.name,
-                created_at: wire_time(row.created_at),
-                removed_at: row.removed_at.map(wire_time),
-                left: row.left,
-                grants: super::PersonGrants {
-                    takes_ownerless: row.takes_ownerless,
-                },
-            },
-            role: row.role,
-        }
-    }
-}
-
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct ListedPeoplePage {
-    pub items: Vec<ListedPerson>,
-    pub total: u64,
-    pub next_cursor: Option<String>,
-}
-
+/// Lists people in the caller's tenant using `role_source` (projecting `person_id` and `role`, at most one row per person).
 pub async fn list_people(
     state: &LibraryState,
     caller: &Caller,
     options: PeopleListOptions,
-    role_source: Option<SelectStatement>,
+    role_source: SelectStatement,
 ) -> Result<ListedPeoplePage, PersonError> {
     options.page.validate()?;
     if options
@@ -448,17 +449,19 @@ pub async fn list_people(
             let page = PersonRepository::builder()
                 .connection(handle.transaction())
                 .build()
-                .query_page(PeopleQuery {
-                    tenant: &caller.tenant_id,
-                    former: options.former,
-                    find: find.as_deref(),
-                    role: options.role,
-                    person_ids: options.person_ids.as_ref(),
-                    sort: options.sort,
-                    after,
-                    limit: page_size + 1,
-                    role_source,
-                })
+                .query_page(
+                    PeopleQuery::builder()
+                        .tenant(caller.tenant_id.as_str())
+                        .former(options.former)
+                        .find(find.as_deref())
+                        .role(options.role)
+                        .person_ids(options.person_ids.as_ref())
+                        .sort(options.sort)
+                        .after(after)
+                        .limit(page_size + 1)
+                        .role_source(role_source)
+                        .build(),
+                )
                 .await?;
             let mut rows = page.items;
             let more = rows.len() as u64 > page_size;
@@ -467,11 +470,11 @@ pub async fn list_people(
                 .last()
                 .filter(|_| more)
                 .map(|row| encode_people_after(&binding, options.sort, row));
-            Ok(ListedPeoplePage {
-                items: rows.into_iter().map(Into::into).collect(),
-                total: page.total,
-                next_cursor,
-            })
+            Ok(ListedPeoplePage::builder()
+                .items(rows.into_iter().map(Into::into).collect::<Vec<_>>())
+                .total(page.total)
+                .next_cursor(next_cursor)
+                .build())
         })
         .await
 }
@@ -513,10 +516,12 @@ fn decode_people_after(
         return Err(PersonError::InvalidCursor);
     };
     match sort {
-        PeopleSort::Name if !text.is_empty() => Ok(Some(PeopleAfter::Name {
-            name: text,
-            id: position.id,
-        })),
+        PeopleSort::Name if !text.is_empty() && !text.contains('\0') => {
+            Ok(Some(PeopleAfter::Name {
+                name: text,
+                id: position.id,
+            }))
+        }
         PeopleSort::Role => {
             let Some((rank, name)) = text.split_once(':') else {
                 return Err(PersonError::InvalidCursor);
@@ -527,7 +532,7 @@ fn decode_people_after(
                 "2" => 2,
                 _ => return Err(PersonError::InvalidCursor),
             };
-            if name.is_empty() {
+            if name.is_empty() || name.contains('\0') {
                 return Err(PersonError::InvalidCursor);
             }
             Ok(Some(PeopleAfter::Role {

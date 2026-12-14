@@ -1,4 +1,5 @@
 use lorebay_core::{PeopleListOptions, Person, PersonError, list_people};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::AuthState;
@@ -8,14 +9,16 @@ use crate::repository::agent::AgentRepository;
 use super::caller::VerifiedCaller;
 use super::stored::require_stored_id;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct DirectoryPerson {
     pub agents: u64,
     pub person: Person,
     pub role: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct DirectoryPage {
     pub items: Vec<DirectoryPerson>,
     pub next_cursor: Option<String>,
@@ -33,7 +36,7 @@ pub(crate) async fn list_users(
         &state.library,
         &core_caller,
         options,
-        Some(tenant_roles_select(tenant_id)),
+        tenant_roles_select(tenant_id),
     )
     .await?;
     let sponsor_ids: Vec<Uuid> = page
@@ -46,19 +49,21 @@ pub(crate) async fn list_users(
         .build()
         .sponsored_counts(tenant_id, &sponsor_ids)
         .await?;
-    let items = page
+    let items: Vec<_> = page
         .items
         .into_iter()
         .zip(sponsor_ids)
-        .map(|(item, id)| DirectoryPerson {
-            agents: counts.get(&id).copied().unwrap_or(0),
-            person: item.person,
-            role: item.role,
+        .map(|(item, id)| {
+            DirectoryPerson::builder()
+                .agents(counts.get(&id).copied().unwrap_or(0))
+                .person(item.person)
+                .role(item.role)
+                .build()
         })
         .collect();
-    Ok(DirectoryPage {
-        items,
-        next_cursor: page.next_cursor,
-        total: page.total,
-    })
+    Ok(DirectoryPage::builder()
+        .items(items)
+        .next_cursor(page.next_cursor)
+        .total(page.total)
+        .build())
 }

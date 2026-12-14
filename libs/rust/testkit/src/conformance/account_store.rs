@@ -1502,6 +1502,21 @@ macro_rules! __identity_account_support {
                     roster,
                     json!({"items": expected, "total": expected.len(), "next_cursor": null})
                 );
+                if HOSTED {
+                    let email = profile["email"].as_str().context("hosted profile email")?;
+                    let by_email = response_json(
+                        self.request(
+                            Method::GET,
+                            &format!("/namespaces/{OFFERED_ORG}/people?find={email}"),
+                            Value::Null,
+                            Some(&session.bearer),
+                        )
+                        .await?,
+                        StatusCode::OK,
+                    )
+                    .await?;
+                    assert_eq!(by_email, json!({"items": [], "total": 0, "next_cursor": null}));
+                }
                 Ok(())
             }
 

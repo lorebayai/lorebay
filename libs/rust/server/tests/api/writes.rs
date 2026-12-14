@@ -912,7 +912,7 @@ async fn assert_restored_cleanup_replay_and_stale_actor(
     .await;
 
     assert_stale_actor_refused(&router, callers, ids, &fresh_bob).await;
-    assert_self_leave(&router, callers.carol, &ids["carol"]).await;
+    assert_self_leave(&router, callers.alice, callers.carol, &ids["carol"]).await;
 }
 
 async fn assert_stale_actor_refused(
@@ -1007,7 +1007,7 @@ async fn assert_paused_patches_refused_after_removal(
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-async fn assert_self_leave(router: &Router, carol: &str, carol_id: &str) {
+async fn assert_self_leave(router: &Router, alice: &str, carol: &str, carol_id: &str) {
     let carol_path = format!("/api/v1/namespaces/team/people/{carol_id}");
     let left = expect_json(
         router,
@@ -1030,6 +1030,38 @@ async fn assert_self_leave(router: &Router, carol: &str, carol_id: &str) {
         .0,
         StatusCode::UNAUTHORIZED
     );
+    let omitted = expect_json(
+        router,
+        (
+            Method::GET,
+            &format!("/api/v1/namespaces/team/people?person_id={carol_id}"),
+        ),
+        None,
+        (Some(alice), None),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(omitted["total"], 0);
+    assert_eq!(omitted["items"], json!([]));
+    let former = expect_json(
+        router,
+        (
+            Method::GET,
+            &format!("/api/v1/namespaces/team/people?former=true&person_id={carol_id}"),
+        ),
+        None,
+        (Some(alice), None),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(former["total"], 1);
+    assert_eq!(former["next_cursor"], Value::Null);
+    let items = former["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["id"], carol_id);
+    assert_eq!(items[0]["username"], "carol");
+    assert!(items[0]["removed_at"].as_str().is_some());
+    assert_eq!(items[0]["left"], true);
 }
 
 #[tokio::test]

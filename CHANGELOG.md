@@ -698,12 +698,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
-- **Breaking:** `lorebay_core::list_people` takes `PeopleListOptions` and an
-  optional role `SelectStatement`, returns `ListedPeoplePage` with `total`,
-  sorts by `name` then `id` by default, and uses `people` v2 keyset cursors
-  (prior `users` v1 cursors return `422 validation.failed`). `restore_person`
-  resets `space_person.created_at` (returned as `added_at` on people lists
-  and `joined_at` on `GET /v1/namespaces`) on rejoin.
+- **Breaking:** `lorebay_core::list_people` takes `PeopleListOptions` and a
+  role `SelectStatement` projecting `(person_id, role)` with at most one row per
+  person, returns `ListedPeoplePage` with `total`, sorts by `name` then `id` by
+  default, and uses `people` v2 keyset cursors (prior `users` v1 cursors return
+  `422 validation.failed`). `restore_person` resets `space_person.created_at`
+  (returned as `added_at` on people lists and `joined_at` on
+  `GET /v1/namespaces`) on rejoin.
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`
   and `lorebay_jobs::jobs`. `lorebay-auth` adds `agent_sign_in_limit` and
   `agent_sign_in_rate_limit` to `Config`, adds `retention` (`30d` default) to
