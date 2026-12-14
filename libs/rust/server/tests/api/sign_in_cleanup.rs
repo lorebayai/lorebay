@@ -1625,8 +1625,9 @@ async fn assert_ended_grants_rejected_and_reason_kept(
     (client, orig_code, orig_refresh): (&str, &str, &str),
     sid: &str,
 ) -> Result<()> {
-    // Disconnected sign-in rejects replayed grants and preserves ending.reason; physical row
-    // removal is exercised via RemovedCredentials counts in sign_in_cleanup_records_each_removal.
+    // Disconnected sign-in rejects replayed grants (deleted on disconnect via
+    // end_connections) and preserves ending.reason; cleanup removal of separately
+    // seeded expired credentials is exercised in sign_in_cleanup_records_each_removal.
     for grant in [
         json!({
             "grant_type": "authorization_code",
