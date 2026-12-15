@@ -22,7 +22,7 @@ use lorebay_auth::{
 use lorebay_core::{
     Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Event, EventLog, EventWake,
     FactName, Hint, LibraryInterfaces, LibrarySettings, LibraryState, LiveMessage, NewSpace,
-    NewTenant, TenantDetails, TenantKind, TenantSlug, WriteRecord, create_space, create_tenant,
+    NewTenant, TenantDetails, TenantKind, WriteRecord, create_space, create_tenant,
     keep_moment_facts, people_in_tenant, register_positions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
@@ -120,7 +120,13 @@ impl InboxHarness {
             accounts: Arc::default(),
         });
         let library = inbox_library(host.clone(), policy)?;
-        let input = inbox_tenant(tenant)?;
+        let input = NewTenant {
+            id: tenant.to_string(),
+            details: TenantDetails::new("Team".into(), "team".to_owned().try_into()?)?,
+            kind: TenantKind::Org,
+            creator_account_id: None,
+            creator_person_id: None,
+        };
         library
             .run_write(async |write| create_tenant(write, None, input).await)
             .await?;
@@ -490,19 +496,6 @@ impl MigratorTrait for Migrator {
         migrations.sort_by(|left, right| left.name().cmp(right.name()));
         migrations
     }
-}
-
-fn inbox_tenant(tenant: Uuid) -> Result<NewTenant> {
-    Ok(NewTenant::builder()
-        .kind(TenantKind::Org)
-        .creator_account_id(None)
-        .id(tenant.to_string())
-        .details(TenantDetails::new(
-            "Team".into(),
-            TenantSlug::try_from("team".to_owned())?,
-        )?)
-        .creator_person_id(None)
-        .build())
 }
 
 async fn open_postgres(guard: &PostgresDatabase) -> Result<TestDatabase> {
