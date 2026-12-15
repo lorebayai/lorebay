@@ -1,6 +1,6 @@
 import type { Request } from "../../../spaces/requests/request";
 
-export type DigestFrequency = "daily" | "weekly";
+type DigestFrequency = "daily" | "weekly";
 export type NotificationPreview = "request" | "digest";
 
 export type NotificationPreferences = {
@@ -14,7 +14,7 @@ export type NotificationPreferences = {
   };
 };
 
-export type PreviewAgent = {
+type PreviewAgent = {
   name: string;
   vendor: string;
   sponsor: string;

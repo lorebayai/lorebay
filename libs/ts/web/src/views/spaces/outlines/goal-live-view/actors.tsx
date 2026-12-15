@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  CanvasActorTile,
   RecordHarness,
   RecordMark,
   type RoadActor,
@@ -32,23 +31,4 @@ export function Mark({
 
 export function AgentHarness({ name }: { name: string }) {
   return <RecordHarness actor={useActor(name)} />;
-}
-
-export function AgentTile({
-  name,
-  size = 34,
-  label,
-}: {
-  name: string;
-  size?: number;
-  label?: string;
-  showHarness?: boolean;
-}) {
-  return (
-    <CanvasActorTile
-      actor={useActor(name)}
-      size={size}
-      announce={Boolean(label)}
-    />
-  );
 }

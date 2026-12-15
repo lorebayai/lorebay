@@ -5,7 +5,7 @@ import type { RequestKind } from "@lorebay/ui/request-chip";
 import type { DecisionReview } from "../../../api/decision-review";
 import type { OwnAgentApproval } from "./own-agent-approval/model";
 
-export type Section = "goals" | "tasks" | "knowledge";
+type Section = "goals" | "tasks" | "knowledge";
 export type Target = {
   spaceId: string;
   section: Section;

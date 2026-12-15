@@ -27,10 +27,3 @@ export function organizationSettingsLinks(namespace: string) {
 export function profileExportHref() {
   return routePath("settings_export");
 }
-
-export function personalNamespaceSettingsLinks(namespace: string) {
-  return {
-    settings: routePath("namespace_settings", { namespace }),
-    exportSpaces: profileExportHref(),
-  };
-}

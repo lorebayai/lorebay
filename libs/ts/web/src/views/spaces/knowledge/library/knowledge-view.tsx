@@ -59,8 +59,6 @@ import {
 } from "./model";
 import styles from "./knowledge-view.module.css";
 
-export type { Waiting } from "./model";
-
 const readingMinWidth = 410;
 
 export interface KnowledgeViewProps extends SceneNavigation {

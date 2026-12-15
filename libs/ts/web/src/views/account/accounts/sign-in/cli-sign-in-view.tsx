@@ -18,7 +18,7 @@ import {
 } from "../sign-up/account-parts";
 import styles from "./cli-sign-in-view.module.css";
 
-export const cliCodeRefusal =
+const cliCodeRefusal =
   "That code doesn't match a waiting sign-in, or it lapsed. Run lorebay login again.";
 
 export type CliNamespace = {

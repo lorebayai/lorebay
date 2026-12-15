@@ -325,7 +325,7 @@ const crewTasks: Task[] = [
   },
 ];
 
-export const foldReviewTask: Task = {
+const foldReviewTask: Task = {
   id: "T-69",
   spaceId: "crew",
   key: "T-69",
@@ -351,7 +351,7 @@ const refundQuestion = requiredFixture(
   "Refund order question",
 );
 
-export const otherSpaceTasks = [
+const otherSpaceTasks = [
   {
     id: refunds.key,
     spaceId: refunds.space,

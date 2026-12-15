@@ -4,7 +4,7 @@ type Form = "kanban" | "shelves";
 type Place = { form: Form; key?: string; focus: boolean };
 const taskButton = "[data-task-anchor]";
 
-export function taskAnchor(form: HTMLElement | null, key: string) {
+function taskAnchor(form: HTMLElement | null, key: string) {
   return form?.querySelector<HTMLElement>(
     `${taskButton}[data-task-anchor="${CSS.escape(key)}"]`,
   );

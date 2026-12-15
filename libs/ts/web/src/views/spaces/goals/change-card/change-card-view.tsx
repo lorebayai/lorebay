@@ -34,7 +34,7 @@ import { GoalProposal } from "../../requests/waiting-on-you/review-evidence";
 import { dateLabel } from "../goal-page/goal-model";
 import css from "../decision-shell/decision-shell.module.css";
 
-export interface ProposedGoalChange {
+interface ProposedGoalChange {
   version: number;
   currentDue: string;
   due: string;

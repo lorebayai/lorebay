@@ -6,8 +6,7 @@ import type { CoverHue } from "@lorebay/ui/cover";
 import type { ProvenanceActor, ProvenanceFact } from "@lorebay/ui/byline";
 import { dateLabel, elapsedDays } from "../../goals/goal-page/goal-model";
 
-export type Hue = CoverHue;
-export type Mark = "review" | "fix" | "new";
+type Hue = CoverHue;
 
 export interface Entry {
   id: string;
@@ -233,23 +232,6 @@ export function folderNumbers(folder: Folder) {
       entries.reduce((sum, entry) => sum + (entry.dailyReads[day] ?? 0), 0),
     ),
   };
-}
-
-export function approvedLately(entries: readonly Entry[]) {
-  return entries
-    .flatMap((entry) =>
-      entry.approver && !entry.removed && !entry.proposed
-        ? [{ entry, approver: entry.approver }]
-        : [],
-    )
-    .sort((a, b) => {
-      const date = (fact: ProvenanceFact) =>
-        Date.parse(fact.isoDate ?? fact.date);
-      return (
-        date(b.approver) - date(a.approver) || compareNames(a.entry, b.entry)
-      );
-    })
-    .slice(0, 5);
 }
 
 export function mostRead(entries: readonly Entry[]) {

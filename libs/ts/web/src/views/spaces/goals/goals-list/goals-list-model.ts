@@ -40,7 +40,7 @@ export interface GoalListRequest {
   confirmation?: { revision: number; preview: GoalConfirmation };
   mayDecide?: boolean;
 }
-export interface GoalListWork {
+interface GoalListWork {
   id: string;
   title: string;
   about: string;

@@ -5,7 +5,7 @@ import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import type { Request } from "../../requests/request";
 
 export type GoalTab = "checks" | "updates" | "work" | "details";
-export type GoalDialogKind =
+type GoalDialogKind =
   | "check"
   | "change"
   | "confirm"

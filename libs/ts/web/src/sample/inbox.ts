@@ -49,7 +49,7 @@ export const spaceNames: Record<string, string> = {
 export const spaceHref = (id: string) =>
   routePath("space", { namespace: world.org.slug, space: id });
 
-export function task(key: string) {
+function task(key: string) {
   const row = required(
     world.tasks.find((entry) => entry.key === key),
     "Rowanfield record",
@@ -92,7 +92,7 @@ const goal = required(
   world.goals.find(({ key }) => key === "G-1"),
   "Rowanfield record",
 );
-export const interview = required(
+const interview = required(
   world.goals.find(({ key }) => key === "G-3"),
   "Rowanfield record",
 );
@@ -320,7 +320,7 @@ export const updateKinds: readonly UpdateKind[] = [
   "People and spaces",
   "Security",
 ];
-export function dataset(worst: boolean) {
+function dataset(worst: boolean) {
   if (!worst) return requests;
   return requests.map((request, index) =>
     index === 0
@@ -1052,68 +1052,6 @@ export function activityTime(minutes: number) {
   };
 }
 
-export const inboxStates = {
-  default: "Waiting on you",
-  held: "Held pick",
-  lost: "Lost pick",
-  "resolved-elsewhere": "Resolved in place",
-  folds: "Folds · 12 questions",
-  "agent-open": "Harbor · 7 open",
-  newcomer: "Fold · not viewed",
-  busy: "Busy · 60 requests",
-  "busy-max": "Busy · 99+ requests",
-  filtered: "Waiting · filtered",
-  "no-results": "Waiting · no filter matches",
-  empty: "Nothing is waiting on you",
-  "first-run": "First run",
-  decision: "Approval",
-  "result-review": "Result review",
-  "knowledge-review": "Knowledge review",
-  "step-up": "Step-up approval",
-  refused: "Decision refused",
-  "pick-error": "Pick failed to record",
-  resolved: "Resolved today",
-  receipt: "Answer receipt",
-  "taken-back": "Taken back",
-  "not-me-effects": "Not me with effects",
-  all: "All · unread updates",
-  "all-read": "All · after Mark all read",
-  "in-your-name": "All · In your name",
-  "all-filtered": "All · filtered",
-  "all-empty": "All · Nothing here yet",
-  "lost-space": "All · lost access to a space",
-  "older-loading": "All · Older loading",
-  "older-error": "All · Older failed",
-  loading: "Loading Inbox",
-  "list-error": "Inbox failed to load",
-  "filter-error": "Filter failed to load",
-  offline: "Offline · picks held",
-  "no-access": "No Inbox access",
-  "worst-case": "Worst case",
-  "space-switcher": "Shell · space switcher",
-  search: "Shell · search by key",
-  "search-empty": "Shell · no search matches",
-  shortcuts: "Shell · shortcuts on",
-  "shortcuts-off": "Shell · shortcuts off",
-};
-
-export const requestStates = {
-  "goal-achieved": "Goal · confirm achieved",
-  "goal-offered": "Goal · offered ownership",
-  "goal-blocked": "Goal · blocked on you",
-  "ask-before": "Approval · Ask before",
-  "also-decide": "You can also decide",
-  "request-menu": "Request · more actions",
-  "hand-off": "Hand off",
-  "answer-later": "Answer later",
-  "waiting-on-people": "Waiting on people",
-  "asked-by-you": "Asked by you",
-  "read-only": "Read-only space",
-  "search-names": "Shell · search by name",
-};
-
-export const inboxStateMenu = { ...inboxStates, ...requestStates };
-
 export function inboxPreset(state: string) {
   const all = [
     "all",
@@ -1183,10 +1121,6 @@ export function inboxPreset(state: string) {
   ].includes(state);
 
   return { all, target, receipt, hasPane };
-}
-
-export function countLabel(count: number) {
-  return count > 99 ? "99+" : String(count);
 }
 
 const launchGoal = required(
@@ -1259,7 +1193,61 @@ export const askedByYou: readonly PeopleRequest[] = [
   },
 ];
 
-type BaseInboxState = keyof typeof inboxStateMenu;
+type BaseInboxState =
+  | "default"
+  | "held"
+  | "lost"
+  | "resolved-elsewhere"
+  | "folds"
+  | "agent-open"
+  | "newcomer"
+  | "busy"
+  | "busy-max"
+  | "filtered"
+  | "no-results"
+  | "empty"
+  | "first-run"
+  | "decision"
+  | "result-review"
+  | "knowledge-review"
+  | "step-up"
+  | "refused"
+  | "pick-error"
+  | "resolved"
+  | "receipt"
+  | "taken-back"
+  | "not-me-effects"
+  | "all"
+  | "all-read"
+  | "in-your-name"
+  | "all-filtered"
+  | "all-empty"
+  | "lost-space"
+  | "older-loading"
+  | "older-error"
+  | "loading"
+  | "list-error"
+  | "filter-error"
+  | "offline"
+  | "no-access"
+  | "worst-case"
+  | "space-switcher"
+  | "search"
+  | "search-empty"
+  | "shortcuts"
+  | "shortcuts-off"
+  | "goal-achieved"
+  | "goal-offered"
+  | "goal-blocked"
+  | "ask-before"
+  | "also-decide"
+  | "request-menu"
+  | "hand-off"
+  | "answer-later"
+  | "waiting-on-people"
+  | "asked-by-you"
+  | "read-only"
+  | "search-names";
 type DecisionStory = {
   base: BaseInboxState;
   reason?: number;
@@ -1284,7 +1272,7 @@ const changeOutcomes = (mixed: boolean, declined = false): Settled =>
     ]),
   );
 
-export const decisionStories = {
+const decisionStories = {
   "writing-answer": { base: "default", write: true },
   "written-answer": {
     base: "default",

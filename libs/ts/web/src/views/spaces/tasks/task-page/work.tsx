@@ -9,11 +9,7 @@ import { Mark, Named } from "./frame";
 import { Headline } from "./tabs";
 import type { TaskView } from "./use-task";
 
-export type {
-  FileComment,
-  ReviewReading,
-  ReadingNote,
-} from "@lorebay/ui/result-reader";
+export type { FileComment, ReviewReading } from "@lorebay/ui/result-reader";
 
 type WorkProps = Pick<
   ResultReaderProps,

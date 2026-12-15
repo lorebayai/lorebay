@@ -23,11 +23,7 @@ import {
 } from "./personal-settings-links";
 import { sampleBases } from "./ways-in";
 
-export {
-  organizationSettingsLinks,
-  personalSettingsLinks,
-  personalNamespaceSettingsLinks,
-} from "./personal-settings-links";
+export { personalSettingsLinks } from "./personal-settings-links";
 export const rowanfieldSettingsLinks = organizationSettingsLinks(
   world.org.slug,
 );

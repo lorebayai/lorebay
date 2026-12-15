@@ -45,7 +45,7 @@ const taskPreview = {
   href: taskAddress({ space: crew.id, key: "T-29" }),
 };
 const previewSource = "Rowanfield · Crew launch preview\n";
-export const hiddenMessage =
+const hiddenMessage =
   "Internal review copy. Check answers 4 and 9 against the plan sheet before support uses them.";
 
 export function fileHref(name: string, taskKey: string) {

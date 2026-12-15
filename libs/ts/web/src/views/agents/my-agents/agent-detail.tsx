@@ -50,7 +50,7 @@ export const statusTones: Partial<Record<Status, AgentStatusTone>> = {
   Failed: "failed",
 };
 
-export function AgentWorkLink({
+function AgentWorkLink({
   task,
   line,
   navigation,
@@ -82,7 +82,7 @@ export function AgentWorkLink({
   );
 }
 
-export function AgentWrites({
+function AgentWrites({
   activity,
   expanded = false,
 }: {

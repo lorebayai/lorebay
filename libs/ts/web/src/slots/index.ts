@@ -53,15 +53,8 @@ export interface AddPeopleForm {
 }
 
 /** The kind choices of the Inbox's All tab, as `list_inbox` takes them. */
-export const inboxKindChoices = [
-  "requests",
-  "results_and_tasks",
-  "goals",
-  "people_and_spaces",
-  "security",
-] as const;
-
-export type InboxKindChoice = (typeof inboxKindChoices)[number];
+export type InboxKindChoice =
+  "requests" | "results_and_tasks" | "goals" | "people_and_spaces" | "security";
 
 /** A host's label for the one kind choice its own updates file under. */
 export interface NotificationGroup {

@@ -23,7 +23,7 @@ type PinResult = { removed?: RemovedPin } | { refusal: string };
 type CheckRecord = (record: PinRecord) => string | undefined;
 type SpacePinSeed = { pins: readonly SavedPin[]; adopt?: () => void };
 
-export const homeFull = "Home holds up to 100 pins. Unpin one to pin another.";
+const homeFull = "Home holds up to 100 pins. Unpin one to pin another.";
 
 const cannotRead = "You can no longer open this record.";
 const cannotWrite =

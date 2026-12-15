@@ -111,7 +111,7 @@ export function currentPersonalSpace(
   };
 }
 
-export function personalSpaceAccess(
+function personalSpaceAccess(
   session: StorySession,
   actorId: string,
   availability: SpaceAccess["availability"],

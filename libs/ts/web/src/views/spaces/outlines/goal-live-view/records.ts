@@ -218,15 +218,3 @@ export function siblings(
 export function checkOf(scene: Scene, id?: string): Check | undefined {
   return scene.checks.find((check) => check.id === id);
 }
-
-export const progressOf = ({ done, live, planned, failed = 0 }: Milestone) =>
-  done + live + planned + failed;
-
-/** The one thing ahead that a person has to do, said before it happens. */
-export function needLine(scene: Scene): string {
-  const step = scene.steps.find(({ needs }) => needs);
-  if (!step) return "Nothing needs you yet";
-  return step.needs === scene.reader
-    ? "One needs you"
-    : step.line.replace("Will need", "One needs");
-}

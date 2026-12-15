@@ -67,7 +67,6 @@ import type {
   FileViewRecord,
 } from "../views/spaces/files/file-view/file-record";
 import { useFileSession, type FileSession } from "./space-file-session";
-export { useFileSession } from "./space-file-session";
 import { SampleAppFrame } from "./frame-search";
 import { world } from "@lorebay/ui/story-data";
 import { useContext, useLayoutEffect, useState } from "react";

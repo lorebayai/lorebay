@@ -195,7 +195,6 @@ function ArrivalLog({
 export type {
   TaskLiveAddress,
   TaskLiveScene,
-  TaskLiveSelection,
   TaskLiveViewProps,
 } from "./model";
 

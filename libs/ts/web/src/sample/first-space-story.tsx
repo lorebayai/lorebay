@@ -20,7 +20,7 @@ import { mountedStoryFrame } from "./frame-search";
 import { SpaceStoryLinks } from "./space-story-route";
 import styles from "./first-space-story.module.css";
 
-export function FirstSpaceContent({
+function FirstSpaceContent({
   target,
   namespace,
   phone,

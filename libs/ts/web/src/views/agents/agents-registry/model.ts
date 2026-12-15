@@ -81,7 +81,7 @@ export function agentRegistryStatus(status: AgentStatus) {
   return statusLabels[status];
 }
 
-export function registryVendor({ vendor }: RegistryAgentRecord) {
+function registryVendor({ vendor }: RegistryAgentRecord) {
   return vendor.code ? `code:${vendor.code}` : `name:${vendor.name}`;
 }
 

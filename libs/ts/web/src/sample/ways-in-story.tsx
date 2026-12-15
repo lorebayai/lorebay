@@ -68,7 +68,7 @@ import {
 } from "./ways-in";
 import styles from "./ways-in-story.module.css";
 
-export type WaysInHandoff = {
+type WaysInHandoff = {
   kind: "link";
   entry: AccountEntry;
   fixture: WaysInFixture;
@@ -76,7 +76,7 @@ export type WaysInHandoff = {
   name?: string;
 };
 
-export type WaysInHandoffActions = {
+type WaysInHandoffActions = {
   signIn: (entry: AccountEntry) => void;
   signUp: (entry: AccountEntry) => void;
   openInbox: () => void;

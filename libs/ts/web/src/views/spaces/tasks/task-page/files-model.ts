@@ -7,8 +7,8 @@ import {
 } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../capabilities";
 
-export type FileGroup = "review" | "support" | "links";
-export type FileMark = "Checked" | "Returned" | "Accepted";
+type FileGroup = "review" | "support" | "links";
+type FileMark = "Checked" | "Returned" | "Accepted";
 export type FileRecord = {
   id: string;
   spaceId: string;

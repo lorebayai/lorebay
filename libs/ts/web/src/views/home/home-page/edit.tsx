@@ -27,7 +27,7 @@ import css from "./edit.module.css";
 import { balance, widgetLanes } from "./layout";
 import { homeWidgetLimit } from "./model";
 
-export type Size = "S" | "M" | "L";
+type Size = "S" | "M" | "L";
 export type LayoutItem = {
   id: string;
   kind: string;

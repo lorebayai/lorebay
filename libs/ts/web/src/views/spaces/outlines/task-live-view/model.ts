@@ -82,7 +82,7 @@ export interface TaskLiveQuestion {
   amount?: string;
 }
 
-export interface TaskLiveProposal {
+interface TaskLiveProposal {
   id: string;
   knowledge?: BoundKnowledgeReview;
   targetHref?: string;
@@ -130,7 +130,7 @@ type SuggestionIdentity = {
   anchor: { id: string; revision: number };
 };
 
-export type SuggestionWithdrawal = SuggestionIdentity & { authorId: string };
+type SuggestionWithdrawal = SuggestionIdentity & { authorId: string };
 
 export interface TaskLiveAnswer {
   subject: QuestionBinding;
@@ -160,7 +160,7 @@ export interface TaskLiveSuggestion extends SuggestionIdentity {
   }[];
 }
 
-export type TaskLiveNotice = {
+type TaskLiveNotice = {
   kind:
     | "archived"
     | "moved"
