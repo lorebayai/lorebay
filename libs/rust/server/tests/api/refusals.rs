@@ -404,10 +404,7 @@ async fn duplicate_job_fails_startup_with_its_key() {
         .build()
         .await
         .unwrap_err();
-    assert!(
-        matches!(error.downcast_ref::<ServerError>(), Some(ServerError::DuplicateJob { key: found }) if found == &key)
-    );
-    assert!(error.to_string().contains(&key));
+    assert_eq!(error.to_string(), format!("duplicate job {key}"));
     assert!(!fixture.config.data_directory.exists());
     fixture.close().await;
 }

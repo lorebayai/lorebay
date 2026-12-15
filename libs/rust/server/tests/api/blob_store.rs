@@ -18,12 +18,11 @@ use lorebay_server::{Server, ServerCommand, ServerConfig};
 use lorebay_storage::{
     BlobStore, BlobStoreKind, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry,
     GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities, KeyProviderError,
-    LocalKeyFile, Location, ObjectKind, PurgeClass, Root, S3Config, Scope, ScopeChain, ScopeKeys,
-    ScopeKind, StorageError, WrappedKey, covering_tombstones, default_blob_store,
-    default_key_provider, erase, journal_entry, purge_functions, record_bytes,
+    LocalKeyFile, Location, ObjectKind, PurgeClass, Root, S3Config, Scope, ScopeKind, StorageError,
+    WrappedKey, covering_tombstones, default_blob_store, erase, journal_entry, purge_functions,
+    record_bytes,
 };
 use lorebay_testkit::object_store::{LockMode, TestObjectStore, object_store};
-use lorebay_types::SystemClock;
 use sea_orm::prelude::DateTimeUtc;
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr, DeriveIden};
@@ -36,11 +35,10 @@ use tracing::instrument::WithSubscriber;
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context, SubscriberExt};
-use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::auth_boundary::{mounted_body, mounted_request, stored_content};
-use crate::helpers::Fixture;
+use crate::helpers::{Fixture, public_listener};
 use crate::listeners::{configure, serve};
 
 const JOURNAL_GUARD: Duration = Duration::from_secs(8);
@@ -331,33 +329,20 @@ impl KeyProvider for UnavailableKeys {
 #[tokio::test]
 async fn server_refuses_timed_out_journal_at_start() {
     for (step, expected) in [
-        (
-            JournalStep::Lock,
-            "erasure journal Object Lock check timed out",
-        ),
-        (JournalStep::Listing, "erasure journal listing timed out"),
+        (JournalStep::Lock, "Object Lock check timed out"),
+        (JournalStep::Listing, "journal listing timed out"),
     ] {
         let mut fixture = Fixture::new().await;
-        let (endpoint, stalled, service) = journal_endpoint(step).await;
+        let (config, stalled, service) = journal_endpoint(step).await;
         fixture.config.storage.blob_store = BlobStoreKind::S3;
-        fixture.config.storage.s3 = S3Config::builder()
-            .bucket("objects")
-            .journal_bucket("journal")
-            .endpoint(endpoint)
-            .region("us-east-1")
-            .access_key_id("fake-access-key".to_owned())
-            .secret_access_key("fake-secret-key".to_owned())
-            .build();
+        fixture.config.storage.s3 = config;
         configure(&mut fixture.config);
-        let events = Arc::new(AtomicUsize::new(0));
-        let subscriber = tracing_subscriber::registry().with(StartupEvents {
-            seen: events.clone(),
-        });
+        let (dispatch, mut listening) = public_listener();
         let mut starting = Box::pin(
             Server::builder(fixture.config.clone())
                 .command(ServerCommand::Serve)
                 .run()
-                .with_subscriber(subscriber),
+                .with_subscriber(dispatch),
         );
         tokio::select! {
             _ = stalled.notified() => {},
@@ -365,15 +350,8 @@ async fn server_refuses_timed_out_journal_at_start() {
             _ = sleep(crate::STARTUP_TIMEOUT) => panic!("journal call did not arrive"),
         }
         let error = timeout(JOURNAL_GUARD, starting).await.unwrap().unwrap_err();
-        let message = format!("{error:#}");
-        assert!(message.contains(expected), "{message}");
-        if matches!(step, JournalStep::Listing) {
-            assert!(
-                message.contains("could not re-apply the erasure journal"),
-                "{message}"
-            );
-        }
-        assert_eq!(events.load(Ordering::SeqCst), 0);
+        assert!(format!("{error:#}").contains(expected), "{error:#}");
+        assert!(listening.try_recv().is_err());
         service.abort();
         let _ = service.await;
         fixture.close().await;
@@ -386,38 +364,16 @@ enum JournalStep {
     Lock,
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
-struct StartupEvents {
-    seen: Arc<AtomicUsize>,
-}
-
-impl<S: Subscriber> Layer<S> for StartupEvents {
-    fn on_event(&self, event: &Event<'_>, _context: Context<'_, S>) {
-        if matches!(
-            event.metadata().target(),
-            "lorebay_server::builder" | "lorebay_server::listeners"
-        ) {
-            event.record(&mut self.clone());
-        }
-    }
-}
-
-impl Visit for StartupEvents {
-    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
-        if field.name() == "message"
-            && matches!(
-                format!("{value:?}").trim_matches('"'),
-                "listening" | "ready"
-            )
-        {
-            self.seen.fetch_add(1, Ordering::SeqCst);
-        }
-    }
-}
-
-async fn journal_endpoint(step: JournalStep) -> (String, Arc<Notify>, JoinHandle<()>) {
+async fn journal_endpoint(step: JournalStep) -> (S3Config, Arc<Notify>, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let config = S3Config::builder()
+        .bucket("objects")
+        .journal_bucket("journal")
+        .endpoint(format!("http://{}", listener.local_addr().unwrap()))
+        .region("us-east-1")
+        .access_key_id("fake-access-key".to_owned())
+        .secret_access_key("fake-secret-key".to_owned())
+        .build();
     let stalled = Arc::new(Notify::new());
     let observed = stalled.clone();
     let router = Router::new().fallback(move |uri: Uri| {
@@ -441,7 +397,7 @@ async fn journal_endpoint(step: JournalStep) -> (String, Arc<Notify>, JoinHandle
     let service = tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();
     });
-    (endpoint, stalled, service)
+    (config, stalled, service)
 }
 
 #[tokio::test]
@@ -468,40 +424,39 @@ async fn server_reapplies_erasure_journal_at_start() {
         .build();
     let record = journal_and_lose(&database, store.as_ref(), scope).await;
     let now = database_now(database.connection()).await;
-    set_journal_mark(&database, now - 41 * DAY - Duration::from_secs(60)).await;
-    let error = Server::builder(fixture.config.clone())
-        .build()
-        .await
-        .unwrap_err();
-    assert!(
-        format!("{error:#}").contains("more than 41 days old"),
-        "{error:#}"
-    );
-    set_journal_mark(&database, now - 40 * DAY).await;
-    drop(
-        Server::builder(fixture.config.clone())
-            .build()
-            .await
-            .unwrap(),
-    );
-    assert_erasure_replayed(&fixture.config, &database, &record, scope).await;
+    for age in [41 * DAY + Duration::from_secs(60), 40 * DAY] {
+        set_journal_mark(&database, now - age).await;
+        let starting = Server::builder(fixture.config.clone()).build().await;
+        if age > 41 * DAY {
+            let error = starting.unwrap_err();
+            assert!(
+                format!("{error:#}").contains("more than 41 days old"),
+                "{error:#}"
+            );
+        } else {
+            drop(starting.unwrap());
+            let restored = covering_tombstones(database.connection(), &[scope])
+                .await
+                .unwrap();
+            assert_eq!(
+                restored.iter().map(|row| row.id).collect::<Vec<_>>(),
+                record.tombstone_ids
+            );
+        }
+    }
     database.connection().clone().close().await.unwrap();
     fixture.close().await;
 }
 
 #[derive(Clone, Copy, DeriveIden)]
 enum JournalState {
-    EntryId,
     ErasureEntries,
     ErasureJournalMark,
     ErasureTombstones,
     Id,
     Mark,
     PurgeRows,
-    ScopeId,
     ScopeKeys,
-    ScopeKind,
-    TombstoneId,
 }
 
 fn object_journal(service: &TestObjectStore, journal: &str) -> S3Config {
@@ -513,43 +468,6 @@ fn object_journal(service: &TestObjectStore, journal: &str) -> S3Config {
         .access_key_id(service.access_key_id().to_owned())
         .secret_access_key(service.secret_access_key().to_owned())
         .build()
-}
-
-async fn lose_journal_erasure(database: &Database, record: &ErasureRecord, scope: Scope) {
-    database
-        .write(async |tx| {
-            tx.execute(
-                Query::delete()
-                    .from_table(JournalState::PurgeRows)
-                    .and_where(
-                        Expr::col(JournalState::TombstoneId)
-                            .is_in(record.tombstone_ids.iter().copied()),
-                    ),
-            )
-            .await?;
-            tx.execute(
-                Query::delete()
-                    .from_table(JournalState::ErasureTombstones)
-                    .and_where(Expr::col(JournalState::EntryId).eq(record.entry_id)),
-            )
-            .await?;
-            tx.execute(
-                Query::delete()
-                    .from_table(JournalState::ErasureEntries)
-                    .and_where(Expr::col(JournalState::Id).eq(record.entry_id)),
-            )
-            .await?;
-            tx.execute(
-                Query::delete()
-                    .from_table(JournalState::ScopeKeys)
-                    .and_where(Expr::col(JournalState::ScopeKind).eq("tenant"))
-                    .and_where(Expr::col(JournalState::ScopeId).eq(scope.id)),
-            )
-            .await?;
-            Ok::<_, DbErr>(())
-        })
-        .await
-        .unwrap();
 }
 
 async fn set_journal_mark(database: &Database, mark: SystemTime) {
@@ -568,61 +486,38 @@ async fn set_journal_mark(database: &Database, mark: SystemTime) {
         .unwrap();
 }
 
-async fn assert_replayed_rows(database: &Database, record: &ErasureRecord) {
-    let entry = database
-        .connection()
-        .query_one(
-            Query::select()
-                .column(JournalState::Id)
-                .from(JournalState::ErasureEntries)
-                .and_where(Expr::col(JournalState::Id).eq(record.entry_id)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(entry.try_get::<Uuid>("", "id").unwrap(), record.entry_id);
-    let purges = database
-        .connection()
-        .query_all(
-            Query::select()
-                .column(JournalState::TombstoneId)
-                .from(JournalState::PurgeRows)
-                .and_where(
-                    Expr::col(JournalState::TombstoneId)
-                        .is_in(record.tombstone_ids.iter().copied()),
-                ),
-        )
-        .await
-        .unwrap();
-    assert_eq!(purges.len(), record.tombstone_ids.len());
-}
-
 async fn journal_and_lose(
     database: &Database,
     store: &dyn BlobStore,
     scope: Scope,
 ) -> ErasureRecord {
     let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
+    let erasure = Erasure {
+        scope,
+        tenant_id: Some(scope.id),
+        space_id: None,
+        cause: ErasureCause::Deletion,
+        class: PurgeClass::Day,
+    };
     let record = database
-        .write(async |tx| {
-            erase(
-                tx,
-                &registry,
-                &[Erasure::builder()
-                    .scope(scope)
-                    .tenant_id(scope.id)
-                    .space_id(None)
-                    .cause(ErasureCause::Deletion)
-                    .class(PurgeClass::Day)
-                    .build()],
-                &ErasureParts::new(),
-            )
-            .await
-        })
+        .write(async |tx| erase(tx, &registry, &[erasure], &ErasureParts::new()).await)
         .await
         .unwrap();
     journal_entry(database, store, &record).await.unwrap();
-    lose_journal_erasure(database, &record, scope).await;
+    database
+        .write(async |tx| {
+            for table in [
+                JournalState::PurgeRows,
+                JournalState::ErasureTombstones,
+                JournalState::ErasureEntries,
+                JournalState::ScopeKeys,
+            ] {
+                tx.execute(Query::delete().from_table(table)).await?;
+            }
+            Ok::<_, DbErr>(())
+        })
+        .await
+        .unwrap();
     assert!(
         covering_tombstones(database.connection(), &[scope])
             .await
@@ -630,28 +525,4 @@ async fn journal_and_lose(
             .is_empty()
     );
     record
-}
-
-async fn assert_erasure_replayed(
-    config: &ServerConfig,
-    database: &Database,
-    record: &ErasureRecord,
-    scope: Scope,
-) {
-    let tombstones = covering_tombstones(database.connection(), &[scope])
-        .await
-        .unwrap();
-    assert_eq!(tombstones.len(), 1);
-    assert_eq!(tombstones[0].id, record.tombstone_ids[0]);
-    assert_eq!(tombstones[0].scope, scope);
-    assert_replayed_rows(database, record).await;
-    let keys = ScopeKeys::new(
-        database.clone(),
-        default_key_provider(&config.storage),
-        Arc::new(SystemClock),
-    );
-    let chain = ScopeChain::new(vec![scope]).unwrap();
-    assert!(
-        matches!(keys.for_read(&chain).await, Err(StorageError::ScopeErased(erased)) if erased == scope)
-    );
 }

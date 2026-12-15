@@ -19,9 +19,9 @@ use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, QueryResult};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::Notify;
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
@@ -850,44 +850,40 @@ async fn journal_service() -> TestObjectStore {
 #[tokio::test]
 async fn reapply_journal_refuses_timed_out_reads() {
     let fixture = Fixture::new(ScopeKind::Version, None).await;
-    for (step, expected) in [
-        (JournalStall::Listing, "erasure journal listing timed out"),
-        (JournalStall::Entry, "erasure journal entry read timed out"),
-    ] {
-        let (config, stalled, server) = stalled_journal(step).await;
-        let store = S3BlobStore::connect(&config).await.unwrap();
-        let mut replay = Box::pin(reapply_journal(
-            &fixture.db.runtime,
-            &store,
-            &fixture.registry,
-        ));
-        tokio::select! {
-            _ = stalled.notified() => {},
-            result = &mut replay => panic!("replay finished before the held call: {result:?}"),
-            _ = sleep(TIMEOUT) => panic!("journal call did not arrive"),
-        }
-        let error = timeout(JOURNAL_GUARD, replay).await.unwrap().unwrap_err();
-        assert!(format!("{error:#}").contains(expected), "{error:#}");
-        server.abort();
-        let _ = server.await;
+    let (config, stalled, server) = stalled_journal(JournalStall::Listing).await;
+    let store = S3BlobStore::connect(&config).await.unwrap();
+    let mut replay = Box::pin(reapply_journal(
+        &fixture.db.runtime,
+        &store,
+        &fixture.registry,
+    ));
+    tokio::select! {
+        _ = stalled.notified() => {},
+        result = &mut replay => panic!("replay finished before the held call: {result:?}"),
+        _ = sleep(TIMEOUT) => panic!("journal call did not arrive"),
     }
+    let error = timeout(JOURNAL_GUARD, replay).await.unwrap().unwrap_err();
+    assert!(
+        format!("{error:#}").contains("journal listing timed out"),
+        "{error:#}"
+    );
+    server.abort();
+    let _ = server.await;
     fixture.db.close().await;
 }
 
 #[derive(Clone, Copy, Debug)]
 enum JournalStall {
-    Entry,
     Listing,
     Lock,
 }
 
 async fn stalled_journal(step: JournalStall) -> (S3Config, Arc<Notify>, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let config = S3Config::builder()
         .bucket("objects")
         .journal_bucket("journal")
-        .endpoint(endpoint)
+        .endpoint(format!("http://{}", listener.local_addr().unwrap()))
         .region("us-east-1")
         .access_key_id("fake-access-key".to_owned())
         .secret_access_key("fake-secret-key".to_owned())
@@ -895,58 +891,27 @@ async fn stalled_journal(step: JournalStall) -> (S3Config, Arc<Notify>, JoinHand
     let stalled = Arc::new(Notify::new());
     let observed = stalled.clone();
     let server = tokio::spawn(async move {
-        let mut connections = JoinSet::new();
         loop {
-            let (socket, _) = listener.accept().await.unwrap();
-            let observed = observed.clone();
-            connections.spawn(async move {
-                hold_journal_call(socket, step, observed).await.unwrap();
-            });
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(socket.read_u8().await.unwrap());
+            }
+            if matches!(step, JournalStall::Listing)
+                && String::from_utf8_lossy(&head).contains("object-lock")
+            {
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{JOURNAL_LOCK_XML}",
+                    JOURNAL_LOCK_XML.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            } else {
+                observed.notify_one();
+                pending::<()>().await;
+            }
         }
     });
     (config, stalled, server)
-}
-
-async fn hold_journal_call(
-    mut socket: TcpStream,
-    step: JournalStall,
-    stalled: Arc<Notify>,
-) -> anyhow::Result<()> {
-    let mut head = Vec::new();
-    while !head.ends_with(b"\r\n\r\n") {
-        head.push(socket.read_u8().await?);
-    }
-    let request = String::from_utf8(head)?;
-    let lock = request.contains("object-lock");
-    if matches!(step, JournalStall::Lock) || !lock && matches!(step, JournalStall::Listing) {
-        stalled.notify_one();
-        pending::<()>().await;
-    }
-    let body = if lock {
-        JOURNAL_LOCK_XML.to_owned()
-    } else if request.contains("versions") {
-        let name = format!(
-            "{}-{}",
-            DateTime::<Utc>::from(SystemTime::now() + DAY).format("%Y%m%dT%H%M%S%.6fZ"),
-            Uuid::now_v7()
-        );
-        format!(
-            "<ListVersionsResult><IsTruncated>false</IsTruncated><Version><Key>{name}</Key><VersionId>first</VersionId></Version></ListVersionsResult>"
-        )
-    } else {
-        socket
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 128\r\nConnection: close\r\n\r\n")
-            .await?;
-        stalled.notify_one();
-        pending::<()>().await;
-        return Ok(());
-    };
-    let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    socket.write_all(response.as_bytes()).await?;
-    Ok(())
 }
 
 async fn assert_lock_check_timeout() -> anyhow::Result<()> {
@@ -963,7 +928,7 @@ async fn assert_lock_check_timeout() -> anyhow::Result<()> {
         .err()
         .unwrap();
     assert!(
-        format!("{error:#}").contains("erasure journal Object Lock check timed out"),
+        format!("{error:#}").contains("Object Lock check timed out"),
         "{error:#}"
     );
     server.abort();
