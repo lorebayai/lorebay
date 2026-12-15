@@ -201,7 +201,7 @@ pub struct WriteAsk<'a> {
 /// What a write acts on, the same for `allow` and `preview`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WriteSubject<'a> {
-    /// The account of an account write, such as the one `DeleteAccount` deletes.
+    /// The creating account for `CreateTenant`, or the subject of an account write.
     Account(Uuid),
     /// The person `RemovePerson` removes, by their person ID.
     Person(&'a str),

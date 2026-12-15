@@ -408,6 +408,8 @@ pub fn spawn_tenant(
         let input =
             TenantDetails::new("Acme".to_owned(), "acme".to_owned().try_into().unwrap()).unwrap();
         let input = NewTenant::builder()
+            .kind(TenantKind::Org)
+            .creator_account_id(None)
             .id(caller.tenant_id.clone())
             .details(input)
             .creator_person_id(caller.person_id.clone())
@@ -436,6 +438,8 @@ async fn initialize_tenant(fixture: &Fixture) {
                 write,
                 Some(&fixture.person),
                 NewTenant::builder()
+                    .kind(TenantKind::Org)
+                    .creator_account_id(None)
                     .id(fixture.person.tenant_id.clone())
                     .details(input)
                     .creator_person_id(fixture.person.person_id.clone())

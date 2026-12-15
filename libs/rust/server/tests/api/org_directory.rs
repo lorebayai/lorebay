@@ -190,6 +190,8 @@ async fn read_orgs(fixture: &Fixture) -> Result<Vec<Tenant>> {
 
 fn tenant(name: &str, slug: &str, creator: Option<String>) -> Result<NewTenant> {
     Ok(NewTenant::builder()
+        .kind(TenantKind::Org)
+        .creator_account_id(None)
         .id(Uuid::now_v7().to_string())
         .details(TenantDetails::new(
             name.into(),

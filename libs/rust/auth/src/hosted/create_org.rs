@@ -101,10 +101,27 @@ impl From<DbErr> for CreateOrgError {
 /// Creates an org with its creator as admin and, when requested, a first space, in one entry.
 /// The first space asks the configured Entitlements. The default uses the server's space creation settings.
 pub async fn create_org(state: &AuthState, org: NewOrg) -> Result<CreatedOrg, CreateOrgError> {
+    let transaction = state.database.begin_write().await?;
+    let result = state
+        .library
+        .run_write_in_transaction(&transaction, async |write| {
+            create_org_in_write(write, org).await
+        })
+        .await
+        .map(PreparedWrite::from);
+    finish_write(&state.library, transaction, result, "org creation").await
+}
+
+/// The host must call this first in its write entry and roll back the transaction on error.
+/// The result and the host's rows become durable only through `LibraryState::finish_write`.
+pub async fn create_org_in_write(
+    write: &mut Write<'_>,
+    org: NewOrg,
+) -> Result<CreatedOrg, CreateOrgError> {
     let tenant_id = primary_key();
     let person_id = primary_key();
     let caller = Caller {
-        account_id: None,
+        account_id: Some(org.creator.to_string()),
         org_role: Some(OrgRole::Admin),
         person_id: person_id.to_string(),
         agent: None,
@@ -113,15 +130,7 @@ pub async fn create_org(state: &AuthState, org: NewOrg) -> Result<CreatedOrg, Cr
         tenant_kind: TenantKind::Org,
         channel: Some(lorebay_core::ActorChannel::WebApi),
     };
-    let transaction = state.database.begin_write().await?;
-    let result = state
-        .library
-        .run_write_in_transaction(&transaction, async |write| {
-            create_org_in(write, org, &caller, tenant_id, person_id).await
-        })
-        .await
-        .map(PreparedWrite::from);
-    finish_write(&state.library, transaction, result, "org creation").await
+    create_org_in(write, org, &caller, tenant_id, person_id).await
 }
 
 async fn create_org_in(
@@ -149,6 +158,8 @@ async fn create_org_in(
         NewTenant {
             id: caller.tenant_id.clone(),
             details: org.details,
+            kind: TenantKind::Org,
+            creator_account_id: Some(org.creator),
             creator_person_id: Some(caller.person_id.clone()),
         },
     )

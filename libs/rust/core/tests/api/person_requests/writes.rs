@@ -1226,6 +1226,8 @@ async fn foreign_person(fixture: &Fixture) -> anyhow::Result<String> {
                 write,
                 None,
                 lorebay_core::NewTenant::builder()
+                    .kind(TenantKind::Org)
+                    .creator_account_id(None)
                     .id(tenant.clone())
                     .details(lorebay_core::TenantDetails::new(
                         "Other".into(),

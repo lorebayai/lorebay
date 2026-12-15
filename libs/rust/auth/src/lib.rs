@@ -27,7 +27,8 @@ pub use domain::{
 
 pub use hosted::{
     AddOrgPersonError, CreateOrgError, CreatedOrg, InviteOrgPersonError, NewOrg,
-    OrgPersonInvitation, OrgPersonJoin, add_org_person, create_org, invite_org_person,
+    OrgPersonInvitation, OrgPersonJoin, add_org_person, create_org, create_org_in_write,
+    invite_org_person,
 };
 pub use inbound::*;
 pub use jobs::*;

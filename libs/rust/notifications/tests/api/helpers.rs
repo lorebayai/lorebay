@@ -120,20 +120,9 @@ impl InboxHarness {
             accounts: Arc::default(),
         });
         let library = inbox_library(host.clone(), policy)?;
-        let details = TenantDetails::new("Team".into(), TenantSlug::try_from("team".to_owned())?)?;
+        let input = inbox_tenant(tenant)?;
         library
-            .run_write(async |write| {
-                create_tenant(
-                    write,
-                    None,
-                    NewTenant::builder()
-                        .id(tenant.to_string())
-                        .details(details)
-                        .creator_person_id(None)
-                        .build(),
-                )
-                .await
-            })
+            .run_write(async |write| create_tenant(write, None, input).await)
             .await?;
         let hash = hash_password("test-password")?;
         let users = ["alice", "bob"].map(|username| {
@@ -501,6 +490,19 @@ impl MigratorTrait for Migrator {
         migrations.sort_by(|left, right| left.name().cmp(right.name()));
         migrations
     }
+}
+
+fn inbox_tenant(tenant: Uuid) -> Result<NewTenant> {
+    Ok(NewTenant::builder()
+        .kind(TenantKind::Org)
+        .creator_account_id(None)
+        .id(tenant.to_string())
+        .details(TenantDetails::new(
+            "Team".into(),
+            TenantSlug::try_from("team".to_owned())?,
+        )?)
+        .creator_person_id(None)
+        .build())
 }
 
 async fn open_postgres(guard: &PostgresDatabase) -> Result<TestDatabase> {

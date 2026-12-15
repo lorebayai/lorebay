@@ -1107,6 +1107,8 @@ async fn create_secondary_org(auth: &AuthState, slug: &str) -> Result<String> {
                 write,
                 None,
                 NewTenant::builder()
+                    .kind(TenantKind::Org)
+                    .creator_account_id(None)
                     .id(tenant_id.clone())
                     .details(details)
                     .creator_person_id(None)

@@ -91,6 +91,8 @@ impl ConfigOrg {
         match tenants.as_slice() {
             [] => {
                 let input = NewTenant::builder()
+                    .kind(TenantKind::Org)
+                    .creator_account_id(None)
                     .id(Uuid::now_v7().to_string())
                     .details(input)
                     .creator_person_id(None)

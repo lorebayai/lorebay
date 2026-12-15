@@ -17,9 +17,9 @@ use chrono::{DateTime, Utc};
 use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy,
     ChangeConsumer, Event, NewSpace, PageOptions, SpaceJoinPrompt, SpaceRole,
-    WaitingRequestFilters, WriteOperation, create_space_as_owner, get_space_join_prompt,
-    list_waiting_requests, read_person_request_by_id, read_space, remove_person,
-    rotate_space_join_code,
+    WaitingRequestFilters, WriteOperation, WriteSubject, create_space_as_owner,
+    get_space_join_prompt, list_waiting_requests, read_person_request_by_id, read_space,
+    remove_person, rotate_space_join_code,
 };
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_types::Secret;
@@ -37,6 +37,14 @@ use super::helpers::{
     wait_for_events, with_database,
 };
 use super::tokens::{exchange_code_response, token_caller};
+
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct CreateRoleObserver {
+    pub role: Arc<Mutex<Option<Option<lorebay_core::OrgRole>>>>,
+    #[builder(default = None)]
+    pub creator: Option<Uuid>,
+}
 
 #[tokio::test]
 #[expect(
@@ -1976,8 +1984,14 @@ async fn assert_agent_space_creation_and_locks(
     assert!(spaces.items.iter().all(|s| s.name != "Stale admin space"));
 
     let observed_role = Arc::new(Mutex::new(None));
-    let entitled_auth =
-        harness.with_entitlements(auth, Arc::new(CreateRoleObserver(observed_role.clone())))?;
+    let entitled_auth = harness.with_entitlements(
+        auth,
+        Arc::new(
+            CreateRoleObserver::builder()
+                .role(observed_role.clone())
+                .build(),
+        ),
+    )?;
     let (created, fresh_caller) = lorebay_auth::create_space_for_agent(
         &entitled_auth,
         &bob_admin_agent,
@@ -4963,19 +4977,23 @@ async fn activity_cleanup_races(
     Ok(())
 }
 
-#[derive(Clone, Debug, Default)]
-struct CreateRoleObserver(Arc<Mutex<Option<Option<lorebay_core::OrgRole>>>>);
-
 impl lorebay_core::Entitlements for CreateRoleObserver {
     fn allow<'a>(
         &'a self,
         _transaction: &'a sea_orm::DatabaseTransaction,
         ask: &'a lorebay_core::WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        if ask.operation == WriteOperation::CreateSpace {
-            *self.0.lock().unwrap_or_else(PoisonError::into_inner) =
-                Some(ask.caller.and_then(|caller| caller.org_role));
+        if let Some(creator) = self.creator {
+            assert_eq!(ask.subject, Some(WriteSubject::Account(creator)));
+            assert_eq!(ask.space_id, None);
+            assert!(
+                ask.caller
+                    .is_some_and(|caller| caller.account_id == Some(creator.to_string())
+                        && caller.tenant_kind == lorebay_core::TenantKind::Org)
+            );
         }
+        *self.role.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(ask.caller.and_then(|caller| caller.org_role));
         Box::pin(async { Ok(Allowance::Allowed) })
     }
 
@@ -4991,7 +5009,11 @@ impl lorebay_core::Entitlements for CreateRoleObserver {
     fn capabilities(&self) -> lorebay_core::EntitlementsCapabilities {
         lorebay_core::EntitlementsCapabilities::builder()
             .limits_shown(false)
-            .operations(&[WriteOperation::CreateSpace][..])
+            .operations(if self.creator.is_some() {
+                &[WriteOperation::CreateTenant][..]
+            } else {
+                &[WriteOperation::CreateSpace][..]
+            })
             .build()
     }
 

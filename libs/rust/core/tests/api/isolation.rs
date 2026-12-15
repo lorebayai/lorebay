@@ -89,6 +89,8 @@ pub(super) async fn other_tenant(fixture: &Fixture) -> Caller {
                 write,
                 None,
                 NewTenant::builder()
+                    .kind(TenantKind::Org)
+                    .creator_account_id(None)
                     .id(caller.tenant_id.clone())
                     .creator_person_id(None)
                     .details(

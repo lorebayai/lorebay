@@ -5,8 +5,9 @@ use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Extension, Json, Router};
 use lorebay_auth::{
-    AddOrgPersonError, AuthProblem, AuthState, CreateOrgError, InviteOrgPersonError, NewAccount,
-    NewOrg, OrgPersonInvitation, OrgRole, VerifiedCaller, create_org, invite_org_person,
+    AddOrgPersonError, AuthProblem, AuthState, CreateOrgError, CreatedOrg, InviteOrgPersonError,
+    NewAccount, NewOrg, OrgPersonInvitation, OrgRole, VerifiedCaller, create_org_in_write,
+    invite_org_person,
 };
 use lorebay_core::{PersonDetails, PersonError, TenantDetails, TenantError, TenantSlug};
 use lorebay_http::{NOT_FOUND_GENERIC, VALIDATION_FAILED, server_internal};
@@ -124,7 +125,7 @@ async fn create(
     let slug = TenantSlug::try_from(body.slug).map_err(invalid)?;
     let details = TenantDetails::new(body.name, slug).map_err(invalid)?;
     let creator = Uuid::parse_str(caller.account_id()).map_err(|_| server_internal())?;
-    let created = create_org(
+    let created = create_in_host_write(
         &auth,
         NewOrg::builder().details(details).creator(creator).build(),
     )
@@ -147,6 +148,33 @@ async fn create(
             },
         }),
     ))
+}
+
+async fn create_in_host_write(auth: &AuthState, org: NewOrg) -> Result<CreatedOrg, CreateOrgError> {
+    let transaction = auth.database.begin_write().await?;
+    let outcome = match auth
+        .library
+        .run_write_in_transaction(&transaction, async |write| {
+            create_org_in_write(write, org).await
+        })
+        .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            if let Err(cause) = transaction.rollback().await {
+                tracing::warn!(%cause, "Could not roll back org creation");
+            }
+            return Err(error);
+        }
+    };
+    auth.library
+        .finish_write(
+            transaction,
+            &outcome.records,
+            outcome.rate_limit_reservation,
+        )
+        .await?;
+    Ok(outcome.value)
 }
 
 #[utoipa::path(post, path = "/v1/ref/orgs/{org}/people", operation_id = "add_org_person", request_body = PersonBody,

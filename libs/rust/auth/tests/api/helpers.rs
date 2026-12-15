@@ -632,6 +632,8 @@ impl AuthHarness {
                     write,
                     None,
                     NewTenant::builder()
+                        .kind(TenantKind::Org)
+                        .creator_account_id(None)
                         .id(id.to_string())
                         .details(details)
                         .creator_person_id(None)
