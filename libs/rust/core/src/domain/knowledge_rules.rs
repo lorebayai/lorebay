@@ -1,19 +1,23 @@
+use lorebay_types::SortKey;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
+use super::key::{KeyKind, format_key};
 use super::knowledge::{
-    append_version, check_version, direct_space, latest, locked_entry, named_entry, next_version,
+    append_version, check_version, direct_space, display_name_or_derived, latest, locked_entry,
+    named_entry, next_version,
 };
+use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::space_access::{READ_ROLES, check_space};
 use super::stored::stored_time;
 use super::time::now_millis;
 use crate::entity::space_knowledge;
 use crate::operation::{OperationAccess, object_refs};
-use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository};
+use crate::repository::{KnowledgeRepository, KnowledgeRuleRow, KnowledgeVersionRepository};
 use crate::{
-    CallTarget, Caller, KnowledgeEntry, KnowledgeError, KnowledgeTarget, LibraryState,
-    VersionedKnowledgeTarget, Write, WriteOperation,
+    CallTarget, Caller, KnowledgeEntry, KnowledgeError, KnowledgeTarget, LibraryState, Page,
+    PageOptions, VersionedKnowledgeTarget, Write, WriteOperation,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -31,6 +35,85 @@ pub struct KnowledgeRuleChange {
     pub rules_before: RulesUsage,
     pub rules_after: RulesUsage,
     pub effect: String,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeRuleListItem {
+    pub id: String,
+    pub key: String,
+    pub path: String,
+    pub name: String,
+    pub share: u64,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeRulesPage {
+    pub usage: RulesUsage,
+    pub notice: String,
+    pub page: Page<KnowledgeRuleListItem>,
+}
+
+pub async fn list_knowledge_rules(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    options: PageOptions,
+) -> Result<KnowledgeRulesPage, KnowledgeError> {
+    options.validate()?;
+    state
+        .run_read(
+            caller,
+            "list_knowledge_rules",
+            CallTarget::Space(space),
+            async |handle| {
+                let space =
+                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+                caller.person()?;
+                let space = space.space.id.to_string();
+                let binding = cursor_binding(
+                    format!("knowledge-rules:{}:{space}", caller.tenant_id),
+                    1,
+                    caller,
+                );
+                let after = match decode_keyset(
+                    &binding,
+                    options.cursor.as_deref(),
+                    KnowledgeError::InvalidCursor,
+                )? {
+                    None => None,
+                    Some(position) => match position.sort_key {
+                        SortKey::Text(path) if !path.is_empty() => Some(path),
+                        _ => return Err(KnowledgeError::InvalidCursor),
+                    },
+                };
+                let repository = KnowledgeRepository::builder()
+                    .connection(handle.transaction())
+                    .build();
+                let mut rows = repository
+                    .rules(&space, after.as_deref(), options.page_size + 1)
+                    .await?;
+                let more = rows.len() > options.page_size as usize;
+                rows.truncate(options.page_size as usize);
+                let next_cursor = rows.last().filter(|_| more).map(|row| {
+                    encode_keyset(&binding, SortKey::Text(row.position.clone()), row.id)
+                });
+                let (count, characters) = repository.rules_usage(&space).await?;
+                Ok(KnowledgeRulesPage {
+                    usage: usage(count, characters),
+                    notice: RULES_NOTICE.to_owned(),
+                    page: Page {
+                        items: rows
+                            .into_iter()
+                            .map(listed_rule)
+                            .collect::<Result<_, _>>()?,
+                        next_cursor,
+                    },
+                })
+            },
+        )
+        .await
 }
 
 pub async fn rule_knowledge(
@@ -149,6 +232,18 @@ pub(super) async fn check_rules_limit(
 
 const RULES_LIMIT: u64 = 10_000;
 const RULES_PERCENT_CHARACTERS: u64 = RULES_LIMIT / 100;
+const RULES_NOTICE: &str = "Agents read these first. Lorebay can't force an agent to follow them.";
+
+fn listed_rule(row: KnowledgeRuleRow) -> Result<KnowledgeRuleListItem, KnowledgeError> {
+    let characters = u64::try_from(row.characters).map_err(anyhow::Error::from)?;
+    Ok(KnowledgeRuleListItem {
+        id: row.id.to_string(),
+        key: format_key(KeyKind::Knowledge, row.number),
+        name: display_name_or_derived(&row.path, row.display_name.as_deref()),
+        path: row.path,
+        share: characters.div_ceil(RULES_PERCENT_CHARACTERS),
+    })
+}
 
 async fn save_mark(
     write: &mut Write<'_>,

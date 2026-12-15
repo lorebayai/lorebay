@@ -7,7 +7,9 @@ use uuid::Uuid;
 pub(crate) use agent_approval::AgentApprovalRepository;
 pub(crate) use agent_file::{AgentFileRepository, SpaceFileAfter, SpaceFileListRequest};
 pub(crate) use checkpoint::CheckpointRepository;
-pub(crate) use knowledge::{KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository};
+pub(crate) use knowledge::{
+    KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeRuleRow,
+};
 pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionRow};
 pub(crate) use member::{MemberRecord, MemberRepository, RosterAfter, RosterQuery};
 pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};

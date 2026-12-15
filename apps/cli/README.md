@@ -39,6 +39,7 @@ cargo run -p lorebay-cli -- knowledge list deploy/ --space acme/team
 cargo run -p lorebay-cli -- knowledge show K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- knowledge history 'acme/team#K-1'
 cargo run -p lorebay-cli -- knowledge rule 'acme/team#K-1' --version 1 --rule true
+cargo run -p lorebay-cli -- knowledge rules --space acme/team --json
 cargo run -p lorebay-cli -- knowledge write deploy/staging.md --space acme/team --summary 'Staging steps' --content '# Staging'
 cargo run -p lorebay-cli -- knowledge edit K-1 --space acme/team --content-file - --version 2 < guide.md
 cargo run -p lorebay-cli -- knowledge move K-1 --space acme/team --to deploy/production.md
@@ -82,9 +83,8 @@ only the text to paste. Nothing is remembered. Agents join through HTTP/MCP,
 consent and approvals. `space rotate-join-code` leaves members connected;
 `space change --agent-ok` and `--agent-role` set future joins.
 
-Downloads use the current version and a safe response filename in the existing
-`--to` directory (the current directory by default). Only `--replace` permits
-replacing a file. Knowledge targets take paths, keys, IDs or text references;
+Downloads use the current version and a safe response filename in the existing `--to` directory (default: current).
+Only `--replace` permits replacement. Knowledge targets take paths, keys, IDs or text references;
 `--name` sets the display name; `knowledge move --to` changes the path.
 Edit, remove and Rule marks take the current `--version`; restore selects a historical one.
 Move and restore read the current version before writing; `--rule false` unmarks.

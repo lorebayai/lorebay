@@ -12,6 +12,7 @@ mod agents;
 mod audit;
 mod content;
 mod knowledge;
+mod knowledge_rules;
 mod open;
 mod pages;
 mod person_requests;

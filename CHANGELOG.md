@@ -8,6 +8,9 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- People list a space's Knowledge Rules through Core, the Web API and
+  `lorebay knowledge rules`, with each Rule's share and whole-space usage.
+  The list pages in path order and refuses agents.
 - **Breaking:** Agent file uploads scan raw text, code, JSON, CSV and PDF
   text before committing. Secrets refuse with `422 file.secret_found`, naming
   the line or PDF page; invalid UTF-8 text and unreadable or encrypted PDFs

@@ -30,7 +30,7 @@ use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
 use crate::times::{api_time, optional_time};
 
-pub(crate) use rules::{__path_rule, rule};
+pub(crate) use rules::{__path_list_rules, __path_rule, list_rules, rule};
 
 // Requests also name a target entry; the envelope allowance covers field names and metadata.
 pub(crate) const KNOWLEDGE_BODY_MAX_BYTES: usize =
@@ -812,6 +812,12 @@ pub(crate) async fn move_entry<S: WebApiState>(
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/knowledge/rules",
+            get(list_rules::<S>).fallback(async |request: Request| {
+                method_refusal(request.uri().path(), request.method(), "GET, HEAD")
+            }),
+        )
         .route(
             "/namespaces/{namespace}/spaces/{space}/knowledge",
             get(list::<S>).post(create::<S>),

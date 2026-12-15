@@ -53,6 +53,7 @@ async fn rule_knowledge_keeps_marked_versions_and_releases_capacity() {
         2
     );
     assert_rules_limit(&server, &owner, &path).await;
+    assert_rule_pages(&server, &owner, &marked, &second).await;
     let unmarked = mark(&server, &owner, &second_path, false).await;
     assert_eq!(unmarked["rules_after"]["share"], 70);
     assert_eq!(unmarked["content"], second["content"]);
@@ -60,8 +61,51 @@ async fn rule_knowledge_keeps_marked_versions_and_releases_capacity() {
     assert_eq!(historical["rule"], true);
     assert!(historical.get("rule_notice").is_none());
     assert_eq!(read(&server, &owner, &second_path).await["rule"], false);
+    let remaining = list_page(&server, &owner, &resource(&knowledge_path(), "rules"), &[]).await;
+    assert_eq!(remaining["usage"]["count"], 1);
+    assert_eq!(remaining["usage"]["share"], 70);
+    assert_eq!(remaining["items"].as_array().unwrap().len(), 1);
     assert_rule_audit(&server, &owner).await;
     server.stop().await;
+}
+
+async fn assert_rule_pages(server: &Server, owner: &Value, first: &Value, second: &Value) {
+    let path = resource(&knowledge_path(), "rules");
+    let page = list_page(server, owner, &path, &[("limit", "1")]).await;
+    assert_eq!(
+        page["usage"],
+        json!({"count":2,"share":100,"line":"2 Rules · 100% of the Rules limit · set by Lorebay"})
+    );
+    assert_eq!(
+        page["notice"],
+        "Agents read these first. Lorebay can't force an agent to follow them."
+    );
+    assert_eq!(
+        page["items"],
+        json!([{"id":first["id"],"key":first["key"],"path":first["path"],"name":first["name"],"share":70}])
+    );
+    let cursor = page["next_cursor"].as_str().unwrap();
+    let next = list_page(server, owner, &path, &[("limit", "1"), ("cursor", cursor)]).await;
+    assert_eq!(
+        next["items"],
+        json!([{"id":second["id"],"key":second["key"],"path":second["path"],"name":second["name"],"share":30}])
+    );
+    assert_eq!(next["usage"], page["usage"]);
+    assert_eq!(next["notice"], page["notice"]);
+    assert!(next["next_cursor"].is_null());
+    for (target, query) in [
+        (path.as_str(), vec![("limit", "0")]),
+        (path.as_str(), vec![("limit", "101")]),
+        (path.as_str(), vec![("cursor", "invalid")]),
+        (knowledge_path().as_str(), vec![("cursor", cursor)]),
+    ] {
+        assert_problem(
+            list_response(target, server, owner, &query).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
 }
 
 async fn assert_rule_audit(server: &Server, owner: &Value) {
@@ -238,7 +282,11 @@ async fn list_knowledge_versions_fails_when_caller_is_agent() {
     let first = seed(&server, &owner, "Guide").await;
     let agent = authorize_for(&server, &owner, "Reader").await;
     let target = by_key(&knowledge_key(1));
-    for path in [resource(&target, "history"), format!("{target}?r=1")] {
+    for path in [
+        resource(&target, "history"),
+        format!("{target}?r=1"),
+        resource(&knowledge_path(), "rules"),
+    ] {
         assert_problem(
             request(&server, &agent, Method::GET, &path, Value::Null).await,
             StatusCode::FORBIDDEN,
@@ -685,6 +733,10 @@ async fn assert_rule_permissions(server: &Server, owner: &Value, bob: &Value) {
     assert_eq!(mark(server, bob, &path, true).await["rule"], true);
     for role in ["contributor", "viewer"] {
         space_member(server, owner, Method::PATCH, role).await;
+        assert_eq!(
+            list_page(server, bob, &resource(&knowledge_path(), "rules"), &[]).await["usage"]["count"],
+            1
+        );
         assert_problem(
             request(
                 server,
@@ -1312,6 +1364,9 @@ async fn delete_knowledge_entry_hides_entry_from_agents() {
 }
 
 async fn assert_deleted_rule_notice(server: &Server, owner: &Value, deleted: &Value) {
+    let rules = list_page(server, owner, &resource(&knowledge_path(), "rules"), &[]).await;
+    assert_eq!(rules["usage"]["share"], 0);
+    assert_eq!(rules["items"], json!([]));
     assert_eq!(deleted["rule"], true);
     assert!(deleted.get("rule_notice").is_none());
     let path = by_key(deleted["key"].as_str().unwrap());
@@ -1397,6 +1452,12 @@ async fn read_knowledge_entry_fails_when_caller_is_not_in_space() {
     create_space(&server, &owner, "Team").await;
     seed(&server, &owner, "Guide").await;
     let bob = login(&server, "bob").await;
+    assert_problem(
+        list_response(&resource(&knowledge_path(), "rules"), &server, &bob, &[]).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     for method in [Method::GET, Method::PATCH, Method::DELETE] {
         let target = if method == Method::DELETE {
             format!("{}?version=1", by_key(&knowledge_key(1)))
@@ -1425,6 +1486,12 @@ async fn read_knowledge_entry_fails_when_caller_is_not_in_space() {
     .await;
     space_member(&server, &owner, Method::POST, "viewer").await;
     let viewer = authorize_for(&server, &bob, "Viewer").await;
+    let empty = list_page(&server, &bob, &resource(&knowledge_path(), "rules"), &[]).await;
+    assert_eq!(
+        empty["usage"],
+        json!({"count":0,"share":0,"line":"0 Rules · 0% of the Rules limit · set by Lorebay"})
+    );
+    assert_eq!(empty["items"], json!([]));
     assert_eq!(
         read(&server, &viewer, &by_key(&knowledge_key(1))).await["content"],
         "Content"

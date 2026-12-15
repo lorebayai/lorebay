@@ -45,7 +45,47 @@ pub(crate) struct KnowledgeListRequest<'a> {
     pub limit: u64,
 }
 
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeRuleRow {
+    pub id: Uuid,
+    pub number: i64,
+    pub path: String,
+    pub display_name: Option<String>,
+    pub position: String,
+    pub characters: i64,
+}
+
 impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
+    pub async fn rules(
+        &self,
+        space: &str,
+        after: Option<&str>,
+        limit: u64,
+    ) -> Result<Vec<KnowledgeRuleRow>, DbErr> {
+        let backend = self.connection.get_database_backend();
+        let position = collated(backend, Expr::col((Entity, Column::PathKey)));
+        let characters = Func::cust(Alias::new("length"))
+            .arg(Expr::col((VersionEntity, VersionColumn::Content)))
+            .cast_as(Alias::new("bigint"));
+        let mut query = latest_rows(space);
+        query
+            .and_where(Expr::col((Entity, Column::Rule)).eq(true))
+            .expr_as(position.clone(), "position")
+            .expr_as(characters, "characters")
+            .order_by_expr(position.clone(), Order::Asc)
+            .limit(limit);
+        if let Some(after) = after {
+            query.and_where(position.gt(after));
+        }
+        self.connection
+            .query_all(&query)
+            .await?
+            .iter()
+            .map(|row| KnowledgeRuleRow::from_query_result(row, ""))
+            .collect()
+    }
+
     pub async fn rules_usage(&self, space: &str) -> Result<(u64, u64), DbErr> {
         let characters = Func::cust(Alias::new("length"))
             .arg(Expr::col((VersionEntity, VersionColumn::Content)));
@@ -248,6 +288,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             Expr::col((KnowledgePage::Table, KnowledgePage::Position))
         };
         query
+            .column((VersionEntity, VersionColumn::Summary))
             .expr_as(position.clone(), KnowledgePage::Position)
             .order_by_expr(collated(backend, position), Order::Asc)
             .limit(request.limit);
@@ -341,7 +382,6 @@ fn latest_rows(space: &str) -> SelectStatement {
             ]
             .map(|column| (Entity, column)),
         )
-        .column((VersionEntity, VersionColumn::Summary))
         .from(Entity)
         .join(
             JoinType::InnerJoin,
