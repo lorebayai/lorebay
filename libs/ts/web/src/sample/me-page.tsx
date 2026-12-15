@@ -1,6 +1,5 @@
 import { world } from "@lorebay/ui/story-data";
 import { requestAddress } from "@lorebay/ui/widget-content";
-import type { Surface } from "../api/discovery";
 import type { NavEntry } from "../slots";
 import { ProfileView } from "../views/account/accounts/profile/profile-view";
 import type {
@@ -235,7 +234,7 @@ export function ProfileStory({
   reviewPhoneSignIn,
 }: {
   initial: ProfileScenario;
-  released?: ReadonlySet<Surface>;
+  released?: ReadonlySet<string>;
   settingsNavItems?: readonly NavEntry[];
   reviewPhoneDeletion?: boolean;
   reviewPhoneSignIn?: boolean;
@@ -627,7 +626,7 @@ export function NotificationSettingsStory({
   released,
   scenario,
 }: {
-  released?: ReadonlySet<Surface>;
+  released?: ReadonlySet<string>;
   scenario: NotificationScenario;
 }) {
   const [state, setState] = useState(scenario);

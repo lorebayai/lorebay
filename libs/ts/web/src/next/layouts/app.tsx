@@ -2,7 +2,8 @@ import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
 
-import { matchRoute } from "../../routes";
+import { isRouteId, matchRoute } from "../../routes";
+import { readPageRoutes } from "../../server/page-routes";
 import {
   readInboxDocumentRestriction,
   requestAddress,
@@ -11,7 +12,7 @@ import {
 } from "../../server/address";
 import { WebApiError } from "../../server/caller";
 import { readFrame } from "../../server/frame";
-import { isInboxScopeDenial, readInboxAccess } from "../../server/gate";
+import { gate, isInboxScopeDenial, readInboxAccess } from "../../server/gate";
 import { pageNamespace, readNamespaceResolution } from "../../server/namespace";
 import {
   AccountStoreUnreachable,
@@ -33,27 +34,32 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const path = pathname.startsWith(prefix)
     ? `/${pathname.slice(prefix.length)}`
     : pathname;
-  const inbox = matchRoute(path)?.id === "inbox";
-  const result = await readAppFrame(address, inbox, restriction).catch(
-    (error: unknown) => {
-      endSessionOnRefusal(error, address);
-      const outage =
-        error instanceof AccountStoreUnreachable ||
-        (error instanceof WebApiError &&
-          (error.kind !== "problem" ||
-            error.status >= 500 ||
-            (inbox && error.status === 429)));
-      const denied = inbox && isInboxScopeDenial(error);
-      if (restriction === "denied" && (denied || outage))
-        return { scopeDenied: true };
-      if (denied) notFound();
-      if (outage)
-        return {
-          detail: error instanceof WebApiError ? error.detail : undefined,
-        };
-      throw error;
-    },
-  );
+  const match = matchRoute(path, readPageRoutes());
+  const inbox = match?.id === "inbox";
+  const result = await readAppFrame(
+    address,
+    inbox,
+    restriction,
+    match && !isRouteId(match.id) ? match.id : undefined,
+  ).catch((error: unknown) => {
+    endSessionOnRefusal(error, address);
+    const outage =
+      error instanceof AccountStoreUnreachable ||
+      (error instanceof WebApiError &&
+        (error.kind !== "problem" ||
+          error.status >= 500 ||
+          (inbox && error.status === 429)));
+    const denied = inbox && isInboxScopeDenial(error);
+    if (restriction === "denied" && (denied || outage))
+      return { scopeDenied: true };
+    if (denied) notFound();
+    if (outage)
+      return {
+        detail: error instanceof WebApiError ? error.detail : undefined,
+      };
+    throw error;
+  });
+  if ("outside" in result) return children;
   if ("scopeDenied" in result) return <NotFoundPage />;
   if ("detail" in result)
     return (
@@ -87,7 +93,12 @@ async function readAppFrame(
   address: string,
   inbox: boolean,
   restriction: InboxDocumentRestriction | undefined,
+  hostPage?: string,
 ) {
+  if (hostPage) {
+    const access = await gate(hostPage);
+    if (access.kind === "open" && !access.viewer) return { outside: true };
+  }
   if (restriction === "unavailable") return { detail: undefined };
   if (restriction === "scope-denied") return { scopeDenied: true };
   if (!restriction && inbox) {

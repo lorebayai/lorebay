@@ -1,7 +1,7 @@
 import { host } from "@host";
 import { headers } from "next/headers";
 
-import type { Capabilities, Surface } from "../../api/discovery";
+import type { Capabilities } from "../../api/discovery";
 import { isReleased, releasedSurfaces } from "../../capabilities";
 import { routePath, routes, type RouteId } from "../../routes";
 import {
@@ -37,7 +37,7 @@ export function entryAddress(route: RouteId, next?: string): string {
 
 export function releasedEntryAddress(
   route: RouteId,
-  released: ReadonlySet<Surface>,
+  released: ReadonlySet<string>,
   next?: string,
 ) {
   if (isReleased(routes[route].surface, released))

@@ -7,6 +7,7 @@ import {
   startTransition,
   useCallback,
   useLayoutEffect,
+  useMemo,
   useOptimistic,
   useRef,
   useState,
@@ -15,9 +16,17 @@ import {
 import { z } from "zod";
 
 import { isReleased } from "../../capabilities";
+import {
+  pageNavigation,
+  pageSearchTargets,
+} from "../../routes/page-navigation";
+import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
 import {
   isRouteId,
+  createPageRoutes,
+  pageRoute,
+  type PageRouteEntry,
   matchRoute,
   routePath,
   routes,
@@ -99,14 +108,21 @@ function withinBasePath(pathname: string, basePath: string): boolean {
   return pathname === basePath || pathname.startsWith(basePath + "/");
 }
 
-function pageArea(id: RouteId | undefined, inNamespace: boolean) {
+function pageArea(
+  id: string | undefined,
+  inNamespace: boolean,
+  entry: PageRouteEntry | undefined,
+) {
+  if (entry && /^\/(?:\[namespace\]\/)?settings(?:\/|$)/u.test(entry.path))
+    return "settings";
+  if (id && !isRouteId(id)) return entry?.nav === "spaces" ? "spaces" : "host";
   if (id === "home" || id === "feed" || id === "inbox") return id;
   if (id === "my_agents" || id === "agent") return "agents";
   if (
     id?.startsWith("settings") ||
     id === "namespace_settings" ||
     id === "member" ||
-    (id && routes[id].nav === "namespace_settings")
+    entry?.nav === "namespace_settings"
   )
     return "settings";
   return inNamespace ? "spaces" : "inbox";
@@ -127,6 +143,10 @@ export default function FrameRoute({
   saveShortcuts: (on: boolean) => Promise<ActionResult>;
   children: ReactNode;
 }) {
+  const pages = useMemo(
+    () => createPageRoutes(frame.hostPages),
+    [frame.hostPages],
+  );
   const pathname = usePathname();
   const router = useRouter();
   const base = webBase.replace(/\/+$/u, "");
@@ -139,11 +159,20 @@ export default function FrameRoute({
     withinBasePath(pathname, remainingBasePath)
       ? pathname.slice(remainingBasePath.length) || "/"
       : pathname,
+    pages,
   );
-  const entry = match && routes[match.id];
+  const entry = match ? pageRoute(match.id, pages) : undefined;
   const spaceAddress =
-    match?.params.namespace && match.params.space
-      ? new URL(base + routePath("space", match.params)).href
+    match?.params.space &&
+    (match.params.namespace === undefined ||
+      match.params.namespace === namespace.slug)
+      ? new URL(
+          base +
+            routePath("space", {
+              namespace: namespace.slug,
+              space: match.params.space,
+            }),
+        ).href
       : undefined;
   const currentSpace = spaceAddress
     ? frame.spaces.find(({ href }) => href === spaceAddress)
@@ -244,13 +273,13 @@ export default function FrameRoute({
       const destination =
         target.origin === baseOrigin &&
         withinBasePath(target.pathname, basePath)
-          ? matchRoute(target.pathname.slice(basePath.length) || "/")
+          ? matchRoute(target.pathname.slice(basePath.length) || "/", pages)
           : null;
       const slug =
         destination?.params.namespace ?? target.searchParams.get("namespace");
       const withinNamespace =
         destination != null &&
-        routes[destination.id].frame === "shell" &&
+        pageRoute(destination.id, pages)?.frame === "shell" &&
         (slug === null || slug === namespace.slug);
       void pendingPost.current.then(() => {
         if (signingOut.current) return;
@@ -258,7 +287,7 @@ export default function FrameRoute({
         else window.location.assign(target.href);
       });
     },
-    [base, baseOrigin, basePath, namespace.slug, router],
+    [base, baseOrigin, basePath, namespace.slug, router, pages],
   );
 
   const countsScope = useRef<{ id: string; latest: number } | null>(null);
@@ -330,7 +359,8 @@ export default function FrameRoute({
           (scope) =>
             scope.scope !== "switcher" ||
             (match !== null &&
-              structuralSwitcherHints[match.id]?.includes(kind) === true),
+              (!isRouteId(match.id) ||
+                structuralSwitcherHints[match.id]?.includes(kind) === true)),
         );
       const refreshAfterCounts =
         accessChanged || pageShowsHint || shellMetadataHints.has(kind);
@@ -377,14 +407,83 @@ export default function FrameRoute({
     basePath,
   );
 
+  const navigation = {
+    released: frame.released,
+    restrictedTo: frame.restrictedTo,
+    permissions: namespace.permissions,
+    namespace: namespace.slug,
+    spaces: frame.spaces,
+    pageRoutes: pages,
+  };
+  const activeSpace = currentSpace ? match?.params.space : undefined;
+  const params: Readonly<Record<string, string>> = activeSpace
+    ? { namespace: namespace.slug, space: activeSpace }
+    : { namespace: namespace.slug };
+  const pageNav = pageNavigation(base, pages, navigation, params, match?.id);
+  const spacePageHrefs =
+    frame.restrictedTo == null
+      ? undefined
+      : Object.fromEntries(
+          frame.spaces.map((space) => {
+            const spaceMatch = matchRoute(
+              new URL(space.href).pathname.slice(basePath.length) || "/",
+              pages,
+            );
+            const items =
+              spaceMatch?.id === "space"
+                ? pageNavigation(
+                    base,
+                    pages,
+                    navigation,
+                    spaceMatch.params,
+                    match?.id,
+                  ).filter(({ id }) =>
+                    pageRoute(id, pages)?.path.includes("/[space]"),
+                  )
+                : [];
+            return [
+              space.id,
+              (items.find(({ current }) => current) ?? items[0])?.href,
+            ];
+          }),
+        );
+  const targets =
+    frame.hostPages.length && isReleased("search_by_name", frame.released)
+      ? pageSearchTargets(base, pages, navigation, params)
+      : undefined;
   const shell = (
     <CurrentNamespace.Provider value={draw}>
       <FrameWebBase.Provider value={base}>
         <AppFrame
           {...frame}
-          area={pageArea(match?.id, match?.params.namespace !== undefined)}
+          area={pageArea(
+            match?.id,
+            match?.params.namespace !== undefined,
+            entry,
+          )}
           spaceId={spaceId}
-          section={match ? spaceSections[match.id] : undefined}
+          section={
+            match && isRouteId(match.id) ? spaceSections[match.id] : undefined
+          }
+          pageNav={pageNav}
+          spacePageHrefs={spacePageHrefs}
+          pageRoutes={pages}
+          filteredPageSearch={targets !== undefined && targets.length > 0}
+          searchGroups={
+            targets
+              ? [{ id: "pages", label: "Pages", items: targets }]
+              : undefined
+          }
+          onSearchSelect={
+            targets
+              ? (item) => {
+                  const target = targets.find(
+                    (target) => target.id === item.id,
+                  );
+                  if (target) follow(target.href);
+                }
+              : undefined
+          }
           counts={counts}
           spaces={frame.spaces.map((space: FrameData["spaces"][number]) => ({
             ...space,
@@ -430,8 +529,10 @@ export default function FrameRoute({
     </CurrentNamespace.Provider>
   );
   return (
-    <AppNavigateScope.Provider value={follow}>
-      {shell}
-    </AppNavigateScope.Provider>
+    <PageRoutesContext.Provider value={pages}>
+      <AppNavigateScope.Provider value={follow}>
+        {shell}
+      </AppNavigateScope.Provider>
+    </PageRoutesContext.Provider>
   );
 }

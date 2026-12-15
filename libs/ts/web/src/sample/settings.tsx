@@ -1,5 +1,4 @@
 import { matchRoute, routePath, routes } from "../routes";
-import type { Surface } from "../api/discovery";
 
 import type { SettingsFrameData } from "../shell/settings-frame";
 import { FrameWebBase } from "../shell/app-frame";
@@ -57,7 +56,7 @@ export const RoutedSettingsStory = createContext<
   SettingsStoryScope | undefined
 >(undefined);
 
-export function useSettingsStoryNavigation(released?: ReadonlySet<Surface>) {
+export function useSettingsStoryNavigation(released?: ReadonlySet<string>) {
   const scope = useContext(RoutedSettingsStory);
   const routeScope = useContext(SampleRouteScope);
   const record = useSampleDestination();
@@ -127,7 +126,7 @@ function routeTitle(href: string) {
 }
 
 export function settingsStoryData(
-  released: ReadonlySet<Surface> | undefined,
+  released: ReadonlySet<string> | undefined,
   callbacks: Pick<
     SettingsFrameData,
     "onNavigate" | "singleKeyShortcuts" | "onSingleKeyShortcutsChange"

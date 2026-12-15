@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { readPageRoutes } from "../../server/page-routes";
 import { notFound, redirect } from "next/navigation";
 
 import { getLink } from "../../api/keys";
@@ -11,7 +12,7 @@ import {
   getRequest,
   getTask,
 } from "../../api/objects";
-import { matchRoute, routePath, routes } from "../../routes";
+import { matchRoute, pageRoute, routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
@@ -62,7 +63,7 @@ function requestLink(link: string | undefined): string | undefined {
     link.startsWith("/") || link.includes("://") ? link : `https://${link}`;
   const target = URL.parse(expanded, base);
   if (!target || target.host !== base.host) return undefined;
-  const match = matchRoute(relativePath(target.pathname));
+  const match = matchRoute(relativePath(target.pathname), readPageRoutes());
   if (match?.id !== "request_link") return undefined;
   return webAddress(host.bases, routePath("request_link", match.params)).href;
 }
@@ -77,7 +78,11 @@ async function currentSpace(
   if (space.slug !== scope.space) {
     const target = webAddress(
       host.bases,
-      routePath(match.id, { ...match.params, space: space.slug }),
+      routePath(
+        match.id,
+        { ...match.params, space: space.slug },
+        readPageRoutes(),
+      ),
     );
     target.search = query.toString();
     redirect(target.href);
@@ -368,10 +373,12 @@ async function resolveNotice(
 export default async function LinkNoticePage() {
   const address = await requestAddress();
   const parsed = new URL(address, host.bases.web);
-  const match = matchRoute(relativePath(parsed.pathname));
+  const match = matchRoute(relativePath(parsed.pathname), readPageRoutes());
   if (!match) notFound();
 
-  const { frame, audience } = routes[match.id];
+  const entry = pageRoute(match.id, readPageRoutes());
+  if (!entry) notFound();
+  const { frame, audience } = entry;
   const full = new URL(
     parsed.pathname + parsed.search,
     new URL(host.bases.web).origin,

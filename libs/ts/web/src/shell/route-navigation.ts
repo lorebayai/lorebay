@@ -1,14 +1,25 @@
 import type { MouseEvent } from "react";
-import type { Surface } from "../api/discovery";
-import { isReleased } from "../capabilities";
-import { matchRoute, routePath, routes, type RouteId } from "../routes";
+import {
+  matchRoute,
+  pageRoute,
+  routePath,
+  routes,
+  type RouteId,
+  type PageRoutes,
+} from "../routes";
 
 type Params = Readonly<Record<string, string>>;
-type NavigationSpace = { id: string; href: string; lead?: boolean };
+type NavigationSpace = {
+  id: string;
+  href: string;
+  name?: string;
+  lead?: boolean;
+};
 
 export type RouteNavigation = {
-  released: ReadonlySet<Surface>;
-  restrictedTo?: readonly RouteId[] | null;
+  released: ReadonlySet<string>;
+  restrictedTo?: readonly string[] | null;
+  pageRoutes?: PageRoutes;
   namespace?: string;
   permissions?: ReadonlySet<string>;
   /** Spaces the reader can open. Discoverable spaces alone grant no access. */
@@ -113,7 +124,12 @@ export function basedRouteHref(base: string, route: RouteId, params?: Params) {
   return (absolute ? origin : "") + prefix + routePath(route, params);
 }
 
-function basedAddress(base: string, href: string, asPackagePath = false) {
+function basedAddress(
+  base: string,
+  href: string,
+  asPackagePath = false,
+  pages: PageRoutes = routes,
+) {
   if (href !== href.trim() || href.startsWith("//") || href.includes("\\"))
     return;
   const configured = configuredBase(base);
@@ -137,7 +153,7 @@ function basedAddress(base: string, href: string, asPackagePath = false) {
   const path = alreadyBased
     ? target.pathname.slice(prefix.length) || "/"
     : target.pathname;
-  const match = matchRoute(path);
+  const match = matchRoute(path, pages);
   if (!match) return;
   const suffix = target.href.slice(origin.length + target.pathname.length);
   return {
@@ -152,11 +168,13 @@ function basedAddress(base: string, href: string, asPackagePath = false) {
 }
 
 export function routeIsVisible(
-  navigation: Pick<RouteNavigation, "released" | "restrictedTo">,
-  route: RouteId,
+  navigation: Pick<RouteNavigation, "released" | "restrictedTo" | "pageRoutes">,
+  route: string,
 ) {
+  const entry = pageRoute(route, navigation.pageRoutes);
   return (
-    isReleased(routes[route].surface, navigation.released) &&
+    entry !== undefined &&
+    (entry.surface === undefined || navigation.released.has(entry.surface)) &&
     (navigation.restrictedTo == null || navigation.restrictedTo.includes(route))
   );
 }
@@ -172,7 +190,7 @@ function isAllowedDestination(
   base: string,
   navigation: RouteNavigation,
   target: Destination | undefined,
-  expected: RouteId | readonly RouteId[] | undefined,
+  expected: string | readonly string[] | undefined,
   { spaceId, params }: DestinationOptions,
 ): target is Destination {
   if (
@@ -189,7 +207,9 @@ function isAllowedDestination(
   )
     return false;
 
-  const { audience } = routes[target.id];
+  const entry = pageRoute(target.id, navigation.pageRoutes);
+  if (!entry) return false;
+  const { audience } = entry;
   if (
     audience === "signed_out" ||
     (typeof audience === "object" &&
@@ -225,8 +245,12 @@ function isAllowedDestination(
           (target.params.space === undefined ||
             location.params.space === target.params.space);
         return (
-          matchesSpace(basedAddress(base, space.href)) ||
-          matchesSpace(basedAddress(base, space.href, true))
+          matchesSpace(
+            basedAddress(base, space.href, false, navigation.pageRoutes),
+          ) ||
+          matchesSpace(
+            basedAddress(base, space.href, true, navigation.pageRoutes),
+          )
         );
       }) ?? false
     );
@@ -256,14 +280,14 @@ export function allowedRouteHref(
   base: string,
   navigation: RouteNavigation,
   href: string | undefined,
-  expected?: RouteId | readonly RouteId[],
+  expected?: string | readonly string[],
   options: DestinationOptions = {},
 ): string | undefined {
   if (!href) return;
-  let target = basedAddress(base, href);
+  let target = basedAddress(base, href, false, navigation.pageRoutes);
   if (!isAllowedDestination(base, navigation, target, expected, options)) {
     if (expected === undefined) return;
-    target = basedAddress(base, href, true);
+    target = basedAddress(base, href, true, navigation.pageRoutes);
     if (!isAllowedDestination(base, navigation, target, expected, options))
       return;
   }
@@ -292,7 +316,7 @@ export function allowedSourceHref(
   base: string,
   navigation: RouteNavigation,
   href: string | undefined,
-  expected: RouteId | readonly RouteId[] | undefined,
+  expected: string | readonly string[] | undefined,
   options: DestinationOptions,
 ) {
   const internal = allowedRouteHref(base, navigation, href, expected, options);
@@ -315,7 +339,8 @@ export function allowedSourceHref(
       : target.pathname;
     if (
       matchesMount ||
-      matchRoute(path)?.params.namespace === navigation.namespace
+      matchRoute(path, navigation.pageRoutes ?? routes)?.params.namespace ===
+        navigation.namespace
     )
       return;
   }

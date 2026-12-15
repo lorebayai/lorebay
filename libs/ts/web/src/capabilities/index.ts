@@ -1,22 +1,20 @@
 import {
-  surfaces,
   type Capabilities,
   type Discovery,
   type Surface,
 } from "../api/discovery";
 
-/** The release gates discovery lists that the shared web knows. */
+/** Every release gate discovery lists, including the host's own. */
 export function releasedSurfaces(
   discovery: Pick<Discovery, "surfaces">,
-): ReadonlySet<Surface> {
-  const listed = new Set(discovery.surfaces);
-  return new Set(surfaces.filter((surface) => listed.has(surface)));
+): ReadonlySet<string> {
+  return new Set(discovery.surfaces);
 }
 
 /** Whether the server released `surface`; nothing is released by default. */
 export function isReleased(
   surface: Surface,
-  released: ReadonlySet<Surface>,
+  released: ReadonlySet<string>,
 ): boolean {
   return released.has(surface);
 }

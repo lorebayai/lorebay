@@ -1182,7 +1182,7 @@
     calc(min(clamp(310px, 35%, 420px), calc(100% - 16px)) + var(--space-xs));
 }
 
-[data-next-piece][data-covered] {
+:global([data-next-piece][data-covered]) {
   visibility: hidden;
 }
 
@@ -1275,12 +1275,12 @@
   margin: 0;
 }
 
-[data-station-caption][data-covered]:not([data-overview-caption]) {
+:global([data-station-caption][data-covered]:not([data-overview-caption])) {
   visibility: hidden;
 }
 
-[data-overview-caption][data-covered],
-[data-live-caption][data-covered] {
+:global([data-overview-caption][data-covered]),
+:global([data-live-caption][data-covered]) {
   /* The clipped caption still names its button. */
   opacity: 0;
   pointer-events: none;

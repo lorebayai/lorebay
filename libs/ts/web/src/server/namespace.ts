@@ -6,7 +6,6 @@ import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import type { z } from "zod";
 
-import type { Surface } from "../api/discovery";
 import { getNamespace, listNamespaces } from "../api/namespaces";
 import { isReleased, releasedSurfaces } from "../capabilities";
 import type { Bases } from "../host";
@@ -60,7 +59,7 @@ export async function lostNamespaceMove(lost: string): Promise<string | null> {
   );
 }
 
-async function namespaceSurfaces(): Promise<ReadonlySet<Surface>> {
+async function namespaceSurfaces(): Promise<ReadonlySet<string>> {
   return releasedSurfaces(await readDiscovery());
 }
 
@@ -68,7 +67,7 @@ async function lostAddress(
   namespaces: readonly Namespace[],
   lost: string,
   bases: Bases,
-  readSurfaces: () => Promise<ReadonlySet<Surface>>,
+  readSurfaces: () => Promise<ReadonlySet<string>>,
 ): Promise<string | null> {
   if (namespaces.some(({ id }) => id === lost)) return null;
 
@@ -112,7 +111,7 @@ export async function resolveNamespace(
   }: {
     list: () => Promise<readonly Namespace[]>;
     read: (slug: string) => Promise<z.output<typeof getNamespace.answer>>;
-    surfaces: () => Promise<ReadonlySet<Surface>>;
+    surfaces: () => Promise<ReadonlySet<string>>;
   },
 ): Promise<NamespaceResolution> {
   let pendingList: Promise<readonly Namespace[]> | undefined;

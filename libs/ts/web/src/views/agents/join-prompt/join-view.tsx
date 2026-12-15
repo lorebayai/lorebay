@@ -38,7 +38,6 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import type { Surface } from "../../../api/discovery";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { copyText } from "../../../shell/copy-text";
@@ -83,7 +82,7 @@ export interface JoinCardProps {
 
 export interface JoinFlowProps extends JoinCardProps {
   view: "prompt" | "connect";
-  released: ReadonlySet<Surface>;
+  released: ReadonlySet<string>;
   navigation?: RouteNavigation;
   tools: readonly Tool[];
   tool?: Tool;
@@ -516,7 +515,7 @@ function JoinToolInstructions({
   tool: Tool;
   phone: boolean;
   offline: boolean;
-  released: ReadonlySet<Surface>;
+  released: ReadonlySet<string>;
   navigation: RouteNavigation;
   adminAddress?: string;
   adminHref?: string;
@@ -749,7 +748,7 @@ export function JoinToolConnection({
   connection: ToolConnection;
   phone: boolean;
   offline: boolean;
-  released: ReadonlySet<Surface>;
+  released: ReadonlySet<string>;
   navigation?: RouteNavigation;
   server?: string;
   connectView?: boolean;

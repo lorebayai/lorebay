@@ -1,6 +1,5 @@
 import { currentPersonalSpace } from "./personal-space-route";
 import { decisionActions, decisionVerb } from "./inbox";
-import type { Surface } from "../api/discovery";
 import { matchRoute, routePath, type RouteId } from "../routes";
 import { FrameWebBase } from "../shell/app-frame";
 import { PageHeader } from "@lorebay/ui/page-header";
@@ -2662,8 +2661,8 @@ function storySpaceFiles(
 type SpaceStoryDestinationProps = {
   href: string;
   phone: boolean;
-  released?: ReadonlySet<Surface>;
-  restrictedTo?: readonly RouteId[] | null;
+  released?: ReadonlySet<string>;
+  restrictedTo?: readonly string[] | null;
   onBack: () => void;
   navigate: (href: string, replace?: boolean) => void;
   readOnly?: boolean;
@@ -2823,7 +2822,7 @@ function SpaceStoryRouteBody({
   searchVisit = false,
   retain,
 }: SpaceStoryDestinationProps & {
-  released: ReadonlySet<Surface>;
+  released: ReadonlySet<string>;
   searchVisit?: boolean;
   retain: (href: string, opening: VisitOpening) => void;
 }) {

@@ -1,0 +1,174 @@
+import { createServer, type ServerResponse } from "node:http";
+import { once } from "node:events";
+import { discoverySchema } from "@lorebay/web/api";
+
+export type Variant =
+  | "rail"
+  | "any"
+  | "signed_out"
+  | "permission"
+  | "mode"
+  | "static"
+  | "space_mode";
+const initial = () => ({
+  page: true,
+  extra: false,
+  live: false,
+  redirect: false,
+  unknown: false,
+});
+export async function startBackend(variant: Variant) {
+  let web = "";
+  const state = initial();
+  const counts = { payload: 0, extra: 0 };
+  const streams = new Set<ServerResponse>();
+  const namespace = {
+    id: "tenant",
+    slug: "sample-team",
+    name: "Sample team",
+    kind: "org",
+  };
+  const server = createServer((request, response) => {
+    const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    const json = (body: unknown) => {
+      response.setHeader("Content-Type", "application/json");
+      return response.end(JSON.stringify(body));
+    };
+    if (path === "/v1/discovery")
+      return json(
+        discoverySchema.parse({
+          edition: "fixture",
+          bases: { web, api: origin, mcp: origin + "/mcp", previews: null },
+          surfaces: [
+            "web",
+            "web_api",
+            "sign_in",
+            "search_by_name",
+            ...(variant === "space_mode" ? ["space_pages"] : []),
+            ...(state.page ? ["fixture_surface"] : []),
+            ...(state.extra ? ["fixture_extra"] : []),
+            ...(state.live ? ["live"] : []),
+          ],
+          capabilities: {
+            sign_up: null,
+            flow_modes: {
+              sign_up: "run",
+              recovery: "run",
+              email_change: "run",
+              social_sign_in: "run",
+              session_token: "run",
+            },
+            account: ["password"],
+            sign_in_methods: {
+              password: true,
+              email_link: false,
+              oidc: [],
+              device_code: false,
+            },
+            bot_check: null,
+            notifier_channels: [],
+            many_orgs: false,
+            create_org: false,
+            org_join_prompt: false,
+            limits_shown: false,
+            preview_kinds: [],
+            search_ranking: false,
+          },
+          extensions: [],
+          commands: [],
+        }),
+      );
+    if (path === "/v1/me/sessions") {
+      const now = new Date().toISOString();
+      const token = `e30.${Buffer.from(JSON.stringify({ sub: "viewer" })).toString("base64url")}.signature`;
+      return json({
+        outcome: "done",
+        session: {
+          id: "session",
+          method: "password",
+          signed_in_at: now,
+          new_device: false,
+        },
+        access_token: token,
+        refresh_token: "refresh",
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      });
+    }
+    if (path === "/v1/namespaces")
+      return json({ items: [{ ...namespace, waiting: 0 }], next_cursor: null });
+    if (path === "/v1/namespaces/sample-team")
+      return json({
+        ...namespace,
+        permissions: [
+          "read_tenant",
+          ...(variant === "space_mode" ? ["read_content"] : []),
+          ...(state.redirect ? ["fixture_redirect"] : []),
+          ...(state.unknown ? ["fixture_unknown"] : []),
+        ],
+      });
+    if (path === "/v1/namespaces/sample-team/spaces")
+      return json({
+        items: ["first", "second"].map((slug) => ({
+          id: slug,
+          slug,
+          name: `${slug === "first" ? "First" : "Second"} space`,
+          role: "contributor",
+        })),
+        next_cursor: null,
+      });
+    if (path === "/v1/namespaces/sample-team/requests")
+      return json({ counts: {} });
+    if (path === "/v1/fixture") return json({ counter: ++counts.payload });
+    if (path === "/v1/fixture/extra") return json({ counter: ++counts.extra });
+    if (path === "/v1/namespaces/sample-team/changes") {
+      response.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+      });
+      response.flushHeaders();
+      streams.add(response);
+      response.on("close", () => streams.delete(response));
+      return;
+    }
+    response.statusCode = 404;
+    json({ code: "not_found.generic" });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string")
+    throw new Error("Missing fixture address");
+  const origin = `http://127.0.0.1:${String(address.port)}`;
+  return {
+    origin,
+    counts,
+    streams,
+    setWeb(value: string) {
+      web = value;
+    },
+    set(value: Partial<typeof state>) {
+      Object.assign(state, value);
+    },
+    reset() {
+      Object.assign(state, initial());
+      counts.payload = 0;
+      counts.extra = 0;
+    },
+    audit() {
+      for (const stream of streams)
+        stream.write(
+          'event: hint\ndata: {"scope":"tenant","kinds":["audit"]}\n\n',
+        );
+    },
+    async close() {
+      for (const stream of streams) stream.end();
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => {
+          if (error) reject(error);
+          else resolve();
+        }),
+      );
+    },
+  };
+}

@@ -1,6 +1,8 @@
 import "server-only";
 
 import { host } from "@host";
+import type { HostPageRoute } from "../host";
+import { modeRedirect } from "../routes/page-navigation";
 import { cache } from "react";
 import type { z } from "zod";
 
@@ -36,7 +38,7 @@ export type FrameData = Pick<
   | "restrictedTo"
   | "navItems"
   | "namespaceMenuEnd"
->;
+> & { hostPages: readonly HostPageRoute[] };
 
 function initials(name: string, limit: number): string {
   return name
@@ -113,6 +115,9 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
   ]);
 
   const frame: FrameData = {
+    hostPages: host.routes.filter(
+      (entry): entry is HostPageRoute => !("handler" in entry),
+    ),
     namespace: {
       name: namespace.name,
       initial: initials(namespace.name, 1),
@@ -144,7 +149,9 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     released,
     restrictedTo,
     navItems: (host.slots.navItems?.(ctx) ?? []).filter(
-      ({ id }) => mode == null || mode.entries.includes(id),
+      ({ id }) =>
+        mode == null ||
+        (mode.entries.includes(id) && modeRedirect(mode, id) === undefined),
     ),
     namespaceMenuEnd: host.slots.namespaceMenuEnd?.(ctx),
   };

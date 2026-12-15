@@ -1,6 +1,5 @@
 "use client";
 
-import type { Surface } from "../../../api/discovery";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { ActionDialog } from "../../../shell/dialog-parts";
@@ -46,7 +45,7 @@ import css from "./agent-view.module.css";
 export type { AgentViewRecord } from "../my-agents/agent-detail";
 export type AgentViewProps = {
   phone: boolean;
-  released: ReadonlySet<Surface>;
+  released: ReadonlySet<string>;
   state: "ready" | "loading" | "unknown" | "no-access";
   record?: AgentViewRecord;
   roster?: {

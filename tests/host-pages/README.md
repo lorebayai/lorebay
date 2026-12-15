@@ -1,0 +1,30 @@
+# @lorebay/host-pages
+
+A minimal Next.js host for browser checks of `@lorebay/web` page and surface
+contracts. One registered page and one handler reuse the shared layouts,
+session adapter, navigation, role picker and live stream.
+
+## Usage
+
+Run from the repository root:
+
+```bash
+moon run tests/host-pages:format tests/host-pages:lint tests/host-pages:typecheck
+moon run tests/host-pages:build
+moon run tests/e2e:host-pages
+```
+
+The journey harness starts an owned HTTP backend and this host before worker
+discovery, and stops both after the worker. Cases share that startup and use
+separate browser sessions. The backend supplies the fixture's discovery,
+account, namespace, endpoint and live-stream answers.
+
+## Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `WEB__FIXTURE__VARIANT` | `rail` | `rail`, `any`, `signed_out`, `permission`, `mode`, `space_mode` or `static`; selected by the journey worker |
+
+The harness supplies the shared [web configuration](../../libs/ts/web/README.md#configuration)
+with owned loopback addresses and a fresh Server Action key. Builds read no
+runtime configuration.

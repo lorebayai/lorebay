@@ -1,0 +1,50 @@
+language: "typescript"
+layer: "application"
+
+dependsOn: ["@lorebay/ui"]
+
+tasks:
+  typegen:
+    toolchains: ["javascript", "node", "typescript"]
+    command: "next typegen"
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    inputs:
+      - "@group(typescript)"
+      - project: "^"
+        filter: ["src/**/*", "package.json"]
+      - project: "@lorebay/ui"
+        filter: ["design/DESIGN.md", "scripts/tokens.ts"]
+    outputs: [".next/types", "next-env.d.ts"]
+  format:
+    inputs:
+      - project: "@lorebay/ui"
+        filter: ["design/DESIGN.md", "scripts/tokens.ts"]
+  lint:
+    toolchains: ["javascript", "node", "typescript"]
+    deps: ["~:typegen", "@lorebay/ui:tokens"]
+    inputs:
+      - project: "@lorebay/ui"
+        filter: ["design/DESIGN.md", "scripts/tokens.ts"]
+  typecheck:
+    toolchains: ["javascript", "node", "typescript"]
+    deps: ["~:typegen", "@lorebay/ui:tokens"]
+    inputs:
+      - project: "@lorebay/ui"
+        filter: ["design/DESIGN.md", "scripts/tokens.ts"]
+  build:
+    toolchains: ["javascript", "node", "typescript"]
+    command: "next build"
+    deps: ["~:typecheck", "@lorebay/ui:tokens"]
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    inputs:
+      - "@group(typescript)"
+      - "public/**/*"
+      - project: "^"
+        filter: ["src/**/*", "package.json"]
+      - project: "@lorebay/ui"
+        filter: ["design/DESIGN.md", "scripts/tokens.ts", "design/brand/**/*"]
+    outputs:
+      - ".next/standalone"
+      - ".next/static"

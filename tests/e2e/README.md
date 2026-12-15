@@ -18,6 +18,7 @@ Run from the repository root:
 
 ```bash
 moon run tests/e2e:format tests/e2e:lint tests/e2e:typecheck
+moon run tests/e2e:host-pages
 ```
 
 The journeys and the story sweep run in Playwright's Chromium, installed

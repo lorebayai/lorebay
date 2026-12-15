@@ -65,7 +65,8 @@ import {
 } from "react";
 import type { Surface } from "../api/discovery";
 import { isReleased } from "../capabilities";
-import { routePath, routes, type RouteId } from "../routes";
+import { routePath, routes, type PageRoutes, type RouteId } from "../routes";
+import type { PageNavItem } from "../routes/page-navigation";
 import { filled, type NavEntry } from "../slots";
 import { AccountMenuItems } from "./account-menu-items";
 import css from "./app-frame.module.css";
@@ -119,10 +120,14 @@ export type FramePersonalLinks = {
 };
 
 export interface AppFrameProps {
-  released: ReadonlySet<Surface>;
-  restrictedTo?: readonly RouteId[] | null;
+  released: ReadonlySet<string>;
+  restrictedTo?: readonly string[] | null;
   /** The host's entries after Core's areas on the rail and among the phone tabs. */
   navItems?: readonly NavEntry[];
+  pageNav?: readonly PageNavItem[];
+  pageRoutes?: PageRoutes;
+  spacePageHrefs?: Readonly<Record<string, string | undefined>>;
+  filteredPageSearch?: boolean;
   /** The end of the namespace menu, where a host puts its switcher. */
   namespaceMenuEnd?: ReactNode;
   rail?: readonly Area[];
@@ -137,7 +142,7 @@ export interface AppFrameProps {
     initial: string;
     email: string;
   };
-  area: Area | "settings";
+  area: Area | "settings" | "host";
   spaces: readonly FrameSpace[];
   spaceId?: string;
   section?: SpaceSection;
@@ -275,8 +280,8 @@ const sections = [
 
 function sectionsFor(
   space: FrameSpace,
-  released: ReadonlySet<Surface>,
-  restrictedTo?: readonly RouteId[] | null,
+  released: ReadonlySet<string>,
+  restrictedTo?: readonly string[] | null,
 ) {
   return sections.filter(
     ({ route, surface, lead }) =>
@@ -343,6 +348,9 @@ export function AppFrame({
   released,
   restrictedTo,
   navItems,
+  pageNav = [],
+  spacePageHrefs,
+  filteredPageSearch = false,
   namespaceMenuEnd,
   rail,
   namespace,
@@ -466,7 +474,7 @@ export function AppFrame({
   const inboxUnread = counts.unread > 0;
   const namedSearch = isReleased("search_by_name", released);
   const canSearch =
-    restrictedTo == null &&
+    (restrictedTo == null || filteredPageSearch) &&
     (namedSearch || isReleased("search_by_key", released)) &&
     searchGroups !== undefined &&
     onSearchSelect !== undefined;
@@ -484,9 +492,14 @@ export function AppFrame({
     const available = sectionsFor(entry, released, restrictedTo);
     const selected = available.find(({ id }) => id === preferred);
     if (selected) return spaceSectionAddress(entry.href, selected.route);
+    const hostPage = spacePageHrefs?.[entry.id];
+    if (hostPage && spaceId && pageNav.some(({ current }) => current))
+      return hostPage;
     if (allowedRoute("space")) return entry.href;
     const [fallback] = available;
-    return fallback && spaceSectionAddress(entry.href, fallback.route);
+    return fallback
+      ? spaceSectionAddress(entry.href, fallback.route)
+      : hostPage;
   }
   const hasSpacePages = isReleased("space_pages", released);
   const switcherSpaces =
@@ -557,18 +570,33 @@ export function AppFrame({
   const defaultSection = isReleased("overview", released)
     ? "overview"
     : "goals";
-  const selectedSection = visibleSections.find(
-    ({ id }) => id === (section ?? defaultSection),
-  );
-  const sectionLinks = space
-    ? visibleSections.map(({ id, label, icon, route, lead }) => ({
-        id,
+  const selectedSection = pageNav.some(
+    (item) => item.place === "spaces" && item.current,
+  )
+    ? undefined
+    : visibleSections.find(({ id }) => id === (section ?? defaultSection));
+  const routeItems = (place: PageNavItem["place"]): AppShellItem[] =>
+    pageNav
+      .filter((item) => item.place === place)
+      .map(({ id, label, href, current }) => ({
+        id: `page:${id}`,
         label,
-        icon,
-        lead,
-        href: spaceSectionAddress(space.href, route),
-        current: id === selectedSection?.id,
-      }))
+        href,
+        current,
+        icon: Blocks,
+      }));
+  const sectionLinks = space
+    ? [
+        ...visibleSections.map(({ id, label, icon, route, lead }) => ({
+          id,
+          label,
+          icon,
+          lead,
+          href: spaceSectionAddress(space.href, route),
+          current: id === selectedSection?.id,
+        })),
+        ...routeItems("spaces"),
+      ]
     : [];
   const taskRecordReader =
     inSpace &&
@@ -708,6 +736,8 @@ export function AppFrame({
       )
       .map((item) => (item.id === "spaces" ? phoneSpaceTab(item) : item)),
     ...(showMe ? [meTab] : []),
+    ...routeItems("rail"),
+    ...routeItems("tabs"),
     ...hostItems,
   ];
 
@@ -1111,10 +1141,12 @@ export function AppFrame({
     >
       <AppShell
         className={taskRecordReader ? css.taskShell : undefined}
-        areas={[...navigation, ...hostItems]}
+        areas={[...navigation, ...routeItems("rail"), ...hostItems]}
         scrollPhoneWorkspace={taskRecordReader || scrollPhoneWorkspace}
         scrollDesktopNavigation={
-          scrollDesktopNavigation || hostItems.length > 0
+          scrollDesktopNavigation ||
+          hostItems.length > 0 ||
+          routeItems("rail").length > 0
         }
         hideDesktopHeader={hideDesktopHeader}
         phoneWorkspaceFooter={phoneWorkspaceFooter}

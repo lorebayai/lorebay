@@ -19,6 +19,7 @@ export { deviceId, startDevice } from "./device";
 export { readDiscovery } from "./discovery";
 export { readFrame, type FrameData } from "./frame";
 export { gate, type GateAnswer } from "./gate";
+export { DrawnNamespace } from "../next/layouts/current-namespace";
 export {
   lostNamespaceMove,
   pageNamespace,

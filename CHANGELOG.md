@@ -962,6 +962,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `@lorebay/web` gates, matches and navigates host pages alongside
+  shared pages, including named search, nav modes and declared live hints.
+  Host context and endpoints retain host surface names; role choices honor
+  their optional surface while preserving a holder's label.
 - **Breaking:** `lorebay-storage` bounds journal lock checks, page requests and
   entry reads, including response bodies, at five seconds each.
   `lorebay-server` refuses duplicate job or lease keys among known jobs before

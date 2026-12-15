@@ -29,7 +29,11 @@ import {
 } from "../../shell/action-result";
 import type { NotificationGroup } from "../../slots";
 import { useAppNavigate } from "../../shell/navigation";
-import { routeIsVisible } from "../../shell/route-navigation";
+import { usePageRoutes } from "../../shell/page-routes";
+import {
+  routeIsVisible,
+  type RouteNavigation,
+} from "../../shell/route-navigation";
 import type {
   InboxDecisionBinding,
   InboxDecisionResult,
@@ -343,6 +347,11 @@ export function InboxClient({
   const { focusInbox, olderInbox, refreshInbox, prepare } = actions;
   const router = useRouter();
   const navigate = useAppNavigate();
+  const pageRoutes = usePageRoutes();
+  const withPages = (navigation: RouteNavigation) => ({
+    ...navigation,
+    pageRoutes,
+  });
   const phone = useSyncExternalStore(
     subscribePhone,
     () => matchMedia(phoneMedia).matches,
@@ -1287,6 +1296,7 @@ export function InboxClient({
   }
 
   const nav = {
+    pageRoutes,
     released: frame.released,
     permissions,
     restrictedTo: frame.restrictedTo,
@@ -1350,7 +1360,17 @@ export function InboxClient({
     const show =
       focusedUpdate?.update.id === update.id ? focusedUpdate : undefined;
     return withReversal(
-      updateActivity(update, time, webBase, show),
+      updateActivity(
+        update,
+        time,
+        webBase,
+        show && {
+          ...show,
+          navigation: show.navigation
+            ? withPages(show.navigation)
+            : show.navigation,
+        },
+      ),
       show?.update.not_me,
       Boolean(show && canReverseUpdate(show)),
     );
@@ -1614,7 +1634,10 @@ export function InboxClient({
             navigation={
               focusedRequest?.row.id === goalConsent.intent.request.id &&
               focusedRequest.navigation
-                ? { ...focusedRequest.navigation, onNavigate: navigate }
+                ? {
+                    ...withPages(focusedRequest.navigation),
+                    onNavigate: navigate,
+                  }
                 : { ...nav, spaces: [] }
             }
             spaceId={goalConsent.intent.request.space.id}
@@ -1742,7 +1765,9 @@ export function InboxClient({
         selectedId
           ? {
               id: selectedId,
-              value: detail?.navigation ?? { ...nav, spaces: [] },
+              value: detail?.navigation
+                ? withPages(detail.navigation)
+                : { ...nav, spaces: [] },
             }
           : undefined
       }

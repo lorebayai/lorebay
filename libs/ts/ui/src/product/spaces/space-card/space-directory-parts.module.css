@@ -172,18 +172,18 @@
   --health-fill: var(--color-surface-hover);
 }
 
-[data-health="off-track"] {
+:global([data-health="off-track"]) {
   --health-ink: var(--color-danger);
   --health-fill: var(--color-danger-subtle);
 }
 
-[data-health="at-risk"],
-[data-health="blocked"] {
+:global([data-health="at-risk"]),
+:global([data-health="blocked"]) {
   --health-ink: var(--color-warning);
   --health-fill: var(--color-warning-subtle);
 }
 
-[data-health="on-track"] {
+:global([data-health="on-track"]) {
   --health-ink: var(--color-success);
   --health-fill: var(--color-success-subtle);
 }

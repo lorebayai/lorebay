@@ -7,7 +7,8 @@ import { cache } from "react";
 import type { Surface } from "../api/discovery";
 import type { NavMode } from "../host";
 import { isReleased } from "../capabilities";
-import { routes, type RouteId } from "../routes";
+import { pageRoute, type PageRouteEntry } from "../routes";
+import { modeRedirect } from "../routes/page-navigation";
 import type { ConfirmationKind } from "./auth";
 import { requestAddress } from "./address";
 import { WebApiError } from "./caller";
@@ -15,14 +16,17 @@ import { readDiscovery, readReleasedSurfaces } from "./discovery";
 import { personalFrameMode } from "./frame-counts";
 import { pageNamespace, type PageNamespace } from "./namespace";
 import { getViewer, requireViewer, type Viewer } from "./session";
+import { readPageRoutes } from "./page-routes";
 
 export type GateAnswer =
   | { kind: "open"; viewer: Viewer | null }
   | { kind: "notice"; address: string; viewer: Viewer };
 
 /** Applies release, audience and navigation rules before the page reads its data. */
-export const gate = cache(async (id: RouteId): Promise<GateAnswer> => {
-  if (id !== "inbox") return gateRoute(id, routes[id].surface);
+export const gate = cache(async (id: string): Promise<GateAnswer> => {
+  const entry = pageRoute(id, readPageRoutes());
+  if (!entry) notFound();
+  if (id !== "inbox") return gateRoute(id, entry);
   const access = await readInboxAccess();
   if (access.kind === "denied") notFound();
   if (access.kind === "notice") return access;
@@ -30,7 +34,7 @@ export const gate = cache(async (id: RouteId): Promise<GateAnswer> => {
 });
 
 export function inboxNavigation(mode: ReturnType<NavMode> | undefined) {
-  const address = mode?.redirects.inbox;
+  const address = modeRedirect(mode, "inbox");
   if (address !== undefined) return { kind: "redirect", address } as const;
   return {
     kind: mode && !mode.entries.includes("inbox") ? "denied" : "open",
@@ -72,31 +76,28 @@ const confirmationSurfaces: Record<ConfirmationKind, Surface> = {
 export function gateConfirmation(
   kind: ConfirmationKind | undefined,
 ): Promise<GateAnswer> {
-  return gateRoute(
-    "auth_confirm",
-    kind ? confirmationSurfaces[kind] : "sign_in",
-  );
+  return gateRoute("auth_confirm", {
+    ...readPageRoutes().auth_confirm,
+    surface: kind ? confirmationSurfaces[kind] : "sign_in",
+  });
 }
 
-async function gateRoute(id: RouteId, surface: Surface): Promise<GateAnswer> {
-  const { path, audience, frame } = routes[id];
-  const [address, released] = await Promise.all([
-    requestAddress(),
-    readReleasedSurfaces(),
-  ]);
-  if (!isReleased(surface, released)) {
+async function gateRoute(
+  id: string,
+  { path, audience, frame, surface }: PageRouteEntry,
+): Promise<GateAnswer> {
+  const address = await requestAddress();
+  if (surface !== undefined && !(await readReleasedSurfaces()).has(surface)) {
     return { kind: "notice", address, viewer: await requireViewer(address) };
   }
 
-  if (audience === "any" || audience === "signed_out") {
-    const viewer = await getViewer();
-    if (audience === "signed_out" && viewer) notFound();
-    return { kind: "open", viewer };
-  }
-
-  const viewer = await requireViewer(address);
+  const publicAudience = audience === "any" || audience === "signed_out";
+  const viewer = publicAudience
+    ? await getViewer()
+    : await requireViewer(address);
+  if (audience === "signed_out" && viewer) notFound();
   let namespace: PageNamespace | undefined;
-  if (audience !== "signed_in") {
+  if (audience === "space_lead" || typeof audience === "object") {
     namespace = await pageNamespace();
     const permission =
       audience === "space_lead" ? "read_content" : audience.permission;
@@ -104,17 +105,18 @@ async function gateRoute(id: RouteId, surface: Surface): Promise<GateAnswer> {
   }
   if (
     host.restrictedTo &&
+    viewer &&
     frame === "shell" &&
     !path.startsWith("/[namespace]") &&
-    !path.endsWith("/[token]")
+    !["request_link", "goal_link", "step_up_link"].includes(id)
   ) {
     const mode = host.restrictedTo({
-      surfaces: released,
+      surfaces: await readReleasedSurfaces(),
       capabilities: (await readDiscovery()).capabilities,
       namespace: namespace ?? (await pageNamespace()),
       space: null,
     });
-    const destination = mode?.redirects[id];
+    const destination = modeRedirect(mode, id);
     if (destination !== undefined) redirect(destination);
   }
   return { kind: "open", viewer };

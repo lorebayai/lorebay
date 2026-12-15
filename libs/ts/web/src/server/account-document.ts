@@ -5,7 +5,7 @@ import { cache } from "react";
 import { z } from "zod";
 
 import { getSetupLink } from "../api/accounts";
-import { capabilitiesSchema, surfaces, type Discovery } from "../api/discovery";
+import { capabilitiesSchema, type Discovery } from "../api/discovery";
 import { isReleased, releasedSurfaces } from "../capabilities";
 import { routes } from "../routes";
 import { WebApiError } from "./caller";
@@ -15,7 +15,7 @@ export type AccountDocumentRoute = z.output<typeof route>;
 
 const mode = z.enum(["run", "hosted"]).nullable();
 const authDiscovery = z.object({
-  surfaces: z.array(z.enum(surfaces)),
+  surfaces: z.array(z.string()),
   capabilities: capabilitiesSchema
     .pick({ sign_up: true, bot_check: true })
     .extend({

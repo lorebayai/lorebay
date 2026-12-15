@@ -14,7 +14,7 @@ import { SearchField } from "@lorebay/ui/search-field";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useContext, useLayoutEffect, useRef, type ReactNode } from "react";
-import { coreRoles, type HostRole } from "../../../host";
+import { coreRoles, releasedRoles, type HostRole } from "../../../host";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { Choice } from "../../../shell/dialog-parts";
 import {
@@ -119,16 +119,20 @@ export function MembersView({
   const focusRecord = useRef(false);
   const query = filters.q ?? "";
   const role = filters.role;
+  const availableRoles = releasedRoles(roles, navigation.released);
   const currentRole =
-    role && !roles.some(({ id }) => id === role)
+    role && !availableRoles.some(({ id }) => id === role)
       ? {
           value: `role:${role}`,
-          label:
-            coreRoles.find(({ id }) => id === role)?.label ?? "Current role",
+          label: peopleText(
+            roles.find(({ id }) => id === role)?.label ??
+              coreRoles.find(({ id }) => id === role)?.label ??
+              "Current role",
+          ),
         }
       : undefined;
   const roleChoices = [
-    ...roles.map(({ id, label }) => ({
+    ...availableRoles.map(({ id, label }) => ({
       value: `role:${id}`,
       label: peopleText(label),
     })),
