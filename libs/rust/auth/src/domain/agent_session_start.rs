@@ -227,7 +227,7 @@ async fn supported_work(
             .person(None)
             .agent(Some(caller.agent()?.into()))
             .state(None)
-            .own_open(true)
+            .own(true)
             .keyword(None)
             .build(),
     )
@@ -251,7 +251,7 @@ async fn supported_work(
                 .person(None)
                 .agent(None)
                 .state(None)
-                .own_open(false)
+                .own(false)
                 .claimable(true)
                 .keyword(None)
                 .build(),

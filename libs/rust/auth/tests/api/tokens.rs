@@ -930,7 +930,7 @@ async fn assert_earlier_task(
                 .person(None)
                 .agent(None)
                 .state(None)
-                .own_open(true)
+                .own(true)
                 .keyword(None)
                 .build(),
         )

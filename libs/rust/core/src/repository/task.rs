@@ -54,7 +54,8 @@ pub(crate) struct TaskListFilter<'a> {
     pub person_id: Option<&'a str>,
     pub agent: Option<&'a str>,
     pub state: Option<&'a str>,
-    pub own_open: bool,
+    pub own_person_id: Option<&'a str>,
+    pub own_agent_id: Option<&'a str>,
     pub keyword: Option<&'a str>,
 }
 
@@ -72,7 +73,7 @@ impl TaskListFilter<'_> {
         if let Some(person_id) = self.person_id {
             condition = condition.add(Column::PersonId.eq(stored_id(person_id)));
         }
-        if let Some(agent) = self.agent {
+        for agent in [self.agent, self.own_agent_id].into_iter().flatten() {
             condition = match stored_id(agent) {
                 Some(id) => condition.add(Column::AgentId.eq(id)),
                 None => condition.add(Expr::val(false)),
@@ -81,8 +82,10 @@ impl TaskListFilter<'_> {
         if let Some(state) = self.state {
             condition = condition.add(Column::State.eq(state));
         }
-        if self.own_open {
-            condition = condition.add(Column::State.is_in(["working", "waiting"]));
+        if let Some(person_id) = self.own_person_id {
+            condition = condition
+                .add(Column::PersonId.eq(stored_id(person_id)))
+                .add(Column::State.is_in(["working", "waiting"]));
         }
         if let Some(keyword) = self.keyword {
             condition = condition.add(keyword_match(backend, keyword));

@@ -123,7 +123,7 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
         &server,
         &agent,
         "list_tasks",
-        json!({"space_id":server.space_id(),"own_open":true}),
+        json!({"space_id":server.space_id(),"own":true}),
     )
     .await;
     assert_eq!(open["items"][0]["state"], "waiting");

@@ -651,7 +651,7 @@ pub async fn list_tasks(
                 Some(id) => id,
                 None => return Ok(Page::builder().items(Vec::new()).next_cursor(None).build()),
             };
-            let filter = listing_filter(&filters, person_id.as_deref());
+            let filter = listing_filter(&filters, person_id.as_deref(), caller)?;
             let mut records = TaskRepository::builder()
                 .connection(handle.transaction())
                 .build()
@@ -1274,7 +1274,7 @@ pub(super) async fn filter_person_id(
     filters: &TaskFilters,
 ) -> Result<Option<Option<String>>, TaskError> {
     let Some(name) = filters.person.as_deref() else {
-        return Ok(Some(filters.own_open.then(|| caller.person_id.clone())));
+        return Ok(Some(None));
     };
     let person = person_by_username(handle.transaction(), &caller.tenant_id, name)
         .await
@@ -1408,8 +1408,12 @@ fn task_position(
 pub(super) fn listing_filter<'a>(
     filters: &'a TaskFilters,
     person_id: Option<&'a str>,
-) -> TaskListFilter<'a> {
-    TaskListFilter {
+    caller: &'a Caller,
+) -> Result<TaskListFilter<'a>, TaskError> {
+    let own_agent_id = (filters.own && caller.is_agent())
+        .then(|| caller.agent())
+        .transpose()?;
+    Ok(TaskListFilter {
         person_id,
         agent: filters.agent.as_deref(),
         state: filters
@@ -1417,9 +1421,10 @@ pub(super) fn listing_filter<'a>(
             .then_some(TaskState::Planned)
             .or(filters.state)
             .map(TaskState::as_str),
-        own_open: filters.own_open,
+        own_person_id: filters.own.then(|| caller.person_id()),
+        own_agent_id,
         keyword: filters.keyword.as_ref().map(TaskKeyword::as_str),
-    }
+    })
 }
 
 async fn task_with(

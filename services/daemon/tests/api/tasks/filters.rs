@@ -94,34 +94,46 @@ async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
 }
 
 #[tokio::test]
-async fn list_tasks_returns_own_party_tasks_not_ended_when_asked() {
+async fn list_tasks_returns_callers_working_and_waiting_tasks() {
     let (server, person, agent) = setup().await;
     let second = authorize_for(&server, &person, "Second").await;
     let second_id = named_agent_id(&server, &second).await;
     let bob = login(&server, "bob").await;
     space_member(&server, &person, Method::POST, "contributor").await;
     let other = authorize_for(&server, &bob, "Bob agent").await;
-    create(&server, &agent, SPACE, "Alice current").await;
+    let first = create(&server, &agent, SPACE, "Alice current").await;
     let task = create(&server, &second, SPACE, "Alice second").await;
     create(&server, &agent, SPACE, "Alice ended").await;
     create(&server, &other, SPACE, "Bob current").await;
     end_task(&server, &person, 3).await;
-    for tokens in [&person, &agent, &second] {
-        assert_keys(&server, tokens, &[("own_open", "true")], &[2, 1]).await;
+    let changes = json!({"task_id":first["task_id"],"state":"waiting","state_reason":"Wait"});
+    call_tool(&server, &agent, "update_task", changes).await;
+    let own = [("own", "true")];
+    for (tokens, expected, sibling_match) in [
+        (&person, &[1, 2][..], &[2][..]),
+        (&agent, &[1], &[]),
+        (&second, &[2], &[2]),
+    ] {
+        assert_keys(&server, tokens, &own, expected).await;
         assert_keys(
             &server,
             tokens,
             &[
-                ("own_open", "true"),
+                ("own", "true"),
                 ("agent", second_id.as_str()),
                 ("keyword", "SECOND"),
             ],
-            &[2],
+            sibling_match,
         )
         .await;
     }
+    let sibling_filter = [own[0], ("agent", second_id.as_str())];
+    assert_keys(&server, &agent, &sibling_filter, &[]).await;
+    for filter in [("person", "bob"), ("state", "canceled")] {
+        assert_keys(&server, &agent, &[own[0], filter], &[]).await;
+    }
     for tokens in [&bob, &other] {
-        assert_keys(&server, tokens, &[("own_open", "true")], &[4]).await;
+        assert_keys(&server, tokens, &own, &[4]).await;
     }
     call_tool(
         &server,
@@ -132,28 +144,35 @@ async fn list_tasks_returns_own_party_tasks_not_ended_when_asked() {
     .await;
     append(&server, &agent, &task, "Found and continued").await;
     append(&server, &agent, &task, "Still working").await;
+    assert_keys(&server, &agent, &own, &[1, 2]).await;
+    assert_keys(&server, &second, &own, &[]).await;
     space_member(&server, &person, Method::PATCH, "viewer").await;
-    assert_keys(&server, &other, &[("own_open", "true")], &[]).await;
+    assert_keys(&server, &other, &own, &[]).await;
     assert_eq!(
         read(&server, &person, &task_key(4)).await["state"],
         "canceled"
     );
-    assert_keys(&server, &agent, &[("own_open", "false")], &[2, 1, 4, 3]).await;
-    let unfiltered = list_page(&server, &person, &tasks_path(), &[]).await;
-    assert_eq!(keys(&unfiltered), [2, 1, 4, 3].map(task_key));
+    assert_unfiltered(&server, &agent).await;
+    server.stop().await;
+}
+
+async fn assert_unfiltered(server: &Server, agent: &Value) {
+    let unfiltered = list_page(server, agent, &tasks_path(), &[]).await;
+    assert_eq!(keys(&unfiltered), [1, 2, 4, 3].map(task_key));
     assert!(unfiltered["next_cursor"].is_null());
     assert_eq!(
         unfiltered["groups"],
         json!([
-            {"group":"waiting_on_people","count":0,"next_cursor":null},
+            {"group":"waiting_on_people","count":1,"next_cursor":null},
             {"group":"failed_or_quiet","count":0,"next_cursor":null},
-            {"group":"working","count":2,"next_cursor":null},
+            {"group":"working","count":1,"next_cursor":null},
             {"group":"planned","count":0,"next_cursor":null},
             {"group":"done","count":0,"next_cursor":null},
             {"group":"canceled","count":2,"next_cursor":null}
         ])
     );
-    server.stop().await;
+    let filtered = list_page(server, agent, &tasks_path(), &[("own", "false")]).await;
+    assert_eq!(filtered, unfiltered);
 }
 
 #[tokio::test]
@@ -274,6 +293,7 @@ async fn list_tasks_fails_when_group_or_cursor_is_invalid() {
         create(&server, &agent, SPACE, "Matching task").await;
     }
     let filters = [
+        ("own", "true"),
         ("person", "alice"),
         ("agent", agent_id.as_str()),
         ("state", "working"),
@@ -285,6 +305,7 @@ async fn list_tasks_fails_when_group_or_cursor_is_invalid() {
     let cursor = page["groups"][2]["next_cursor"].as_str().unwrap();
     assert_query_error(&server, &person, &[("group", "nope")], "group").await;
     for (field, value) in [
+        ("own", "false"),
         ("person", "bob"),
         ("agent", "Other"),
         ("state", "canceled"),
@@ -307,16 +328,16 @@ async fn list_tasks_fails_when_group_or_cursor_is_invalid() {
     query.reverse();
     query.push(("cursor", cursor));
     assert_keys(&server, &person, &query, &[2, 1]).await;
-    assert_own_open_cursors(&server, &person).await;
+    assert_own_cursors(&server, &person).await;
     server.stop().await;
 }
 
-async fn assert_own_open_cursors(server: &Server, person: &Value) {
+async fn assert_own_cursors(server: &Server, person: &Value) {
     let page = list_page(
         server,
         person,
         &tasks_path(),
-        &[("own_open", "true"), ("limit", "1")],
+        &[("own", "true"), ("limit", "1")],
     )
     .await;
     let cursor = page["groups"][2]["next_cursor"].as_str().unwrap();
@@ -324,7 +345,7 @@ async fn assert_own_open_cursors(server: &Server, person: &Value) {
     assert_keys(
         server,
         person,
-        &[("own_open", "true"), ("cursor", cursor)],
+        &[("own", "true"), ("cursor", cursor)],
         &[2, 1],
     )
     .await;
@@ -333,7 +354,7 @@ async fn assert_own_open_cursors(server: &Server, person: &Value) {
     assert_query_error(
         server,
         person,
-        &[("own_open", "true"), ("cursor", cursor)],
+        &[("own", "true"), ("cursor", cursor)],
         "cursor",
     )
     .await;
@@ -354,14 +375,25 @@ async fn list_tasks_fails_when_status_is_unknown() {
         (vec![("state", "unknown")], "state"),
         (vec![("keyword", "")], "keyword"),
         (vec![("keyword", "  ")], "keyword"),
-        (vec![("own_open", "true"), ("person", "alice")], "person"),
-        (vec![("own_open", "true"), ("state", "canceled")], "state"),
-        (vec![("own_open", "true"), ("state", "working")], "state"),
+        (vec![("own_open", "")], "own_open"),
+        (vec![("own_open", ""), ("limit", "0")], "own_open"),
+        (vec![("own_open", "true"), ("own", "true")], "own_open"),
+        (vec![("own_open", "false"), ("own", "false")], "own_open"),
     ] {
         assert_query_error(&server, &person, &query, field).await;
     }
     for keyword in ["x".repeat(201), "\u{4e2d}".repeat(201)] {
         assert_query_error(&server, &agent, &[("keyword", &keyword)], "keyword").await;
+    }
+    for own in ["true", "false"] {
+        for filter in [
+            ("person", "alice"),
+            ("agent", "unknown"),
+            ("state", "working"),
+        ] {
+            let query = [("own", own), ("claimable", "true"), filter];
+            assert_query_error(&server, &person, &query, "claimable").await;
+        }
     }
     assert_keys(&server, &person, &[], &[1]).await;
     server.stop().await;
@@ -389,7 +421,18 @@ async fn assert_query_error(server: &Server, tokens: &Value, query: &[(&str, &st
         "validation.failed",
     )
     .await;
-    assert_eq!(error["errors"][0]["field"], field);
+    let detail = match field {
+        "own_open" => "Use `own` instead of `own_open`.",
+        "claimable" => "Claimable tasks cannot be combined with person, agent or state.",
+        _ => {
+            assert_eq!(error["errors"][0]["field"], field);
+            return;
+        }
+    };
+    assert_eq!(
+        error["errors"][0],
+        json!({"field":field,"code":"invalid","detail":detail})
+    );
 }
 
 async fn change(server: &Server, tokens: &Value, task: &Value, changes: Value) -> Value {

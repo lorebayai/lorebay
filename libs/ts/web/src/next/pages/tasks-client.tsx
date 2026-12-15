@@ -136,14 +136,12 @@ function taskFilters(
       id: "sponsor",
       label: "For",
       single: true,
-      clears: ["mine"],
       options: withChosen(people, query.person),
     },
     {
       id: "status",
       label: "State",
       single: true,
-      clears: ["mine"],
       options: taskStates.map((value) => ({
         value,
         label: stylesFor[value].word,
@@ -153,7 +151,6 @@ function taskFilters(
       id: "mine",
       label: "Mine",
       single: true,
-      clears: ["sponsor", "status"],
       options: [{ value: "1", label: "Working or waiting" }],
     },
   ];

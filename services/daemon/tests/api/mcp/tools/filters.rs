@@ -16,6 +16,7 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
     let agent = authorize_for(&server, &person, "Planning agent").await;
     let other = add_bob_agent(&server, &person).await;
     let mut planned = Vec::new();
+    let mut owned = Vec::new();
     for party in [&agent, &other] {
         for state in [
             "planned", "working", "waiting", "done", "failed", "canceled",
@@ -36,6 +37,9 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
             } else if state != "working" {
                 call(&server, party, "update_task", changes).await;
             }
+            if party == &agent && matches!(state, "working" | "waiting") {
+                owned.insert(0, task["task_id"].clone());
+            }
             assert_eq!(
                 tasks::read(&server, &person, task["key"].as_str().unwrap()).await["state"],
                 state
@@ -55,16 +59,38 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
     assert!(rows.iter().all(|row| row["state"] == "planned"));
     assert!(page["next_cursor"].is_null());
     assert_api_page(&server, &agent, &arguments, &page).await;
+    assert_owned_pages(&server, &agent, &owned).await;
     server.stop().await;
 }
 
+async fn assert_owned_pages(server: &Server, agent: &Value, owned: &[Value]) {
+    let claimable = json!({"own":true,"claimable":true,"keyword":"Work"});
+    for (mut arguments, ids, counts) in [
+        (json!({"own":true}), owned, [1, 0, 1, 0, 0, 0]),
+        (claimable, &[], [0; 6]),
+    ] {
+        arguments["space_id"] = json!(server.space_id());
+        let page = call(server, agent, "list_tasks", arguments.clone()).await;
+        let rows = page["items"].as_array().unwrap();
+        assert!(rows.iter().map(|row| &row["task_id"]).eq(ids));
+        let groups = page["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), counts.len());
+        for (group, count) in groups.iter().zip(counts) {
+            assert_eq!(group["count"], count);
+            assert_eq!(group.get("next_cursor"), Some(&Value::Null));
+        }
+        assert_eq!(page.get("next_cursor"), Some(&Value::Null));
+        assert_api_page(server, agent, &arguments, &page).await;
+    }
+}
+
 #[tokio::test]
-async fn call_list_tasks_returns_own_party_tasks_not_ended() {
+async fn call_list_tasks_returns_callers_working_and_waiting_tasks() {
     let (server, person, agent) = tasks::setup().await;
     let agent_id = named_agent_id(&server, &agent).await;
     let peer = authorize_for(&server, &person, "Continuing agent").await;
     tasks::create(&server, &agent, SPACE, "Own first").await;
-    tasks::create(&server, &peer, SPACE, "Own second").await;
+    let second = tasks::create(&server, &peer, SPACE, "Own second").await;
     let ended = tasks::create(&server, &agent, SPACE, "Own ended").await;
     call(
         &server,
@@ -76,7 +102,7 @@ async fn call_list_tasks_returns_own_party_tasks_not_ended() {
     let bob_agent = add_bob_agent(&server, &person).await;
     tasks::create(&server, &bob_agent, SPACE, "Other party").await;
     let mut arguments =
-        json!({"space_id":server.space_id(), "own_open":true, "group":"working", "limit":1});
+        json!({"space_id":server.space_id(), "own":true, "group":"working", "limit":1});
     let mut rows = Vec::new();
     loop {
         let page = call(&server, &agent, "list_tasks", arguments.clone()).await;
@@ -88,24 +114,24 @@ async fn call_list_tasks_returns_own_party_tasks_not_ended() {
             break;
         }
     }
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 1);
     assert_eq!(
         rows.iter()
             .map(|row| row["title"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["Own second", "Own first"]
+        ["Own first"]
     );
     assert!(
         rows.iter()
             .all(|row| row["person"] == "alice" && row["state"] == "working")
     );
     assert_party_tasks(&server, &agent).await;
-    recover_own_task(&server, &person, &agent, &rows[0]).await;
+    recover_own_task(&server, &person, &agent, &second).await;
     let page = call(
         &server,
         &agent,
         "list_tasks",
-        json!({"space_id":server.space_id(),"own_open":true,"agent":agent_id,"keyword":"first"}),
+        json!({"space_id":server.space_id(),"own":true,"agent":agent_id,"keyword":"first"}),
     )
     .await;
     assert_eq!(page["items"].as_array().unwrap().len(), 1);
@@ -118,7 +144,6 @@ async fn call_list_tasks_applies_filters_and_binds_cursors() {
     let (server, person, agent) = tasks::setup().await;
     let agent_id = named_agent_id(&server, &agent).await;
     tasks::create(&server, &agent, SPACE, "Shared alpha").await;
-    tasks::create(&server, &agent, SPACE, "Shared beta").await;
     let ended = tasks::create(&server, &agent, SPACE, "Shared ended").await;
     call(
         &server,
@@ -131,12 +156,14 @@ async fn call_list_tasks_applies_filters_and_binds_cursors() {
     let bob_id = named_agent_id(&server, &bob_agent).await;
     tasks::create(&server, &bob_agent, SPACE, "Shared bob first").await;
     tasks::create(&server, &bob_agent, SPACE, "Shared bob second").await;
+    // The own continuation must skip Bob's rows between the two owned tasks.
+    tasks::create(&server, &agent, SPACE, "Shared beta").await;
     for (field, initial, changed) in [
         ("person", json!("alice"), json!("bob")),
         ("agent", json!(agent_id), json!("Unknown agent")),
         ("state", json!("working"), json!("done")),
         ("keyword", json!("Shared"), json!("Needle")),
-        ("own_open", json!(true), json!(false)),
+        ("own", json!(true), json!(false)),
     ] {
         assert_bound_cursor(&server, &agent, field, initial, changed).await;
     }
@@ -172,9 +199,9 @@ async fn call_list_tasks_fails_when_filters_are_invalid() {
         (json!({"keyword":"x".repeat(201)}), failed),
         (json!({"state":"closed"}), failed),
         (json!({"group":"closed"}), failed),
-        (json!({"own_open":true,"person":"alice"}), failed),
-        (json!({"own_open":true,"state":"working"}), failed),
-        (json!({"own_open":"yes"}), malformed),
+        (json!({"own_open":false}), failed),
+        (json!({"own_open":null,"own":true}), failed),
+        (json!({"own":"yes"}), malformed),
         (json!({"unknown":"private-sentinel"}), None),
     ] {
         let mut arguments = filters.clone();
@@ -204,6 +231,10 @@ async fn call_list_tasks_fails_when_filters_are_invalid() {
                     .unwrap()
                     .contains("must be one of")
             );
+        } else if filters.get("own_open").is_some() {
+            for key in ["field", "code"] {
+                assert_eq!(problem["errors"][0][key], error["errors"][0][key]);
+            }
         } else if refusal == failed {
             assert_eq!(problem["errors"], error["errors"]);
         } else {
@@ -257,8 +288,16 @@ async fn assert_bound_cursor(
     arguments["cursor"] = first["next_cursor"].clone();
     assert!(arguments["cursor"].is_string());
     let next = call(server, agent, "list_tasks", arguments.clone()).await;
+    let replay = call(server, agent, "list_tasks", arguments.clone()).await;
+    assert_eq!(replay, next);
     assert_api_page(server, agent, &arguments, &next).await;
     assert_ne!(first["items"][0]["task_id"], next["items"][0]["task_id"]);
+    if field == "own" {
+        assert_eq!(first["items"][0]["title"], "Shared beta");
+        assert_eq!(next["items"].as_array().unwrap().len(), 1);
+        assert_eq!(next["items"][0]["title"], "Shared alpha");
+        assert_eq!(next.get("next_cursor"), Some(&Value::Null));
+    }
     arguments[field] = changed;
     let error = call_error(server, agent, "list_tasks", arguments).await;
     assert_eq!(error["code"], "validation.failed");

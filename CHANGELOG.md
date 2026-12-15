@@ -264,6 +264,18 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** Space task lists use `own` in the Web API and MCP
+  `list_tasks`, and `--own` in `lorebay task list`. HTTP returns `422
+  validation.failed` on field `own_open` whenever that key is present. MCP
+  refuses the old argument with `validation.failed`, and `--own-open` exits
+  2 with `cli.usage`. `own=true` selects the calling agent's working and
+  waiting tasks, or those of the caller's agents when a person reads.
+  `own=false` and omission impose no ownership or state filter. All supplied
+  filters narrow rows, counts and continuations. The web Mine chip can be
+  combined with For and State. Combining `own=true` with `claimable=true`
+  returns no rows, zero counts and no continuation for callers allowed to read
+  claimable tasks. `claimable` still conflicts with `person`, `agent` and `state`.
+  Restart saved task pages from the first page to get fresh cursors.
 - Text writes replace detected provider keys, bearer tokens, private keys and
   password values with `[secret removed by Lorebay]` before storing them.
   This covers task titles, checkpoints, results and state reasons; Knowledge
@@ -856,6 +868,11 @@ that depends on a crate under `libs/rust/` can observe.
   An explicitly empty preview emits `[]`. OpenAPI describes `preview` as an
   optional, non-nullable array of strings or objects with arbitrary JSON
   values.
+- **Breaking:** `lorebay-core` renames `TaskFilters.own_open` to `own` and
+  removes `TaskFilterError::PersonConflict` and `TaskFilterError::StateConflict`.
+  Ownership narrows task lists alongside explicit filters. `own=true` with
+  `claimable=true` returns an empty list for permitted readers. `claimable`
+  with `person`, `agent` or `state` still returns `ClaimableConflict`.
 - `lorebay-core` adds `find_first_secret`, `SecretMatch`, `TextSanitizer`, and
   write-only `TaskWrite`, `KnowledgeEntryWrite` and `PersonRequestWrite`
   results.

@@ -851,7 +851,7 @@ async fn namespace_task_items(server: &Server, person: &Value) -> Vec<Value> {
             server,
             person,
             &format!("{}/tasks", namespace_space_path(slug)),
-            &[("own_open", "true")],
+            &[("own", "true")],
         )
         .await;
         for task in page["items"].as_array().unwrap() {

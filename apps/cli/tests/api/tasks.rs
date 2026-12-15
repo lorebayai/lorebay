@@ -470,7 +470,7 @@ async fn task_plan_lists_queue_and_cancel_requires_reason() {
         assert_eq!(list_items(&listed)[0]["key"], task_key(1));
     }
     let open = server
-        .run(&["task", "list", "--space", &space, "--own-open", "--json"])
+        .run(&["task", "list", "--space", &space, "--own", "--json"])
         .await;
     assert_success(&open);
     assert!(list_items(&open).is_empty());

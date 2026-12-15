@@ -6,8 +6,8 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 use super::{
-    SECOND_USERNAME, Server, WAIT, assert_success, assert_task_error, assert_usage, create_task,
-    list_items, next_command, output_args, space_path, task_context, task_key,
+    SECOND_USERNAME, Server, WAIT, assert_success, assert_usage, create_task, list_items,
+    next_command, output_args, space_path, task_context, task_key,
 };
 
 pub const FILTER_AGENT: &str = "Filter agent 'home' /?#+%";
@@ -75,25 +75,15 @@ pub async fn assert_filtered_pages(server: &Server, space: &str, filters: &[&str
 }
 
 pub async fn assert_filter_errors(server: &mut Server, space: &str) {
-    for extra in ["--person", "--state"] {
-        let value = if extra == "--person" {
-            server.username.as_str()
-        } else {
-            "canceled"
-        };
-        let refused = server
+    for (flag, value) in [("--person", SECOND_USERNAME), ("--state", "canceled")] {
+        let empty = server
             .run(&[
-                "task",
-                "list",
-                "--space",
-                space,
-                "--own-open",
-                extra,
-                value,
-                "--json",
+                "task", "list", "--space", space, "--own", flag, value, "--json",
             ])
             .await;
-        assert_task_error(&refused, "json", "validation.failed");
+        assert_success(&empty);
+        assert!(empty.stdout.is_empty());
+        assert!(empty.stderr.is_empty());
     }
     server.stop();
     for status in ["unknown", "in-progress"] {
@@ -104,6 +94,16 @@ pub async fn assert_filter_errors(server: &mut Server, space: &str) {
             .await;
         assert_usage(&refused);
     }
+    for filters in [&["--own-open"][..], &["--own-open", "--own"]] {
+        let mut args = vec!["task", "list", "--space", space, "--json"];
+        args.extend(filters);
+        assert_usage(&server.run(&args).await);
+    }
+    let help = server.run(&["task", "list", "--help"]).await;
+    assert_success(&help);
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(help.split_whitespace().any(|word| word == "--own"));
+    assert!(!help.contains("--own-open"));
 }
 
 pub async fn run_list_hint(server: &Server, hint: &str) -> Output {

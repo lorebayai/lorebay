@@ -56,7 +56,7 @@ export const listTasks = {
     agent: z.string().optional(),
     person: z.string().optional(),
     state: z.enum(taskStates).optional(),
-    own_open: z.literal(true).optional(),
+    own: z.boolean().optional(),
     keyword: z.string().optional(),
     limit: z.literal(20),
     cursor: z.string().optional(),
