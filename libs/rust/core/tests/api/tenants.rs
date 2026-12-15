@@ -844,8 +844,13 @@ async fn unchanged_people(fixture: &Fixture) {
         })
         .await
         .unwrap();
+    let equal = RoleChange::Changed {
+        before: OrgRole::Member,
+        after: OrgRole::Member,
+    };
+    let input = person_change(&person.username, &person.name, equal);
     let changed = state
-        .run_write(async |write| change_person(write, TENANT_ID, &person.id, input()).await)
+        .run_write(async |write| change_person_as(write, &fixture.person, &person.id, input).await)
         .await
         .unwrap();
     assert_eq!(retry.created_at, person.created_at);
@@ -936,7 +941,11 @@ async fn assert_caller_policy_people_changes(
                 write,
                 &fixture.person,
                 &person.id,
-                person_change(&person.username, &person.name, RoleChange::Changed),
+                person_change(
+                    &person.username,
+                    &person.name,
+                    RoleChange::between(OrgRole::Member, Some(OrgRole::Admin)),
+                ),
             )
             .await
         })
@@ -1062,6 +1071,11 @@ fn assert_changed_people_records(
     assert_eq!(committed.len(), 8);
     assert_eq!(committed[3][0].operation, WriteOperation::ChangePerson);
     assert_eq!(committed[3][0].caller.as_ref(), Some(&fixture.person));
+    assert_eq!(
+        serde_json::json!(committed[3][0].metadata),
+        serde_json::json!({"before":{"role":"member"},"after":{"role":"admin"}})
+    );
+    assert!(committed[4][0].metadata.is_empty());
     assert_eq!(committed[4][0].operation, WriteOperation::ChangePerson);
     assert_eq!(committed[4][0].caller.as_ref(), Some(&fixture.person));
     assert_eq!(committed[5][0].operation, WriteOperation::ChangePerson);

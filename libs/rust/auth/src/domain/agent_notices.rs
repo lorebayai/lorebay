@@ -192,7 +192,7 @@ fn disconnected_moment(
         .actor(ending.actor.map(|person| {
             Actor::builder()
                 .kind(ActorKind::Person)
-                .channel(ActorChannel::WebApi)
+                .channel(ending.channel)
                 .person_id(person)
                 .build()
         }))
@@ -275,7 +275,7 @@ async fn connection_moment(
         .actor(ending.actor.map(|person| {
             Actor::builder()
                 .kind(ActorKind::Person)
-                .channel(ActorChannel::WebApi)
+                .channel(ending.channel)
                 .person_id(person)
                 .build()
         }))

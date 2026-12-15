@@ -958,6 +958,14 @@ that depends on a crate under `libs/rust/` can observe.
   link, and empty-range reads keep their existing empty stream.
 - `lorebay-web-api` admits up to 6,356,992 bytes on inline upload starts,
   allowing all JSON escaping within the 1 MiB decoded-content limit.
+- **Breaking:** `RoleChange::Changed` carries `before`/`after` org roles,
+  and `WriteSubject::PersonChange` names the target and proposed delta.
+  `lorebay-auth::change_org_person_in` shares the people route's name/role
+  change inside a host write, checks Entitlements against old state, and
+  records role metadata with the caller's channel. Existing people PATCH
+  and DELETE policies and consumers receive the caller's account and original
+  channel, including removal's agent cleanup events. Authorized role PATCHes
+  against a deleting target return 404; unauthorized callers retain 403.
 - **Breaking:** `lorebay-core::RefusalKind` adds `Conflict`, which returns
   409 with the host's problem code and sentence for writes and previews.
 - `lorebay-auth` exposes `org_role_in`, `active_org_admins_in` and

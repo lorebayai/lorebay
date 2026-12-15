@@ -14,13 +14,15 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
 use crate::domain::caller::VerifiedCaller;
-use crate::domain::people_admin::{self, ChangePersonBody, PeopleError, PeopleTarget};
+use crate::domain::people_admin::{
+    self, OrgPersonChange as ChangePersonBody, PeopleError, PeopleTarget,
+};
 use crate::domain::stored::stored_id;
 use crate::problem::{
     AuthProblem, internal, not_found, person_only, person_problem, read_json, refused,
     tenant_problem,
 };
-use crate::{AuthState, OrgRole};
+use crate::{AuthState, OrgPersonError, OrgRole};
 
 pub(crate) const TENANT_PERSONAL_NAMESPACE: ErrorCode = ErrorCode {
     code: "tenant.personal_namespace",
@@ -233,13 +235,8 @@ fn parse_name(value: &Value) -> Result<String, InvalidField> {
     let Some(name) = value.as_str() else {
         return Err(invalid_field("name", "invalid", "Send `name` as a string."));
     };
-    if name.is_empty() || name.trim() != name || name.contains('\0') {
-        return Err(invalid_field(
-            "name",
-            "invalid",
-            "Name must be nonempty without NUL bytes or leading or trailing whitespace.",
-        ));
-    }
+    people_admin::validate_person_name(name)
+        .map_err(|error| invalid_field("name", "invalid", error.to_string()))?;
     Ok(name.to_owned())
 }
 
@@ -304,6 +301,7 @@ pub(super) fn optional_time(millis: Option<i64>) -> Result<Option<ApiTime>, Prob
 
 fn people_problem(error: PeopleError) -> ProblemResponse {
     match error {
+        PeopleError::Change(error) => org_person_problem(error),
         PeopleError::Caller(CallerError::PersonRequired) => person_only(),
         PeopleError::Caller(CallerError::Refused(refusal)) => refused(refusal),
         PeopleError::Caller(other) => internal(&other, "people write"),
@@ -320,13 +318,30 @@ fn people_problem(error: PeopleError) -> ProblemResponse {
             .detail(error.to_string())
             .build()
             .into(),
-        PeopleError::RoleNotAllowed { .. } => Problem::builder()
-            .code(ACCESS_ROLE_NOT_ALLOWED)
+        PeopleError::UsersFile { .. } => Problem::builder()
+            .code(PERSON_USERS_FILE)
             .detail(error.to_string())
             .build()
             .into(),
-        PeopleError::UsersFile { .. } => Problem::builder()
-            .code(PERSON_USERS_FILE)
+    }
+}
+
+fn org_person_problem(error: OrgPersonError) -> ProblemResponse {
+    match error {
+        OrgPersonError::AccountDeleted => CallerError::AccountDeleted.problem().into(),
+        OrgPersonError::Caller(error) => people_problem(PeopleError::Caller(error)),
+        OrgPersonError::Database(error) => internal(&error, "people write"),
+        OrgPersonError::Internal(error) => internal(error.as_ref(), "people write"),
+        OrgPersonError::InvalidChange { field, detail } => {
+            validation_failed(vec![invalid_field(field, "invalid", detail)]).into()
+        }
+        OrgPersonError::NotFound => not_found(),
+        OrgPersonError::Person(error) => person_problem(error),
+        OrgPersonError::PersonalNamespaceRole => {
+            validation_failed(vec![invalid_field("role", "invalid", error.to_string())]).into()
+        }
+        OrgPersonError::RoleNotAllowed { .. } => Problem::builder()
+            .code(ACCESS_ROLE_NOT_ALLOWED)
             .detail(error.to_string())
             .build()
             .into(),

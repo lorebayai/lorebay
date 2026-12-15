@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::domain::stored::require_stored_id;
 use crate::entity::space;
 use crate::repository::TenantRepository;
-use crate::{Caller, WriteOperation};
+use crate::{Caller, RoleChange, WriteOperation};
 
 /// Allows or refuses each write in its transaction, after the caller policy and before Core's first lock.
 pub trait Entitlements: Send + Sync {
@@ -206,6 +206,11 @@ pub enum WriteSubject<'a> {
     Account(Uuid),
     /// The person `RemovePerson` removes, by their person ID.
     Person(&'a str),
+    /// The person `ChangePerson` changes and its proposed role delta, before any mutation.
+    PersonChange {
+        person_id: &'a str,
+        role: RoleChange,
+    },
     /// The tenant `DeleteTenant` deletes, by its ID.
     Tenant(&'a str),
 }

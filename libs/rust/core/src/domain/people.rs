@@ -107,7 +107,7 @@ impl From<space_person::Model> for Person {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RoleChange {
-    Changed,
+    Changed { before: OrgRole, after: OrgRole },
     Unchanged,
 }
 
@@ -210,6 +210,19 @@ pub struct ListedPeoplePage {
     pub next_cursor: Option<String>,
 }
 
+impl RoleChange {
+    /// A missing or repeated role has no delta, including in an Entitlements preview.
+    pub fn between(current: OrgRole, proposed: Option<OrgRole>) -> Self {
+        match proposed {
+            Some(after) if after != current => Self::Changed {
+                before: current,
+                after,
+            },
+            _ => Self::Unchanged,
+        }
+    }
+}
+
 /// The product supplies a stable person ID; re-adding a removed person restores only their record.
 /// A returning person keeps their name and takes the given username.
 pub async fn add_person(
@@ -284,10 +297,21 @@ pub async fn change_person_as(
     write: &mut Write<'_>,
     caller: &Caller,
     id: &str,
-    change: PersonChange,
+    mut change: PersonChange,
 ) -> Result<Person, PersonError> {
+    if let RoleChange::Changed { before, after } = change.role {
+        change.role = RoleChange::between(before, Some(after));
+    }
     write
-        .begin_operation(caller, WriteOperation::ChangePerson, CallTarget::None)
+        .begin_operation_on(
+            caller,
+            WriteOperation::ChangePerson,
+            CallTarget::None,
+            Some(WriteSubject::PersonChange {
+                person_id: id,
+                role: change.role,
+            }),
+        )
         .await??;
     caller.person()?;
     change_person_in_tenant(write, &caller.tenant_id, id, change).await
@@ -732,7 +756,7 @@ async fn change_person_in_tenant(
             .await
             .map_err(person_update_error)?
     };
-    record_person(write, WriteOperation::ChangePerson, &model);
+    record_person_change(write, &model, change.role);
     Ok(model.into())
 }
 
@@ -777,6 +801,29 @@ async fn remove_person_in_tenant(
     .await?;
     record_person(write, WriteOperation::RemovePerson, &model);
     Ok(model.into())
+}
+
+fn record_person_change(write: &mut Write<'_>, model: &space_person::Model, role: RoleChange) {
+    let metadata = match role {
+        RoleChange::Changed { before, after } => [
+            (
+                "before".to_owned(),
+                serde_json::json!({"role": before.as_str()}),
+            ),
+            (
+                "after".to_owned(),
+                serde_json::json!({"role": after.as_str()}),
+            ),
+        ]
+        .into(),
+        RoleChange::Unchanged => Default::default(),
+    };
+    write.record_metadata(
+        WriteOperation::ChangePerson,
+        &model.tenant_id.to_string(),
+        vec![object_refs("person", model.id, None)],
+        metadata,
+    );
 }
 
 fn record_person(write: &mut Write<'_>, operation: WriteOperation, model: &space_person::Model) {
