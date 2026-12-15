@@ -118,6 +118,7 @@ pub(super) async fn session_start_space_allowed(
                 caller,
                 operation: SESSION_START_OPERATION.into(),
                 target: CallTarget::Space(space_id),
+                person_add: None,
             },
         )
         .await?

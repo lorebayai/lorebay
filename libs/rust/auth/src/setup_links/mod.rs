@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use lorebay_core::{CallerError, PersonError};
+use lorebay_core::{ActorChannel, CallerError, PersonError};
 use lorebay_http::{
     CALLER_ACCOUNT_DELETED, IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED,
     IDEMPOTENCY_KEY_REUSED, IdempotencyError, NOT_FOUND_GENERIC, SERVER_INTERNAL,
@@ -16,12 +16,29 @@ use crate::problem::{PERSON_SETUP_LINK_CHANGED, SETUP_LINK_ENDED};
 use crate::{OrgRole, SETUP_LINK_NOT_OFFERED};
 
 mod accept;
+mod host;
 mod issue;
 mod read;
 
-pub(crate) use accept::{Acceptance, Joined, accept_setup_link};
-pub use issue::{create_setup_link, setup_link_address};
-pub(crate) use read::{SetupLinkView, read_by_code};
+pub(crate) use accept::{Acceptance, SetupLinkJoined as Joined, accept_setup_link};
+pub use accept::{SetupLinkAccepted, SetupLinkJoined};
+pub use host::accept_setup_link_in_transaction;
+pub use issue::{create_setup_link, create_setup_link_in_transaction, setup_link_address};
+pub(crate) use read::read_by_code;
+pub use read::{SetupLinkView, read_setup_link_in};
+
+/// A signed-in account's offer and actual channel, supplied by a trusted Host.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SetupLinkAcceptance {
+    pub account_id: Uuid,
+    pub tenant_id: Uuid,
+    pub link: Uuid,
+    pub revision: i32,
+    #[builder(default = None)]
+    pub code: Option<Secret<String>>,
+    pub channel: ActorChannel,
+}
 
 pub const SETUP_LINK_LIFETIME: Duration = Duration::from_secs(72 * 3600);
 
@@ -35,7 +52,7 @@ pub struct NewSetupLink {
     pub email: Option<String>,
     #[builder(default = SETUP_LINK_LIFETIME)]
     pub lifetime: Duration,
-    /// Raises the revision of a live link this renews.
+    /// Signals additional Host offer changes; a changed role also raises the revision once.
     #[builder(default = false)]
     pub offer_changed: bool,
     /// The person who gave it, or none for the server.
@@ -51,6 +68,9 @@ pub struct SetupLinkGiven {
     pub code: Option<Secret<String>>,
     pub revision: i32,
     pub expires_at: DateTime<Utc>,
+    /// Whether this live renewal changed its effective offer; false for a new link.
+    #[builder(default = false)]
+    pub offer_changed: bool,
 }
 
 #[derive(Debug, Error)]

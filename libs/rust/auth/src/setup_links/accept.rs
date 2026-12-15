@@ -3,8 +3,9 @@ use aws_lc_rs::constant_time::verify_slices_are_equal;
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    Caller, CallerError, Person, PersonDetails, PersonError, TenantError, TenantKind, Write,
-    WriteOperation, lock_tenant_for_person_change, person_by_id, resolve_tenant_slug,
+    ActorChannel, Caller, CallerError, Person, PersonAddOffer, PersonAddVia, PersonDetails,
+    PersonError, TenantError, TenantKind, Write, WriteOperation, WriteOutcome, WriteScope,
+    lock_tenant_for_person_change, person_by_id, resolve_tenant_slug,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
@@ -17,7 +18,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::SetupLinkError;
+use super::{SetupLinkAcceptance, SetupLinkError};
 use crate::domain::access::{AccessError, tenant_kind};
 use crate::domain::account::{OrgJoin, add_linked_person};
 use crate::domain::account_change::read_personal_slug;
@@ -44,20 +45,20 @@ pub(crate) struct Acceptance {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum Joined {
+pub enum SetupLinkJoined {
     Added(Person),
     AlreadyIn(Person),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct Accepted {
-    pub(crate) joined: Joined,
-    pub(crate) org: String,
-    pub(crate) role: Option<String>,
+pub struct SetupLinkAccepted {
+    pub joined: SetupLinkJoined,
+    pub org: String,
+    pub role: Option<String>,
 }
 
-impl Joined {
+impl SetupLinkJoined {
     pub(crate) const fn status(&self) -> StatusCode {
         match self {
             Self::Added(_) => StatusCode::CREATED,
@@ -83,8 +84,8 @@ pub(crate) async fn accept_setup_link(
     account_id: Uuid,
     namespace: &str,
     acceptance: Acceptance,
-) -> Result<Accepted, SetupLinkError> {
-    let context = read_context(state, account_id, namespace).await?;
+) -> Result<SetupLinkAccepted, SetupLinkError> {
+    let context = read_context(state, account_id, namespace, &acceptance).await?;
     let keyed = acceptance
         .key
         .map(|key| keyed_acceptance(state, &context, acceptance.link, key))
@@ -108,16 +109,17 @@ const ACCEPT_ROUTE: &str = "/v1/namespaces/{namespace}/people";
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct AcceptanceContext {
+pub(super) struct AcceptanceContext {
     account_id: Uuid,
     tenant_id: Uuid,
     caller: Caller,
+    origin: PersonAddVia,
 }
 
 #[derive(Debug, Error)]
 enum AcceptanceExit {
     #[error("No Core operation was needed")]
-    NoCoreOperation(Box<Accepted>),
+    NoCoreOperation(Box<SetupLinkAccepted>),
     #[error(transparent)]
     Refused(#[from] SetupLinkError),
 }
@@ -132,13 +134,32 @@ async fn read_context(
     state: &AuthState,
     account_id: Uuid,
     namespace: &str,
+    acceptance: &Acceptance,
 ) -> Result<AcceptanceContext, SetupLinkError> {
-    // Namespace resolution and caller selection must see the same membership snapshot.
     let transaction = begin_read(state.database.connection()).await?;
     let tenant = resolve_tenant_slug(&transaction, namespace)
         .await
         .map_err(tenant_error)?;
-    if tenant_kind(&transaction, &tenant.id).await? == TenantKind::Personal {
+    let request = SetupLinkAcceptance::builder()
+        .account_id(account_id)
+        .tenant_id(require_stored_id(&tenant.id)?)
+        .link(acceptance.link)
+        .revision(acceptance.revision)
+        .code(acceptance.code.clone())
+        .channel(ActorChannel::Web)
+        .build();
+    let context = read_context_in(state, &transaction, &request).await?;
+    transaction.commit().await?;
+    Ok(context)
+}
+
+pub(super) async fn read_context_in(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    request: &SetupLinkAcceptance,
+) -> Result<AcceptanceContext, SetupLinkError> {
+    let tenant = super::read::live_tenant(transaction, &request.tenant_id.to_string()).await?;
+    if tenant_kind(transaction, &tenant.id).await? == TenantKind::Personal {
         return Err(SetupLinkError::PersonalNamespace { name: tenant.name });
     }
     if !state
@@ -150,15 +171,17 @@ async fn read_context(
     {
         return Err(SetupLinkError::NotOffered { org: tenant.name });
     }
-    let tenant_id = require_stored_id(&tenant.id)?;
-    let person_id = account_link(&transaction, account_id, tenant_id)
+    let person_id = account_link(transaction, request.account_id, request.tenant_id)
         .await?
         .map_or_else(primary_key, |link| link.person_id);
-    transaction.commit().await?;
-    Ok(AcceptanceContext::builder()
-        .account_id(account_id)
-        .tenant_id(tenant_id)
-        .caller(Caller {
+    Ok(AcceptanceContext {
+        account_id: request.account_id,
+        tenant_id: request.tenant_id,
+        origin: PersonAddVia::SetupLink {
+            id: request.link,
+            revision: request.revision,
+        },
+        caller: Caller {
             account_id: None,
             org_role: None,
             person_id: person_id.to_string(),
@@ -166,9 +189,9 @@ async fn read_context(
             agent_sign_in_id: None,
             tenant_id: tenant.id,
             tenant_kind: TenantKind::Org,
-            channel: Some(lorebay_core::ActorChannel::WebApi),
-        })
-        .build())
+            channel: Some(request.channel),
+        },
+    })
 }
 
 fn keyed_acceptance(
@@ -199,19 +222,10 @@ async fn accept_fresh(
     context: &AcceptanceContext,
     acceptance: &Acceptance,
     fresh: Option<FreshRun>,
-) -> Result<Accepted, SetupLinkError> {
+) -> Result<SetupLinkAccepted, SetupLinkError> {
     let result = async {
-        let outcome = state
-            .library
-            .run_write_in_transaction(&transaction, async |write| {
-                apply_acceptance(write, state, context, acceptance).await
-            })
-            .await;
-        let prepared = match outcome {
-            Ok(outcome) => PreparedWrite::from(outcome),
-            Err(AcceptanceExit::NoCoreOperation(accepted)) => PreparedWrite::empty(*accepted),
-            Err(AcceptanceExit::Refused(error)) => return Err(error),
-        };
+        let prepared =
+            PreparedWrite::from(accept_in(state, &transaction, context, acceptance).await?);
         if let Some(run) = fresh {
             let joined = &prepared.value.joined;
             let outcome = RecordedOutcome::builder()
@@ -226,13 +240,55 @@ async fn accept_fresh(
     finish_write(&state.library, transaction, result, "setup link acceptance").await
 }
 
+pub(super) async fn accept_in(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    context: &AcceptanceContext,
+    acceptance: &Acceptance,
+) -> Result<WriteOutcome<SetupLinkAccepted>, SetupLinkError> {
+    match state
+        .library
+        .run_write_in_transaction(transaction, async |write| {
+            apply_acceptance(write, state, context, acceptance).await
+        })
+        .await
+    {
+        Ok(mut outcome) => {
+            let [record] = outcome.records.as_mut_slice() else {
+                return Err(anyhow!("setup acceptance needs one person record").into());
+            };
+            let matches = record.operation == WriteOperation::AddPerson
+                && record.scope == WriteScope::Tenant(context.caller.tenant_id.clone())
+                && record.refs.iter().any(|refs| {
+                    refs.record.as_ref().is_some_and(|item| {
+                        item.kind == "person"
+                            && item.id.to_string() == outcome.value.joined.person().id
+                    })
+                });
+            if !matches {
+                return Err(anyhow!("setup acceptance must record its joiner").into());
+            }
+            record
+                .metadata
+                .insert("setup_link".into(), serde_json::json!(acceptance.link));
+            Ok(outcome)
+        }
+        Err(AcceptanceExit::NoCoreOperation(value)) => Ok(WriteOutcome {
+            value: *value,
+            records: Vec::new(),
+            rate_limit_reservation: None,
+        }),
+        Err(AcceptanceExit::Refused(error)) => Err(error),
+    }
+}
+
 async fn apply_acceptance(
     write: &mut Write<'_>,
     state: &AuthState,
     context: &AcceptanceContext,
     acceptance: &Acceptance,
-) -> Result<Accepted, AcceptanceExit> {
-    authorize(write, &context.caller).await?;
+) -> Result<SetupLinkAccepted, AcceptanceExit> {
+    authorize(write, &context.caller, context.origin).await?;
     let account = lock_account(write.transaction(), context.account_id).await?;
     let tenant = lock_tenant_for_person_change(write.transaction(), &context.caller.tenant_id)
         .await
@@ -242,8 +298,8 @@ async fn apply_acceptance(
     check_offer(state, &link, acceptance, &account, now)?;
     let (joined, role) = join_person(write, context, account, &link).await?;
     use_link(write.transaction(), link, now).await?;
-    let is_added = matches!(&joined, Joined::Added(_));
-    let accepted = Accepted::builder()
+    let is_added = matches!(&joined, SetupLinkJoined::Added(_));
+    let accepted = SetupLinkAccepted::builder()
         .joined(joined)
         .org(tenant.name)
         .role(role)
@@ -256,10 +312,12 @@ async fn apply_acceptance(
     }
 }
 
-async fn authorize(write: &mut Write<'_>, caller: &Caller) -> Result<(), SetupLinkError> {
-    write
-        .ask_caller_policy(caller, WriteOperation::AddPerson)
-        .await??;
+async fn authorize(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    origin: PersonAddVia,
+) -> Result<(), SetupLinkError> {
+    write.ask_person_add_policy(caller, origin).await??;
     Ok(())
 }
 
@@ -317,8 +375,8 @@ fn check_offer(
     if acceptance.revision > link.revision {
         return Err(SetupLinkError::NotFound);
     }
-    let eligible = if let Some(email_key) = &link.email_key {
-        account.email_key.as_ref() == Some(email_key) && account.email_verified_at.is_some()
+    let eligible = if link.email_key.is_some() {
+        super::read::matches_address(state, link, account)
     } else {
         acceptance.code.as_ref().is_some_and(|code| {
             let hash = state
@@ -352,7 +410,7 @@ async fn join_person(
     context: &AcceptanceContext,
     account: account::Model,
     link: &setup_link::Model,
-) -> Result<(Joined, Option<String>), SetupLinkError> {
+) -> Result<(SetupLinkJoined, Option<String>), SetupLinkError> {
     let person_id = require_stored_id(context.caller.person_id())?;
     let existing = account_link(write.transaction(), account.id, context.tenant_id).await?;
     // The caller policy ruled on this person before the locks.
@@ -372,7 +430,7 @@ async fn join_person(
         .map_err(tenant_error)?
         .ok_or_else(|| anyhow!("missing linked org person"))?;
         if person.removed_at.is_none() {
-            return Ok((Joined::AlreadyIn(person), existing.role.clone()));
+            return Ok((SetupLinkJoined::AlreadyIn(person), existing.role.clone()));
         }
         person.name
     } else {
@@ -386,6 +444,11 @@ async fn join_person(
         .person_id(person_id)
         .details(PersonDetails::new(username, name)?)
         .new_link_role(role)
+        .setup_offer(Some(PersonAddOffer {
+            account: account.id,
+            role,
+            via: context.origin,
+        }))
         .caller(Some(&context.caller))
         .has_link(existing.is_some())
         .build();
@@ -399,7 +462,10 @@ async fn join_person(
         .set_role(account.id, context.tenant_id, role.as_str())
         .await?;
     }
-    Ok((Joined::Added(person), Some(role.as_str().to_owned())))
+    Ok((
+        SetupLinkJoined::Added(person),
+        Some(role.as_str().to_owned()),
+    ))
 }
 
 async fn use_link(
@@ -423,7 +489,7 @@ async fn replay(
     transaction: DatabaseTransaction,
     context: &AcceptanceContext,
     outcome: RecordedOutcome,
-) -> Result<Accepted, SetupLinkError> {
+) -> Result<SetupLinkAccepted, SetupLinkError> {
     let result = state
         .library
         .run_write_in_transaction(&transaction, async |write| {
@@ -443,7 +509,7 @@ async fn authorize_replay(
     write: &mut Write<'_>,
     context: &AcceptanceContext,
     outcome: RecordedOutcome,
-) -> Result<Accepted, SetupLinkError> {
+) -> Result<SetupLinkAccepted, SetupLinkError> {
     let [person_id] = outcome.result_ids.as_slice() else {
         return Err(anyhow!("invalid setup-link replay result IDs").into());
     };
@@ -451,7 +517,7 @@ async fn authorize_replay(
         person_id: person_id.to_string(),
         ..context.caller.clone()
     };
-    authorize(write, &caller).await?;
+    authorize(write, &caller, context.origin).await?;
     let transaction = write.transaction();
     lock_account(transaction, context.account_id).await?;
     // The tenant lock keeps people changes from splitting the role and person reads.
@@ -468,11 +534,11 @@ async fn authorize_replay(
         .filter(|person| person.removed_at.is_none())
         .ok_or(SetupLinkError::NotFound)?;
     let joined = match StatusCode::from_u16(outcome.status) {
-        Ok(StatusCode::CREATED) => Joined::Added(person),
-        Ok(StatusCode::OK) => Joined::AlreadyIn(person),
+        Ok(StatusCode::CREATED) => SetupLinkJoined::Added(person),
+        Ok(StatusCode::OK) => SetupLinkJoined::AlreadyIn(person),
         _ => return Err(anyhow!("invalid setup-link replay status").into()),
     };
-    Ok(Accepted::builder()
+    Ok(SetupLinkAccepted::builder()
         .joined(joined)
         .org(tenant.name)
         .role(link.role)

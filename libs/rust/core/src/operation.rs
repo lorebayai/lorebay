@@ -33,9 +33,10 @@ use crate::{AGENT_WRITE_LIMIT, AGENT_WRITE_WINDOW};
 
 use crate::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError, CallerPolicy,
-    Entitlements, EventKind, EventLog, EventWake, OperationWriteRecord, OrgRole, RecordRef, Refs,
-    SpaceRole, StoreAsk, TaskKeyword, TenantError, TenantKind, WriteAsk, WriteOutcome,
-    WriteSubject, append_write_events, lock_tenant_for_write, require_live_tenant, space_of_target,
+    Entitlements, EventKind, EventLog, EventWake, OperationWriteRecord, OrgRole, PersonAddVia,
+    RecordRef, Refs, SpaceRole, StoreAsk, TaskKeyword, TenantError, TenantKind, WriteAsk,
+    WriteOutcome, WriteSubject, append_write_events, lock_tenant_for_write, require_live_tenant,
+    space_of_target,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
@@ -424,6 +425,7 @@ impl LibraryState {
             caller,
             operation: operation.into(),
             target,
+            person_add: None,
         };
         let result = self
             .run_server_read(async |handle| {
@@ -525,6 +527,7 @@ impl LibraryState {
             caller: &sponsor,
             operation: CallOperation::Write(WriteOperation::CreateSpace),
             target: CallTarget::None,
+            person_add: None,
         };
         if allowed(self.caller_policy.allow(transaction, &call).await?).is_err() {
             return Ok(false);
@@ -697,6 +700,26 @@ impl Write<'_> {
         caller: &Caller,
         operation: WriteOperation,
     ) -> InterfaceResult<Result<(), CallerError>> {
+        let origin = (operation == WriteOperation::AddPerson).then_some(PersonAddVia::Caller);
+        self.ask_policy(caller, operation, origin).await
+    }
+
+    /// Checks the join's origin before the server layer takes account or offer locks.
+    pub async fn ask_person_add_policy(
+        &mut self,
+        caller: &Caller,
+        origin: PersonAddVia,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        self.ask_policy(caller, WriteOperation::AddPerson, Some(origin))
+            .await
+    }
+
+    async fn ask_policy(
+        &mut self,
+        caller: &Caller,
+        operation: WriteOperation,
+        person_add: Option<PersonAddVia>,
+    ) -> InterfaceResult<Result<(), CallerError>> {
         anyhow::ensure!(
             self.operations == 0 && self.caller_policy_asked.is_none(),
             "The caller policy must run once before any operation of the write begins"
@@ -705,6 +728,7 @@ impl Write<'_> {
             caller,
             operation: CallOperation::Write(operation),
             target: CallTarget::None,
+            person_add,
         };
         if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
             return Ok(Err(refused));
@@ -712,6 +736,7 @@ impl Write<'_> {
         self.caller_policy_asked = Some(AskedCall {
             caller: caller.clone(),
             operation,
+            person_add,
         });
         Ok(Ok(()))
     }
@@ -736,10 +761,18 @@ impl Write<'_> {
         target: CallTarget<'_>,
         subject: Option<WriteSubject<'_>>,
     ) -> InterfaceResult<Result<(), CallerError>> {
+        let person_add = match subject {
+            Some(WriteSubject::AddPerson(offer)) => Some(offer.via),
+            _ => (operation == WriteOperation::AddPerson).then_some(PersonAddVia::Caller),
+        };
         let asked = self.caller_policy_asked.take();
         self.begin(Some(caller))?;
         let matches_asked = target == CallTarget::None
-            && asked.is_some_and(|asked| asked.caller == *caller && asked.operation == operation);
+            && asked.is_some_and(|asked| {
+                asked.caller == *caller
+                    && asked.operation == operation
+                    && asked.person_add == person_add
+            });
         let matches_first = self.first_authorized_caller.as_ref() == Some(caller)
             && self.created_tenants.contains(&caller.tenant_id);
         if !matches_asked && !matches_first {
@@ -747,6 +780,7 @@ impl Write<'_> {
                 caller,
                 operation: CallOperation::Write(operation),
                 target,
+                person_add,
             };
             if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
                 return Ok(Err(refused));
@@ -907,6 +941,7 @@ impl Write<'_> {
             caller,
             operation: CallOperation::Write(WriteOperation::JoinSpace),
             target: CallTarget::AgentJoin { space, name },
+            person_add: None,
         };
         let allowance = self
             .state
@@ -968,6 +1003,19 @@ impl Write<'_> {
                 caller.agent = Some(agent);
             }
         }
+    }
+
+    /// Records callerless issuance as the transaction's only Core operation, with no event.
+    pub fn record_setup_link(&mut self, tenant: &str, id: Uuid) -> InterfaceResult<()> {
+        self.begin_server_operation()?;
+        self.require_first_operation()?;
+        self.check_tenant(tenant)?;
+        self.record(
+            WriteOperation::CreateSetupLink,
+            tenant,
+            vec![object_refs("setup_link", id, None)],
+        );
+        Ok(())
     }
 
     pub fn record(&mut self, operation: WriteOperation, tenant: &str, refs: Vec<Refs>) {
@@ -1229,6 +1277,7 @@ pub struct WriteRecord<'a> {
 struct AskedCall {
     caller: Caller,
     operation: WriteOperation,
+    person_add: Option<PersonAddVia>,
 }
 
 enum WriteProgress {

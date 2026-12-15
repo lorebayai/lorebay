@@ -15,8 +15,8 @@ use crate::members::depart_memberships;
 use crate::operation::object_refs;
 use crate::repository::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 use crate::{
-    CallTarget, Caller, CallerError, LibraryState, OrgRole, TenantKind, Write, WriteOperation,
-    WriteSubject,
+    CallTarget, Caller, CallerError, LibraryState, OrgRole, PersonAddOffer, TenantKind, Write,
+    WriteOperation, WriteSubject,
 };
 
 use super::pagination::{PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset};
@@ -259,8 +259,35 @@ pub async fn add_person_for(
     id: &str,
     input: PersonDetails,
 ) -> Result<Person, PersonError> {
+    add_person_with_subject(write, caller, id, input, None).await
+}
+
+/// Adds the joiner under the verified setup-link offer supplied by the server layer.
+pub async fn add_person_from_setup_link(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    input: PersonDetails,
+    offer: PersonAddOffer,
+) -> Result<Person, PersonError> {
+    add_person_with_subject(
+        write,
+        caller,
+        caller.person_id(),
+        input,
+        Some(WriteSubject::AddPerson(offer)),
+    )
+    .await
+}
+
+async fn add_person_with_subject(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    id: &str,
+    input: PersonDetails,
+    subject: Option<WriteSubject<'_>>,
+) -> Result<Person, PersonError> {
     write
-        .begin_operation(caller, WriteOperation::AddPerson, CallTarget::None)
+        .begin_operation_on(caller, WriteOperation::AddPerson, CallTarget::None, subject)
         .await??;
     caller.person()?;
     write.check_tenant(&caller.tenant_id)?;

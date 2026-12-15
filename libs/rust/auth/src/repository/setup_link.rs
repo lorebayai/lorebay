@@ -17,6 +17,13 @@ pub(crate) struct SetupLinkRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> SetupLinkRepository<'_, C> {
+    pub async fn by_id(&self, tenant: Uuid, id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id)
+            .filter(Column::TenantId.eq(tenant))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn by_code_hash(&self, code_hash: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::CodeHash.eq(code_hash))

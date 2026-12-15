@@ -15,7 +15,8 @@ use crate::repository::{
 };
 use crate::{
     Allowance, Caller, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject,
-    OrgRole, Preview, SpaceAccessError, StoreAsk, TenantKind, WriteAsk, WriteOperation,
+    OrgRole, PersonAddVia, Preview, SpaceAccessError, StoreAsk, TenantKind, WriteAsk,
+    WriteOperation,
 };
 
 /// Allows or refuses each call before Core locks a row.
@@ -46,6 +47,8 @@ pub struct CallContext<'a> {
     pub operation: CallOperation,
     /// Find its space with `space_of_target`.
     pub target: CallTarget<'a>,
+    #[builder(default = None)]
+    pub person_add: Option<PersonAddVia>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

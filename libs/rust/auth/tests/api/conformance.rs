@@ -6,6 +6,7 @@ use driver::IdentityDriver;
 
 mod driver;
 pub(crate) mod keys;
+mod setup_links;
 
 lorebay_testkit::identity_fixture!();
 

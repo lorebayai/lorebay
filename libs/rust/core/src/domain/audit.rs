@@ -154,6 +154,7 @@ async fn authorize_audit_caller(
                 caller,
                 operation: "list_audit_events".into(),
                 target: CallTarget::None,
+                person_add: None,
             },
         )
         .await?
