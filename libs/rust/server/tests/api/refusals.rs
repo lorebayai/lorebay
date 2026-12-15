@@ -268,16 +268,21 @@ async fn host_route_colliding_with_an_oss_route_fails_startup_with_its_path() {
     }
     let mut split = fixture.config.clone();
     split.bases = serde_json::from_value(json!({"web":"https://lorebay.test", "api":"https://lorebay.test/mcp", "mcp":"https://mcp.lorebay.test"})).unwrap();
-    for (config, path) in [
-        (fixture.config.clone(), "/api/v1/ref/ping"),
-        (split, "/mcp/v1/ref/ping"),
+    for (config, host_path, request_path) in [
+        (fixture.config.clone(), "/v1/ref", "/api/v1/ref/ping"),
+        (split.clone(), "/v1/ref", "/mcp/v1/ref/ping"),
+        (
+            split,
+            "/v1/namespaces/{namespace}/ref",
+            "/mcp/v1/namespaces/team/ref/ping",
+        ),
     ] {
         let host = Server::builder(config)
-            .routes(vec![route("/v1/ref")])
+            .routes(vec![route(host_path)])
             .build()
             .await
             .unwrap();
-        let request = Request::get(path).header("host", "lorebay.test");
+        let request = Request::get(request_path).header("host", "lorebay.test");
         let response = host
             .oneshot(request.body(Body::empty()).unwrap())
             .await

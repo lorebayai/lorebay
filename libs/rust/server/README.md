@@ -87,13 +87,13 @@ or the environment; other values refuse loading with the full key.
 Core defaults remain fixed; config overrides apply to both tables.
 Routes and jobs read `lorebay_types::Released` from state or `Parts`.
 
-`HostRoute.listener` selects `Public` or `Internal`; optional `surface` gates
-its routes; optional `signature` checks callbacks. Limits default to JSON,
-1 MiB bodies, 30s body idle, 120s whole body and 30s handler timeout.
-Each group's limits apply independently, including `body_whole: None`.
-Closed surfaces answer 501 `server.feature_unsupported` (`exit_code: 7`)
-before method/media checks. Signed routes first read within body limits,
-then check the signature, returning its 401 as is. Unsigned 501 precedes
-body checks after bearer verification. `internal_only` requires `apply_problems`
-and `Listener::Internal`, and cannot be surfaced. Health stays ungated.
+`HostRoute.listener` selects `Public` or `Internal`; unsigned Public `/v1/` entries also
+answer on Internal. Namespaced paths use `/v1/namespaces/{namespace}/<prefix>` off reserved
+Core areas. `surface` gates the router; `method_surfaces` gates individual methods and paths.
+Limits default to JSON, 1 MiB bodies, 30s body idle, 120s whole body and 30s handler timeout.
+Each group's limits apply independently, including `body_whole: None`. Unsigned closed gates
+answer 501 `server.feature_unsupported` (`exit_code: 7`) after bearer verification and before
+method/media/body checks. Signed callbacks stay on their declared listener, read within body
+limits, then check the signature before either gate, returning its 401 as is. `internal_only`
+requires `apply_problems` and `Listener::Internal`, and cannot be surfaced. Health stays ungated.
 Internal sign-in, CLI sign-in and consent routes omit `exit_code`, 501 included.

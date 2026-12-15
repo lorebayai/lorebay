@@ -19,9 +19,9 @@ use lorebay_web_api::{WebApiState, file_routes};
 use tower::{ServiceExt, service_fn};
 use url::Url;
 
-use crate::bases::{base_authority, request_authority};
+use crate::bases::{base_authority, join, request_authority};
 use crate::discovery::DISCOVERY_PATH;
-use crate::release_gate::{gate, gate_method};
+use crate::release_gate::{gate, gate_method, gate_methods};
 use crate::signature::{apply_signature, apply_signed_limits};
 use crate::web_proxy::{WebProxy, public_web};
 use crate::{AppState, HostRoute, Listener, fallback, health};
@@ -82,12 +82,14 @@ impl Routers {
     }
 }
 
+pub(crate) const NAMESPACES: &str = "/v1/namespaces";
+
 /// Logical OSS route families; edits to OSS or health routes must update this list.
 pub(crate) const OSS_ROUTES: &[&str] = &[
     "/openapi.json",
     DISCOVERY_PATH,
     "/v1/openapi.json",
-    "/v1/namespaces",
+    NAMESPACES,
     "/v1/me/profile",
     "/v1/me/sessions",
     "/v1/me/device-requests",
@@ -106,6 +108,22 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/healthz",
     "/readyz",
     "/v1/me/setup-links",
+];
+
+/// Reserved Core areas directly under a namespace; edits to Core routes must update this list.
+pub(crate) const CORE_NAMESPACE_AREAS: &[&str] = &[
+    "agents",
+    "audit-events",
+    "bulk-runs",
+    "inbox",
+    "links",
+    "people",
+    "preview-grants",
+    "requests",
+    "session-start",
+    "sign-ins",
+    "spaces",
+    "tasks",
 ];
 
 fn public_routes(state: &AppState, host_routes: Vec<HostRoute>, http: &Config) -> Router {
@@ -261,16 +279,27 @@ fn branches(
             .merge(lorebay_notifications::routes()),
     );
     let mut web = Router::new();
-    for route in host_routes
-        .into_iter()
-        .filter(|route| route.listener == listener)
-    {
+    for route in host_routes.into_iter().filter(|route| {
+        route.listener == listener
+            || (listener == Listener::Internal
+                && route.listener == Listener::Public
+                && route.path.starts_with("/v1/")
+                && route.signature.is_none())
+    }) {
         let verifier = route.signature.is_none().then_some(WEB_API_SURFACE);
         let routes = if route.signature.is_some() {
             apply_signed_limits(route.router, route.limits.clone())
         } else {
             apply_limits(route.router, route.limits.clone())
         };
+        let mounted = match listener {
+            Listener::Internal => route.path.to_owned(),
+            Listener::Public if route.path.starts_with("/v1/") => {
+                join(&state.bases.api, route.path)
+            }
+            Listener::Public => join(&state.bases.web, route.path),
+        };
+        let routes = gate_methods(routes, state, &mounted, route.method_surfaces, verifier);
         let routes = match route.surface {
             Some(surface) => gate(routes, state, surface, verifier),
             None => routes,
