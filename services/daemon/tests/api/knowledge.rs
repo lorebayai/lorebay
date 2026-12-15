@@ -706,6 +706,7 @@ async fn assert_rule_permissions(server: &Server, owner: &Value, bob: &Value) {
 async fn create_knowledge_entry_fails_when_caller_is_agent() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Writer").await;
+    assert_agent_cannot_probe_spaces(&server, &owner, &agent).await;
     assert_problem(
         request(
             &server,
@@ -757,6 +758,25 @@ async fn create_knowledge_entry_fails_when_caller_is_agent() {
         read(&server, &agent, &by_key(&knowledge_key(1))).await["version"],
         1
     );
+}
+
+async fn assert_agent_cannot_probe_spaces(server: &Server, owner: &Value, agent: &Value) {
+    create_space(server, owner, "Private").await;
+    for space in ["private", "missing"] {
+        assert_problem(
+            request(
+                server,
+                agent,
+                Method::POST,
+                &format!("{}/knowledge", namespace_space_path(space)),
+                json!({"path":"Guide","summary":"Summary","content":"Body"}),
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
 }
 
 #[tokio::test]

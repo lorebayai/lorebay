@@ -619,10 +619,10 @@ pub(super) async fn direct_space(
     let (space, _) = super::space_access::tenant_space(transaction, caller, space).await?;
     let id = space.id.to_string();
     write.access().check_space(&id)?;
-    caller.person()?;
     let role = super::space_access::role_in_space(transaction, caller, &id)
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
+    caller.person()?;
     if !matches!(role, SpaceRole::Owner | SpaceRole::Admin) {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
