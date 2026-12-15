@@ -13,54 +13,60 @@ use crate::output::{self, Field, Fields, Outcome};
 use super::{Listing, api_path, content, display_field, display_value, list_page};
 
 pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<Outcome> {
-    if let PersonRequestCommand::Withdraw {
-        space,
-        person_request,
-    } = &command
-    {
-        return withdraw(store, space.as_deref(), person_request).await;
-    }
-    let (space, key) = context(&command, store)?;
     match command {
-        PersonRequestCommand::Approve { revision, .. } => approve(&space, &key, revision).await,
-        PersonRequestCommand::Change { changes, .. } => {
-            change(&space, target("change", &key), changes).await
-        }
+        PersonRequestCommand::Approve {
+            space,
+            person_request,
+            revision,
+        } => approve(store, (space, person_request), revision).await,
+        PersonRequestCommand::Change {
+            space,
+            entry,
+            changes,
+        } => change(store, (space, entry), changes).await,
         PersonRequestCommand::Create {
+            space,
             path,
             name,
             summary,
             content: source,
-            ..
-        } => create(&space, (&path, name.as_deref()), &summary, source).await,
-        PersonRequestCommand::Delete { .. } => submit(&space, &target("delete", &key), None).await,
+        } => create(store, &space, (path, name), summary, source).await,
+        PersonRequestCommand::Delete { space, entry } => {
+            let (space, key) = Space::knowledge(store, space.as_deref(), &entry, REQUEST_GROUP)?;
+            submit(&space, &target("delete", &key), None).await
+        }
         PersonRequestCommand::List {
+            space,
             status,
             keyword,
             page,
-            ..
         } => {
-            list(
-                &space,
-                page,
-                [
-                    ("status", status.map(|status| status.as_str().to_owned())),
-                    ("keyword", keyword),
-                ],
-            )
-            .await
+            let filters = [
+                ("status", status.map(|status| status.as_str().to_owned())),
+                ("keyword", keyword),
+            ];
+            list(store, &space, page, filters).await
         }
         PersonRequestCommand::Reject {
-            reason, revision, ..
-        } => reject(&space, &key, reason, revision).await,
+            space,
+            person_request,
+            reason,
+            revision,
+        } => reject(store, (space, person_request), reason, revision).await,
         PersonRequestCommand::Revise {
+            space,
+            person_request,
             proposal_id,
             changes,
-            ..
-        } => revise(&space, &key, &proposal_id, changes).await,
-        PersonRequestCommand::Withdraw { .. } | PersonRequestCommand::Show { .. } => {
-            show(&space, &key).await
-        }
+        } => revise(store, (space, person_request), &proposal_id, changes).await,
+        PersonRequestCommand::Show {
+            space,
+            person_request,
+        } => show_request(store, space.as_deref(), &person_request).await,
+        PersonRequestCommand::Withdraw {
+            space,
+            person_request,
+        } => withdraw(store, space.as_deref(), &person_request).await,
     }
 }
 
@@ -76,40 +82,13 @@ pub(super) async fn show(space: &Space, person_request: &str) -> Result<Outcome>
 
 const PERSON_REQUESTS: &str = "requests";
 
-fn context(command: &PersonRequestCommand, store: &Store) -> Result<(Space, String)> {
-    let (space, target) = match command {
-        PersonRequestCommand::Approve {
-            space,
-            person_request,
-            ..
-        }
-        | PersonRequestCommand::Reject {
-            space,
-            person_request,
-            ..
-        }
-        | PersonRequestCommand::Revise {
-            space,
-            person_request,
-            ..
-        }
-        | PersonRequestCommand::Withdraw {
-            space,
-            person_request,
-        }
-        | PersonRequestCommand::Show {
-            space,
-            person_request,
-        } => (space.as_deref(), person_request),
-        PersonRequestCommand::Change { space, entry, .. }
-        | PersonRequestCommand::Delete { space, entry } => {
-            return Space::knowledge(store, space.as_deref(), entry, REQUEST_GROUP);
-        }
-        PersonRequestCommand::Create { space, .. } | PersonRequestCommand::List { space, .. } => {
-            return Ok((Space::resolve(store, space, REQUEST_GROUP)?, String::new()));
-        }
-    };
-    Space::item(store, space, target, REQUEST_GROUP)
+async fn show_request(
+    store: &Store,
+    supplied: Option<&str>,
+    person_request: &str,
+) -> Result<Outcome> {
+    let (space, key) = Space::item(store, supplied, person_request, REQUEST_GROUP)?;
+    show(&space, &key).await
 }
 
 async fn withdraw(store: &Store, space: Option<&str>, person_request: &str) -> Result<Outcome> {
@@ -131,7 +110,13 @@ async fn withdraw(store: &Store, space: Option<&str>, person_request: &str) -> R
     request(&session, (Method::POST, path), Some(&json!({})), None).await
 }
 
-async fn change(space: &Space, mut body: Value, changes: KnowledgeChanges) -> Result<Outcome> {
+async fn change(
+    store: &Store,
+    (supplied, entry): (Option<String>, String),
+    changes: KnowledgeChanges,
+) -> Result<Outcome> {
+    let (space, key) = Space::knowledge(store, supplied.as_deref(), &entry, REQUEST_GROUP)?;
+    let mut body = target("change", &key);
     let (text, digest) = content::read(changes.content)?;
     for (field, value) in [
         ("path", changes.path),
@@ -143,15 +128,16 @@ async fn change(space: &Space, mut body: Value, changes: KnowledgeChanges) -> Re
             body[field] = json!(value);
         }
     }
-    submit(space, &body, digest.as_deref()).await
+    submit(&space, &body, digest.as_deref()).await
 }
 
 async fn revise(
-    space: &Space,
-    key: &str,
+    store: &Store,
+    (supplied, person_request): (Option<String>, String),
     proposal_id: &str,
     changes: KnowledgeChanges,
 ) -> Result<Outcome> {
+    let (space, key) = Space::item(store, supplied.as_deref(), &person_request, REQUEST_GROUP)?;
     let (text, digest) = content::read(changes.content)?;
     let mut body = json!({"proposal_id": proposal_id});
     for (field, value) in [
@@ -168,7 +154,7 @@ async fn revise(
         &space.session,
         (
             Method::POST,
-            space.path(&[PERSON_REQUESTS, key, "revisions"])?,
+            space.path(&[PERSON_REQUESTS, &key, "revisions"])?,
         ),
         Some(&body),
         digest.as_deref(),
@@ -177,17 +163,19 @@ async fn revise(
 }
 
 async fn create(
-    space: &Space,
-    (path, name): (&str, Option<&str>),
-    summary: &str,
+    store: &Store,
+    supplied: &str,
+    (path, name): (String, Option<String>),
+    summary: String,
     source: ContentOptions,
 ) -> Result<Outcome> {
+    let space = Space::resolve(store, supplied, REQUEST_GROUP)?;
     let (text, digest) = content::read(source)?;
     let body = json!({
         "action": "create", "path":path, "name": name, "summary": summary,
         "content": text,
     });
-    submit(space, &body, digest.as_deref()).await
+    submit(&space, &body, digest.as_deref()).await
 }
 
 async fn decide(
@@ -209,10 +197,12 @@ async fn decide(
 }
 
 async fn list(
-    space: &Space,
+    store: &Store,
+    supplied: &str,
     page: Page,
     filters: [(&'static str, Option<String>); 2],
 ) -> Result<Outcome> {
+    let space = Space::resolve(store, supplied, REQUEST_GROUP)?;
     let query: Vec<_> = filters
         .into_iter()
         .filter_map(|(field, value)| value.map(|value| (field, value)))
@@ -366,8 +356,13 @@ fn target(action: &str, entry: &str) -> Value {
     json!({"action": action, (field): entry})
 }
 
-async fn approve(space: &Space, key: &str, revision: i64) -> Result<Outcome> {
-    let failure = match decide(space, key, "approve", Some(&json!({"revision":revision}))).await {
+async fn approve(
+    store: &Store,
+    (supplied, person_request): (Option<String>, String),
+    revision: i64,
+) -> Result<Outcome> {
+    let (space, key) = Space::item(store, supplied.as_deref(), &person_request, REQUEST_GROUP)?;
+    let failure = match decide(&space, &key, "approve", Some(&json!({"revision":revision}))).await {
         Ok(outcome) => return Ok(outcome),
         Err(failure) => failure,
     };
@@ -379,10 +374,16 @@ async fn approve(space: &Space, key: &str, revision: i64) -> Result<Outcome> {
     ))
 }
 
-async fn reject(space: &Space, key: &str, reason: String, revision: i64) -> Result<Outcome> {
+async fn reject(
+    store: &Store,
+    (supplied, person_request): (Option<String>, String),
+    reason: String,
+    revision: i64,
+) -> Result<Outcome> {
+    let (space, key) = Space::item(store, supplied.as_deref(), &person_request, REQUEST_GROUP)?;
     decide(
-        space,
-        key,
+        &space,
+        &key,
         "decline",
         Some(&json!({"revision":revision,"reason":reason})),
     )
