@@ -1,8 +1,8 @@
 mod agent_controls;
 
 use std::slice::from_ref;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -10,15 +10,16 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{
     Allowance, AuditLog, CallContext, CallOperation, Caller, CallerError, CallerPolicy,
-    CreatedTask, LibraryState, MemberAddition, NewSpace, NewTenant, OrgRole, Person, PersonChange,
-    PersonDetails, PersonError, Refusal, RefusalKind, RoleChange, SpaceChanges, SpaceError,
-    SpaceInputError, SpaceRole, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind,
-    TenantSlug, Write, WriteOperation, WriteScope, add_person, add_space_member, change_person,
-    change_person_as, change_space, change_tenant, create_space_as_owner, create_tenant,
-    default_entitlements, delete_tenant, list_namespace_tasks, list_spaces, lock_tenant_for_rename,
-    people_in_tenant, person_by_id, read_namespace, read_role, read_space,
-    release_tenant_slug_reservations, remove_person, remove_person_as, resolve_space,
-    tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
+    CreatedTask, LibraryState, MemberAddition, NewSpace, NewTenant, OrgRole, Person,
+    PersonAddOffer, PersonAddVia, PersonChange, PersonDetails, PersonError, Refusal, RefusalKind,
+    RoleChange, SpaceChanges, SpaceError, SpaceInputError, SpaceRole, Tenant, TenantDetails,
+    TenantError, TenantInputError, TenantKind, TenantSlug, Write, WriteOperation, WriteScope,
+    add_person, add_person_from_setup_link, add_space_member, change_person, change_person_as,
+    change_space, change_tenant, create_space_as_owner, create_tenant, default_entitlements,
+    delete_tenant, list_namespace_tasks, list_spaces, lock_tenant_for_rename, people_in_tenant,
+    person_by_id, read_namespace, read_role, read_space, release_tenant_slug_reservations,
+    remove_person, remove_person_as, resolve_space, tenant_slug_availability, tenants_by_id,
+    tenants_by_slug, tenants_without_creator,
 };
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::RESERVED_WORDS;
@@ -857,6 +858,47 @@ async fn unchanged_people(fixture: &Fixture) {
     assert_eq!(changed.created_at, person.created_at);
     assert!(records.lock().unwrap().iter().all(Vec::is_empty));
     changed_people(fixture, &person, &records).await;
+    setup_link_people(fixture, &state, &records).await.unwrap();
+}
+
+async fn setup_link_people(
+    fixture: &Fixture,
+    state: &LibraryState,
+    records: &Records,
+) -> anyhow::Result<()> {
+    let caller = Caller {
+        person_id: Uuid::now_v7().to_string(),
+        org_role: None,
+        ..fixture.person.clone()
+    };
+    let link = Uuid::now_v7();
+    let offer = PersonAddOffer::builder()
+        .account(Uuid::now_v7())
+        .role(OrgRole::Member)
+        .via(PersonAddVia::SetupLink {
+            id: link,
+            revision: 1,
+        })
+        .build();
+    let details = PersonDetails::new("setup-join".to_owned(), "Setup join".to_owned())?;
+    for _ in 0..2 {
+        state
+            .run_write(async |write| {
+                add_person_from_setup_link(write, &caller, details.clone(), offer).await
+            })
+            .await?;
+        {
+            let commits = records.lock().unwrap_or_else(PoisonError::into_inner);
+            assert_eq!(
+                commits.last().context("join record")?[0].metadata["setup_link"],
+                json!(link)
+            );
+        }
+        state
+            .run_write(async |write| remove_person(write, TENANT_ID, caller.person_id()).await)
+            .await?;
+    }
+    Ok(())
 }
 
 #[derive(Default)]

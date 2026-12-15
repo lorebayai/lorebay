@@ -23,14 +23,14 @@ pub fn normalized_address(address: &str) -> Option<String> {
     Some(normalized)
 }
 
+/// Hashes a purpose-separated value with the server's configured identity key.
+pub fn keyed_hash(state: &AuthState, label: &str, value: &str) -> String {
+    state.identity.hash_key.keyed_hash(label, value)
+}
+
 pub(crate) fn address_key(hash_key: &HashKey, normalized: &str) -> String {
     hash_key.keyed_hash(ADDRESS_LABEL, normalized)
 }
 
 const ADDRESS_LABEL: &str = "address";
 const ADDRESS_MAX_BYTES: usize = 254;
-
-/// Hashes a purpose-separated value with the server's configured identity key.
-pub fn keyed_hash(state: &AuthState, label: &str, value: &str) -> String {
-    state.identity.hash_key.keyed_hash(label, value)
-}

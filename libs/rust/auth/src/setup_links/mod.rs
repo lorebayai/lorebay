@@ -27,6 +27,8 @@ pub use issue::{create_setup_link, create_setup_link_in_transaction, setup_link_
 pub(crate) use read::read_by_code;
 pub use read::{SetupLinkView, read_setup_link_in};
 
+pub const SETUP_LINK_LIFETIME: Duration = Duration::from_secs(72 * 3600);
+
 /// A signed-in account's offer and actual channel, supplied by a trusted Host.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -39,8 +41,6 @@ pub struct SetupLinkAcceptance {
     pub code: Option<Secret<String>>,
     pub channel: ActorChannel,
 }
-
-pub const SETUP_LINK_LIFETIME: Duration = Duration::from_secs(72 * 3600);
 
 /// A setup link as a Host gives it; it names no account and resets nothing.
 #[derive(Clone, Debug, TypedBuilder)]

@@ -7,10 +7,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::SetupLinkError;
-use crate::domain::access::AccessError;
-use crate::domain::account_deletion::refuse_deleted_account;
 use crate::entity::{account, setup_link};
-use crate::repository::account::AccountRepository;
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
 use crate::{AccountFeature, AuthState, OrgRole};
 
@@ -102,13 +99,7 @@ pub async fn read_setup_link_in(
     id: Uuid,
     account: Option<Uuid>,
 ) -> Result<SetupLinkView, SetupLinkError> {
-    let link = SetupLinkRepository {
-        connection: transaction,
-    }
-    .by_id(tenant, id)
-    .await?
-    .ok_or(SetupLinkError::NotFound)?;
-    let tenant = live_tenant(transaction, &tenant.to_string()).await?;
+    let org = live_tenant(transaction, &tenant.to_string()).await?;
     if !state
         .identity
         .account_store
@@ -116,30 +107,30 @@ pub async fn read_setup_link_in(
         .features
         .contains(&AccountFeature::SetupLinks)
     {
-        return Err(SetupLinkError::NotOffered { org: tenant.name });
+        return Err(SetupLinkError::NotOffered { org: org.name });
     }
+    let (link, eligible) = SetupLinkRepository {
+        connection: transaction,
+    }
+    .by_id_for_account(tenant, id, account)
+    .await?
+    .ok_or(SetupLinkError::NotFound)?;
     let ended =
         link.used_at.is_some() || link.expires_at <= DateTime::<Utc>::from(state.clock.now());
-    let can_accept_without_code = if let Some(id) = account {
-        match refuse_deleted_account(transaction, id).await {
-            Ok(()) => AccountRepository {
-                connection: transaction,
-            }
-            .by_id(id)
-            .await?
-            .is_some_and(|account| !ended && matches_address(state, &link, &account)),
-            Err(AccessError::AccountDeleted) => false,
-            Err(error) => return Err(SetupLinkError::Internal(error.into())),
-        }
-    } else {
-        false
-    };
+    let can_accept_without_code = !ended
+        && eligible
+        && state
+            .identity
+            .account_store
+            .capabilities()
+            .features
+            .contains(&AccountFeature::EmailVerified);
     Ok(SetupLinkView::builder()
         .id(link.id)
         .revision(link.revision)
         .expires_at(link.expires_at.to_utc())
         .names_address(link.email.is_some())
-        .tenant(tenant)
+        .tenant(org)
         .role(OrgRole::parse(&link.role).ok_or_else(|| anyhow::anyhow!("invalid setup-link role"))?)
         .ended(ended)
         .can_accept_without_code(can_accept_without_code)

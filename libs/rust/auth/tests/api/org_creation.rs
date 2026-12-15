@@ -1,5 +1,5 @@
 use std::slice::from_ref;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result};
@@ -9,9 +9,9 @@ use lorebay_auth::{AuthState, NewOrg, create_org, create_org_in_write};
 use lorebay_core::{
     AllowAll, Allowance, CREATOR_ACCOUNT_ID, ChangeConsumer, Entitlements,
     EntitlementsCapabilities, Event, FreedBytes, Limit, LimitSubject, NewSpace, PersonAddOffer,
-    Position, Preview, Refusal, RefusalKind, StoreAsk, TENANT_CREATED, TENANT_KIND, TenantDetails,
-    TenantKind, WriteAsk, WriteOperation, WriteSubject, person_by_id, person_matches_identity,
-    read_space, tenant_slug_availability, tenants_by_id,
+    Position, Preview, StoreAsk, TENANT_CREATED, TENANT_KIND, TenantDetails, TenantKind, WriteAsk,
+    WriteOperation, WriteSubject, person_by_id, person_matches_identity, read_space,
+    tenant_slug_availability, tenants_by_id,
 };
 use lorebay_database::begin_read;
 use sea_orm::sea_query::{Asterisk, ColumnDef, Expr, ExprTrait, Query, Table};
@@ -34,25 +34,19 @@ const HOST_FAILURE: &str = "host write failed";
 struct CreationHost {
     creator: Uuid,
     #[builder(default = None)]
-    setup_offer: Option<SetupOfferRule>,
+    setup_offer: Option<PersonAddOffer>,
     result: Result<(), &'static str>,
     asked: Arc<AtomicBool>,
     events: Arc<Mutex<Vec<Event>>>,
 }
 
-type SetupOfferRule = (PersonAddOffer, Arc<AtomicBool>, Arc<AtomicUsize>);
-
-pub(super) fn setup_link_rule(
-    offer: PersonAddOffer,
-    reject: Arc<AtomicBool>,
-    count: Arc<AtomicUsize>,
-) -> Arc<dyn Entitlements> {
+pub(super) fn setup_link_rule(offer: PersonAddOffer) -> Arc<dyn Entitlements> {
     Arc::new(CreationHost {
         creator: offer.account,
         result: Ok(()),
         asked: Arc::default(),
         events: Arc::default(),
-        setup_offer: Some((offer, reject, count)),
+        setup_offer: Some(offer),
     })
 }
 
@@ -62,28 +56,17 @@ impl Entitlements for CreationHost {
         transaction: &'a DatabaseTransaction,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        if let Some((offer, reject, count)) = &self.setup_offer {
+        if let Some(offer) = self.setup_offer {
             return Box::pin(async move {
                 assert_eq!(ask.operation, WriteOperation::AddPerson);
-                assert_eq!(ask.subject, Some(WriteSubject::AddPerson(*offer)));
+                assert_eq!(ask.subject, Some(WriteSubject::AddPerson(offer)));
                 let caller = ask.caller.context("joiner")?;
                 assert!(
                     person_by_id(transaction, &caller.tenant_id, caller.person_id())
                         .await?
                         .is_none()
                 );
-                count.fetch_add(1, Ordering::SeqCst);
-                Ok(if reject.load(Ordering::SeqCst) {
-                    Allowance::Refused(
-                        Refusal::builder()
-                            .kind(RefusalKind::Rule)
-                            .code("test.offer_refused")
-                            .sentence("Offer refused")
-                            .build(),
-                    )
-                } else {
-                    Allowance::Allowed
-                })
+                Ok(Allowance::Allowed)
             });
         }
         assert_eq!(ask.operation, WriteOperation::CreateTenant);

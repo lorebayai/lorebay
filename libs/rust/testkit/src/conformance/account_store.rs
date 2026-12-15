@@ -228,6 +228,10 @@ macro_rules! __account_read_only_scenario {
                 assert!(
                     matches!(offered, Err(SetupLinkError::NotOffered { org }) if org == TEST_ORG)
                 );
+                let tx = driver.state().database.begin_write().await?;
+                assert!(matches!(::lorebay_auth::read_setup_link_in(&tx, driver.state(), org, Uuid::now_v7(), Some(session.account)).await,
+                    Err(SetupLinkError::NotOffered { org }) if org == TEST_ORG));
+                tx.rollback().await?;
                 let read = driver
                     .request(
                         Method::GET,
@@ -788,11 +792,6 @@ macro_rules! __account_hosted_scenarios {
             driver.create_org(other, "other-sweep-org").await?;
             let link = driver.create_link(org, Some("alice@example.com")).await?;
             let code = link.code.as_ref().context("live link code")?;
-            let tx = ::lorebay_database::begin_read(driver.state().database.connection()).await?;
-            assert!(matches!(::lorebay_auth::read_setup_link_in(&tx, driver.state(), other, link.id, Some(session.account)).await,
-                Err(::lorebay_auth::SetupLinkError::NotFound)));
-            assert!(::lorebay_auth::read_setup_link_in(&tx, driver.state(), org, link.id, Some(session.account)).await?.can_accept_without_code);
-            tx.commit().await?;
             let bob = driver.sign_in("bob").await?;
             let wrong = driver.accept_link(&bob, OFFERED_ORG, json!({"setup_link":link.id,"revision":link.revision,"code":code.expose()})).await?;
             driver.assert_problem(wrong, StatusCode::NOT_FOUND, "not_found.generic").await?;

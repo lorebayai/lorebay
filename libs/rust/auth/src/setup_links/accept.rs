@@ -4,8 +4,8 @@ use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
     ActorChannel, Caller, CallerError, Person, PersonAddOffer, PersonAddVia, PersonDetails,
-    PersonError, TenantError, TenantKind, Write, WriteOperation, WriteOutcome, WriteScope,
-    lock_tenant_for_person_change, person_by_id, resolve_tenant_slug,
+    PersonError, TenantError, TenantKind, Write, WriteOutcome, lock_tenant_for_person_change,
+    person_by_id, resolve_tenant_slug,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
@@ -246,40 +246,12 @@ pub(super) async fn accept_in(
     context: &AcceptanceContext,
     acceptance: &Acceptance,
 ) -> Result<WriteOutcome<SetupLinkAccepted>, SetupLinkError> {
-    match state
+    state
         .library
         .run_write_in_transaction(transaction, async |write| {
             apply_acceptance(write, state, context, acceptance).await
         })
         .await
-    {
-        Ok(mut outcome) => {
-            let [record] = outcome.records.as_mut_slice() else {
-                return Err(anyhow!("setup acceptance needs one person record").into());
-            };
-            let matches = record.operation == WriteOperation::AddPerson
-                && record.scope == WriteScope::Tenant(context.caller.tenant_id.clone())
-                && record.refs.iter().any(|refs| {
-                    refs.record.as_ref().is_some_and(|item| {
-                        item.kind == "person"
-                            && item.id.to_string() == outcome.value.joined.person().id
-                    })
-                });
-            if !matches {
-                return Err(anyhow!("setup acceptance must record its joiner").into());
-            }
-            record
-                .metadata
-                .insert("setup_link".into(), serde_json::json!(acceptance.link));
-            Ok(outcome)
-        }
-        Err(AcceptanceExit::NoCoreOperation(value)) => Ok(WriteOutcome {
-            value: *value,
-            records: Vec::new(),
-            rate_limit_reservation: None,
-        }),
-        Err(AcceptanceExit::Refused(error)) => Err(error),
-    }
 }
 
 async fn apply_acceptance(
@@ -287,7 +259,7 @@ async fn apply_acceptance(
     state: &AuthState,
     context: &AcceptanceContext,
     acceptance: &Acceptance,
-) -> Result<SetupLinkAccepted, AcceptanceExit> {
+) -> Result<SetupLinkAccepted, SetupLinkError> {
     authorize(write, &context.caller, context.origin).await?;
     let account = lock_account(write.transaction(), context.account_id).await?;
     let tenant = lock_tenant_for_person_change(write.transaction(), &context.caller.tenant_id)
@@ -304,12 +276,10 @@ async fn apply_acceptance(
         .org(tenant.name)
         .role(role)
         .build();
-    if is_added {
-        Ok(accepted)
-    } else {
-        // Core expects a completed operation, but an active member only consumes the link.
-        Err(AcceptanceExit::NoCoreOperation(Box::new(accepted)))
+    if !is_added {
+        write.finish_without_record();
     }
+    Ok(accepted)
 }
 
 async fn authorize(
@@ -412,7 +382,11 @@ async fn join_person(
     link: &setup_link::Model,
 ) -> Result<(SetupLinkJoined, Option<String>), SetupLinkError> {
     let person_id = require_stored_id(context.caller.person_id())?;
-    let existing = account_link(write.transaction(), account.id, context.tenant_id).await?;
+    let existing = AccountPersonRepository {
+        connection: write.transaction(),
+    }
+    .lock_no_key_update(account.id, context.tenant_id)
+    .await?;
     // The caller policy ruled on this person before the locks.
     if existing
         .as_ref()

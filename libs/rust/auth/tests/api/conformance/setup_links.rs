@@ -1,12 +1,12 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     ClaimsConfig, NewSetupLink, OrgRole, SetupLinkAcceptance, SetupLinkError, SetupLinkJoined,
     accept_setup_link_in_transaction, create_setup_link, create_setup_link_in_transaction,
-    keyed_hash, normalized_address, org_role_in, read_setup_link_in,
+    delete_account, keyed_hash, normalized_address, org_role_in, read_setup_link_in,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, Caller, CallerPolicy, ChangeConsumer, Event,
@@ -25,20 +25,7 @@ use crate::org_creation::{TestHostRows, create_host_rows, host_row_count, setup_
 
 struct Host {
     offer: PersonAddOffer,
-    refuse: Arc<AtomicBool>,
     consumer_refuse: AtomicBool,
-    counts: Arc<AtomicUsize>,
-}
-
-impl Host {
-    fn new(offer: PersonAddOffer) -> Arc<Self> {
-        Arc::new(Self {
-            offer,
-            refuse: Arc::default(),
-            consumer_refuse: AtomicBool::new(false),
-            counts: Arc::default(),
-        })
-    }
 }
 
 impl CallerPolicy for Host {
@@ -127,6 +114,39 @@ fn request(org: Uuid, account: Uuid, link: Uuid, revision: i32) -> SetupLinkAcce
         .build()
 }
 
+async fn check_offer_view(
+    driver: &IdentityDriver,
+    org: Uuid,
+    account: Uuid,
+    id: Uuid,
+) -> Result<()> {
+    let other = Uuid::now_v7();
+    driver.create_org(other, "other-offer-org").await?;
+    let bob = driver
+        .account_store()
+        .check_password(None, "bob", &Secret::from("test-password".to_owned()))
+        .await?;
+    let bob = Uuid::parse_str(&bob.context("bob")?)?;
+    let read = begin_read(driver.state().database.connection()).await?;
+    assert!(matches!(
+        read_setup_link_in(&read, driver.state(), other, id, Some(account)).await,
+        Err(SetupLinkError::NotFound)
+    ));
+    for (account, eligible) in [
+        (Some(account), true),
+        (None, false),
+        (Some(bob), false),
+        (Some(Uuid::now_v7()), false),
+    ] {
+        let view = read_setup_link_in(&read, driver.state(), org, id, account).await?;
+        assert_eq!((view.revision, view.role), (1, OrgRole::Member));
+        assert!(!view.ended);
+        assert_eq!(view.can_accept_without_code, eligible);
+    }
+    read.commit().await?;
+    Ok(())
+}
+
 async fn save(tx: &DatabaseTransaction, id: Uuid) -> Result<()> {
     tx.execute(
         &Query::insert()
@@ -167,6 +187,12 @@ async fn setup_link_given_in_host_write_rolls_back_when_host_write_fails() -> Re
                 .hash_key()
                 .keyed_hash("address", "alice@example.com")
         );
+        let link = create_setup_link(state, offer(org, OrgRole::Member)).await?;
+        delete_account(state, account).await?;
+        let read = begin_read(state.database.connection()).await?;
+        let view = read_setup_link_in(&read, state, org, link.id, Some(account)).await?;
+        assert!(!view.ended && !view.can_accept_without_code);
+        read.commit().await?;
         driver.finish().await
     })
     .await
@@ -177,51 +203,44 @@ async fn setup_link_accept_in_host_write_commits_person_and_host_effects_togethe
     with_database(async |db| {
         let (driver, org, account) = fixture(db).await?;
         let link = create_setup_link(driver.state(), offer(org, OrgRole::Member)).await?;
-        let host = Host::new(PersonAddOffer {
-            account,
-            role: OrgRole::Member,
-            via: PersonAddVia::SetupLink {
-                id: link.id,
-                revision: link.revision,
+        let host = Arc::new(Host {
+            offer: PersonAddOffer {
+                account,
+                role: OrgRole::Member,
+                via: PersonAddVia::SetupLink {
+                    id: link.id,
+                    revision: link.revision,
+                },
             },
+            consumer_refuse: AtomicBool::new(false),
         });
-        let rules = setup_link_rule(host.offer, host.refuse.clone(), host.counts.clone());
+        check_offer_view(&driver, org, account, link.id).await?;
+        let rules = setup_link_rule(host.offer);
         let state = driver.host_state(host.clone(), rules)?;
         let tx = state.database.begin_write().await?;
         save(&tx, link.id).await?;
         state.database.commit_write(tx).await?;
-        for (refuse, consumer_refuse) in [(true, false), (false, true), (false, false)] {
-            host.refuse.store(refuse, Ordering::SeqCst);
+        for consumer_refuse in [true, false] {
             host.consumer_refuse
                 .store(consumer_refuse, Ordering::SeqCst);
             let tx = state.database.begin_write().await?;
-            let result = accept_setup_link_in_transaction(
+            let outcome = accept_setup_link_in_transaction(
                 &state,
                 &tx,
                 request(org, account, link.id, link.revision),
             )
-            .await;
-            if refuse {
-                assert!(result.is_err());
-                tx.rollback().await?;
-            } else {
-                let outcome = result?;
-                let result = state
-                    .library
-                    .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
-                    .await;
-                assert_eq!(result.is_err(), consumer_refuse);
-            }
+            .await?;
+            let result = state
+                .library
+                .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
+                .await;
+            assert_eq!(result.is_err(), consumer_refuse);
             let read = begin_read(state.database.connection()).await?;
             let view = read_setup_link_in(&read, &state, org, link.id, Some(account)).await?;
-            assert_eq!(view.ended, !refuse && !consumer_refuse);
+            assert_eq!(view.ended, !consumer_refuse);
             read.commit().await?;
-            assert_eq!(
-                host_row_count(&state).await?,
-                i64::from(refuse || consumer_refuse)
-            );
+            assert_eq!(host_row_count(&state).await?, i64::from(consumer_refuse));
         }
-        assert_eq!(host.counts.load(Ordering::SeqCst), 3);
         let events = wait_for_events(state.database.connection(), 1, |event| {
             event.tenant_id == Some(org) && event.kind == "person.added"
         })
