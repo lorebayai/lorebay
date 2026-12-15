@@ -275,11 +275,8 @@ async fn add_space_member_fails_when_caller_is_contributor() {
     let (_, bob_key) = idempotency::replay(
         &server,
         &bob,
-        (
-            Method::POST,
-            &format!("{}/tasks", namespace_space_path("team")),
-        ),
-        (json!({"title":"Person key", "planned":true}), None),
+        (Method::POST, "/v1/namespaces/team/spaces"),
+        (json!({"name":"Person key"}), None),
         StatusCode::CREATED,
     )
     .await;

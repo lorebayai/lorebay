@@ -18,22 +18,25 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
     let mut planned = Vec::new();
     let mut owned = Vec::new();
     for party in [&agent, &other] {
+        let mut parent = Value::Null;
         for state in [
-            "planned", "working", "waiting", "done", "failed", "canceled",
+            "working", "planned", "waiting", "done", "failed", "canceled",
         ] {
-            let task = call(
-                &server,
-                party,
-                "create_task",
-                json!({"space_id":server.space_id(),"title":format!("Work as {state}"),"planned":state == "planned"}),
-            )
-            .await;
+            let mut arguments =
+                json!({"space_id":server.space_id(),"title":format!("Work as {state}")});
+            if state == "planned" {
+                arguments["parent"] = parent["task_id"].clone();
+            }
+            let task = call(&server, party, "create_task", arguments).await;
+            if state == "working" {
+                parent = task.clone();
+            }
             let mut changes = json!({"task_id":task["task_id"],"state":state});
             if matches!(state, "waiting" | "failed" | "canceled") {
                 changes["state_reason"] = json!("Work needs an answer or stops");
             }
             if state == "planned" {
-                planned.push(task["task_id"].clone());
+                planned.push(json!({"task_id":task["task_id"],"parent":{"task_id":parent["task_id"],"key":parent["key"]}}));
             } else if state != "working" {
                 call(&server, party, "update_task", changes).await;
             }
@@ -51,7 +54,7 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
     let rows = page["items"].as_array().unwrap();
     let mut ids = rows
         .iter()
-        .map(|row| row["task_id"].clone())
+        .map(|row| json!({"task_id":row["task_id"],"parent":row["parent"]}))
         .collect::<Vec<_>>();
     ids.sort_by_key(Value::to_string);
     planned.sort_by_key(Value::to_string);

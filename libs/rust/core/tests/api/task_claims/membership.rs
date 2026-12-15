@@ -7,7 +7,7 @@ use lorebay_core::{
 };
 use uuid::Uuid;
 
-use crate::helpers::{Fixture, Gates, Pause, next_pid, page};
+use crate::helpers::{Fixture, Gates, Pause, next_pid, page, title};
 
 pub(super) async fn check(fixture: &Fixture) -> Result<()> {
     let id = Uuid::now_v7().to_string();
@@ -69,17 +69,21 @@ async fn race(fixture: &Fixture, guardian: &Caller, cause: &str, reopen: bool) -
         .agent_named(&fixture.person, &format!("Guard {cause} {reopen}"))
         .await;
     fixture.join_agent(&agent, &space.id).await;
-    let title = "Membership guarded work".to_owned().try_into()?;
-    let task = fixture
+    let title = title("Membership guarded work");
+    let parent = fixture
         .state
-        .run_write(async |write| {
-            if reopen {
-                create_task(write, &agent, &space.id, title).await
-            } else {
-                plan_task(write, &fixture.person, &space.id, title).await
-            }
-        })
+        .run_write(async |write| create_task(write, &agent, &space.id, title.clone()).await)
         .await?;
+    let task = if reopen {
+        parent
+    } else {
+        fixture
+            .state
+            .run_write(async |write| {
+                plan_task(write, &agent, &space.id, parent.task_id.expose(), title).await
+            })
+            .await?
+    };
     let target = TaskTarget {
         path_space: None,
         task_id: task.task_id.expose(),

@@ -1,4 +1,4 @@
-use sea_orm::{DatabaseTransaction, DbErr};
+use sea_orm::{DatabaseTransaction, DbErr, sea_query::LockType};
 use thiserror::Error;
 
 use super::key::{ItemRef, KeyKind, format_key};
@@ -69,6 +69,7 @@ pub(super) enum TaskAction {
     CompleteAgentFile,
     Delete,
     DeleteAgentFile,
+    PlanChild,
     RegisterAgentFile,
     SubmitPersonRequest,
 }
@@ -123,11 +124,15 @@ pub(super) async fn check_task(
             .ok_or(TaskAccessError::NotFound)?,
     };
     check_named_party(connection, &task, caller, role, check.action).await?;
+    let lock = match check.action {
+        TaskAction::PlanChild => LockType::NoKeyUpdate,
+        _ => LockType::Update,
+    };
     let task = match (handle, check.action) {
         (OperationHandle::Write(_), TaskAction::DeleteAgentFile)
         | (OperationHandle::Read(_), _) => task,
         (OperationHandle::Write(_), _) => tasks
-            .lock_by_id(&task.id.to_string())
+            .lock_by_id_with(&task.id.to_string(), lock)
             .await?
             .ok_or(TaskAccessError::NotFound)?,
     };
@@ -241,7 +246,7 @@ fn check_party(
     if role == SpaceRole::Viewer {
         return Err(TaskAccessError::PermissionRequired);
     }
-    if action == TaskAction::Claim {
+    if matches!(action, TaskAction::Claim | TaskAction::PlanChild) {
         return Ok(());
     }
     if caller.is_agent()
@@ -268,6 +273,9 @@ fn check_task_state(
     action: TaskAction,
 ) -> Result<(), TaskAccessError> {
     let held = matches!(task.state.as_str(), "working" | "waiting");
+    if action == TaskAction::PlanChild && task.state != "working" {
+        return Err(TaskAccessError::StateInvalid(task.state.clone()));
+    }
     if action == TaskAction::Claim && held && task.holder != caller.agent_id() {
         let holder = task.holder.map(|id| id.to_string()).unwrap_or_default();
         return Err(if Some(task.person_id) == stored_id(caller.person_id()) {
@@ -298,7 +306,10 @@ fn check_task_state(
 fn needs_holder(caller: &Caller, action: TaskAction) -> bool {
     matches!(
         action,
-        TaskAction::AppendCheckpoint | TaskAction::Change | TaskAction::RegisterAgentFile
+        TaskAction::AppendCheckpoint
+            | TaskAction::Change
+            | TaskAction::PlanChild
+            | TaskAction::RegisterAgentFile
     ) || (matches!(action, TaskAction::Cancel | TaskAction::SubmitPersonRequest)
         && caller.is_agent())
 }

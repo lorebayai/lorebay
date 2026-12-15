@@ -12,7 +12,7 @@ use api_helpers::{
 };
 
 use super::helpers::{
-    SPACE, append, checkpoint_request, create, outline, read, setup, space_member, tasks_path,
+    SPACE, append, checkpoint_request, create, outline, plan, read, setup, space_member, tasks_path,
 };
 
 #[tokio::test]
@@ -187,16 +187,8 @@ async fn cancel_task_fails_without_claim_or_reopen_hint_when_task_is_done() {
 #[tokio::test]
 async fn add_checkpoint_fails_with_state_hint_for_planned_and_final_tasks() {
     let (server, person, agent) = setup().await;
-    let response = request(
-        &server,
-        &person,
-        Method::POST,
-        &tasks_path(),
-        json!({"title":"Planned work", "planned":true}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let planned = response.json::<Value>().await.unwrap();
+    let parent = create(&server, &agent, SPACE, "Planning work").await;
+    let planned = plan(&server, &agent, &parent, "Planned work").await;
     assert_checkpoint_refused(
         &server,
         &person,
@@ -206,7 +198,7 @@ async fn add_checkpoint_fails_with_state_hint_for_planned_and_final_tasks() {
     )
     .await;
     assert_eq!(
-        read(&server, &person, &task_key(1)).await["state"],
+        read(&server, &person, &task_key(2)).await["state"],
         "planned"
     );
     for state in ["failed", "canceled"] {

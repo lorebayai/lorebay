@@ -41,13 +41,23 @@ test("smoke: discovery, sign-in, a space, a task and an MCP call", async ({
     await test.step("reaches MCP at a namespace address", async () => {
       const agent = await connect(org, person, "Smoke agent");
       await joinSpace(session, agent, space, "Smoke agent");
-      // TODO(#656): Exercise agent planning once people cannot plan tasks and plans require a held task.
       const created = toolRecord<{ key: string; task_id: string }>(
         await toolWrite(agent, "create_task", {
           space_id: space.id,
           title: "Check the server",
         }),
       );
+      const child = toolRecord<{ parent: { task_id: string; key: string } }>(
+        await toolWrite(agent, "create_task", {
+          space_id: space.id,
+          parent: created.task_id,
+          title: "Queue a later check",
+        }),
+      );
+      expect(child.parent).toEqual({
+        task_id: created.task_id,
+        key: created.key,
+      });
       const read = toolRecord(
         await agent.call("get_task", { task_id: created.task_id }),
       );

@@ -21,6 +21,7 @@ pub struct Model {
     pub agent_id: Option<Uuid>,
     pub holder: Option<Uuid>,
     pub claimed_at: Option<DateTimeWithTimeZone>,
+    pub parent_id: Option<Uuid>,
     pub planner_person_id: Option<Uuid>,
     pub planner_agent_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
@@ -62,6 +63,14 @@ pub enum Relation {
     SpaceCheckpoint,
     #[sea_orm(has_many = "super::space_person_request::Entity")]
     SpacePersonRequest,
+    #[sea_orm(
+        belongs_to = "Entity",
+        from = "(Column::ParentId, Column::SpaceId)",
+        to = "(Column::Id, Column::SpaceId)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SelfRef,
     #[sea_orm(has_many = "super::space_task_result::Entity")]
     SpaceTaskResult,
 }

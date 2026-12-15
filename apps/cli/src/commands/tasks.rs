@@ -22,10 +22,6 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             let (space, task) = Space::task(store, space.as_deref(), &task_id)?;
             cancel(&space, &task, &reason).await
         }
-        TaskCommand::Plan { space, title } => {
-            let space = Space::resolve(store, &space, TASK_GROUP)?;
-            plan(&space, &title).await
-        }
         TaskCommand::List {
             space,
             page,
@@ -100,6 +96,7 @@ async fn list(space: &Space, page: Page, filters: TaskFilters) -> Result<Outcome
                 "Agent name",
                 "Holder",
                 "Reason",
+                "Parent",
                 "Planner",
                 "Planner agent",
                 "Last activity at",
@@ -113,13 +110,23 @@ async fn list(space: &Space, page: Page, filters: TaskFilters) -> Result<Outcome
                 "agent_name",
                 "holder",
                 "state_reason",
+                "parent",
                 "planner",
                 "planner_agent_name",
                 "last_activity_at",
             ])
+            .display_field(task_field as fn(&Value, &str) -> String)
             .build(),
     )
     .await
+}
+
+fn task_field(item: &Value, field: &str) -> String {
+    if field == "parent" {
+        display_value(&item["parent"]["key"])
+    } else {
+        display_field(item, field)
+    }
 }
 
 async fn outline(space: &Space, task: &str, page: Page) -> Result<Outcome> {
@@ -188,6 +195,7 @@ fn task_output(body: Value) -> Outcome {
             [
                 ("Key", "key"),
                 ("Task ID", "task_id"),
+                ("Parent", "parent"),
                 ("Title", "title"),
                 ("State", "state"),
                 ("Person", "person"),
@@ -209,7 +217,7 @@ fn task_output(body: Value) -> Outcome {
             ]
             .into_iter()
             .map(|(label, field)| {
-                let value = display_field(&body, field);
+                let value = task_field(&body, field);
                 if field == "files" {
                     Field::Multiline(label, task_files(&body[field]))
                 } else if matches!(field, "title" | "result") {
@@ -258,20 +266,4 @@ fn task_files(files: &Value) -> String {
         .build()
         .human();
     format!("\n  {}", table.replace('\n', "\n  "))
-}
-
-async fn plan(space: &Space, title: &str) -> Result<Outcome> {
-    let body = Http::new()?
-        .authorized(
-            &space.session,
-            Method::POST,
-            &space.path(&[TASKS])?,
-            Some(&json!({"title":title,"planned":true})),
-        )
-        .await?;
-    let values = [("Key", "key"), ("Task ID", "task_id"), ("Title", "title")]
-        .into_iter()
-        .map(|(label, field)| Field::SingleLine(label, display_value(&body[field])))
-        .collect::<Vec<_>>();
-    Ok(Outcome::new(body, Fields::builder().values(values).build()))
 }

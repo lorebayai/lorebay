@@ -1,13 +1,14 @@
 use std::process::Output;
 
+use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::helpers::{
     SECOND_USERNAME, Server, append_checkpoint, assert_planned_task_output, assert_success,
     assert_task_error, assert_task_opened, assert_unknown_links, assert_usage,
     assert_waiting_task_listed, body, create, create_task, human_files, human_time, list_items,
-    output_args, read_task, task_context, task_id_from_show, task_key, task_pages,
-    task_waiting_for_review, task_with_agent_files, team,
+    output_args, read_task, space_path, task_context, task_id_from_show, task_key, task_pages,
+    task_waiting_for_review, task_with_agent_files, team, update_task,
 };
 
 #[tokio::test]
@@ -39,7 +40,7 @@ async fn task_list_returns_tasks_in_activity_order() {
             let text = String::from_utf8(first.stdout).unwrap();
             assert_eq!(text.lines().count(), 21);
             assert!(text.starts_with("Group\tKey\t"));
-            assert!(text.contains(&format!("working\tT-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{200f}}\tworking\t{}\tTask agent\tTask agent\t\t\t\t{time}\n", server.username)));
+            assert!(text.contains(&format!("working\tT-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{200f}}\tworking\t{}\tTask agent\tTask agent\t\t\t\t\t{time}\n", server.username)));
             assert!(!text.contains("T-2\tTask 2\t"));
             let last_text = String::from_utf8_lossy(&last.stdout);
             assert_eq!(last_text.lines().count(), 7);
@@ -145,7 +146,7 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
-            "Key: T-1\nTask ID: {id}\nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nPerson: {}\nAgent name: Task agent\nHolder: Task agent\nReason: Awaiting review\nState changed by: {}\nState changed agent: Task agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nResult: # Findings\n  Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nResult version: 1\nFiles: {agent_files}\n",
+            "Key: T-1\nTask ID: {id}\nParent: \nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nPerson: {}\nAgent name: Task agent\nHolder: Task agent\nReason: Awaiting review\nState changed by: {}\nState changed agent: Task agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nResult: # Findings\n  Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nResult version: 1\nFiles: {agent_files}\n",
             server.username, server.username
         )
     );
@@ -438,33 +439,31 @@ async fn task_reads_preserve_server_errors_and_encoded_path_segments() {
 }
 
 #[tokio::test]
-async fn task_plan_lists_queue_and_cancel_requires_reason() {
-    let (server, space, _) = task_context().await;
+async fn task_reads_planned_child_and_cancel_requires_reason() {
+    let (server, space, agent) = task_context().await;
+    let parent = create_task(&server, &space, &agent, "Planning work").await;
     let planned = server
-        .run(&[
-            "task",
-            "plan",
-            "--space",
-            &space,
-            "--title",
-            "Queued work",
-            "--json",
-        ])
+        .json(
+            Method::POST,
+            &format!("{}/tasks", space_path(&space)),
+            json!({"title":"Queued work","parent":parent["task_id"]}),
+            agent["access_token"].as_str(),
+        )
         .await;
-    assert_success(&planned);
-    assert_eq!(body(&planned).as_object().unwrap().len(), 3);
-    let id = body(&planned)["task_id"].as_str().unwrap().to_owned();
-    let shown = read_task(&server, &space, &task_key(1)).await;
+    update_task(&server, &parent, &agent, json!({"state":"done"})).await;
+    let id = planned["task_id"].as_str().unwrap().to_owned();
+    let shown = read_task(&server, &space, &task_key(2)).await;
     assert_eq!(shown["state"], "planned");
     assert_planned_task_output(&server, &space, &shown).await;
     assert_eq!(shown["planner"], server.username);
     assert!(shown["holder"].is_null());
+    assert_eq!(shown["parent"]["task_id"], parent["task_id"]);
     for filters in [vec!["--state", "planned"], vec!["--claimable"]] {
         let mut args = vec!["task", "list", "--space", &space, "--json"];
         args.extend(filters);
         let listed = server.run(&args).await;
         assert_success(&listed);
-        assert_eq!(list_items(&listed)[0]["key"], task_key(1));
+        assert_eq!(list_items(&listed)[0]["key"], task_key(2));
     }
     let open = server
         .run(&["task", "list", "--space", &space, "--own", "--json"])
@@ -493,11 +492,13 @@ async fn task_plan_lists_queue_and_cancel_requires_reason() {
     assert_eq!(body(&canceled)["state"], "canceled");
     assert_eq!(body(&canceled)["state_reason"], "No longer needed");
     assert_removed_task_names(&server, &space, &id).await;
-    assert_human_task_plan(&server, &space).await;
 }
 
 async fn assert_removed_task_names(server: &Server, space: &str, id: &str) {
     for args in [
+        vec![
+            "task", "plan", "--space", space, "--title", "Removed", "--json",
+        ],
         vec!["task", "delete", id, "--space", space, "--yes", "--json"],
         vec!["task", "results", id, "--space", space, "--json"],
         vec!["checkpoint", "delete", space, id, "0", "--yes", "--json"],
@@ -530,36 +531,4 @@ async fn assert_hidden_tasks(server: &Server, space: &str, key: &str, mode: &str
             "not_found.generic",
         );
     }
-}
-
-#[expect(
-    clippy::unwrap_used,
-    reason = "The scenario reads the planned task ID from the API."
-)]
-async fn assert_human_task_plan(server: &Server, space: &str) {
-    let planned = server
-        .run(&[
-            "task",
-            "plan",
-            "--space",
-            space,
-            "--title",
-            "password=secret12",
-        ])
-        .await;
-    assert_success(&planned);
-    assert_eq!(
-        String::from_utf8_lossy(&planned.stderr),
-        "1 secret removed from T-3's title; rotate it.\n"
-    );
-    let read = read_task(server, space, "T-3").await;
-    assert_eq!(read["title"], "password=[secret removed by Lorebay]");
-    assert_eq!(read["state"], "planned");
-    assert_eq!(
-        String::from_utf8_lossy(&planned.stdout),
-        format!(
-            "Key: T-3\nTask ID: {}\nTitle: password=[secret removed by Lorebay]\n",
-            read["task_id"].as_str().unwrap()
-        )
-    );
 }

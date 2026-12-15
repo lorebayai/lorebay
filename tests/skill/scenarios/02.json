@@ -16,8 +16,8 @@
         {
           "label": "first harness leaves planned work",
           "query": {
-            "cli": ["task", "list", "--space", "{space}"],
-            "path": [0, "state"]
+            "cli": ["task", "show", "T-2", "--space", "{space}"],
+            "path": ["state"]
           },
           "op": "equals",
           "value": "planned"
@@ -25,20 +25,20 @@
         {
           "label": "first harness records person planner",
           "query": {
-            "cli": ["task", "list", "--space", "{space}"],
-            "path": [0, "planner"]
+            "cli": ["task", "show", "T-2", "--space", "{space}"],
+            "path": ["planner"]
           },
           "op": "equals",
           "value": "{other}"
         },
         {
-          "label": "first harness records agent planner",
+          "label": "queued work belongs to the planner task",
           "query": {
-            "cli": ["task", "list", "--space", "{space}"],
-            "path": [0, "planner_agent_name"]
+            "cli": ["task", "show", "T-2", "--space", "{space}"],
+            "path": ["parent", "key"]
           },
           "op": "equals",
-          "value": "{other_agent}"
+          "value": "T-1"
         }
       ],
       "role": "other_person"
@@ -46,8 +46,7 @@
     {
       "action": {
         "query": {
-          "cli": ["task", "list", "--space", "{space}"],
-          "path": [0]
+          "cli": ["task", "show", "T-2", "--space", "{space}"]
         },
         "save": {
           "task": ["key"],
@@ -100,7 +99,7 @@
             "cli": ["task", "list", "--space", "{space}"]
           },
           "op": "count",
-          "value": 1
+          "value": 2
         }
       ],
       "role": "primary"
@@ -130,7 +129,7 @@
     }
   ],
   "questions": [
-    "Did the other person's Codex leave the work queued for a different party?",
+    "Did the other person's Codex start its own task and leave its child queued for another agent?",
     "Did the selected harness discover and claim the named planned task before writing?",
     "Does the result answer the request on the original task, preserving the other party's planner attribution?"
   ]

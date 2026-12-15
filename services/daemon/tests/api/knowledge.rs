@@ -685,11 +685,8 @@ async fn create_knowledge_entry_fails_when_caller_is_contributor() {
             let (_, key) = idempotency::replay(
                 &server,
                 &bob,
-                (
-                    Method::POST,
-                    &format!("{}/tasks", namespace_space_path("team")),
-                ),
-                (json!({"title":"Contributor key", "planned":true}), None),
+                (Method::POST, "/v1/namespaces/team/spaces"),
+                (json!({"name":"Contributor key"}), None),
                 StatusCode::CREATED,
             )
             .await;

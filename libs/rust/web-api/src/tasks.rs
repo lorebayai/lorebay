@@ -5,12 +5,12 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
     AgentFile, AgentFileRole, Checkpoint, CheckpointAdded, CheckpointSteps, CreatedTask,
-    LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, PageOptions, SpaceIdentity, TaskChanges,
-    TaskFilters, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskInclude, TaskKeyword,
-    TaskRead, TaskResult, TaskResultVersion, TaskState, TaskSummary, TaskTarget, TaskTextError,
-    TaskTitle, TaskWrite, add_checkpoint, change_task, claim_task, create_task, decode_task_id,
-    encode_task_id, list_namespace_tasks, list_task_groups, plan_task, read_checkpoint,
-    read_outline, read_task, read_task_by_id,
+    LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, PageOptions, ParentTask, SpaceIdentity,
+    TaskChanges, TaskFilters, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskInclude,
+    TaskKeyword, TaskRead, TaskResult, TaskResultVersion, TaskState, TaskSummary, TaskTarget,
+    TaskTextError, TaskTitle, TaskWrite, add_checkpoint, change_task, claim_task, create_task,
+    decode_task_id, encode_task_id, list_namespace_tasks, list_task_groups, plan_task,
+    read_checkpoint, read_outline, read_task, read_task_by_id,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::{ApiTime, Page, PageQuery, malformed};
@@ -45,8 +45,13 @@ pub(crate) struct NamespaceTaskSummaryResponse {
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateTaskRequest {
     title: String,
-    #[serde(default)]
-    planned: bool,
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    parent: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -178,6 +183,8 @@ pub(crate) enum ApiTaskState {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CreatedTaskResponse {
+    #[schema(required = true)]
+    parent: Option<ParentTaskResponse>,
     title: String,
     key: String,
     #[schema(value_type = String)]
@@ -188,7 +195,26 @@ pub(crate) struct CreatedTaskResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct ParentTaskResponse {
+    #[schema(value_type = String)]
+    task_id: Secret<String>,
+    key: String,
+}
+
+impl From<ParentTask> for ParentTaskResponse {
+    fn from(parent: ParentTask) -> Self {
+        Self {
+            task_id: parent.task_id,
+            key: parent.key,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskSummaryResponse {
+    #[schema(required = true)]
+    parent: Option<ParentTaskResponse>,
     key: String,
     #[schema(value_type = String)]
     task_id: Secret<String>,
@@ -570,6 +596,7 @@ impl ReadTaskQuery {
 impl From<CreatedTask> for CreatedTaskResponse {
     fn from(task: CreatedTask) -> Self {
         Self::builder()
+            .parent(task.parent.map(Into::into))
             .key(task.key)
             .task_id(task.task_id)
             .title(task.task_title)
@@ -583,6 +610,7 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
 
     fn try_from(task: TaskSummary) -> Result<Self, Self::Error> {
         Ok(Self::builder()
+            .parent(task.parent.map(Into::into))
             .key(task.key)
             .task_id(task.task_id)
             .title(task.title)
@@ -862,8 +890,9 @@ pub(crate) async fn list<S: WebApiState>(
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; task.agent_only (starting an unplanned task requires an agent); a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; task.agent_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -881,11 +910,9 @@ pub(crate) async fn create<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<CreateTaskRequest>,
 ) -> Result<(StatusCode, Json<CreatedTaskResponse>), ApiProblem> {
-    let (planned, title) = (request.planned, request.clone().try_into()?);
-    if !planned {
-        caller.agent()?;
-    }
-    let operation = if planned {
+    let (parent, title) = (request.parent.clone(), request.clone().try_into()?);
+    caller.agent()?;
+    let operation = if parent.is_some() {
         WriteOperation::CreateTask
     } else {
         WriteOperation::StartTask
@@ -912,8 +939,8 @@ pub(crate) async fn create<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     let task = match write_once(state.library(), call, async |write| {
-        let task = if planned {
-            plan_task(write, &caller, &space, title).await?
+        let task = if let Some(parent) = parent.as_deref() {
+            plan_task(write, &caller, &space, parent, title).await?
         } else {
             create_task(write, &caller, &space, title).await?
         };
@@ -930,6 +957,7 @@ pub(crate) async fn create<S: WebApiState>(
             let id = encode_task_id(outcome.result_ids[0]);
             let read = read_task_by_id(state.library(), &caller, &id, None).await?;
             CreatedTask {
+                parent: read.task.parent,
                 task_title: read.task.title,
                 key: read.task.key,
                 task_id: read.task.task_id,

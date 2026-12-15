@@ -18,6 +18,13 @@ impl MigrationTrait for Migration {
         manager.create_table(checkpoint()).await?;
         manager
             .create_index(index(
+                "space_task_parent_id_space_id_idx",
+                SpaceTask::Table,
+                [SpaceTask::ParentId, SpaceTask::SpaceId],
+            ))
+            .await?;
+        manager
+            .create_index(index(
                 "space_task_space_activity",
                 SpaceTask::Table,
                 [SpaceTask::SpaceId, SpaceTask::LastActivityAt],
@@ -63,6 +70,7 @@ fn task() -> TableCreateStatement {
         .col(uuid_null(SpaceTask::AgentId))
         .col(uuid_null(SpaceTask::Holder))
         .col(timestamp_with_time_zone_null(SpaceTask::ClaimedAt))
+        .col(uuid_null(SpaceTask::ParentId))
         .col(uuid_null(SpaceTask::PlannerPersonId))
         .col(uuid_null(SpaceTask::PlannerAgentId))
         .col(text_null(SpaceTask::StateReason))
@@ -95,6 +103,13 @@ fn task() -> TableCreateStatement {
                 .unique()
                 .col(SpaceTask::Id)
                 .col(SpaceTask::SpaceId),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_task_parent_id_space_id_fkey")
+                .from(SpaceTask::Table, (SpaceTask::ParentId, SpaceTask::SpaceId))
+                .to(SpaceTask::Table, (SpaceTask::Id, SpaceTask::SpaceId))
+                .on_delete(ForeignKeyAction::NoAction),
         )
         .foreign_key(
             ForeignKey::create()

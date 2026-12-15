@@ -19,8 +19,8 @@ use url::{Url, form_urlencoded};
 
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
-    agents_path, api, assert_success, assert_usage, body, create, knowledge_json, list_items,
-    next_command, oauth, output_args, path_commands, promote_admin, run_list_hint,
+    agents_path, api, assert_success, assert_usage, body, create, create_task, knowledge_json,
+    list_items, next_command, oauth, output_args, path_commands, promote_admin, run_list_hint,
 };
 
 #[tokio::test]
@@ -63,7 +63,7 @@ async fn path_arguments_fail_without_request_when_segment_is_empty_or_dot() {
     let proxy = Proxy::start().await;
     proxy.login().await;
     let space = create(&proxy.server, "Keep team").await;
-    proxy.server.agent("Keep agent").await;
+    let agent = proxy.server.agent("Keep agent").await;
     let path = proxy.server.home().join(CREDENTIALS_FILE);
     let original = fs::read(&path).unwrap();
     let mut saved = proxy.server.credentials();
@@ -87,7 +87,7 @@ async fn path_arguments_fail_without_request_when_segment_is_empty_or_dot() {
     }
     assert_eq!(fs::read(&path).unwrap(), unchanged);
     fs::write(&path, &original).unwrap();
-    assert_context_refusals(&proxy, &space).await;
+    assert_context_refusals(&proxy, &space, &agent).await;
     for (group, verb) in [
         ("knowledge", "show"),
         ("request", "show"),
@@ -1237,20 +1237,8 @@ async fn read_request(socket: &mut TcpStream) -> io::Result<(Vec<u8>, String, Ve
     clippy::unwrap_used,
     reason = "The scenario observes its saved sign-ins and refusals."
 )]
-async fn assert_context_refusals(proxy: &Proxy, space: &str) {
-    assert_success(
-        &proxy
-            .server
-            .run(&[
-                "task",
-                "plan",
-                "--space",
-                space,
-                "--title",
-                "Reference context",
-            ])
-            .await,
-    );
+async fn assert_context_refusals(proxy: &Proxy, space: &str, agent: &Value) {
+    create_task(&proxy.server, space, agent, "Reference context").await;
     let path = proxy.server.home().join(CREDENTIALS_FILE);
     let original = fs::read(&path).unwrap();
     let calls = proxy.calls.load(Ordering::SeqCst);
@@ -1599,20 +1587,14 @@ async fn assert_space_write_keys(proxy: &Proxy) {
         ],
         vec![
             "task",
-            "plan",
-            "--space",
-            "team/retry-team",
-            "--title",
-            "Queued work",
-        ],
-        vec![
-            "task",
             "cancel",
             "team/retry-team#T-1",
             "--reason",
             "Stopped",
         ],
     ];
+    let agent = proxy.server.agent("Cancel source").await;
+    create_task(&proxy.server, "retry-team", &agent, "Cancelable work").await;
     proxy.server.login_as(SECOND_USERNAME).await;
     for arguments in commands {
         let before = proxy.requests.lock().await.len();

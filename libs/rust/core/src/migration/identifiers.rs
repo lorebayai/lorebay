@@ -215,6 +215,7 @@ pub(super) enum SpaceTask {
     LatestCheckpointAt,
     LatestCheckpointHeadline,
     Number,
+    ParentId,
     PersonId,
     PlannerAgentId,
     PlannerPersonId,

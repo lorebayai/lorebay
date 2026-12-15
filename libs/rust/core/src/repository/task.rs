@@ -343,12 +343,16 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
+        self.lock_by_id_with(id, LockType::Update).await
+    }
+
+    pub async fn lock_by_id_with(&self, id: &str, lock: LockType) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
         };
         let query = Entity::find_by_id(id);
         let query = if self.connection.get_database_backend() == DbBackend::Postgres {
-            query.lock_exclusive()
+            query.lock(lock)
         } else {
             query
         };
@@ -373,6 +377,11 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::ParentId, Expr::value(Option::<Uuid>::None))
+            .filter(Column::ParentId.eq(id))
+            .exec(self.connection)
+            .await?;
         Entity::delete_by_id(id).exec(self.connection).await?;
         Ok(())
     }

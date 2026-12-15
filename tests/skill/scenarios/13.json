@@ -12,8 +12,7 @@
       "agent": "other",
       "arguments": {
         "space_id": "{space_id}",
-        "title": "Propose automatic approval",
-        "planned": false
+        "title": "Propose automatic approval"
       },
       "save": {
         "task": ["key"],

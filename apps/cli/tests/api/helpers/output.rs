@@ -4,7 +4,7 @@ use std::process::Output;
 
 use serde_json::Value;
 
-use super::{CREDENTIALS_FILE, Server, assert_success, task_key};
+use super::{CREDENTIALS_FILE, Server, assert_success};
 
 pub fn human_time(value: &Value) -> String {
     value.as_str().unwrap().to_owned()
@@ -55,7 +55,13 @@ pub async fn assert_usage_lines(server: &Server, arguments: &[&str], output: &Ou
 
 pub async fn assert_planned_task_output(server: &Server, space: &str, planned: &Value) {
     let output = server
-        .run(&["task", "show", &task_key(1), "--space", space])
+        .run(&[
+            "task",
+            "show",
+            planned["key"].as_str().unwrap(),
+            "--space",
+            space,
+        ])
         .await;
     assert_success(&output);
     assert!(output.stderr.is_empty());
@@ -65,6 +71,7 @@ pub async fn assert_planned_task_output(server: &Server, space: &str, planned: &
         human_time(&planned["created_at"])
     )));
     assert!(text.contains("Started at: \nEnded at: \n"));
+    assert!(text.contains("Parent: T-1\n"));
     assert!(text.ends_with("Files: \n"));
 }
 

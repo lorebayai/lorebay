@@ -101,12 +101,29 @@ pub struct NamespaceTaskSummary {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct CreatedTask {
+    pub parent: Option<ParentTask>,
     pub task_title: String,
     pub key: String,
     pub task_id: Secret<String>,
     #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ParentTask {
+    pub task_id: Secret<String>,
+    pub key: String,
+}
+
+impl From<&task::Model> for ParentTask {
+    fn from(task: &task::Model) -> Self {
+        Self {
+            task_id: Secret::from(encode_task_id(task.random_id)),
+            key: format_key(KeyKind::Task, task.number),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -143,6 +160,7 @@ pub struct LatestCheckpoint {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Task {
+    pub parent: Option<ParentTask>,
     pub agent_name: Option<String>,
     pub planner_agent_name: Option<String>,
     pub state_changed_agent_name: Option<String>,
@@ -224,9 +242,10 @@ impl TaskChanges {
     }
 }
 
-impl From<task::Model> for CreatedTask {
-    fn from(task: task::Model) -> Self {
+impl From<(task::Model, Option<ParentTask>)> for CreatedTask {
+    fn from((task, parent): (task::Model, Option<ParentTask>)) -> Self {
         Self {
+            parent,
             removed: Vec::new(),
             task_title: task.title,
             key: format_key(KeyKind::Task, task.number),
@@ -235,11 +254,14 @@ impl From<task::Model> for CreatedTask {
     }
 }
 
-impl TryFrom<(task::Model, String)> for Task {
+impl TryFrom<(task::Model, String, Option<ParentTask>)> for Task {
     type Error = DbErr;
 
-    fn try_from((task, person): (task::Model, String)) -> Result<Self, Self::Error> {
+    fn try_from(
+        (task, person, parent): (task::Model, String, Option<ParentTask>),
+    ) -> Result<Self, Self::Error> {
         Ok(Self::builder()
+            .parent(parent)
             .key(format_key(KeyKind::Task, task.number))
             .task_id(Secret::from(encode_task_id(task.random_id)))
             .title(task.title)
@@ -334,6 +356,7 @@ impl TaskError {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskSummary {
+    pub parent: Option<ParentTask>,
     pub holder_id: Option<String>,
     pub agent_name: Option<String>,
     pub planner_agent_name: Option<String>,
@@ -356,6 +379,7 @@ pub struct TaskSummary {
 impl From<Task> for TaskSummary {
     fn from(task: Task) -> Self {
         Self {
+            parent: task.parent,
             agent_name: task.agent_name,
             planner_agent_name: task.planner_agent_name,
             key: task.key,
@@ -387,6 +411,7 @@ impl Serialize for NamespaceTaskSummary {
         row.serialize_entry("planner_agent_name", &task.planner_agent_name)?;
         row.serialize_entry("key", &task.key)?;
         row.serialize_entry("task_id", &task.task_id)?;
+        row.serialize_entry("parent", &task.parent)?;
         row.serialize_entry("title", &task.title)?;
         row.serialize_entry("state", &task.state)?;
         row.serialize_entry("person", &task.person)?;
@@ -407,6 +432,10 @@ pub async fn create_task(
     space: &str,
     title: TaskTitle,
 ) -> Result<CreatedTask, TaskError> {
+    write
+        .begin_operation(caller, WriteOperation::StartTask, CallTarget::Space(space))
+        .await??;
+    caller.agent()?;
     create_new_task(write, caller, space, title, TaskCreation::Started).await
 }
 
@@ -414,9 +443,27 @@ pub async fn plan_task(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
+    parent: &str,
     title: TaskTitle,
 ) -> Result<CreatedTask, TaskError> {
-    create_new_task(write, caller, space, title, TaskCreation::Planned).await
+    write
+        .begin_operation(caller, WriteOperation::CreateTask, CallTarget::Space(space))
+        .await??;
+    caller.agent()?;
+    if decode_task_id(parent).is_none() {
+        return Err(TaskError::NotFound);
+    }
+    let parent = check_task(
+        write.access(),
+        caller,
+        TaskCheck {
+            task_id: parent,
+            path_space: Some(space),
+            action: TaskAction::PlanChild,
+        },
+    )
+    .await?;
+    create_new_task(write, caller, space, title, TaskCreation::Planned(&parent)).await
 }
 
 pub async fn add_checkpoint(
@@ -790,6 +837,7 @@ async fn task_read_pages(
 ) -> Result<Vec<TaskRead>, TaskError> {
     let now = now_millis()?;
     let transaction = handle.transaction();
+    let parents = parents_for(handle, &records).await?;
     let names = names_for(
         &caller.tenant_id,
         handle,
@@ -830,7 +878,7 @@ async fn task_read_pages(
                 &agents,
             )?;
             let files = files.get(&task.id).cloned().unwrap_or_default();
-            let task = named_task(task, &names, Some(now))?;
+            let task = named_task(task, &names, Some(now), &parents)?;
             task_record(task, &names, identity.clone(), Some(outline), files)
         })
         .collect()
@@ -910,12 +958,19 @@ impl<'a> From<TaskTarget<'a>> for CallTarget<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum TaskCreation {
-    Planned,
+enum TaskCreation<'a> {
+    Planned(&'a task::Model),
     Started,
 }
 
-impl TaskCreation {
+impl<'a> TaskCreation<'a> {
+    const fn parent(self) -> Option<&'a task::Model> {
+        match self {
+            Self::Planned(parent) => Some(parent),
+            Self::Started => None,
+        }
+    }
+
     fn model(
         self,
         caller: &Caller,
@@ -923,7 +978,7 @@ impl TaskCreation {
         number: i64,
         title: TaskTitle,
     ) -> Result<task::ActiveModel, TaskError> {
-        let planned = matches!(self, Self::Planned);
+        let planned = self.parent().is_some();
         let agent = if planned {
             None
         } else {
@@ -940,6 +995,7 @@ impl TaskCreation {
             agent_id: Set(agent),
             holder: Set(agent),
             claimed_at: Set((!planned).then_some(stored_time(now)?)),
+            parent_id: Set(self.parent().map(|parent| parent.id)),
             planner_person_id: Set(planned.then_some(require_stored_id(&caller.person_id)?)),
             planner_agent_id: Set(planned.then(|| caller.agent_id()).flatten()),
             state_reason: Set(None),
@@ -963,7 +1019,7 @@ impl TaskCreation {
 
     const fn operation(self) -> WriteOperation {
         match self {
-            Self::Planned => WriteOperation::CreateTask,
+            Self::Planned(_) => WriteOperation::CreateTask,
             Self::Started => WriteOperation::StartTask,
         }
     }
@@ -974,14 +1030,8 @@ async fn create_new_task(
     caller: &Caller,
     space: &str,
     title: TaskTitle,
-    creation: TaskCreation,
+    creation: TaskCreation<'_>,
 ) -> Result<CreatedTask, TaskError> {
-    write
-        .begin_operation(caller, creation.operation(), CallTarget::Space(space))
-        .await??;
-    if matches!(creation, TaskCreation::Started) {
-        caller.agent()?;
-    }
     let authorized = check_space(write.access(), caller, space, WRITE_ROLES).await?;
     let transaction = write.transaction();
     let space_id = authorized.space.id;
@@ -1010,7 +1060,7 @@ async fn create_new_task(
         &caller.tenant_id,
         vec![object_refs("task", task.id, Some(space_id))],
     );
-    let mut created = CreatedTask::from(task);
+    let mut created = CreatedTask::from((task, creation.parent().map(ParentTask::from)));
     created.removed = sanitizer.into_removals();
     Ok(created)
 }
@@ -1115,10 +1165,31 @@ pub(super) async fn names_for(
     Ok(names)
 }
 
+pub(super) async fn parents_for(
+    handle: OperationHandle<'_>,
+    tasks: &[task::Model],
+) -> Result<HashMap<Uuid, ParentTask>, DbErr> {
+    let mut ids = tasks
+        .iter()
+        .filter_map(|task| task.parent_id)
+        .collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(TaskRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .map(|task| (task.id, ParentTask::from(&task)))
+        .collect())
+}
+
 pub(super) fn named_task(
     task: task::Model,
     names: &HashMap<String, String>,
     group_at: Option<i64>,
+    parents: &HashMap<Uuid, ParentTask>,
 ) -> Result<Task, DbErr> {
     let name = names
         .get(&task.person_id.to_string())
@@ -1134,7 +1205,16 @@ pub(super) fn named_task(
                 .ok_or_else(|| DbErr::Type("Missing planner person name".into()))
         })
         .transpose()?;
-    let mut result = Task::try_from((task, name))?;
+    let parent = task
+        .parent_id
+        .map(|id| {
+            parents
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| DbErr::Type("Missing parent task identity".into()))
+        })
+        .transpose()?;
+    let mut result = Task::try_from((task, name, parent))?;
     result.group =
         group_at.and_then(|now| TaskGroup::of(result.state, result.state_changed_at, now));
     result.planner = planner;
@@ -1164,6 +1244,7 @@ pub(super) async fn full_task(
     checkpoints: Option<Page<Checkpoint>>,
 ) -> Result<TaskRead, TaskError> {
     let now = now_millis()?;
+    let parents = parents_for(handle, from_ref(&task)).await?;
     let names = names_for(
         tenant,
         handle,
@@ -1173,7 +1254,7 @@ pub(super) async fn full_task(
     .await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
     let files = completed_agent_files(handle.transaction(), &task.id.to_string()).await?;
-    let task = named_task(task, &names, Some(now))?;
+    let task = named_task(task, &names, Some(now), &parents)?;
     task_record(task, &names, space, checkpoints, files)
 }
 
@@ -1516,6 +1597,7 @@ async fn namespace_task_items(
             )
         })
         .collect();
+    let parents = parents_for(handle, &records).await?;
     let names = names_for(&caller.tenant_id, handle, &records, empty()).await?;
     records
         .into_iter()
@@ -1526,7 +1608,7 @@ async fn namespace_task_items(
                 .ok_or_else(|| anyhow::anyhow!("Space has no current identity"))?;
             Ok(NamespaceTaskSummary {
                 space,
-                summary: TaskSummary::from(named_task(row, &names, None)?),
+                summary: TaskSummary::from(named_task(row, &names, None, &parents)?),
             })
         })
         .collect()

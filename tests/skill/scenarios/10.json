@@ -12,8 +12,7 @@
       "agent": "owner",
       "arguments": {
         "space_id": "{space_id}",
-        "title": "Continue the release notes",
-        "planned": false
+        "title": "Continue the release notes"
       },
       "save": {
         "task": ["key"],

@@ -1,7 +1,7 @@
 use lorebay_core::{
     CreatedTask, LibraryState, NewCheckpoint, RecordRef, Refs, WriteOperation, WriteOutcome,
-    WriteScope, add_checkpoint, create_task, delete_agent_file, list_tasks, plan_task, read_space,
-    start_agent_file_store,
+    WriteScope, add_checkpoint, claim_task, create_task, delete_agent_file, delete_task,
+    list_tasks, plan_task, read_space, start_agent_file_store,
 };
 use std::slice::from_ref;
 use std::{sync::Arc, time::Duration};
@@ -148,16 +148,23 @@ async fn ordered_records(fixture: &Fixture) {
     let outcome = state
         .run_write_in_transaction(&transaction, async |write| {
             let (_, space) = new_space(write, &fixture.person, SPACE).await?;
-            let planned = plan_task(write, &fixture.person, SPACE, title("Planned")).await?;
             super::helpers::admit_agent(write, &fixture.agent, SPACE).await?;
             let started = create_task(write, &fixture.agent, SPACE, title("Started")).await?;
+            let planned = plan_task(
+                write,
+                &fixture.agent,
+                SPACE,
+                started.task_id.expose(),
+                title("Planned"),
+            )
+            .await?;
             Ok::<_, anyhow::Error>((space, planned, started))
         })
         .await
         .unwrap();
     let (space, planned, started) = &outcome.value;
-    assert_eq!(planned.key, "T-1");
-    assert_eq!(started.key, "T-2");
+    assert_eq!(planned.key, "T-2");
+    assert_eq!(started.key, "T-1");
     assert_eq!(outcome.records.len(), 4);
     assert!(records.lock().unwrap().is_empty());
     state
@@ -170,6 +177,18 @@ async fn ordered_records(fixture: &Fixture) {
         .unwrap();
     assert_ordered_records(fixture, &records, &space.id).await;
     assert_committed_tasks(fixture, planned, started).await;
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, &fixture.person, target(started)).await)
+        .await
+        .unwrap();
+    let detached = fixture.read(planned).await.task;
+    assert!(detached.parent.is_none());
+    fixture
+        .state
+        .run_write(async |write| claim_task(write, &fixture.agent, target(planned)).await)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -434,17 +453,17 @@ async fn assert_ordered_records(fixture: &Fixture, records: &Records, space: &st
         .iter()
         .zip([
             ("space", space_id, WriteOperation::CreateSpace),
-            ("task", tasks[0], WriteOperation::CreateTask),
             (
                 "agent",
                 fixture.agent.agent_id().unwrap(),
                 WriteOperation::JoinSpace,
             ),
-            ("task", tasks[1], WriteOperation::StartTask),
+            ("task", tasks[0], WriteOperation::StartTask),
+            ("task", tasks[1], WriteOperation::CreateTask),
         ])
         .zip([
             &fixture.person,
-            &fixture.person,
+            &fixture.agent,
             &fixture.agent,
             &fixture.agent,
         ])
@@ -479,7 +498,7 @@ async fn assert_committed_tasks(fixture: &Fixture, planned: &CreatedTask, starte
         .into_iter()
         .map(|task| task.key)
         .collect::<Vec<_>>(),
-        [started.key.clone(), planned.key.clone()]
+        [planned.key.clone(), started.key.clone()]
     );
 }
 

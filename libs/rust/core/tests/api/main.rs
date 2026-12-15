@@ -6,8 +6,9 @@ use lorebay_core::{
     LibraryState, NewAgentFileStore, NewCheckpoint, Space, SpaceChanges, SpaceIdentity,
     TaskChanges, TaskError, TaskFilterError, TaskGroupQuery, TaskInclude, TaskKeyword, TaskResult,
     TaskState, TaskTextError, TaskTitle, WriteOperation, add_checkpoint, change_space, change_task,
-    delete_task, list_namespace_tasks, list_task_groups, list_tasks, read_agent_file_content,
-    read_space, read_task, read_task_by_id, resolve_space, start_agent_file_store,
+    delete_task, list_namespace_tasks, list_task_groups, list_tasks, plan_task,
+    read_agent_file_content, read_space, read_task, read_task_by_id, resolve_space,
+    start_agent_file_store,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{json, to_value};
@@ -432,13 +433,14 @@ async fn delete_task_keeps_rows_and_files_when_product_rolls_back() {
     with_postgres(async |fixture| {
         fixture.space().await;
         let task = fixture.task("Rolled back task deletion").await;
-        let checkpoint = append(
-            &fixture.state,
-            &fixture.agent,
-            &task,
-            "Keep this checkpoint",
-        )
-        .await;
+        let id = task.task_id.expose();
+        let title = helpers::title("Queued child");
+        let child = fixture
+            .state
+            .run_write(async |write| plan_task(write, &fixture.agent, SPACE, id, title).await)
+            .await
+            .unwrap();
+        let checkpoint = append(&fixture.state, &fixture.agent, &task, "Kept").await;
         let registration = register(&fixture.state, &fixture.streams, &fixture.agent, &task).await;
         let agent_file = helpers::finish_registration(fixture, &task, registration).await;
 
@@ -463,10 +465,12 @@ async fn delete_task_keeps_rows_and_files_when_product_rolls_back() {
         )
         .await
         .unwrap();
+        let parent = fixture.read(&child).await.task.parent.unwrap();
+        assert_eq!(parent.task_id.expose(), task.task_id.expose());
         assert_eq!(read.task.key, task.key);
         let outline = read.outline.unwrap();
         assert_eq!(outline.items[0].at, checkpoint.checkpoint.at);
-        assert_eq!(outline.items[0].headline, "Keep this checkpoint");
+        assert_eq!(outline.items[0].headline, "Kept");
         assert_eq!(read.files[0].key, agent_file.key);
         let content = read_agent_file_content(
             &fixture.state,
