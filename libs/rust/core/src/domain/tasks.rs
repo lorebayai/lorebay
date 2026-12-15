@@ -1599,6 +1599,7 @@ async fn namespace_task_spaces(
                     caller,
                     operation: LIST_TASKS.into(),
                     target: CallTarget::Space(&id.to_string()),
+                    person_add: None,
                 },
             )
             .await?
