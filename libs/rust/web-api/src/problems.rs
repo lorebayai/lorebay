@@ -322,6 +322,7 @@ impl From<TaskError> for ApiProblem {
             TaskError::InvalidPageSize(_) => invalid_limit().into(),
             TaskError::InvalidReason => Self::invalid("reason", "invalid", error.to_string()),
             TaskError::NoChanges(error) => error.into(),
+            TaskError::Text { field, error } => text_problem(field, error),
             TaskError::ResultChanged => Self::new(TASK_RESULT_CHANGED, error.to_string()),
             error => Self::internal(&error),
         }

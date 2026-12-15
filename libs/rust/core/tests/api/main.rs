@@ -288,7 +288,10 @@ async fn add_checkpoint_fails_when_task_ends_concurrently() {
         });
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();
-        assert_eq!(close.await.unwrap().unwrap().task.state, TaskState::Done);
+        assert_eq!(
+            close.await.unwrap().unwrap().read.task.state,
+            TaskState::Done
+        );
         let error = append.await.unwrap().unwrap_err();
         assert_eq!(error.code(), "task.state_invalid");
         let read = read_task(
@@ -612,8 +615,8 @@ async fn change_task_returns_coherent_space_when_renamed_concurrently() {
             .await
             .unwrap();
         let updated = update.await.unwrap().unwrap();
-        assert_eq!(updated.task.state, TaskState::Done);
-        assert_coherent_space(&updated.space, &before, &renamed.value);
+        assert_eq!(updated.read.task.state, TaskState::Done);
+        assert_coherent_space(&updated.read.space, &before, &renamed.value);
         let read = fixture.read(&task).await;
         assert_eq!(read.task.state, TaskState::Done);
         assert_eq!(

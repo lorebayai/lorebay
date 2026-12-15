@@ -2,8 +2,8 @@ use sea_orm::{ActiveModelTrait, IntoActiveModel, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
-use super::key::{ItemRef, KeyKind};
-use super::knowledge::ensure_path_available;
+use super::key::{ItemRef, KeyKind, format_key};
+use super::knowledge::{clean_changes, ensure_path_available};
 use super::person_request_apply::lock_parent_child;
 use super::person_requests::{person_request_result, unknown_request};
 use super::time::now_millis;
@@ -17,7 +17,7 @@ use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository,
 };
-use crate::{CallTarget, Caller, TargetKind, Write, WriteOperation};
+use crate::{CallTarget, Caller, TargetKind, TextSanitizer, Write, WriteOperation};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -26,6 +26,9 @@ pub struct RevisedPersonRequest {
     pub person_request: PersonRequest,
     pub proposal_id: String,
     pub was_outdated: bool,
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
 }
 
 pub async fn revise_person_request(
@@ -108,6 +111,11 @@ async fn revise_in_space(
     if proposal.action == "delete" && changes.is_some() {
         return Err(super::KnowledgeInputError::NoChanges.into());
     }
+    let mut sanitizer = TextSanitizer::new();
+    let location = format!("{}'s proposal", format_key(KeyKind::Request, parent.number));
+    let changes = changes
+        .map(|changes| clean_changes(changes, &mut sanitizer, &location))
+        .transpose()?;
     let (proposal, was_outdated) = refresh_proposal(write, caller, proposal, changes).await?;
     let mut refs = object_refs("request", parent.id, Some(parent.space_id));
     refs.version = Some(proposal.revision);
@@ -131,6 +139,7 @@ async fn revise_in_space(
     Ok((
         RevisedPersonRequest {
             person_request: result,
+            removed: sanitizer.into_removals(),
             proposal_id: proposal_id.clone(),
             was_outdated,
         },

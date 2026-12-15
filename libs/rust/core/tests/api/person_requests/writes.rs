@@ -144,7 +144,7 @@ async fn concurrent_openings(fixture: &Fixture, bob: &Caller) -> anyhow::Result<
                     PersonRequestSource::Task(target(task)),
                     vec![
                         PersonRequestContent::Change(
-                            KnowledgeTarget::new(None, Some(existing.id.clone()))?,
+                            KnowledgeTarget::new(None, Some(existing.entry.id.clone()))?,
                             KnowledgeChanges::new(
                                 None,
                                 lorebay_core::DisplayNameChange::Keep,
@@ -217,7 +217,7 @@ async fn task_batch(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
             .await
         })
         .await?;
-    assert_finished_batch(fixture, &task, &final_request).await?;
+    assert_finished_batch(fixture, &task, &final_request.request).await?;
     let reopened = submit("Task three", false).await?;
     assert_ne!(
         reopened.person_request.details.id,
@@ -339,10 +339,10 @@ async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
             create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Guide")?).await
         })
         .await?;
-    assert_ne!(replacement.id, entry.id);
-    assert_eq!(replacement.key, "K-3");
+    assert_ne!(replacement.entry.id, entry.id);
+    assert_eq!(replacement.entry.key, "K-3");
     assert_declined_identity(fixture, &parent.person_request.details.id, entry, lookup).await?;
-    retained_entry_paths(fixture, &replacement).await?;
+    retained_entry_paths(fixture, &replacement.entry).await?;
     resolve_batch_and_check_isolation(fixture, parent).await
 }
 

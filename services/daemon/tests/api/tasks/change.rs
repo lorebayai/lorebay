@@ -106,7 +106,7 @@ async fn change_task_replaces_result_and_updates_last_activity() {
     expected["state_changed_at"] = replaced["state_changed_at"].clone();
     assert_eq!(replaced, expected);
     assert!(replaced["last_activity_at"].as_str() > changed["last_activity_at"].as_str());
-    clear_result(&server, &agent, &first, expected).await;
+    assert_result_edits(&server, &agent, &first, expected).await;
     server.stop().await;
 }
 
@@ -367,11 +367,11 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
         &server,
         &bob,
         &alice_task,
-        json!({"state":"canceled", "state_reason":"Stopped by admin"}),
+        json!({"state":"canceled", "state_reason":"Stopped by admin password=secret12"}),
     )
     .await;
     let mut expected = alice_original;
-    expected["state_reason"] = json!("Stopped by admin");
+    expected["state_reason"] = json!("Stopped by admin password=[secret removed by Lorebay]");
     expected["state"] = json!("canceled");
     expected["group"] = json!("canceled");
     expected["holder"] = Value::Null;
@@ -382,7 +382,10 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
     expected["state_changed_agent_id"] = Value::Null;
     expected["state_changed_at"] = ended["ended_at"].clone();
     assert!(millis(&ended["ended_at"]).as_i64().unwrap() > 0);
+    expected["removed"] = json!(["1 secret removed from T-1's cancel reason; rotate it."]);
     assert_eq!(ended, expected);
+    expected.as_object_mut().unwrap().remove("removed");
+    assert_eq!(read(&server, &person, &task_key(1)).await, expected);
     let ended = change(
         &server,
         &person,
@@ -565,7 +568,9 @@ async fn change(server: &Server, tokens: &Value, task: &Value, mut changes: Valu
     let response = change_request(server, tokens, SPACE, key, changes).await;
     assert_eq!(response.status(), StatusCode::OK);
     let changed = response.json::<Value>().await.unwrap();
-    assert_eq!(read(server, tokens, key).await, changed);
+    let mut stored = changed.clone();
+    stored.as_object_mut().unwrap().remove("removed");
+    assert_eq!(read(server, tokens, key).await, stored);
     changed
 }
 
@@ -662,11 +667,56 @@ async fn assert_task_text_limits(server: &Server, agent: &Value, task: &Value) {
     );
 }
 
-async fn clear_result(server: &Server, agent: &Value, task: &Value, mut expected: Value) {
+async fn assert_result_edits(server: &Server, agent: &Value, task: &Value, mut expected: Value) {
     let cleared = change(server, agent, task, json!({"result":"","result_version":2})).await;
     expected["result"] = json!("");
     expected["result_version"] = json!(3);
     expected["last_activity_at"] = cleared["last_activity_at"].clone();
     assert_eq!(cleared, expected);
     assert_eq!(outline(server, agent, &task_key(1)).await, json!([]));
+    let changed = change(server, agent, task,
+        json!({"title":"password=secret12", "result":format!("-----BEGIN {}-----\nprivate material\n-----END PRIVATE KEY-----", "PRIVATE KEY"), "result_version":3})).await;
+    assert_eq!(changed["title"], "password=[secret removed by Lorebay]");
+    assert_eq!(changed["result"], "[secret removed by Lorebay]");
+    assert_eq!(
+        changed["removed"],
+        json!([
+            "1 secret removed from T-1's title; rotate it.",
+            "1 secret removed from T-1's result; rotate it."
+        ])
+    );
+    let response = request(
+        server,
+        agent,
+        Method::GET,
+        &format!(
+            "{}/{}?include_results=true",
+            tasks_path(),
+            task["task_id"].as_str().unwrap()
+        ),
+        Value::Null,
+    )
+    .await;
+    let saved = response.json::<Value>().await.unwrap();
+    assert_eq!(saved["result"], "[secret removed by Lorebay]");
+    assert_eq!(
+        saved["results"]["items"][0]["result"],
+        "[secret removed by Lorebay]"
+    );
+    assert!(saved.get("removed").is_none());
+    let failed = change(
+        server,
+        agent,
+        task,
+        json!({"state":"failed", "state_reason":"password=secret12"}),
+    )
+    .await;
+    assert_eq!(
+        failed["state_reason"],
+        "password=[secret removed by Lorebay]"
+    );
+    assert_eq!(
+        failed["removed"],
+        json!(["1 secret removed from T-1's failure reason; rotate it."])
+    );
 }

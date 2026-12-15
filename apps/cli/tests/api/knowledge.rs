@@ -67,36 +67,56 @@ async fn knowledge_change_adds_version_shown_in_history() {
     let (server, space) = knowledge_context().await;
     let original = create_entry(&server, &space, "guide.md", "Original", "Old content").await;
     let mut versions = vec![original];
-    for (option, value, version, summary, content) in [
+    let key = knowledge_key(1);
+    let bearer = format!("Bearer {}", "abcdefghijklmnop");
+    for (mode, option, value, version, summary, content) in [
         (
+            "human",
             "--content",
-            "# New\n\tcontent",
+            "password=secret12",
             2,
             "Original",
-            "# New\n\tcontent",
+            "password=[secret removed by Lorebay]",
         ),
         (
+            "json",
             "--summary",
-            "New summary",
+            bearer.as_str(),
             3,
-            "New summary",
-            "# New\n\tcontent",
+            "Bearer [secret removed by Lorebay]",
+            "password=[secret removed by Lorebay]",
         ),
     ] {
-        let changed = knowledge_json(
-            &server,
-            &[
-                "change",
-                &knowledge_key(1),
-                "--space",
-                &space,
-                option,
-                value,
-            ],
-        )
-        .await;
-        let latest = show_entry(&server, &space, &knowledge_key(1)).await;
-        assert_eq!(changed, latest);
+        let expected_version = (version - 1).to_string();
+        let command = [
+            "knowledge",
+            "change",
+            &key,
+            "--space",
+            &space,
+            option,
+            value,
+            "--version",
+            &expected_version,
+        ];
+        let output = server.run(&output_args(mode, &command)).await;
+        assert_success(&output);
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("secret12"));
+        let latest = show_entry(&server, &space, &key).await;
+        if mode == "json" {
+            let mut changed = body(&output).clone();
+            assert_eq!(
+                changed.as_object_mut().unwrap().remove("removed"),
+                Some(json!(["1 secret removed from guide.md; rotate it."]))
+            );
+            assert_eq!(changed, latest);
+            assert!(output.stderr.is_empty());
+        } else {
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                "1 secret removed from guide.md; rotate it.\n"
+            );
+        }
         assert_eq!(latest["version"], version);
         assert_eq!(latest["summary"], summary);
         assert_eq!(latest["content"], content);

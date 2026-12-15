@@ -81,6 +81,7 @@ pub(super) async fn propose(
                 read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
             (
                 SubmittedPersonRequest {
+                    removed: Vec::new(),
                     person_request: request,
                     task_title: Some(read.task.title),
                     proposal_ids: vec![id.to_string()],

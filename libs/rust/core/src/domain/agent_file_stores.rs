@@ -112,6 +112,9 @@ pub struct AgentFileStore {
     pub received: u64,
     pub expires_at: i64,
     pub task_title: String,
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
 }
 
 /// A started file as it stands.
@@ -243,17 +246,20 @@ pub async fn start_agent_file_store(
         )),
         ..Default::default()
     };
-    let (row, task_title) = insert_registration(write, caller, target, input.file, store).await?;
+    let (row, task_title, removed) =
+        insert_registration(write, caller, target, input.file, store).await?;
     check_scopes(write.transaction(), caller, &row).await?;
     record_bytes(write.transaction(), &location, PurgeClass::Hour, expires).await?;
-    store_answer(
+    let mut answer = store_answer(
         write.handle(),
         caller,
         &row,
         &write.state().settings().authorization_server,
         task_title,
     )
-    .await
+    .await?;
+    answer.removed = removed;
+    Ok(answer)
 }
 
 /// Reads a started file as the repeat of its start or report answers it: the store while it is open, then the file it became.
@@ -521,6 +527,7 @@ async fn store_answer(
 ) -> Result<AgentFileStore, AgentFileError> {
     let id = row.id;
     Ok(AgentFileStore {
+        removed: Vec::new(),
         id: id.to_string(),
         key: format_key(KeyKind::File, row.number),
         space_id: row.space_id.to_string(),

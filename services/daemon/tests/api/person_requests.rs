@@ -62,7 +62,19 @@ async fn submit_person_request_records_source_task_when_agent_submits() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Writer").await;
     let task = create_task(&server, &agent, "team", "Improve guide").await;
-    let result = submit_from_task(&server, &agent, &task).await;
+    let result = submit(&server, &agent, with_task(json!({"action":"create", "path":"Agent guide", "name":format!("sk-{}", "1234567890abcdefghijkl"), "summary":"password=secret12", "content":format!("Bearer {}", "abcdefghijklmnop")}), &task)).await;
+    assert_eq!(
+        result["proposals"][0]["new_name"],
+        "[secret removed by Lorebay]"
+    );
+    assert_eq!(
+        result["proposals"][0]["new_content"],
+        "Bearer [secret removed by Lorebay]"
+    );
+    assert_eq!(
+        result["removed"],
+        json!(["3 secrets removed from R-1's proposal; rotate them."])
+    );
     assert_eq!(result["task_title"], "Improve guide");
     assert_eq!(result["from_task_key"], task["key"]);
     assert_eq!(
@@ -73,6 +85,7 @@ async fn submit_person_request_records_source_task_when_agent_submits() {
     assert_eq!(result["requested_by"], "alice");
     let mut expected = result;
     expected.as_object_mut().unwrap().remove("task_title");
+    expected.as_object_mut().unwrap().remove("removed");
     assert_eq!(read(&server, &agent, &request_key(1)).await, expected);
     let independent = submit(&server, &agent, creation("Independent")).await;
     assert_ne!(independent["id"], expected["id"]);
@@ -858,10 +871,30 @@ async fn approve_person_request_fails_when_person_request_is_already_decided() {
 async fn reject_person_request_keeps_person_request_with_reason() {
     let (server, owner) = setup().await;
     submit(&server, &owner, creation("Guide")).await;
-    let rejected = reject(&server, &owner, &request_key(1)).await;
+    let mut rejected = body(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &format!("{}/decline", proposal_path(&server, &request_key(1)).await),
+            json!({"revision":1,"reason":"password=secret12"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        rejected.as_object_mut().unwrap().remove("removed"),
+        Some(json!([
+            "1 secret removed from R-1's decline reason; rotate it."
+        ]))
+    );
     assert_eq!(rejected["proposals"][0]["status"], "rejected");
     assert_eq!(rejected["proposals"][0]["new_content"], "Content");
-    assert_eq!(rejected["proposals"][0]["reject_reason"], "Superseded");
+    assert_eq!(
+        rejected["proposals"][0]["reject_reason"],
+        "password=[secret removed by Lorebay]"
+    );
     assert_eq!(rejected["requested_by"], "alice");
     assert_eq!(rejected["decided_by"], "alice");
     assert!(millis(&rejected["decided_at"]).as_i64().unwrap() > 0);

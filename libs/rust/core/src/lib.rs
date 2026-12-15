@@ -16,6 +16,7 @@ pub use rate_limit::*;
 pub use retention::*;
 pub use server_words::*;
 pub use storage::*;
+pub use text_safety::*;
 pub use transaction::*;
 pub use vendors::*;
 
@@ -42,5 +43,6 @@ mod repository;
 mod retention;
 mod server_words;
 mod storage;
+mod text_safety;
 mod transaction;
 mod vendors;

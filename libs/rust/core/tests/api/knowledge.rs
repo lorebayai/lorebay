@@ -197,6 +197,7 @@ async fn create(
             .await
         })
         .await
+        .map(|written| written.entry)
 }
 
 async fn change(
@@ -224,6 +225,7 @@ async fn change(
             .await
         })
         .await
+        .map(|written| written.entry)
 }
 
 fn target() -> Result<KnowledgeTarget, KnowledgeInputError> {

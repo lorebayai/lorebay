@@ -68,7 +68,15 @@ async fn call_upload_agent_file_starts_then_completes_and_lists_agent_file() {
             version,
         )
         .await;
-        let store = call_version(&server,&agent,"upload_file",json!({"task_id":task["task_id"],"name":"report.txt","description":"The report","size":8}),version).await;
+        let store = call_version(&server,&agent,"upload_file",json!({"task_id":task["task_id"],"name":"report.txt","description":"password=secret12", "text":format!("Bearer {}", "abcdefghijklmnop"),"size":8}),version).await;
+        let key = store["key"].as_str().unwrap();
+        assert_eq!(
+            store["removed"],
+            json!([
+                format!("1 secret removed from {key}'s description; rotate it."),
+                format!("1 secret removed from {key}'s image text; rotate it.")
+            ])
+        );
         assert_eq!(store["task_title"], version);
         assert!(store["key"].as_str().unwrap().starts_with("F-"));
         assert!(store["expires_at"].as_i64().unwrap() > 0);
@@ -87,10 +95,21 @@ async fn call_upload_agent_file_starts_then_completes_and_lists_agent_file() {
         assert_eq!(file["key"], store["key"]);
         assert_eq!(file["task_title"], version);
         assert_eq!(file["file_name"], "report.txt");
-        assert_eq!(file["summary"], "The report");
+        assert_eq!(file["summary"], "password=[secret removed by Lorebay]");
         assert_eq!(file["size"], 8);
         assert!(file["completed_at"].as_i64().unwrap() >= file["created_at"].as_i64().unwrap());
         assert_completed(&server, &person, &agent, &task, &file).await;
+        let inline = call_version(&server, &agent, "upload_file", json!({"task_id":task["task_id"],"name":"inline.txt","description":"password=secret12","text":format!("Bearer {}", "abcdefghijklmnop"),"content":format!("sk-{}", "1234567890abcdefghijkl"),"encoding":"utf-8","size":25}), version).await;
+        let inline_key = inline["key"].as_str().unwrap();
+        assert_eq!(
+            inline["removed"],
+            json!([
+                format!("1 secret removed from {inline_key}'s description; rotate it."),
+                format!("1 secret removed from {inline_key}'s image text; rotate it.")
+            ])
+        );
+        assert_eq!(inline["summary"], "password=[secret removed by Lorebay]");
+        assert_eq!(inline["text"], "Bearer [secret removed by Lorebay]");
     }
     server.stop().await;
 }

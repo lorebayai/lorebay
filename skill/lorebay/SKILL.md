@@ -143,6 +143,8 @@ Write checkpoints with `add_checkpoint`:
 
 Never write secrets, such as keys, passwords or credentials, into checkpoints, a
 task's title or result, or a file's name or description.
+When Lorebay says it removed a secret, tell your person which record held it and
+to rotate it.
 
 ### 6. Upload files
 

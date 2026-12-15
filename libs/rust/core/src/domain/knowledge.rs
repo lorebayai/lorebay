@@ -10,8 +10,8 @@ use super::people::people_names;
 use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
 use super::time::now_millis;
 use super::{
-    KnowledgeChanges, KnowledgeError, KnowledgeInputError, KnowledgeTarget, NewKnowledgeEntry,
-    VersionedKnowledgeTarget,
+    DisplayNameChange, KnowledgeChanges, KnowledgeError, KnowledgeInputError, KnowledgeTarget,
+    NewKnowledgeEntry, VersionedKnowledgeTarget,
 };
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{space, space_knowledge as entry, space_knowledge_version as version};
@@ -19,8 +19,8 @@ use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, SpaceRepository};
 use crate::{
-    CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, Write,
-    WriteOperation,
+    CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TextSanitizer,
+    Write, WriteOperation,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -44,6 +44,12 @@ pub struct KnowledgeEntry {
     pub content: Option<String>,
     pub applied_by: Option<String>,
     pub applied_at: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct KnowledgeEntryWrite {
+    pub entry: KnowledgeEntry,
+    pub removed: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -70,7 +76,7 @@ pub async fn create_knowledge_entry(
     caller: &Caller,
     space: &str,
     input: NewKnowledgeEntry,
-) -> Result<KnowledgeEntry, KnowledgeError> {
+) -> Result<KnowledgeEntryWrite, KnowledgeError> {
     write
         .begin_operation(
             caller,
@@ -80,6 +86,9 @@ pub async fn create_knowledge_entry(
         .await??;
     let space_id = direct_space(write, caller, space).await?;
     ensure_path_available(write.transaction(), &space_id, &input.path, None).await?;
+    let mut sanitizer = TextSanitizer::new();
+    let location = input.path.clone();
+    let input = clean_new_entry(input, &mut sanitizer, &location)?;
     let entry = insert_entry(
         write.transaction(),
         &space_id,
@@ -104,7 +113,10 @@ pub async fn create_knowledge_entry(
         &caller.tenant_id,
         vec![refs],
     );
-    Ok(result)
+    Ok(KnowledgeEntryWrite {
+        entry: result,
+        removed: sanitizer.into_removals(),
+    })
 }
 
 pub async fn change_knowledge_entry(
@@ -113,7 +125,7 @@ pub async fn change_knowledge_entry(
     space: &str,
     target: VersionedKnowledgeTarget,
     changes: KnowledgeChanges,
-) -> Result<KnowledgeEntry, KnowledgeError> {
+) -> Result<KnowledgeEntryWrite, KnowledgeError> {
     write
         .begin_operation(
             caller,
@@ -127,6 +139,8 @@ pub async fn change_knowledge_entry(
     if changes.path.is_some() {
         return Err(KnowledgeInputError::PathChange.into());
     }
+    let mut sanitizer = TextSanitizer::new();
+    let changes = clean_changes(changes, &mut sanitizer, &entry.path)?;
     let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
     let version = latest(write.transaction(), &entry).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
@@ -137,7 +151,10 @@ pub async fn change_knowledge_entry(
         &caller.tenant_id,
         vec![refs],
     );
-    Ok(result)
+    Ok(KnowledgeEntryWrite {
+        entry: result,
+        removed: sanitizer.into_removals(),
+    })
 }
 
 pub async fn delete_knowledge_entry(
@@ -685,4 +702,33 @@ async fn visible_entry<C: sea_orm::ConnectionTrait>(
                 entry.latest_version.is_some() || entry.deleted_at.is_none()
             }
         }))
+}
+
+pub(super) fn clean_new_entry(
+    mut input: NewKnowledgeEntry,
+    sanitizer: &mut TextSanitizer,
+    location: &str,
+) -> Result<NewKnowledgeEntry, KnowledgeInputError> {
+    sanitizer.clean_optional(&mut input.display_name, location);
+    sanitizer.clean(&mut input.summary, location);
+    sanitizer.clean(&mut input.content, location);
+    NewKnowledgeEntry::new(input.path, input.display_name, input.summary, input.content)
+}
+
+pub(super) fn clean_changes(
+    mut changes: KnowledgeChanges,
+    sanitizer: &mut TextSanitizer,
+    location: &str,
+) -> Result<KnowledgeChanges, KnowledgeInputError> {
+    if let DisplayNameChange::Set(name) = &mut changes.display_name {
+        sanitizer.clean(name, location);
+    }
+    sanitizer.clean_optional(&mut changes.summary, location);
+    sanitizer.clean_optional(&mut changes.content, location);
+    KnowledgeChanges::new(
+        changes.path,
+        changes.display_name,
+        changes.summary,
+        changes.content,
+    )
 }

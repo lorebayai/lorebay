@@ -9,11 +9,12 @@ use lorebay_core::{
     KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, NewKnowledgeEntry, PersonRequest,
     PersonRequestAction, PersonRequestContent, PersonRequestEntry, PersonRequestFilters,
     PersonRequestListItem, PersonRequestPerson, PersonRequestRejection, PersonRequestRevision,
-    PersonRequestSource, PersonRequestStatus, RequestAssignment, RevisedPersonRequest,
-    SubmittedPersonRequest, TaskTarget, WaitingRequestFilters, WaitingRequestOrder,
-    WaitingRequestView, WaitingRequestsPage, approve_person_request, list_person_requests,
-    list_waiting_requests, read_person_request, read_person_request_in_namespace,
-    reject_person_request, revise_person_request, submit_person_requests,
+    PersonRequestSource, PersonRequestStatus, PersonRequestWrite, RequestAssignment,
+    RevisedPersonRequest, SubmittedPersonRequest, TaskTarget, WaitingRequestFilters,
+    WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage, approve_person_request,
+    list_person_requests, list_waiting_requests, read_person_request,
+    read_person_request_in_namespace, reject_person_request, revise_person_request,
+    submit_person_requests,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -279,6 +280,8 @@ pub(crate) struct SubmittedResponse {
     proposal_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     task_title: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<String>,
 }
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -292,6 +295,8 @@ pub(crate) struct RevisedResponse {
     request: PersonRequestResponse,
     proposal_id: String,
     was_outdated: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -584,6 +589,7 @@ impl TryFrom<SubmittedPersonRequest> for SubmittedResponse {
     fn try_from(submitted: SubmittedPersonRequest) -> Result<Self, Self::Error> {
         Ok(Self {
             request: submitted.person_request.try_into()?,
+            removed: submitted.removed,
             proposal_ids: submitted.proposal_ids,
             task_title: submitted.task_title,
         })
@@ -594,6 +600,7 @@ impl TryFrom<RevisedPersonRequest> for RevisedResponse {
     fn try_from(revised: RevisedPersonRequest) -> Result<Self, Self::Error> {
         Ok(Self {
             request: revised.person_request.try_into()?,
+            removed: revised.removed,
             proposal_id: revised.proposal_id,
             was_outdated: revised.was_outdated,
         })
@@ -964,7 +971,7 @@ pub(crate) async fn approve<S: WebApiState>(
     ),
     request_body = RejectRequest,
     responses(
-        (status = 200, body = PersonRequestResponse),
+        (status = 200, body = DeclinedRequestResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -986,7 +993,7 @@ pub(crate) async fn decline<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<ProposalPath>,
     ApiJson(request): ApiJson<RejectRequest>,
-) -> Result<Json<PersonRequestResponse>, ApiProblem> {
+) -> Result<Json<DeclinedRequestResponse>, ApiProblem> {
     let rejection = PersonRequestRejection::new(request.reason, request.revision)?;
     let declined = state
         .library()
@@ -1137,4 +1144,23 @@ fn refuse_fields(fields: &[(&str, &Option<String>)]) -> Result<(), ApiProblem> {
 
 async fn static_method_refusal(request: Request) -> Response {
     method_refusal(request.uri().path(), request.method(), "POST")
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct DeclinedRequestResponse {
+    #[serde(flatten)]
+    request: PersonRequestResponse,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<String>,
+}
+
+impl TryFrom<PersonRequestWrite> for DeclinedRequestResponse {
+    type Error = ApiProblem;
+    fn try_from(written: PersonRequestWrite) -> Result<Self, Self::Error> {
+        Ok(Self {
+            request: written.request.try_into()?,
+            removed: written.removed,
+        })
+    }
 }

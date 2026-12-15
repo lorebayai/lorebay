@@ -2,10 +2,10 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::helpers::{NEWEST_VERSION, invoke, join_authorized_agent, named_agent_id};
 use crate::helpers::{
     Server, authorize_for, authorize_for_client, call, call_error, login, upload_ok,
 };
-use crate::helpers::{join_authorized_agent, named_agent_id};
 use crate::person_requests::helpers as person_requests;
 use crate::tasks::helpers as tasks;
 
@@ -14,7 +14,7 @@ const KEY: &str = "0f3b1c52-7a44-4d19-9d3e-2f6a0c1b8e01";
 #[tokio::test]
 async fn write_tools_answer_first_outcome_when_call_is_resent() {
     let (server, person, agent) = tasks::setup().await;
-    let arguments = json!({"space_id":server.space_id(), "title":"Once", "planned":true, "idempotency_key":KEY});
+    let arguments = json!({"space_id":server.space_id(), "title":"password=secret12", "planned":true, "idempotency_key":KEY});
     let mut missing_space = arguments.clone();
     missing_space["space_id"] = json!(Uuid::now_v7());
     assert_eq!(
@@ -32,7 +32,7 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
         &server,
         &agent,
         "add_checkpoint",
-        json!({"task_id":task["task_id"], "headline":"The plan","body":"Plan details","steps":{"done":1,"of":3}}),
+        json!({"task_id":task["task_id"], "headline":format!("sk-{}", "1234567890abcdefghijkl"),"body":format!("Bearer {}", "abcdefghijklmnop"),"steps":{"done":1,"of":3}}),
     )
     .await;
     assert_eq!(checkpoint["outcome"], "done");
@@ -224,9 +224,35 @@ async fn resend(server: &Server, agent: &Value, tool: &str, mut arguments: Value
     if arguments.get("idempotency_key").is_none() {
         arguments["idempotency_key"] = json!(Uuid::now_v7());
     }
-    let mut first = call(server, agent, tool, arguments.clone()).await;
+    let output = invoke(server, agent, tool, arguments.clone(), NEWEST_VERSION).await;
+    assert_eq!(output["isError"], false);
+    for secret in ["secret12", "1234567890abcdefghijkl", "abcdefghijklmnop"] {
+        assert!(!output.to_string().contains(secret));
+    }
+    let mut first = output["structuredContent"].clone();
+    if tool == "create_task" {
+        assert_eq!(first["task_title"], "password=[secret removed by Lorebay]");
+        assert_eq!(
+            first["removed"],
+            json!(["1 secret removed from T-1's title; rotate it."])
+        );
+    } else if tool == "add_checkpoint" {
+        assert_eq!(
+            first["removed"],
+            json!(["2 secrets removed from T-1's checkpoint; rotate them."])
+        );
+        assert_eq!(
+            first["checkpoint"]["headline"],
+            "[secret removed by Lorebay]"
+        );
+    }
     first.as_object_mut().unwrap().remove("was_outdated");
     let repeated = call(server, agent, tool, arguments).await;
+    assert!(repeated.get("removed").is_none());
+    let removed = first.as_object_mut().unwrap().remove("removed");
     assert_eq!(repeated, first, "{tool} answers its first write");
+    if let Some(removed) = removed {
+        first["removed"] = removed;
+    }
     first
 }

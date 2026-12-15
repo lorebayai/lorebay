@@ -8,7 +8,7 @@ use lorebay_types::Secret;
 
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
-use super::knowledge::{ensure_path_available, insert_entry};
+use super::knowledge::{clean_changes, clean_new_entry, ensure_path_available, insert_entry};
 use super::person_request_list::{PersonRequestListItem, RequestProjectionMode, project_requests};
 use super::request_routing::{lock_request_space, next_leads};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
@@ -28,7 +28,8 @@ use crate::repository::{
     PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, LibraryState, OperationHandle, Refs, TargetKind, Write, WriteOperation,
+    CallTarget, Caller, LibraryState, OperationHandle, Refs, TargetKind, TextSanitizer, Write,
+    WriteOperation,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -50,6 +51,9 @@ pub struct SubmittedPersonRequest {
     pub proposal_ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_title: Option<String>,
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
 }
 
 pub async fn submit_person_request(
@@ -213,7 +217,9 @@ pub async fn submit_person_requests(
     let mut rows = Vec::new();
     let mut selected = Vec::new();
     let mut records = Vec::new();
+    let mut removals = Vec::new();
     for batch in batches {
+        removals.push(batch.removed);
         let parent = batch.parent;
         let ids: Vec<_> = batch
             .proposals
@@ -225,7 +231,10 @@ pub async fn submit_person_requests(
         rows.push(parent);
         selected.push(ids);
     }
-    let results = project_submissions(write, caller, &rows, selected, task.as_ref()).await?;
+    let mut results = project_submissions(write, caller, &rows, selected, task.as_ref()).await?;
+    for (result, removed) in results.iter_mut().zip(removals) {
+        result.removed = removed;
+    }
     for (opened, refs) in records {
         if opened {
             write.record(WriteOperation::SubmitPersonRequest, &caller.tenant_id, refs);
@@ -309,6 +318,7 @@ async fn project_submissions(
                     decided_by: None,
                     decided_at: None,
                 },
+                removed: Vec::new(),
                 proposal_ids,
                 task_title: task.map(|task| task.title.clone()),
             })
@@ -377,8 +387,20 @@ async fn prepare_batch(
             .await?;
     }
     let mut models = Vec::new();
+    let mut sanitizer = TextSanitizer::new();
+    let location = format!("{}'s proposal", format_key(KeyKind::Request, parent.number));
     // Creates use insert_entry to reserve their K-key and expose each reserved path to the next item.
     for content in contents {
+        let content = match content {
+            PersonRequestContent::Create(input) => {
+                PersonRequestContent::Create(clean_new_entry(input, &mut sanitizer, &location)?)
+            }
+            PersonRequestContent::Change(target, changes) => PersonRequestContent::Change(
+                target,
+                clean_changes(changes, &mut sanitizer, &location)?,
+            ),
+            content => content,
+        };
         let proposal =
             proposed_model(write.transaction(), caller, &parent, content, entries).await?;
         models.push(proposal);
@@ -386,6 +408,7 @@ async fn prepare_batch(
     Ok(PreparedBatch {
         parent,
         proposals: models,
+        removed: sanitizer.into_removals(),
         opened,
     })
 }
@@ -671,6 +694,7 @@ pub(super) fn unknown_request(error: PersonRequestError) -> PersonRequestError {
 struct PreparedBatch {
     parent: person_request::Model,
     proposals: Vec<proposal::Model>,
+    removed: Vec<String>,
     opened: bool,
 }
 

@@ -276,6 +276,7 @@ async fn change(state: &LibraryState, caller: &Caller) -> Result<KnowledgeEntry,
             .await
         })
         .await
+        .map(|written| written.entry)
 }
 
 async fn submit_agent(

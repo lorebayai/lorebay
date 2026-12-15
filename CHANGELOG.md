@@ -8,6 +8,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Text write responses carry `removed` sentences when secrets were removed,
+  omitted when empty. OpenAPI describes these write-only fields. Human CLI
+  output prints the sentences to stderr; JSON output keeps them in the body.
+  Task creation also returns the stored `title`.
+- The agent skill tells agents to name the record that held a removed secret
+  and tell their person to rotate it.
 - Internal-only `POST /v1/me/sessions/refresh` behind `sign_in` refreshes
   browser sessions, with rotating tokens, no-store cache headers and a
   10-second retry window. Internal `/openapi.json` documents it; Public
@@ -258,6 +264,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- Text writes replace detected provider keys, bearer tokens, private keys and
+  password values with `[secret removed by Lorebay]` before storing them.
+  This covers task titles, checkpoints, results and state reasons; Knowledge
+  names, summaries and content, including proposals and revisions; decline
+  reasons; file descriptions and image text renditions. Stored file bytes
+  stay unchanged. Replacement that exceeds a field's limit answers
+  `422 validation.failed`.
 - **Breaking:** remove `POST /v1/sign-in/refresh` from both listeners, where
   it answers `404 not_found.generic`. Browser sessions refresh through Internal
   `POST /v1/me/sessions/refresh`; CLI and agent sign-ins refresh through
@@ -835,6 +848,16 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- `lorebay-core` adds `find_first_secret`, `SecretMatch`, `TextSanitizer`, and
+  write-only `TaskWrite`, `KnowledgeEntryWrite` and `PersonRequestWrite`
+  results.
+- **Breaking:** `lorebay-core` text writes replace detected secrets before
+  storing them. `change_task` returns `TaskWrite`; `create_knowledge_entry` and
+  `change_knowledge_entry` return `KnowledgeEntryWrite`;
+  `reject_person_request` returns `PersonRequestWrite`. `CreatedTask`,
+  `CheckpointAdded`, `SubmittedPersonRequest`, `RevisedPersonRequest` and
+  `AgentFileStore` add `removed: Vec<String>`. `TaskError` and `AgentFileError`
+  add `Text { field, error }` variants for replacement length validation.
 - **Breaking:** Removed `lorebay_core::delete_checkpoint` and
   `WriteOperation::DeleteCheckpoint`; checkpoints are append-only. Replaced
   `CheckpointContent` with `NewCheckpoint`, `CheckpointHeadline`,
