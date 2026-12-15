@@ -677,14 +677,18 @@ async fn create_knowledge_entry_fails_when_caller_is_contributor() {
     assert_eq!(list(&server, &owner, &knowledge_path()).await, json!([]));
     space_member(&server, &owner, Method::PATCH, "admin").await;
     assert_eq!(seed(&server, &bob, "Guide").await["applied_by"], "bob");
+    assert_rule_permissions(&server, &owner, &bob).await;
+}
+
+async fn assert_rule_permissions(server: &Server, owner: &Value, bob: &Value) {
     let path = by_key(&knowledge_key(1));
-    assert_eq!(mark(&server, &bob, &path, true).await["rule"], true);
+    assert_eq!(mark(server, bob, &path, true).await["rule"], true);
     for role in ["contributor", "viewer"] {
-        space_member(&server, &owner, Method::PATCH, role).await;
+        space_member(server, owner, Method::PATCH, role).await;
         assert_problem(
             request(
-                &server,
-                &bob,
+                server,
+                bob,
                 Method::POST,
                 &resource(&path, "rule"),
                 json!({"version":2,"rule":false}),
@@ -695,7 +699,7 @@ async fn create_knowledge_entry_fails_when_caller_is_contributor() {
         )
         .await;
     }
-    assert_eq!(read(&server, &owner, &path).await["rule"], true);
+    assert_eq!(read(server, owner, &path).await["rule"], true);
 }
 
 #[tokio::test]
