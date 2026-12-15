@@ -18,19 +18,54 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::access::{PersonCaller, active_linked_person};
+use super::access::{PersonCaller, active_linked_person, tenant_kind};
 use super::stored::require_stored_id;
 use super::tenant_deletion::{CliTenantEnding, end_tenant_credentials};
 use crate::entity::account_person;
 use crate::repository::account::AccountRepository;
+use crate::repository::account_change::AccountChangeRepository;
 use crate::repository::account_person::AccountPersonRepository;
-use crate::{AuthState, PeopleSource};
+use crate::{AuthState, ChangedOrgPerson, OrgPersonError, PeopleSource, VerifiedCaller};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct ChangePersonBody {
-    pub(crate) name: Option<String>,
-    pub(crate) role: Option<OrgRole>,
+pub struct OrgPersonChange {
+    pub name: Option<String>,
+    pub role: Option<OrgRole>,
+}
+
+/// Changes a person in the host's write; errors require abandoning the transaction.
+/// Call before later host locks, or take them in Entitlements after account/tenant/link locks.
+/// Later work may write only held or new rows, or rows no Core writer locks; never acquire an earlier lock after Core's person lock.
+pub async fn change_org_person_in(
+    write: &mut Write<'_>,
+    caller: &PersonCaller,
+    namespace: &Namespace,
+    person: Uuid,
+    change: OrgPersonChange,
+) -> Result<ChangedOrgPerson, OrgPersonError> {
+    if namespace.id != caller.tenant_id || namespace.kind != caller.tenant_kind {
+        return Err(OrgPersonError::NotFound);
+    }
+    if namespace.kind == TenantKind::Personal && change.role.is_some() {
+        return Err(OrgPersonError::PersonalNamespaceRole);
+    }
+    if change.name.is_none() && change.role.is_none() {
+        return Err(OrgPersonError::InvalidChange {
+            field: "body",
+            detail: "Send `name` or `role`.",
+        });
+    }
+    let mut context = WriteContext::new(
+        caller,
+        PeopleTarget {
+            namespace: namespace.clone(),
+            person_id: person,
+            key: None,
+        },
+    )?;
+    context.requested_role = change.role;
+    run_person_change(write, &context, change).await
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -54,6 +89,8 @@ pub(crate) enum PeopleError {
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
+    Change(#[from] OrgPersonError),
+    #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
     Idempotency(#[from] IdempotencyError),
@@ -65,8 +102,6 @@ pub(crate) enum PeopleError {
     Person(#[from] PersonError),
     #[error("No one can be removed from {name}'s personal namespace.")]
     PersonalNamespace { name: String },
-    #[error("Only {tenant_name}'s admins change its people.")]
-    RoleNotAllowed { tenant_name: String },
     #[error("{name}'s people come from its Users file, so remove them there.")]
     UsersFile { name: String },
 }
@@ -87,7 +122,7 @@ pub(crate) async fn change_person(
     state: &AuthState,
     caller: &PersonCaller,
     target: PeopleTarget,
-    body: ChangePersonBody,
+    body: OrgPersonChange,
 ) -> Result<ChangedPerson, PeopleError> {
     let context = WriteContext::new(caller, target)?;
     let keyed = context
@@ -113,7 +148,13 @@ pub(crate) async fn change_person(
         }
     };
     let (person, role) = run_fresh_write(state, tx, fresh, context.target_id, async |write| {
-        run_person_change(write, &context, body).await
+        let changed =
+            change_org_person_in(write, caller, &context.namespace, context.target_id, body)
+                .await?;
+        Ok((
+            changed.person,
+            changed.role.map(|role| role.as_str().to_owned()),
+        ))
     })
     .await?;
     Ok(ChangedPerson::builder()
@@ -206,21 +247,13 @@ struct WriteContext {
     target_id: Uuid,
     target_id_str: String,
     key: Option<IdempotencyKey>,
+    requested_role: Option<OrgRole>,
 }
 
 impl WriteContext {
-    fn new(caller: &PersonCaller, target: PeopleTarget) -> Result<Self, PeopleError> {
+    fn new(caller: &PersonCaller, target: PeopleTarget) -> Result<Self, OrgPersonError> {
         Ok(Self {
-            library_caller: Caller {
-                account_id: None,
-                org_role: caller.org_role,
-                person_id: caller.person_id.clone(),
-                agent: None,
-                agent_sign_in_id: None,
-                tenant_id: caller.tenant_id.clone(),
-                tenant_kind: caller.tenant_kind,
-                channel: Some(lorebay_core::ActorChannel::WebApi),
-            },
+            library_caller: VerifiedCaller::Person(caller.clone()).library_caller(),
             actor_account_id: require_stored_id(&caller.account_id)?,
             actor_person_id: require_stored_id(&caller.person_id)?,
             tenant_uuid: require_stored_id(&caller.tenant_id)?,
@@ -228,6 +261,7 @@ impl WriteContext {
             target_id: target.person_id,
             target_id_str: target.person_id.to_string(),
             key: target.key,
+            requested_role: None,
         })
     }
 }
@@ -242,7 +276,7 @@ fn build_keyed_write(
     context: &WriteContext,
     method: Method,
     key: IdempotencyKey,
-    body: Option<&ChangePersonBody>,
+    body: Option<&OrgPersonChange>,
 ) -> Result<KeyedWrite, PeopleError> {
     let call = RouteCall::builder()
         .method(method.as_str())
@@ -299,8 +333,10 @@ async fn replay_authorized(
             }
             .by_account_and_tenant(context.actor_account_id, context.tenant_uuid)
             .await?;
-            ensure_active_actor(write.transaction(), &actor_link, context).await?;
-            ensure_permission(mode, &actor_link, context)?;
+            ensure_active_actor(write.transaction(), &actor_link, context)
+                .await
+                .map_err(PeopleError::from)?;
+            ensure_permission(mode, &actor_link, context).map_err(PeopleError::from)?;
             Err::<(), PeopleExit>(PeopleExit::Replay)
         })
         .await;
@@ -344,22 +380,27 @@ async fn run_fresh_write<T>(
 async fn run_person_change(
     write: &mut Write<'_>,
     context: &WriteContext,
-    body: ChangePersonBody,
-) -> Result<(Person, Option<String>), PeopleError> {
+    body: OrgPersonChange,
+) -> Result<ChangedOrgPerson, OrgPersonError> {
     let (target_link, target_person) =
         lock_and_authorize(write, context, WriteMode::Change).await?;
     if target_person.removed_at.is_some() {
-        return Err(PeopleError::NotFound);
+        return Err(OrgPersonError::NotFound);
     }
-    let (role, role_change) = apply_role_change(
-        write.transaction(),
-        context.tenant_uuid,
-        &target_link,
-        body.role,
-    )
-    .await?;
-    let name = body.name.unwrap_or(target_person.name);
-    let details = PersonDetails::new(target_person.username, name)?;
+    let current = target_link
+        .role
+        .as_deref()
+        .map(|value| {
+            OrgRole::parse(value).ok_or_else(|| DbErr::Type("Invalid stored org role".to_owned()))
+        })
+        .transpose()?;
+    let role_change = current.map_or(RoleChange::Unchanged, |role| {
+        RoleChange::between(role, body.role)
+    });
+    let details = PersonDetails::new(
+        target_person.username,
+        body.name.unwrap_or(target_person.name),
+    )?;
     let person = change_person_as(
         write,
         &context.library_caller,
@@ -370,7 +411,17 @@ async fn run_person_change(
             .build(),
     )
     .await?;
-    Ok((person, role))
+    if let RoleChange::Changed { after, .. } = role_change {
+        AccountPersonRepository {
+            connection: write.transaction(),
+        }
+        .set_role(target_link.account_id, context.tenant_uuid, after.as_str())
+        .await?;
+    }
+    Ok(ChangedOrgPerson {
+        person,
+        role: body.role.or(current),
+    })
 }
 
 async fn run_person_removal(
@@ -423,7 +474,7 @@ async fn lock_and_authorize(
     write: &mut Write<'_>,
     context: &WriteContext,
     mode: WriteMode,
-) -> Result<(account_person::Model, Person), PeopleError> {
+) -> Result<(account_person::Model, Person), OrgPersonError> {
     write
         .ask_caller_policy(&context.library_caller, mode.operation())
         .await??;
@@ -440,7 +491,7 @@ async fn lock_and_authorize(
         .target_link
         .filter(|link| link.person_id == context.target_id)
     else {
-        return Err(PeopleError::NotFound);
+        return Err(OrgPersonError::NotFound);
     };
     let Some(target_person) = person_by_id(
         write.transaction(),
@@ -449,7 +500,7 @@ async fn lock_and_authorize(
     )
     .await?
     else {
-        return Err(PeopleError::NotFound);
+        return Err(OrgPersonError::NotFound);
     };
     Ok((target_link, target_person))
 }
@@ -459,9 +510,10 @@ async fn acquire_locks(
     context: &WriteContext,
     target_account_id: Option<Uuid>,
     mode: WriteMode,
-) -> Result<LockedTarget, PeopleError> {
+) -> Result<LockedTarget, OrgPersonError> {
     lock_accounts(tx, context.actor_account_id, target_account_id).await?;
     lock_tenant_for_person_change(tx, &context.library_caller.tenant_id).await?;
+    check_locked_state(tx, context, target_account_id).await?;
     let links = AccountPersonRepository { connection: tx };
     let (actor_link, target_link) = match target_account_id {
         Some(target_acct) if target_acct == context.actor_account_id => {
@@ -493,6 +545,36 @@ async fn acquire_locks(
         actor_link,
         target_link,
     })
+}
+
+async fn check_locked_state(
+    tx: &DatabaseTransaction,
+    context: &WriteContext,
+    target_account_id: Option<Uuid>,
+) -> Result<(), OrgPersonError> {
+    let kind = tenant_kind(tx, &context.library_caller.tenant_id).await?;
+    if kind == TenantKind::Personal && context.requested_role.is_some() {
+        return Err(OrgPersonError::PersonalNamespaceRole);
+    }
+    if kind != context.namespace.kind {
+        return Err(OrgPersonError::NotFound);
+    }
+    let changes = AccountChangeRepository { connection: tx };
+    if changes
+        .deletion_by_account(context.actor_account_id)
+        .await?
+        .is_some()
+    {
+        return Err(OrgPersonError::AccountDeleted);
+    }
+    if context.requested_role.is_some()
+        && let Some(target) = target_account_id.filter(|id| *id != context.actor_account_id)
+        && changes.deletion_by_account(target).await?.is_some()
+    {
+        return Err(OrgPersonError::NotFound);
+    }
+
+    Ok(())
 }
 
 async fn lock_accounts(
@@ -533,7 +615,7 @@ async fn ensure_active_actor(
     tx: &DatabaseTransaction,
     actor_link: &Option<account_person::Model>,
     context: &WriteContext,
-) -> Result<(), PeopleError> {
+) -> Result<(), OrgPersonError> {
     let matching = actor_link
         .as_ref()
         .filter(|link| link.person_id == context.actor_person_id)
@@ -542,7 +624,7 @@ async fn ensure_active_actor(
     if active.is_some_and(|person| person.id == context.library_caller.person_id) {
         Ok(())
     } else {
-        Err(PeopleError::NotFound)
+        Err(OrgPersonError::NotFound)
     }
 }
 
@@ -550,7 +632,7 @@ fn ensure_permission(
     mode: WriteMode,
     actor_link: &Option<account_person::Model>,
     context: &WriteContext,
-) -> Result<(), PeopleError> {
+) -> Result<(), OrgPersonError> {
     let is_admin =
         actor_link.as_ref().and_then(|link| link.role.as_deref()) == Some(OrgRole::Admin.as_str());
     let allowed = match mode {
@@ -560,29 +642,10 @@ fn ensure_permission(
     if allowed {
         Ok(())
     } else {
-        Err(PeopleError::RoleNotAllowed {
+        Err(OrgPersonError::RoleNotAllowed {
             tenant_name: context.namespace.name.clone(),
         })
     }
-}
-
-async fn apply_role_change(
-    tx: &DatabaseTransaction,
-    tenant_uuid: Uuid,
-    target_link: &account_person::Model,
-    requested_role: Option<OrgRole>,
-) -> Result<(Option<String>, RoleChange), DbErr> {
-    let Some(new_role) = requested_role else {
-        return Ok((target_link.role.clone(), RoleChange::Unchanged));
-    };
-    let role_str = new_role.as_str();
-    if target_link.role.as_deref() == Some(role_str) {
-        return Ok((target_link.role.clone(), RoleChange::Unchanged));
-    }
-    let updated = AccountPersonRepository { connection: tx }
-        .set_role(target_link.account_id, tenant_uuid, role_str)
-        .await?;
-    Ok((updated.role, RoleChange::Changed))
 }
 
 async fn read_person_state(

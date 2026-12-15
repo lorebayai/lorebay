@@ -131,7 +131,7 @@ pub const PERSON_ADDED: EventKind = EventKind {
     name: "person.added",
     version: 1,
 };
-/// `ChangePerson`.
+/// `ChangePerson`, with `metadata.before.role` and `metadata.after.role` only for a role change.
 pub const PERSON_CHANGED: EventKind = EventKind {
     name: "person.changed",
     version: 1,

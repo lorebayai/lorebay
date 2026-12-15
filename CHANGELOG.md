@@ -958,6 +958,11 @@ that depends on a crate under `libs/rust/` can observe.
   link, and empty-range reads keep their existing empty stream.
 - `lorebay-web-api` admits up to 6,356,992 bytes on inline upload starts,
   allowing all JSON escaping within the 1 MiB decoded-content limit.
+- **Breaking:** `RoleChange::Changed` carries `before`/`after` org roles,
+  and `WriteSubject::PersonChange` names the target and proposed delta.
+  `lorebay-auth::change_org_person_in` shares the people route's name/role
+  change inside a host write, checks Entitlements against old state, and
+  records role metadata with the caller's channel.
 - **Breaking:** `lorebay-core::RefusalKind` adds `Conflict`, which returns
   409 with the host's problem code and sentence for writes and previews.
 - `lorebay-auth` exposes `org_role_in`, `active_org_admins_in` and
@@ -995,7 +1000,6 @@ that depends on a crate under `libs/rust/` can observe.
   enums must handle the additions. `withdraw_person_request` accepts a
   `PersonRequestTarget` and optional proposal ID. A later proposal decision
   or revision refuses withdrawn requests with `request.already_withdrawn`.
-
 - **Breaking:** `lorebay-problem` exports `PreviewItem` with `Line(String)`
   and `Record(BTreeMap<String, serde_json::Value>)` variants. `Problem` and
   `ProblemDocument` gain `preview: Option<Vec<PreviewItem>>` for ordered
