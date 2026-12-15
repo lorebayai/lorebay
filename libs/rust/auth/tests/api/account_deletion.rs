@@ -2117,9 +2117,9 @@ async fn assert_remove_refusals(
     alice: &UserCreds,
     alice_person: Uuid,
 ) -> Result<()> {
-    for (kind, status) in [
-        (RefusalKind::Rule, StatusCode::FORBIDDEN),
-        (RefusalKind::Conflict, StatusCode::CONFLICT),
+    for (kind, status, title) in [
+        (RefusalKind::Rule, StatusCode::FORBIDDEN, "Not allowed"),
+        (RefusalKind::Conflict, StatusCode::CONFLICT, "Conflict"),
     ] {
         let port = Arc::new(RefuseRemovePerson {
             kind,
@@ -2135,6 +2135,11 @@ async fn assert_remove_refusals(
         )
         .await?;
         let body = response_json(response, status).await?;
+        assert_eq!(body["code"], "test.remove_refused");
+        assert_eq!(body["detail"], "Removal refused by entitlements.");
+        assert_eq!(body["title"], title);
+        assert_eq!(body["status"], status.as_u16());
+        assert_eq!(body["exit_code"], 1);
         assert!(verify_token(parts, token(&alice.cli)?).await?.is_some());
         assert!(resolve_agent(parts, token(&alice.agent)?).await?.is_some());
         let caller = org_person_caller(state, token(&alice.cli)?, "org-a").await?;

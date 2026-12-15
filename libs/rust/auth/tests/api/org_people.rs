@@ -37,18 +37,16 @@ async fn org_role_read_returns_none_for_removed_person() -> Result<()> {
         let role = org_role_in(&connection, tenant, person).await?;
         assert_eq!((role.role, role.active), (None, false));
         assert!(active_org_admins_in(&connection, tenant).await?.is_empty());
-        assert!(
-            org_members_in(&connection, tenant)
-                .await?
-                .iter()
-                .all(|member| member.person_id != *person)
-        );
+        let members = org_members_in(&connection, tenant).await?;
+        assert_eq!(members.len(), 1);
+        assert_ne!(members[0].person_id, *person);
         state
             .library
             .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
             .await?;
         let read = begin_read(state.database.connection()).await?;
-        assert_eq!(org_role_in(&read, tenant, person).await?.role, None);
+        let role = org_role_in(&read, tenant, person).await?;
+        assert_eq!((role.role, role.active), (None, false));
         assert_eq!(
             active_org_admins_in(&read, &other.tenant.id).await?,
             from_ref(&other.person.id)

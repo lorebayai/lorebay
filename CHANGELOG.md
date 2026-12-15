@@ -964,13 +964,6 @@ that depends on a crate under `libs/rust/` can observe.
   `org_members_in` on a supplied connection or transaction. Reads stay in
   the given tenant and omit removed people; member facts include only
   verified addresses and mark accounts whose deletion has started.
-- `lorebay-auth::create_org_in_write` creates an org, creator and optional
-  first space inside a host's write, committing or rolling back with its rows.
-- **Breaking:** `NewTenant` requires `kind` and `creator_account_id` inputs.
-  `CreateTenant` gives Entitlements its creating account as subject;
-  `tenant.created` adds `creator_account_id` and `tenant_kind` metadata,
-  retaining schema version 1. Accountless creation records a null account;
-  Personal provisioning keeps its separate creation path.
 - **Breaking:** `lorebay-core` adds `AgentFileError::SecretFound` and
   `AgentFileError::ScanUnfinished`, serializes `AgentFile.scanned`, and scans
   text and PDF uploads before publishing their versions. Its file migration
@@ -990,11 +983,19 @@ that depends on a crate under `libs/rust/` can observe.
   operations behind disabled surfaces and retain schemas used by other operations.
   Both `/v1/openapi.json` URLs describe the Public versioned API alone.
 - `lorebay_notifications::openapi()` exports the Inbox counts contract for Hosts.
+- `lorebay-auth::create_org_in_write` creates an org, creator and optional
+  first space inside a host's write, committing or rolling back with its rows.
+- **Breaking:** `NewTenant` requires `kind` and `creator_account_id` inputs.
+  `CreateTenant` gives Entitlements its creating account as subject;
+  `tenant.created` adds `creator_account_id` and `tenant_kind` metadata,
+  retaining schema version 1. Accountless creation records a null account;
+  Personal provisioning keeps its separate creation path.
 - **Breaking:** `WriteOperation` adds `WithdrawRequest`, and
   `AgentMembershipError` adds `Withdrawn`; Hosts matching these exhaustive
   enums must handle the additions. `withdraw_person_request` accepts a
   `PersonRequestTarget` and optional proposal ID. A later proposal decision
   or revision refuses withdrawn requests with `request.already_withdrawn`.
+
 - **Breaking:** `lorebay-problem` exports `PreviewItem` with `Line(String)`
   and `Record(BTreeMap<String, serde_json::Value>)` variants. `Problem` and
   `ProblemDocument` gain `preview: Option<Vec<PreviewItem>>` for ordered
