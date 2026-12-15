@@ -498,6 +498,8 @@ async fn tenant_operations_keep_explicit_ids_and_actor_attribution() {
             (WriteOperation::ChangeTenant, "acme-hq"),
         ] {
             let input = NewTenant::builder()
+                .kind(TenantKind::Org)
+                .creator_account_id(None)
                 .id(FIRST_TENANT_ID)
                 .creator_person_id(creator.clone())
                 .details(details("Acme", slug).unwrap())
@@ -654,6 +656,8 @@ fn details(name: &str, slug: &str) -> Result<TenantDetails, TenantInputError> {
 
 fn new_tenant(id: &str, name: &str, slug: &str) -> Result<NewTenant, TenantInputError> {
     Ok(NewTenant::builder()
+        .kind(TenantKind::Org)
+        .creator_account_id(None)
         .id(id)
         .details(details(name, slug)?)
         .creator_person_id(Some(PERSON_ID.to_owned()))

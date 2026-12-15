@@ -25,11 +25,12 @@ the link read; `consent_decision_route()` supplies the consent POST at
 root OAuth/metadata. Converted auth routes and `VerifiedCaller` answer contract
 problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
 
-`create_setup_link` renews 72h org links, records `CreateSetupLink` and gives a
-code only for new links; `setup_link_address` builds their URL. `create_org`
-makes an org, admin and optional first space in one write. `add_org_person` adds
-or restores accounts as an admin. `invite_org_person` checks admin and policy
-under lock, adds existing accounts in all modes and provisions new ones without
+`create_setup_link` renews 72h org links under `CreateSetupLink`, with a code only
+for new links; `setup_link_address` builds their URL. `create_org` owns the
+org/admin/optional-space write; `create_org_in_write` takes a host's `Write`.
+Commit joint rows through `finish_write`, or roll back on error.
+`add_org_person` adds/restores as admin. `invite_org_person` checks admin/policy
+under lock, adds existing accounts in all modes, and provisions new ones without
 setup links (`closed` refuses); provider calls run outside transactions.
 `token_verifier(&Parts)` needs `Database`, `DatabaseConnection`, `Arc<Identity>`
 and `Arc<dyn Clock>`, plus `AgentSignInTimers`. It checks local token kinds,
@@ -88,8 +89,7 @@ via `finish_write` using `Clock` and `LibraryState`, skipping deleted tenants.
 `change_profile` writes name/username in one tx; `account_changes` syncs active
 people per tenant. `delete_account` ends sessions and erases per-org, Personal
 and account state; `delete_org_tenant` purges the org and ends sign-ins. Auth
-and OAuth check credentials before mapping tenant refusals to 404
-`not_found.generic`.
+and OAuth check credentials before mapping tenant refusals to 404 `not_found.generic`.
 
 ## Usage
 

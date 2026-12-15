@@ -940,6 +940,13 @@ that depends on a crate under `libs/rust/` can observe.
   operations behind disabled surfaces and retain schemas used by other operations.
   Both `/v1/openapi.json` URLs describe the Public versioned API alone.
 - `lorebay_notifications::openapi()` exports the Inbox counts contract for Hosts.
+- `lorebay-auth::create_org_in_write` creates an org, creator and optional
+  first space inside a host's write, committing or rolling back with its rows.
+- **Breaking:** `NewTenant` requires `kind` and `creator_account_id` inputs.
+  `CreateTenant` gives Entitlements its creating account as subject;
+  `tenant.created` adds `creator_account_id` and `tenant_kind` metadata,
+  retaining schema version 1. Accountless creation records a null account;
+  Personal provisioning keeps its separate creation path.
 - **Breaking:** `lorebay-problem` exports `PreviewItem` with `Line(String)`
   and `Record(BTreeMap<String, serde_json::Value>)` variants. `Problem` and
   `ProblemDocument` gain `preview: Option<Vec<PreviewItem>>` for ordered

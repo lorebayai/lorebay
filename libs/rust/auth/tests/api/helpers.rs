@@ -632,6 +632,8 @@ impl AuthHarness {
                     write,
                     None,
                     NewTenant::builder()
+                        .kind(TenantKind::Org)
+                        .creator_account_id(None)
                         .id(id.to_string())
                         .details(details)
                         .creator_person_id(None)
@@ -1904,6 +1906,7 @@ fn build_library_state_with_consumers(
         hold,
         consumers,
         LibraryOverrides {
+            entitlements: parts.get::<Arc<dyn Entitlements>>(),
             clock: parts.get::<Arc<dyn Clock>>(),
             rate_limits: parts.get::<Arc<dyn RateLimitStore>>(),
             hash_key: Some(

@@ -132,6 +132,8 @@ pub(crate) async fn write_personal_account(
         write,
         None,
         NewTenant::builder()
+            .kind(TenantKind::Personal)
+            .creator_account_id(Some(ids.account_id))
             .id(tenant_id.clone())
             .details(TenantDetails::new(row.name.clone(), username.clone())?)
             .creator_person_id(Some(person_id.clone()))

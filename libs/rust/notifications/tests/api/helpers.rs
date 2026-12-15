@@ -22,7 +22,7 @@ use lorebay_auth::{
 use lorebay_core::{
     Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Event, EventLog, EventWake,
     FactName, Hint, LibraryInterfaces, LibrarySettings, LibraryState, LiveMessage, NewSpace,
-    NewTenant, TenantDetails, TenantKind, TenantSlug, WriteRecord, create_space, create_tenant,
+    NewTenant, TenantDetails, TenantKind, WriteRecord, create_space, create_tenant,
     keep_moment_facts, people_in_tenant, register_positions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
@@ -120,20 +120,15 @@ impl InboxHarness {
             accounts: Arc::default(),
         });
         let library = inbox_library(host.clone(), policy)?;
-        let details = TenantDetails::new("Team".into(), TenantSlug::try_from("team".to_owned())?)?;
+        let input = NewTenant {
+            id: tenant.to_string(),
+            details: TenantDetails::new("Team".into(), "team".to_owned().try_into()?)?,
+            kind: TenantKind::Org,
+            creator_account_id: None,
+            creator_person_id: None,
+        };
         library
-            .run_write(async |write| {
-                create_tenant(
-                    write,
-                    None,
-                    NewTenant::builder()
-                        .id(tenant.to_string())
-                        .details(details)
-                        .creator_person_id(None)
-                        .build(),
-                )
-                .await
-            })
+            .run_write(async |write| create_tenant(write, None, input).await)
             .await?;
         let hash = hash_password("test-password")?;
         let users = ["alice", "bob"].map(|username| {

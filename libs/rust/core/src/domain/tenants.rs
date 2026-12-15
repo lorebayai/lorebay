@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::slice::from_ref;
 
 use lorebay_storage::{
@@ -7,6 +7,7 @@ use lorebay_storage::{
 };
 use lorebay_types::is_reserved;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use serde_json::{Value, json};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -15,7 +16,10 @@ use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::space_tenant;
 use crate::operation::object_refs;
 use crate::repository::{AgentDepartureNoticeRepository, TenantRepository, TenantSlugRepository};
-use crate::{CallTarget, Caller, CallerError, TenantKind, Write, WriteOperation, WriteSubject};
+use crate::{
+    CREATOR_ACCOUNT_ID, CallTarget, Caller, CallerError, TENANT_KIND, TenantKind, Write,
+    WriteOperation, WriteSubject,
+};
 
 use super::tenant_input::{TENANT_SLUG_MAX_BYTES, TenantDetails, TenantInputError, TenantSlug};
 use super::time::now_millis;
@@ -64,6 +68,8 @@ impl TenantError {
 pub struct NewTenant {
     pub id: String,
     pub details: TenantDetails,
+    pub kind: TenantKind,
+    pub creator_account_id: Option<Uuid>,
     pub creator_person_id: Option<String>,
 }
 
@@ -96,13 +102,24 @@ pub struct TenantSlugAvailability {
     pub suggestion: Option<String>,
 }
 
-/// The server supplies the ID and optional creator's person ID; no caller means no actor.
+/// The server supplies the kind and creation identities; no caller means no actor.
 pub async fn create_tenant(
     write: &mut Write<'_>,
     caller: Option<&Caller>,
     input: NewTenant,
 ) -> Result<Tenant, TenantError> {
-    begin_tenant_write(write, caller, WriteOperation::CreateTenant, None).await?;
+    if caller.is_some_and(|caller| caller.tenant_kind != input.kind) {
+        return Err(
+            anyhow::anyhow!("The creation kind must match the caller's tenant kind").into(),
+        );
+    }
+    begin_tenant_write(
+        write,
+        caller,
+        WriteOperation::CreateTenant,
+        input.creator_account_id.map(WriteSubject::Account),
+    )
+    .await?;
     write.require_first_operation()?;
     if let Some(caller) = caller {
         caller.person()?;
@@ -133,10 +150,11 @@ pub async fn create_tenant(
     }
     claim_slug(write.transaction(), &model.slug, &model.id.to_string()).await?;
     write.created_tenant(&model.id.to_string());
-    write.record(
+    write.record_metadata(
         WriteOperation::CreateTenant,
         &input.id,
         vec![object_refs("tenant", model.id, None)],
+        creation_metadata(input.creator_account_id, input.kind),
     );
     Ok(model.into())
 }
@@ -581,6 +599,17 @@ pub async fn lock_tenant_for_write(
         .ok_or(TenantError::NotFound)?;
     refuse_erased_tenant(transaction, id).await?;
     Ok(())
+}
+
+fn creation_metadata(account: Option<Uuid>, kind: TenantKind) -> BTreeMap<String, Value> {
+    let kind = match kind {
+        TenantKind::Org => "org",
+        TenantKind::Personal => "personal",
+    };
+    BTreeMap::from([
+        (CREATOR_ACCOUNT_ID.into(), json!(account)),
+        (TENANT_KIND.into(), json!(kind)),
+    ])
 }
 
 async fn begin_tenant_write(

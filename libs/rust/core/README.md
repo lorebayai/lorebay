@@ -30,9 +30,9 @@ lorebay-types = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>"
 Use `sqlite` for SQLite. Build with pinned Rust 1.100 or later and the root
 [Cargo.toml](../../../Cargo.toml) `[workspace.dependencies]`.
 
-Construct `LibraryState` with `LibraryState::new(...)?` and feed tenant people
-through handed-transaction operations. `NewTenant` takes an ID and optional
-creator; creation, changes and deletion take an optional caller.
+Construct `LibraryState` with `LibraryState::new(...)?` for handed-write operations.
+`NewTenant` requires ID, kind and optional creator person/account IDs.
+`CreateTenant` names its account subject; `tenant.created` records account/kind; writes take an optional caller.
 Host-only `delete_tenant` takes an `ErasureRegistry` as its entry's sole
 operation, erases the tenant's root scope key and re-erases deleted tenants;
 `delete_personal_namespace` also frees its slugs for account deletion. Tenant
