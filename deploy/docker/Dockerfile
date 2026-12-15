@@ -1,4 +1,4 @@
-FROM node:26.13.1-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS web
+FROM node:26.15.0-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS web
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm install --global --ignore-scripts pnpm@12.21.0
 WORKDIR /repo
@@ -17,7 +17,7 @@ RUN mkdir -p apps/app/public/email \
     && cp libs/ts/ui/design/brand/logo/export/lorebay-lockup-light.png apps/app/public/email/
 RUN pnpm --filter @lorebay/app exec next build
 
-FROM node:26.13.1-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5
+FROM node:26.15.0-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
 # lorebayd's HTTPS clients read the system CA roots, which the slim base omits; Node carries its own.
 RUN apt-get -o Acquire::Retries=3 update \
     && apt-get -o Acquire::Retries=3 install --yes --no-install-recommends ca-certificates \
