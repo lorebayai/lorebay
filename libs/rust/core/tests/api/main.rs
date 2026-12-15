@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use futures_util::future::join_all;
 use lorebay_core::{
@@ -15,7 +16,7 @@ use serde_json::{json, to_value};
 use tokio::sync::{Barrier, mpsc};
 
 use helpers::{
-    Gates, POSTGRES_CONNECTIONS, Pause, Records, SPACE, agent_file_input, append,
+    Gates, POSTGRES_CONNECTIONS, Pause, Records, RefuseRead, SPACE, agent_file_input, append,
     complete as complete_agent_file, delete as remove_agent_file, filters, new_task, next_pid,
     now_millis, page, put, register, spawn_completion, target, wait_until_after, with_postgres,
 };
@@ -550,6 +551,39 @@ async fn assert_task_space_reads(fixture: &helpers::Fixture, task: &CreatedTask)
     let space = read_space(&fixture.state, &fixture.person, SPACE)
         .await
         .unwrap();
+    for caller in [&fixture.person, &fixture.agent] {
+        assert_eq!(
+            list_namespace_tasks(&fixture.state, caller, page())
+                .await
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
+        for space_id in [Some(space.id.clone()), None] {
+            let state = fixture.state_with(Gates {
+                caller_policy: Some(Arc::new(RefuseRead {
+                    operation: "list_tasks",
+                    space_id: space_id.clone(),
+                })),
+                ..Gates::default()
+            });
+            assert_eq!(
+                list_tasks(&state, caller, SPACE, page(), filters(None))
+                    .await
+                    .unwrap_err()
+                    .code(),
+                "test.read_refused"
+            );
+            let namespace = list_namespace_tasks(&state, caller, page()).await;
+            if space_id.is_some() {
+                let namespace = namespace.unwrap();
+                assert!(namespace.items.is_empty() && namespace.next_cursor.is_none());
+            } else {
+                assert_eq!(namespace.unwrap_err().code(), "test.read_refused");
+            }
+        }
+    }
     for read in [
         read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
             .await

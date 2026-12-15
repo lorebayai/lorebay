@@ -662,10 +662,11 @@ pub async fn list_namespace_tasks(
                 person_id: caller.person_id(),
                 agent_id,
             };
+            let spaces = namespace_task_spaces(state, handle, caller, &query).await?;
             let mut records = TaskRepository::builder()
                 .connection(handle.transaction())
                 .build()
-                .list_namespace(&query, after.as_ref(), options.page_size + 1)
+                .list_namespace(&query, &spaces, after.as_ref(), options.page_size + 1)
                 .await?;
             let has_more = records.len() as u64 > options.page_size;
             records.truncate(options.page_size as usize);
@@ -1573,6 +1574,38 @@ fn namespace_task_position(
             _ => Err(TaskError::InvalidCursor),
         })
         .transpose()
+}
+
+async fn namespace_task_spaces(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    query: &NamespaceTaskQuery<'_>,
+) -> Result<Vec<Uuid>, TaskError> {
+    let candidates = TaskRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .namespace_spaces(query)
+        .await?;
+    let mut allowed = Vec::new();
+    // Host policy accepts one call target at a time.
+    for id in candidates {
+        if state
+            .allow_caller_policy(
+                handle.transaction(),
+                &CallContext {
+                    caller,
+                    operation: "list_tasks".into(),
+                    target: CallTarget::Space(&id.to_string()),
+                },
+            )
+            .await?
+            .is_ok()
+        {
+            allowed.push(id);
+        }
+    }
+    Ok(allowed)
 }
 
 async fn namespace_task_items(

@@ -29,7 +29,7 @@ Proposed entries have identity and state but no effective version or applied
 content; a historical version retains its own kind and content.
 
 `GET /namespaces/{namespace}/tasks` lists the caller's agents' working and
-waiting tasks across readable spaces, each with its space.
+waiting tasks across readable, policy-allowed spaces, each with its space.
 
 `GET /namespaces/{namespace}/requests` returns waiting lists and unfiltered
 space counts, and `requests/{request}` reads by UUID or unambiguous R-key.

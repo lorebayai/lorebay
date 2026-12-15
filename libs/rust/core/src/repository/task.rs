@@ -219,21 +219,28 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
+    pub async fn namespace_spaces(
+        &self,
+        query: &NamespaceTaskQuery<'_>,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        namespace_query(query)
+            .select_only()
+            .column(Column::SpaceId)
+            .distinct()
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn list_namespace(
         &self,
         query: &NamespaceTaskQuery<'_>,
+        spaces: &[Uuid],
         after: Option<&NamespaceTaskAfter>,
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
-        let mut query = Entity::find()
-            .join(JoinType::InnerJoin, Relation::Space.def())
-            .filter(space::Column::TenantId.eq(stored_id(query.tenant_id)))
-            .filter(
-                Column::SpaceId
-                    .in_subquery(readable_spaces_subquery(query.person_id, query.agent_id)),
-            )
-            .filter(Column::PersonId.eq(stored_id(query.person_id)))
-            .filter(Column::State.is_in(["working", "waiting"]));
+        let mut query =
+            namespace_query(query).filter(Column::SpaceId.is_in(spaces.iter().copied()));
         if let Some(after) = after {
             query = query.filter(
                 Condition::any()
@@ -565,6 +572,17 @@ fn newest_first(
         );
     }
     Ok(query.order_by_desc(column).order_by_desc(Column::Number))
+}
+
+fn namespace_query(query: &NamespaceTaskQuery<'_>) -> Select<Entity> {
+    Entity::find()
+        .join(JoinType::InnerJoin, Relation::Space.def())
+        .filter(space::Column::TenantId.eq(stored_id(query.tenant_id)))
+        .filter(
+            Column::SpaceId.in_subquery(readable_spaces_subquery(query.person_id, query.agent_id)),
+        )
+        .filter(Column::PersonId.eq(stored_id(query.person_id)))
+        .filter(Column::State.is_in(["working", "waiting"]))
 }
 
 fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
