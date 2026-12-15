@@ -9,6 +9,7 @@ ignore = [
     { id = "RUSTSEC-2026-0459", reason = "SQLx 0.9 requires libsqlite3-sys 0.37; only server-owned database/WAL files are opened." },
     { id = "RUSTSEC-2026-0543", reason = "rmcp, schemars, SeaORM 2.0.4, sea-query and SQLx require chrono; no maintained compatible replacement is available." },
     { id = "RUSTSEC-2024-0449", reason = "serde_yaml_ng 0.10.0 requires unsafe-libyaml for the supported YAML users file format." },
+    { id = "RUSTSEC-2026-0440", reason = "testcontainers (test-only, via lorebay-testkit) requires astral-tokio-tar; it is not in shipped binaries and no compatible replacement is available." },
 ]
 
 [licenses]
