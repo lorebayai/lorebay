@@ -10,32 +10,19 @@ use lorebay_auth::{
 };
 use lorebay_core::{PersonDetails, PersonError, TenantDetails, TenantError, TenantSlug};
 use lorebay_http::{NOT_FOUND_GENERIC, VALIDATION_FAILED, server_internal};
-use lorebay_problem::{ErrorCode, Problem};
+use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use lorebay_server::{Capability, HostRoute, Listener};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use typed_builder::TypedBuilder;
+use utoipa::openapi::OpenApi as Document;
+use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
 pub use fixtures::FakeHostedStore;
 
-mod fixtures {
-    lorebay_testkit::hosted_account_store!();
-    pub use hosted_account_store::FakeHostedStore;
-}
-
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct OrgBody {
-    name: String,
-    slug: String,
-}
-
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct PersonBody {
-    username: String,
-    name: String,
+pub fn openapi() -> Document {
+    HostDocument::openapi()
 }
 
 pub fn ref_routes(store: Arc<FakeHostedStore>) -> HostRoute {
@@ -52,11 +39,87 @@ pub fn ref_routes(store: Arc<FakeHostedStore>) -> HostRoute {
         .build()
 }
 
+mod fixtures {
+    lorebay_testkit::hosted_account_store!();
+    pub use hosted_account_store::FakeHostedStore;
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct OrgBody {
+    name: String,
+    slug: String,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct PersonBody {
+    username: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct CreatedOrgResponse {
+    outcome: &'static str,
+    tenant: CreatedTenant,
+    person: CreatedAdmin,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct CreatedTenant {
+    id: String,
+    slug: String,
+    name: String,
+    created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct CreatedAdmin {
+    id: String,
+    username: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct InvitedPersonResponse {
+    outcome: &'static str,
+    person: InvitedPerson,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct InvitedPerson {
+    id: String,
+    username: String,
+    name: String,
+    role: &'static str,
+}
+
+#[derive(OpenApi)]
+#[openapi(paths(create, add))]
+struct HostDocument;
+
+#[utoipa::path(post, path = "/v1/ref/orgs", operation_id = "create_org", request_body = OrgBody, responses(
+    (status = 201, description = "The outcome, created tenant and its admin person", body = CreatedOrgResponse),
+    (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 401, description = "auth.unauthorized or an ended caller", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 402, description = "A caller policy limit refuses the write", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 403, description = "caller.person_only or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 409, description = "tenant.slug_taken", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json")
+))]
 async fn create(
     State(auth): State<AuthState>,
     caller: VerifiedCaller,
     Json(body): Json<OrgBody>,
-) -> Result<(StatusCode, Json<Value>), AuthProblem> {
+) -> Result<(StatusCode, Json<CreatedOrgResponse>), AuthProblem> {
     caller.person().map_err(AuthProblem::from)?;
     let slug = TenantSlug::try_from(body.slug).map_err(invalid)?;
     let details = TenantDetails::new(body.name, slug).map_err(invalid)?;
@@ -69,20 +132,43 @@ async fn create(
     .map_err(create_problem)?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({"outcome":"done", "tenant":{
-        "id":created.tenant.id, "slug":created.tenant.slug, "name":created.tenant.name,
-        "created_at":created.tenant.created_at}, "person":{"id":created.person.id,
-        "username":created.person.username, "name":created.person.name}})),
+        Json(CreatedOrgResponse {
+            outcome: "done",
+            tenant: CreatedTenant {
+                id: created.tenant.id,
+                slug: created.tenant.slug,
+                name: created.tenant.name,
+                created_at: created.tenant.created_at,
+            },
+            person: CreatedAdmin {
+                id: created.person.id,
+                username: created.person.username,
+                name: created.person.name,
+            },
+        }),
     ))
 }
 
+#[utoipa::path(post, path = "/v1/ref/orgs/{org}/people", operation_id = "add_org_person", request_body = PersonBody,
+    params(("org" = String, Path)), responses(
+    (status = 201, description = "The outcome and invited person's id, username, name and role", body = InvitedPersonResponse),
+    (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 401, description = "auth.unauthorized or an ended caller", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 402, description = "A caller policy limit refuses the write", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 403, description = "caller.person_only, sign_up.not_allowed or a role/caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 409, description = "ref.already_member, tenant.personal_namespace or a person identity conflict", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json")
+))]
 async fn add(
     State(auth): State<AuthState>,
     caller: VerifiedCaller,
     Extension(store): Extension<Arc<FakeHostedStore>>,
     Path(org): Path<String>,
     Json(body): Json<PersonBody>,
-) -> Result<(StatusCode, Json<Value>), AuthProblem> {
+) -> Result<(StatusCode, Json<InvitedPersonResponse>), AuthProblem> {
     TenantSlug::try_from(body.username.clone()).map_err(invalid)?;
     PersonDetails::new(body.username.clone(), body.name.clone()).map_err(invalid)?;
     let email = format!("{}@lorebay.example.com", body.username);
@@ -122,8 +208,15 @@ async fn add(
     })?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({"outcome":"done", "person":{"id":joined.id,
-        "username":joined.username, "name":joined.name, "role":"member"}})),
+        Json(InvitedPersonResponse {
+            outcome: "done",
+            person: InvitedPerson {
+                id: joined.id,
+                username: joined.username,
+                name: joined.name,
+                role: "member",
+            },
+        }),
     ))
 }
 

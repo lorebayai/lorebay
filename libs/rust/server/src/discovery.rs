@@ -43,6 +43,9 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new().route("/discovery", get(get_discovery))
 }
 
-async fn get_discovery(State(answer): State<Bytes>) -> impl IntoResponse {
+#[utoipa::path(get, path = "/v1/discovery", operation_id = "get_discovery", security(()), responses(
+    (status = 200, description = "The server's bases, released surfaces and capabilities", body = Object)
+))]
+pub(crate) async fn get_discovery(State(answer): State<Bytes>) -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "application/json")], answer)
 }

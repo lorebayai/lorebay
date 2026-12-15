@@ -43,6 +43,15 @@ async fn get_inbox_counts_answers_browser_session() {
         );
     }
     let bob = sessions[1]["access_token"].as_str().unwrap();
+    let document: Value = server
+        .internal(Method::GET, "/openapi.json", "127.0.0.1")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(document["paths"]["/v1/namespaces/{namespace}/inbox/counts"]["get"].is_object());
     assert_inbox_caller_boundaries(&server, access, bob).await;
     assert_inbox_release_gate(server, access).await;
 }

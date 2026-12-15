@@ -16,7 +16,16 @@ pub const INTERNAL_EXTENSION: &str = "x-internal";
 
 /// Removes Internal operations, paths they empty and unreferenced schemas.
 pub fn public_openapi(full: &OpenApi) -> OpenApi {
+    filter_openapi(full, |_, _, operation| !is_internal(operation))
+}
+
+/// Projects operations with local-reference repair; reusable paths and callbacks have no route path.
+pub fn filter_openapi(
+    full: &OpenApi,
+    keep: impl Fn(Option<&str>, &str, &Operation) -> bool,
+) -> OpenApi {
     let mut public = full.clone();
+    contextualize_paths(&mut public, &keep);
     let mut originals = BTreeMap::new();
     let mut reserved = HashSet::new();
     let mut metadata = OperationMetadata::new(&mut public);
@@ -34,24 +43,32 @@ pub fn public_openapi(full: &OpenApi) -> OpenApi {
             metadata.record_operation(owner, operation);
         });
         let mut path = item.clone();
-        let operations = filter_operations(&mut path);
+        let operations = filter_operations(pointer, &mut path, &keep);
         originals.insert(pointer.to_owned(), (path, operations));
     });
     for reference in component_parameter_references(&mut public) {
         reserve_parameter(reference, &mut reserved, &mut metadata.parameters);
     }
-    public.paths.paths.retain(|_, path| {
-        let inline = filter_operations(path);
+    public.paths.paths.retain(|name, path| {
+        let inline = filter_operations(&path_pointer("/paths", name), path, &keep);
         inline == Operations::Public
-            || referenced_operations(path.ref_path.as_deref(), &originals)
-                .is_none_or(|referenced| inline.max(referenced) != Operations::InternalOnly)
+            || referenced_operations(path.ref_path.as_deref(), &originals).map_or_else(
+                || path.ref_path.is_some(),
+                |referenced| referenced == Operations::Public,
+            )
     });
     let mut retained = HashSet::new();
     visit_document_paths(&mut public, &mut |pointer, path| {
-        filter_operations(path);
+        filter_operations(pointer, path, &keep);
+        visit_operations(pointer, path, |owner, operation| {
+            metadata.retain_operation(owner, operation);
+        });
         retained.insert(pointer.to_owned());
     });
     preserve_references(&mut public, &originals, &retained, reserved, metadata);
+    visit_document_paths(&mut public, &mut |pointer, path| {
+        filter_operations(pointer, path, &keep);
+    });
     prune_schemas(&mut public);
     public
 }
@@ -81,7 +98,6 @@ pub fn openapi_route<S: Clone + Send + Sync + 'static>(document: OpenApi) -> Met
 }
 
 const COMPONENT_PATH_ITEMS: &str = "/components/pathItems";
-const COMPONENT_SCHEMAS: &str = "/components/schemas";
 type PathItems = BTreeMap<String, (PathItem, Operations)>;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -91,19 +107,88 @@ enum Operations {
     Public,
 }
 
-fn filter_operations(path: &mut PathItem) -> Operations {
+fn contextualize_paths(
+    document: &mut OpenApi,
+    keep: &impl Fn(Option<&str>, &str, &Operation) -> bool,
+) {
+    if !document
+        .paths
+        .paths
+        .values()
+        .any(|item| item.ref_path.is_some())
+    {
+        return;
+    }
+    let Ok(original) = serde_json::to_value(&*document) else {
+        return;
+    };
+    for (name, path) in &mut document.paths.paths {
+        let Some((mut item, referenced)) = resolved_path(&original, path) else {
+            continue;
+        };
+        let contextual = |method: &str, operation: &Operation| {
+            let retained = keep(Some(name), method, operation);
+            referenced
+                .iter()
+                .map(|name| Some(name.as_str()))
+                .chain([None])
+                .any(|context| keep(context, method, operation) != retained)
+        };
+        let contextual = standard_operations(&mut item)
+            .into_iter()
+            .any(|(method, operation)| {
+                operation
+                    .as_ref()
+                    .is_some_and(|operation| contextual(method, operation))
+            })
+            || item
+                .additional_operations
+                .iter()
+                .any(|(method, operation)| contextual(method, operation));
+        if contextual {
+            *path = item;
+        }
+    }
+}
+
+fn resolved_path(document: &Value, path: &PathItem) -> Option<(PathItem, Vec<String>)> {
+    path.ref_path.as_ref()?;
+    let mut item = serde_json::to_value(path).ok()?;
+    let mut visited = HashSet::new();
+    let mut referenced = Vec::new();
+    while let Some(reference) = item.get("$ref").and_then(Value::as_str) {
+        let pointer = local_pointer(reference)?.into_owned();
+        if !visited.insert(pointer.clone()) {
+            return None;
+        }
+        referenced.extend(route_path(&pointer));
+        let mut parent = document.pointer(&pointer)?.as_object()?.clone();
+        let overrides = item.as_object_mut()?;
+        overrides.remove("$ref");
+        parent.extend(overrides.clone());
+        item = Value::Object(parent);
+    }
+    Some((serde_json::from_value(item).ok()?, referenced))
+}
+
+fn filter_operations(
+    pointer: &str,
+    path: &mut PathItem,
+    keep: &impl Fn(Option<&str>, &str, &Operation) -> bool,
+) -> Operations {
+    let name = route_path(pointer);
     let mut removed_operation = false;
     let mut has_public_operation = false;
-    for (_, operation) in standard_operations(path) {
+    for (method, operation) in standard_operations(path) {
         removed_operation |= operation
-            .take_if(|operation| is_internal(operation))
+            .take_if(|operation| !keep(name.as_deref(), method, operation))
             .is_some();
         has_public_operation |= operation.is_some();
     }
 
     let original_count = path.additional_operations.len();
     path.additional_operations
-        .retain(|_, operation| !is_internal(operation));
+        .retain(|method, operation| keep(name.as_deref(), method, operation));
     removed_operation |= path.additional_operations.len() != original_count;
     if has_public_operation || !path.additional_operations.is_empty() {
         Operations::Public
@@ -112,6 +197,13 @@ fn filter_operations(path: &mut PathItem) -> Operations {
     } else {
         Operations::Empty
     }
+}
+
+fn route_path(pointer: &str) -> Option<String> {
+    pointer
+        .strip_prefix("/paths/")
+        .filter(|name| !name.contains('/'))
+        .map(|name| name.replace("~1", "/").replace("~0", "~"))
 }
 
 fn referenced_operations<'a>(
@@ -153,24 +245,57 @@ fn prune_schemas(public: &mut OpenApi) {
     let Ok(document) = serde_json::to_value(&*public) else {
         return;
     };
-    let retained = referenced_schemas(&document);
+    let retained = referenced_components(&document);
     if let Some(components) = &mut public.components {
-        components.schemas.retain(|name, _| retained.contains(name));
+        retain_components(&mut components.schemas, "/components/schemas", &retained);
+        retain_components(
+            &mut components.responses,
+            "/components/responses",
+            &retained,
+        );
+        retain_components(
+            &mut components.parameters,
+            "/components/parameters",
+            &retained,
+        );
+        retain_components(&mut components.examples, "/components/examples", &retained);
+        retain_components(
+            &mut components.request_bodies,
+            "/components/requestBodies",
+            &retained,
+        );
+        retain_components(&mut components.headers, "/components/headers", &retained);
+        retain_components(&mut components.links, "/components/links", &retained);
+        retain_components(
+            &mut components.callbacks,
+            "/components/callbacks",
+            &retained,
+        );
+        retain_components(
+            &mut components.path_items,
+            "/components/pathItems",
+            &retained,
+        );
+        retain_components(
+            &mut components.media_types,
+            "/components/mediaTypes",
+            &retained,
+        );
     }
 }
 
-fn referenced_schemas(document: &Value) -> HashSet<String> {
+fn retain_components<T>(
+    entries: &mut BTreeMap<String, T>,
+    prefix: &str,
+    retained: &HashSet<String>,
+) {
+    entries.retain(|name, _| retained.contains(&path_pointer(prefix, name)));
+}
+
+fn referenced_components(document: &Value) -> HashSet<String> {
     let mut pending = Vec::new();
     pending.extend(document.get("paths"));
     pending.extend(document.get("webhooks"));
-    if let Some(components) = document["components"].as_object() {
-        pending.extend(
-            components
-                .iter()
-                .filter_map(|(name, value)| (name != "schemas").then_some(value)),
-        );
-    }
-
     let mut retained = HashSet::new();
     let mut visited = HashSet::new();
     while let Some(value) = pending.pop() {
@@ -180,20 +305,14 @@ fn referenced_schemas(document: &Value) -> HashSet<String> {
                 let Some(reference) = object.get("$ref").and_then(Value::as_str) else {
                     continue;
                 };
-                let Some(pointer) = local_pointer(reference).filter(|_| visited.insert(reference))
+                let Some(pointer) =
+                    local_pointer(reference).filter(|pointer| visited.insert(pointer.clone()))
                 else {
                     continue;
                 };
-                let Some(name) = component_name(&pointer, COMPONENT_SCHEMAS) else {
-                    pending.extend(document.pointer(&pointer));
-                    continue;
-                };
-                let name = name.replace("~1", "/").replace("~0", "~");
-                // A pointer into a schema still leaves its entire definition in the document.
-                if let Some(schema) = document["components"]["schemas"].get(&name)
-                    && retained.insert(name)
-                {
-                    pending.push(schema);
+                let root = component_root(&pointer).unwrap_or_else(|| pointer.into_owned());
+                if retained.insert(root.clone()) {
+                    pending.extend(document.pointer(&root));
                 }
             }
             Value::Array(values) => pending.extend(values),
@@ -201,6 +320,13 @@ fn referenced_schemas(document: &Value) -> HashSet<String> {
         }
     }
     retained
+}
+
+fn component_root(pointer: &str) -> Option<String> {
+    let mut segments = pointer.strip_prefix("/components/")?.split('/');
+    let kind = segments.next()?;
+    let name = segments.next()?;
+    Some(format!("/components/{kind}/{name}"))
 }
 
 fn preserve_references(
@@ -234,10 +360,7 @@ fn preserve_references(
         let Some((name, mut item)) = repairs.pending.pop() else {
             break;
         };
-        visit_path_item("", &mut item, &mut |_, path| {
-            filter_operations(path);
-            repairs.rewrite(path);
-        });
+        visit_path_item("", &mut item, &mut |_, path| repairs.rewrite(path));
         public
             .components
             .get_or_insert_default()
@@ -386,9 +509,6 @@ impl OperationMetadata {
         for reference in response_references(operation) {
             self.responses.reserve(reference);
         }
-        if !is_internal(operation) {
-            return;
-        }
         for (index, parameter) in operation.parameters.iter().flatten().enumerate() {
             self.parameters
                 .originals
@@ -399,6 +519,19 @@ impl OperationMetadata {
                 path_pointer(&format!("{pointer}/responses"), status),
                 response.clone(),
             );
+        }
+    }
+
+    fn retain_operation(&mut self, pointer: &str, operation: &Operation) {
+        for (index, _) in operation.parameters.iter().flatten().enumerate() {
+            self.parameters
+                .originals
+                .remove(&format!("{pointer}/parameters/{index}"));
+        }
+        for status in operation.responses.responses.keys() {
+            self.responses
+                .originals
+                .remove(&path_pointer(&format!("{pointer}/responses"), status));
         }
     }
 }

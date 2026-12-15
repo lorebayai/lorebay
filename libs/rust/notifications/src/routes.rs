@@ -11,8 +11,10 @@ use lorebay_core::{
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{server_internal, server_timeout};
+use lorebay_problem::ProblemDocument;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{NotificationsState, unread_count};
@@ -35,13 +37,27 @@ where
     Router::new()
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct CountsResponse {
+pub(crate) struct CountsResponse {
     unread: u64,
 }
 
-async fn counts(
+#[utoipa::path(get, path = "/v1/namespaces/{namespace}/inbox/counts", operation_id = "get_inbox_counts",
+    params(("namespace" = String, Path)),
+    extensions(("x-internal" = json!(true))),
+    responses(
+        (status = 200, description = "Unread updates visible to the caller", body = CountsResponse),
+        (status = 401, description = "auth.unauthorized, caller.account_deleted, session.ended", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "A caller policy limit refuses the read", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only, caller.browser_only, or a caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json")
+    )
+)]
+pub(crate) async fn counts(
     State(auth): State<AuthState>,
     caller: VerifiedCaller,
     path: Result<Path<String>, PathRejection>,

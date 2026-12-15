@@ -46,7 +46,9 @@ impl Routers {
         let internal = api
             .merge(web)
             .merge(internal_auth_routes(&state))
-            .merge(Router::new().route("/openapi.json", openapi_route(openapi::full())))
+            .merge(
+                Router::new().route("/openapi.json", openapi_route(state.documents.full.clone())),
+            )
             .with_state(state.clone());
         Self {
             public: finish(problems(public, &state), ready.clone()),
@@ -270,7 +272,10 @@ fn branches(
         web_api_routes(state, listener)
             .merge(discovery::routes())
             .merge(gate(
-                Router::new().route("/openapi.json", openapi_route(openapi::public())),
+                Router::new().route(
+                    "/openapi.json",
+                    openapi::reference(state.documents.public.clone()),
+                ),
                 state,
                 Surface("api_reference"),
                 None,

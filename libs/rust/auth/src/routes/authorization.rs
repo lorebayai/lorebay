@@ -430,7 +430,7 @@ impl From<SignInRequestDetails> for SignInRequestResponse {
     }
 }
 
-#[utoipa::path(get,path="/v1/me/sign-in-requests/{request}",operation_id="get_hand_off_request",params(("request"=String,Path)),responses((status=200,body=SignInRequestResponse)))]
+#[utoipa::path(get,path="/v1/me/sign-in-requests/{request}",operation_id="get_hand_off_request",params(("request"=String,Path)),responses((status=200,body=SignInRequestResponse)),extensions(("x-internal" = json!(true))))]
 pub(crate) async fn get_hand_off_request(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -594,7 +594,7 @@ fn hand_off_details(
     }
 }
 
-#[utoipa::path(get,path="/v1/namespaces/{namespace}/links/{token}",operation_id="get_link",params(("namespace"=String,Path),("token"=String,Path)),responses((status=200,body=Object)))]
+#[utoipa::path(get,path="/v1/namespaces/{namespace}/links/{token}",operation_id="get_link",params(("namespace"=String,Path),("token"=String,Path)),responses((status=200,body=Object)),extensions(("x-internal" = json!(true))))]
 pub(crate) async fn get_link(
     State(state): State<AuthState>,
     caller: VerifiedCaller,

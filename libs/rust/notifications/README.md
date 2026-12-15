@@ -36,7 +36,7 @@ Each copy has 24 hours to send from its original slot.
 `list_inbox` lists tenant and account candidates by descending ID, with exact
 space, kind key and agent filters. Stored kinds outlive their declarations.
 `unread_count` takes visible spaces, with account updates and space removals;
-`inbox_routes()` serves the count for browser sessions. `find_update` finds
+`inbox_routes()` serves browser-session counts; `openapi()` describes them. `find_update` finds
 an account's canonical code across namespaces. Check account, namespace and
 update access before exposing or marking updates. Render fields in
 `RenderContext` with names from `with_moment_facts`, the reader's Profile zone,

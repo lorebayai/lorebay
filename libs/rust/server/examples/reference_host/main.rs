@@ -84,6 +84,7 @@ async fn main() -> Result<()> {
             startup_store.bind(AccountInbound::new(AuthState::from_ref(state)))
         })
         .caller_policy(Arc::new(RefCallerPolicy))
+        .openapi(routes::openapi())
         .routes(vec![ref_routes(store)])
         .run()
         .await

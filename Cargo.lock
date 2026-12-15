@@ -3207,6 +3207,7 @@ dependencies = [
  "lorebay-http",
  "lorebay-jobs",
  "lorebay-live",
+ "lorebay-problem",
  "lorebay-storage",
  "lorebay-testkit",
  "lorebay-types",
@@ -3223,6 +3224,7 @@ dependencies = [
  "tracing",
  "typed-builder",
  "url",
+ "utoipa",
  "uuid",
  "wiremock",
 ]

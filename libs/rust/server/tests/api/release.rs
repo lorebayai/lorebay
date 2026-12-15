@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fs::{self, File};
 use std::io;
@@ -26,6 +26,7 @@ use tokio::sync::Mutex;
 use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
+use utoipa::openapi::OpenApi;
 
 use crate::auth_boundary::{
     SESSION_DEVICE, mounted_body, mounted_request, mounted_request_at, with_auth,
@@ -39,6 +40,7 @@ use crate::sign_in_cleanup::{approve_code, exchange_code, register_client, sign_
 
 #[tokio::test]
 async fn default_release_set_holds_released_surfaces() {
+    assert_release_documents().await;
     let fixture = Fixture::new().await;
     let actual = reported(fixture.config.clone(), &[]).await;
     let expected = CORE_SURFACES
@@ -138,10 +140,19 @@ async fn host_surface_from_release_is_on_and_can_be_turned_off() {
     assert!(actual["personal_spaces"]);
     assert!(actual["web_api"]);
 
+    assert_host_route_documents(config, host).await;
+    fixture.close().await;
+}
+
+fn documented_host_routes() -> (Vec<HostRoute>, OpenApi) {
     let route = HostRoute::builder()
         .listener(Listener::Public)
         .path("/v1/ref")
-        .router(Router::new().route("/split", get(|| async { "get" }).post(|| async { "post" })))
+        .router(
+            Router::new()
+                .route("/split", get(|| async { "get" }).post(|| async { "post" }))
+                .route("/always", get(|| async { "always" })),
+        )
         .method_surfaces(vec![
             MethodSurface::builder()
                 .method(Method::GET)
@@ -160,21 +171,74 @@ async fn host_surface_from_release_is_on_and_can_be_turned_off() {
                 .build(),
         ])
         .build();
-    let router = Server::builder(config)
-        .release(host)
-        .routes(vec![route])
-        .build()
-        .await
-        .unwrap();
-    let path = "/api/v1/ref/split";
-    assert_unsupported(call(&router, "GET", path, None).await, "host_surface").await;
-    assert_eq!(
-        call(&router, "POST", path, None).await.status(),
-        StatusCode::OK,
-        "the closed GET must leave POST on its own released surface"
-    );
-    assert_unsupported(call(&router, "DELETE", path, None).await, "host_surface").await;
-    fixture.close().await;
+    let document = serde_json::from_value(json!({"openapi":"3.1.0", "info":{"title":"Host","version":"1"},
+        "paths":{
+            "/v1/ref/split":{"get":{"responses":{"200":{"description":"get"}}},"post":{"responses":{"200":{"description":"post"}}}},
+            "/v1/ref/always":{"get":{"responses":{"200":{"description":"always"}}}},
+            "/v1/ref-whole/value":{"get":{"responses":{"200":{"description":"gated"}}}},
+            "/v1/ref-internal/value":{"get":{"responses":{"200":{"description":"internal"}}}}
+        }})).unwrap();
+    let whole = HostRoute::builder()
+        .listener(Listener::Public)
+        .path("/v1/ref-whole")
+        .surface(Some(Surface("host_surface")))
+        .method_surfaces(vec![
+            MethodSurface::builder()
+                .method(Method::GET)
+                .path("/value")
+                .surface(Surface("another_host_surface"))
+                .build(),
+        ])
+        .router(Router::new().route("/value", get(|| async { "whole" })))
+        .build();
+    let internal = HostRoute::builder()
+        .listener(Listener::Internal)
+        .path("/v1/ref-internal")
+        .router(Router::new().route("/value", get(|| async { "internal" })))
+        .build();
+    (vec![route, whole, internal], document)
+}
+
+async fn assert_host_route_documents(config: ServerConfig, host: &'static [Surface]) {
+    for (whole, method) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut config = config.clone();
+        configure(&mut config);
+        config.release.insert("host_surface".into(), whole);
+        config.release.insert("another_host_surface".into(), method);
+        let (routes, document) = documented_host_routes();
+        let builder = Server::builder(config)
+            .release(host)
+            .openapi(document)
+            .routes(routes);
+        let (serving, (public, internal, _)) = serve(builder).await;
+        let public = public.unwrap();
+        let discovery = mounted_body(
+            &mounted_request(internal, ("GET", "/v1/discovery", None, "", "")).await,
+            200,
+        );
+        assert_eq!(surfaces_on(&discovery, "host_surface"), whole);
+        assert_eq!(surfaces_on(&discovery, "another_host_surface"), method);
+        assert_config_documents(
+            public,
+            internal,
+            &json!({}),
+            &discovery,
+            HOST_DOCUMENTED_ROUTES,
+        )
+        .await;
+        assert_documented_routes(public, internal, &discovery, HOST_DOCUMENTED_ROUTES).await;
+        let status = if surfaces_on(&discovery, "host_surface") {
+            405
+        } else {
+            501
+        };
+        for (address, path) in [(internal, "/v1/ref/split"), (public, "/api/v1/ref/split")] {
+            let response = mounted_request(address, ("DELETE", path, None, "", "")).await;
+            mounted_body(&response, status);
+        }
+        serving.abort();
+        let _ = serving.await;
+    }
 }
 
 #[tokio::test]
@@ -1222,3 +1286,308 @@ async fn protected_resource_metadata_follows_the_mcp_gate() {
         fixture.close().await;
     }
 }
+
+async fn assert_release_documents() {
+    for overrides in [
+        json!({}),
+        json!({"web_api":false}),
+        json!({"profile":false}),
+        json!({"sign_in":false}),
+        json!({"cli_sign_in":false}),
+        json!({"oauth":false}),
+        json!({"inbox":true}),
+        json!({"audit_log":false}),
+        json!({"api_reference":false}),
+        json!({"inbox":true,"web_api":false}),
+    ] {
+        let mut fixture = Fixture::new().await;
+        configure(&mut fixture.config);
+        for (surface, on) in overrides.as_object().unwrap() {
+            fixture
+                .config
+                .release
+                .insert(surface.clone(), on.as_bool().unwrap());
+        }
+        let (serving, (public, internal, _)) = serve(Server::builder(fixture.config.clone())).await;
+        let discovery = mounted_body(
+            &mounted_request(internal, ("GET", "/v1/discovery", None, "", "")).await,
+            200,
+        );
+        assert_config_documents(public.unwrap(), internal, &overrides, &discovery, "").await;
+        assert_documented_routes(public.unwrap(), internal, &discovery, DOCUMENTED_ROUTES).await;
+        serving.abort();
+        let _ = serving.await;
+        fixture.close().await;
+    }
+}
+
+fn surfaces_on(discovery: &Value, surfaces: &str) -> bool {
+    surfaces.split(',').all(|surface| {
+        surface == "-"
+            || discovery["surfaces"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(surface))
+    })
+}
+
+async fn assert_config_documents(
+    public: SocketAddr,
+    internal: SocketAddr,
+    overrides: &Value,
+    discovery: &Value,
+    host_routes: &str,
+) {
+    let mut previous = None;
+    for (address, url, public_only) in [
+        (internal, "/openapi.json", false),
+        (internal, "/v1/openapi.json", true),
+        (public, "/api/v1/openapi.json", true),
+    ] {
+        let response = mounted_request(address, ("GET", url, None, "", "")).await;
+        if public_only && overrides["api_reference"] == false {
+            assert_eq!(
+                mounted_body(&response, 501)["code"],
+                "server.feature_unsupported"
+            );
+            continue;
+        }
+        let document = mounted_body(&response, 200);
+        let mut expected = expected_operations(DOCUMENTED_ROUTES, discovery, public_only);
+        expected.extend(expected_operations(host_routes, discovery, public_only));
+        assert_eq!(
+            document_operations(&document),
+            expected,
+            "{overrides} {url}"
+        );
+        assert_document_schemas(&document);
+        if overrides["profile"] == false {
+            assert_eq!(
+                document["components"]["schemas"]["AccountRecord"].is_object(),
+                !public_only
+            );
+        }
+        if public_only {
+            if let Some(previous) = &previous {
+                assert_eq!(previous, &document);
+            }
+            previous = Some(document);
+        }
+    }
+}
+
+fn expected_operations(routes: &str, discovery: &Value, public_only: bool) -> BTreeSet<String> {
+    routes
+        .lines()
+        .filter_map(|row| {
+            let columns: Vec<_> = row.split_whitespace().collect();
+            (surfaces_on(discovery, columns[2]) && (!public_only || columns[3] == "public"))
+                .then(|| format!("{} {}", columns[0], columns[1]))
+        })
+        .collect()
+}
+
+async fn assert_documented_routes(
+    public: SocketAddr,
+    internal: SocketAddr,
+    discovery: &Value,
+    routes: &str,
+) {
+    for row in routes.lines() {
+        let columns: Vec<_> = row.split_whitespace().collect();
+        let path = filled_path(&columns[1].replace("{namespace}", "team"));
+        for (address, prefix) in [(internal, ""), (public, "/api")] {
+            if address == public && columns[3] == "internal" {
+                continue;
+            }
+            let response = mounted_request(
+                address,
+                (
+                    &columns[0].to_uppercase(),
+                    &format!("{prefix}{path}"),
+                    None,
+                    "Content-Type: application/json\r\n",
+                    "{}",
+                ),
+            )
+            .await;
+            if address == public && columns[3] == "internal-only" {
+                mounted_body(&response, 404);
+                continue;
+            }
+            let disabled = columns[2]
+                .split(',')
+                .find(|surface| !surfaces_on(discovery, surface));
+            assert_eq!(
+                response.starts_with("HTTP/1.1 501"),
+                disabled.is_some(),
+                "{prefix} {row}: {response}"
+            );
+            if let Some(surface) = disabled {
+                let body = mounted_body(&response, 501);
+                assert_eq!(body["code"], "server.feature_unsupported");
+                assert_eq!(
+                    body["detail"],
+                    format!(
+                        "This Lorebay server doesn't support {}.",
+                        surface.replace('_', "-")
+                    )
+                );
+            } else if let Some(status) = columns.get(4) {
+                assert!(
+                    response.starts_with(&format!("HTTP/1.1 {status} ")),
+                    "enabled operations remain callable: {response}"
+                );
+            }
+        }
+    }
+}
+
+fn filled_path(path: &str) -> String {
+    let mut path = path.to_owned();
+    while let Some(start) = path.find('{') {
+        let end = path[start..].find('}').unwrap() + start;
+        path.replace_range(start..=end, "00000000-0000-7000-8000-000000000001");
+    }
+    path
+}
+
+fn document_operations(document: &Value) -> BTreeSet<String> {
+    document["paths"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .flat_map(|(path, item)| {
+            let methods: Vec<_> = item
+                .as_object()
+                .unwrap()
+                .keys()
+                .filter(|method| {
+                    [
+                        "get", "post", "put", "patch", "delete", "head", "options", "trace",
+                    ]
+                    .contains(&method.as_str())
+                })
+                .map(|method| format!("{method} {path}"))
+                .collect();
+            assert!(!methods.is_empty());
+            methods
+        })
+        .collect()
+}
+
+fn assert_document_schemas(document: &Value) {
+    let mut pending = vec![&document["paths"]];
+    let mut seen = BTreeSet::new();
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Object(object) => {
+                pending.extend(object.values());
+                if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
+                    let pointer = reference.strip_prefix('#').unwrap();
+                    let target = document
+                        .pointer(pointer)
+                        .expect("clients need resolved references");
+                    if seen.insert(pointer) {
+                        pending.push(target);
+                    }
+                }
+            }
+            Value::Array(values) => pending.extend(values),
+            _ => {}
+        }
+    }
+    for name in document["components"]["schemas"]
+        .as_object()
+        .unwrap()
+        .keys()
+    {
+        assert!(
+            seen.contains(format!("/components/schemas/{name}").as_str()),
+            "{name}"
+        );
+    }
+}
+
+const DOCUMENTED_ROUTES: &str = "get /v1/discovery - public
+get /v1/me/device-requests/{user_code} cli_sign_in internal-only
+post /v1/me/device-requests/{user_code} cli_sign_in internal-only
+get /v1/me/profile web_api,profile public
+post /v1/me/sessions sign_in internal-only
+post /v1/me/sessions/refresh sign_in internal-only
+get /v1/me/setup-links/by-code sign_in internal-only
+get /v1/me/sign-in-requests/authorize oauth internal-only
+get /v1/me/sign-in-requests/{request} oauth internal-only
+post /v1/me/username/accept sign_in internal-only
+get /v1/namespaces web_api public
+get /v1/namespaces/{namespace} web_api public
+get /v1/namespaces/{namespace}/agents web_api public
+get /v1/namespaces/{namespace}/agents/{agent} web_api public
+post /v1/namespaces/{namespace}/agents/{agent}/decline web_api public
+post /v1/namespaces/{namespace}/agents/{agent}/disconnect web_api public
+post /v1/namespaces/{namespace}/agents/{agent}/ok web_api internal
+get /v1/namespaces/{namespace}/agents/{agent}/prompt web_api public
+get /v1/namespaces/{namespace}/agents/{agent}/session-start web_api public
+get /v1/namespaces/{namespace}/audit-events web_api,audit_log public
+get /v1/namespaces/{namespace}/inbox/counts web_api,inbox internal-only
+get /v1/namespaces/{namespace}/links/{token} oauth internal-only
+get /v1/namespaces/{namespace}/people web_api public
+post /v1/namespaces/{namespace}/people web_api internal
+delete /v1/namespaces/{namespace}/people/{person} web_api public
+patch /v1/namespaces/{namespace}/people/{person} web_api public
+get /v1/namespaces/{namespace}/requests web_api public
+get /v1/namespaces/{namespace}/requests/{request} web_api public
+get /v1/namespaces/{namespace}/session-start web_api public
+get /v1/namespaces/{namespace}/sign-ins web_api public
+post /v1/namespaces/{namespace}/sign-ins oauth internal
+get /v1/namespaces/{namespace}/sign-ins/{sign_in} web_api public
+post /v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect web_api public
+get /v1/namespaces/{namespace}/spaces web_api public
+post /v1/namespaces/{namespace}/spaces web_api public
+get /v1/namespaces/{namespace}/spaces/{space} web_api public
+patch /v1/namespaces/{namespace}/spaces/{space} web_api public
+delete /v1/namespaces/{namespace}/spaces/{space}/agents/{agent} web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/files web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/files/{file} web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/files/{file}/content web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/join web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/join-prompt web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/knowledge web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/knowledge web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/knowledge/propose web_api public
+delete /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry} web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry} web_api public
+patch /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry} web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/move web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/members web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/members web_api public
+delete /v1/namespaces/{namespace}/spaces/{space}/members/{member} web_api public
+patch /v1/namespaces/{namespace}/spaces/{space}/members/{member} web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/requests web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/requests/{request} web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/rotate-join-code web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/tasks web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/tasks web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/tasks/{task} web_api public
+patch /v1/namespaces/{namespace}/spaces/{space}/tasks/{task} web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/checkpoints web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/claim web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/finish web_api public
+get /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/outline web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload web_api public
+get /v1/namespaces/{namespace}/tasks web_api public
+get /v1/openapi.json api_reference public
+delete /v1/sign-in web_api public";
+
+const HOST_DOCUMENTED_ROUTES: &str = "get /v1/ref/always - public 200
+get /v1/ref/split host_surface public 200
+post /v1/ref/split another_host_surface public 200
+get /v1/ref-whole/value host_surface,another_host_surface public 200
+get /v1/ref-internal/value - internal-only 200";
