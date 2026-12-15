@@ -51,7 +51,7 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
     cliRecord(
       await owners.cli.run(
         "member",
-        "set-role",
+        "change",
         admin.username,
         "--role",
         "admin",
@@ -138,7 +138,7 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
     const change = cliRecord<EntryRecord>(
       await owners.cli.run(
         "knowledge",
-        "change",
+        "edit",
         entry.key,
         "--space",
         space.slug,
@@ -152,7 +152,7 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
     cliRefusal(
       await owners.cli.run(
         "knowledge",
-        "change",
+        "edit",
         entry.key,
         "--space",
         space.slug,
@@ -169,13 +169,12 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
     cliRecord(
       await owners.cli.run(
         "knowledge",
-        "rollback",
+        "restore",
         entry.key,
-        "1",
         "--space",
         space.slug,
         "--version",
-        "3",
+        "1",
       ),
     );
     expect(await showEntry(owners, space, entry.key)).toMatchObject({

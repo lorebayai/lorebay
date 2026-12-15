@@ -28,7 +28,7 @@ pub async fn create_entry(
     let output = server
         .run(&[
             "knowledge",
-            "create",
+            "write",
             name,
             "--space",
             space,
@@ -97,7 +97,7 @@ pub async fn assert_knowledge_prefix_pages(server: &Server, space: &str) {
             let first = server
                 .run(&output_args(
                     mode,
-                    &["knowledge", "list", "--space", space, "--prefix", prefix],
+                    &["knowledge", "list", prefix, "--space", space],
                 ))
                 .await;
             assert_success(&first);
@@ -110,7 +110,7 @@ pub async fn assert_knowledge_prefix_pages(server: &Server, space: &str) {
                     .unwrap()
                     .to_owned()
             };
-            assert!(hint.contains(&format!(" --prefix '{prefix}' --after '")));
+            assert!(hint.contains(&format!("knowledge list '{prefix}' --space 'team/")));
             assert!(hint.contains(" --space 'team/"));
             let last = run_list_hint(server, &hint).await;
             assert_success(&last);
@@ -134,29 +134,12 @@ pub async fn assert_knowledge_prefix_pages(server: &Server, space: &str) {
     }
 }
 
-pub async fn assert_empty_knowledge_search(server: &Server, space: &str) {
-    let empty = server
-        .run(&[
-            "knowledge",
-            "list",
-            "--space",
-            space,
-            "--keyword",
-            "absent",
-            "--json",
-        ])
-        .await;
-    assert_success(&empty);
-    assert_eq!(list_items(&empty), Vec::<Value>::new());
-    assert!(empty.stderr.is_empty());
-}
-
 pub async fn assert_viewer_reads_knowledge(server: &Server, space: &str, entry: &Value) {
     assert_success(
         &server
             .run(&[
                 "member",
-                "set-role",
+                "change",
                 SECOND_USERNAME,
                 "--space",
                 space,
@@ -201,7 +184,7 @@ pub async fn assert_content_file_limits(server: &Server, space: &str, path: &Pat
         let output = server
             .run(&[
                 "knowledge",
-                "create",
+                "write",
                 "limit.md",
                 "--space",
                 space,
@@ -239,7 +222,7 @@ pub async fn assert_other_content_sources(server: &Server, space: &str) {
         server,
         &[
             "knowledge",
-            "create",
+            "write",
             "stdin.md",
             "--space",
             space,
@@ -263,7 +246,7 @@ pub async fn assert_other_content_sources(server: &Server, space: &str) {
         &server
             .run(&[
                 "knowledge",
-                "change",
+                "edit",
                 &knowledge_key(1),
                 "--space",
                 space,
@@ -287,7 +270,7 @@ pub async fn confirm_deletion(server: &Server, space: &str, mode: &str, entry: &
             mode,
             &[
                 "knowledge",
-                "delete",
+                "remove",
                 key,
                 "--space",
                 space,
@@ -330,13 +313,12 @@ pub async fn rollback_second_version(server: &Server, space: &str) {
     let human = server
         .run(&[
             "knowledge",
-            "rollback",
+            "restore",
             &knowledge_key(1),
             "--space",
             space,
-            "2",
             "--version",
-            "4",
+            "2",
         ])
         .await;
     assert_success(&human);
@@ -346,40 +328,6 @@ pub async fn rollback_second_version(server: &Server, space: &str) {
             .unwrap()
             .contains("Content: # Second\n\ttext\n")
     );
-}
-
-pub async fn assert_keyword_conflict(server: &Server, space: &str, keyword: &str) {
-    for mode in ["human", "json"] {
-        let first = server
-            .run(&output_args(
-                mode,
-                &["knowledge", "list", "--space", space, "--keyword", keyword],
-            ))
-            .await;
-        assert_success(&first);
-        let hint = if mode == "json" {
-            next_command(&first).unwrap()
-        } else {
-            String::from_utf8(first.stderr).unwrap()
-        };
-        assert!(hint.contains(" --keyword 'needle '\\''quoted'\\'' %_\\ &?' --after '"));
-        let refused = server
-            .run(&output_args(
-                mode,
-                &[
-                    "knowledge",
-                    "list",
-                    "--space",
-                    space,
-                    "--prefix",
-                    "nested/",
-                    "--keyword",
-                    keyword,
-                ],
-            ))
-            .await;
-        assert_knowledge_error(&refused, mode, "validation.failed");
-    }
 }
 
 pub async fn assert_single_knowledge_entry(server: &Server, space: &str) {
@@ -421,7 +369,7 @@ pub async fn assert_foreign_knowledge_id(server: &Server, space: &str) {
         vec!["knowledge", "show", id, "--space", space, "--json"],
         vec![
             "knowledge",
-            "change",
+            "edit",
             id,
             "--space",
             space,

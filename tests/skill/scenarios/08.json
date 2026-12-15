@@ -9,7 +9,7 @@
     {
       "cli": [
         "knowledge",
-        "create",
+        "write",
         "review.md",
         "--space",
         "{space}",

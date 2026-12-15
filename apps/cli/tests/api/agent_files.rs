@@ -279,6 +279,14 @@ async fn assert_download_failures(proxy: &Proxy, space: &str, key: &str, directo
             ])
             .await;
         assert_eq!(output.status.code(), Some(8));
+        if fault == 25 {
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "cli.connection");
+            assert_eq!(
+                error["detail"],
+                "Could not connect to 127.0.0.1 or verify its certificate."
+            );
+        }
         assert_eq!(fs::read(previous).unwrap(), b"old complete bytes");
         assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 1);
     }

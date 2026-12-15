@@ -471,6 +471,8 @@ async fn assert_write_timeout(server: &Server, listener: &TcpListener) {
     let error: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(error["code"], "cli.connection");
     assert_eq!(error["exit_code"], 8);
+    assert_eq!(error["detail"], "The request to 127.0.0.1 timed out.");
+    assert!(output.stdout.is_empty());
     let saved: Value =
         serde_json::from_slice(&fs::read(server.home().join(CREDENTIALS_FILE)).unwrap()).unwrap();
     assert_eq!(saved["sign_ins"][0]["pending"].as_array().unwrap().len(), 1);

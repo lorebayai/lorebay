@@ -220,7 +220,6 @@ async fn help_and_usage_use_documented_exit_codes() {
     for arguments in [
         vec!["login"],
         vec!["login", "http://127.0.0.1:8080"],
-        vec!["login", "http://127.0.0.1:8080", "--json"],
         vec!["task"],
         vec!["request"],
         vec!["space", "create", "--unknown"],
@@ -243,6 +242,11 @@ async fn help_and_usage_use_documented_exit_codes() {
             "1",
         ],
         vec!["knowledge", "show", "K-1", "--json"],
+        vec!["knowledge", "create"],
+        vec!["knowledge", "change"],
+        vec!["knowledge", "delete"],
+        vec!["knowledge", "rollback"],
+        vec!["member", "set-role"],
         vec!["request", "show", "R-1", "--json"],
         vec!["task", "list"],
         vec!["task", "show"],
@@ -262,11 +266,13 @@ async fn help_and_usage_use_documented_exit_codes() {
             assert_usage_lines(&server, &arguments, &output).await;
         }
     }
-    let unsupported = server.run(&["extension", "--json"]).await;
-    assert_eq!(unsupported.status.code(), Some(7));
-    let error: Value = serde_json::from_slice(&unsupported.stderr).unwrap();
-    assert_eq!(error["exit_code"], 7);
-    assert_eq!(error["code"], "server.feature_unsupported");
+    for group in ["extension", "user"] {
+        let unsupported = server.run(&[group, "--json"]).await;
+        assert_eq!(unsupported.status.code(), Some(7));
+        let error: Value = serde_json::from_slice(&unsupported.stderr).unwrap();
+        assert_eq!(error["exit_code"], 7);
+        assert_eq!(error["code"], "server.feature_unsupported");
+    }
     assert!(!server.home().exists());
     assert_version_preserves_credentials(&server).await;
 }
@@ -282,12 +288,13 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["file", "--help"],
     &["file", "download", "--help"],
     &["knowledge", "--help"],
-    &["knowledge", "change", "--help"],
-    &["knowledge", "create", "--help"],
-    &["knowledge", "delete", "--help"],
+    &["knowledge", "edit", "--help"],
+    &["knowledge", "write", "--help"],
+    &["knowledge", "remove", "--help"],
     &["knowledge", "history", "--help"],
     &["knowledge", "list", "--help"],
-    &["knowledge", "rollback", "--help"],
+    &["knowledge", "move", "--help"],
+    &["knowledge", "restore", "--help"],
     &["knowledge", "show", "--help"],
     &["login", "--help"],
     &["logout", "--help"],
@@ -295,7 +302,7 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["member", "add", "--help"],
     &["member", "list", "--help"],
     &["member", "remove", "--help"],
-    &["member", "set-role", "--help"],
+    &["member", "change", "--help"],
     &["open", "--help"],
     &["request", "--help"],
     &["request", "approve", "--help"],
@@ -317,8 +324,8 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["task", "plan", "--help"],
     &["task", "outline", "--help"],
     &["task", "show", "--help"],
-    &["user", "--help"],
-    &["user", "list", "--help"],
+    &["person", "--help"],
+    &["person", "list", "--help"],
 ];
 
 #[expect(

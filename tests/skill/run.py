@@ -36,7 +36,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         space = created["slug"]
         clients.cli("member", "add", people[1]["username"], "--space", space, "--role", "contributor")
         clients.cli("member", "add", people[2]["username"], "--space", space, "--role", "contributor")
-        clients.cli("member", "set-role", people[2]["username"], "--space", space, "--role", "admin")
+        clients.cli("member", "change", people[2]["username"], "--space", space, "--role", "admin")
         clients.cli("space", "show", space, person=2)
         project = directory / "project"
         project.mkdir(mode=0o700)

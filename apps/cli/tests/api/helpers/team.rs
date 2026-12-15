@@ -167,7 +167,7 @@ pub fn path_commands(segment: &str) -> Vec<Vec<&str>> {
         ],
         vec![
             "member",
-            "set-role",
+            "change",
             SECOND_USERNAME,
             "--space",
             segment,
@@ -176,7 +176,7 @@ pub fn path_commands(segment: &str) -> Vec<Vec<&str>> {
         ],
         vec!["member", "remove", SECOND_USERNAME, "--space", segment],
         vec![
-            "member", "set-role", segment, "--space", "team", "--role", "viewer",
+            "member", "change", segment, "--space", "team", "--role", "viewer",
         ],
         vec!["member", "remove", segment, "--space", "team"],
         vec!["agent", "disconnect", segment, "--yes"],

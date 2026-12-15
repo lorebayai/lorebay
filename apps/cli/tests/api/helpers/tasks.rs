@@ -95,9 +95,12 @@ pub fn assert_task_error(output: &Output, mode: &str, code: &str) {
             assert!(!error["errors"].as_array().unwrap().is_empty());
         }
     } else {
-        assert!(
-            String::from_utf8_lossy(&output.stderr).starts_with(&format!("{code} (exit {exit}): "))
-        );
+        let text = String::from_utf8_lossy(&output.stderr);
+        if code == "validation.failed" {
+            assert!(text.starts_with("Some values in this call aren't valid.: "));
+        } else {
+            assert!(text.starts_with("It doesn't exist or you don't have access."));
+        }
     }
 }
 
@@ -139,7 +142,19 @@ pub async fn assert_unknown_links(server: &Server, space: &str, mode: &str) {
         format!("{}/team/{space}/unknown", server.url),
     ] {
         let output = server.run(&output_args(mode, &["open", &link])).await;
-        assert_task_error(&output, mode, "not_found.generic");
+        if mode == "json" {
+            assert_task_error(&output, mode, "not_found.generic");
+        } else {
+            let json = server.run(&["open", &link, "--json"]).await;
+            assert_task_error(&json, "json", "not_found.generic");
+            assert_eq!(output.status.code(), Some(4));
+            assert!(output.stdout.is_empty());
+            let problem: Value = serde_json::from_slice(&json.stderr).unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                format!("{}\n", problem["detail"].as_str().unwrap())
+            );
+        }
     }
 }
 

@@ -57,12 +57,16 @@ impl Failure {
     }
 
     pub fn connection(error: reqwest::Error) -> Self {
+        let host = error
+            .url()
+            .and_then(|url| url.host_str())
+            .unwrap_or("the server");
         Self::local(
             CLI_CONNECTION,
             if error.is_timeout() {
-                "The server request timed out."
+                format!("The request to {host} timed out.")
             } else {
-                "Could not connect to the server or verify its certificate."
+                format!("Could not connect to {host} or verify its certificate.")
             },
         )
     }
@@ -112,14 +116,12 @@ impl Failure {
 
     pub fn human(&self) -> String {
         let body = self.body();
-        let mut parts = vec![format!(
-            "{} (exit {}): {}",
-            body[CODE].as_str().unwrap_or(CLI_CONNECTION),
-            self.exit_code(),
+        let mut parts = vec![
             body[DETAIL]
                 .as_str()
                 .unwrap_or("The server refused the operation.")
-        )];
+                .to_owned(),
+        ];
         if let Some(errors) = body["errors"].as_array() {
             parts.extend(
                 errors

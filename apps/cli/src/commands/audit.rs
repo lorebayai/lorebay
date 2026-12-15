@@ -151,7 +151,12 @@ async fn export(mut response: reqwest::Response) -> Result<Outcome> {
     let expected = response.content_length();
     let mut spool = NamedTempFile::new().map_err(spool_error)?;
     let mut length = 0;
-    while let Some(bytes) = response.chunk().await.map_err(Failure::connection)? {
+    let url = response.url().clone();
+    while let Some(bytes) = response
+        .chunk()
+        .await
+        .map_err(|error| Failure::connection(error.with_url(url.clone())))?
+    {
         spool.write_all(&bytes).map_err(spool_error)?;
         length += bytes.len() as u64;
     }

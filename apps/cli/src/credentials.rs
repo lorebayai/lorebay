@@ -62,11 +62,21 @@ pub(crate) struct Saved {
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeWriteTarget {
+    pub id: Uuid,
+    pub version: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct PendingWrite {
     pub command: Vec<String>,
     pub input_digest: Option<String>,
     pub key: Uuid,
     pub created_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub knowledge_target: Option<KnowledgeWriteTarget>,
 }
 
 impl Store {

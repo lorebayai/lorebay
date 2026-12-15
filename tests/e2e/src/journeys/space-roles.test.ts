@@ -62,7 +62,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
     cliRecord(
       await owners.cli.run(
         "member",
-        "set-role",
+        "change",
         member.username,
         "--role",
         role,
@@ -85,7 +85,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
   const createEntry = (path: string) =>
     members.cli.run(
       "knowledge",
-      "create",
+      "write",
       path,
       "--space",
       space.slug,

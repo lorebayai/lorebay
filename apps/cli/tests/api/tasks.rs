@@ -240,7 +240,7 @@ async fn task_cancel_fails_with_server_error_when_given_unknown_task() {
             if mode == "human" {
                 assert!(
                     String::from_utf8_lossy(&output.stderr)
-                        .starts_with("not_found.generic (exit 4): ")
+                        .starts_with("It doesn't exist or you don't have access.")
                 );
             }
             assert_eq!(read_task(&server, &space, key).await, expected);
@@ -295,7 +295,7 @@ async fn task_cancel_fails_with_server_error_when_task_belongs_to_another_person
         } else {
             assert!(
                 String::from_utf8_lossy(&refused.stderr)
-                    .starts_with("access.role_not_allowed (exit 1): ")
+                    .starts_with("The space role does not allow this operation")
             );
         }
         assert_eq!(read_task(&server, &space, key).await, expected);

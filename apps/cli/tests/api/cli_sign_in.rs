@@ -149,12 +149,27 @@ async fn agent_list_preserves_credentials_when_server_cannot_be_reached() {
     server.save_credentials(&saved);
     let before = fs::read(server.home().join(CREDENTIALS_FILE)).unwrap();
     server.stop();
-    let output = server.run(&["agent", "list", "--json"]).await;
-    assert_eq!(output.status.code(), Some(8));
-    assert!(output.stdout.is_empty());
-    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(error["code"], "cli.connection");
-    assert!(fs::read(server.home().join(CREDENTIALS_FILE)).unwrap() == before);
+    for arguments in [vec!["agent", "list"], vec!["agent", "list", "--json"]] {
+        let output = server.run(&arguments).await;
+        assert_eq!(output.status.code(), Some(8));
+        assert!(output.stdout.is_empty());
+        let expected = "Could not connect to 127.0.0.1 or verify its certificate.";
+        if arguments.contains(&"--json") {
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "cli.connection");
+            assert_eq!(error["exit_code"], 8);
+            assert_eq!(error["detail"], expected);
+        } else {
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                format!("{expected}\n")
+            );
+        }
+        assert_eq!(
+            fs::read(server.home().join(CREDENTIALS_FILE)).unwrap(),
+            before
+        );
+    }
 }
 
 #[tokio::test]

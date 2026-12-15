@@ -47,7 +47,7 @@ pub(crate) const NOTICE: &str = "notice";
 pub(crate) const SPACE_GROUP: &str = "space";
 pub(crate) const SPACES: &str = "spaces";
 pub(crate) const TASK_GROUP: &str = "task";
-pub(crate) const USER_GROUP: &str = "user";
+pub(crate) const PERSON_GROUP: &str = "person";
 pub(crate) const WEB_API_GROUPS: [&str; 10] = [
     AGENT_GROUP,
     AUDIT_GROUP,
@@ -57,6 +57,6 @@ pub(crate) const WEB_API_GROUPS: [&str; 10] = [
     SPACE_GROUP,
     MEMBER_GROUP,
     TASK_GROUP,
-    USER_GROUP,
+    PERSON_GROUP,
     OPEN_COMMAND,
 ];

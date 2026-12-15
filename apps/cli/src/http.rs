@@ -185,17 +185,45 @@ impl Http {
             .body(body)
             .write(write.as_ref())
             .build();
-        let mut retry = None;
-        let result = match self.request(store, sign_in, &request, &mut retry).await {
-            Ok(response) => within_retry(retry.as_ref(), decode(response, &[])).await,
-            Err(failure) => Err(failure),
-        };
+        let result = self.execute(session, request).await;
         if let Some(write) = write {
             write
                 .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
                 .await?;
         }
         result
+    }
+
+    pub async fn authorized_write(
+        &self,
+        session: &Session,
+        (method, path): (Method, &str),
+        body: &Value,
+        write: &WriteKey,
+    ) -> Result<Value> {
+        self.execute(
+            session,
+            ApiRequest::builder()
+                .method(method)
+                .path(path)
+                .body(Some(body))
+                .write(Some(write))
+                .build(),
+        )
+        .await
+    }
+
+    async fn execute(&self, session: &Session, request: ApiRequest<'_>) -> Result<Value> {
+        let mut retry = None;
+        let response = self
+            .request(
+                &session.store,
+                session.sign_in.clone(),
+                &request,
+                &mut retry,
+            )
+            .await?;
+        within_retry(retry.as_ref(), decode(response, &[])).await
     }
 
     pub async fn content(&self, session: &Session, path: &str) -> Result<Response> {
@@ -478,10 +506,14 @@ pub(crate) async fn decode(response: Response, secrets: &[&str]) -> Result<Value
     if status == StatusCode::NO_CONTENT {
         return Ok(Value::Null);
     }
-    let body = response
-        .json::<Value>()
-        .await
-        .map_err(|_| invalid_response())?;
+    let url = response.url().clone();
+    let body = response.json::<Value>().await.map_err(|error| {
+        if error.is_timeout() || error.is_body() {
+            Failure::connection(error.with_url(url))
+        } else {
+            invalid_response()
+        }
+    })?;
     decode_body(status, body, secrets)
 }
 
