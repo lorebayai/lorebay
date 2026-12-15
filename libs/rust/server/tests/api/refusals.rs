@@ -360,7 +360,8 @@ async fn assert_collision(fixture: &Fixture, mut host: HostRoute, expected: Opti
 
 #[tokio::test]
 async fn duplicate_job_fails_startup_with_its_key() {
-    let fixture = Fixture::new().await;
+    let mut fixture = Fixture::new().await;
+    fixture.config.data_directory = fixture.directory.path().join("duplicate-job");
     let jobs: Vec<Arc<dyn Job>> = vec![
         host_job("ref.job", ProcessRole::Work, 1, |_| Ok(())),
         host_job("ref.job", ProcessRole::Work, 2, |_| Ok(())),
@@ -374,6 +375,8 @@ async fn duplicate_job_fails_startup_with_its_key() {
         matches!(error.downcast_ref::<ServerError>(), Some(ServerError::DuplicateJob { key }) if key == "ref.job")
     );
     assert!(error.to_string().contains("ref.job"));
+    assert!(!fixture.config.data_directory.exists());
+    fixture.config.data_directory = fixture.directory.path().join("duplicate-lease");
     let jobs: Vec<Arc<dyn Job>> = vec![
         host_job("ref.one", ProcessRole::Work, 1, |_| Ok(())),
         host_job("ref.two", ProcessRole::Work, 1, |_| Ok(())),
@@ -388,6 +391,21 @@ async fn duplicate_job_fails_startup_with_its_key() {
         Some(ServerError::DuplicateLeaseKey { class: 123, key: 1 })
     ));
     assert!(error.to_string().contains("lease key 1 in class 123"));
+    assert!(!fixture.config.data_directory.exists());
+    fixture.config.data_directory = fixture.directory.path().join("duplicate-built-in");
+    let key = lorebay_core::jobs().remove(0).key().to_owned();
+    let error = Server::builder(fixture.config.clone())
+        .jobs(vec![host_job(
+            key.clone(),
+            ProcessRole::Work,
+            3,
+            |_| Ok(()),
+        )])
+        .build()
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), format!("duplicate job {key}"));
+    assert!(!fixture.config.data_directory.exists());
     fixture.close().await;
 }
 

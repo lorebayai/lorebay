@@ -26,10 +26,9 @@ use crate::entity::{
 };
 use crate::{
     BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry,
-    JOURNAL_ENTRY_MAX_BYTES, JournalEntry, PurgeClass, Scope, StorageError,
+    JOURNAL_ENTRY_MAX_BYTES, JOURNAL_TIMEOUT, JournalEntry, PurgeClass, Scope, StorageError,
 };
 
-const JOURNAL_TIMEOUT: Duration = Duration::from_secs(5);
 const JOURNAL_BATCH: u64 = 100;
 const MARK_LAG: Duration = Duration::from_secs(2);
 const MARK_MAX_AGE: Duration = Duration::from_secs(41 * 24 * 60 * 60);

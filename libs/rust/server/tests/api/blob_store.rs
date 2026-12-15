@@ -1,5 +1,6 @@
 use std::fmt::Debug;
 use std::fs::{self, OpenOptions};
+use std::future::pending;
 use std::io::Error;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -7,18 +8,26 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
+use axum::Router;
 use axum::body::Bytes;
+use axum::http::{Uri, header};
+use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_server::{Server, ServerCommand, ServerConfig};
 use lorebay_storage::{
-    BlobStore, BlobStoreKind, GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities,
-    KeyProviderError, LocalKeyFile, Location, ObjectKind, PurgeClass, Root, Scope, ScopeKind,
-    StorageError, WrappedKey, default_blob_store, record_bytes,
+    BlobStore, BlobStoreKind, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry,
+    GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities, KeyProviderError,
+    LocalKeyFile, Location, ObjectKind, PurgeClass, Root, S3Config, Scope, ScopeKind, StorageError,
+    WrappedKey, covering_tombstones, default_blob_store, erase, journal_entry, purge_functions,
+    record_bytes,
 };
+use lorebay_testkit::object_store::{LockMode, TestObjectStore, object_store};
 use sea_orm::prelude::DateTimeUtc;
-use sea_orm::sea_query::{Expr, Query};
-use sea_orm::{ConnectionTrait, DatabaseConnection};
+use sea_orm::sea_query::{Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbErr, DeriveIden};
+use tokio::net::TcpListener;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use tracing::field::{Field, Visit};
@@ -29,8 +38,11 @@ use tracing_subscriber::layer::{Context, SubscriberExt};
 use uuid::Uuid;
 
 use crate::auth_boundary::{mounted_body, mounted_request, stored_content};
-use crate::helpers::Fixture;
+use crate::helpers::{Fixture, public_listener};
 use crate::listeners::{configure, serve};
+
+const JOURNAL_GUARD: Duration = Duration::from_secs(8);
+const JOURNAL_LOCK_XML: &str = "<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>42</Days></DefaultRetention></Rule></ObjectLockConfiguration>";
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const JOB_TIMEOUT: Duration = Duration::from_secs(15);
@@ -312,4 +324,205 @@ impl KeyProvider for UnavailableKeys {
     ) -> BoxFuture<'a, Result<WrappedKey, KeyProviderError>> {
         self.inner.wrap(context, key)
     }
+}
+
+#[tokio::test]
+async fn server_refuses_timed_out_journal_at_start() {
+    for (step, expected) in [
+        (JournalStep::Lock, "Object Lock check timed out"),
+        (JournalStep::Listing, "journal listing timed out"),
+    ] {
+        let mut fixture = Fixture::new().await;
+        let (config, stalled, service) = journal_endpoint(step).await;
+        fixture.config.storage.blob_store = BlobStoreKind::S3;
+        fixture.config.storage.s3 = config;
+        configure(&mut fixture.config);
+        let (dispatch, mut listening) = public_listener();
+        let mut starting = Box::pin(
+            Server::builder(fixture.config.clone())
+                .command(ServerCommand::Serve)
+                .run()
+                .with_subscriber(dispatch),
+        );
+        tokio::select! {
+            _ = stalled.notified() => {},
+            result = &mut starting => panic!("start finished before the held call: {result:?}"),
+            _ = sleep(crate::STARTUP_TIMEOUT) => panic!("journal call did not arrive"),
+        }
+        let error = timeout(JOURNAL_GUARD, starting).await.unwrap().unwrap_err();
+        assert!(format!("{error:#}").contains(expected), "{error:#}");
+        assert!(listening.try_recv().is_err());
+        service.abort();
+        let _ = service.await;
+        fixture.close().await;
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum JournalStep {
+    Listing,
+    Lock,
+}
+
+async fn journal_endpoint(step: JournalStep) -> (S3Config, Arc<Notify>, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = S3Config::builder()
+        .bucket("objects")
+        .journal_bucket("journal")
+        .endpoint(format!("http://{}", listener.local_addr().unwrap()))
+        .region("us-east-1")
+        .access_key_id("fake-access-key".to_owned())
+        .secret_access_key("fake-secret-key".to_owned())
+        .build();
+    let stalled = Arc::new(Notify::new());
+    let observed = stalled.clone();
+    let router = Router::new().fallback(move |uri: Uri| {
+        let observed = observed.clone();
+        async move {
+            if matches!(step, JournalStep::Listing)
+                && uri
+                    .query()
+                    .is_some_and(|query| query.contains("object-lock"))
+            {
+                return (
+                    [(header::CONTENT_TYPE, "application/xml")],
+                    JOURNAL_LOCK_XML,
+                )
+                    .into_response();
+            }
+            observed.notify_one();
+            pending::<Response>().await
+        }
+    });
+    let service = tokio::spawn(async move {
+        axum::serve(listener, router).await.unwrap();
+    });
+    (config, stalled, service)
+}
+
+#[tokio::test]
+async fn server_reapplies_erasure_journal_at_start() {
+    let mut fixture = Fixture::new().await;
+    let service = object_store().await.unwrap();
+    let journal = service
+        .locked_bucket(LockMode::Compliance, 42)
+        .await
+        .unwrap();
+    fixture.config.storage.blob_store = BlobStoreKind::S3;
+    fixture.config.storage.s3 = object_journal(&service, &journal);
+    drop(
+        Server::builder(fixture.config.clone())
+            .build()
+            .await
+            .unwrap(),
+    );
+    let database = connect_fixture_database(&fixture).await;
+    let store = default_blob_store(&fixture.config.storage).await.unwrap();
+    let scope = Scope::builder()
+        .kind(ScopeKind::Tenant)
+        .id(Uuid::now_v7())
+        .build();
+    let record = journal_and_lose(&database, store.as_ref(), scope).await;
+    let now = database_now(database.connection()).await;
+    for age in [41 * DAY + Duration::from_secs(60), 40 * DAY] {
+        set_journal_mark(&database, now - age).await;
+        let starting = Server::builder(fixture.config.clone()).build().await;
+        if age > 41 * DAY {
+            let error = starting.unwrap_err();
+            assert!(
+                format!("{error:#}").contains("more than 41 days old"),
+                "{error:#}"
+            );
+        } else {
+            drop(starting.unwrap());
+            let restored = covering_tombstones(database.connection(), &[scope])
+                .await
+                .unwrap();
+            assert_eq!(
+                restored.iter().map(|row| row.id).collect::<Vec<_>>(),
+                record.tombstone_ids
+            );
+        }
+    }
+    database.connection().clone().close().await.unwrap();
+    fixture.close().await;
+}
+
+#[derive(Clone, Copy, DeriveIden)]
+enum JournalState {
+    ErasureEntries,
+    ErasureJournalMark,
+    ErasureTombstones,
+    Id,
+    Mark,
+    PurgeRows,
+    ScopeKeys,
+}
+
+fn object_journal(service: &TestObjectStore, journal: &str) -> S3Config {
+    S3Config::builder()
+        .bucket(service.bucket().to_owned())
+        .journal_bucket(journal.to_owned())
+        .endpoint(service.endpoint().to_owned())
+        .region(service.region().to_owned())
+        .access_key_id(service.access_key_id().to_owned())
+        .secret_access_key(service.secret_access_key().to_owned())
+        .build()
+}
+
+async fn set_journal_mark(database: &Database, mark: SystemTime) {
+    database
+        .write(async |tx| {
+            tx.execute(
+                Query::update()
+                    .table(JournalState::ErasureJournalMark)
+                    .value(JournalState::Mark, DateTimeUtc::from(mark))
+                    .and_where(Expr::col(JournalState::Id).eq(true)),
+            )
+            .await?;
+            Ok::<_, DbErr>(())
+        })
+        .await
+        .unwrap();
+}
+
+async fn journal_and_lose(
+    database: &Database,
+    store: &dyn BlobStore,
+    scope: Scope,
+) -> ErasureRecord {
+    let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
+    let erasure = Erasure {
+        scope,
+        tenant_id: Some(scope.id),
+        space_id: None,
+        cause: ErasureCause::Deletion,
+        class: PurgeClass::Day,
+    };
+    let record = database
+        .write(async |tx| erase(tx, &registry, &[erasure], &ErasureParts::new()).await)
+        .await
+        .unwrap();
+    journal_entry(database, store, &record).await.unwrap();
+    database
+        .write(async |tx| {
+            for table in [
+                JournalState::PurgeRows,
+                JournalState::ErasureTombstones,
+                JournalState::ErasureEntries,
+                JournalState::ScopeKeys,
+            ] {
+                tx.execute(Query::delete().from_table(table)).await?;
+            }
+            Ok::<_, DbErr>(())
+        })
+        .await
+        .unwrap();
+    assert!(
+        covering_tombstones(database.connection(), &[scope])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    record
 }

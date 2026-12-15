@@ -403,8 +403,7 @@ impl ServerBuilder {
         let bases = resolve_bases(&self.config.bases)?;
         check_public_routes(&self.routes, &bases)?;
         check_problem_codes(&self.problem_codes)?;
-        let consumer_jobs = self.register_consumers()?;
-        self.jobs.extend(consumer_jobs);
+        self.build_initial_jobs()?;
         let types = TypeRegistry::new([core_types(), take(&mut self.notification_types)].concat())
             .map_err(ServerError::NotificationType)?;
         let erasure = ErasureRegistry::new(
@@ -594,6 +593,21 @@ impl ServerBuilder {
         Ok(())
     }
 
+    fn build_initial_jobs(&mut self) -> Result<()> {
+        let consumer_jobs = self.register_consumers()?;
+        let clock = self
+            .parts
+            .get::<Arc<dyn Clock>>()
+            .context("missing Clock")?;
+        self.jobs = [
+            oss_jobs(&self.config, clock),
+            take(&mut self.jobs),
+            consumer_jobs,
+        ]
+        .concat();
+        check_server_jobs(&self.jobs)
+    }
+
     fn build_jobs(
         &mut self,
         blobs: &Arc<dyn BlobStore>,
@@ -604,14 +618,13 @@ impl ServerBuilder {
             .parts
             .get::<Arc<dyn Clock>>()
             .context("missing Clock")?;
-        let jobs = [
-            oss_jobs(&self.config, blobs.clone(), erasure.clone(), root, clock),
-            take(&mut self.jobs),
-        ]
-        .concat();
-        check_server_jobs(&jobs)?;
-        self.jobs = jobs;
-        Ok(())
+        self.jobs.extend(lorebay_storage::jobs(
+            blobs.clone(),
+            erasure.clone(),
+            root,
+            clock,
+        ));
+        check_server_jobs(&self.jobs)
     }
 
     fn check_users_file_wiring(&self) -> Result<()> {

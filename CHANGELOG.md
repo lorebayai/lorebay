@@ -848,6 +848,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
+- Startup bounds each erasure-journal network call at five seconds and names
+  a timed-out step. Lock-check timeouts log the journal bucket and step.
+  Duplicate job or lease keys among known jobs are refused before creating
+  the data directory or running migrations; collisions with the purge job or
+  orphan scan are checked after the store opens.
 - Inline UTF-8 uploads of up to 1 MiB accept JSON that escapes every byte,
   and downloads preserve those bytes. Local file reads, listings and deletes
   stay inside the storage directory, and reads refuse special files promptly.
@@ -938,6 +943,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-storage` bounds journal lock checks, page requests and
+  entry reads, including response bodies, at five seconds each.
+  `lorebay-server` refuses duplicate job or lease keys among known jobs before
+  directory or database setup; collisions with the purge job or orphan scan
+  are checked after the store opens.
 - **Breaking:** `lorebay-storage` reads, listings and deletes follow no
   symbolic link below `storage.path`, including staged-upload cleanup.
   Reads refuse nonregular files with `NotFound` without waiting; deleting

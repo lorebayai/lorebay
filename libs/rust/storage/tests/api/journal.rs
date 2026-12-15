@@ -1,8 +1,10 @@
+use std::future::pending;
 use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
 
+use anyhow::bail;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use lorebay_database::Database;
@@ -16,7 +18,11 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, QueryResult};
 use serde_json::{Value, json};
-use tokio::time::sleep;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
+use tokio::time::{sleep, timeout};
 use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
 use wiremock::matchers::{body_bytes, header, method, path};
@@ -25,7 +31,10 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use crate::erasure::support::{
     Fixture, ObservedStore, Records, count, database_now, lose_entry, mark, scope, set_mark, until,
 };
-use crate::helpers::{LogCapture, chain, journal_store, version_scopes};
+use crate::helpers::{LogCapture, TIMEOUT, chain, journal_store, version_scopes};
+
+const JOURNAL_GUARD: Duration = Duration::from_secs(8);
+const JOURNAL_LOCK_XML: &str = "<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled><Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>42</Days></DefaultRetention></Rule></ObjectLockConfiguration>";
 
 const PURGE_DELAY: Duration = Duration::from_secs(3);
 const MARK_LAG: Duration = Duration::from_secs(2);
@@ -297,6 +306,7 @@ async fn append_journal_retries_conflicts_before_confirming_entry() {
 
 #[tokio::test]
 async fn journal_connect_refuses_failed_lock_check() {
+    assert_lock_check_timeout().await.unwrap();
     let server = MockServer::start().await;
     let config = fake_journal_config(&server);
     for (status, code) in [
@@ -835,4 +845,95 @@ async fn journal_service() -> TestObjectStore {
     let service = object_store().await.unwrap();
     eprintln!("S3 test service acquired after {:?}", started.elapsed());
     service
+}
+
+#[tokio::test]
+async fn reapply_journal_refuses_timed_out_reads() {
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
+    let (config, stalled, server) = stalled_journal(JournalStall::Listing).await;
+    let store = S3BlobStore::connect(&config).await.unwrap();
+    let mut replay = Box::pin(reapply_journal(
+        &fixture.db.runtime,
+        &store,
+        &fixture.registry,
+    ));
+    tokio::select! {
+        _ = stalled.notified() => {},
+        result = &mut replay => panic!("replay finished before the held call: {result:?}"),
+        _ = sleep(TIMEOUT) => panic!("journal call did not arrive"),
+    }
+    let error = timeout(JOURNAL_GUARD, replay).await.unwrap().unwrap_err();
+    assert!(
+        format!("{error:#}").contains("journal listing timed out"),
+        "{error:#}"
+    );
+    server.abort();
+    let _ = server.await;
+    fixture.db.close().await;
+}
+
+#[derive(Clone, Copy, Debug)]
+enum JournalStall {
+    Listing,
+    Lock,
+}
+
+async fn stalled_journal(step: JournalStall) -> (S3Config, Arc<Notify>, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = S3Config::builder()
+        .bucket("objects")
+        .journal_bucket("journal")
+        .endpoint(format!("http://{}", listener.local_addr().unwrap()))
+        .region("us-east-1")
+        .access_key_id("fake-access-key".to_owned())
+        .secret_access_key("fake-secret-key".to_owned())
+        .build();
+    let stalled = Arc::new(Notify::new());
+    let observed = stalled.clone();
+    let server = tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(socket.read_u8().await.unwrap());
+            }
+            if matches!(step, JournalStall::Listing)
+                && String::from_utf8_lossy(&head).contains("object-lock")
+            {
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{JOURNAL_LOCK_XML}",
+                    JOURNAL_LOCK_XML.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            } else {
+                observed.notify_one();
+                pending::<()>().await;
+            }
+        }
+    });
+    (config, stalled, server)
+}
+
+async fn assert_lock_check_timeout() -> anyhow::Result<()> {
+    let (config, stalled, server) = stalled_journal(JournalStall::Lock).await;
+    let capture = LogCapture::new();
+    let connecting = S3BlobStore::connect(&config).with_subscriber(capture.dispatch.clone());
+    tokio::pin!(connecting);
+    tokio::select! {
+        _ = stalled.notified() => {},
+        result = &mut connecting => bail!("connect finished before the held call: {:?}", result.err()),
+        _ = sleep(TIMEOUT) => bail!("lock check did not arrive"),
+    }
+    let error = timeout(JOURNAL_GUARD, connecting).await?.err().unwrap();
+    let expected = "Object Lock check timed out";
+    assert!(format!("{error:#}").contains(expected), "{error:#}");
+    let logs = capture.text();
+    assert_eq!(logs.matches("ERROR").count(), 1, "{logs}");
+    assert!(
+        logs.contains("bucket=journal") && logs.contains(expected),
+        "{logs}"
+    );
+    server.abort();
+    let _ = server.await;
+    Ok(())
 }

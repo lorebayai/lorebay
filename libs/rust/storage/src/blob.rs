@@ -1,7 +1,7 @@
 use std::mem;
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use bytes::{Bytes, BytesMut};
 use futures_util::TryStreamExt;
@@ -14,6 +14,7 @@ use crate::local::LocalBlobStore;
 use crate::{BlobStoreKind, Config, Root, S3BlobStore, StorageError};
 
 pub(crate) const LIST_PAGE_LIMIT: i32 = 1_000;
+pub(crate) const JOURNAL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The most bytes `write` holds in memory: one part of a multipart write.
 pub const PART_LEN: usize = 8 * 1024 * 1024;
