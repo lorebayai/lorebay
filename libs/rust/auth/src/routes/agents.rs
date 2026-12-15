@@ -584,7 +584,7 @@ pub(crate) async fn join(
     Ok((status, Json(answer.into())))
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/ok",operation_id="ok_agent",extensions(("x-internal" = json!(true))),params(("namespace"=String,Path),("agent"=String,Path)),request_body=JoinDecision,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=AdmissionResponse),(status=403,description="caller.browser_only",body=ProblemDocument)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/ok",operation_id="ok_agent",extensions(("x-internal" = json!(true))),params(("namespace"=String,Path),("agent"=String,Path)),request_body=JoinDecision,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=409,description="request.already_withdrawn",body=ProblemDocument,content_type="application/problem+json"),(status=200,body=AdmissionResponse),(status=403,description="caller.browser_only",body=ProblemDocument)))]
 pub(crate) async fn approve(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -605,7 +605,7 @@ pub(crate) async fn approve(
         (status = 200, body = DeclinedAgentResponse),
         (status = 403, description = "caller.person_only or access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "agent.not_waiting", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "agent.not_waiting; request.already_withdrawn", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
     ),
 )]

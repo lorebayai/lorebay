@@ -1201,6 +1201,7 @@ pub enum WriteOperation {
     StartTask,
     SubmitPersonRequest,
     WithdrawPersonRequest,
+    WithdrawRequest,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

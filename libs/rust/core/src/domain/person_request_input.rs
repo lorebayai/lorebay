@@ -132,6 +132,8 @@ impl PersonRequestRejection {
 pub enum PersonRequestError {
     #[error(transparent)]
     Access(#[from] SpaceAccessError),
+    #[error("Request is already decided")]
+    AlreadyDecided,
     #[error("More than one space has a request with this key. Open it by space or request ID.")]
     AmbiguousKey,
     #[error(transparent)]
@@ -154,6 +156,8 @@ pub enum PersonRequestError {
     InvalidFilter,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
+    #[error("Select one of this request's open proposals.")]
+    InvalidProposal,
     #[error("Provide a reason of 1 to 2000 characters without NUL bytes.")]
     InvalidReason,
     #[error("Provide a positive revision.")]
@@ -172,11 +176,16 @@ pub enum PersonRequestError {
     RevisionChanged,
     #[error(transparent)]
     Task(#[from] TaskAccessError),
+    #[error("{0}")]
+    Withdrawn(String),
 }
 
 impl PersonRequestError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::AlreadyDecided => "request.already_decided",
+            Self::InvalidProposal => "validation.failed",
+            Self::Withdrawn(_) => "request.already_withdrawn",
             Self::AmbiguousKey => "request.invalid_query",
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),

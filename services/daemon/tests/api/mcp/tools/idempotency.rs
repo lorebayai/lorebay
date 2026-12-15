@@ -68,9 +68,22 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
         let page = call(&server, &agent, tool, json!({"space_id":server.space_id()})).await;
         assert_eq!(page["items"].as_array().unwrap().len(), 1);
     }
+    assert_withdraw_replay(&server, &agent, &request).await;
     let outline = tasks::outline(&server, &person, task["key"].as_str().unwrap()).await;
     assert_eq!(outline.as_array().unwrap().len(), 1);
     server.stop().await;
+}
+
+async fn assert_withdraw_replay(server: &Server, agent: &Value, request: &Value) {
+    let withdrawn = resend(
+        server,
+        agent,
+        "withdraw_request",
+        json!({"request_id":request["id"]}),
+    )
+    .await;
+    assert_eq!(withdrawn["outcome"], "done");
+    assert_eq!(withdrawn["status"], "withdrawn");
 }
 
 #[tokio::test]
@@ -154,7 +167,12 @@ async fn write_tools_answer_repeat_only_to_agent_that_may_still_write() {
         second["task_id"], task["task_id"],
         "another agent's key is its own"
     );
+    let asking_task = tasks::create(&server, &renewed, tasks::SPACE, "Viewer request").await;
+    let mut proposal = person_requests::creation("Viewer withdrawal");
+    proposal["task_id"] = asking_task["task_id"].clone();
+    let request = call(&server, &renewed, "create_request", proposal).await;
     tasks::space_member(&server, &person, Method::PATCH, "viewer").await;
+    assert_withdraw_replay(&server, &renewed, &request).await;
     assert_eq!(
         call_error(&server, &renewed, "create_task", arguments).await["code"],
         "access.role_not_allowed"

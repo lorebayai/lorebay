@@ -608,7 +608,14 @@ async fn projection_context(
     if spaces.len() != space_ids.len() {
         return Err(anyhow::anyhow!("Space has no current identity").into());
     }
-    let roles = space_roles(handle, caller, &space_ids).await?;
+    let roles = if rows
+        .iter()
+        .all(|row| super::person_request_withdraw::asking_join(caller, row))
+    {
+        space_ids.iter().map(|id| (*id, None)).collect()
+    } else {
+        space_roles(handle, caller, &space_ids).await?
+    };
     let tasks = request_task_refs(handle, rows).await?;
     Ok((spaces, roles, tasks))
 }

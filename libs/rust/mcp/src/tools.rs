@@ -65,6 +65,7 @@ pub(super) async fn call(
         }
         ToolName::ListPersonRequests => knowledge::person_requests(state, caller, &arguments).await,
         ToolName::RevisePersonRequest => return knowledge::revise(state, caller, &arguments).await,
+        ToolName::WithdrawRequest => return knowledge::withdraw(state, caller, &arguments).await,
         ToolName::GetPersonRequest => {
             return knowledge::person_request(state, caller, &arguments).await;
         }

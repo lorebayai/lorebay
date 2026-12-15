@@ -176,7 +176,9 @@ async fn agent_namespace_boundary(
         .as_ref()
         .ok_or(PersonCallerError::PersonRequired)?;
     connection.agent = selected.agent.clone();
-    require_agent_work_space(state, &selected).await?;
+    if !route.as_str().ends_with("/requests/{request}/withdraw") {
+        require_agent_work_space(state, &selected).await?;
+    }
     Ok(VerifiedCaller::Agent(connection))
 }
 

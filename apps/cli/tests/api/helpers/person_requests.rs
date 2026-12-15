@@ -427,23 +427,6 @@ pub async fn propose_rollback(server: &Server, space: &str, target: &str) -> (Va
     (prior, person_request)
 }
 
-pub async fn assert_withdrawn_request(
-    server: &Server,
-    space: &str,
-    key: &str,
-    person_request: &Value,
-) {
-    let shown = server
-        .run(&["request", "show", key, "--space", space])
-        .await;
-    assert_person_request_fields(&shown, person_request, "guide.md");
-    assert!(
-        String::from_utf8(shown.stdout)
-            .unwrap()
-            .contains("Rejection reason: Superseded\\n\\t\\u{1b}[31m\n")
-    );
-}
-
 pub async fn assert_human_request_creation(server: &Server, space: &str, content: &str) {
     let created = server
         .run(&[

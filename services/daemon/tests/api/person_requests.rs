@@ -1109,25 +1109,108 @@ async fn assert_invalid_decline_requests(server: &Server, owner: &Value, decline
 }
 
 #[tokio::test]
-async fn reject_person_request_withdraws_own_partys_person_request() {
+async fn withdraw_request_withdraws_own_request_once() {
     let (server, owner) = setup().await;
     space_member(&server, &owner, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
-    submit(&server, &bob, creation("Person guide")).await;
+    let person = submit(&server, &bob, creation("Person guide")).await;
+    let hidden_id = person["id"].as_str().unwrap().to_owned();
     let agent = authorize_for(&server, &bob, "Writer").await;
     let task = create_task(&server, &agent, "team", "Work").await;
-    submit_from_task(&server, &agent, &task).await;
-    for key in [request_key(1), request_key(2)] {
-        assert_eq!(
-            reject(&server, &bob, &key).await["proposals"][0]["status"],
-            "rejected"
-        );
-        assert_eq!(read(&server, &agent, &key).await["decided_by"], "bob");
+    let asked = submit_from_task(&server, &agent, &task).await;
+    assert_problem(
+        request(
+            &server,
+            &agent,
+            Method::POST,
+            &format!(
+                "{}/withdraw",
+                by_key("00000000-0000-7000-8000-000000000001")
+            ),
+            json!({}),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    for (caller, parent) in [(&bob, person), (&agent, asked)] {
+        assert_whole_withdrawal(&server, &owner, caller, &parent).await;
     }
+    space_member(&server, &owner, Method::DELETE, "contributor").await;
+    assert_problem(
+        request(
+            &server,
+            &bob,
+            Method::POST,
+            &format!("/v1/namespaces/team/requests/{hidden_id}/withdraw"),
+            json!({}),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     assert_eq!(
         list_page(&server, &owner, &knowledge_path(), &[]).await["items"],
         json!([])
     );
+}
+
+async fn assert_whole_withdrawal(server: &Server, owner: &Value, caller: &Value, parent: &Value) {
+    let key = parent["key"].as_str().unwrap();
+    let path = format!("{}/withdraw", by_key(key));
+    assert_problem(
+        request(server, owner, Method::POST, &path, json!({})).await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    let invalid = json!({"proposal":"invalid"});
+    assert_problem(
+        request(server, caller, Method::POST, &path, invalid).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let (first, _) = idempotency::replay(
+        server,
+        caller,
+        (Method::POST, &path),
+        (
+            json!({}),
+            Some(json!({"proposal": parent["proposals"][0]["id"]})),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(first["outcome"], "done");
+    assert_eq!(first["status"], "withdrawn");
+    assert_eq!(first["proposals"][0]["status"], "withdrawn");
+    let id = first["id"].as_str().unwrap();
+    let path = format!("/v1/namespaces/team/requests/{id}/withdraw");
+    let (namespace, _) = idempotency::replay(
+        server,
+        caller,
+        (Method::POST, &path),
+        (json!({}), None),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(namespace, first);
+    assert_problem(
+        request(
+            server,
+            owner,
+            Method::POST,
+            &format!("{}/approve", proposal_path(server, key).await),
+            json!({"revision":1}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "request.already_withdrawn",
+    )
+    .await;
 }
 
 #[tokio::test]

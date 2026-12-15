@@ -11,6 +11,14 @@ use super::{Ledger, record, text};
 // Audited against auth::routes, audit::routes, web_api::routes and file_routes.
 // The dynamic OpenAPI gate below catches documented additions missing from this table.
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/requests/{request}/withdraw",
+    ),
     ("DELETE", "/v1/namespaces/{namespace}/people/{person}"),
     (
         "DELETE",

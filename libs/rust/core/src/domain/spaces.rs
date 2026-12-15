@@ -736,6 +736,15 @@ pub async fn authorize_repeat(
     state
         .run_read(caller, operation, target, async |handle| {
             let roles = repeat_roles(caller, operation)?;
+            if operation == WriteOperation::WithdrawRequest
+                && let CallTarget::Object(crate::TargetKind::Request, id) = target
+            {
+                return super::person_request_withdraw::authorize_withdrawal_repeat(
+                    handle, caller, id,
+                )
+                .await
+                .map_err(SpaceError::from);
+            }
             if matches!(
                 operation,
                 WriteOperation::OkAgent | WriteOperation::DeclineAgent
@@ -1066,6 +1075,7 @@ fn repeat_roles(
             caller.agent()?;
             Ok(WRITE_ROLES)
         }
+        WriteOperation::WithdrawRequest => Ok(READ_ROLES),
         _ => Ok(WRITE_ROLES),
     }
 }

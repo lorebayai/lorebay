@@ -72,6 +72,7 @@ impl AgentMembershipError {
     /// A shared agent-join refusal; storage errors remain with the Host's mapper.
     pub fn problem(&self) -> Option<Problem> {
         match self {
+            Self::Withdrawn(detail) => Some(withdrawn_request(detail)),
             Self::Caller(error) => Some(error.problem()),
             Self::Space(error) => error.problem(),
             Self::NotFound => Some(refusal(
@@ -169,4 +170,14 @@ fn refusal(
         })
         .detail(detail)
         .build()
+}
+
+fn withdrawn_request(detail: &str) -> Problem {
+    refusal(
+        "request.already_withdrawn",
+        409,
+        "Already withdrawn",
+        1,
+        detail.to_owned(),
+    )
 }

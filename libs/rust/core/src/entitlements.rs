@@ -404,6 +404,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ReleaseTask
         | WriteOperation::RemoveMember
         | WriteOperation::RemovePerson
+        | WriteOperation::WithdrawRequest
         | WriteOperation::RevisePersonRequest
         | WriteOperation::RollBackKnowledgeEntry
         | WriteOperation::StartTask

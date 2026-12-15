@@ -93,8 +93,8 @@ Host approvals remain independent, and one person cannot give two OKs.
 `ServerWords` replaces or suppresses six Host instruction places.
 `create_space_for_agent` makes the sponsor Owner and admits the named agent;
 `remove_agent_for_sponsor` requires `manage_agents` when naming a sponsor.
+`withdraw_person_request` takes a request target and optional proposal ID.
 `LibraryState::permissions` reads the Host's hook in an existing transaction.
-
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
 and `moon run root:crate-layers`, `libs/rust/core:integration` or
 `:integration-postgres` (Docker), and `moon run root:generate-entities-core`.

@@ -31,6 +31,7 @@ pub(crate) enum ToolName {
     RevisePersonRequest,
     UpdateTask,
     UploadAgentFile,
+    WithdrawRequest,
 }
 
 impl ToolName {
@@ -52,6 +53,7 @@ impl ToolName {
             Self::RevisePersonRequest => "revise_request",
             Self::UpdateTask => "update_task",
             Self::UploadAgentFile => "upload_file",
+            Self::WithdrawRequest => "withdraw_request",
         }
     }
 }
@@ -110,6 +112,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         knowledge::list_person_requests(),
         knowledge::get_person_request(),
         knowledge::revise_person_request(),
+        knowledge::withdraw_request(),
     ]
 }
 

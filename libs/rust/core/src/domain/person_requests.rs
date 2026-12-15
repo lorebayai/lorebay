@@ -155,6 +155,45 @@ pub async fn read_person_request_by_id(
         .await
 }
 
+/// Reads a withdrawal replay with the caller's current request access.
+pub async fn read_person_request_after_withdrawal(
+    state: &LibraryState,
+    caller: &Caller,
+    request_id: &str,
+) -> Result<PersonRequest, PersonRequestError> {
+    state
+        .run_read(
+            caller,
+            WriteOperation::WithdrawRequest,
+            CallTarget::Object(TargetKind::Request, request_id),
+            async |handle| {
+                if let Some(row) = PersonRequestRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_id(request_id)
+                    .await?
+                    && row.status == "withdrawn"
+                    && super::person_request_withdraw::asking_join(caller, &row)
+                {
+                    let space = row.space_id.to_string();
+                    super::person_request_withdraw::check_join_withdrawal_access(
+                        OperationAccess::Read(handle),
+                        caller,
+                        &row,
+                    )
+                    .await?;
+                    return person_request_result(caller, handle, &space, ItemRef::Id(request_id))
+                        .await;
+                }
+                read_request_in_tenant(handle, caller, request_id)
+                    .await
+                    .map(|(request, _)| request)
+            },
+        )
+        .await
+        .map_err(unknown_request)
+}
+
 /// Reads a proposal's actual parent for callers retaining the child identity, including idempotent submissions.
 pub async fn read_person_request_by_proposal_id(
     state: &LibraryState,

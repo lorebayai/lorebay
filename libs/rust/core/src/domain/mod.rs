@@ -25,6 +25,7 @@ pub use person_request_apply::*;
 pub use person_request_input::*;
 pub use person_request_list::*;
 pub use person_request_revise::*;
+pub use person_request_withdraw::*;
 pub use person_requests::*;
 pub use request_arrivals::*;
 pub use space_access::{
@@ -182,6 +183,7 @@ mod person_request_apply;
 mod person_request_input;
 mod person_request_list;
 mod person_request_revise;
+mod person_request_withdraw;
 mod person_requests;
 mod request_arrivals;
 pub(crate) mod request_routing;

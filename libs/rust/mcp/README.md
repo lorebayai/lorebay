@@ -24,6 +24,9 @@ The request card uses `Lorebay` as its display name. Request tools and the
 card distinguish the parent request from its children. `create_request`
 returns the child IDs submitted by that call; task calls append to their
 open parent. `revise_request` requires both `request_id` and `proposal_id`.
+`withdraw_request` takes `request_id` and optional `proposal_id`; only the
+asker can withdraw, returning `outcome: done` and the resulting request.
+Whole withdrawal repeats unchanged; keyed proposal withdrawal replays.
 Replayed calls keep their selected child identity even when more proposals
 have joined the parent. When a request is passed on, the asking agent's next
 tool response includes an `arrived.items` handoff with its stable assignment

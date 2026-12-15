@@ -58,6 +58,12 @@ pub(crate) const REQUEST_ALREADY_DECIDED: ErrorCode = ErrorCode {
     title: "Already decided",
     exit_code: 1,
 };
+pub(crate) const REQUEST_ALREADY_WITHDRAWN: ErrorCode = ErrorCode {
+    code: "request.already_withdrawn",
+    status: 409,
+    title: "Already withdrawn",
+    exit_code: 1,
+};
 pub(crate) const SPACE_LAST_OWNER: ErrorCode = ErrorCode {
     code: "space.last_owner",
     status: 409,
@@ -377,6 +383,15 @@ impl From<PersonRequestError> for ApiProblem {
             }
             PersonRequestError::Access(error) => error.into(),
             PersonRequestError::Caller(error) => error.into(),
+            PersonRequestError::AlreadyDecided => {
+                Self::new(REQUEST_ALREADY_DECIDED, error.to_string())
+            }
+            PersonRequestError::Withdrawn(_) => {
+                Self::new(REQUEST_ALREADY_WITHDRAWN, error.to_string())
+            }
+            PersonRequestError::InvalidProposal => {
+                Self::invalid("proposal", "invalid", error.to_string())
+            }
             PersonRequestError::Decided => Self::new(REQUEST_ALREADY_DECIDED, error.to_string()),
             PersonRequestError::Input(error) => error.into(),
             PersonRequestError::InvalidCursor => invalid_cursor().into(),
