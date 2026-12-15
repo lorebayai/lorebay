@@ -270,7 +270,7 @@ async fn pending_join_survives_demotion(fixture: &Fixture, peer: &Caller) -> Res
         })
         .await?;
     cancel_pending_join(fixture, &pending).await?;
-    removed_canceled_join(fixture).await?;
+    removed_join_requests_refuse_access(fixture).await?;
     change_space_member_role(state, &bob, SPACE, "alice", SpaceRole::Viewer).await?;
     let (parent, _) = read_person_request_by_id(state, &bob, &request).await?;
     assert_eq!(parent.details.status, PersonRequestStatus::Pending);
@@ -910,19 +910,19 @@ async fn assert_join_hidden(fixture: &Fixture, caller: &Caller, id: &str) {
     }
 }
 
-async fn removed_canceled_join(fixture: &Fixture) -> Result<()> {
+async fn removed_join_requests_refuse_access(fixture: &Fixture) -> Result<()> {
+    let state = &fixture.state;
     let caller = fixture
         .agent_named(&fixture.person, "Removed canceler")
         .await;
     let old = pending_join_id(fixture, &caller).await?;
-    fixture
-        .state
+    state
         .run_write(async |write| {
             withdraw_person_request(write, &caller, PersonRequestTarget::Id(&old), None).await
         })
         .await?;
     let other = create_space_as_owner(
-        &fixture.state,
+        state,
         &fixture.person,
         NewSpace::new("Join refuge".into(), None)?,
     )
@@ -930,43 +930,35 @@ async fn removed_canceled_join(fixture: &Fixture) -> Result<()> {
     fixture.join_agent(&caller, &other.slug).await;
     fixture.join_agent(&caller, SPACE).await;
     let pending = pending_join_id(fixture, &caller).await?;
-    assert_eq!(
-        decide_agent_join(&fixture.state, &fixture.person, &pending, true)
-            .await?
-            .state,
-        "active"
-    );
-    remove_agent(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        caller.agent()?,
-        true,
-    )
-    .await?;
-    assert!(matches!(
-        read_person_request_after_withdrawal(&fixture.state, &caller, &old).await,
-        Err(lorebay_core::PersonRequestError::NotFound)
-    ));
-    assert!(
-        fixture
-            .state
-            .run_write(async |write| {
-                withdraw_person_request(write, &caller, PersonRequestTarget::Id(&old), None).await
-            })
-            .await
-            .is_err_and(|error| matches!(error, lorebay_core::PersonRequestError::NotFound))
-    );
-    assert!(
-        authorize_repeat(
-            &fixture.state,
-            &caller,
-            WriteOperation::WithdrawRequest,
-            CallTarget::Object(TargetKind::Request, &old)
-        )
-        .await
-        .is_err()
-    );
+    remove_agent(state, &fixture.person, SPACE, caller.agent()?, true).await?;
+    let (removed, _) = read_person_request_by_id(state, &fixture.person, &pending).await?;
+    assert_eq!(removed.details.cause.as_deref(), Some("agent_removed"));
+    for id in [&old, &pending] {
+        assert!(matches!(
+            read_person_request_after_withdrawal(state, &caller, id).await,
+            Err(lorebay_core::PersonRequestError::NotFound)
+        ));
+        assert!(matches!(
+            state
+                .run_write(async |write| {
+                    withdraw_person_request(write, &caller, PersonRequestTarget::Id(id), None).await
+                })
+                .await,
+            Err(lorebay_core::PersonRequestError::NotFound)
+        ));
+        assert!(matches!(
+            authorize_repeat(
+                state,
+                &caller,
+                WriteOperation::WithdrawRequest,
+                CallTarget::Object(TargetKind::Request, id)
+            )
+            .await,
+            Err(lorebay_core::SpaceError::Access(
+                lorebay_core::SpaceAccessError::NotFound
+            ))
+        ));
+    }
     Ok(())
 }
 
