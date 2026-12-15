@@ -80,7 +80,7 @@ struct UploadProgress {
         (status = 409, description = "file.part_changed; file.store_ended; file.store_incomplete; file.version_deleted", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "file.larger_than_declared; validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "file.part_misaligned; validation.failed (sent below the received bytes, or malformed Idempotency-Key or Idempotency-Item); idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "file.secret_found; file.scan_unfinished; file.part_misaligned; validation.failed (sent below the received bytes, or malformed Idempotency-Key or Idempotency-Item); idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "request.too_many_uploads (four part uploads already open for the caller)", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "1 second"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),

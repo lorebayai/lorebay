@@ -20,7 +20,8 @@ use lorebay_storage::{
     erase, sealed_len,
 };
 use lorebay_types::Parts;
-use sea_orm::TransactionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, TransactionTrait};
 use tokio::time::{sleep, timeout};
 
 use super::helpers::{
@@ -29,12 +30,38 @@ use super::helpers::{
 };
 use support::{
     FixedClock, LostPart, StoreFixture, StoresRecorded, body, bytes, data, download, erase_scope,
-    listing, put, registry, report, start,
+    listing, put, registry, report, start, start_named,
 };
 
 pub(crate) mod support;
 
 const MIB: usize = 1024 * 1024;
+const SCAN_REFUSALS: &[(&str, &[u8], &str, &str)] = &[
+    (
+        "launch.env",
+        b"one\ntwo\nthree\npassword=secret12".as_slice(),
+        "file.secret_found",
+        "line 4",
+    ),
+    (
+        "launch.pdf",
+        include_bytes!("../fixtures/secret.pdf").as_slice(),
+        "file.secret_found",
+        "page 2",
+    ),
+    (
+        "locked.pdf",
+        include_bytes!("../fixtures/locked.pdf").as_slice(),
+        "file.scan_unfinished",
+        "encrypted",
+    ),
+    (
+        "broken.pdf",
+        b"broken".as_slice(),
+        "file.scan_unfinished",
+        "text layer",
+    ),
+];
 
 #[tokio::test]
 async fn upload_streams_sealed_parts_and_commits() {
@@ -90,6 +117,7 @@ async fn upload_streams_sealed_parts_and_commits() {
             .unwrap();
         let saved = assert_saved_bytes(store, &file, &input).await;
         assert_empty_store(store, &state, &task, &saved).await;
+        assert_scanned_versions(store, &task).await;
     })
     .await;
 }
@@ -170,6 +198,7 @@ async fn upload_refuses_over_cap() {
                 ..Default::default()
             },
         );
+        assert_scan_refusals(store, &state, &task, (&records, &entitlements)).await;
         assert_caps(store, &state, &task, &records, &entitlements).await;
         let before = listing(store, "lorebay/").await;
         let b = start(store, &state, &task, (5 * MIB + 100 * 1024) as u64)
@@ -1256,4 +1285,146 @@ async fn assert_file_read_policy(
         }
     }
     Ok(other)
+}
+
+async fn assert_scan_refusals(
+    store: &StoreFixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    (records, entitlements): (&Records, &StoresRecorded),
+) {
+    let peer = store
+        .fixture
+        .agent_named(&store.fixture.person, "Other uploader")
+        .await;
+    for &(name, bytes, code, place) in SCAN_REFUSALS {
+        let before = listing(store, "lorebay/").await;
+        let file = start_named(store, state, task, name, bytes.len() as u64)
+            .await
+            .unwrap();
+        put(store, task, &file, 0, bytes.to_vec()).await.unwrap();
+        let error = report(store, state, task, &file, bytes.len() as u64)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), code);
+        assert!(error.to_string().contains(place));
+        assert!(!error.to_string().contains("secret12"));
+        assert_eq!(listing(store, "lorebay/").await, before);
+        assert!(
+            store
+                .fixture
+                .read(task)
+                .await
+                .files
+                .iter()
+                .all(|f| f.id != file.id)
+        );
+        let replay = read_started_agent_file(state, &store.fixture.agent, &file.id)
+            .await
+            .unwrap_err();
+        assert_eq!(replay.code(), code);
+        assert_eq!(replay.to_string(), error.to_string());
+        for (caller, expected) in [(&store.fixture.agent, code), (&peer, "file.store_ended")] {
+            let repeat = StoreReport {
+                at: None,
+                store: &file.id,
+                sent: bytes.len() as u64,
+            };
+            let replay = report_agent_file(state, &store.streams, caller, repeat)
+                .await
+                .unwrap_err();
+            assert_eq!(replay.code(), expected);
+            if caller.agent_id() == store.fixture.agent.agent_id() {
+                assert_eq!(replay.to_string(), error.to_string());
+            }
+        }
+    }
+    assert_scan_settlements(records, entitlements);
+}
+
+async fn assert_scanned_versions(store: &StoreFixture, task: &CreatedTask) {
+    let fixture = &store.fixture;
+    for (name, bytes) in [
+        ("notes.txt", b"Clean text".as_slice()),
+        (
+            "image.pdf",
+            include_bytes!("../fixtures/empty.pdf").as_slice(),
+        ),
+    ] {
+        let file = start_named(store, &fixture.state, task, name, bytes.len() as u64)
+            .await
+            .unwrap();
+        put(store, task, &file, 0, bytes.to_vec()).await.unwrap();
+        let saved = report(store, &fixture.state, task, &file, bytes.len() as u64)
+            .await
+            .unwrap();
+        assert!(saved.agent_file.scanned);
+        assert!(
+            read_space_file(&fixture.state, &fixture.person, SPACE, &file.id)
+                .await
+                .unwrap()
+                .file
+                .file
+                .scanned
+        );
+        if name == "notes.txt" {
+            // A historical version was never scanned; no live API can create that state.
+            fixture
+                .database
+                .execute(
+                    &Query::update()
+                        .table(Alias::new("space_agent_file"))
+                        .value(Alias::new("scanned"), false)
+                        .and_where(
+                            Expr::col(Alias::new("id")).eq(file.id.parse::<uuid::Uuid>().unwrap()),
+                        )
+                        .to_owned(),
+                )
+                .await
+                .unwrap();
+            assert!(
+                !read_space_file(&fixture.state, &fixture.person, SPACE, &file.id)
+                    .await
+                    .unwrap()
+                    .file
+                    .file
+                    .scanned
+            );
+            assert!(
+                !fixture
+                    .read(task)
+                    .await
+                    .files
+                    .iter()
+                    .find(|f| f.id == file.id)
+                    .unwrap()
+                    .scanned
+            );
+        }
+    }
+}
+
+fn assert_scan_settlements(records: &Records, entitlements: &StoresRecorded) {
+    assert_eq!(entitlements.settled.lock().unwrap().len(), 4);
+    assert!(
+        entitlements
+            .settled
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(_, size)| size.is_none())
+    );
+    assert_eq!(
+        records
+            .lock()
+            .unwrap()
+            .iter()
+            .flatten()
+            .filter(|r| r.operation == WriteOperation::RefuseAgentFile)
+            .count(),
+        4
+    );
+    entitlements.settled.lock().unwrap().clear();
+    records.lock().unwrap().clear();
+    entitlements.checked.lock().unwrap().clear();
 }

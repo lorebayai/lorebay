@@ -20,6 +20,7 @@ futures-util.workspace = true
 getrandom.workspace = true
 http.workspace = true
 jiff.workspace = true
+lopdf.workspace = true
 lorebay-database.workspace = true
 lorebay-http.workspace = true
 lorebay-jobs.workspace = true
@@ -32,7 +33,7 @@ sea-orm-migration = { workspace = true, features = ["with-chrono", "with-uuid"] 
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
 typed-builder.workspace = true
 unicode-normalization.workspace = true

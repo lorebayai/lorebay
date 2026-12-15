@@ -45,12 +45,12 @@ resolution until Auth finishes profile propagation. Hosts pass the actual
 on `ServerBuilder::migrations`, or call `lorebay_database::migrate` with both
 before operations. The runner owns locking, commit and rollback.
 
-`run_write` runs one operation and forwards ordered records. Handed transactions
-pass records and reservation to `finish_write`; without Core changes, pass empty
-records and `None`. The reservation owns the debit, releasing on drop unless
-committed, including cancellation or rollback. File/task deletions record
-durable bytes rows; storage jobs purge them. Records carry target scope and
-per-object containment; no-ops give none. File rows keep real refs.
+`run_write` forwards ordered records. Handed transactions call `finish_write`
+with records and reservation, or empty records and `None` without Core changes.
+Reservations release on drop unless committed. File/task deletions leave durable
+bytes rows for storage jobs. Agent uploads scan raw UTF-8 and PDF text in memory
+before commit; refusals release reservations and bytes. Office and other kinds
+stay unscanned. Reads return `scanned`, keeping false for historical versions.
 
 People retain historical names after removal; rejoining resets `created_at`.
 Only active usernames are unique in a tenant. Rejoining the same person ID

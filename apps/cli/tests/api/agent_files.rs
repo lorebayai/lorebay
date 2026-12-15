@@ -4,8 +4,8 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use reqwest::StatusCode;
-use serde_json::Value;
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 
@@ -24,6 +24,7 @@ async fn agent_file_download_saves_authenticated_uploaded_bytes() {
     let agent = server.agent("File agent").await;
     let task = task_with_agent_files(server, &space, &agent, "Download file", "Report ready").await;
     let file = &task["files"][0];
+    assert_file_scan_output(server, &space, &agent, &task).await;
     let key = file["key"].as_str().unwrap();
     let anonymous = server
         .client
@@ -315,4 +316,26 @@ async fn assert_download_redirect(proxy: &Proxy, space: &str, key: &str, directo
             .await
             .is_err()
     );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario validates file scan metadata from the daemon."
+)]
+async fn assert_file_scan_output(server: &Server, space: &str, agent: &Value, task: &Value) {
+    let binary = server.json(Method::POST, &format!("{}/tasks/{}/upload", space_path(space), task["task_id"].as_str().unwrap()),
+        json!({"name":"raw.bin","description":"Binary","size":3,"content":"raw","encoding":"utf-8"}), agent["access_token"].as_str()).await;
+    for (file, scanned) in [(&task["files"][0], true), (&binary, false)] {
+        let key = file["key"].as_str().unwrap();
+        let target = format!("team/{space}#{key}");
+        let shown = server.run(&["open", &target, "--json"]).await;
+        assert_success(&shown);
+        assert_eq!(body(&shown)["scanned"], scanned);
+        let human = server.run(&["open", &target]).await;
+        assert_success(&human);
+        assert_eq!(
+            String::from_utf8_lossy(&human.stdout).contains("Not scanned for secrets"),
+            !scanned
+        );
+    }
 }

@@ -19,7 +19,16 @@ async fn download_content_streams_requested_range() {
     let bytes = (0..5 * MIB + 100)
         .map(|i| (i % 251) as u8)
         .collect::<Vec<_>>();
-    let store = register(&server, &agent, &task, bytes.len()).await;
+    let store = registration(
+        &server,
+        &agent,
+        SPACE,
+        task["task_id"].as_str().unwrap(),
+        json!({"name":"report.bin","size":bytes.len(),"description":"Binary ranges"}),
+    )
+    .await;
+    assert_eq!(store.status(), StatusCode::CREATED);
+    let store = store.json::<Value>().await.unwrap();
     assert_eq!(
         part(&server, &agent, &store, 0, bytes[..5 * MIB].to_vec())
             .await
@@ -44,8 +53,9 @@ async fn download_content_streams_requested_range() {
         .unwrap()
         .replace("/upload", "/content");
     assert_ranges(&server, &agent, &url, &bytes).await;
+    let pdf_bytes = include_bytes!("../../../../../libs/rust/core/tests/fixtures/clean.pdf");
     let pdf = registration(&server,&agent,SPACE,task["task_id"].as_str().unwrap(),
-        json!({"name":"report.pdf","size":3,"description":"PDF","content":"PDF","encoding":"utf-8"})).await;
+        json!({"name":"report.pdf","size":pdf_bytes.len(),"description":"PDF","content":BASE64_STANDARD.encode(pdf_bytes),"encoding":"base64"})).await;
     assert_eq!(pdf.status(), StatusCode::CREATED);
     let pdf = pdf.json::<Value>().await.unwrap();
     let url = url.replace(store["id"].as_str().unwrap(), pdf["id"].as_str().unwrap());
@@ -56,7 +66,7 @@ async fn download_content_streams_requested_range() {
         .send()
         .await
         .unwrap();
-    assert_attachment(&response, "application/pdf", 3);
+    assert_attachment(&response, "application/pdf", pdf_bytes.len());
     server.stop().await;
 }
 

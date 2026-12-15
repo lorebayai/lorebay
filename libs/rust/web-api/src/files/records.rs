@@ -59,6 +59,7 @@ pub(crate) struct SpaceFileResponse {
     agent_id: String,
     agent_name: String,
     size: i64,
+    scanned: bool,
     created_at: ApiTime,
     completed_at: ApiTime,
 }
@@ -78,6 +79,7 @@ impl TryFrom<SpaceFileSummary> for SpaceFileResponse {
             agent_id: file.file.agent_id,
             agent_name: file.file.agent_name,
             size: file.file.size,
+            scanned: file.file.scanned,
             created_at: api_time(file.file.created_at)?,
             completed_at: api_time(file.file.completed_at)?,
         })

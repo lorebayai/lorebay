@@ -95,12 +95,25 @@ fn store_columns(table: &mut TableCreateStatement) {
         .col(json_binary_null(SpaceAgentFile::Multipart))
         .col(timestamp_with_time_zone(SpaceAgentFile::ExpiresAt))
         .col(text_null(SpaceAgentFile::EndCode))
+        .col(text_null(SpaceAgentFile::EndDetail))
+        .check((
+            "space_agent_file_end_detail_check",
+            Expr::col(SpaceAgentFile::EndDetail)
+                .is_null()
+                .or(Expr::col(SpaceAgentFile::EndCode)
+                    .is_not_null()
+                    .and(length(SpaceAgentFile::EndDetail).between(1, 500))),
+        ))
         .check((
             "space_agent_file_end_code_check",
             Expr::col(SpaceAgentFile::EndCode)
                 .is_null()
-                .or(Expr::col(SpaceAgentFile::EndCode)
-                    .is_in(["file.larger_than_declared", "file.store_ended"])),
+                .or(Expr::col(SpaceAgentFile::EndCode).is_in([
+                    "file.larger_than_declared",
+                    "file.store_ended",
+                    "file.secret_found",
+                    "file.scan_unfinished",
+                ])),
         ))
         .check((
             "space_agent_file_end_code_refused_at_check",

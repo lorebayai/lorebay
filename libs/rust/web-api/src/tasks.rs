@@ -337,6 +337,7 @@ pub(crate) struct AgentFileResponse {
     #[schema(required = true)]
     text: Option<String>,
     size: i64,
+    scanned: bool,
     created_at: ApiTime,
     completed_at: ApiTime,
 }
@@ -759,6 +760,7 @@ impl TryFrom<AgentFile> for AgentFileResponse {
             .role(file.role)
             .text(file.text)
             .size(file.size)
+            .scanned(file.scanned)
             .created_at(api_time(file.created_at)?)
             .completed_at(api_time(file.completed_at)?)
             .build())

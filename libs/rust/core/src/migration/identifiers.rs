@@ -21,6 +21,7 @@ pub(super) enum SpaceAgentFile {
     CreatedAt,
     DeclaredSize,
     EndCode,
+    EndDetail,
     ExpiresAt,
     FileName,
     Id,

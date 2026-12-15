@@ -35,6 +35,8 @@ pub struct Model {
     pub expires_at: DateTimeWithTimeZone,
     #[sea_orm(column_type = "Text", nullable)]
     pub end_code: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub end_detail: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

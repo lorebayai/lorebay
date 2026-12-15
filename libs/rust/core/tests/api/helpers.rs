@@ -855,7 +855,7 @@ pub fn spawn_completion(
 
 pub fn agent_file_input() -> NewAgentFile {
     NewAgentFile::builder()
-        .file_name(AgentFileName::try_from("report.txt".to_owned()).unwrap())
+        .file_name(AgentFileName::try_from("report.bin".to_owned()).unwrap())
         .summary(AgentFileSummary::try_from("Result".to_owned()).unwrap())
         .build()
 }

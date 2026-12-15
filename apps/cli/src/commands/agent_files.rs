@@ -104,6 +104,9 @@ fn file_output(body: Value) -> Outcome {
         "Completed at",
         display_field(&body, "completed_at"),
     ));
+    if body["scanned"] == Value::Bool(false) {
+        values.push(Field::SingleLine("Scan", "Not scanned for secrets".into()));
+    }
     values.push(Field::Multiline("Text", display_field(&body, "text")));
     Outcome::new(body, Fields::builder().values(values).build())
 }

@@ -1,3 +1,4 @@
+use base64::{Engine, prelude::BASE64_STANDARD};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -59,9 +60,19 @@ async fn upload_record_files(
         ),
     ] {
         for name in names {
-            let response = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(), json!({"name":name,"size":1,"description":"Shared file","content":"x","encoding":"utf-8"})).await;
+            let bytes = if name == "handout.pdf" {
+                include_bytes!("../../../../../libs/rust/core/tests/fixtures/clean.pdf").as_slice()
+            } else {
+                b"x"
+            };
+            let response = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(), json!({"name":name,"size":bytes.len(),"description":"Shared file","content":BASE64_STANDARD.encode(bytes),"encoding":"base64"})).await;
             assert_eq!(response.status(), StatusCode::CREATED);
-            created.push(response.json::<Value>().await.unwrap());
+            let file = response.json::<Value>().await.unwrap();
+            assert_eq!(
+                file["scanned"],
+                matches!(name, "notes.md" | "handout.pdf" | "plain.txt")
+            );
+            created.push(file);
         }
     }
     created
@@ -176,7 +187,7 @@ async fn assert_file_details(
         assert_eq!(detail["task"]["task_id"], first["task_id"]);
         assert_eq!(detail["space"]["slug"], SPACE);
         assert_eq!(detail.get("attached_to"), Some(&Value::Null));
-        assert_eq!(detail["size"], 1);
+        assert_eq!(detail["size"], file["size"]);
         assert_eq!(detail["summary"], "Shared file");
         assert_eq!(
             list_page(
