@@ -43,10 +43,7 @@ pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outc
             space,
             folder,
             page,
-        } => {
-            let space = Space::resolve(store, &space, KNOWLEDGE_GROUP)?;
-            list(&space, page, folder).await
-        }
+        } => list(store, &space, page, folder).await,
         KnowledgeCommand::Restore {
             space,
             entry,
@@ -276,7 +273,13 @@ async fn history(space: &Space, entry: &str, page: Page) -> Result<Outcome> {
     .await
 }
 
-async fn list(space: &Space, page: Page, folder: Option<String>) -> Result<Outcome> {
+async fn list(
+    store: &Store,
+    supplied: &str,
+    page: Page,
+    folder: Option<String>,
+) -> Result<Outcome> {
+    let space = Space::resolve(store, supplied, KNOWLEDGE_GROUP)?;
     let mut command = "knowledge list".to_owned();
     let query = folder
         .into_iter()
