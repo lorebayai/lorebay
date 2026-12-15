@@ -8,11 +8,14 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::Extension;
 use axum::http::HeaderMap;
-use axum::routing::get;
+use axum::routing::{get, post};
 use lorebay_config::{SectionSources, SectionsError};
-use lorebay_http::{ClientIp, ListenerKind, internal_only};
+use lorebay_http::{ClientIp, ListenerKind, ProblemResponse, VALIDATION_FAILED, internal_only};
 use lorebay_jobs::{Job, LeaseBackend, ProcessRole};
-use lorebay_server::{HostRoute, Listener, Server, ServerBuilder, ServerCommand, ServerConfig};
+use lorebay_problem::{PreviewItem, Problem};
+use lorebay_server::{
+    AppState, HostRoute, Listener, Server, ServerBuilder, ServerCommand, ServerConfig,
+};
 use lorebay_types::Surface;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -449,13 +452,13 @@ async fn client_address_header_is_trusted_on_the_internal_listener_alone() {
         HostRoute::builder()
             .listener(listener)
             .path(path)
-            .router(Router::new().route("/address", get(client_address)))
+            .router(reference_host_router())
             .build()
     })
     .collect();
-    let config = fixture.config.clone();
-    let builder = Server::builder(config.clone()).routes(routes);
+    let builder = Server::builder(fixture.config.clone()).routes(routes);
     let (serving, (public, internal, _)) = serve(builder).await;
+    assert_confirmation_preview(public.unwrap(), internal).await;
     let response = request(public.unwrap(), "GET", "/v1/ref/public/address", "").await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
     assert!(
@@ -495,6 +498,50 @@ async fn client_address_header_is_trusted_on_the_internal_listener_alone() {
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+fn reference_host_router() -> Router<AppState> {
+    Router::new()
+        .route("/address", get(client_address))
+        .route("/preview", post(confirmation_preview))
+}
+
+async fn confirmation_preview() -> ProblemResponse {
+    Problem::builder()
+        .code(VALIDATION_FAILED)
+        .detail("Confirm this change.")
+        .preview(Some(vec![
+            PreviewItem::Line("Access ends now.".into()),
+            PreviewItem::Record([("target".into(), json!("T-1"))].into()),
+        ]))
+        .build()
+        .into()
+}
+
+async fn assert_confirmation_preview(public: SocketAddr, internal: SocketAddr) {
+    let response = request(internal, "POST", "/v1/ref/internal/preview", "{}").await;
+    assert!(response.starts_with("HTTP/1.1 422 "), "{response}");
+    let document: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(document["code"], "validation.failed");
+    assert_eq!(document["exit_code"], 2);
+    assert_eq!(
+        document["preview"],
+        json!(["Access ends now.", {"target": "T-1"}]),
+        "a registered host route carries the ordered preview through the shared response"
+    );
+    for (address, path) in [
+        (internal, "/openapi.json"),
+        (public, "/api/v1/openapi.json"),
+    ] {
+        let response = request(address, "GET", path, "").await;
+        let document: Value =
+            serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(
+            document["components"]["schemas"]["ProblemDocument"]["properties"]["preview"]["type"],
+            "array",
+            "clients discover the preview member in each listener's problem schema"
+        );
+    }
 }
 
 async fn client_address(

@@ -1,5 +1,5 @@
-use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, Problem};
-use serde_json::{json, to_value};
+use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PreviewItem, Problem};
+use serde_json::{Result, json, to_value};
 
 const MISSING: ErrorCode = ErrorCode {
     code: "not_found.generic",
@@ -62,4 +62,24 @@ fn problem_document_carries_contract_members() {
         to_value(taken.document(ExitCodes::Include)).unwrap()["suggestion"],
         "team-2"
     );
+    assert_preview_wire_shape(problem).unwrap();
+}
+
+fn assert_preview_wire_shape(mut problem: Problem) -> Result<()> {
+    let items = vec![
+        PreviewItem::Line("Access ends now.".into()),
+        PreviewItem::Record([("target".into(), json!("T-1"))].into()),
+    ];
+    for (preview, expected) in [
+        (Vec::new(), json!([])),
+        (items, json!(["Access ends now.", {"target": "T-1"}])),
+    ] {
+        problem.preview = Some(preview);
+        assert_eq!(
+            to_value(problem.document(ExitCodes::Include))?["preview"],
+            expected,
+            "clients distinguish an empty preview and retain line/record order"
+        );
+    }
+    Ok(())
 }

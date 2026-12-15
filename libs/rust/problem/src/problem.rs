@@ -1,6 +1,8 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
@@ -14,6 +16,14 @@ pub const ABOUT_BLANK: &str = "about:blank";
 pub enum ExitCodes {
     Include,
     Omit,
+}
+
+/// One confirmation preview item, with record fields defined by the operation.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum PreviewItem {
+    Line(String),
+    Record(BTreeMap<String, Value>),
 }
 
 /// A problem code with its HTTP status, title and CLI exit code.
@@ -51,6 +61,8 @@ pub struct Problem {
     /// When the caller may retry, as an RFC 3339 UTC time with milliseconds.
     #[builder(default = None)]
     pub retry_at: Option<Box<str>>,
+    #[builder(default = None)]
+    pub preview: Option<Vec<PreviewItem>>,
 }
 
 /// The JSON body of a problem response.
@@ -77,6 +89,11 @@ pub struct ProblemDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(format = DateTime, nullable = false)]
     pub retry_at: Option<Box<str>>,
+    /// An explicitly empty confirmation preview is represented by `[]`.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub preview: Option<Vec<PreviewItem>>,
 }
 
 /// The JSON members for one invalid input field.
@@ -99,6 +116,7 @@ impl Problem {
             detail: self.detail.clone(),
             suggestion: self.suggestion.clone(),
             retry_at: self.retry_at.clone(),
+            preview: self.preview.clone(),
             errors: self
                 .errors
                 .iter()
