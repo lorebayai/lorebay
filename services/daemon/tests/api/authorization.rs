@@ -1452,6 +1452,10 @@ pub(super) fn assert_permission_set(namespace: &Value, expected: &[&str]) {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API flow includes replay and required refusal boundaries"
+)]
 async fn create_sign_in_enforces_live_cap_idempotency_and_hourly_rate_limit() {
     let server = Server::configured(|config| {
         config["identity"]["agent_sign_in_limit"] = json!(1);
@@ -1484,17 +1488,16 @@ async fn create_sign_in_enforces_live_cap_idempotency_and_hourly_rate_limit() {
         server.exchange_code(&c1, &code1).await.status(),
         StatusCode::OK
     );
-    assert_cap_blocked_and_key_replays(&server, &session, (&i1, &key)).await;
+    let (i2, free_key) = assert_cap_blocked_and_key_replays(&server, &session, (&i1, &key)).await;
     disconnect_first_sign_in(&server, &cli).await;
-    let c2 = server.register_client("CapTwo").await;
-    let i2 = auth_payload(&server, &c2, "team");
+
     assert_eq!(
         decision_with_key(
             &server,
             "team",
             json!({"request": i2, "decision": "connect", "posts": false}),
             Some(&session),
-            None
+            Some(&free_key)
         )
         .await
         .status(),
@@ -1511,6 +1514,30 @@ async fn create_sign_in_enforces_live_cap_idempotency_and_hourly_rate_limit() {
     )
     .await;
     assert_429_too_many_connects(rate_limited, "2 tool connections this hour").await;
+    assert_eq!(
+        server
+            .internal(Method::DELETE, "/v1/sign-in", "127.0.0.1")
+            .bearer_auth(session["access_token"].as_str().unwrap())
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_problem(
+        decision_with_key(
+            &server,
+            "team",
+            json!({"request": i1, "decision":"connect", "posts":false}),
+            Some(&session),
+            Some(&key),
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+        "session.ended",
+    )
+    .await;
+
     server.stop().await;
 }
 
@@ -1518,15 +1545,16 @@ async fn assert_cap_blocked_and_key_replays(
     server: &Server,
     session: &Value,
     (i1, key): (&Value, &str),
-) {
+) -> (Value, String) {
     let c2 = server.register_client("CapBlocked").await;
     let i2 = auth_payload(server, &c2, "team");
+    let free_key = Uuid::now_v7().to_string();
     let blocked = decision_with_key(
         server,
         "team",
         json!({"request": i2, "decision": "connect", "posts": false}),
         Some(session),
-        None,
+        Some(&free_key),
     )
     .await;
     let prob_402 = assert_problem(
@@ -1573,6 +1601,7 @@ async fn assert_cap_blocked_and_key_replays(
         "idempotency.key_reused",
     )
     .await;
+    (i2, free_key)
 }
 
 #[tokio::test]

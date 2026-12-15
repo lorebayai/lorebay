@@ -27,5 +27,7 @@ tracing.workspace = true
 typed-builder.workspace = true
 utoipa.workspace = true
 
+uuid.workspace = true
+
 [lints]
 workspace = true

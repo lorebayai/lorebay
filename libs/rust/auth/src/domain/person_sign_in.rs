@@ -1,3 +1,7 @@
+use lorebay_http::{
+    Claim, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome,
+    RequestDigest, RouteCall, claim_write,
+};
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::net::IpAddr;
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -79,6 +83,8 @@ pub(crate) enum LoginError {
     },
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
+    #[error(transparent)]
+    Idempotency(#[from] IdempotencyError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("Invalid target resource")]
@@ -871,18 +877,44 @@ pub(crate) async fn log_out(
     state: &AuthState,
     database: &Database,
     caller: PersonAccount,
+    key: Option<IdempotencyKey>,
 ) -> Result<(), LoginError> {
+    let keyed = key
+        .map(|key| {
+            let call = RouteCall::builder()
+                .method("DELETE")
+                .route("/v1/sign-in")
+                .object_ids([caller.session_id])
+                .build();
+            let digest = RequestDigest::route_only(&call).map_err(anyhow::Error::from)?;
+            Ok::<_, LoginError>(
+                KeyedWrite::builder()
+                    .caller(IdempotencyCaller::Account(caller.account_id))
+                    .key(key)
+                    .call(call)
+                    .digest(digest)
+                    .received_at(state.clock.now())
+                    .build(),
+            )
+        })
+        .transpose()?;
     if let Some(tenant_id) = caller.cli_tenant_id.as_deref() {
         log_out_cli(
             state,
             database,
             caller.account_id,
             tenant_id,
-            caller.session_id,
+            (caller.session_id, keyed.as_ref()),
         )
         .await
     } else {
-        log_out_session(state, database, caller.account_id, caller.session_id).await
+        log_out_session(
+            state,
+            database,
+            caller.account_id,
+            (caller.session_id, keyed.as_ref()),
+        )
+        .await
     }
 }
 
@@ -891,9 +923,20 @@ async fn log_out_cli(
     database: &Database,
     account_id: Uuid,
     tenant_id: &str,
-    sign_in_id: Uuid,
+    (sign_in_id, keyed): (Uuid, Option<&KeyedWrite>),
 ) -> Result<(), LoginError> {
     let transaction = database.begin_write().await?;
+    let run = match keyed {
+        Some(keyed) => match claim_write(&transaction, keyed).await? {
+            Claim::Fresh(run) => Some(run),
+            Claim::Recorded(_) => {
+                lock_account_link(&transaction, account_id, tenant_id).await?;
+                transaction.rollback().await?;
+                return Ok(());
+            }
+        },
+        None => None,
+    };
     lock_account_link(&transaction, account_id, tenant_id).await?;
     let sign_in = PersonSignInRepository::builder()
         .connection(&transaction)
@@ -918,6 +961,16 @@ async fn log_out_cli(
         CliSignInEndReason::SignedOut,
     )
     .await?;
+    if let Some(run) = run {
+        run.record(
+            &transaction,
+            &RecordedOutcome {
+                status: 200_u16,
+                result_ids: vec![sign_in_id],
+            },
+        )
+        .await?;
+    }
     database.commit_write(transaction).await?;
     Ok(())
 }
@@ -926,10 +979,21 @@ async fn log_out_session(
     state: &AuthState,
     database: &Database,
     account_id: Uuid,
-    session_id: Uuid,
+    (session_id, keyed): (Uuid, Option<&KeyedWrite>),
 ) -> Result<(), LoginError> {
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let transaction = database.begin_write().await?;
+    let run = match keyed {
+        Some(keyed) => match claim_write(&transaction, keyed).await? {
+            Claim::Fresh(run) => Some(run),
+            Claim::Recorded(_) => {
+                refuse_deleted_account(&transaction, account_id).await?;
+                transaction.rollback().await?;
+                return Ok(());
+            }
+        },
+        None => None,
+    };
     if AccountRepository::builder()
         .connection(&transaction)
         .build()
@@ -942,6 +1006,16 @@ async fn log_out_session(
     refuse_deleted_account(&transaction, account_id).await?;
     if !end_browser_session(&transaction, session_id, now, SIGNED_OUT_REASON).await? {
         return Err(LoginError::Unauthorized);
+    }
+    if let Some(run) = run {
+        run.record(
+            &transaction,
+            &RecordedOutcome {
+                status: 200_u16,
+                result_ids: vec![session_id],
+            },
+        )
+        .await?;
     }
     database.commit_write(transaction).await?;
     Ok(())

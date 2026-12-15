@@ -8,19 +8,23 @@ use lorebay_core::{
     CallOperation, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS,
     KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite, KnowledgeError, KnowledgeFilters,
     KnowledgeListItem, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind, NewKnowledgeEntry,
-    VersionedKnowledgeTarget, WriteOperation, change_knowledge_entry, create_knowledge_entry,
+    VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
     delete_knowledge_entry, list_knowledge, list_knowledge_versions, move_knowledge_entry,
-    read_knowledge_entry, read_knowledge_version, resolve_knowledge_target,
-    roll_back_knowledge_entry,
+    read_knowledge_entry, read_knowledge_entry_by_id, read_knowledge_version, read_space,
+    resolve_knowledge_target_id, roll_back_knowledge_entry,
 };
+use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::{ApiTime, Page, PageQuery};
+use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Deserializer, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::idempotency::keyed_write;
 use crate::pagination::{api_page, page_options};
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
@@ -30,7 +34,7 @@ use crate::times::{api_time, optional_time};
 pub(crate) const KNOWLEDGE_BODY_MAX_BYTES: usize =
     KNOWLEDGE_FIELDS_MAX_JSON_BYTES + KNOWLEDGE_NAME_MAX_CHARACTERS * 12 + 1024;
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateRequest {
@@ -40,12 +44,13 @@ pub(crate) struct CreateRequest {
     content: String,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ChangeRequest {
     version: i64,
     #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<Option<String>>,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
@@ -55,7 +60,7 @@ pub(crate) struct ChangeRequest {
     content: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RestoreRequest {
@@ -63,7 +68,7 @@ pub(crate) struct RestoreRequest {
     version: i64,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct MoveRequest {
@@ -94,7 +99,7 @@ pub(crate) struct ReadQuery {
     r: Option<i64>,
 }
 
-#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder, Serialize)]
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
@@ -312,10 +317,10 @@ pub(crate) async fn list<S: WebApiState>(
         (status = 409, description = "knowledge.path_taken", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -323,13 +328,56 @@ pub(crate) async fn create<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<CreateRequest, KNOWLEDGE_BODY_MAX_BYTES>,
 ) -> Result<(StatusCode, Json<KnowledgeWriteResponse>), ApiProblem> {
-    let input = NewKnowledgeEntry::try_from(request)?;
-    let entry = state
-        .library()
-        .run_write(async |write| create_knowledge_entry(write, &caller, &path.space, input).await)
-        .await?;
+    let input = NewKnowledgeEntry::try_from(request.clone())?;
+    let space = if key.is_some() {
+        read_space(state.library(), &caller, &path.space).await?.id
+    } else {
+        path.space.clone()
+    };
+    let call = (
+        "POST",
+        KNOWLEDGE_ROUTE,
+        if key.is_some() {
+            vec![Uuid::parse_str(&space).map_err(anyhow::Error::from)?]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::CreateKnowledgeEntry,
+        target: CallTarget::Space(&space),
+    };
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
+            .await?;
+    }
+    let entry = match write_once(state.library(), call, async |write| {
+        let entry = create_knowledge_entry(write, &caller, &space, input).await?;
+        let outcome = RecordedOutcome {
+            status: 201_u16,
+            result_ids: vec![Uuid::parse_str(&entry.entry.id).map_err(anyhow::Error::from)?],
+        };
+        Ok::<_, ApiProblem>((entry, outcome))
+    })
+    .await?
+    {
+        Written::First(entry) => entry,
+        Written::Repeated(outcome) => lorebay_core::KnowledgeEntryWrite {
+            entry: read_knowledge_entry_by_id(
+                state.library(),
+                &caller,
+                &outcome.result_ids[0].to_string(),
+            )
+            .await?,
+            removed: Vec::new(),
+        },
+    };
     Ok((StatusCode::CREATED, Json(entry.try_into()?)))
 }
 
@@ -394,10 +442,10 @@ pub(crate) async fn read<S: WebApiState>(
         (status = 409, description = "knowledge.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -405,16 +453,60 @@ pub(crate) async fn change<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<EntryPath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<ChangeRequest, KNOWLEDGE_BODY_MAX_BYTES>,
 ) -> Result<Json<KnowledgeWriteResponse>, ApiProblem> {
     let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
-    let changes = KnowledgeChanges::try_from(request)?;
-    let entry = state
-        .library()
-        .run_write(async |write| {
-            change_knowledge_entry(write, &caller, &path.space, target, changes).await
-        })
-        .await?;
+    let changes = KnowledgeChanges::try_from(request.clone())?;
+    let space = if key.is_some() {
+        read_space(state.library(), &caller, &path.space).await?.id
+    } else {
+        path.space.clone()
+    };
+    let call = (
+        "PATCH",
+        ENTRY_ROUTE,
+        if key.is_some() {
+            vec![
+                Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+                Uuid::parse_str(&path.entry).map_err(anyhow::Error::from)?,
+            ]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::ChangeKnowledgeEntry,
+        target: CallTarget::Space(&space),
+    };
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
+            .await?;
+    }
+    let entry = match write_once(state.library(), call, async |write| {
+        let entry = change_knowledge_entry(write, &caller, &space, target, changes).await?;
+        let outcome = RecordedOutcome {
+            status: 200_u16,
+            result_ids: vec![Uuid::parse_str(&entry.entry.id).map_err(anyhow::Error::from)?],
+        };
+        Ok::<_, ApiProblem>((entry, outcome))
+    })
+    .await?
+    {
+        Written::First(entry) => entry,
+        Written::Repeated(outcome) => lorebay_core::KnowledgeEntryWrite {
+            entry: read_knowledge_entry_by_id(
+                state.library(),
+                &caller,
+                &outcome.result_ids[0].to_string(),
+            )
+            .await?,
+            removed: Vec::new(),
+        },
+    };
     Ok(Json(entry.try_into()?))
 }
 
@@ -437,10 +529,10 @@ pub(crate) async fn change<S: WebApiState>(
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "knowledge.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -449,12 +541,53 @@ pub(crate) async fn remove<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<EntryPath>,
     ApiQuery(query): ApiQuery<RemoveQuery>,
+    key: Option<IdempotencyKey>,
 ) -> Result<Json<KnowledgeEntryResponse>, ApiProblem> {
     let target = VersionedKnowledgeTarget::new(path.target()?, query.version)?;
-    let entry = state
-        .library()
-        .run_write(async |write| delete_knowledge_entry(write, &caller, &path.space, target).await)
-        .await?;
+    let space = if key.is_some() {
+        read_space(state.library(), &caller, &path.space).await?.id
+    } else {
+        path.space.clone()
+    };
+    let call = (
+        "DELETE",
+        ENTRY_ROUTE,
+        if key.is_some() {
+            vec![
+                Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+                Uuid::parse_str(&path.entry).map_err(anyhow::Error::from)?,
+            ]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&query))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::DeleteKnowledgeEntry,
+        target: CallTarget::Space(&space),
+    };
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
+            .await?;
+    }
+    let entry = match write_once(state.library(), call, async |write| {
+        let entry = delete_knowledge_entry(write, &caller, &space, target).await?;
+        let outcome = RecordedOutcome {
+            status: 200_u16,
+            result_ids: vec![Uuid::parse_str(&entry.id).map_err(anyhow::Error::from)?],
+        };
+        Ok::<_, ApiProblem>((entry, outcome))
+    })
+    .await?
+    {
+        Written::First(entry) => entry,
+        Written::Repeated(outcome) => {
+            read_knowledge_entry_by_id(state.library(), &caller, &outcome.result_ids[0].to_string())
+                .await?
+        }
+    };
     Ok(Json(entry.try_into()?))
 }
 
@@ -521,10 +654,10 @@ pub(crate) async fn history<S: WebApiState>(
         (status = 409, description = "knowledge.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -532,15 +665,54 @@ pub(crate) async fn restore<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<EntryPath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<RestoreRequest>,
 ) -> Result<Json<KnowledgeEntryResponse>, ApiProblem> {
     let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
-    let entry = state
-        .library()
-        .run_write(async |write| {
-            roll_back_knowledge_entry(write, &caller, &path.space, target, request.from).await
-        })
-        .await?;
+    let space = if key.is_some() {
+        read_space(state.library(), &caller, &path.space).await?.id
+    } else {
+        path.space.clone()
+    };
+    let call = (
+        "POST",
+        RESTORE_ROUTE,
+        if key.is_some() {
+            vec![
+                Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+                Uuid::parse_str(&path.entry).map_err(anyhow::Error::from)?,
+            ]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::RollBackKnowledgeEntry,
+        target: CallTarget::Space(&space),
+    };
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
+            .await?;
+    }
+    let entry = match write_once(state.library(), call, async |write| {
+        let entry = roll_back_knowledge_entry(write, &caller, &space, target, request.from).await?;
+        let outcome = RecordedOutcome {
+            status: 200_u16,
+            result_ids: vec![Uuid::parse_str(&entry.id).map_err(anyhow::Error::from)?],
+        };
+        Ok::<_, ApiProblem>((entry, outcome))
+    })
+    .await?
+    {
+        Written::First(entry) => entry,
+        Written::Repeated(outcome) => {
+            read_knowledge_entry_by_id(state.library(), &caller, &outcome.result_ids[0].to_string())
+                .await?
+        }
+    };
     Ok(Json(entry.try_into()?))
 }
 
@@ -565,25 +737,66 @@ pub(crate) async fn restore<S: WebApiState>(
         (status = 409, description = "knowledge.path_taken; knowledge.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
 pub(crate) async fn move_entry<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<EntryPath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<MoveRequest>,
 ) -> Result<Json<KnowledgeEntryResponse>, ApiProblem> {
     let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
-    let entry = state
-        .library()
-        .run_write(async |write| {
-            move_knowledge_entry(write, &caller, &path.space, target, request.to).await
-        })
-        .await?;
+    KnowledgeTarget::new(Some(request.to.clone()), None)?;
+    let space = if key.is_some() {
+        read_space(state.library(), &caller, &path.space).await?.id
+    } else {
+        path.space.clone()
+    };
+    let call = (
+        "POST",
+        MOVE_ROUTE,
+        if key.is_some() {
+            vec![
+                Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+                Uuid::parse_str(&path.entry).map_err(anyhow::Error::from)?,
+            ]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::ChangeKnowledgeEntry,
+        target: CallTarget::Space(&space),
+    };
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
+            .await?;
+    }
+    let entry = match write_once(state.library(), call, async |write| {
+        let entry = move_knowledge_entry(write, &caller, &space, target, request.to).await?;
+        let outcome = RecordedOutcome {
+            status: 200_u16,
+            result_ids: vec![Uuid::parse_str(&entry.id).map_err(anyhow::Error::from)?],
+        };
+        Ok::<_, ApiProblem>((entry, outcome))
+    })
+    .await?
+    {
+        Written::First(entry) => entry,
+        Written::Repeated(outcome) => {
+            read_knowledge_entry_by_id(state.library(), &caller, &outcome.result_ids[0].to_string())
+                .await?
+        }
+    };
     Ok(Json(entry.try_into()?))
 }
 
@@ -767,6 +980,7 @@ async fn dispatch<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<RestPath>,
+    key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, ApiProblem> {
     let entry_path = EntryPath {
@@ -787,19 +1001,24 @@ async fn dispatch<S: WebApiState>(
     }
     let (prepared, has_version) =
         prepare_input(&state, primary_action, secondary_action, request).await?;
-    let (path, operation) =
-        resolve_operation(&state, &caller, &method, has_version, entry_path).await?;
+    let (path, operation) = resolve_operation(
+        &state,
+        &caller,
+        (&method, has_version, key.is_some()),
+        entry_path,
+    )
+    .await?;
     let Some(action) = EntryAction::resolve(operation, &method) else {
         return Ok(method_refusal(&request_path, &method, operation.allow()));
     };
-    execute_operation(state, caller, (path, action), prepared).await
+    execute_operation(state, caller, (path, action), (prepared, key)).await
 }
 
 async fn execute_operation<S: WebApiState>(
     state: S,
     caller: lorebay_core::Caller,
     (path, action): (EntryPath, EntryAction),
-    prepared: PreparedInput,
+    (prepared, key): (PreparedInput, Option<IdempotencyKey>),
 ) -> Result<Response, ApiProblem> {
     let state_extract = State(state.clone());
     let caller = NamespaceCaller(caller);
@@ -816,12 +1035,12 @@ async fn execute_operation<S: WebApiState>(
                 .into_response())
         }
         (EntryAction::Change, PreparedInput::Change(body)) => {
-            Ok(change(state_extract, caller, path, body)
+            Ok(change(state_extract, caller, path, key, body)
                 .await?
                 .into_response())
         }
         (EntryAction::Remove, PreparedInput::Remove(query)) => {
-            Ok(remove(state_extract, caller, path, query)
+            Ok(remove(state_extract, caller, path, query, key)
                 .await?
                 .into_response())
         }
@@ -834,12 +1053,12 @@ async fn execute_operation<S: WebApiState>(
                 .into_response())
         }
         (EntryAction::Move, PreparedInput::Move(body)) => {
-            Ok(move_entry(state_extract, caller, path, body)
+            Ok(move_entry(state_extract, caller, path, key, body)
                 .await?
                 .into_response())
         }
         (EntryAction::Restore, PreparedInput::Restore(body)) => {
-            Ok(restore(state_extract, caller, path, body)
+            Ok(restore(state_extract, caller, path, key, body)
                 .await?
                 .into_response())
         }
@@ -850,8 +1069,7 @@ async fn execute_operation<S: WebApiState>(
 async fn resolve_operation<S: WebApiState>(
     state: &S,
     caller: &lorebay_core::Caller,
-    method: &Method,
-    has_version: bool,
+    (method, has_version, keyed): (&Method, bool, bool),
     mut path: EntryPath,
 ) -> Result<(EntryPath, EntryOperation), ApiProblem> {
     let primary_action = EntryAction::resolve(EntryOperation::Entry, method);
@@ -865,7 +1083,7 @@ async fn resolve_operation<S: WebApiState>(
         .and_then(|(prefix, _)| KnowledgeTarget::from_reference(prefix.clone()).ok());
     let mut primary_refusal = None;
     if let (Some(action), Some(target)) = (primary_action, primary.as_ref()) {
-        match resolve_knowledge_target(
+        match resolve_knowledge_target_id(
             state.library(),
             caller,
             &path.space,
@@ -874,8 +1092,11 @@ async fn resolve_operation<S: WebApiState>(
         )
         .await
         {
-            Ok(true) => return Ok((path, EntryOperation::Entry)),
-            Ok(false) => {}
+            Ok(Some(id)) => {
+                path.entry = if keyed { id.to_string() } else { path.entry };
+                return Ok((path, EntryOperation::Entry));
+            }
+            Ok(None) => {}
             Err(KnowledgeError::Caller(error @ CallerError::Refused(_)))
                 if secondary_action.is_some() =>
             {
@@ -886,7 +1107,7 @@ async fn resolve_operation<S: WebApiState>(
     }
     if let (Some((prefix, operation)), Some(target)) = (suffix, secondary.as_ref())
         && let Some(action) = secondary_action.or(primary_action)
-        && resolve_knowledge_target(
+        && let Some(id) = resolve_knowledge_target_id(
             state.library(),
             caller,
             &path.space,
@@ -895,7 +1116,7 @@ async fn resolve_operation<S: WebApiState>(
         )
         .await?
     {
-        path.entry = prefix;
+        path.entry = if keyed { id.to_string() } else { prefix };
         return Ok((path, operation));
     }
     if let Some(refusal) = primary_refusal {
@@ -929,3 +1150,8 @@ impl TryFrom<KnowledgeEntryWrite> for KnowledgeWriteResponse {
         })
     }
 }
+
+const KNOWLEDGE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/knowledge";
+const ENTRY_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}";
+const RESTORE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore";
+const MOVE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/move";

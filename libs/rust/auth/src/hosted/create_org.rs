@@ -104,6 +104,7 @@ pub async fn create_org(state: &AuthState, org: NewOrg) -> Result<CreatedOrg, Cr
     let tenant_id = primary_key();
     let person_id = primary_key();
     let caller = Caller {
+        account_id: None,
         org_role: Some(OrgRole::Admin),
         person_id: person_id.to_string(),
         agent: None,

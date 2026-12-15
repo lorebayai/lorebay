@@ -1,4 +1,5 @@
 use std::slice::from_ref;
+use uuid::Uuid;
 
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set, SqlErr};
 use serde::Serialize;
@@ -347,6 +348,20 @@ pub async fn resolve_knowledge_target(
     operation: impl Into<CallOperation>,
     target: &KnowledgeTarget,
 ) -> Result<bool, KnowledgeError> {
+    Ok(
+        resolve_knowledge_target_id(state, caller, space, operation, target)
+            .await?
+            .is_some(),
+    )
+}
+
+pub async fn resolve_knowledge_target_id(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    operation: impl Into<CallOperation>,
+    target: &KnowledgeTarget,
+) -> Result<Option<Uuid>, KnowledgeError> {
     state
         .run_read(
             caller,
@@ -691,17 +706,18 @@ async fn visible_entry<C: sea_orm::ConnectionTrait>(
     space_id: &str,
     target: &KnowledgeTarget,
     caller: &Caller,
-) -> Result<bool, KnowledgeError> {
+) -> Result<Option<Uuid>, KnowledgeError> {
     Ok(repository
         .target(space_id, target, false)
         .await?
-        .is_some_and(|entry| {
+        .filter(|entry| {
             if caller.is_agent() {
                 entry.deleted_at.is_none() && entry.latest_version.is_some()
             } else {
                 entry.latest_version.is_some() || entry.deleted_at.is_none()
             }
-        }))
+        })
+        .map(|entry| entry.id))
 }
 
 pub(super) fn clean_new_entry(

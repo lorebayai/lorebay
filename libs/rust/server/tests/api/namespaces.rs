@@ -341,10 +341,50 @@ async fn create_team_space(internal: SocketAddr, token: &str) {
     assert!(created.starts_with("HTTP/1.1 201"), "{created}");
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API replay flow includes its successful writes and required refusal boundaries"
+)]
 async fn assert_openapi(address: SocketAddr) {
     let response = request(address, "GET", "/openapi.json", "").await;
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     let document = body(&response);
+    for path in [
+        "/v1/namespaces/{namespace}/spaces",
+        "/v1/me/username/accept",
+        "/v1/me/device-requests/{user_code}",
+        "/v1/namespaces/{namespace}/agents/{agent}/decline",
+        "/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/move",
+    ] {
+        let responses = &document["paths"][path]["post"]["responses"];
+        assert!(
+            responses["503"]["headers"]["Retry-After"].is_object(),
+            "{path}: {responses}"
+        );
+        let invalid = responses["422"]["description"].as_str().unwrap();
+        assert!(
+            invalid.contains("idempotency.key_reused"),
+            "{path}: {responses}"
+        );
+        assert!(
+            invalid.contains("idempotency.key_expired"),
+            "{path}: {responses}"
+        );
+        assert!(
+            responses["503"]["description"]
+                .as_str()
+                .unwrap()
+                .contains("idempotency.in_progress"),
+            "{path}: {responses}"
+        );
+    }
+    assert!(
+        !document["info"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("Replay protection depends on the operation")
+    );
     let reference = document["paths"]["/v1/namespaces/{namespace}"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].as_str().unwrap();
     let schema = document
         .pointer(reference.strip_prefix('#').unwrap())

@@ -1,11 +1,14 @@
+use crate::helpers as api_helpers;
+use crate::idempotency;
+use crate::tasks::helpers as task_helpers;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{
+use api_helpers::{
     Server, assert_problem, authorize_for, create_space, knowledge_key, list, list_page,
     list_response, login, namespace_path, namespace_space_path, request, two_people, walk,
 };
-use crate::tasks::helpers::space_member;
+use task_helpers::space_member;
 
 use helpers::*;
 
@@ -493,6 +496,7 @@ async fn create_knowledge_entry_returns_key_and_first_version() {
         read(&server, &owner, &by_key(&knowledge_key(2))).await,
         created
     );
+    assert_keyed_knowledge_writes(&server, &owner).await;
 }
 
 #[tokio::test]
@@ -504,6 +508,29 @@ async fn create_knowledge_entry_fails_when_caller_is_contributor() {
     for role in ["contributor", "viewer"] {
         if role == "contributor" {
             space_member(&server, &owner, Method::POST, role).await;
+            let (_, key) = idempotency::replay(
+                &server,
+                &bob,
+                (
+                    Method::POST,
+                    &format!("{}/tasks", namespace_space_path("team")),
+                ),
+                (json!({"title":"Contributor key", "planned":true}), None),
+                StatusCode::CREATED,
+            )
+            .await;
+            assert_problem(
+                idempotency::send(
+                    &server,
+                    &bob,
+                    (Method::POST, &knowledge_path(), &key),
+                    json!({"path":"Guide", "summary":"Summary", "content":"Content"}),
+                )
+                .await,
+                StatusCode::FORBIDDEN,
+                "access.role_not_allowed",
+            )
+            .await;
         } else {
             space_member(&server, &owner, Method::PATCH, role).await;
         }
@@ -619,8 +646,28 @@ async fn create_knowledge_entry_fails_when_name_belongs_to_deleted_entry() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API scenario keeps keyed refusal ordering beside its existing unkeyed flow"
+)]
 async fn create_knowledge_entry_fails_when_name_breaks_naming_rules() {
     let (server, owner) = setup().await;
+    assert_problem(
+        idempotency::send(
+            &server,
+            &owner,
+            (
+                Method::POST,
+                &format!("{}/knowledge", namespace_space_path("missing")),
+                &uuid::Uuid::now_v7().to_string(),
+            ),
+            json!({"path":"", "summary":"Summary", "content":"Content"}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
     for name in [
         "a//b",
         "/a",
@@ -1385,4 +1432,131 @@ async fn list_knowledge_fails_when_prefix_and_keyword_are_both_given() {
         list(&server, &owner, &knowledge_path()).await,
         json!([{"path":"deploy/","name":"Deploy"}])
     );
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API replay flow includes its successful writes and required refusal boundaries"
+)]
+async fn assert_keyed_knowledge_writes(server: &Server, owner: &Value) {
+    let collection = format!("{}/knowledge", namespace_space_path("team"));
+    let (created, _) = idempotency::replay(
+        server,
+        owner,
+        (Method::POST, &collection),
+        (
+            json!({"path":"Keyed guide", "summary":"Summary", "content":"password=secret12"}),
+            Some(json!({"path":"Other guide", "summary":"Summary", "content":"Content"})),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    let path = format!("{collection}/{}", created["key"].as_str().unwrap());
+    idempotency::replay(
+        server,
+        owner,
+        (Method::PATCH, &path),
+        (
+            json!({"version":1,"summary":"Changed"}),
+            Some(json!({"version":1,"summary":"Changed","name":null})),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    let (_, move_key) = idempotency::replay(
+        server,
+        owner,
+        (Method::POST, &format!("{path}/move")),
+        (
+            json!({"version":2,"to":"Moved keyed"}),
+            Some(json!({"version":2,"to":"Other"})),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    assert_problem(
+        idempotency::send(
+            server,
+            owner,
+            (
+                Method::POST,
+                &format!("{collection}/Keyed%20guide/move"),
+                &move_key,
+            ),
+            json!({"version":2,"to":"Moved keyed"}),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    idempotency::replay(
+        server,
+        owner,
+        (Method::DELETE, &format!("{path}?version=3")),
+        (Value::Null, None),
+        StatusCode::OK,
+    )
+    .await;
+    idempotency::replay(
+        server,
+        owner,
+        (Method::POST, &format!("{path}/restore")),
+        (
+            json!({"version":4,"from":1}),
+            Some(json!({"version":4,"from":2})),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        list_page(server, owner, &format!("{path}/history"), &[]).await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    let free = uuid::Uuid::now_v7().to_string();
+    assert_problem(
+        idempotency::send(
+            server,
+            owner,
+            (Method::PATCH, &path, &free),
+            json!({"version":99,"summary":"After refusal"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.version_changed",
+    )
+    .await;
+    assert_eq!(
+        idempotency::send(
+            server,
+            owner,
+            (Method::PATCH, &path, &free),
+            json!({"version":5,"summary":"After refusal"})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    space_member(server, owner, Method::POST, "contributor").await;
+    space_member(server, owner, Method::PATCH, "admin").await;
+    let bob = login(server, "bob").await;
+    let body = json!({"version":6,"content":"password=secret12"});
+    let (_, key) = idempotency::replay(
+        server,
+        &bob,
+        (Method::PATCH, &path),
+        (body.clone(), None),
+        StatusCode::OK,
+    )
+    .await;
+    space_member(server, owner, Method::PATCH, "contributor").await;
+    assert_problem(
+        idempotency::send(server, &bob, (Method::PATCH, &path, &key), body).await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
 }

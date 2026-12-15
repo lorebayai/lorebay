@@ -1,3 +1,5 @@
+use crate::helpers as api_helpers;
+use crate::idempotency;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -6,9 +8,9 @@ use serde_json::{Value, json};
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 
-use crate::helpers::join_agent_in_space;
-use crate::helpers::named_agent_id;
-use crate::helpers::{
+use api_helpers::join_agent_in_space;
+use api_helpers::named_agent_id;
+use api_helpers::{
     Server, TEST_PASSWORD, assert_invalid_cursor_times, assert_problem, authorize_for,
     call as call_tool, create_space, list_page, list_response, login, millis, namespace_path,
     namespace_space_path, request, task_key, walk,
@@ -71,6 +73,7 @@ async fn create_task_returns_task_id_and_key() {
     expected["space"] = json!({"id":renamed["id"], "slug":"research", "name":"Research space"});
     assert_task_paths(&server, &[&person, &agent], &expected).await;
     assert_task_schema(&server).await;
+    assert_keyed_task_writes(&server, &person, &agent, "research").await;
     server.stop().await;
 }
 
@@ -142,10 +145,35 @@ async fn assert_space_task_counts(server: &Server, person: &Value, team: u64, ot
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API scenario keeps keyed refusal ordering beside its existing unkeyed flow"
+)]
 async fn create_task_fails_when_caller_is_person() {
     let (server, person, agent) = setup().await;
     let bob = login(&server, "bob").await;
     let task = create(&server, &agent, SPACE, "Original").await;
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for (suffix, body) in [
+        ("", json!({"title":"Forbidden"})),
+        ("/T-999/claim", Value::Null),
+        ("/T-999/checkpoints", json!({"headline":"Forbidden"})),
+    ] {
+        let path = format!("{}/tasks{suffix}", namespace_space_path("missing"));
+        let response = idempotency::send(
+            &server,
+            &person,
+            (Method::POST, &path, &uuid::Uuid::now_v7().to_string()),
+            body,
+        )
+        .await;
+        let status = response.status();
+        let problem = response.json::<Value>().await.unwrap();
+        observed.push((path.clone(), status, problem["code"].clone()));
+        expected.push((path, StatusCode::FORBIDDEN, json!("task.agent_only")));
+    }
+    assert_eq!(observed, expected);
     let mut expected = None;
     for tokens in [&person, &bob] {
         for space in [SPACE, "missing"] {
@@ -193,8 +221,43 @@ async fn create_task_fails_when_caller_is_person() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API scenario keeps keyed refusal ordering beside its existing unkeyed flow"
+)]
 async fn create_task_fails_when_title_is_empty() {
     let (server, person, agent) = setup().await;
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for (method, suffix, body) in [
+        (Method::POST, "", json!({"title":""})),
+        (Method::PATCH, "/T-999", json!({"title":""})),
+        (Method::POST, "/T-999/finish", json!({"state":"invalid"})),
+        (
+            Method::POST,
+            "/T-999/finish",
+            json!({"state":"failed","reason":""}),
+        ),
+        (Method::POST, "/T-999/cancel", json!({"reason":""})),
+    ] {
+        let path = format!("{}/tasks{suffix}", namespace_space_path("missing"));
+        let response = idempotency::send(
+            &server,
+            &agent,
+            (method, &path, &uuid::Uuid::now_v7().to_string()),
+            body,
+        )
+        .await;
+        let status = response.status();
+        let problem = response.json::<Value>().await.unwrap();
+        observed.push((path.clone(), status, problem["code"].clone()));
+        expected.push((
+            path,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!("validation.failed"),
+        ));
+    }
+    assert_eq!(observed, expected);
     for body in [
         json!({"title":""}),
         json!({"title":"  "}),
@@ -235,7 +298,27 @@ async fn create_task_fails_when_person_is_viewer() {
     space_member(&server, &person, Method::POST, "contributor").await;
     let agent = authorize_for(&server, &bob, "Bob agent").await;
     let task = create(&server, &agent, SPACE, "Bob task").await;
+    let (_, bob_key) = idempotency::replay(
+        &server,
+        &bob,
+        (Method::POST, &tasks_path()),
+        (json!({"title":"Planned key", "planned":true}), None),
+        StatusCode::CREATED,
+    )
+    .await;
     space_member(&server, &person, Method::PATCH, "viewer").await;
+    assert_problem(
+        idempotency::send(
+            &server,
+            &bob,
+            (Method::POST, &tasks_path(), &bob_key),
+            json!({"title":"Denied", "planned":true}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
     let original = read(&server, &person, &task_key(1)).await;
     assert_eq!(original["state"], "canceled");
     assert_eq!(original["state_reason"], "sponsor_role_changed");
@@ -932,6 +1015,148 @@ async fn assert_namespace_task_spaceless(server: &Server, person: &Value, reader
         list_response(&namespace_path("/tasks"), server, reader, &[]).await,
         StatusCode::FORBIDDEN,
         "agent.no_space",
+    )
+    .await;
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API replay flow includes its successful writes and required refusal boundaries"
+)]
+async fn assert_keyed_task_writes(server: &Server, person: &Value, agent: &Value, space: &str) {
+    let collection = format!("{}/tasks", namespace_space_path(space));
+    let (task, _) = idempotency::replay(
+        server,
+        person,
+        (Method::POST, &collection),
+        (
+            json!({"title":"Keyed planned", "planned":true}),
+            Some(json!({"title":"Other", "planned":true})),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    let path = format!("{collection}/{}", task["task_id"].as_str().unwrap());
+    idempotency::replay(
+        server,
+        agent,
+        (Method::POST, &format!("{path}/claim")),
+        (Value::Null, None),
+        StatusCode::OK,
+    )
+    .await;
+    idempotency::replay(
+        server,
+        agent,
+        (Method::PATCH, &path),
+        (
+            json!({"title":"Edited keyed"}),
+            Some(json!({"title":"Different"})),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    idempotency::replay(
+        server,
+        agent,
+        (Method::POST, &format!("{path}/checkpoints")),
+        (
+            json!({"headline":"password=secret12", "steps":{"of":3,"done":1}}),
+            Some(json!({"headline":"Different"})),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    idempotency::replay(
+        server,
+        agent,
+        (Method::POST, &format!("{path}/finish")),
+        (
+            json!({"state":"done", "result":"password=secret12"}),
+            Some(json!({"state":"done", "result":"Different"})),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    let (started, _) = idempotency::replay(
+        server,
+        agent,
+        (Method::POST, &collection),
+        (
+            json!({"title":"Keyed working"}),
+            Some(json!({"title":"Other"})),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    idempotency::replay(
+        server,
+        agent,
+        (
+            Method::POST,
+            &format!(
+                "{collection}/{}/cancel",
+                started["task_id"].as_str().unwrap()
+            ),
+        ),
+        (
+            json!({"reason":"Cancelled"}),
+            Some(json!({"reason":"Different"})),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    let free = uuid::Uuid::now_v7().to_string();
+    assert_problem(
+        idempotency::send(
+            server,
+            person,
+            (Method::POST, &collection, &free),
+            json!({"title":"", "planned":true}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(
+        idempotency::send(
+            server,
+            person,
+            (Method::POST, &collection, &free),
+            json!({"title":"After validation refusal", "planned":true})
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    space_member(server, person, Method::POST, "contributor").await;
+    let bob = login(server, "bob").await;
+    let writer = authorize_for(server, &bob, "Viewer boundary worker").await;
+    let task = create(server, &writer, space, "Boundary task").await;
+    let path = format!(
+        "{collection}/{}/checkpoints",
+        task["task_id"].as_str().unwrap()
+    );
+    let (_, key) = idempotency::replay(
+        server,
+        &writer,
+        (Method::POST, &path),
+        (json!({"headline":"Before demotion"}), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    space_member(server, person, Method::PATCH, "viewer").await;
+    assert_problem(
+        idempotency::send(
+            server,
+            &writer,
+            (Method::POST, &path, &key),
+            json!({"headline":"Before demotion"}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
     )
     .await;
 }

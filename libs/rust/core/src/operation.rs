@@ -41,6 +41,8 @@ use crate::{
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Caller {
+    #[builder(default = None)]
+    pub account_id: Option<String>,
     pub person_id: String,
     pub agent: Option<AgentIdentity>,
     pub agent_sign_in_id: Option<String>,

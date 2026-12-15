@@ -67,15 +67,15 @@ the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins record `last_used_at`
 hourly and retain `ended_at` and `end_reason` (erasures delete them); device
 decisions write via `CreateCliSignIn`.
 
-OAuth exchange creates an unnamed tool connection under the per-account/tenant
-live cap (`agent_sign_in_limit`, 25) and hourly cross-tenant start rate limit
-(`agent_sign_in_rate_limit`, 20); consent and disconnect support
-`Idempotency-Key`. Agent joins name an identity per tenant/sponsor; extra agents
-or connections need sponsor consent. Links and session bindings stay independent
-of Core memberships. Connections record first/last use; `AgentSignInTimers`
+OAuth exchange creates an unnamed connection with live per-account/tenant and
+hourly cross-tenant caps (`agent_sign_in_limit`: 25, `agent_sign_in_rate_limit`:
+20). Verified-caller writes claim and replay `Idempotency-Key`; sign-in and
+refresh check only its format. Joins name agents per tenant/sponsor; more agents
+or connections need sponsor consent. Link and session bindings are independent
+of Core membership. Connections keep first/last use; `AgentSignInTimers`
 defaults unused, disconnect and retention to 45/90/30 days. Activity resets
-inactivity; endings keep first reason/actor/time. Surviving orgs keep departed
-sponsors' history; tenant deletion purges it. Past `retention`, reads and fresh
+inactivity; endings keep first reason/actor/time. Orgs retain departed sponsors'
+history; tenant deletion purges it. Past `retention`, reads and fresh
 disconnects answer 404, unexpired tokens 401, and lists omit rows.
 
 `retention_rules(&Config, sign_in_retention)` deletes ended `agent_sign_in`

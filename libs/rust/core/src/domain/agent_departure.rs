@@ -1,3 +1,4 @@
+use lorebay_http::{Claim, KeyedWrite, RecordedOutcome, claim_write};
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
@@ -6,9 +7,10 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 
 use super::agent_members::AgentMembershipError;
+use super::space_access::tenant_space;
 use super::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{member, space_person_request, space_task};
-use crate::operation::object_refs;
+use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, PersonRepository,
     PersonRequestRepository, SpaceRepository, TaskRepository,
@@ -48,6 +50,59 @@ pub struct AgentRemoval {
     pub agent: crate::AgentIdentity,
     pub space: super::SpaceIdentity,
     pub effects: AgentDeparture,
+}
+
+/// Resolves a person's removal space through membership or a matching sponsored agent.
+pub async fn read_agent_removal_space(
+    state: &crate::LibraryState,
+    caller: &Caller,
+    space: &str,
+    agent: &str,
+    sponsor: Option<&str>,
+) -> Result<crate::SpaceReference, AgentMembershipError> {
+    state
+        .run_read(
+            caller,
+            crate::WriteOperation::RemoveAgent,
+            crate::CallTarget::Space(space),
+            async |handle| {
+                caller.person()?;
+                let access = super::space_access::check_space(
+                    OperationAccess::Read(handle),
+                    caller,
+                    space,
+                    super::space_access::READ_ROLES,
+                )
+                .await;
+                match access {
+                    Ok(authorized) => {
+                        return Ok(crate::SpaceReference {
+                            id: authorized.space.id.to_string(),
+                        });
+                    }
+                    Err(SpaceAccessError::NotFound)
+                        if sponsor.is_some()
+                            && state
+                                .permissions(handle.transaction(), caller)
+                                .await?
+                                .iter()
+                                .any(|permission| permission == "manage_agents") => {}
+                    Err(error) => return Err(error.into()),
+                }
+                let resolved = crate::resolve_space(handle.transaction(), caller, space).await?;
+                let agent = stored_id(agent).ok_or(SpaceAccessError::NotFound)?;
+                let member = MemberRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_agent(require_stored_id(&resolved.id)?, agent)
+                    .await?
+                    .ok_or(SpaceAccessError::NotFound)?;
+                authorize_removal_replay(state, handle, caller, (&resolved.id, &member, sponsor))
+                    .await?;
+                Ok(resolved)
+            },
+        )
+        .await
 }
 
 pub async fn preview_agent_departure(
@@ -199,6 +254,7 @@ pub struct RemoveAgentInput {
 enum RemoveAgentStep {
     Failed(AgentMembershipError),
     RefreshRole(Option<crate::OrgRole>),
+    Repeated,
 }
 
 impl From<anyhow::Error> for RemoveAgentStep {
@@ -237,10 +293,23 @@ pub async fn remove_agent_for_sponsor(
     space: &str,
     input: RemoveAgentInput,
 ) -> Result<AgentRemoval, AgentMembershipError> {
+    remove_agent_for_sponsor_keyed(state, caller, space, input, None).await
+}
+
+pub async fn remove_agent_for_sponsor_keyed(
+    state: &crate::LibraryState,
+    caller: &Caller,
+    space: &str,
+    input: RemoveAgentInput,
+    keyed: Option<&KeyedWrite>,
+) -> Result<AgentRemoval, AgentMembershipError> {
     let mut current_caller = caller.clone();
     loop {
-        match try_remove_agent_for_sponsor(state, &current_caller, space, &input).await {
+        match try_remove_agent_for_sponsor(state, &current_caller, space, &input, keyed).await {
             Ok(removal) => return Ok(removal),
+            Err(RemoveAgentStep::Repeated) => {
+                return replay_agent_removal(state, &current_caller, space, &input).await;
+            }
             Err(RemoveAgentStep::RefreshRole(role)) => current_caller.org_role = role,
             Err(RemoveAgentStep::Failed(error)) => return Err(error),
         }
@@ -252,64 +321,98 @@ async fn try_remove_agent_for_sponsor(
     caller: &Caller,
     space: &str,
     input: &RemoveAgentInput,
+    keyed: Option<&KeyedWrite>,
+) -> Result<AgentRemoval, RemoveAgentStep> {
+    state
+        .run_write(async |write| {
+            let run = match keyed {
+                Some(keyed) => match claim_write(write.transaction(), keyed)
+                    .await
+                    .map_err(AgentMembershipError::from)?
+                {
+                    Claim::Fresh(run) => Some(run),
+                    Claim::Recorded(_) => return Err(RemoveAgentStep::Repeated),
+                },
+                None => None,
+            };
+            let result = remove_agent_in(write, caller, space, input).await?;
+            if let Some(run) = run {
+                run.record(
+                    write.transaction(),
+                    &RecordedOutcome::builder()
+                        .status(200_u16)
+                        .result_ids([
+                            require_stored_id(&result.space.id)?,
+                            require_stored_id(&result.agent.id)?,
+                        ])
+                        .build(),
+                )
+                .await
+                .map_err(AgentMembershipError::from)?;
+            }
+            Ok(result)
+        })
+        .await
+}
+
+async fn remove_agent_in(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    input: &RemoveAgentInput,
 ) -> Result<AgentRemoval, RemoveAgentStep> {
     let agent = input.agent.as_str();
     let confirm = input.confirm;
-    state
-        .run_write(async |write| {
-            write
-                .begin_operation(
-                    caller,
-                    crate::WriteOperation::RemoveAgent,
-                    crate::CallTarget::Space(space),
-                )
-                .await??;
-            caller.person()?;
-            let (space, member) =
-                locked_removal_target(write, caller, space, agent, input.sponsor.as_deref())
-                    .await?;
-            let departure = AgentDepartureInput {
-                agent_id: agent.into(),
-                space_id: Some(space.id.clone()),
-                cause: "agent_removed".into(),
-                membership: AgentMembershipEffect::Remove,
-                actor_id: Some(caller.person_id.clone()),
-                now: super::time::now_millis()?,
-            };
-            let effects = if confirm && member.state != "removed" {
-                let effects = end_agent_work(write, &caller.tenant_id, &departure).await?;
-                write.record_metadata(
-                    crate::WriteOperation::RemoveAgent,
-                    &caller.tenant_id,
-                    vec![object_refs(
-                        "agent",
-                        require_stored_id(agent)?,
-                        Some(require_stored_id(&space.id)?),
-                    )],
-                    BTreeMap::from([
-                        ("cause".into(), serde_json::json!(departure.cause)),
-                        (
-                            "effects".into(),
-                            serde_json::to_value(&effects).map_err(anyhow::Error::from)?,
-                        ),
-                    ]),
-                );
-                effects
-            } else {
-                write.finish_without_record();
-                preview_agent_departure(write.transaction(), &caller.tenant_id, &departure).await?
-            };
-            Ok(AgentRemoval {
-                outcome: if confirm { "done" } else { "preview" }.into(),
-                agent: crate::AgentIdentity {
-                    id: agent.into(),
-                    name: member.agent_name.ok_or(AgentMembershipError::NotFound)?,
-                },
-                space,
-                effects,
-            })
-        })
-        .await
+    write
+        .begin_operation(
+            caller,
+            crate::WriteOperation::RemoveAgent,
+            crate::CallTarget::Space(space),
+        )
+        .await??;
+    caller.person()?;
+    let (space, member) =
+        locked_removal_target(write, caller, space, agent, input.sponsor.as_deref()).await?;
+    let departure = AgentDepartureInput {
+        agent_id: agent.into(),
+        space_id: Some(space.id.clone()),
+        cause: "agent_removed".into(),
+        membership: AgentMembershipEffect::Remove,
+        actor_id: Some(caller.person_id.clone()),
+        now: super::time::now_millis()?,
+    };
+    let effects = if confirm && member.state != "removed" {
+        let effects = end_agent_work(write, &caller.tenant_id, &departure).await?;
+        write.record_metadata(
+            crate::WriteOperation::RemoveAgent,
+            &caller.tenant_id,
+            vec![object_refs(
+                "agent",
+                require_stored_id(agent)?,
+                Some(require_stored_id(&space.id)?),
+            )],
+            BTreeMap::from([
+                ("cause".into(), serde_json::json!(departure.cause)),
+                (
+                    "effects".into(),
+                    serde_json::to_value(&effects).map_err(anyhow::Error::from)?,
+                ),
+            ]),
+        );
+        effects
+    } else {
+        write.finish_without_record();
+        preview_agent_departure(write.transaction(), &caller.tenant_id, &departure).await?
+    };
+    Ok(AgentRemoval {
+        outcome: if confirm { "done" } else { "preview" }.into(),
+        agent: crate::AgentIdentity {
+            id: agent.into(),
+            name: member.agent_name.ok_or(AgentMembershipError::NotFound)?,
+        },
+        space,
+        effects,
+    })
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -772,6 +875,118 @@ async fn end_memberships(
                 members,
             )
             .await?;
+        }
+    }
+    Ok(())
+}
+
+async fn replay_agent_removal(
+    state: &crate::LibraryState,
+    caller: &Caller,
+    space: &str,
+    input: &RemoveAgentInput,
+) -> Result<AgentRemoval, AgentMembershipError> {
+    state
+        .run_read(
+            caller,
+            crate::WriteOperation::RemoveAgent,
+            crate::CallTarget::Space(space),
+            async |handle| {
+                caller.person()?;
+                handle
+                    .check_live_tenant(&caller.tenant_id)
+                    .await
+                    .map_err(SpaceAccessError::from)?;
+                let (space, _) = tenant_space(handle.transaction(), caller, space).await?;
+                let member = MemberRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_agent(space.id, require_stored_id(&input.agent)?)
+                    .await?
+                    .ok_or(AgentMembershipError::NotFound)?;
+                authorize_removal_replay(
+                    state,
+                    handle,
+                    caller,
+                    (&space.id.to_string(), &member, input.sponsor.as_deref()),
+                )
+                .await?;
+                let effects = if input.confirm {
+                    AgentDeparture::default()
+                } else {
+                    preview_agent_departure(
+                        handle.transaction(),
+                        &caller.tenant_id,
+                        &AgentDepartureInput::builder()
+                            .agent_id(&input.agent)
+                            .space_id(Some(space.id.to_string()))
+                            .cause("agent_removed")
+                            .actor_id(Some(caller.person_id.clone()))
+                            .now(super::time::now_millis()?)
+                            .membership(AgentMembershipEffect::Remove)
+                            .build(),
+                    )
+                    .await?
+                };
+                Ok(AgentRemoval {
+                    outcome: if input.confirm { "done" } else { "preview" }.into(),
+                    agent: crate::AgentIdentity {
+                        id: input.agent.clone(),
+                        name: member.agent_name.ok_or(AgentMembershipError::NotFound)?,
+                    },
+                    space: super::spaces::space_identity(
+                        handle.transaction(),
+                        &space.id.to_string(),
+                    )
+                    .await?,
+                    effects,
+                })
+            },
+        )
+        .await
+}
+
+async fn authorize_removal_replay(
+    state: &crate::LibraryState,
+    handle: crate::OperationHandle<'_>,
+    caller: &Caller,
+    (space, member, sponsor): (&str, &member::Model, Option<&str>),
+) -> Result<(), AgentMembershipError> {
+    if let Some(sponsor) = sponsor {
+        let person = crate::person_by_id(
+            handle.transaction(),
+            &caller.tenant_id,
+            &member.account_id.to_string(),
+        )
+        .await
+        .map_err(anyhow::Error::from)?
+        .ok_or(AgentMembershipError::NotFound)?;
+        if sponsor != person.id && sponsor != person.username {
+            return Err(AgentMembershipError::NotFound);
+        }
+        if !state
+            .permissions(handle.transaction(), caller)
+            .await?
+            .iter()
+            .any(|permission| permission == "manage_agents")
+        {
+            return Err(SpaceAccessError::PermissionRequired.into());
+        }
+    } else {
+        let authorized = super::space_access::check_space(
+            OperationAccess::Read(handle),
+            caller,
+            space,
+            super::space_access::READ_ROLES,
+        )
+        .await?;
+        if member.account_id.to_string() != caller.person_id
+            && !matches!(
+                authorized.role,
+                super::SpaceRole::Owner | super::SpaceRole::Admin
+            )
+        {
+            return Err(SpaceAccessError::PermissionRequired.into());
         }
     }
     Ok(())

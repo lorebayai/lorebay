@@ -119,6 +119,7 @@ impl From<LoginError> for TokenError {
             | LoginError::Unauthorized => Self::InvalidGrant,
             LoginError::Database(error) => Self::Database(error),
             LoginError::Internal(error) => Self::Internal(error),
+            LoginError::Idempotency(error) => Self::Internal(error.into()),
             LoginError::Tenant(error) => Self::Tenant(error),
             LoginError::InvalidTarget => Self::InvalidTarget,
         }

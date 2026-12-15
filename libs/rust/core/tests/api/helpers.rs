@@ -77,6 +77,7 @@ impl Fixture {
 
     pub async fn agent_named(&self, sponsor: &Caller, name: &str) -> Caller {
         let caller = Caller {
+            account_id: None,
             agent: Some(lorebay_core::AgentIdentity {
                 id: uuid::Uuid::now_v7().to_string(),
                 name: name.into(),
@@ -974,6 +975,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
             .unwrap();
     let (streams, directory, _service) = blob_streams(&runtime, "local").await;
     let person = Caller {
+        account_id: None,
         person_id: PERSON_ID.to_owned(),
         agent: None,
         agent_sign_in_id: None,
@@ -983,6 +985,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
         org_role: Some(lorebay_core::OrgRole::Member),
     };
     let agent = Caller {
+        account_id: None,
         agent: Some(lorebay_core::AgentIdentity {
             id: "019b0200-0000-7000-8000-000000000016".into(),
             name: "research".into(),

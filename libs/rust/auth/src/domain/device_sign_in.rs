@@ -1,3 +1,7 @@
+use lorebay_http::{
+    Claim, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome,
+    RequestDigest, RouteCall, claim_write,
+};
 use std::net::IpAddr;
 use std::slice::from_ref;
 
@@ -17,6 +21,7 @@ use super::access::{
     AccessError, account_has_active_person, active_account_namespaces, active_linked_person,
     linked_person, lock_account_link,
 };
+use super::account_deletion::refuse_deleted_account;
 use super::authorization::CLI_CLIENT_ID;
 use super::person_sign_in::{
     CLI_DEVICE_NAME, LoginError, Tokens, create_sign_in, new_refresh_token,
@@ -30,9 +35,11 @@ use crate::rate_limit::{
     DEVICE_SIGN_IN_PREFIX, DEVICE_VERIFICATION_PREFIX, RateLimitError, check_rate_limit,
     precheck_rate_limit,
 };
+use crate::repository::account::AccountRepository;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum DeviceDecision {
     Approve,
     Decline,
@@ -50,6 +57,8 @@ pub(crate) enum DeviceError {
     Database(#[from] DbErr),
     #[error("The request has expired")]
     ExpiredToken,
+    #[error(transparent)]
+    Idempotency(#[from] IdempotencyError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("Only the built-in CLI client may request device sign-in")]
@@ -222,16 +231,42 @@ pub(crate) async fn read_device_request(
 
 pub(crate) async fn decide_device_request(
     state: &AuthState,
-    database: &Database,
     account_id: Uuid,
     input: DeviceVerification,
     decision: DeviceDecision,
+    idempotency_key: Option<IdempotencyKey>,
 ) -> Result<(), DeviceError> {
-    let key = state
-        .identity
-        .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address);
-    precheck_rate_limit(state.identity.rate_limits.as_ref(), &key).await?;
-    let read = begin_read(database.connection()).await?;
+    let caller = device_decision_caller(state, account_id, &input, decision).await?;
+    let (row_id, keyed) =
+        device_decision_claim(state, account_id, &input, (decision, idempotency_key)).await?;
+    let result = run_device_decision(
+        state,
+        &caller,
+        (account_id, row_id),
+        (&input, decision, keyed.as_ref()),
+    )
+    .await;
+    if matches!(result, Err(DeviceError::InvalidUserCode)) {
+        let key = state
+            .identity
+            .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address);
+        check_rate_limit(
+            state.identity.rate_limits.as_ref(),
+            &key,
+            &state.identity.device_verification_window,
+        )
+        .await?;
+    }
+    result
+}
+
+async fn device_decision_caller(
+    state: &AuthState,
+    account_id: Uuid,
+    input: &DeviceVerification,
+    decision: DeviceDecision,
+) -> Result<Caller, DeviceError> {
+    let read = begin_read(state.database.connection()).await?;
     let namespaces = active_account_namespaces(&read, account_id).await?;
     read.commit().await?;
     let target = if let Some(slug) = input.namespace.as_deref() {
@@ -249,6 +284,7 @@ pub(crate) async fn decide_device_request(
             .ok_or(DeviceError::Unauthorized)?
     };
     let lib_caller = Caller::builder()
+        .account_id(Some(account_id.to_string()))
         .tenant_id(target.tenant.id)
         .person_id(target.person_id)
         .tenant_kind(target.kind)
@@ -256,33 +292,117 @@ pub(crate) async fn decide_device_request(
         .agent(None)
         .agent_sign_in_id(None)
         .build();
-    let transaction = database.begin_write().await?;
+    Ok(lib_caller)
+}
+
+async fn device_decision_claim(
+    state: &AuthState,
+    account_id: Uuid,
+    input: &DeviceVerification,
+    (decision, idempotency_key): (DeviceDecision, Option<IdempotencyKey>),
+) -> Result<(Option<Uuid>, Option<KeyedWrite>), DeviceError> {
+    let Some(key) = idempotency_key else {
+        return Ok((None, None));
+    };
+    let read = begin_read(state.database.connection()).await?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
+    let row_id = {
+        let row = DeviceSignInRequestRepository::builder()
+            .connection(&read)
+            .build()
+            .read_by_user_hash(&sha256_hex(normalize_user_code(&input.user_code).expose()))
+            .await?;
+        match row.filter(|row| wire_time(row.expires_at) > now) {
+            Some(row) => row.id,
+            None => {
+                read.rollback().await?;
+                check_rate_limit(
+                    state.identity.rate_limits.as_ref(),
+                    &state
+                        .identity
+                        .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address),
+                    &state.identity.device_verification_window,
+                )
+                .await?;
+                return Err(DeviceError::InvalidUserCode);
+            }
+        }
+    };
+    read.commit().await?;
+    let keyed = {
+        let call = RouteCall::builder()
+            .method("POST")
+            .route("/v1/me/device-requests/{user_code}")
+            .object_ids([row_id])
+            .build();
+        let request = serde_json::json!({ "decision": decision, "namespace": input.namespace });
+        let digest = RequestDigest::of(&call, &request).map_err(anyhow::Error::from)?;
+        Ok::<_, DeviceError>(
+            KeyedWrite::builder()
+                .caller(IdempotencyCaller::Account(account_id))
+                .key(key)
+                .call(call)
+                .digest(digest)
+                .received_at(state.clock.now())
+                .build(),
+        )
+    }?;
+    Ok((Some(row_id), Some(keyed)))
+}
+
+async fn run_device_decision(
+    state: &AuthState,
+    caller: &Caller,
+    (account_id, row_id): (Uuid, Option<Uuid>),
+    (input, decision, keyed): (&DeviceVerification, DeviceDecision, Option<&KeyedWrite>),
+) -> Result<(), DeviceError> {
+    let transaction = state.database.begin_write().await?;
+    let claim = match keyed {
+        Some(keyed) => Some(claim_write(&transaction, keyed).await),
+        None => None,
+    };
+    if matches!(claim, Some(Ok(Claim::Recorded(_)))) {
+        transaction.rollback().await?;
+        authorize_device_repeat(state, caller, account_id, decision).await?;
+        return Ok(());
+    }
+    let key = state
+        .identity
+        .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address);
     let outcome = state
         .library
         .run_write_in_transaction(&transaction, async |write| {
-            write_device_decision(write, &lib_caller, account_id, &input, decision).await
+            let run = match claim.transpose()? {
+                Some(Claim::Fresh(run)) => Some(run),
+                _ => None,
+            };
+            precheck_rate_limit(state.identity.rate_limits.as_ref(), &key).await?;
+            let id =
+                write_device_decision(write, caller, (account_id, row_id), input, decision).await?;
+            if let Some(run) = run {
+                run.record(
+                    write.transaction(),
+                    &RecordedOutcome {
+                        status: 200_u16,
+                        result_ids: vec![id],
+                    },
+                )
+                .await?;
+            }
+            Ok::<_, DeviceError>(())
         })
         .await
         .map(PreparedWrite::from);
-    let result = finish_write(&state.library, transaction, outcome, "device decision").await;
-    if matches!(result, Err(DeviceError::InvalidUserCode)) {
-        check_rate_limit(
-            state.identity.rate_limits.as_ref(),
-            &key,
-            &state.identity.device_verification_window,
-        )
-        .await?;
-    }
-    result
+    finish_write(&state.library, transaction, outcome, "device decision").await
 }
 
 async fn write_device_decision(
     write: &mut Write<'_>,
     caller: &Caller,
-    account_id: Uuid,
+    (account_id, resolved): (Uuid, Option<Uuid>),
     input: &DeviceVerification,
     decision: DeviceDecision,
-) -> Result<(), DeviceError> {
+) -> Result<Uuid, DeviceError> {
     write
         .begin_operation(caller, WriteOperation::CreateCliSignIn, CallTarget::None)
         .await?
@@ -297,7 +417,9 @@ async fn write_device_decision(
         .by_user_hash(&sha256_hex(normalize_user_code(&input.user_code).expose()))
         .await?
         .filter(|row| {
-            wire_time(row.expires_at) > now && row.status == DeviceStatus::Pending.as_str()
+            wire_time(row.expires_at) > now
+                && row.status == DeviceStatus::Pending.as_str()
+                && resolved.is_none_or(|id| id == row.id)
         })
         .ok_or(DeviceError::InvalidUserCode)?;
     let row_id = row.id;
@@ -329,7 +451,7 @@ async fn write_device_decision(
                 .build(),
         ],
     );
-    Ok(())
+    Ok(row_id)
 }
 
 pub(crate) async fn exchange_device_code(
@@ -345,6 +467,9 @@ pub(crate) async fn exchange_device_code(
         .connection(&transaction)
         .build();
     let row = lock_device_request(&transaction, &sha256_hex(device_code.expose())).await?;
+    if row.status == DeviceStatus::Used.as_str() {
+        return Err(DeviceError::InvalidGrant);
+    }
     if let (Some(target), Some(bound)) = (target_tenant, row.tenant_id)
         && bound.to_string() != target
     {
@@ -363,7 +488,9 @@ pub(crate) async fn exchange_device_code(
         return Err(poll);
     }
     let tokens = complete_device_request(state, &transaction, &row, target_tenant).await?;
-    repository.delete(row.id).await?;
+    let mut model: ActiveModel = row.into();
+    model.status = Set(DeviceStatus::Used.as_str().to_owned());
+    repository.update(model).await?;
     database.commit_write(transaction).await?;
     Ok(tokens)
 }
@@ -379,6 +506,7 @@ enum DeviceStatus {
     Approved,
     Declined,
     Pending,
+    Used,
 }
 
 impl DeviceStatus {
@@ -387,6 +515,7 @@ impl DeviceStatus {
             Self::Approved => "approved",
             Self::Declined => "declined",
             Self::Pending => "pending",
+            Self::Used => "used",
         }
     }
 }
@@ -399,6 +528,7 @@ impl TryFrom<&str> for DeviceStatus {
             "approved" => Ok(Self::Approved),
             "declined" => Ok(Self::Declined),
             "pending" => Ok(Self::Pending),
+            "used" => Ok(Self::Used),
             _ => Err(anyhow!("invalid stored device sign-in status")),
         }
     }
@@ -519,6 +649,9 @@ async fn lock_device_request(
 }
 
 fn device_poll(row: &Model, now: i64) -> Result<Option<DeviceError>, DeviceError> {
+    if row.status == DeviceStatus::Used.as_str() {
+        return Err(DeviceError::InvalidGrant);
+    }
     if wire_time(row.expires_at) <= now {
         return Err(DeviceError::ExpiredToken);
     }
@@ -533,4 +666,41 @@ fn device_poll(row: &Model, now: i64) -> Result<Option<DeviceError>, DeviceError
         return Ok(Some(DeviceError::SlowDown));
     }
     Ok(matches!(status, DeviceStatus::Pending).then_some(DeviceError::AuthorizationPending))
+}
+
+async fn authorize_device_repeat(
+    state: &AuthState,
+    caller: &Caller,
+    account_id: Uuid,
+    decision: DeviceDecision,
+) -> Result<(), DeviceError> {
+    let read = begin_read(state.database.connection()).await?;
+    refuse_deleted_account(&read, account_id).await?;
+    AccountRepository::builder()
+        .connection(&read)
+        .build()
+        .by_id(account_id)
+        .await?
+        .ok_or(DeviceError::Unauthorized)?;
+    lorebay_core::require_live_tenant(&read, &caller.tenant_id).await?;
+    if matches!(decision, DeviceDecision::Approve) {
+        linked_person(&read, account_id, &caller.tenant_id)
+            .await?
+            .filter(|person| person.id == caller.person_id)
+            .ok_or(DeviceError::Unauthorized)?;
+    }
+    read.commit().await?;
+    lorebay_core::authorize_repeat(
+        &state.library,
+        caller,
+        WriteOperation::CreateCliSignIn,
+        CallTarget::None,
+    )
+    .await
+    .map_err(|error| match error {
+        lorebay_core::SpaceError::Caller(error) => DeviceError::Tenant(TenantError::Caller(error)),
+        lorebay_core::SpaceError::Tenant(error) => DeviceError::Tenant(error),
+        error => DeviceError::Internal(error.into()),
+    })?;
+    Ok(())
 }

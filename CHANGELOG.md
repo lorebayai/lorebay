@@ -276,6 +276,23 @@ that depends on a crate under `libs/rust/` can observe.
   returns no rows, zero counts and no continuation for callers allowed to read
   claimable tasks. `claimable` still conflicts with `person`, `agent` and `state`.
   Restart saved task pages from the first page to get fresh cursors.
+- Every Web API write and verified-caller auth write now claims and replays
+  `Idempotency-Key` in the write transaction. Repeats recheck current access,
+  charge an agent's write budget only once, and omit ephemeral `removed`
+  notices and `was_outdated`. Reusing a key for another request answers
+  `422 idempotency.key_reused`. In-flight repeats wait: Postgres answers
+  `503 idempotency.in_progress` with `Retry-After: 1` past the wait; SQLite
+  answers the first call's outcome. This covers spaces, members, tasks and
+  checkpoints, Knowledge writes and proposals, upload starts and completion
+  reports, agent disconnect and join decisions, username confirmation, CLI
+  device approval, and sign-out. Part uploads with `offset` retain their
+  byte-fingerprint idempotency; password sign-in and browser refresh check
+  key format alone because they have no verified caller.
+- Exchanging a CLI device request marks it `used` until its normal expiry.
+  The same keyed approval still replays after exchange, while another
+  exchange always answers `invalid_grant`. Declining an agent join replays
+  after the join closes, retaining pending-only first-call selection and
+  decider access and name ambiguity rules.
 - Text writes through the Web API, MCP and CLI strip hidden text from task
   titles, checkpoints, results and state reasons; Knowledge names, summaries
   and content, including proposals and revisions; decline reasons; file
@@ -892,6 +909,21 @@ that depends on a crate under `libs/rust/` can observe.
   `preheader: None`; builders default it to `None`. Password sign-in events are
   available with the `first_sign_in`, `new_browser`, `browser` and `system`
   metadata fields.
+- `lorebay-core` exposes `validate_reason_characters` so transports can apply
+  the existing task-reason validation before resolving write targets.
+- `lorebay-core` exports shared `WriteCall`, `Written`, `write_once`, and
+  `find_repeat`, moved from `lorebay-mcp`, and transaction-taking space,
+  member and join write variants. It adds keyed agent removal and the
+  target-resolution and batch-read helpers used by HTTP replay.
+- **Breaking:** `lorebay_core::Caller` adds optional `account_id`, and
+  `PendingAgentJoin` adds `space_id`. Public exhaustive error enums add
+  `AgentMembershipError::Idempotency` and `ProfileError::Idempotency`.
+  `authorize_repeat` now checks each write's caller kind and exact role or
+  task-owner/approver access rule.
+  `lorebay-web-api` claims and replays every verified-caller write and makes
+  `RevisedResponse.was_outdated` optional, omitted on repeat. The auth device
+  request status CHECK now also permits `used`; no entity shape changes.
+  Recreate databases that applied the earlier auth create migration.
 - `lorebay-types` adds `HiddenTextKind`, `hidden_chars` and
   `html_comment_length` for shared hidden-text classification in text writes
   and file extracts.

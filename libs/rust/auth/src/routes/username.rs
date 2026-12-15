@@ -2,7 +2,7 @@ use axum::Json;
 use axum::extract::{Request, State};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{CallerError, TenantError, TenantInputError, TenantSlug};
-use lorebay_http::ApiTime;
+use lorebay_http::{ApiTime, IdempotencyCaller, IdempotencyKey, RouteCall};
 use lorebay_problem::{Problem, ProblemDocument};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -11,9 +11,11 @@ use utoipa::ToSchema;
 
 use crate::AuthState;
 use crate::caller::SignedInAccount;
-use crate::domain::profile::{ProfileChange, ProfileError, change_profile, read_profile};
+use crate::domain::named_agents::build_keyed_write;
+use crate::domain::profile::{ProfileChange, ProfileError, change_profile_keyed, read_profile};
 use crate::me::AccountRecord;
 use crate::oauth::no_store_headers;
+use crate::problem::idempotency_problem;
 use crate::problem::{
     AuthProblem, PROFILE_USERNAME_FIXED, field_problem, internal_problem, not_found_problem,
     read_json,
@@ -42,16 +44,18 @@ pub(crate) struct AcceptUsernameRequest {
         (status = 409, description = "profile.username_fixed; tenant.slug_taken. tenant.slug_taken includes a suggestion.", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     ),
     extensions(("x-internal" = json!(true))),
 )]
 pub(crate) async fn accept(
     State(state): State<AuthState>,
     caller: SignedInAccount,
+    key: Option<IdempotencyKey>,
     request: Request,
 ) -> Result<Response, AuthProblem> {
     let request: AcceptUsernameRequest = read_json(request, &state).await?;
@@ -61,13 +65,30 @@ pub(crate) async fn accept(
         .ok_or_else(|| field_problem("username", "required", "Give a username."))?;
     let slug = TenantSlug::try_from(username).map_err(username_input_problem)?;
     let problem = |error| username_problem(error, &state, slug.as_str());
-    change_profile(
+    let keyed = key
+        .map(|key| {
+            build_keyed_write(
+                IdempotencyCaller::Account(caller.account_id),
+                &serde_json::json!({"username": slug.as_str()}),
+                key,
+                RouteCall::builder()
+                    .method("POST")
+                    .route("/v1/me/username/accept")
+                    .object_ids([caller.account_id])
+                    .build(),
+                state.clock.now(),
+            )
+        })
+        .transpose()
+        .map_err(|error| internal_problem(error.as_ref(), "username claim"))?;
+    change_profile_keyed(
         &state,
         caller.account_id,
         ProfileChange::builder()
             .username(Some(slug.clone()))
             .confirm_username(true)
             .build(),
+        keyed.as_ref(),
     )
     .await
     .map_err(problem)?;
@@ -114,6 +135,7 @@ fn username_input_problem(error: TenantInputError) -> AuthProblem {
 
 fn username_problem(error: ProfileError, state: &AuthState, username: &str) -> AuthProblem {
     match error {
+        ProfileError::Idempotency(error) => idempotency_problem(error),
         ProfileError::AccountDeleted => CallerError::AccountDeleted.into(),
         ProfileError::NotFound => not_found_problem().into(),
         ProfileError::Tenant(TenantError::SlugTaken { suggestion }) => {

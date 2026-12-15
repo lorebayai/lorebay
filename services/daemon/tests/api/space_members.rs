@@ -1,11 +1,15 @@
+use crate::helpers as api_helpers;
+use crate::idempotency;
 use reqwest::{Method, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 
 use super::helpers::{
     Server, agent_path, agents_path, assert_problem, authorize_for, create_space, decode_claims,
     list, list_page, list_response, login, namespace_path, namespace_space_path, request, walk,
 };
-use crate::helpers::{join_agent_in_space, named_agent_id};
+use api_helpers::{join_agent_in_space, named_agent_id};
 use helpers::*;
 
 pub(super) mod helpers;
@@ -16,6 +20,10 @@ async fn add_space_member_fails_when_caller_is_agent() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API replay flow includes its successful writes and required refusal boundaries"
+)]
 async fn add_space_member_lets_person_and_their_agent_enter_space() {
     let (server, owner) = setup().await;
     let bob = login(&server, "bob").await;
@@ -46,17 +54,277 @@ async fn add_space_member_lets_person_and_their_agent_enter_space() {
             );
         }
     }
+    assert_problem(
+        idempotency::send(
+            &server,
+            &owner,
+            (
+                Method::PATCH,
+                &format!("{}/unknown", members_path()),
+                &uuid::Uuid::now_v7().to_string(),
+            ),
+            json!({"role":"invalid"}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let members = members_path();
+    for (tokens, role, status, code) in [
+        (
+            &bob,
+            "viewer",
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        ),
+        (
+            &agent,
+            "viewer",
+            StatusCode::FORBIDDEN,
+            "caller.person_only",
+        ),
+        (
+            &owner,
+            "invalid",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+    ] {
+        assert_problem(
+            idempotency::send(
+                &server,
+                tokens,
+                (Method::POST, &members, &uuid::Uuid::now_v7().to_string()),
+                json!({"person":"unknown","role":role}),
+            )
+            .await,
+            status,
+            code,
+        )
+        .await;
+    }
+    let (_, addition_key) = idempotency::replay(
+        &server,
+        &owner,
+        (Method::POST, &members),
+        (
+            json!({"person":"carol", "role":"contributor"}),
+            Some(json!({"person":"unknown", "role":"viewer"})),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    let people = list_page(&server, &owner, &namespace_path("/people"), &[]).await;
+    let person_id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["username"] == "carol")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    // Users-file usernames are fixed; seed the projection a hosted account rename would produce.
+    let database = server.directory.open_database().await;
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_person"))
+                .value(Alias::new("username"), "carol-renamed")
+                .and_where(
+                    Expr::col(Alias::new("id")).eq(uuid::Uuid::parse_str(person_id).unwrap()),
+                )
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    database.close().await.unwrap();
+    let response = idempotency::send(
+        &server,
+        &owner,
+        (Method::POST, &members, &addition_key),
+        json!({"person":"carol","role":"contributor"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["username"],
+        "carol-renamed"
+    );
+    let carol = format!("{members}/carol-renamed");
+    idempotency::replay(
+        &server,
+        &owner,
+        (Method::PATCH, &carol),
+        (
+            json!({"role":"viewer"}),
+            Some(json!({"role":"contributor"})),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    idempotency::replay(
+        &server,
+        &owner,
+        (Method::DELETE, &carol),
+        (Value::Null, None),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    change(&server, &owner, "bob", "admin").await;
+    let (_, key) = idempotency::replay(
+        &server,
+        &bob,
+        (Method::PATCH, &namespace_space_path("team")),
+        (json!({"about":"Managed"}), None),
+        StatusCode::OK,
+    )
+    .await;
+    let rotate = format!("{}/rotate-join-code", namespace_space_path("team"));
+    let (_, rotate_key) = idempotency::replay(
+        &server,
+        &bob,
+        (Method::POST, &rotate),
+        (Value::Null, None),
+        StatusCode::OK,
+    )
+    .await;
+    let free = uuid::Uuid::now_v7().to_string();
+    assert_problem(
+        idempotency::send(
+            &server,
+            &owner,
+            (Method::POST, &members, &free),
+            json!({"person":"unknown", "role":"viewer"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "member.not_in_tenant",
+    )
+    .await;
+    assert_eq!(
+        idempotency::send(
+            &server,
+            &owner,
+            (Method::POST, &members, &free),
+            json!({"person":"dave", "role":"contributor"})
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    let dave = format!("{members}/dave");
+    let (_, member_key) = idempotency::replay(
+        &server,
+        &bob,
+        (Method::PATCH, &dave),
+        (json!({"role":"viewer"}), None),
+        StatusCode::OK,
+    )
+    .await;
+    change(&server, &owner, "bob", "contributor").await;
+    assert_problem(
+        idempotency::send(
+            &server,
+            &bob,
+            (Method::PATCH, &namespace_space_path("team"), &key),
+            json!({"about":"Managed"}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    assert_problem(
+        idempotency::send(
+            &server,
+            &bob,
+            (Method::PATCH, &dave, &member_key),
+            json!({"role":"viewer"}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    assert_problem(
+        idempotency::send(
+            &server,
+            &bob,
+            (Method::POST, &rotate, &rotate_key),
+            Value::Null,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
     server.stop().await;
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API scenario keeps keyed refusal ordering beside its existing unkeyed flow"
+)]
 async fn add_space_member_fails_when_caller_is_contributor() {
     let (server, owner) = setup().await;
     let bob = login(&server, "bob").await;
     add(&server, &owner, "bob", "contributor").await;
     add(&server, &owner, "carol", "viewer").await;
+    let (_, bob_key) = idempotency::replay(
+        &server,
+        &bob,
+        (
+            Method::POST,
+            &format!("{}/tasks", namespace_space_path("team")),
+        ),
+        (json!({"title":"Person key", "planned":true}), None),
+        StatusCode::CREATED,
+    )
+    .await;
     for role in ["contributor", "viewer"] {
         change(&server, &owner, "bob", role).await;
+        let mut observed = Vec::new();
+        let mut expected = Vec::new();
+        for (method, path, body) in [
+            (
+                Method::PATCH,
+                format!("{}/unknown", members_path()),
+                json!({"role":"contributor"}),
+            ),
+            (
+                Method::DELETE,
+                format!("{}/unknown", members_path()),
+                Value::Null,
+            ),
+            (
+                Method::POST,
+                members_path(),
+                json!({"person":"carol","role":"contributor"}),
+            ),
+            (
+                Method::PATCH,
+                namespace_space_path("team"),
+                json!({"about":"Denied"}),
+            ),
+            (
+                Method::POST,
+                format!("{}/rotate-join-code", namespace_space_path("team")),
+                Value::Null,
+            ),
+        ] {
+            let response = idempotency::send(&server, &bob, (method, &path, &bob_key), body).await;
+            let status = response.status();
+            let problem = response.json::<Value>().await.unwrap();
+            observed.push((path.clone(), status, problem["code"].clone()));
+            expected.push((
+                path,
+                StatusCode::FORBIDDEN,
+                json!("access.role_not_allowed"),
+            ));
+        }
+        assert_eq!(observed, expected);
         for method in [Method::POST, Method::PATCH, Method::DELETE] {
             assert_problem(
                 mutation(&server, &bob, method, "carol", "contributor").await,
@@ -624,6 +892,50 @@ async fn assert_agent_refused(method: Method, bob_role: Option<&str>, role: &str
     if let Some(bob_role) = bob_role {
         add(&server, &owner, "bob", bob_role).await;
     }
+    let (_, agent_key) = idempotency::replay(
+        &server,
+        &agent,
+        (
+            Method::POST,
+            &format!("{}/tasks", namespace_space_path("team")),
+        ),
+        (json!({"title":"Agent key"}), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    let path = if method == Method::POST {
+        members_path()
+    } else {
+        format!("{}/unknown", members_path())
+    };
+    let response = idempotency::send(
+        &server,
+        &agent,
+        (method.clone(), &path, &agent_key),
+        if method == Method::POST {
+            json!({"person":"unknown","role":"contributor"})
+        } else {
+            json!({"role":"contributor"})
+        },
+    )
+    .await;
+    let status = response.status();
+    let problem = response.json::<Value>().await.unwrap();
+    let mut observed = vec![(path.clone(), status, problem["code"].clone())];
+    let mut expected = vec![(path, StatusCode::FORBIDDEN, json!("caller.person_only"))];
+    for (method, suffix, body) in [
+        (Method::POST, "", json!({"name":"Agent space"})),
+        (Method::PATCH, "/missing", json!({"about":"Denied"})),
+        (Method::POST, "/missing/rotate-join-code", Value::Null),
+    ] {
+        let path = format!("{}{suffix}", namespace_path("/spaces"));
+        let response = idempotency::send(&server, &agent, (method, &path, &agent_key), body).await;
+        let status = response.status();
+        let problem = response.json::<Value>().await.unwrap();
+        observed.push((path.clone(), status, problem["code"].clone()));
+        expected.push((path, StatusCode::FORBIDDEN, json!("caller.person_only")));
+    }
+    assert_eq!(observed, expected);
     let before = list(&server, &owner, &members_path()).await;
     assert_problem(
         mutation(&server, &agent, method, "bob", role).await,

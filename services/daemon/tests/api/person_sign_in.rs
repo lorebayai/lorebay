@@ -1,3 +1,6 @@
+use crate::device_sign_in;
+use crate::helpers as api_helpers;
+use crate::idempotency;
 use std::time::Duration;
 
 use base64::Engine;
@@ -9,13 +12,13 @@ use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::authorization::assert_permission_set;
-use crate::device_sign_in::{codes, decide, exchange};
-use crate::helpers::{
+use crate::oauth_token::assert_oauth_error;
+use api_helpers::{
     DEVICE_A, Server, Settings, TEST_PASSWORD, TEST_USERNAME, assert_problem,
     create_password_session_ok, decode_claims, list, login, namespace_path, password_session,
     two_people,
 };
-use crate::oauth_token::assert_oauth_error;
+use device_sign_in::{codes, decide, exchange};
 
 const REMOVED_REFRESH_PATH: &str = "/v1/sign-in/refresh";
 
@@ -78,6 +81,7 @@ async fn log_in_returns_access_and_refresh_tokens_when_password_matches() {
         response.json::<Value>().await.unwrap(),
         json!({"outcome": "done"})
     );
+    assert_keyed_browser_writes(&server).await;
     server.stop().await;
 }
 
@@ -370,13 +374,40 @@ async fn assert_idle_cli_refresh_first_s9(server: &Server) {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API replay flow includes its successful writes and required refusal boundaries"
+)]
 async fn log_out_ends_person_sign_in() {
     let server = Server::start().await;
     let tokens = server.tokens().await;
     let second = server.tokens().await;
     assert_eq!(tokens["expires_in"], 900);
     let access = tokens["access_token"].as_str();
-    assert_eq!(server.log_out(access).await.status(), StatusCode::OK);
+    let key = uuid::Uuid::now_v7().to_string();
+    assert_eq!(
+        idempotency::send(
+            &server,
+            &tokens,
+            (Method::DELETE, "/v1/sign-in", &key),
+            Value::Null
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_problem(
+        idempotency::send(
+            &server,
+            &second,
+            (Method::DELETE, "/v1/sign-in", &key),
+            Value::Null,
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "idempotency.key_reused",
+    )
+    .await;
     let ended = assert_problem(
         server.log_out(access).await,
         StatusCode::UNAUTHORIZED,
@@ -1803,4 +1834,101 @@ async fn assert_browser_namespaces(server: &Server, access: &str, team_id: &str)
     assert_eq!(items[1]["role"], "member");
     assert_eq!(items[1]["waiting"], 0);
     assert!(DateTime::parse_from_rfc3339(items[1]["joined_at"].as_str().unwrap()).is_ok());
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API replay flow includes its successful writes and required refusal boundaries"
+)]
+async fn assert_keyed_browser_writes(server: &Server) {
+    let key = uuid::Uuid::now_v7().to_string();
+    let mut sessions = Vec::new();
+    for _ in 0..2 {
+        let response = server
+            .internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
+            .header("Idempotency-Key", &key)
+            .header("Lorebay-Device", DEVICE_A)
+            .json(&api_helpers::password_session("alice", TEST_PASSWORD))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        sessions.push(response.json::<Value>().await.unwrap());
+    }
+    assert_ne!(sessions[0]["access_token"], sessions[1]["access_token"]);
+    let (_, username_key) = idempotency::replay(
+        server,
+        &sessions[0],
+        (Method::POST, "/v1/me/username/accept"),
+        (
+            json!({"username":"alice"}),
+            Some(json!({"username":"different"})),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    let response = server
+        .internal(Method::POST, "/v1/me/sessions/refresh", "127.0.0.1")
+        .header("Idempotency-Key", "invalid")
+        .json(&json!({"refresh_token":sessions[0]["refresh_token"]}))
+        .send()
+        .await
+        .unwrap();
+    assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let key = uuid::Uuid::now_v7().to_string();
+    assert_problem(
+        idempotency::send(
+            server,
+            &sessions[0],
+            (Method::POST, "/v1/me/username/accept", &key),
+            json!({"username":"bob"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "profile.username_fixed",
+    )
+    .await;
+    assert_eq!(
+        idempotency::send(
+            server,
+            &sessions[0],
+            (Method::POST, "/v1/me/username/accept", &key),
+            json!({"username":"alice"})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        idempotency::send(
+            server,
+            &sessions[0],
+            (
+                Method::DELETE,
+                "/v1/sign-in",
+                &uuid::Uuid::now_v7().to_string()
+            ),
+            Value::Null
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_problem(
+        idempotency::send(
+            server,
+            &sessions[0],
+            (Method::POST, "/v1/me/username/accept", &username_key),
+            json!({"username":"alice"}),
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+        "session.ended",
+    )
+    .await;
 }

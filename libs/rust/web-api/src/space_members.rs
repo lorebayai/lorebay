@@ -2,23 +2,28 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, patch};
 use axum::{Json, Router};
+use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{
-    SpaceMember, SpaceMemberKind, SpaceRole, add_space_member, change_space_member_role,
-    list_space_members_by_kind, remove_space_member,
+    SpaceMember, SpaceMemberKind, SpaceRole, add_space_member_in, change_space_member_role_in,
+    list_space_members_by_kind, read_space_member, remove_space_member_in,
+    resolve_tenant_person_id,
 };
+use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_http::{Page, PageQuery};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::pagination::page_options;
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AddMemberRequest {
@@ -26,7 +31,7 @@ pub(crate) struct AddMemberRequest {
     role: String,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleRequest {
@@ -167,10 +172,10 @@ pub(crate) async fn list<S: WebApiState>(
         (status = 409, description = "member.not_in_tenant", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -178,17 +183,67 @@ pub(crate) async fn add<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<AddMemberRequest>,
 ) -> Result<(StatusCode, Json<SpaceMemberResponse>), ApiProblem> {
     let role = parse_role(&request.role)?;
-    let addition =
-        add_space_member(state.library(), &caller, &path.space, &request.person, role).await?;
-    let status = if addition.added {
-        StatusCode::CREATED
+    let operation = WriteOperation::AddMember;
+    let space = if key.is_some() {
+        resolve_write_space(state.library(), &caller, &path.space, operation).await?
     } else {
-        StatusCode::OK
+        path.space.clone()
     };
-    Ok((status, Json(SpaceMemberResponse::from(addition.member))))
+    if key.is_some() && !matches!(role, SpaceRole::Contributor | SpaceRole::Viewer) {
+        return Err(lorebay_core::SpaceAccessError::PermissionRequired.into());
+    }
+    let call = (
+        "POST",
+        MEMBERS_ROUTE,
+        if key.is_some() {
+            vec![Uuid::parse_str(&space).map_err(anyhow::Error::from)?]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation,
+        target: CallTarget::Space(&space),
+    };
+    let written = write_once(state.library(), call, async |write| {
+        let (addition, person_id) =
+            add_space_member_in(write, &caller, &space, (&request.person, None), role).await?;
+        let status: u16 = if addition.added { 201 } else { 200 };
+        Ok::<_, ApiProblem>((
+            addition,
+            RecordedOutcome {
+                status,
+                result_ids: if key.is_some() {
+                    vec![
+                        Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+                        person_id,
+                    ]
+                } else {
+                    Vec::new()
+                },
+            },
+        ))
+    })
+    .await?;
+    let (status, member) = match written {
+        Written::First(addition) => (
+            if addition.added {
+                StatusCode::CREATED
+            } else {
+                StatusCode::OK
+            },
+            addition.member,
+        ),
+        Written::Repeated(outcome) => repeat_member(state.library(), &caller, &outcome).await?,
+    };
+    Ok((status, Json(member.into())))
 }
 
 #[utoipa::path(
@@ -211,10 +266,10 @@ pub(crate) async fn add<S: WebApiState>(
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -222,11 +277,56 @@ pub(crate) async fn change<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<MemberPath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<RoleRequest>,
 ) -> Result<Json<SpaceMemberResponse>, ApiProblem> {
     let role = parse_role(&request.role)?;
-    let member =
-        change_space_member_role(state.library(), &caller, &path.space, &path.member, role).await?;
+    let (space, person, ids) = resolve_member_write(&state, &caller, &path, key).await?;
+    let person_target = (
+        &person[..],
+        key.map(|_| Uuid::parse_str(&person))
+            .transpose()
+            .map_err(anyhow::Error::from)?,
+    );
+    let call = ("PATCH", MEMBER_ROUTE, ids);
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::ChangeMember,
+        target: CallTarget::Space(&space),
+    };
+    let member = match write_once(state.library(), call, async |write| {
+        let member =
+            change_space_member_role_in(write, &caller, &space, person_target, role).await?;
+        Ok::<_, ApiProblem>((
+            member,
+            RecordedOutcome {
+                status: 200_u16,
+                result_ids: if key.is_some() {
+                    vec![
+                        Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+                        Uuid::parse_str(&person).map_err(anyhow::Error::from)?,
+                    ]
+                } else {
+                    Vec::new()
+                },
+            },
+        ))
+    })
+    .await?
+    {
+        Written::First(member) => member,
+        Written::Repeated(outcome) => {
+            read_space_member(
+                state.library(),
+                &caller,
+                &outcome.result_ids[0].to_string(),
+                &outcome.result_ids[1].to_string(),
+            )
+            .await?
+        }
+    };
     Ok(Json(member.into()))
 }
 
@@ -246,10 +346,10 @@ pub(crate) async fn change<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -257,8 +357,34 @@ pub(crate) async fn remove<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<MemberPath>,
+    key: Option<IdempotencyKey>,
 ) -> Result<StatusCode, ApiProblem> {
-    remove_space_member(state.library(), &caller, &path.space, &path.member).await?;
+    let (space, person, ids) = resolve_member_write(&state, &caller, &path, key).await?;
+    let person_target = (
+        &person[..],
+        key.map(|_| Uuid::parse_str(&person))
+            .transpose()
+            .map_err(anyhow::Error::from)?,
+    );
+    let call = ("DELETE", MEMBER_ROUTE, ids);
+    let keyed = keyed_write(&caller, key, call, None::<&()>)?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::RemoveMember,
+        target: CallTarget::Space(&space),
+    };
+    write_once(state.library(), call, async |write| {
+        remove_space_member_in(write, &caller, &space, person_target).await?;
+        Ok::<_, ApiProblem>((
+            (),
+            RecordedOutcome {
+                status: 204_u16,
+                result_ids: vec![],
+            },
+        ))
+    })
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -282,4 +408,49 @@ fn parse_role(role: &str) -> Result<SpaceRole, ApiProblem> {
             "Send `owner`, `admin`, `contributor` or `viewer`.",
         )
     })
+}
+
+const MEMBERS_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/members";
+const MEMBER_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/members/{member}";
+
+async fn resolve_member_write<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    path: &MemberPath,
+    key: Option<IdempotencyKey>,
+) -> Result<(String, String, Vec<Uuid>), ApiProblem> {
+    if key.is_none() {
+        return Ok((path.space.clone(), path.member.clone(), Vec::new()));
+    }
+    let space = resolve_write_space(
+        state.library(),
+        caller,
+        &path.space,
+        WriteOperation::ChangeMember,
+    )
+    .await?;
+    let person = resolve_tenant_person_id(state.library(), caller, &path.member).await?;
+    let ids = vec![
+        Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+        person,
+    ];
+    Ok((space, person.to_string(), ids))
+}
+
+async fn repeat_member(
+    state: &lorebay_core::LibraryState,
+    caller: &lorebay_core::Caller,
+    outcome: &RecordedOutcome,
+) -> Result<(StatusCode, SpaceMember), ApiProblem> {
+    let member = read_space_member(
+        state,
+        caller,
+        &outcome.result_ids[0].to_string(),
+        &outcome.result_ids[1].to_string(),
+    )
+    .await?;
+    Ok((
+        StatusCode::from_u16(outcome.status).map_err(anyhow::Error::from)?,
+        member,
+    ))
 }

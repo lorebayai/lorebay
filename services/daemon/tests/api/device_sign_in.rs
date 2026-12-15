@@ -1,14 +1,16 @@
+use crate::helpers as api_helpers;
+use crate::idempotency;
 use std::time::Duration;
 
 use chrono::DateTime;
 use reqwest::{Method, Response, StatusCode};
-use sea_orm::sea_query::{Alias, LockType, Query};
-use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
+use sea_orm::sea_query::{Alias, Expr, LockType, Query};
+use sea_orm::{ConnectionTrait, DbBackend, ExprTrait, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 use url::Url;
 
-use crate::helpers::{
+use api_helpers::{
     SECOND_LOOPBACK, Server, TEST_PASSWORD, api, assert_problem, create_space, namespace_path,
     namespace_space_path, oauth, request, wait_for_postgres_locks,
 };
@@ -289,6 +291,7 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
     assert_error(refused, "invalid_grant").await;
     assert_cli_sign_in(&server, accepted, &person).await;
     assert_error(exchange(&server, CLI_CLIENT, &codes).await, "invalid_grant").await;
+    assert_keyed_device_decision(&server, &server.tokens().await).await;
     server.stop().await;
 }
 
@@ -621,6 +624,7 @@ async fn contended_exchange(server: &Server, codes: &Value) -> (Response, Respon
                 Query::select()
                     .column(Alias::new("id"))
                     .from(Alias::new("device_sign_in_request"))
+                    .and_where(Expr::col(Alias::new("status")).eq("approved"))
                     .lock(LockType::Update),
             )
             .await
@@ -685,4 +689,94 @@ async fn exchange_codes_fails_when_person_was_removed_from_users_file() {
     )
     .await;
     server.stop().await;
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API replay flow includes its successful writes and required refusal boundaries"
+)]
+async fn assert_keyed_device_decision(server: &Server, person: &Value) {
+    let device = codes(server).await;
+    let path = format!(
+        "/v1/me/device-requests/{}",
+        device["user_code"].as_str().unwrap()
+    );
+    let body = json!({"decision":"confirm", "namespace":"team"});
+    let (_, key) = idempotency::replay(
+        server,
+        person,
+        (Method::POST, &path),
+        (
+            body.clone(),
+            Some(json!({"decision":"decline", "namespace":"team"})),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    let response = exchange(server, CLI_CLIENT, &device).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_error(exchange(server, CLI_CLIENT, &device).await, "invalid_grant").await;
+    for _ in 0..3 {
+        let repeated =
+            idempotency::send(server, person, (Method::POST, &path, &key), body.clone()).await;
+        assert_decision(repeated, "confirm").await;
+    }
+    let other = codes(server).await;
+    let other_path = format!(
+        "/v1/me/device-requests/{}",
+        other["user_code"].as_str().unwrap()
+    );
+    assert_problem(
+        idempotency::send(
+            server,
+            person,
+            (Method::POST, &other_path, &key),
+            body.clone(),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "idempotency.key_reused",
+    )
+    .await;
+    let free = uuid::Uuid::now_v7().to_string();
+    assert_problem(
+        idempotency::send(server, person, (Method::POST, &path, &free), body.clone()).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_decision(
+        idempotency::send(
+            server,
+            person,
+            (Method::POST, &other_path, &free),
+            body.clone(),
+        )
+        .await,
+        "confirm",
+    )
+    .await;
+    assert_eq!(
+        server
+            .log_out(person["access_token"].as_str())
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_problem(
+        idempotency::send(server, person, (Method::POST, &path, &key), body.clone()).await,
+        StatusCode::UNAUTHORIZED,
+        "cli_sign_in.ended",
+    )
+    .await;
+    let person = server.tokens().await;
+    server
+        .expire_oauth_credential("device_sign_in_request", "expires_at")
+        .await;
+    assert_problem(
+        idempotency::send(server, &person, (Method::POST, &path, &key), body).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
 }

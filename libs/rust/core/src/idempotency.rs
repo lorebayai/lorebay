@@ -1,0 +1,97 @@
+use lorebay_http::{
+    Claim, IdempotencyError, KeyedWrite, RecordedOutcome, claim_write, find_outcome,
+};
+use typed_builder::TypedBuilder;
+
+use crate::{
+    CallTarget, Caller, LibraryState, SpaceError, Write, WriteOperation, authorize_repeat,
+};
+
+/// The authorization target and optional claim for a write.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct WriteCall<'a> {
+    pub caller: &'a Caller,
+    pub keyed: Option<&'a KeyedWrite>,
+    pub operation: WriteOperation,
+    pub target: CallTarget<'a>,
+}
+
+pub enum Written<T> {
+    First(T),
+    Repeated(RecordedOutcome),
+}
+
+/// Finds an earlier outcome and checks the caller's current access before replay.
+pub async fn find_repeat<E>(
+    state: &LibraryState,
+    call: &WriteCall<'_>,
+) -> Result<Option<RecordedOutcome>, E>
+where
+    E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
+{
+    let Some(keyed) = call.keyed else {
+        return Ok(None);
+    };
+    let outcome = state
+        .run_server_read(async |handle| {
+            find_outcome(handle.transaction(), keyed)
+                .await
+                .map_err(E::from)
+        })
+        .await?;
+    if outcome.is_some() {
+        authorize_repeat(state, call.caller, call.operation, call.target).await?;
+    }
+    Ok(outcome)
+}
+
+/// Claims before any operation and commits its successful outcome with the write.
+pub async fn write_once<T, E>(
+    state: &LibraryState,
+    call: WriteCall<'_>,
+    write: impl AsyncFnOnce(&mut Write<'_>) -> Result<(T, RecordedOutcome), E>,
+) -> Result<Written<T>, E>
+where
+    E: From<IdempotencyError> + From<SpaceError> + From<anyhow::Error>,
+{
+    let result = state
+        .run_write(async |context| {
+            let Some(keyed) = call.keyed else {
+                return Ok(write(context).await.map_err(Exit::Failed)?.0);
+            };
+            let run = match claim_write(context.transaction(), keyed)
+                .await
+                .map_err(E::from)
+                .map_err(Exit::Failed)?
+            {
+                Claim::Fresh(run) => run,
+                Claim::Recorded(outcome) => return Err(Exit::Repeated(outcome)),
+            };
+            let (value, outcome) = write(context).await.map_err(Exit::Failed)?;
+            run.record(context.transaction(), &outcome)
+                .await
+                .map_err(E::from)
+                .map_err(Exit::Failed)?;
+            Ok(value)
+        })
+        .await;
+    match result {
+        Ok(value) => Ok(Written::First(value)),
+        Err(Exit::Failed(error)) => Err(error),
+        Err(Exit::Repeated(outcome)) => {
+            authorize_repeat(state, call.caller, call.operation, call.target).await?;
+            Ok(Written::Repeated(outcome))
+        }
+    }
+}
+
+enum Exit<E> {
+    Failed(E),
+    Repeated(RecordedOutcome),
+}
+impl<E: From<anyhow::Error>> From<anyhow::Error> for Exit<E> {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Failed(error.into())
+    }
+}

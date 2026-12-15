@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{Arguments, ToolError, page_response, target, value};
-use crate::idempotency::{Written, record_id, write_once};
+use crate::idempotency::{Written, first_id, record_id, recorded, write_once};
 
 pub(super) async fn list(
     state: &LibraryState,
@@ -70,12 +70,13 @@ pub(super) async fn propose(
                 .first()
                 .ok_or_else(|| anyhow::anyhow!("Submission has no proposal"))?,
         )?;
-        Ok((written, id))
+        Ok::<_, ToolError>((written, recorded(id)))
     })
     .await?;
     let (request, space) = match written {
         Written::First(written) => written,
-        Written::Repeated(id) => {
+        Written::Repeated(outcome) => {
+            let id = first_id(&outcome)?;
             let read = read_task_by_id(state, caller, &task_id, None).await?;
             let (request, space) =
                 read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
@@ -157,13 +158,14 @@ pub(super) async fn revise(
         )
         .await?;
         let id = record_id(&written.0.proposal_id)?;
-        Ok((written, id))
+        Ok::<_, ToolError>((written, recorded(id)))
     })
     .await?;
     match written {
         Written::First((request, space)) => request_result(request, space),
         // No earlier revision is kept, so a repeat can't say whether the request was outdated.
-        Written::Repeated(id) => {
+        Written::Repeated(outcome) => {
+            let id = first_id(&outcome)?;
             let (request, space) =
                 read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
             let mut request = value(request)?;

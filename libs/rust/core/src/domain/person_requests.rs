@@ -1,6 +1,8 @@
+use std::collections::BTreeSet;
+use std::slice::from_ref;
+
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel};
 use serde::Serialize;
-use std::slice::from_ref;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -177,6 +179,72 @@ pub async fn read_person_request_by_proposal_id(
         .await
 }
 
+/// Reads a submission batch by its recorded proposal identities in one snapshot.
+pub async fn read_submitted_person_requests(
+    state: &LibraryState,
+    caller: &Caller,
+    ids: &[Uuid],
+) -> Result<Vec<SubmittedPersonRequest>, PersonRequestError> {
+    state
+        .run_read(caller, "get_request", CallTarget::None, async |handle| {
+            let proposals = KnowledgeProposalRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .by_ids(ids)
+                .await?;
+            let parents = proposals
+                .iter()
+                .map(|row| row.request_id)
+                .collect::<BTreeSet<_>>();
+            let parents = Vec::from_iter(parents);
+            let mut rows = PersonRequestRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .by_ids(&parents)
+                .await?;
+            rows.sort_by_key(|row| {
+                ids.iter().position(|id| {
+                    proposals
+                        .iter()
+                        .any(|proposal| proposal.id == *id && proposal.request_id == row.id)
+                })
+            });
+            for space in rows.iter().map(|row| row.space_id).collect::<BTreeSet<_>>() {
+                check_space(
+                    OperationAccess::Read(handle),
+                    caller,
+                    &space.to_string(),
+                    READ_ROLES,
+                )
+                .await?;
+            }
+            let selected = rows
+                .iter()
+                .map(|row| {
+                    ids.iter()
+                        .filter(|id| {
+                            proposals.iter().any(|proposal| {
+                                proposal.id == **id && proposal.request_id == row.id
+                            })
+                        })
+                        .map(ToString::to_string)
+                        .collect()
+                })
+                .collect();
+            let task = if let Some(task) = rows.first().and_then(|row| row.from_task_id) {
+                TaskRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_id(&task.to_string())
+                    .await?
+            } else {
+                None
+            };
+            project_submissions(handle, caller, &rows, selected, task.as_ref()).await
+        })
+        .await
+}
+
 async fn read_request_in_tenant(
     handle: OperationHandle<'_>,
     caller: &Caller,
@@ -231,7 +299,8 @@ pub async fn submit_person_requests(
         rows.push(parent);
         selected.push(ids);
     }
-    let mut results = project_submissions(write, caller, &rows, selected, task.as_ref()).await?;
+    let mut results =
+        project_submissions(write.handle(), caller, &rows, selected, task.as_ref()).await?;
     for (result, removed) in results.iter_mut().zip(removals) {
         result.removed = removed;
     }
@@ -298,25 +367,33 @@ async fn persist_batches(
 }
 
 async fn project_submissions(
-    write: &Write<'_>,
+    handle: OperationHandle<'_>,
     caller: &Caller,
     rows: &[person_request::Model],
     selected: Vec<Vec<String>>,
     task: Option<&space_task::Model>,
 ) -> Result<Vec<SubmittedPersonRequest>, PersonRequestError> {
+    let deciders = rows
+        .iter()
+        .filter_map(|row| row.decided_by.map(|id| id.to_string()))
+        .collect::<Vec<_>>();
+    let names =
+        super::people::people_names(handle.transaction(), &caller.tenant_id, &deciders).await?;
     Ok(
-        project_requests(write.handle(), caller, rows, RequestProjectionMode::Full)
+        project_requests(handle, caller, rows, RequestProjectionMode::Full)
             .await?
             .into_iter()
+            .zip(rows)
             .zip(selected)
-            .map(|(details, proposal_ids)| SubmittedPersonRequest {
+            .map(|((details, row), proposal_ids)| SubmittedPersonRequest {
                 person_request: PersonRequest {
                     details,
                     from_task_id: task.map(|task| encode_task_id(task.random_id).into()),
                     from_task_key: task.map(|task| format_key(KeyKind::Task, task.number)),
-                    // Submissions only project open parents.
-                    decided_by: None,
-                    decided_at: None,
+                    decided_by: row
+                        .decided_by
+                        .and_then(|id| names.get(&id.to_string()).cloned()),
+                    decided_at: row.decided_at.map(wire_time),
                 },
                 removed: Vec::new(),
                 proposal_ids,

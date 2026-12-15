@@ -33,6 +33,8 @@ pub enum AgentMembershipError {
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
+    Idempotency(#[from] lorebay_http::IdempotencyError),
+    #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("This join code isn't valid. Copy the join prompt again from the space.")]
     InvalidCode,
@@ -82,6 +84,7 @@ pub struct AgentAdmissionInput {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PendingAgentJoin {
+    pub space_id: String,
     pub request: String,
     pub agent: AgentIdentity,
 }
@@ -220,45 +223,51 @@ pub async fn rotate_space_join_code(
     target: &str,
 ) -> Result<SpaceJoinPrompt, AgentMembershipError> {
     state
-        .run_write(async |write| {
-            write
-                .begin_operation(
-                    caller,
-                    WriteOperation::RotateJoinCode,
-                    CallTarget::Space(target),
-                )
-                .await??;
-            caller.person()?;
-            let authorized = super::space_access::check_space(
-                write.access(),
-                caller,
-                target,
-                &[SpaceRole::Owner, SpaceRole::Admin],
-            )
-            .await?;
-            let row = SpaceRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .lock_by_id(&authorized.space.id.to_string())
-                .await?
-                .ok_or(AgentMembershipError::NotFound)?;
-            let id = row.id;
-            let mut row = row.into_active_model();
-            row.join_code = Set(Uuid::now_v7().simple().to_string());
-            SpaceRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .update(row)
-                .await?;
-            write.record(
-                WriteOperation::RotateJoinCode,
-                &caller.tenant_id,
-                vec![object_refs("space", id, Some(id))],
-            );
-            Ok::<_, AgentMembershipError>(())
-        })
+        .run_write(async |write| rotate_space_join_code_in(write, caller, target).await)
         .await?;
     get_space_join_prompt(state, caller, target).await
+}
+
+pub async fn rotate_space_join_code_in(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: &str,
+) -> Result<Uuid, AgentMembershipError> {
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::RotateJoinCode,
+            CallTarget::Space(target),
+        )
+        .await??;
+    caller.person()?;
+    let authorized = super::space_access::check_space(
+        write.access(),
+        caller,
+        target,
+        &[SpaceRole::Owner, SpaceRole::Admin],
+    )
+    .await?;
+    let row = SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_by_id(&authorized.space.id.to_string())
+        .await?
+        .ok_or(AgentMembershipError::NotFound)?;
+    let id = row.id;
+    let mut row = row.into_active_model();
+    row.join_code = Set(Uuid::now_v7().simple().to_string());
+    SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(row)
+        .await?;
+    write.record(
+        WriteOperation::RotateJoinCode,
+        &caller.tenant_id,
+        vec![object_refs("space", id, Some(id))],
+    );
+    Ok(id)
 }
 
 pub async fn admit_named_agent(
@@ -383,63 +392,69 @@ pub async fn decide_agent_join(
     approve: bool,
 ) -> Result<AgentAdmission, AgentMembershipError> {
     state
-        .run_write(async |write| {
-            let operation = if approve {
-                WriteOperation::OkAgent
-            } else {
-                WriteOperation::DeclineAgent
-            };
-            write
-                .begin_operation(
-                    caller,
-                    operation,
-                    CallTarget::Object(crate::TargetKind::Request, request),
-                )
-                .await??;
-            caller.person()?;
-            let parent = locked_join_request(write, caller, request).await?;
-            let rows = AgentApprovalRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .in_request(require_stored_id(request)?)
-                .await?;
-            let target =
-                join_decision_target(write.transaction(), caller, &parent, &rows, approve).await?;
-            let members = MemberRepository::builder()
-                .connection(write.transaction())
-                .build();
-            let membership = members
-                .by_id(target.member_id)
-                .await?
-                .ok_or(AgentMembershipError::NotFound)?;
-            if parent.status != "pending" || (approve && target.state != "pending") {
-                if !approve {
-                    return refuse_closed_join(write.transaction(), &parent, &membership).await;
-                }
-                write.finish_without_record();
-                return admission_for_member(write.transaction(), &membership).await;
-            }
-            apply_join_decision(write, caller, &parent, (&rows, target), approve).await?;
-            let updated = members
-                .by_id(target.member_id)
-                .await?
-                .ok_or(AgentMembershipError::NotFound)?;
-            let agent = updated.agent_id.ok_or(AgentMembershipError::NotFound)?;
-            write.record_metadata(
-                operation,
-                &caller.tenant_id,
-                vec![object_refs("agent", agent, Some(parent.space_id))],
-                BTreeMap::from([
-                    ("member_state".into(), serde_json::json!(updated.state)),
-                    (
-                        "membership_changed".into(),
-                        serde_json::json!(updated.state != membership.state),
-                    ),
-                ]),
-            );
-            admission_for_member(write.transaction(), &updated).await
-        })
+        .run_write(async |write| decide_agent_join_in(write, caller, request, approve).await)
         .await
+}
+
+pub async fn decide_agent_join_in(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    request: &str,
+    approve: bool,
+) -> Result<AgentAdmission, AgentMembershipError> {
+    let operation = if approve {
+        WriteOperation::OkAgent
+    } else {
+        WriteOperation::DeclineAgent
+    };
+    write
+        .begin_operation(
+            caller,
+            operation,
+            CallTarget::Object(crate::TargetKind::Request, request),
+        )
+        .await??;
+    caller.person()?;
+    let parent = locked_join_request(write, caller, request).await?;
+    let rows = AgentApprovalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .in_request(require_stored_id(request)?)
+        .await?;
+    let target = join_decision_target(write.transaction(), caller, &parent, &rows, approve).await?;
+    let members = MemberRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let membership = members
+        .by_id(target.member_id)
+        .await?
+        .ok_or(AgentMembershipError::NotFound)?;
+    if parent.status != "pending" || (approve && target.state != "pending") {
+        if !approve {
+            return refuse_closed_join(write.transaction(), &parent, &membership).await;
+        }
+        write.finish_without_record();
+        return admission_for_member(write.transaction(), &membership).await;
+    }
+    apply_join_decision(write, caller, &parent, (&rows, target), approve).await?;
+    let updated = members
+        .by_id(target.member_id)
+        .await?
+        .ok_or(AgentMembershipError::NotFound)?;
+    let agent = updated.agent_id.ok_or(AgentMembershipError::NotFound)?;
+    write.record_metadata(
+        operation,
+        &caller.tenant_id,
+        vec![object_refs("agent", agent, Some(parent.space_id))],
+        BTreeMap::from([
+            ("member_state".into(), serde_json::json!(updated.state)),
+            (
+                "membership_changed".into(),
+                serde_json::json!(updated.state != membership.state),
+            ),
+        ]),
+    );
+    admission_for_member(write.transaction(), &updated).await
 }
 
 pub fn and_list(parts: &[String]) -> String {
@@ -448,6 +463,45 @@ pub fn and_list(parts: &[String]) -> String {
         [only] => only.clone(),
         [first, second] => format!("{first} and {second}"),
         [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
+}
+
+pub(crate) async fn authorize_agent_join_decision_repeat(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    request: &str,
+) -> Result<(), SpaceAccessError> {
+    caller.person()?;
+    require_live_tenant(transaction, &caller.tenant_id).await?;
+    let parent = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(request)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    if matches!(
+        read_role(
+            transaction,
+            caller.person_id(),
+            &parent.space_id.to_string()
+        )
+        .await?,
+        Some(SpaceRole::Owner | SpaceRole::Admin)
+    ) {
+        return Ok(());
+    }
+    let approvals = AgentApprovalRepository::builder()
+        .connection(transaction)
+        .build()
+        .in_request(parent.id)
+        .await?;
+    if approvals
+        .iter()
+        .any(|row| row.origin == "host" && row.person_id.to_string() == caller.person_id)
+    {
+        Ok(())
+    } else {
+        Err(SpaceAccessError::PermissionRequired)
     }
 }
 
@@ -625,8 +679,102 @@ pub async fn resolve_waiting_agent_join(
                     .await
                     .map_err(SpaceAccessError::from)?;
                 caller.person()?;
-                let scope = waiting_join_scope(transaction, caller, space).await?;
+                let mut scope = waiting_join_scope(transaction, caller, space).await?;
+                if space.is_none() {
+                    let rows = PersonRequestRepository::builder()
+                        .connection(transaction)
+                        .build()
+                        .pending_agent_approvals(
+                            &caller.tenant_id,
+                            require_stored_id(caller.person_id())?,
+                        )
+                        .await?;
+                    let approvals = rows
+                        .into_iter()
+                        .map(|row| row.space_id)
+                        .collect::<BTreeSet<_>>();
+                    scope.spaces.retain(|id, _| {
+                        approvals.contains(id)
+                            || scope
+                                .roles
+                                .get(id)
+                                .is_some_and(|role| matches!(role.as_str(), "owner" | "admin"))
+                    });
+                }
                 find_waiting_join(transaction, caller, agent, &scope).await
+            },
+        )
+        .await
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentJoinReplayTarget {
+    pub agent_id: String,
+    pub space_id: String,
+}
+
+/// Resolves a decided join's identity with the same decider access and name ambiguity rules.
+pub async fn resolve_agent_join_replay_target(
+    state: &LibraryState,
+    caller: &Caller,
+    agent: &str,
+    space: Option<&str>,
+) -> Result<Option<AgentJoinReplayTarget>, AgentMembershipError> {
+    state
+        .run_read(
+            caller,
+            "get_agent_admissions",
+            CallTarget::None,
+            async |handle| {
+                let transaction = handle.transaction();
+                require_live_tenant(transaction, &caller.tenant_id)
+                    .await
+                    .map_err(SpaceAccessError::from)?;
+                caller.person()?;
+                let scope = waiting_join_scope(transaction, caller, space).await?;
+                let (members, approvals) = waiting_join_members(transaction, &scope).await?;
+                let id = stored_id(agent);
+                let name = agent.to_lowercase();
+                let person = require_stored_id(caller.person_id())?;
+                let mut seen = BTreeSet::new();
+                let distinct = members
+                    .iter()
+                    .filter(|row| {
+                        let matches = match id {
+                            Some(id) => row.agent_id == Some(id),
+                            None => row
+                                .agent_name
+                                .as_ref()
+                                .is_some_and(|value| value.to_lowercase() == name),
+                        };
+                        matches
+                            && approvals.iter().any(|approval| {
+                                approval.member_id == row.id
+                                    && (scope.is_lead(row.space_id)
+                                        || own_host_approval(approval, person))
+                            })
+                    })
+                    .filter(|row| seen.insert(row.agent_id))
+                    .collect::<Vec<_>>();
+                if distinct.len() > 1 {
+                    return refuse_ambiguous_agent(
+                        transaction,
+                        &caller.tenant_id,
+                        agent,
+                        &distinct,
+                    )
+                    .await;
+                }
+                distinct
+                    .first()
+                    .map(|row| {
+                        Ok(AgentJoinReplayTarget {
+                            agent_id: member_agent(row)?.id,
+                            space_id: row.space_id.to_string(),
+                        })
+                    })
+                    .transpose()
             },
         )
         .await
@@ -679,7 +827,7 @@ async fn waiting_join_scope(
         .build()
         .by_spaces_and_account(&space_ids, caller.person_id())
         .await?;
-    let mut scope = WaitingJoinScope {
+    let scope = WaitingJoinScope {
         spaces: spaces
             .into_iter()
             .map(|space| (space.id, space.name))
@@ -690,24 +838,6 @@ async fn waiting_join_scope(
             .collect(),
         named: named.is_some(),
     };
-    if named.is_none() {
-        let rows = PersonRequestRepository::builder()
-            .connection(transaction)
-            .build()
-            .pending_agent_approvals(&caller.tenant_id, require_stored_id(caller.person_id())?)
-            .await?;
-        let approvals = rows
-            .into_iter()
-            .map(|row| row.space_id)
-            .collect::<BTreeSet<_>>();
-        scope.spaces.retain(|id, _| {
-            approvals.contains(id)
-                || scope
-                    .roles
-                    .get(id)
-                    .is_some_and(|role| matches!(role.as_str(), "owner" | "admin"))
-        });
-    }
     Ok(scope)
 }
 
@@ -886,17 +1016,18 @@ async fn matched_waiting_join(
         )));
     }
     Ok(PendingAgentJoin {
+        space_id: request.space_id.to_string(),
         request: request.id.to_string(),
         agent,
     })
 }
 
-async fn refuse_ambiguous_agent(
+async fn refuse_ambiguous_agent<T>(
     transaction: &DatabaseTransaction,
     tenant: &str,
     name: &str,
     members: &[&member::Model],
-) -> Result<PendingAgentJoin, AgentMembershipError> {
+) -> Result<T, AgentMembershipError> {
     let sponsors = members
         .iter()
         .map(|member| member.account_id.to_string())

@@ -132,7 +132,8 @@ pub(super) fn record_state_change(
     Ok(())
 }
 
-pub(super) fn validate_reason_characters(reason: Option<&str>) -> Result<(), TaskError> {
+/// Validates a task reason before resolving a write target.
+pub fn validate_reason_characters(reason: Option<&str>) -> Result<(), TaskError> {
     if reason.is_some_and(|value| {
         value.trim().is_empty()
             || value.chars().count() > TASK_REASON_MAX_CHARACTERS

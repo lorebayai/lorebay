@@ -7,23 +7,28 @@ use base64::prelude::BASE64_STANDARD;
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
     AgentFileCompleted, AgentFileName, AgentFileRole, AgentFileStore, AgentFileSummary,
-    AgentFileText, FileAt, INLINE_STORE_LIMIT, NewAgentFile, NewAgentFileStore, StorePart,
-    StoreReport, TaskTarget, put_agent_file_part, report_agent_file, start_agent_file_store,
+    AgentFileText, FileAt, INLINE_STORE_LIMIT, NewAgentFile, NewAgentFileStore, StartedAgentFile,
+    StorePart, StoreReport, TaskTarget, put_agent_file_part, read_started_agent_file,
+    report_agent_file, start_agent_file_store,
 };
+use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::{ApiTime, feature_unsupported};
+use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use super::INLINE_START_BODY;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
+use crate::idempotency::keyed_write;
 use crate::problems::ApiProblem;
-use crate::tasks::{ApiAgentFileRole, TaskPath};
+use crate::tasks::{ApiAgentFileRole, TaskPath, resolve_task_write};
 use crate::times::api_time;
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(super) struct StartRequest {
@@ -239,11 +244,11 @@ impl StartRequest {
         (status = 409, description = "file.store_ended; file.version_deleted; task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "file.too_large; validation.failed (file metadata, inline content, or malformed Idempotency-Key or Idempotency-Item)", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "file.too_large; validation.failed (file metadata, inline content, or malformed Idempotency-Key or Idempotency-Item); idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout; storage.keys_unavailable", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; storage.keys_unavailable; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -251,41 +256,92 @@ pub(super) async fn start<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<StartRequest, INLINE_START_BODY>,
 ) -> Result<Response, ApiProblem> {
     if request.capture {
         return Err(feature_unsupported("evidence copies").into());
     }
     let content = request.inline()?;
-    let input = request.file()?;
-    let store = state
-        .library()
-        .run_write(async |write| {
-            start_agent_file_store(
-                write,
-                state.file_streams(),
-                &caller,
-                TaskTarget {
-                    path_space: Some(&path.space),
-                    task_id: path.task.expose(),
-                },
-                input,
-            )
-            .await
-        })
+    let input = request.clone().file()?;
+    if input.size > lorebay_core::STORE_SIZE_LIMIT {
+        return Err(lorebay_core::AgentFileError::FileTooLarge.into());
+    }
+    caller.agent()?;
+    let (space, task, ids) = resolve_task_write(&state, &caller, &path, key).await?;
+    let call = (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload",
+        ids,
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::RegisterAgentFile,
+        target: CallTarget::Object(lorebay_core::TargetKind::Task, &task),
+    };
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
+            .await?;
+    }
+    let store = match write_once(state.library(), call, async |write| {
+        let store = start_agent_file_store(
+            write,
+            state.file_streams(),
+            &caller,
+            TaskTarget {
+                path_space: Some(&space),
+                task_id: &task,
+            },
+            input,
+        )
         .await?;
+        let outcome = RecordedOutcome {
+            status: 201_u16,
+            result_ids: vec![Uuid::parse_str(&store.id).map_err(anyhow::Error::from)?],
+        };
+        Ok::<_, ApiProblem>((store, outcome))
+    })
+    .await?
+    {
+        Written::First(store) => StartedAgentFile::Open(store),
+        Written::Repeated(outcome) => {
+            read_started_agent_file(state.library(), &caller, &outcome.result_ids[0].to_string())
+                .await?
+        }
+    };
+    complete_start(&state, &caller, store, content).await
+}
+
+async fn complete_start<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    store: StartedAgentFile,
+    content: Option<Vec<u8>>,
+) -> Result<Response, ApiProblem> {
+    let store = match store {
+        StartedAgentFile::Completed(file) => {
+            return Ok((
+                StatusCode::CREATED,
+                Json(StartAnswer::File(file.try_into()?)),
+            )
+                .into_response());
+        }
+        StartedAgentFile::Open(store) => store,
+    };
     let Some(content) = content else {
         let answer = StartAnswer::Store(StoreAnswer::try_from(store)?);
         return Ok((StatusCode::CREATED, Json(answer)).into_response());
     };
     let at = FileAt {
-        space: &path.space,
+        space: &store.space_id,
         file: &store.id,
     };
     put_agent_file_part(
         state.library(),
         state.file_streams(),
-        &caller,
+        caller,
         StorePart {
             at: at.clone(),
             store: &store.id,
@@ -297,7 +353,7 @@ pub(super) async fn start<S: WebApiState>(
     let file = report_agent_file(
         state.library(),
         state.file_streams(),
-        &caller,
+        caller,
         StoreReport {
             at: Some(at),
             store: &store.id,

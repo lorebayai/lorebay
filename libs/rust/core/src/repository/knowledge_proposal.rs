@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
@@ -77,6 +79,17 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
             .filter(space::Column::TenantId.eq(stored_id(tenant)))
             .into_tuple()
             .one(self.connection)
+            .await
+    }
+
+    pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<proposal::Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids = ids.iter().copied().collect::<BTreeSet<_>>();
+        proposal::Entity::find()
+            .filter(proposal::Column::Id.is_in(ids))
+            .all(self.connection)
             .await
     }
 
