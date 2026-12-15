@@ -3,8 +3,9 @@ use serde_json::{Value, json};
 
 use lorebay_core::{
     AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS,
-    CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, KEYWORD_MAX_CHARACTERS,
-    RESULT_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS,
+    CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, DEFAULT_PAGE_SIZE,
+    KEYWORD_MAX_CHARACTERS, RESULT_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS,
+    TITLE_MAX_CHARACTERS, TaskGroup,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
 
@@ -147,8 +148,15 @@ fn space_id() -> Value {
 }
 
 fn paged(properties: Value) -> Value {
+    paged_with_default(properties, u64::from(DEFAULT_PAGE_LIMIT))
+}
+
+fn paged_with_default(properties: Value, default_limit: u64) -> Value {
     let mut properties = properties.as_object().cloned().unwrap_or_default();
-    properties.insert("limit".into(), json!({"type":"integer", "minimum":1, "maximum":MAX_PAGE_LIMIT, "default":DEFAULT_PAGE_LIMIT}));
+    properties.insert(
+        "limit".into(),
+        json!({"type":"integer", "minimum":1, "maximum":MAX_PAGE_LIMIT, "default":default_limit}),
+    );
     properties.insert(
         "cursor".into(),
         json!({"type":"string", "description":"Opaque next_cursor from the preceding page."}),
@@ -157,13 +165,17 @@ fn paged(properties: Value) -> Value {
 }
 
 fn task_list_properties() -> Value {
-    paged(json!({
-        "space_id":space_id(), "person":{"type":"string"}, "agent":{"type":"string","format":"uuid","description":"Stable named agent ID."},
-        "state":{"type":"string", "enum":["planned", "working", "waiting", "done", "failed", "canceled"]},
-        "own_open":{"type":"boolean", "default":false},
-        "claimable":{"type":"boolean", "default":false},
-        "keyword":{"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS}
-    }))
+    paged_with_default(
+        json!({
+            "space_id":space_id(), "person":{"type":"string"}, "agent":{"type":"string","format":"uuid","description":"Stable named agent ID."},
+            "group":{"type":"string", "enum":TaskGroup::ORDER.map(TaskGroup::as_str)},
+            "state":{"type":"string", "enum":["planned", "working", "waiting", "done", "failed", "canceled"]},
+            "own_open":{"type":"boolean", "default":false},
+            "claimable":{"type":"boolean", "default":false},
+            "keyword":{"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS}
+        }),
+        DEFAULT_PAGE_SIZE,
+    )
 }
 
 fn upload_agent_file() -> (ToolName, Tool) {
@@ -227,7 +239,7 @@ fn update_task() -> (ToolName, Tool) {
 fn list_tasks() -> (ToolName, Tool) {
     tool(
         ToolName::ListTasks,
-        "List a space's tasks, newest activity first. Filter by person, agent, state or keyword in titles/results. own_open selects your party's working and waiting tasks and cannot combine with person or state. claimable selects planned tasks and requires a non-viewer agent. Rows include task_id for every other task tool. Repeat the same filters with cursor to read the next page.",
+        "List a space's tasks in their groups: waiting_on_people, failed_or_quiet, working, planned, done (the last 7 days), canceled, each in its own order. The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, state or keyword in titles/results. own_open selects your party's working and waiting tasks and cannot combine with person or state. claimable selects planned tasks and requires a non-viewer agent. Rows include task_id for every other task tool. To read past a group's first page, pass that group's cursor with the same filters.",
         task_list_properties(),
         &["space_id"],
         true,

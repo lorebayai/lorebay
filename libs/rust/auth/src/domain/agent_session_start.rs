@@ -1,7 +1,7 @@
 use lorebay_core::{
-    AgentIdentity, Caller, CallerError, PageOptions, PersonRequestFilters, PersonRequestStatus,
-    TaskFilters, list_person_requests, list_tasks, person_by_id, read_agent_session_start_spaces,
-    read_space, read_tasks_by_id,
+    AgentIdentity, Caller, CallerError, PageOptions, TaskFilters, TaskGroup, TaskGroupQuery,
+    list_task_groups, list_tasks, person_by_id, read_agent_session_start_spaces,
+    read_agent_waiting, read_space, read_tasks_by_id,
 };
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -24,7 +24,7 @@ pub async fn join_space_as_caller(
     input: JoinSpaceInput,
     keyed: Option<lorebay_http::KeyedWrite>,
 ) -> Result<NamedJoin, NamedAgentError> {
-    let connection = connection_caller(state, caller).await?;
+    let (_, connection) = connection_caller(state, caller).await?;
     join_space(state, &connection, input, keyed).await
 }
 
@@ -35,7 +35,7 @@ pub async fn get_space_session_start(
     session: Option<&str>,
 ) -> Result<Value, NamedAgentError> {
     super::named_agents::validate_session_key(session)?;
-    let mut connection = connection_caller(state, caller).await?;
+    let (row, mut connection) = connection_caller(state, caller).await?;
     let agent = caller.agent.clone().ok_or(CallerError::AgentNotNamed)?;
     connection.agent = Some(agent.clone());
     let caller = VerifiedCaller::Agent(connection.clone()).library_caller();
@@ -46,9 +46,10 @@ pub async fn get_space_session_start(
         .ok_or(NamedAgentError::NotFound)?;
     transaction.commit().await?;
     let space = read_space(&state.library, &caller, space_id).await?;
-    let work = vec![space_work(state, &caller, &space.id, &agent.id).await?];
+    let waiting = read_agent_waiting(&state.library, &caller, row.posts).await?;
+    let work = vec![supported_work(state, &caller, &space.id).await?];
     Ok(
-        json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"spaces":[space],"pending":[],"work":work}),
+        json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"spaces":[space],"pending":[],"work":work,"waiting":waiting}),
     )
 }
 
@@ -58,7 +59,7 @@ pub async fn get_session_start(
     agent: Option<&str>,
     session: Option<&str>,
 ) -> Result<Value, NamedAgentError> {
-    let mut connection = connection_caller(state, caller).await?;
+    let (row, mut connection) = connection_caller(state, caller).await?;
     let selected = if let Some(agent) = agent {
         Some(bind_agent_session(state, &connection, agent, session).await?)
     } else if let Some(selected) = caller.agent.clone() {
@@ -78,7 +79,7 @@ pub async fn get_session_start(
         let selected_caller = VerifiedCaller::Agent(connection.clone()).library_caller();
         let notice =
             lorebay_core::consume_departure_notice(&state.library, &selected_caller).await?;
-        let mut answer = named_start(state, &connection, selected, session)
+        let mut answer = named_start(state, &connection, selected, session, row.posts)
             .await
             .map_err(|error| departure_error(error, notice.as_ref()))?;
         if let Some(notice) = notice {
@@ -145,7 +146,7 @@ async fn discover_agent_caller_in(
 async fn connection_caller(
     state: &AuthState,
     caller: &Caller,
-) -> Result<AgentCaller, NamedAgentError> {
+) -> Result<(agent_sign_in::Model, AgentCaller), NamedAgentError> {
     // A concurrent tenant purge can make ending and departure reads disagree across snapshots.
     let transaction = lorebay_database::begin_read(state.database.connection()).await?;
     let (row, agent_caller) = discover_agent_caller_in(&transaction, caller).await?;
@@ -165,7 +166,7 @@ async fn connection_caller(
         return Err(classified.map_or_else(NamedAgentError::from, NamedAgentError::from));
     }
     transaction.commit().await?;
-    Ok(agent_caller)
+    Ok((row, agent_caller))
 }
 
 async fn named_start(
@@ -173,15 +174,16 @@ async fn named_start(
     connection: &AgentCaller,
     agent: AgentIdentity,
     session: Option<&str>,
+    generic: bool,
 ) -> Result<Value, NamedAgentError> {
     let caller = VerifiedCaller::Agent(connection.clone()).library_caller();
     let binding = json!({"connection":connection.agent_sign_in_id,"session":session.unwrap_or(&connection.agent_sign_in_id),"agent":agent.id});
     let admissions =
         lorebay_core::read_agent_admissions(&state.library, &caller, &agent.id).await?;
+    let has_active_memberships = admissions.iter().any(|row| row.state == "active");
     let pending = admissions
-        .iter()
+        .into_iter()
         .filter(|row| row.state == "pending")
-        .cloned()
         .collect::<Vec<_>>();
     let transaction = state.database.connection().begin().await?;
     let sponsor = person_by_id(&transaction, &caller.tenant_id, caller.person_id())
@@ -189,48 +191,26 @@ async fn named_start(
         .ok_or(NamedAgentError::NotFound)?;
     transaction.commit().await?;
     let spaces = read_agent_session_start_spaces(&state.library, &caller, page()).await?;
-    if spaces.items.is_empty() && !pending.is_empty() {
+    let without_active_memberships = spaces.items.is_empty() && !has_active_memberships;
+    if without_active_memberships && !pending.is_empty() {
         return Ok(
             json!({"status":pending.iter().filter_map(|row| row.status.as_deref()).collect::<Vec<_>>().join("\n"),"joins":pending}),
         );
     }
-    let waiting_count = lorebay_core::count_agent_waiting_requests(&state.library, &caller).await?;
-    if spaces.items.is_empty() {
+    let waiting = read_agent_waiting(&state.library, &caller, generic).await?;
+    if without_active_memberships {
         return Ok(
-            json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"waiting_count":waiting_count,"next_step":state.library.settings().server_words.render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &lorebay_core::agent_space_words(&state.library, &caller).await?)}),
+            json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"waiting_count":waiting.elsewhere,"next_step":state.library.settings().server_words.render(lorebay_core::ServerWordPlace::FirstSpaceNextStep, &lorebay_core::agent_space_words(&state.library, &caller).await?)}),
         );
     }
     let mut work = Vec::new();
     for space in &spaces.items {
         // Each public space read applies its own caller policy and current membership.
-        work.push(space_work(state, &caller, &space.id, &agent.id).await?);
+        work.push(supported_work(state, &caller, &space.id).await?);
     }
     Ok(
-        json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"spaces":spaces.items,"pending":pending,"work":work}),
+        json!({"agent":agent,"sponsor":{"id":sponsor.id,"name":sponsor.name},"binding":binding,"spaces":spaces.items,"pending":pending,"work":work,"waiting":waiting}),
     )
-}
-
-async fn space_work(
-    state: &AuthState,
-    caller: &Caller,
-    space_id: &str,
-    agent_id: &str,
-) -> Result<Value, NamedAgentError> {
-    let mut supported = supported_work(state, caller, space_id).await?;
-    let pending = list_person_requests(
-        &state.library,
-        caller,
-        space_id,
-        page(),
-        PersonRequestFilters::new(Some(PersonRequestStatus::Pending), None)
-            .map_err(anyhow::Error::from)?,
-    )
-    .await?;
-    supported["requests"] = json!({
-        "items":pending.items.into_iter().filter(|request| request.requester_agent_id.as_deref() == Some(agent_id)).collect::<Vec<_>>(),
-        "next_cursor":pending.next_cursor,
-    });
-    Ok(supported)
 }
 
 async fn supported_work(
@@ -261,19 +241,22 @@ async fn supported_work(
     let tasks = read_tasks_by_id(&state.library, caller, space, &ids, page().page_size)
         .await?
         .into_iter().map(|read| json!({"space":read.space,"task":read.task,"checkpoints":read.outline.map(|page|json!({"items":page.items,"next_cursor":page.next_cursor})),"files":read.files})).collect::<Vec<_>>();
-    let available = list_tasks(
+    let available = list_task_groups(
         &state.library,
         caller,
         space,
         page(),
-        TaskFilters::builder()
-            .person(None)
-            .agent(None)
-            .state(None)
-            .own_open(false)
-            .claimable(true)
-            .keyword(None)
-            .build(),
+        TaskGroupQuery {
+            filters: TaskFilters::builder()
+                .person(None)
+                .agent(None)
+                .state(None)
+                .own_open(false)
+                .claimable(true)
+                .keyword(None)
+                .build(),
+            group: Some(TaskGroup::Planned),
+        },
     )
     .await;
     let mut supported = json!({"space":space,"tasks":{"items":tasks,"next_cursor":next_cursor}});

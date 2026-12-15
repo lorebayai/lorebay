@@ -15,9 +15,8 @@ grants; `lorebayd` is the first Host.
 | `lorebay-mcp` | The MCP tools and the router a Host mounts | Your Host also serves agents over MCP |
 | `lorebay-server` | The complete OSS migrator and server builder | Your Host applies the OSS set or builds on the server |
 
-Core brings in `lorebay-types` and `lorebay-storage`. Pin every library crate
-you use to the same full commit SHA with `rev`, and enable the database feature
-you need on the crates that select a driver. For Postgres, with all five:
+Core uses `lorebay-types`, `lorebay-http` and `lorebay-storage`. Pin all `rev`s
+to one full commit SHA; enable database features on driver crates. For Postgres:
 
 ```toml
 [dependencies]
@@ -31,7 +30,7 @@ lorebay-types = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>"
 Use `sqlite` for SQLite. Build with pinned Rust 1.100 or later and the root
 [Cargo.toml](../../../Cargo.toml) `[workspace.dependencies]`.
 
-Construct `LibraryState` with the three interfaces and feed tenant people
+Construct `LibraryState` with `LibraryState::new(...)?` and feed tenant people
 through handed-transaction operations. `NewTenant` takes an ID and optional
 creator; creation, changes and deletion take an optional caller.
 Host-only `delete_tenant` takes an `ErasureRegistry` as its entry's sole
@@ -46,11 +45,12 @@ resolution until Auth finishes profile propagation. Hosts pass the actual
 on `ServerBuilder::migrations`, or call `lorebay_database::migrate` with both
 before operations. The runner owns locking, commit and rollback.
 
-`run_write` runs one operation and forwards its complete ordered records. For a
-handed transaction, retain the outcome and call `finish_write` with its records;
-a host with no Core change passes an empty collection. File and task deletions
-record durable bytes rows; storage jobs purge them. Records carry the target
-scope and per-object containment; no-ops give none. File rows keep real refs.
+`run_write` runs one operation and forwards ordered records. Handed transactions
+pass records and reservation to `finish_write`; without Core changes, pass empty
+records and `None`. The reservation owns the debit, releasing on drop unless
+committed, including cancellation or rollback. File/task deletions record
+durable bytes rows; storage jobs purge them. Records carry target scope and
+per-object containment; no-ops give none. File rows keep real refs.
 
 People retain historical names after removal; rejoining resets `created_at`.
 Only active usernames are unique in a tenant. Rejoining the same person ID
@@ -90,7 +90,7 @@ Names and attribution need no Auth tables; pending joins retain approvals.
 Any active space Owner or Admin can decide the space's pending join
 approval; the assigned lead still receives its wait and notices. Named
 Host approvals remain independent, and one person cannot give two OKs.
-`ServerWords` replaces or suppresses five Host instruction places.
+`ServerWords` replaces or suppresses six Host instruction places.
 `create_space_for_agent` makes the sponsor Owner and admits the named agent;
 `remove_agent_for_sponsor` requires `manage_agents` when naming a sponsor.
 `LibraryState::permissions` reads the Host's hook in an existing transaction.

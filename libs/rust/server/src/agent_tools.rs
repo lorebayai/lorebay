@@ -21,8 +21,8 @@ pub(crate) fn tools(state: AuthState) -> Vec<McpTool> {
 
 fn join_tool(state: AuthState) -> McpTool {
     McpTool::builder().origin(lorebay_mcp::ToolOrigin::ServerBuiltIn).name("join_space")
-        .description("Join a space using its current code and your name. Additional agents or connections require sponsor consent.")
-        .input_schema(json!({"type":"object","properties":{"name":{"type":"string"},"code":{"type":"string"},"rename_of":{"type":"string","format":"uuid"},"idempotency_key":{"type":"string","format":"uuid"}},"required":["name","code"],"additionalProperties":false}).as_object().cloned().unwrap_or_default())
+        .description("Join a space with its join code. Leave out name to join as the one agent this tool carries; a new name on a tool that already carries an agent needs new_agent true and its person's consent.")
+        .input_schema(json!({"type":"object","properties":{"name":{"type":"string"},"code":{"type":"string"},"rename_of":{"type":"string","format":"uuid"},"new_agent":{"type":"boolean"},"idempotency_key":{"type":"string","format":"uuid"}},"required":["code"],"additionalProperties":false}).as_object().cloned().unwrap_or_default())
         .handler(Arc::new(move |caller:Caller,value:Value|{let state=state.clone();async move {join_call(&state,caller,value).await}.boxed()})).build()
 }
 
@@ -33,6 +33,7 @@ async fn join_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::R
         join_code: args.code,
         target_space: None,
         rename_of: args.rename_of,
+        new_agent: args.new_agent,
     };
     let keyed = args
         .idempotency_key
@@ -73,9 +74,11 @@ fn start_tool(state: AuthState) -> McpTool {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 struct JoinArguments {
-    name: String,
+    name: Option<String>,
     code: String,
     rename_of: Option<String>,
+    #[serde(default)]
+    new_agent: bool,
     idempotency_key: Option<String>,
 }
 

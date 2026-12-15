@@ -11,12 +11,12 @@ stores keyed address hashes. `state(&Parts)` needs `TokenVerifier` and
 `openapi()` documents contract routes. `routes()` serves `GET /namespaces` for
 people (CLI on Public, browser on Internal; Personal first, then orgs by join
 time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
-(`setup_link`+`revision`; email/code). `session_routes()` exports Internal `POST
-/me/username/accept`, `POST /me/sessions`, `GET /me/setup-links/by-code` behind
-`sign_in` (`?code=` needs no caller). Session `method` is `password` or
-`hosted`. Hosted sign-in returns a live recorded session or creates one from an
-outside bearer token. First use needs the earliest timed `amr` entry or
-`auth_time` within the past 24 hours or up to 60 seconds ahead.
+(`setup_link`+`revision`; email/code). `session_routes()` exports Internal
+`POST /me/username/accept`, `POST /me/sessions`, `POST /me/sessions/refresh` and
+`GET /me/setup-links/by-code` behind `sign_in` (`?code=` needs no caller).
+Session `method`: `password`/`hosted`. Hosted sign-in returns a live recorded
+session or creates one from an outside bearer token. First use needs the
+earliest timed `amr` or `auth_time` in the past 24h or up to 60s ahead.
 `consent_request_routes()` exports Internal-only consent reads, `link_routes()`
 the link read; `consent_decision_route()` supplies the consent POST at
 `/namespaces/{namespace}/sign-ins`, separately gated from connection reads.
@@ -61,8 +61,8 @@ history under `GET /v1/namespaces/{namespace}/sign-ins`, and snapshots them with
 sign-ins keep their bindings on refresh. Browser session creation takes `FOR NO
 KEY UPDATE` on the account, writes the session and device as account-scoped
 `CreateSession`, keeping existing sessions live, and resets the address rate
-limit on password sign-in commit. Browser, CLI and agent refresh tokens rotate:
-a 10 s retry across refresh endpoints returns the successor; later reuse ends
+limit on password sign-in commit. Refresh tokens rotate: a 10 s retry on the
+token's own route returns the successor; later reuse on any refresh route ends
 the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins record `last_used_at`
 hourly and retain `ended_at` and `end_reason` (erasures delete them); device
 decisions write via `CreateCliSignIn`.

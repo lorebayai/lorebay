@@ -4,10 +4,11 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
     AgentFile, AgentFileRole, Checkpoint, CheckpointAdded, CheckpointSteps, CreatedTask,
-    LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, SpaceIdentity, TaskChanges, TaskFilters,
-    TaskInclude, TaskKeyword, TaskRead, TaskResult, TaskResultVersion, TaskState, TaskSummary,
-    TaskTarget, TaskTextError, TaskTitle, add_checkpoint, change_task, claim_task, create_task,
-    list_namespace_tasks, list_tasks, plan_task, read_outline, read_task,
+    LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, PageOptions, SpaceIdentity, TaskChanges,
+    TaskFilters, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskInclude, TaskKeyword,
+    TaskRead, TaskResult, TaskResultVersion, TaskState, TaskSummary, TaskTarget, TaskTextError,
+    TaskTitle, add_checkpoint, change_task, claim_task, create_task, list_namespace_tasks,
+    list_task_groups, plan_task, read_outline, read_task,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -22,6 +23,8 @@ use crate::pagination::{api_page, page_options};
 use crate::problems::{ApiProblem, text_problem};
 use crate::spaces::{AgentIdentityResponse, SpacePath};
 use crate::times::{api_time, optional_time};
+
+const DEFAULT_TASK_PAGE_LIMIT: u8 = 20;
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -130,6 +133,9 @@ pub(crate) struct ListTasksQuery {
     #[serde(default)]
     claimable: bool,
     keyword: Option<String>,
+    /// The group to read. Omit both `group` and `cursor` to read the first page
+    /// of each group. Send only `cursor` to continue the group it encodes.
+    group: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
@@ -197,6 +203,44 @@ pub(crate) struct TaskSummaryResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct SpaceTaskSummaryResponse {
+    #[serde(flatten)]
+    summary: TaskSummaryResponse,
+    /// Null for a Done task past the Done window.
+    #[schema(required = true)]
+    group: Option<&'static str>,
+    /// When the task entered its state.
+    state_changed_at: ApiTime,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskGroupsResponse {
+    /// Tasks in group order, up to the page limit in each group.
+    items: Vec<SpaceTaskSummaryResponse>,
+    /// The next page of a group read, or null.
+    #[schema(required = true)]
+    next_cursor: Option<String>,
+    /// Present on the first read only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    groups: Option<Vec<TaskGroupResponse>>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskGroupResponse {
+    /// The group by whose move it is.
+    group: &'static str,
+    /// The number of tasks in the group that match the filters.
+    count: u64,
+    /// The next page of this group, or null at the end.
+    #[schema(required = true)]
+    next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskSpaceResponse {
     id: String,
     slug: String,
@@ -208,13 +252,12 @@ pub(crate) struct TaskSpaceResponse {
 pub(crate) struct TaskResponse {
     space: TaskSpaceResponse,
     #[serde(flatten)]
-    summary: TaskSummaryResponse,
+    summary: SpaceTaskSummaryResponse,
     #[schema(required = true)]
     state_changed_by: Option<String>,
     #[schema(required = true)]
     state_changed_agent_id: Option<String>,
     state_changed_agent_name: Option<String>,
-    state_changed_at: ApiTime,
     result: String,
     result_version: i64,
     created_at: ApiTime,
@@ -436,7 +479,7 @@ impl TryFrom<CancelTaskRequest> for TaskChanges {
     }
 }
 
-impl TryFrom<ListTasksQuery> for TaskFilters {
+impl TryFrom<ListTasksQuery> for TaskGroupQuery {
     type Error = ApiProblem;
 
     fn try_from(query: ListTasksQuery) -> Result<Self, Self::Error> {
@@ -450,7 +493,7 @@ impl TryFrom<ListTasksQuery> for TaskFilters {
             .map(TaskKeyword::try_from)
             .transpose()
             .map_err(|error| text_problem("keyword", error))?;
-        let filters = Self::builder()
+        let filters = TaskFilters::builder()
             .person(query.person)
             .agent(query.agent)
             .state(state)
@@ -459,7 +502,12 @@ impl TryFrom<ListTasksQuery> for TaskFilters {
             .keyword(keyword)
             .build();
         filters.validate()?;
-        Ok(filters)
+        let group = query
+            .group
+            .as_deref()
+            .map(TaskGroup::try_from)
+            .transpose()?;
+        Ok(Self::builder().filters(filters).group(group).build())
     }
 }
 
@@ -513,6 +561,18 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
     }
 }
 
+impl TryFrom<TaskSummary> for SpaceTaskSummaryResponse {
+    type Error = ApiProblem;
+
+    fn try_from(task: TaskSummary) -> Result<Self, Self::Error> {
+        Ok(Self {
+            group: task.group.map(TaskGroup::as_str),
+            state_changed_at: api_time(task.state_changed_at)?,
+            summary: task.try_into()?,
+        })
+    }
+}
+
 impl TryFrom<NamespaceTaskSummary> for NamespaceTaskSummaryResponse {
     type Error = ApiProblem;
 
@@ -521,6 +581,38 @@ impl TryFrom<NamespaceTaskSummary> for NamespaceTaskSummaryResponse {
             space: task.space.into(),
             summary: task.summary.try_into()?,
         })
+    }
+}
+
+impl TryFrom<TaskGroups> for TaskGroupsResponse {
+    type Error = ApiProblem;
+
+    fn try_from(page: TaskGroups) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .items(
+                page.items
+                    .into_iter()
+                    .map(SpaceTaskSummaryResponse::try_from)
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+            .next_cursor(page.next_cursor)
+            .groups(page.groups.map(|groups| {
+                groups
+                    .into_iter()
+                    .map(TaskGroupResponse::from)
+                    .collect::<Vec<_>>()
+            }))
+            .build())
+    }
+}
+
+impl From<TaskGroupPage> for TaskGroupResponse {
+    fn from(page: TaskGroupPage) -> Self {
+        Self::builder()
+            .group(page.group.as_str())
+            .count(page.count)
+            .next_cursor(page.next_cursor)
+            .build()
     }
 }
 
@@ -544,13 +636,12 @@ impl TryFrom<TaskRead> for TaskResponse {
             .state_changed_by(task.state_changed_by.clone())
             .state_changed_agent_id(task.state_changed_agent_id.clone())
             .state_changed_agent_name(task.state_changed_agent_name.clone())
-            .state_changed_at(api_time(task.state_changed_at)?)
             .result(task.result.clone())
             .result_version(task.result_version)
             .created_at(api_time(task.created_at)?)
             .started_at(optional_time(task.started_at)?)
             .ended_at(optional_time(task.ended_at)?)
-            .summary(TaskSummaryResponse::try_from(TaskSummary::from(task))?)
+            .summary(SpaceTaskSummaryResponse::try_from(TaskSummary::from(task))?)
             .files(
                 read.files
                     .into_iter()
@@ -669,6 +760,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
     get,
     path = "/v1/namespaces/{namespace}/spaces/{space}/tasks",
     operation_id = "list_tasks",
+    description = "Lists tasks in groups. The limit defaults to 20 per group.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
@@ -676,7 +768,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
         ListTasksQuery,
     ),
     responses(
-        (status = 200, body = Page<TaskSummaryResponse>),
+        (status = 200, body = TaskGroupsResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -696,17 +788,20 @@ pub(crate) async fn list<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
     page: PageQuery,
     ApiQuery(query): ApiQuery<ListTasksQuery>,
-) -> Result<Json<Page<TaskSummaryResponse>>, ApiProblem> {
-    let filters = query.try_into()?;
-    let page = list_tasks(
+) -> Result<Json<TaskGroupsResponse>, ApiProblem> {
+    let options = PageOptions::builder()
+        .page_size(u64::from(page.limit_or(DEFAULT_TASK_PAGE_LIMIT)))
+        .cursor(page.cursor().map(str::to_owned))
+        .build();
+    let page = list_task_groups(
         state.library(),
         &caller,
         &path.space,
-        page_options(&page),
-        filters,
+        options,
+        query.try_into()?,
     )
     .await?;
-    Ok(Json(api_page(page)?))
+    Ok(Json(page.try_into()?))
 }
 
 #[utoipa::path(
@@ -729,6 +824,7 @@ pub(crate) async fn list<S: WebApiState>(
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
@@ -823,6 +919,7 @@ pub(crate) async fn read<S: WebApiState>(
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
@@ -865,6 +962,7 @@ pub(crate) async fn change<S: WebApiState>(
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "task.held; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
@@ -909,6 +1007,7 @@ pub(crate) async fn claim<S: WebApiState>(
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
@@ -997,6 +1096,7 @@ pub(crate) async fn outline<S: WebApiState>(
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
@@ -1043,6 +1143,7 @@ pub(crate) async fn finish<S: WebApiState>(
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",

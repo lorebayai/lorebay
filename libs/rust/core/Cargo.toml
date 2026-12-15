@@ -21,6 +21,7 @@ getrandom.workspace = true
 http.workspace = true
 jiff.workspace = true
 lorebay-database.workspace = true
+lorebay-http.workspace = true
 lorebay-jobs.workspace = true
 lorebay-problem.workspace = true
 lorebay-storage.workspace = true

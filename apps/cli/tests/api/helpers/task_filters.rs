@@ -48,7 +48,7 @@ pub async fn assert_filtered_pages(server: &Server, space: &str, filters: &[&str
     arguments.extend(filters);
     let first = server.run(&output_args(mode, &arguments)).await;
     assert_success(&first);
-    let keys: Vec<_> = (8..=30).rev().chain([3, 2]).map(super::task_key).collect();
+    let keys: Vec<_> = (11..=30).rev().map(task_key).collect();
     assert_eq!(page_keys(&first, mode), keys);
     let hint = if mode == "json" {
         assert!(first.stderr.is_empty());
@@ -71,7 +71,7 @@ pub async fn assert_filtered_pages(server: &Server, space: &str, filters: &[&str
     assert_success(&last);
     assert!(last.stderr.is_empty());
     assert!(next_command(&last).is_none());
-    assert_eq!(page_keys(&last, mode), [task_key(1)]);
+    assert_eq!(page_keys(&last, mode), [10, 9, 8, 3, 2, 1].map(task_key));
 }
 
 pub async fn assert_filter_errors(server: &mut Server, space: &str) {
@@ -193,6 +193,6 @@ fn page_keys(output: &Output, mode: &str) -> Vec<String> {
         .unwrap()
         .lines()
         .skip(1)
-        .map(|line| line.split('\t').next().unwrap().to_owned())
+        .map(|line| line.split('\t').nth(1).unwrap().to_owned())
         .collect()
 }

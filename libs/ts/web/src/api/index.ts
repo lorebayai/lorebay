@@ -8,3 +8,4 @@ export * from "./objects";
 export * from "./requests";
 export * from "./spaces";
 export * from "./namespaces";
+export * from "./tasks";

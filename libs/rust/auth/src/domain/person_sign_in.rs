@@ -14,7 +14,7 @@ use lorebay_core::{
 use lorebay_database::Database;
 use lorebay_http::{RateLimitStore, address_key};
 use lorebay_storage::KeyProvider;
-use lorebay_types::{Clock, Parts, Secret, sha256_hex, unix_millis};
+use lorebay_types::{Clock, HashKey, LimiterKey, Parts, Secret, sha256_hex, unix_millis};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, Query, UnionType};
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, Set, TransactionTrait};
@@ -47,8 +47,8 @@ use crate::caller::PersonAccount;
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::{agent_sign_in, refresh_token_history, session as session_entity};
 use crate::rate_limit::{
-    FixedRateLimit, HashKey, LimiterKey, RateLimitError, SIGN_IN_PREFIX, SIGN_IN_USERNAME_PREFIX,
-    check_two_rate_limits, hit_two_rate_limits,
+    FixedRateLimit, RateLimitError, SIGN_IN_PREFIX, SIGN_IN_USERNAME_PREFIX, check_two_rate_limits,
+    hash_key, hit_two_rate_limits,
 };
 use crate::repository::OAuthClientRepository;
 use crate::repository::account::AccountRepository;
@@ -134,6 +134,11 @@ pub(crate) struct Tokens {
 }
 
 impl Identity {
+    /// The server's shared key for opaque purpose-separated hashes.
+    pub fn hash_key(&self) -> HashKey {
+        self.hash_key.clone()
+    }
+
     /// Opens or creates the wrapped token-signing key and validates the sign-in rate limits.
     pub async fn new(
         config: &Config,
@@ -141,7 +146,7 @@ impl Identity {
         parts: &Parts,
         org_tenant: OrgTenant,
     ) -> anyhow::Result<Self> {
-        let hash_key = HashKey::new(config)?;
+        let hash_key = hash_key(config)?;
         let database = parts.get::<Database>().context("missing Database")?;
         let keys = parts
             .get::<Arc<dyn KeyProvider>>()
@@ -322,15 +327,8 @@ async fn check_in_slot(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum RefreshListener {
-    External,
-    Internal,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RefreshTransport<'a> {
     BrowserInternal,
-    External,
     OAuthToken {
         client_id: &'a str,
         target_tenant: Option<&'a str>,
@@ -338,16 +336,9 @@ pub(crate) enum RefreshTransport<'a> {
 }
 
 impl<'a> RefreshTransport<'a> {
-    fn client_id(self) -> &'a str {
-        match self {
-            Self::BrowserInternal | Self::External => CLI_CLIENT_ID,
-            Self::OAuthToken { client_id, .. } => client_id,
-        }
-    }
-
     fn target_tenant(self) -> Option<&'a str> {
         match self {
-            Self::BrowserInternal | Self::External => None,
+            Self::BrowserInternal => None,
             Self::OAuthToken { target_tenant, .. } => target_tenant,
         }
     }
@@ -476,12 +467,16 @@ impl LockedOwner {
         match self {
             Self::Session(_) => match transport {
                 RefreshTransport::BrowserInternal => Ok(()),
-                RefreshTransport::External | RefreshTransport::OAuthToken { .. } => {
-                    Err(LoginError::Unauthorized)
-                }
+                RefreshTransport::OAuthToken { .. } => Err(LoginError::Unauthorized),
             },
             Self::PersonSignIn(_) => {
-                if transport.client_id() == CLI_CLIENT_ID {
+                if matches!(
+                    transport,
+                    RefreshTransport::OAuthToken {
+                        client_id: CLI_CLIENT_ID,
+                        ..
+                    }
+                ) {
                     Ok(())
                 } else {
                     Err(LoginError::Unauthorized)
@@ -579,17 +574,12 @@ impl LockedOwner {
     }
 }
 
-pub(crate) async fn refresh(
+pub(crate) async fn refresh_browser_session(
     state: &AuthState,
     database: &Database,
     token: &str,
-    listener: RefreshListener,
 ) -> Result<Tokens, LoginError> {
-    let transport = match listener {
-        RefreshListener::External => RefreshTransport::External,
-        RefreshListener::Internal => RefreshTransport::BrowserInternal,
-    };
-    refresh_with_transport(state, database, token, transport).await
+    refresh_with_transport(state, database, token, RefreshTransport::BrowserInternal).await
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -1379,9 +1369,12 @@ async fn discover_session_owner_by_refresh_hash(
 async fn missing_tenant_sign_in_account(
     context: &RefreshContext<'_>,
 ) -> Result<(Uuid, Uuid), LoginError> {
+    let RefreshTransport::OAuthToken { client_id, .. } = context.transport else {
+        return Err(LoginError::Unauthorized);
+    };
     let transaction = context.transaction;
     let hash = context.hash.expose();
-    if context.transport.client_id() == CLI_CLIENT_ID {
+    if client_id == CLI_CLIENT_ID {
         return PersonSignInRepository::builder()
             .connection(transaction)
             .build()
@@ -1396,7 +1389,7 @@ async fn missing_tenant_sign_in_account(
             .ok_or(LoginError::Unauthorized);
     }
     let client = OAuthClientRepository::new(transaction)
-        .by_client_id(context.transport.client_id())
+        .by_client_id(client_id)
         .await?
         .ok_or(LoginError::Unauthorized)?;
     AgentSignInRepository::builder()

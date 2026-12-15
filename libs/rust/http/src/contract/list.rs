@@ -17,8 +17,8 @@ pub const MAX_PAGE_LIMIT: u8 = 100;
 #[derive(Clone, Debug, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct PageQuery {
-    #[param(required = false, minimum = 1, maximum = 100)]
-    limit: u8,
+    #[param(minimum = 1, maximum = 100)]
+    limit: Option<u8>,
     cursor: Option<String>,
 }
 
@@ -36,7 +36,12 @@ pub struct Page<T> {
 impl PageQuery {
     /// Returns the validated limit, or the default if the caller omitted it.
     pub fn limit(&self) -> u8 {
-        self.limit
+        self.limit_or(DEFAULT_PAGE_LIMIT)
+    }
+
+    /// The caller's limit, else this list's own default.
+    pub fn limit_or(&self, default: u8) -> u8 {
+        self.limit.unwrap_or(default)
     }
 
     /// Returns the cursor the caller sent, if any.
@@ -59,9 +64,8 @@ impl PageQuery {
         let limit = limit
             .map(str::parse)
             .transpose()
-            .map_err(|_| invalid_limit())?
-            .unwrap_or(DEFAULT_PAGE_LIMIT);
-        if !(1..=MAX_PAGE_LIMIT).contains(&limit) {
+            .map_err(|_| invalid_limit())?;
+        if limit.is_some_and(|limit| !(1..=MAX_PAGE_LIMIT).contains(&limit)) {
             return Err(invalid_limit());
         }
         Ok(Self { limit, cursor })

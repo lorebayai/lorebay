@@ -30,7 +30,7 @@ pub fn assert_space_member(output: &Output, mode: &str, role: &str) {
     if mode == "json" {
         assert_eq!(
             body(output),
-            json!({"type": "human", "username": SECOND_USERNAME, "role": role})
+            json!({"type": "human", "username": SECOND_USERNAME, "name":SECOND_USERNAME, "role": role})
         );
     } else {
         assert_eq!(
@@ -104,7 +104,9 @@ pub async fn assert_removed(server: &Server, space: &str) {
     assert_success(&roster);
     assert_eq!(
         list_items(&roster),
-        vec![json!({"type": "human", "username": server.username, "role": "owner"})]
+        vec![
+            json!({"type": "human", "username": server.username, "name":server.username, "role": "owner"})
+        ]
     );
     let spaces = server
         .run_as(SECOND_USERNAME, &["space", "list", "--json"])

@@ -1,13 +1,14 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use lorebay_auth::{MCP_SURFACE, caller_resolver};
+use lorebay_auth::{Identity, MCP_SURFACE, caller_resolver};
 use lorebay_core::{
     CallerPolicy, ChangeConsumer, Entitlements, EventLog, EventWake, LibraryInterfaces,
     LibrarySettings, LibraryState,
 };
 use lorebay_database::Database;
-use lorebay_types::{Bases, Parts};
+use lorebay_http::RateLimitStore;
+use lorebay_types::{Bases, Clock, Parts};
 
 /// Uses the public origin and the host's MCP server name for client-visible metadata.
 pub(crate) fn library_settings(bases: &Bases, server_name: &str) -> LibrarySettings {
@@ -28,9 +29,21 @@ pub(crate) fn library_state(
     database: &Database,
     parts: &Parts,
 ) -> Result<LibraryState> {
-    Ok(LibraryState::new(
+    LibraryState::new(
         settings,
         LibraryInterfaces::builder()
+            .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
+            .rate_limits(
+                parts
+                    .get::<Arc<dyn RateLimitStore>>()
+                    .context("missing RateLimitStore")?,
+            )
+            .hash_key(
+                parts
+                    .get::<Arc<Identity>>()
+                    .context("missing Identity")?
+                    .hash_key(),
+            )
             .caller(caller_resolver(parts, MCP_SURFACE)?)
             .caller_policy(
                 parts
@@ -50,7 +63,7 @@ pub(crate) fn library_state(
                 parts.get::<EventWake>().context("missing EventWake")?,
             ))
             .build(),
-    ))
+    )
 }
 
 mod database;

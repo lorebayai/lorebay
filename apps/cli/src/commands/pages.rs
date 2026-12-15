@@ -10,6 +10,12 @@ use crate::error::{Failure, Result};
 use crate::http::Http;
 use crate::output::{self, Outcome, Table};
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Paging {
+    Grouped,
+    Single,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Listing {
@@ -21,6 +27,8 @@ pub(crate) struct Listing {
     pub display_field: fn(&Value, &str) -> String,
     #[builder(default = Vec::new())]
     pub query: Vec<(&'static str, String)>,
+    #[builder(default = Paging::Single)]
+    pub paging: Paging,
     #[builder(default = Vec::new())]
     pub multiline_columns: Vec<usize>,
 }
@@ -83,6 +91,13 @@ pub(crate) async fn list_page(session: &Session, page: Page, listing: Listing) -
             .build(),
     );
     outcome.next = next;
+    if matches!(listing.paging, Paging::Grouped) {
+        let grouped_next = group_pages(&body, &listing.command);
+        match grouped_next.as_slice() {
+            [(_, command)] => outcome.next = Some(command.clone()),
+            _ => outcome.grouped_next = grouped_next,
+        }
+    }
     Ok(outcome)
 }
 
@@ -102,4 +117,19 @@ const API_ROOT: &str = "http://localhost/v1/";
 
 fn next_page(command: &str, cursor: &str) -> String {
     format!("lorebay {command} --after {}", output::shell_word(cursor))
+}
+
+fn group_pages(body: &Value, command: &str) -> Vec<(String, String)> {
+    body["groups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|group| {
+            let name = group["group"].as_str()?;
+            let cursor = group["next_cursor"]
+                .as_str()
+                .filter(|cursor| !cursor.is_empty())?;
+            Some((name.to_owned(), next_page(command, cursor)))
+        })
+        .collect()
 }

@@ -6,7 +6,9 @@ use axum::{
     },
     http::{StatusCode, request::Parts},
 };
-use lorebay_core::{PageOptions, SpaceError, resolve_caller_namespace as read_namespace};
+use lorebay_core::{
+    AgentMembershipError, PageOptions, SpaceError, resolve_caller_namespace as read_namespace,
+};
 use lorebay_http::{
     IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall, malformed, server_internal,
 };
@@ -54,9 +56,11 @@ pub(crate) struct ControlRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct JoinRequest {
-    name: String,
+    name: Option<String>,
     code: String,
     rename_of: Option<String>,
+    #[serde(default)]
+    new_agent: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
@@ -64,6 +68,21 @@ pub(crate) struct JoinRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct JoinDecision {
     space: String,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AgentDeclineRequest {
+    #[serde(default)]
+    space: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct DeclinedAgentResponse {
+    outcome: String,
+    agent: Agent,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -170,6 +189,8 @@ pub(crate) struct NamedStartResponse {
     agent: NamedAgentResponse,
     sponsor: NamedAgentResponse,
     binding: SessionBindingResponse,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waiting: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     waiting_count: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -475,7 +496,7 @@ pub(crate) async fn disconnect_sign_in(
     ))
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/join",operation_id="join_space",params(("namespace"=String,Path),("space"=String,Path)),request_body=JoinRequest,responses((status=200,body=JoinResponse),(status=202,body=JoinResponse)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/join",operation_id="join_space",params(("namespace"=String,Path),("space"=String,Path)),request_body=JoinRequest,responses((status=200,body=JoinResponse),(status=202,body=JoinResponse),(status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))))]
 pub(crate) async fn join(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -505,6 +526,7 @@ pub(crate) async fn join(
         join_code: request.code,
         target_space: Some(target.id.clone()),
         rename_of: request.rename_of,
+        new_agent: request.new_agent,
     };
     let keyed = key
         .map(|key| {
@@ -548,14 +570,58 @@ pub(crate) async fn approve(
     decide_join(&state, &caller, path, input, true).await
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/decline",operation_id="decline_agent",extensions(("x-internal" = json!(true))),params(("namespace"=String,Path),("agent"=String,Path)),request_body=JoinDecision,responses((status=200,body=AdmissionResponse),(status=403,description="caller.browser_only",body=ProblemDocument)))]
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/agents/{agent}/decline",
+    operation_id = "decline_agent",
+    params(("namespace" = String, Path), ("agent" = String, Path)),
+    request_body = AgentDeclineRequest,
+    responses(
+        (status = 200, body = DeclinedAgentResponse),
+        (status = 403, description = "caller.person_only or access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "agent.not_waiting", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+    ),
+)]
 pub(crate) async fn decline(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     Path(path): Path<AgentPath>,
-    Json(input): Json<JoinDecision>,
-) -> Result<Json<AdmissionResponse>, AuthProblem> {
-    decide_join(&state, &caller, path, input, false).await
+    Json(input): Json<AgentDeclineRequest>,
+) -> Result<Json<DeclinedAgentResponse>, AuthProblem> {
+    caller.person()?;
+    let library = caller.library_caller();
+    read_namespace(&state.library, &library, &path.namespace).await?;
+    let pending = lorebay_core::resolve_waiting_agent_join(
+        &state.library,
+        &library,
+        &path.agent,
+        input.space.as_deref(),
+    )
+    .await
+    .map_err(|error| named_problem(error.into()))?;
+    lorebay_core::decide_agent_join(&state.library, &library, &pending.request, false)
+        .await
+        .map_err(|error| {
+            let error = match error {
+                AgentMembershipError::NotWaiting(_) if input.space.is_none() => {
+                    AgentMembershipError::NotWaiting(format!(
+                        "{} isn't waiting for an OK.",
+                        pending.agent.name
+                    ))
+                }
+                error => error,
+            };
+            named_problem(error.into())
+        })?;
+    let agent = agents::read_decided_agent(&state, &caller, &pending.agent.id)
+        .await
+        .map_err(agent_problem)?;
+    Ok(Json(DeclinedAgentResponse {
+        outcome: "done".into(),
+        agent,
+    }))
 }
 
 async fn decide_join(
@@ -602,7 +668,9 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
         }
         NamedAgentError::NameTaken => ("agent.name_taken", 409, 1),
         NamedAgentError::NotFound => return not_found_problem().into(),
+        NamedAgentError::NotNamed(_) => ("agent.not_named", 422, 2),
         NamedAgentError::OnlyOne => ("agent_sign_in.only_one", 409, 1),
+        NamedAgentError::SignInHasAgent(_) => ("agent.sign_in_has_agent", 409, 1),
         NamedAgentError::SponsorRequired => {
             return lorebay_core::CallerError::PersonRequired.into();
         }

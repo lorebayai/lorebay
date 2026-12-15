@@ -46,7 +46,7 @@ async fn member_add_lets_second_person_list_space() {
     assert_success(&added);
     assert_eq!(
         body(&added),
-        json!({"type":"human","username":SECOND_USERNAME,"role":"viewer"})
+        json!({"type":"human","username":SECOND_USERNAME,"name":SECOND_USERNAME,"role":"viewer"})
     );
     let shown = server.run(&["space", "show", &space, "--json"]).await;
     assert_success(&shown);
@@ -169,8 +169,8 @@ async fn member_set_role_changes_role_in_member_list() {
             assert_eq!(
                 list_items(&roster),
                 vec![
-                    json!({"type":"human","username":server.username,"role":"owner"}),
-                    json!({"type":"human","username":SECOND_USERNAME,"role":role})
+                    json!({"type":"human","username":server.username,"name":server.username,"role":"owner"}),
+                    json!({"type":"human","username":SECOND_USERNAME,"name":SECOND_USERNAME,"role":role})
                 ]
             );
         }
@@ -292,7 +292,7 @@ async fn lists_return_one_page_and_preserve_roster_order() {
     assert_eq!(roster[0]["type"], "human");
     assert_eq!(
         roster[1],
-        json!({"type":"agent","username":server.username,"agent_id":named["agent"]["id"],"agent_name":"Alpha","role":"contributor"})
+        json!({"type":"agent","username":server.username,"name":server.username,"agent_id":named["agent"]["id"],"agent_name":"Alpha","role":"contributor"})
     );
     assert_eq!(roster[2]["agent_name"], "Beta");
     for (index, member) in roster[3..27].iter().enumerate() {
@@ -503,6 +503,31 @@ async fn assert_join_controls(server: &Server, space: &str) {
         .run(&["space", "change", space, "--agent-ok", "true", "--json"])
         .await;
     assert_success(&changed);
+    assert_pending_decline(server, space).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario reads the ID from the successful agent list"
+)]
+async fn assert_pending_decline(server: &Server, space: &str) {
+    server.agent("Pending decline").await;
+    let agents = server.run(&["agent", "list", "--json"]).await;
+    assert_success(&agents);
+    let pending = list_items(&agents)
+        .into_iter()
+        .find(|agent| agent["name"] == "Pending decline")
+        .unwrap();
+    let id = pending["id"].as_str().unwrap();
+    let command = ["agent", "decline", id, "--space", space, "--json"];
+    let declined = server.run(&command).await;
+    assert_success(&declined);
+    let declined = body(&declined);
+    assert_eq!(declined["outcome"], "done");
+    assert_eq!(declined["agent"]["name"], "Pending decline");
+    let stale = server.run(&command).await;
+    assert_eq!(stale.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("agent.not_waiting"));
 }
 
 #[expect(

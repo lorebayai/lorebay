@@ -2,8 +2,10 @@ language: "rust"
 layer: "library"
 
 dependsOn:
+  - "lorebay-config"
   - "lorebay-core"
   - "lorebay-database"
+  - "lorebay-http"
   - "lorebay-jobs"
   - "lorebay-storage"
   - "lorebay-testkit"

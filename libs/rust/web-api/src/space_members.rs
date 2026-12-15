@@ -3,17 +3,17 @@ use axum::http::StatusCode;
 use axum::routing::{get, patch};
 use axum::{Json, Router};
 use lorebay_core::{
-    SpaceMember, SpaceRole, add_space_member, change_space_member_role, list_space_members,
-    remove_space_member,
+    SpaceMember, SpaceMemberKind, SpaceRole, add_space_member, change_space_member_role,
+    list_space_members_by_kind, remove_space_member,
 };
 use lorebay_http::{Page, PageQuery};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::WebApiState;
-use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
+use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::pagination::page_options;
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
@@ -40,12 +40,22 @@ pub(crate) struct MemberPath {
     member: String,
 }
 
+#[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
+#[into_params(parameter_in = Query)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ListMembersQuery {
+    /// The membership kind, `person` or `agent`.
+    kind: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SpaceMemberResponse {
     #[serde(rename = "type")]
     kind: &'static str,
     username: String,
+    /// The person's display name, or the sponsor's for an agent.
+    name: String,
     role: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -63,6 +73,7 @@ impl From<SpaceMember> for SpaceMemberResponse {
                 "human"
             })
             .username(space_member.username)
+            .name(space_member.name)
             .role(space_member.role.as_str())
             .agent_name(space_member.agent_name)
             .agent_id(space_member.agent_id)
@@ -78,6 +89,7 @@ impl From<SpaceMember> for SpaceMemberResponse {
         ("namespace" = String, Path, description = "The namespace's slug"),
         ("space" = String, Path, description = "The space's slug or ID"),
         PageQuery,
+        ListMembersQuery,
     ),
     responses(
         (status = 200, body = Page<SpaceMemberResponse>),
@@ -99,9 +111,28 @@ pub(crate) async fn list<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     page: PageQuery,
+    ApiQuery(query): ApiQuery<ListMembersQuery>,
 ) -> Result<Json<Page<SpaceMemberResponse>>, ApiProblem> {
-    let page =
-        list_space_members(state.library(), &caller, &path.space, page_options(&page)).await?;
+    let kind = match query.kind.as_deref() {
+        Some("person") => Some(SpaceMemberKind::Person),
+        Some("agent") => Some(SpaceMemberKind::Agent),
+        Some(_) => {
+            return Err(ApiProblem::invalid(
+                "kind",
+                "invalid",
+                "Send `person` or `agent`.",
+            ));
+        }
+        None => None,
+    };
+    let page = list_space_members_by_kind(
+        state.library(),
+        &caller,
+        &path.space,
+        page_options(&page),
+        kind,
+    )
+    .await?;
     Ok(Json(
         Page::builder()
             .items(

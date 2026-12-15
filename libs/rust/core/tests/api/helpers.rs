@@ -995,6 +995,7 @@ fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
             .build(),
         interfaces,
     )
+    .unwrap()
 }
 
 struct Migrator;

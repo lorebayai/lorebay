@@ -3008,6 +3008,7 @@ dependencies = [
  "jiff 1.1.0",
  "lorebay-core",
  "lorebay-database",
+ "lorebay-http",
  "lorebay-jobs",
  "lorebay-problem",
  "lorebay-storage",

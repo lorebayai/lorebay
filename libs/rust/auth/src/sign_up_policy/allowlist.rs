@@ -5,7 +5,7 @@ use thiserror::Error;
 
 use super::address::{address_key, normalized_address};
 use crate::Config;
-use crate::rate_limit::HashKey;
+use crate::rate_limit::hash_key;
 use crate::repository::sign_up_allowlist::SignUpAllowlistRepository;
 
 /// A change to the server's sign-up allowlist.
@@ -30,7 +30,7 @@ pub async fn change_allowlist_in(
     change: AllowlistChange,
     address: &str,
 ) -> Result<bool, AllowlistError> {
-    let hash_key = HashKey::new(config)?;
+    let hash_key = hash_key(config)?;
     let address = normalized_address(address).ok_or(AllowlistError::NotAnAddress)?;
     let address_key = address_key(&hash_key, &address);
     let transaction = database.begin_write().await.map_err(anyhow::Error::from)?;

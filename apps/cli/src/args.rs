@@ -16,6 +16,13 @@ pub(crate) const JOIN_PROMPT_TOOLS: [&str; 8] = [
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentCommand {
+    /// Decline an agent's pending join to one space.
+    Decline {
+        #[arg(help = "Agent ID, or its name among agents waiting for an OK")]
+        agent: String,
+        #[arg(long, help = "Namespace and space, such as team/build")]
+        space: String,
+    },
     /// Disconnect an agent from this namespace and all its spaces.
     Disconnect {
         #[arg(help = "Stable named agent ID")]
@@ -438,7 +445,7 @@ pub(crate) enum TaskCommand {
         #[arg(long, help = "One-line reason for canceling the task")]
         reason: String,
     },
-    /// List one page of tasks, newest activity first.
+    /// List a space's tasks in their groups, a page of each.
     List {
         #[arg(long, help = "Space to list tasks from")]
         space: String,

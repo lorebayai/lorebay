@@ -203,7 +203,7 @@ pub async fn assert_checkpoint_cursors(
 
 pub async fn assert_task_cursors(server: &Server, person: &Value, bob: &Value) {
     let page = list_page(server, person, &tasks_path(), &[("limit", "2")]).await;
-    let cursor = page["next_cursor"].as_str().unwrap();
+    let cursor = page["groups"][2]["next_cursor"].as_str().unwrap();
     assert_problem(
         list_response(&tasks_path(), server, bob, &[("cursor", cursor)]).await,
         StatusCode::UNPROCESSABLE_ENTITY,
@@ -236,7 +236,7 @@ pub async fn assert_task_cursors(server: &Server, person: &Value, bob: &Value) {
         .await;
     }
     assert_invalid_cursor_times(server, person, &tasks_path(), cursor, |time| {
-        format!("{time}:1")
+        format!("working:{time}:1")
     })
     .await;
 }
@@ -269,7 +269,11 @@ pub async fn assert_task_schema(server: &Server) {
         .pointer(schema["$ref"].as_str().unwrap().strip_prefix('#').unwrap())
         .unwrap();
     let parts = task["allOf"].as_array().unwrap();
-    let summary_ref = parts[0]["$ref"].as_str().unwrap();
+    let space_summary_ref = parts[0]["$ref"].as_str().unwrap();
+    let space_summary = document
+        .pointer(space_summary_ref.strip_prefix('#').unwrap())
+        .unwrap();
+    let summary_ref = space_summary["allOf"][0]["$ref"].as_str().unwrap();
     let summary = document
         .pointer(summary_ref.strip_prefix('#').unwrap())
         .unwrap();
@@ -279,19 +283,15 @@ pub async fn assert_task_schema(server: &Server) {
             .as_array()
             .unwrap()
             .contains(&json!("space")),
-        "{task}"
+        "Task details require a space"
     );
-    assert!(
-        summary["required"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("task_id"))
-    );
+    let required = summary["required"].as_array().unwrap();
+    assert!(required.contains(&json!("task_id")));
     assert_eq!(summary["properties"]["task_id"]["type"], "string");
     for schema in [summary, task] {
         assert!(schema["properties"].get("id").is_none());
     }
-    assert_checkpoint_schema(&document, summary);
+    assert_checkpoint_schema(&document, summary, &space_summary["allOf"][1]);
     let space_ref = task["properties"]["space"]["$ref"].as_str().unwrap();
     assert_eq!(task["properties"]["space"], json!({"$ref":space_ref}));
     let space = document
@@ -411,7 +411,10 @@ fn assert_namespace_task_schema(document: &Value, summary: &str, space: &Value) 
             .as_str()
             .unwrap();
         for code in codes {
-            assert!(description.contains(code), "{description}");
+            assert!(
+                description.contains(code),
+                "The response documents this refusal"
+            );
         }
     }
 }
@@ -462,7 +465,17 @@ async fn assert_namespace_task_tenant_boundary(
     );
 }
 
-fn assert_checkpoint_schema(document: &Value, summary: &Value) {
+fn assert_checkpoint_schema(document: &Value, summary: &Value, space: &Value) {
+    for field in ["group", "state_changed_at"] {
+        assert!(summary["properties"].get(field).is_none());
+        assert!(
+            space["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(field))
+        );
+    }
+    assert!(space["properties"].get("latest_checkpoint").is_none());
     assert!(
         summary["required"]
             .as_array()
@@ -471,6 +484,7 @@ fn assert_checkpoint_schema(document: &Value, summary: &Value) {
     );
     let schemas = &document["components"]["schemas"];
     for (name, fields) in [
+        ("LatestCheckpointResponse", vec!["headline", "at"]),
         (
             "CheckpointResponse",
             vec!["id", "at", "agent", "headline", "body", "steps", "chapter"],
@@ -491,7 +505,7 @@ fn assert_checkpoint_schema(document: &Value, summary: &Value) {
                     .as_array()
                     .unwrap()
                     .contains(&json!(field)),
-                "{schema}"
+                "Checkpoint schemas require every response member"
             );
         }
     }

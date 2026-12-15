@@ -556,13 +556,7 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
         name,
         "list_spaces" | "list_tasks" | "list_knowledge" | "list_requests" | "get_task"
     ) {
-        let properties = &tool["inputSchema"]["properties"];
-        assert_eq!(
-            properties["limit"],
-            json!({"type":"integer", "minimum":1, "maximum":100, "default":25})
-        );
-        assert_eq!(properties["cursor"]["type"], "string");
-        assert!(properties.get("page_size").is_none());
+        assert_paged_tool(tool, name);
     }
     if name == "list_spaces" {
         assert_eq!(
@@ -581,6 +575,30 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
         );
     } else {
         assert!(tool["_meta"].get("ui").is_none());
+    }
+}
+
+fn assert_paged_tool(tool: &Value, name: &str) {
+    let properties = &tool["inputSchema"]["properties"];
+    let default = if name == "list_tasks" { 20 } else { 25 };
+    assert_eq!(
+        properties["limit"],
+        json!({"type":"integer", "minimum":1, "maximum":100, "default":default})
+    );
+    assert_eq!(properties["cursor"]["type"], "string");
+    assert!(properties.get("page_size").is_none());
+    if name == "list_tasks" {
+        assert_eq!(
+            properties["group"]["enum"],
+            json!([
+                "waiting_on_people",
+                "failed_or_quiet",
+                "working",
+                "planned",
+                "done",
+                "canceled"
+            ])
+        );
     }
 }
 

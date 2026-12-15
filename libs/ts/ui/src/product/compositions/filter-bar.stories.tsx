@@ -4,9 +4,13 @@ import {
   researchStressRows,
 } from "../story-data/task-list-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
+import { expect, within } from "storybook/test";
+import type { FilterSelections } from "../../patterns/filter-bar";
 import { FilterExample } from "../../patterns/filter-bar/filter-bar.examples";
 import { AgentMark } from "../shared/agent-mark";
 import { StatusLabel } from "../shared/status-label";
+import { PhoneListTools } from "../spaces/space-list";
 import { storyTaskStatus } from "../story-data/task-status";
 import { agent, person, world } from "../story-data/world";
 
@@ -78,4 +82,56 @@ export const OpenOnPhone: Story = {
     defaultOpen: true,
   },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+function PhoneFilterExclusion() {
+  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<FilterSelections>({});
+  return (
+    <PhoneListTools
+      label="Search tasks"
+      query={query}
+      onQueryChange={setQuery}
+      filters={filters}
+      onFiltersChange={setFilters}
+      fields={[
+        {
+          id: "mine",
+          label: "Mine",
+          single: true,
+          clears: ["status"],
+          options: [{ value: "1", label: "Working or waiting" }],
+        },
+        {
+          id: "status",
+          label: "State",
+          single: true,
+          clears: ["mine"],
+          options: [{ value: "failed", label: "Failed" }],
+        },
+      ]}
+    />
+  );
+}
+
+export const MineThenFailedOnPhone: Story = {
+  render: () => <PhoneFilterExclusion />,
+  parameters: { layout: "padded" },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Filters" }));
+    const sheet = await within(canvasElement.ownerDocument.body).findByRole(
+      "dialog",
+      { name: "Filters" },
+    );
+    const mine = within(sheet).getByRole("checkbox", {
+      name: "Working or waiting",
+    });
+    const failed = within(sheet).getByRole("checkbox", { name: "Failed" });
+    await userEvent.click(mine);
+    await expect(mine).toBeChecked();
+    await userEvent.click(failed);
+    await expect(failed).toBeChecked();
+    await expect(mine).not.toBeChecked();
+  },
 };

@@ -101,7 +101,7 @@ async fn clean_owner(
             ));
         }
     }
-    library.finish_write(transaction, &records).await?;
+    library.finish_write(transaction, &records, None).await?;
     Ok(ended)
 }
 
