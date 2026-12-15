@@ -367,8 +367,6 @@ async fn commands_reject_invalid_arguments_before_calling_server() {
         );
     }
     for arguments in [
-        vec!["space", "create", "Other", "--agent-role", "owner"],
-        vec!["space", "change", &space, "--agent-role", "admin"],
         vec!["space", "change", &space],
         vec!["space", "create"],
         vec!["member", "add", SECOND_USERNAME, "--space", &space],

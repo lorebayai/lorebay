@@ -1671,17 +1671,20 @@ async fn assert_versioned_knowledge_retry(
     assert_eq!(proxy.server.run(arguments).await.status.code(), Some(8));
     let first = pending_writes(proxy)[0].clone();
     let retried = proxy.server.run(arguments).await;
-    assert_eq!(retried.status.code(), Some(1));
-    assert_eq!(
-        serde_json::from_slice::<Value>(&retried.stderr).unwrap()["code"],
-        "knowledge.version_changed"
-    );
+    assert_success(&retried);
+    assert!(retried.stderr.is_empty());
+    assert_eq!(body(&retried)["id"], first["knowledge_target"]["id"]);
+    assert_eq!(body(&retried)["key"], entry);
+    assert_eq!(body(&retried)["version"], version);
     assert_eq!(proxy.calls.load(Ordering::SeqCst), calls + 3);
     let requests = proxy.requests.lock().await;
     assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0]["status"], 200);
+    assert_eq!(requests[1]["status"], 200);
     assert_eq!(requests[0]["key"], first["key"]);
     assert_eq!(requests[1]["key"], first["key"]);
     assert_eq!(requests[0]["body"], requests[1]["body"]);
+    assert_eq!(requests[0]["path"], requests[1]["path"]);
     assert!(
         requests[0]["path"]
             .as_str()
@@ -1690,6 +1693,9 @@ async fn assert_versioned_knowledge_retry(
     );
     drop(requests);
     assert!(pending_writes(proxy).is_empty());
+    let current = proxy.server.run(&read).await;
+    assert_success(&current);
+    assert_eq!(body(&retried), body(&current));
     let command = format!("knowledge history {entry} --space retry-team --json");
     let history = proxy
         .server

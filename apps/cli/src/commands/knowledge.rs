@@ -135,7 +135,7 @@ async fn delete_entry(
     let (space, entry) = Space::knowledge(store, supplied, entry, KNOWLEDGE_GROUP)?;
     if !yes {
         output::confirm(
-            "Delete",
+            "Remove",
             &format!("knowledge entry {entry} in {}", space.slug),
         )?;
     }

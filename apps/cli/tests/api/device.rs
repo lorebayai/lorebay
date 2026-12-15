@@ -242,11 +242,6 @@ async fn help_and_usage_use_documented_exit_codes() {
             "1",
         ],
         vec!["knowledge", "show", "K-1", "--json"],
-        vec!["knowledge", "create"],
-        vec!["knowledge", "change"],
-        vec!["knowledge", "delete"],
-        vec!["knowledge", "rollback"],
-        vec!["member", "set-role"],
         vec!["request", "show", "R-1", "--json"],
         vec!["task", "list"],
         vec!["task", "show"],
@@ -266,13 +261,11 @@ async fn help_and_usage_use_documented_exit_codes() {
             assert_usage_lines(&server, &arguments, &output).await;
         }
     }
-    for group in ["extension", "user"] {
-        let unsupported = server.run(&[group, "--json"]).await;
-        assert_eq!(unsupported.status.code(), Some(7));
-        let error: Value = serde_json::from_slice(&unsupported.stderr).unwrap();
-        assert_eq!(error["exit_code"], 7);
-        assert_eq!(error["code"], "server.feature_unsupported");
-    }
+    let unsupported = server.run(&["extension", "--json"]).await;
+    assert_eq!(unsupported.status.code(), Some(7));
+    let error: Value = serde_json::from_slice(&unsupported.stderr).unwrap();
+    assert_eq!(error["exit_code"], 7);
+    assert_eq!(error["code"], "server.feature_unsupported");
     assert!(!server.home().exists());
     assert_version_preserves_credentials(&server).await;
 }

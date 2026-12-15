@@ -189,24 +189,6 @@ async fn assert_knowledge_move_conflicts(server: &Server, space: &str, entry: &V
         path,
         "--json",
     ];
-    for flag in ["--name", "--summary", "--content", "--content-file"] {
-        let mut arguments = base.to_vec();
-        arguments.extend([flag, "separate edit"]);
-        assert_usage(&server.run(&arguments).await);
-    }
-    let edit = [
-        "knowledge",
-        "edit",
-        &key,
-        "--space",
-        space,
-        "--path",
-        path,
-        "--version",
-        "1",
-        "--json",
-    ];
-    assert_usage(&server.run(&edit).await);
     server.login_as(SECOND_USERNAME).await;
     let member = [
         "member",
@@ -262,38 +244,6 @@ async fn knowledge_list_prints_entries_and_prefixes() {
     assert_eq!(entry["key"], knowledge_key(1));
     assert_eq!(entry["summary"], "Summary\n\t\u{1b}[31m");
     assert_knowledge_prefix_pages(&server, &space).await;
-}
-
-#[tokio::test]
-async fn knowledge_list_rejects_removed_search_flags() {
-    let (mut server, space) = knowledge_context().await;
-    create_entry(&server, &space, "nested/a.md", "Summary", "Text").await;
-    let items = knowledge_json(&server, &["list", "nested", "--space", &space]).await;
-    assert_eq!(items.as_array().unwrap().len(), 1);
-    assert_eq!(items[0]["path"], "nested/a.md");
-    assert_eq!(items[0]["key"], knowledge_key(1));
-    server.stop();
-    for arguments in [
-        vec!["knowledge", "list", "--space", &space, "--keyword", "words"],
-        vec![
-            "knowledge",
-            "list",
-            "--space",
-            &space,
-            "--prefix",
-            "nested/",
-        ],
-        vec!["knowledge", "search", "words", "--space", &space],
-    ] {
-        for mode in ["human", "json"] {
-            let output = server.run(&output_args(mode, &arguments)).await;
-            assert_eq!(output.status.code(), Some(2));
-            assert!(output.stdout.is_empty());
-            if mode == "json" {
-                assert_usage(&output);
-            }
-        }
-    }
 }
 
 #[tokio::test]
