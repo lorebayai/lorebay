@@ -186,9 +186,24 @@ async fn cli_sessions(
         .refresh
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("CLI fixture must retain its refresh credential"))?;
-    let refreshed: Value = server
-        .request(Method::POST, "/v1/sign-in/refresh", None)
+    let refused = server
+        .request(Method::POST, "/v1/me/sessions/refresh", None)
         .json(&json!({"refresh_token":refresh}))
+        .send()
+        .await?;
+    problem(refused, StatusCode::UNAUTHORIZED, "auth.unauthorized").await?;
+    ensure!(
+        read(server, "/v1/me/profile", &alice).await? == alice_before,
+        "refresh refusal changed Alice"
+    );
+    let refreshed: Value = server
+        .client
+        .post(format!("{}/token", server.oauth))
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", "lorebay-cli"),
+            ("refresh_token", refresh),
+        ])
         .send()
         .await?
         .error_for_status()?
@@ -215,7 +230,7 @@ async fn cli_sessions(
         read(server, "/v1/me/profile", &alice).await? == alice_before,
         "Bob session changes ended Alice"
     );
-    record(ledger, "POST", "/v1/sign-in/refresh");
+    record(ledger, "POST", "/v1/me/sessions/refresh");
     record(ledger, "DELETE", "/v1/sign-in");
     Ok(())
 }

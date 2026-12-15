@@ -358,18 +358,18 @@ async fn refresh_token_ends_person_sign_in_when_cli_refresh_token_was_already_ex
 }
 
 #[tokio::test]
-async fn refresh_token_ends_person_sign_in_when_refreshes_race_across_endpoints() {
+async fn refresh_token_ends_person_sign_in_when_refreshes_race() {
     let server = Server::start().await;
     let tokens = server.tokens().await;
     let refresh = tokens["refresh_token"].as_str().unwrap();
-    let (web, oauth) = tokio::join!(
-        server.refresh(refresh),
+    let (first, second) = tokio::join!(
+        server.refresh_oauth(CLI_CLIENT, refresh),
         server.refresh_oauth(CLI_CLIENT, refresh),
     );
-    assert_eq!(web.status(), StatusCode::OK);
-    let web_tokens = web.json::<Value>().await.unwrap();
-    let renewed = assert_tokens(oauth).await;
-    assert_eq!(web_tokens["refresh_token"], renewed["refresh_token"]);
+    assert_eq!(first.status(), StatusCode::OK);
+    let first_tokens = first.json::<Value>().await.unwrap();
+    let renewed = assert_tokens(second).await;
+    assert_eq!(first_tokens["refresh_token"], renewed["refresh_token"]);
     server.age_rotated_at(refresh).await;
     assert_eq!(
         server.refresh(refresh).await.status(),
@@ -386,13 +386,6 @@ async fn refresh_token_ends_person_sign_in_when_refreshes_race_across_endpoints(
             StatusCode::UNAUTHORIZED
         );
     }
-    assert_eq!(
-        server
-            .refresh(renewed["refresh_token"].as_str().unwrap())
-            .await
-            .status(),
-        StatusCode::UNAUTHORIZED
-    );
     assert_oauth_error(
         server
             .refresh_oauth(CLI_CLIENT, renewed["refresh_token"].as_str().unwrap())
@@ -761,7 +754,7 @@ async fn assert_token_fields(response: Response) -> Value {
     body
 }
 
-async fn assert_oauth_error(response: Response, expected: &str) {
+pub(super) async fn assert_oauth_error(response: Response, expected: &str) {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert_eq!(response.headers()["cache-control"], "no-store");
     assert_eq!(response.headers()["pragma"], "no-cache");
@@ -837,7 +830,7 @@ async fn refresh_token_ends_person_sign_in_when_older_replaced_cli_refresh_token
     let server = Server::start().await;
     let original = server.tokens().await;
     let response = server
-        .refresh(original["refresh_token"].as_str().unwrap())
+        .refresh_oauth(CLI_CLIENT, original["refresh_token"].as_str().unwrap())
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     let refreshed = response.json::<Value>().await.unwrap();
@@ -1113,14 +1106,6 @@ async fn assert_ended(server: &Server, client: &str, tokens: &Value) {
         "invalid_grant",
     )
     .await;
-    if client == CLI_CLIENT {
-        assert_cli_refresh_reused(
-            server
-                .refresh(tokens["refresh_token"].as_str().unwrap())
-                .await,
-        )
-        .await;
-    }
 }
 
 async fn assert_cli_refresh_reused(response: Response) {

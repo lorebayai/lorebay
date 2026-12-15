@@ -27,6 +27,7 @@ use crate::me::{self, namespaces};
     agents::approve,
     agents::decline,
     sessions::create,
+    sessions::refresh,
     setup_links::read,
     username::accept,
     me::read,
