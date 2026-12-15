@@ -10,13 +10,14 @@ use lorebay_core::{
     KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, NewKnowledgeEntry, PersonRequest,
     PersonRequestAction, PersonRequestContent, PersonRequestEntry, PersonRequestFilters,
     PersonRequestListItem, PersonRequestPerson, PersonRequestRejection, PersonRequestRevision,
-    PersonRequestSource, PersonRequestStatus, PersonRequestWrite, RequestAssignment,
-    RevisedPersonRequest, SubmittedPersonRequest, TaskTarget, WaitingRequestFilters,
-    WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage, approve_person_request,
-    decode_task_id, list_person_requests, list_waiting_requests, read_person_request,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, PersonRequestWrite,
+    RequestAssignment, RevisedPersonRequest, SubmittedPersonRequest, TaskTarget,
+    WaitingRequestFilters, WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage,
+    approve_person_request, decode_task_id, list_person_requests, list_waiting_requests,
+    prepare_person_request_withdrawal, read_person_request, read_person_request_after_withdrawal,
     read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
     read_submitted_person_requests, read_task, reject_person_request, revise_person_request,
-    submit_person_requests,
+    submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
@@ -79,6 +80,24 @@ pub(crate) struct SubmitRequest {
 pub(crate) struct RequestPath {
     space: String,
     request: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WithdrawRequest {
+    #[serde(default, deserialize_with = "present_string")]
+    #[schema(nullable = false)]
+    proposal: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct WithdrawResponse {
+    #[serde(flatten)]
+    request: PersonRequestResponse,
+    #[schema(example = "done")]
+    outcome: &'static str,
 }
 
 /// A proposal UUID.
@@ -901,7 +920,7 @@ pub(crate) async fn submit<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_withdrawn", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1248,8 +1267,149 @@ pub(crate) async fn read_namespace<S: WebApiState>(
     ))
 }
 
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw", operation_id = "withdraw_request",
+    params(("namespace" = String, Path), ("space" = String, Path), ("request" = String, Path)), request_body = WithdrawRequest,
+    responses(
+        (status = 200, body = WithdrawResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument),
+        (status = 403, description = "access.role_not_allowed", body = ProblemDocument),
+        (status = 404, description = "not_found.generic", body = ProblemDocument),
+        (status = 409, description = "request.already_decided", body = ProblemDocument),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, headers(("Retry-After" = u64))),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, headers(("Retry-After" = u64))),
+    )
+)]
+pub(crate) async fn withdraw<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<RequestPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<WithdrawRequest>,
+) -> Result<Json<WithdrawResponse>, ApiProblem> {
+    withdraw_in(
+        &state,
+        &caller,
+        (
+            "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw",
+            PersonRequestTarget::Space {
+                space: &path.space,
+                request: &path.request,
+            },
+        ),
+        key,
+        body,
+    )
+    .await
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/withdraw", operation_id = "withdraw_namespace_request",
+    params(("namespace" = String, Path),  ("request" = String, Path)), request_body = WithdrawRequest,
+    responses(
+        (status = 200, body = WithdrawResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument),
+        (status = 403, description = "access.role_not_allowed", body = ProblemDocument),
+        (status = 404, description = "not_found.generic", body = ProblemDocument),
+        (status = 409, description = "request.already_decided", body = ProblemDocument),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, headers(("Retry-After" = u64))),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, headers(("Retry-After" = u64))),
+    )
+)]
+pub(crate) async fn withdraw_namespace<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<NamespaceRequestPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<WithdrawRequest>,
+) -> Result<Json<WithdrawResponse>, ApiProblem> {
+    withdraw_in(
+        &state,
+        &caller,
+        (
+            "/v1/namespaces/{namespace}/requests/{request}/withdraw",
+            PersonRequestTarget::Id(&path.request),
+        ),
+        key,
+        body,
+    )
+    .await
+}
+
+async fn withdraw_in<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    (route, target): (&str, PersonRequestTarget<'_>),
+    key: Option<IdempotencyKey>,
+    body: WithdrawRequest,
+) -> Result<Json<WithdrawResponse>, ApiProblem> {
+    let prepared = if key.is_some() {
+        Some(prepare_person_request_withdrawal(state.library(), caller, target).await?)
+    } else {
+        None
+    };
+    let (target, ids) = if let Some(request) = &prepared {
+        (
+            PersonRequestTarget::Id(request.details.id.as_str()),
+            vec![
+                Uuid::parse_str(&request.details.space.id).map_err(anyhow::Error::from)?,
+                Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?,
+            ],
+        )
+    } else {
+        (target, Vec::new())
+    };
+    let keyed = keyed_write(caller, key, ("POST", route, ids), Some(&body))?;
+    let call = WriteCall {
+        caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::WithdrawRequest,
+        target: match target {
+            PersonRequestTarget::Id(id) => {
+                CallTarget::Object(lorebay_core::TargetKind::Request, id)
+            }
+            PersonRequestTarget::Space { space, .. } => CallTarget::Space(space),
+        },
+    };
+    let request = match write_once(state.library(), call, async |write| {
+        let request =
+            withdraw_person_request(write, caller, target, body.proposal.as_deref()).await?;
+        let outcome = RecordedOutcome {
+            status: 200_u16,
+            result_ids: vec![Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?],
+        };
+        Ok::<_, ApiProblem>((request, outcome))
+    })
+    .await?
+    {
+        Written::First(request) => request,
+        Written::Repeated(outcome) => {
+            read_person_request_after_withdrawal(
+                state.library(),
+                caller,
+                &outcome.result_ids[0].to_string(),
+            )
+            .await?
+        }
+    };
+    Ok(Json(WithdrawResponse {
+        request: request.try_into()?,
+        outcome: "done",
+    }))
+}
+
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw",
+            post(withdraw::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/requests/{request}/withdraw",
+            post(withdraw_namespace::<S>),
+        )
         .route("/namespaces/{namespace}/requests", get(list_namespace::<S>))
         .route(
             "/namespaces/{namespace}/requests/{request}",

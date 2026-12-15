@@ -56,7 +56,7 @@ cargo run -p lorebay-cli -- request reject <proposal-uuid> --space acme/team --r
 cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
 cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout
-cargo run -p lorebay-cli -- --help
+cargo run -p lorebay-cli -- request withdraw R-1 --space acme/team
 ```
 
 Sign-in always uses a device code; `--device` is accepted with no effect.
@@ -68,12 +68,13 @@ the space. A bare slug uses the selected namespace. Request show displays
 its parent, waiting person, proposals and decisions. Read the proposal UUID
 and revision before deciding. Revision names the parent and `--proposal-id`.
 Task, Knowledge, request and file targets take full text references such as
-`acme/team#T-1`. A key, ID or `#T-1` needs `--space`.
+`acme/team#T-1`. Keys, IDs and `#T-1` need `--space`, except request
+withdrawal by UUID, which can use the selected namespace.
 `open` prints what a short link, address or reference names as its read does,
 a request before its target, and refuses another server's link unread.
 Redirecting output keeps the human format unless `--json` is set.
 
-Agent IDs survive renames and connections; `agent show` includes retained endings. Disconnection and removal preview in a terminal unless you use `--yes`.
+Agent IDs survive renames and connections; `agent show` includes metadata and retained endings. Disconnection and removal preview in a terminal unless you use `--yes`.
 A single agent's last usable connection is protected. `remove` and `decline` take `--space`; `disconnect` and `remove --sponsor` require `manage_agents`.
 
 `space join-prompt --tool <tool>` gives connection steps; omission selects a

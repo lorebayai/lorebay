@@ -3,13 +3,13 @@ use lorebay_core::{
     Caller, CreatedTask, Event, KnowledgeChanges, KnowledgeEntryState, KnowledgeTarget,
     NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonGrantChanges, PersonRequest,
     PersonRequestContent, PersonRequestError, PersonRequestRejection, PersonRequestRevision,
-    PersonRequestSource, PersonRequestStatus, Position, RevisedPersonRequest, SpaceAccessError,
-    SpaceMemberError, SpaceRole, SubmittedPersonRequest, TenantKind, WriteOperation, add_person,
-    add_space_member, approve_person_request, change_person, change_person_grants,
-    change_space_member_role, create_knowledge_entry, create_space_as_owner, person_by_id,
-    read_events, read_person_request, read_role, reject_person_request, remove_person,
-    remove_person_as, remove_space_member, revise_person_request, submit_person_request,
-    submit_person_requests,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, RevisedPersonRequest,
+    SpaceAccessError, SpaceMemberError, SpaceRole, SubmittedPersonRequest, TenantKind,
+    WriteOperation, add_person, add_space_member, approve_person_request, change_person,
+    change_person_grants, change_space_member_role, create_knowledge_entry, create_space_as_owner,
+    person_by_id, read_events, read_person_request, read_role, reject_person_request,
+    remove_person, remove_person_as, remove_space_member, revise_person_request,
+    submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use sea_orm::TransactionTrait;
 use std::collections::BTreeSet;
@@ -56,7 +56,8 @@ async fn route_and_batch(fixture: &Fixture) -> anyhow::Result<()> {
     independent_spaces(fixture, &bob, &third.person_request).await?;
     cross_space_task_is_hidden(fixture, &bob).await?;
     concurrent_openings(fixture, &bob).await?;
-    task_batch(fixture, &bob).await
+    task_batch(fixture, &bob).await?;
+    withdrawal_paths(fixture, &bob).await
 }
 
 async fn independent_spaces(
@@ -1718,6 +1719,155 @@ async fn assert_ownerless_waiting(
         assert_eq!(page.head.as_ref().unwrap().total, 0);
         assert_eq!(page.also_decide_count, Some(0));
         assert!(page.counts.as_ref().unwrap().is_empty());
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario checks withdrawal transitions and complete batch outcomes"
+)]
+async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result<()> {
+    let sibling = fixture.agent_named(&fixture.person, "Sibling").await;
+    for (index, decide_first) in [false, true].into_iter().enumerate() {
+        let task = fixture.task("Withdraw batch").await;
+        let mut ids = Vec::new();
+        let mut parent = String::new();
+        for part in 0..3 {
+            let submitted = fixture
+                .state
+                .run_write(async |write| {
+                    submit_person_request(
+                        write,
+                        &fixture.agent,
+                        PersonRequestSource::WaitingTask(target(&task)),
+                        create(&format!("Withdraw {index}-{part}"))?,
+                    )
+                    .await
+                })
+                .await?;
+            parent = submitted.person_request.details.id;
+            ids.extend(submitted.proposal_ids);
+        }
+        let withdraw = async |caller: &Caller, proposal: Option<&str>| {
+            fixture
+                .state
+                .run_write(async |write| {
+                    withdraw_person_request(
+                        write,
+                        caller,
+                        PersonRequestTarget::Id(&parent),
+                        proposal,
+                    )
+                    .await
+                })
+                .await
+        };
+        for caller in [&fixture.person, decider, &sibling] {
+            assert_eq!(
+                withdraw(caller, None).await.unwrap_err().code(),
+                "access.role_not_allowed"
+            );
+        }
+        assert_eq!(
+            withdraw(&fixture.agent, Some("wrong"))
+                .await
+                .unwrap_err()
+                .code(),
+            "validation.failed"
+        );
+        let partial = withdraw(&fixture.agent, Some(&ids[0])).await?;
+        assert_eq!(partial.details.status, PersonRequestStatus::Pending);
+        assert_eq!(
+            partial.details.proposals[1].status,
+            PersonRequestStatus::Pending
+        );
+        assert_eq!(fixture.read(&task).await.task.state.as_str(), "waiting");
+        assert_eq!(
+            withdraw(&fixture.agent, Some(&ids[0]))
+                .await
+                .unwrap_err()
+                .code(),
+            "validation.failed"
+        );
+        if decide_first {
+            decide(fixture, decider, &ids[1]).await?;
+        } else {
+            withdraw(&fixture.agent, Some(&ids[1])).await?;
+        }
+        let closed = withdraw(&fixture.agent, Some(&ids[2])).await?;
+        assert_eq!(
+            closed.details.status,
+            if decide_first {
+                PersonRequestStatus::Resolved
+            } else {
+                PersonRequestStatus::Withdrawn
+            }
+        );
+        assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
+        let terminal = if decide_first {
+            "request.resolved"
+        } else {
+            "request.withdrawn"
+        };
+        assert_request_event_kinds(
+            fixture,
+            &parent,
+            &[
+                "request.created",
+                "knowledge.proposed",
+                "knowledge.proposed",
+                "request.revised",
+                if decide_first {
+                    "knowledge.approved"
+                } else {
+                    "request.revised"
+                },
+                terminal,
+            ],
+        )
+        .await?;
+        let error = withdraw(&fixture.agent, None).await;
+        if decide_first {
+            assert_eq!(error.unwrap_err().code(), "request.already_decided");
+        } else {
+            assert_eq!(
+                serde_json::to_value(error?)?,
+                serde_json::to_value(&closed)?
+            );
+        }
+        assert_eq!(
+            fixture
+                .state
+                .run_write(
+                    async |write| approve_person_request(write, decider, SPACE, &ids[2], 1).await
+                )
+                .await
+                .unwrap_err()
+                .code(),
+            if decide_first {
+                "person_request.decided"
+            } else {
+                "request.already_withdrawn"
+            }
+        );
+        fixture
+            .state
+            .run_write(async |write| {
+                create_knowledge_entry(
+                    write,
+                    &fixture.person,
+                    SPACE,
+                    NewKnowledgeEntry::new(
+                        format!("Withdraw {index}-0"),
+                        None,
+                        "Reusable".into(),
+                        "Body".into(),
+                    )?,
+                )
+                .await
+            })
+            .await?;
     }
     Ok(())
 }

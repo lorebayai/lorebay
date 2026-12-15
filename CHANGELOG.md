@@ -19,6 +19,11 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** File kinds classify `env` (including `.env` and `.env.*`),
   `ini`, `cfg`, `conf` and `properties` as code, `tsv` as CSV, `key` as other,
   and `fodt`, `fodp` and `fods` as document, slides and spreadsheet.
+- A request's asker can withdraw it with `lorebay request withdraw`, MCP
+  `withdraw_request`, or the request's Web API `withdraw` action. MCP and
+  the Web API also withdraw a single open proposal without changing its
+  neighbors. Canceling a pending join also ends its pending membership.
+
 - Text write responses carry `removed` sentences when secrets were removed,
   omitted when empty. OpenAPI describes these write-only fields. Human CLI
   output prints the sentences to stderr; JSON output keeps them in the body.
@@ -947,6 +952,12 @@ that depends on a crate under `libs/rust/` can observe.
   `tenant.created` adds `creator_account_id` and `tenant_kind` metadata,
   retaining schema version 1. Accountless creation records a null account;
   Personal provisioning keeps its separate creation path.
+- **Breaking:** `WriteOperation` adds `WithdrawRequest`, and
+  `AgentMembershipError` adds `Withdrawn`; Hosts matching these exhaustive
+  enums must handle the additions. `withdraw_person_request` accepts a
+  `PersonRequestTarget` and optional proposal ID. A later proposal decision
+  or revision refuses withdrawn requests with `request.already_withdrawn`.
+
 - **Breaking:** `lorebay-problem` exports `PreviewItem` with `Line(String)`
   and `Record(BTreeMap<String, serde_json::Value>)` variants. `Problem` and
   `ProblemDocument` gain `preview: Option<Vec<PreviewItem>>` for ordered

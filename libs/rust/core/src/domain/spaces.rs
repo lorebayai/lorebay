@@ -756,6 +756,18 @@ pub async fn authorize_repeat(
                     .map(|space| space.id),
             };
             if let Some(space) = space {
+                if operation == WriteOperation::WithdrawRequest
+                    && let CallTarget::Object(crate::TargetKind::Request, id) = target
+                    && let Some(parent) = crate::repository::PersonRequestRepository::builder()
+                        .connection(handle.transaction())
+                        .build()
+                        .read(&space, super::key::ItemRef::Id(id))
+                        .await?
+                    && super::person_request_withdraw::asking_join(caller, &parent)
+                {
+                    super::space_access::check_active_person(handle, caller).await?;
+                    return Ok(());
+                }
                 let authorized =
                     check_space(OperationAccess::Read(handle), caller, &space, roles).await?;
                 if operation == WriteOperation::ChangeTask
@@ -1066,6 +1078,7 @@ fn repeat_roles(
             caller.agent()?;
             Ok(WRITE_ROLES)
         }
+        WriteOperation::WithdrawRequest => Ok(READ_ROLES),
         _ => Ok(WRITE_ROLES),
     }
 }

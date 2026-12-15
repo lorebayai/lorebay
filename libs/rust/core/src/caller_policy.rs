@@ -225,6 +225,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ReleaseTask
             | WriteOperation::RemoveMember
             | WriteOperation::RemovePerson
+            | WriteOperation::WithdrawRequest
             | WriteOperation::RevisePersonRequest
             | WriteOperation::RollBackKnowledgeEntry
             | WriteOperation::StartTask

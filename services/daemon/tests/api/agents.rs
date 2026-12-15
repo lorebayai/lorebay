@@ -1988,7 +1988,7 @@ async fn list_agents_derives_connection_states_and_filters() {
     let d_reads = authorize_only(&server, &alice, "D-ReadsOnly").await;
     let e_conn = authorize_only(&server, &alice, "E-Connected").await;
     let f_capped = authorize_only(&server, &alice, "F-SponsorCapped").await;
-    join_connection_agents(
+    let pending = join_connection_agents(
         &server,
         &alice,
         (&a_unused, &c_wait_ok, &d_reads, &e_conn, &f_capped),
@@ -2009,6 +2009,7 @@ async fn list_agents_derives_connection_states_and_filters() {
         .find(|i| i["name"] == "A-Unused")
         .unwrap();
     assert_eq!(a_after["connection"], "connected");
+    assert_join_withdrawal(&server, &c_wait_ok, &pending).await;
     server.stop().await;
 }
 
@@ -2050,7 +2051,7 @@ async fn join_connection_agents(
     server: &Server,
     alice: &Value,
     (unused, wait_ok, reads_only, connected, capped): (&Value, &Value, &Value, &Value, &Value),
-) {
+) -> Value {
     join_agent_in_space(server, alice, unused, "contrib-space", "A-Unused").await;
     join_agent_in_space(server, alice, reads_only, "viewer-space", "D-ReadsOnly").await;
     join_agent_in_space(server, alice, connected, "viewer-space", "E-Connected").await;
@@ -2078,6 +2079,33 @@ async fn join_connection_agents(
         )
         .await;
     assert_eq!(pending.status(), StatusCode::ACCEPTED);
+    pending.json::<Value>().await.unwrap()
+}
+
+async fn assert_join_withdrawal(server: &Server, agent: &Value, pending: &Value) {
+    let id = pending["admission"]["request"].as_str().unwrap();
+    let path = namespace_path(&format!("/requests/{id}/withdraw"));
+    let (first, _) = idempotency::replay(
+        server,
+        agent,
+        (Method::POST, &path),
+        (json!({}), None),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(first["agent_join"]["state"], "removed");
+    assert_eq!(
+        request(server, agent, Method::POST, &path, json!({}))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        first
+    );
+    let args = json!({"request_id":id,"idempotency_key":Uuid::now_v7()});
+    let replay = call(server, agent, "withdraw_request", args.clone()).await;
+    assert_eq!(replay["status"], "withdrawn");
+    assert_eq!(call(server, agent, "withdraw_request", args).await, replay);
 }
 
 async fn assert_connection_states(

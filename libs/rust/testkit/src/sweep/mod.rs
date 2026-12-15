@@ -218,6 +218,7 @@ macro_rules! isolation_sweep {
             RotateJoinCode => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             StartTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks"),
             SubmitPersonRequest => $crate::IsolationWriteDriver::Tool("create_request"),
+            WithdrawRequest => $crate::IsolationWriteDriver::Tool("withdraw_request"),
             WithdrawPersonRequest => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
         }
 

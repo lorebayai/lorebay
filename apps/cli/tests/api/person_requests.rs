@@ -8,11 +8,11 @@ use crate::helpers::{
     assert_keyword_request_pages, assert_no_knowledge, assert_pending_request_listing,
     assert_person_request_error, assert_person_request_fields, assert_person_request_pages,
     assert_person_request_sources, assert_person_request_usage, assert_request_opened,
-    assert_success, assert_usage, assert_withdrawn_request, body, contributor,
-    create_contributor_request, create_entry, create_person_request, create_task,
-    knowledge_context, knowledge_json, knowledge_key, output_args, parent_submission,
-    person_request_json, propose_rollback, read_entry_version, request_key, request_proposal_id,
-    show_entry, show_person_request, space_path, submit_agent_person_request,
+    assert_success, assert_usage, body, contributor, create_contributor_request, create_entry,
+    create_person_request, create_task, knowledge_context, knowledge_json, knowledge_key,
+    output_args, parent_submission, person_request_json, propose_rollback, read_entry_version,
+    request_key, request_proposal_id, show_entry, show_person_request, space_path,
+    submit_agent_person_request,
 };
 
 #[tokio::test]
@@ -519,52 +519,39 @@ async fn person_request_reject_requires_reason() {
 }
 
 #[tokio::test]
-async fn person_request_reject_withdraws_own_person_request() {
+async fn request_withdraw_withdraws_own_request() {
     let (server, space) = knowledge_context().await;
     contributor(&server, &space).await;
-    let reason = "Superseded\n\t\u{1b}[31m";
     for (index, mode) in ["human", "json"].into_iter().enumerate() {
         create_contributor_request(&server, &space).await;
         let key = request_key(index + 1);
-        let proposal = request_proposal_id(&server, &space, &key).await;
         let output = server
             .run_as(
                 SECOND_USERNAME,
-                &output_args(
-                    mode,
-                    &[
-                        "request",
-                        "reject",
-                        &proposal,
-                        "--space",
-                        &space,
-                        "--reason",
-                        reason,
-                        "--revision",
-                        "1",
-                    ],
-                ),
+                &output_args(mode, &["request", "withdraw", &key, "--space", &space]),
             )
             .await;
         assert_success(&output);
         assert!(output.stderr.is_empty());
-        let person_request = show_person_request(&server, &space, &key).await;
-        assert_eq!(person_request["proposals"][0]["status"], "rejected");
-        assert_eq!(person_request["requested_by"], SECOND_USERNAME);
-        assert_eq!(person_request["decided_by"], SECOND_USERNAME);
-        assert!(
-            person_request["decided_at"]
-                .as_str()
-                .unwrap()
-                .ends_with('Z')
-        );
-        assert_eq!(person_request["proposals"][0]["reject_reason"], reason);
+        let request = show_person_request(&server, &space, &key).await;
+        assert_eq!(request["status"], "withdrawn");
+        assert_eq!(request["proposals"][0]["status"], "withdrawn");
         if mode == "json" {
-            assert_eq!(parent_submission(body(&output)), person_request);
+            assert_eq!(body(&output)["outcome"], "done");
         } else {
-            assert_person_request_fields(&output, &person_request, "guide.md");
+            assert_person_request_fields(&output, &request, "guide.md");
         }
-        assert_withdrawn_request(&server, &space, &key, &person_request).await;
+        let repeat = server
+            .run_as(
+                SECOND_USERNAME,
+                &output_args(
+                    "json",
+                    &["request", "withdraw", request["id"].as_str().unwrap()],
+                ),
+            )
+            .await;
+        assert_success(&repeat);
+        assert_eq!(body(&repeat)["decided_at"], request["decided_at"]);
     }
     assert_no_knowledge(&server, &space).await;
 }

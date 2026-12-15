@@ -3,11 +3,12 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use lorebay_core::{
     AgentIdentity, Caller, CreatedTask, NewKnowledgeEntry, NewSpace, PersonDetails,
-    PersonRequestContent, PersonRequestSource, PersonRequestStatus, SpaceChanges, SpaceRole,
-    TaskState, TenantKind, WriteOperation, add_person, add_space_member, change_space,
-    change_space_member_role, create_knowledge_entry, create_space_as_owner, create_task,
-    decide_agent_join, list_space_members, plan_task, read_agent_admissions,
-    read_person_request_by_id, remove_agent, submit_person_request,
+    PersonRequestContent, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
+    SpaceChanges, SpaceRole, TaskState, TenantKind, WriteOperation, add_person, add_space_member,
+    change_space, change_space_member_role, create_knowledge_entry, create_space_as_owner,
+    create_task, decide_agent_join, list_space_members, plan_task, read_agent_admissions,
+    read_person_request_after_withdrawal, read_person_request_by_id, remove_agent,
+    submit_person_request, withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
@@ -266,6 +267,7 @@ async fn pending_join_survives_demotion(fixture: &Fixture, peer: &Caller) -> Res
             .await
         })
         .await?;
+    cancel_pending_join(fixture, &pending).await?;
     change_space_member_role(state, &bob, SPACE, "alice", SpaceRole::Viewer).await?;
     let (parent, _) = read_person_request_by_id(state, &bob, &request).await?;
     assert_eq!(parent.details.status, PersonRequestStatus::Pending);
@@ -756,5 +758,73 @@ async fn assert_reclaimed_slug_outcome(
         recorded.refs[0].space_id,
         Some(Uuid::parse_str(space_a_id)?)
     );
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pending admission cancellation checks membership and replay"
+)]
+async fn cancel_pending_join(fixture: &Fixture, original: &Caller) -> Result<()> {
+    let caller = Caller {
+        agent: Some(AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "Canceled join".into(),
+        }),
+        ..original.clone()
+    };
+    fixture.join_agent(&caller, SPACE).await;
+    let admission = read_agent_admissions(&fixture.state, &fixture.person, caller.agent()?)
+        .await?
+        .remove(0);
+    let id = admission.request.context("pending request")?;
+    let withdraw = async |proposal| {
+        fixture
+            .state
+            .run_write(async |write| {
+                withdraw_person_request(write, &caller, PersonRequestTarget::Id(&id), proposal)
+                    .await
+            })
+            .await
+    };
+    assert!(
+        withdraw(Some("not-a-proposal"))
+            .await
+            .is_err_and(|error| error.code() == "validation.failed")
+    );
+    let first = withdraw(None).await?;
+    let repeated = withdraw(None).await?;
+    assert_eq!(
+        serde_json::to_value(&first)?,
+        serde_json::to_value(repeated)?
+    );
+    assert_eq!(first.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(
+        first
+            .details
+            .agent_join
+            .as_ref()
+            .context("join admission")?
+            .state,
+        "removed"
+    );
+    assert_eq!(
+        read_agent_admissions(&fixture.state, &fixture.person, caller.agent()?)
+            .await?
+            .remove(0)
+            .state,
+        "removed"
+    );
+    assert_eq!(
+        read_person_request_after_withdrawal(&fixture.state, &caller, &id)
+            .await?
+            .details
+            .status,
+        PersonRequestStatus::Withdrawn
+    );
+    assert!(matches!(
+        decide_agent_join(&fixture.state, &fixture.person, &id, true).await,
+        Err(lorebay_core::AgentMembershipError::Withdrawn(_))
+    ));
     Ok(())
 }

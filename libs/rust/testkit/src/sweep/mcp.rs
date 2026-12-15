@@ -25,6 +25,7 @@ pub const TOOLS: &[&str] = &[
     "list_tasks",
     "release_task",
     "revise_request",
+    "withdraw_request",
     "update_task",
     "upload_file",
 ];
@@ -162,7 +163,7 @@ fn arguments(name: &str, target: &Target) -> Value {
         "get_file_url" => json!({"file_id":target.file["id"]}),
         "create_request" => json!({"task_id":target.task["task_id"], "action":"create",
             "path":"foreign.md", "summary":"foreign proposal", "content":"foreign proposal"}),
-        "get_request" => json!({"request_id":target.request["id"]}),
+        "withdraw_request" | "get_request" => json!({"request_id":target.request["id"]}),
         "get_session_start" => json!({"agent_id":target.agent_id}),
         "join_space" => json!({"name":"foreign-agent", "code":target.join_code}),
         "revise_request" => json!({"request_id":target.request["id"],

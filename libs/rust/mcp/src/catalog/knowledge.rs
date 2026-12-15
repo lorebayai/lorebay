@@ -86,6 +86,16 @@ pub(super) fn revise_person_request() -> (ToolName, Tool) {
     ))
 }
 
+pub(super) fn withdraw_request() -> (ToolName, Tool) {
+    tool(
+        ToolName::WithdrawRequest,
+        "Withdraw your own request by request_id, or only its open proposal by proposal_id. Other proposals stay unchanged. Returns outcome done and the resulting request; repeating whole withdrawal changes nothing.",
+        json!({"request_id":{"type":"string","format":"uuid"}, "proposal_id":{"type":"string","format":"uuid"}}),
+        &["request_id"],
+        false,
+    )
+}
+
 fn with_request_card((name, tool): (ToolName, Tool)) -> (ToolName, Tool) {
     let mut meta = MetaObject::new();
     meta.insert("ui".to_owned(), json!({"resourceUri": URI}));

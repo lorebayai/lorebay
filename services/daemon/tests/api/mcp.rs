@@ -104,7 +104,7 @@ async fn assert_invalid_slug_not_found(server: &Server) {
 }
 
 #[tokio::test]
-async fn list_tools_returns_sixteen_tools_in_fixed_order() {
+async fn list_tools_returns_seventeen_tools_in_fixed_order() {
     let server = Server::start().await;
     let agent = server.authorize_agent("MCP agent").await;
     let token = agent.tokens["access_token"].as_str().unwrap();
@@ -523,6 +523,7 @@ async fn assert_tools(version: &str, response: Response) {
         ("list_requests", true),
         ("get_request", true),
         ("revise_request", false),
+        ("withdraw_request", false),
     ];
     assert_agent_tools(tools, expected.len());
     for (tool, (name, read_only)) in tools.iter().zip(expected) {

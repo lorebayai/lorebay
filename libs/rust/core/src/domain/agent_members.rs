@@ -54,6 +54,8 @@ pub enum AgentMembershipError {
     Space(#[from] SpaceAccessError),
     #[error("Your sponsor isn't in this space. An owner or admin can add them back.")]
     SponsorNotMember,
+    #[error("{0}")]
+    Withdrawn(String),
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -421,7 +423,7 @@ pub async fn decide_agent_join_in(
         .build()
         .in_request(require_stored_id(request)?)
         .await?;
-    let target = join_decision_target(write.transaction(), caller, &parent, &rows, approve).await?;
+    let target = join_decision_target(write, caller, &parent, &rows, approve).await?;
     let members = MemberRepository::builder()
         .connection(write.transaction())
         .build();
@@ -505,13 +507,28 @@ pub(crate) async fn authorize_agent_join_decision_repeat(
     }
 }
 
+async fn check_withdrawn_join(
+    write: &Write<'_>,
+    caller: &Caller,
+    parent: &space_person_request::Model,
+) -> Result<(), AgentMembershipError> {
+    if parent.status == "withdrawn" && parent.cause.is_none() {
+        let error = super::person_request_withdraw::withdrawn_error(write, caller, parent)
+            .await
+            .map_err(anyhow::Error::from)?;
+        return Err(AgentMembershipError::Withdrawn(error.to_string()));
+    }
+    Ok(())
+}
+
 async fn join_decision_target<'a>(
-    transaction: &DatabaseTransaction,
+    write: &Write<'_>,
     caller: &Caller,
     parent: &space_person_request::Model,
     rows: &'a [space_agent_approval::Model],
     approve: bool,
 ) -> Result<&'a space_agent_approval::Model, AgentMembershipError> {
+    let transaction = write.transaction();
     let manager = matches!(
         read_role(
             transaction,
@@ -523,7 +540,8 @@ async fn join_decision_target<'a>(
     );
     // Keep a person's own approval first, even after it was given: a repeat
     // must not satisfy a second OK. Host approvals still require their named person.
-    rows.iter()
+    let target = rows
+        .iter()
         .find(|row| {
             // A closed parent gives the stale refusal even after this approval is decided.
             row.person_id.to_string() == caller.person_id
@@ -538,7 +556,9 @@ async fn join_decision_target<'a>(
             let lead = rows.iter().find(|row| row.origin == "lead");
             if approve { lead } else { lead.or(rows.first()) }
         })
-        .ok_or(AgentMembershipError::PermissionRequired)
+        .ok_or(AgentMembershipError::PermissionRequired)?;
+    check_withdrawn_join(write, caller, parent).await?;
+    Ok(target)
 }
 
 async fn refuse_closed_join(

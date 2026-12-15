@@ -1,17 +1,25 @@
 use reqwest::Method;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
-use crate::addressing::{Space, is_knowledge_key};
+use crate::addressing::{Space, is_knowledge_key, resolve_sign_in};
 use crate::args::{ContentOptions, KnowledgeChanges, Page, PersonRequestCommand};
 use crate::constants::{CODE, REQUEST_GROUP};
-use crate::credentials::Store;
+use crate::credentials::{Session, Store};
 use crate::error::Result;
 use crate::http::Http;
 use crate::output::{self, Field, Fields, Outcome};
 
-use super::{Listing, content, display_field, display_value, list_page};
+use super::{Listing, api_path, content, display_field, display_value, list_page};
 
 pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<Outcome> {
+    if let PersonRequestCommand::Withdraw {
+        space,
+        person_request,
+    } = &command
+    {
+        return withdraw(store, space.as_deref(), person_request).await;
+    }
     let (space, key) = context(&command, store)?;
     match command {
         PersonRequestCommand::Approve { revision, .. } => approve(&space, &key, revision).await,
@@ -50,13 +58,15 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
             changes,
             ..
         } => revise(&space, &key, &proposal_id, changes).await,
-        PersonRequestCommand::Show { .. } => show(&space, &key).await,
+        PersonRequestCommand::Withdraw { .. } | PersonRequestCommand::Show { .. } => {
+            show(&space, &key).await
+        }
     }
 }
 
 pub(super) async fn show(space: &Space, person_request: &str) -> Result<Outcome> {
     request(
-        space,
+        &space.session,
         (Method::GET, space.path(&[PERSON_REQUESTS, person_request])?),
         None,
         None,
@@ -83,6 +93,10 @@ fn context(command: &PersonRequestCommand, store: &Store) -> Result<(Space, Stri
             person_request,
             ..
         }
+        | PersonRequestCommand::Withdraw {
+            space,
+            person_request,
+        }
         | PersonRequestCommand::Show {
             space,
             person_request,
@@ -96,6 +110,25 @@ fn context(command: &PersonRequestCommand, store: &Store) -> Result<(Space, Stri
         }
     };
     Space::item(store, space, target, REQUEST_GROUP)
+}
+
+async fn withdraw(store: &Store, space: Option<&str>, person_request: &str) -> Result<Outcome> {
+    let (session, path) = if space.is_none() && Uuid::parse_str(person_request).is_ok() {
+        let session = resolve_sign_in(store, REQUEST_GROUP)?;
+        let path = api_path(&[
+            "namespaces",
+            &session.sign_in.namespace,
+            "requests",
+            person_request,
+            "withdraw",
+        ])?;
+        (session, path)
+    } else {
+        let (space, key) = Space::item(store, space, person_request, REQUEST_GROUP)?;
+        let path = space.path(&[PERSON_REQUESTS, &key, "withdraw"])?;
+        (space.session, path)
+    };
+    request(&session, (Method::POST, path), Some(&json!({})), None).await
 }
 
 async fn change(space: &Space, mut body: Value, changes: KnowledgeChanges) -> Result<Outcome> {
@@ -132,7 +165,7 @@ async fn revise(
         }
     }
     request(
-        space,
+        &space.session,
         (
             Method::POST,
             space.path(&[PERSON_REQUESTS, key, "revisions"])?,
@@ -164,7 +197,7 @@ async fn decide(
     body: Option<&Value>,
 ) -> Result<Outcome> {
     request(
-        space,
+        &space.session,
         (
             Method::POST,
             space.path(&["knowledge", "proposals", person_request, action])?,
@@ -249,13 +282,13 @@ fn person_request_field(request: &Value, field: &str) -> String {
 }
 
 async fn request(
-    space: &Space,
+    session: &Session,
     (method, path): (Method, String),
     body: Option<&Value>,
     digest: Option<&str>,
 ) -> Result<Outcome> {
     let response = Http::new()?
-        .authorized_input(&space.session, (method, &path), body, digest)
+        .authorized_input(session, (method, &path), body, digest)
         .await?;
     let body = response
         .get("requests")
@@ -316,7 +349,7 @@ fn assignment_fields(request: &Value) -> Vec<Field> {
 
 async fn submit(space: &Space, body: &Value, digest: Option<&str>) -> Result<Outcome> {
     request(
-        space,
+        &space.session,
         (Method::POST, space.path(&["knowledge", "propose"])?),
         Some(&json!({"proposals": [body]})),
         digest,

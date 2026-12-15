@@ -1,9 +1,10 @@
 use lorebay_core::{
     CallTarget, Caller, KnowledgeChanges, LibraryState, PersonRequestRevision, PersonRequestSource,
-    SpaceIdentity, SubmittedPersonRequest, TargetKind, WriteOperation, list_knowledge,
-    list_person_requests, read_knowledge_entry, read_knowledge_entry_by_id,
-    read_person_request_by_id, read_person_request_by_proposal_id, read_task_by_id,
-    revise_person_request_by_id, submit_person_request_with_space,
+    PersonRequestTarget, SpaceIdentity, SubmittedPersonRequest, TargetKind, WriteOperation,
+    list_knowledge, list_person_requests, read_knowledge_entry, read_knowledge_entry_by_id,
+    read_person_request_after_withdrawal, read_person_request_by_id,
+    read_person_request_by_proposal_id, read_task_by_id, revise_person_request_by_id,
+    submit_person_request_with_space, withdraw_person_request,
 };
 use rmcp::model::CallToolResult;
 use serde::Serialize;
@@ -173,6 +174,42 @@ pub(super) async fn revise(
             request_result(request, space)
         }
     }
+}
+
+pub(super) async fn withdraw(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<CallToolResult, ToolError> {
+    let request_id = arguments.id("request_id")?;
+    let proposal_id = arguments.optional_id("proposal_id");
+    let call = arguments.write_call(
+        caller,
+        WriteOperation::WithdrawRequest,
+        CallTarget::Object(TargetKind::Request, &request_id),
+    );
+    let written = write_once(state, call, async |write| {
+        let request = withdraw_person_request(
+            write,
+            caller,
+            PersonRequestTarget::Id(&request_id),
+            proposal_id.as_deref(),
+        )
+        .await?;
+        let id = record_id(&request.details.id)?;
+        Ok::<_, ToolError>((request, recorded(id)))
+    })
+    .await?;
+    let request = match written {
+        Written::First(request) => request,
+        Written::Repeated(outcome) => {
+            read_person_request_after_withdrawal(state, caller, &first_id(&outcome)?.to_string())
+                .await?
+        }
+    };
+    let mut result = value(request)?;
+    result["outcome"] = json!("done");
+    Ok(CallToolResult::structured(result))
 }
 
 fn request_result(

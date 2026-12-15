@@ -19,6 +19,12 @@ answers include their space's ID, current slug and name.
 its proposals. A single child supplies the top-level target; a batch has a
 null target and retains every child's target and outcome. Revision bodies
 require `proposal_id`. Knowledge proposal decision paths take proposal UUIDs.
+`POST .../requests/{request}/withdraw` takes `{}` for the whole request or
+`{proposal: <UUID>}` for one open proposal, returning `outcome: done` and the
+flat request. The namespace path accepts request IDs; the space path also
+accepts keys. With `Idempotency-Key`, both routes claim the write and replay
+the live request on a repeat, including after join cancellation. Whole
+withdrawal changes state only once.
 Proposed entries have identity and state but no effective version or applied
 content; a historical version retains its own kind and content.
 

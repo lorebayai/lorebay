@@ -384,16 +384,13 @@ pub(crate) enum PersonRequestCommand {
         #[command(flatten)]
         page: Page,
     },
-    /// Reject a request, or withdraw your own party's request.
+    /// Reject a Knowledge proposal.
     Reject {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
         #[arg(value_name = "PROPOSAL", help = "Proposal UUID")]
         person_request: String,
-        #[arg(
-            long,
-            help = "One-line reason for rejecting or withdrawing the request"
-        )]
+        #[arg(long, help = "One-line reason for rejecting the proposal")]
         reason: String,
         #[arg(long, help = "Proposal revision you read")]
         revision: i64,
@@ -411,6 +408,13 @@ pub(crate) enum PersonRequestCommand {
     },
     /// Show a request's fields, content and decision.
     Show {
+        #[arg(long, help = "Space containing the request")]
+        space: Option<String>,
+        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
+        person_request: String,
+    },
+    /// Withdraw your own request and its open proposals.
+    Withdraw {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
         #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]

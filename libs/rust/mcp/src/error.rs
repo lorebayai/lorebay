@@ -284,6 +284,9 @@ impl From<PersonRequestError> for ToolError {
     fn from(error: PersonRequestError) -> Self {
         match error {
             PersonRequestError::Input(error) => error.into(),
+            PersonRequestError::InvalidProposal => {
+                Self::validation_field("proposal_id", "invalid", &error.to_string())
+            }
             PersonRequestError::Knowledge(error) => error.into(),
             PersonRequestError::InvalidCursor => Self::invalid_cursor(),
             PersonRequestError::InvalidFilter => {

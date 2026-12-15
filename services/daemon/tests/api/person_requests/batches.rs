@@ -6,9 +6,10 @@ use crate::helpers::{
     NEWEST_VERSION, Server, assert_problem, authorize_for, call, call_error, invoke, knowledge_key,
     request,
 };
+use crate::idempotency;
 use crate::tasks::helpers::{create as create_task, space_member};
 
-use super::helpers::{body, creation, knowledge_path, read, setup, submit_path};
+use super::helpers::{body, by_key, creation, knowledge_path, read, setup, submit_path};
 
 #[tokio::test]
 async fn proposal_batches_expose_parent_children_and_proposed_entry_identity() {
@@ -65,11 +66,78 @@ async fn proposal_batches_expose_parent_children_and_proposed_entry_identity() {
     .await;
     assert_eq!(effective["key"], target["key"]);
     assert_eq!(effective["version"], 1);
+    assert_partial_withdrawal(&server, &agent, parent, &partial).await;
     assert_human_batch(&server, &owner, &agent).await;
     assert_batch_selectors(&server, &owner, &agent).await;
     assert_request_schema(&server).await;
     assert_never_effective(&server, &owner).await;
     server.stop().await;
+}
+
+async fn assert_mcp_withdrawal(
+    server: &Server,
+    agent: &Value,
+    (first, other): (&Value, &Value),
+    ids: &[Value],
+    revised: &Value,
+) {
+    let args =
+        json!({"request_id":first["id"],"proposal_id":ids[1],"idempotency_key":Uuid::now_v7()});
+    let withdrawn = call(server, agent, "withdraw_request", args.clone()).await;
+    assert_eq!(withdrawn["outcome"], "done");
+    assert_eq!(withdrawn["status"], "pending");
+    assert_eq!(withdrawn["proposals"][1]["status"], "withdrawn");
+    assert_eq!(withdrawn["proposals"][0], revised["proposals"][0]);
+    assert_eq!(
+        call(server, agent, "withdraw_request", args.clone()).await,
+        withdrawn
+    );
+    let mut changed = args.clone();
+    changed["proposal_id"] = ids[0].clone();
+    assert_eq!(
+        call_error(server, agent, "withdraw_request", changed).await["code"],
+        "idempotency.key_reused"
+    );
+    for invalid in [ids[1].clone(), other["proposals"][0]["id"].clone()] {
+        let error = call_error(
+            server,
+            agent,
+            "withdraw_request",
+            json!({"request_id":first["id"],"proposal_id":invalid}),
+        )
+        .await;
+        assert_eq!(error["code"], "validation.failed");
+        assert_eq!(error["errors"][0]["field"], "proposal_id");
+    }
+}
+
+async fn assert_partial_withdrawal(
+    server: &Server,
+    agent: &Value,
+    parent: &Value,
+    partial: &Value,
+) {
+    let withdrawal = format!("{}/withdraw", by_key(parent["id"].as_str().unwrap()));
+    let (closed, _) = idempotency::replay(
+        server,
+        agent,
+        (Method::POST, &withdrawal),
+        (
+            json!({"proposal": parent["proposals"][1]["id"]}),
+            Some(json!({})),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(closed["status"], "resolved");
+    assert_eq!(closed["decided_by"], partial["proposals"][0]["decided_by"]);
+    assert_eq!(closed["decided_at"], partial["proposals"][0]["decided_at"]);
+    assert_problem(
+        request(server, agent, Method::POST, &withdrawal, json!({})).await,
+        StatusCode::CONFLICT,
+        "request.already_decided",
+    )
+    .await;
 }
 
 async fn assert_proposed_visibility(server: &Server, owner: &Value, agent: &Value, path: &str) {
@@ -155,6 +223,7 @@ async fn mcp_revision_and_replays_keep_selected_child_in_task_batch() {
         assert_eq!(child["id"], ids[index]);
         assert_eq!(child["decisions"], json!(["approve", "decline"]));
     }
+    assert_mcp_withdrawal(&server, &agent, (&first, &other), &ids, &revised).await;
     server.stop().await;
 }
 

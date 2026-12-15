@@ -252,7 +252,7 @@ impl Arguments {
             .map(str::to_owned)
     }
 
-    fn optional_id(&self, name: &str) -> Option<String> {
+    pub(crate) fn optional_id(&self, name: &str) -> Option<String> {
         self.optional_string(name).map(id_only)
     }
 

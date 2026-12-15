@@ -452,6 +452,8 @@ fn assert_agent_write_limit_openapi(document: &Value) {
         "cancel_task",
         "propose_knowledge",
         "revise_request",
+        "withdraw_request",
+        "withdraw_namespace_request",
         "upload_file",
         "join_space",
     ] {

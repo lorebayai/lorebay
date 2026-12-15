@@ -328,6 +328,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::MarkUnusedAgentSignIn => "MarkUnusedAgentSignIn",
         WriteOperation::OkAgent => "OkAgent",
         WriteOperation::WithdrawPersonRequest => "WithdrawPersonRequest",
+        WriteOperation::WithdrawRequest => "WithdrawRequest",
         WriteOperation::PassPersonRequest => "PassPersonRequest",
         WriteOperation::RefuseAgentFile => "RefuseAgentFile",
         WriteOperation::RegisterAgentFile => "RegisterAgentFile",
@@ -388,7 +389,9 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::JoinSpace => None,
         WriteOperation::MarkUnusedAgentSignIn => None,
         WriteOperation::OkAgent => Some(AGENT_OK_GIVEN),
-        WriteOperation::WithdrawPersonRequest => Some(REQUEST_WITHDRAWN),
+        WriteOperation::WithdrawPersonRequest | WriteOperation::WithdrawRequest => {
+            Some(REQUEST_WITHDRAWN)
+        }
         WriteOperation::PassPersonRequest => Some(REQUEST_PASSED_ON),
         WriteOperation::RefuseAgentFile => Some(FILE_STORE_ENDED),
         WriteOperation::RegisterAgentFile => None,
