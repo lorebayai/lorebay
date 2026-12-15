@@ -60,6 +60,9 @@ pub fn filter_openapi(
     let mut retained = HashSet::new();
     visit_document_paths(&mut public, &mut |pointer, path| {
         filter_operations(pointer, path, &keep);
+        visit_operations(pointer, path, |owner, operation| {
+            metadata.retain_operation(owner, operation);
+        });
         retained.insert(pointer.to_owned());
     });
     preserve_references(&mut public, &originals, &retained, reserved, metadata);
@@ -120,44 +123,52 @@ fn contextualize_paths(
         return;
     };
     for (name, path) in &mut document.paths.paths {
-        let Some(mut item) = resolved_path(&original, path) else {
+        let Some((mut item, referenced)) = resolved_path(&original, path) else {
             continue;
+        };
+        let contextual = |method: &str, operation: &Operation| {
+            let retained = keep(Some(name), method, operation);
+            referenced
+                .iter()
+                .map(|name| Some(name.as_str()))
+                .chain([None])
+                .any(|context| keep(context, method, operation) != retained)
         };
         let contextual = standard_operations(&mut item)
             .into_iter()
             .any(|(method, operation)| {
-                operation.as_ref().is_some_and(|operation| {
-                    keep(Some(name), method, operation) != keep(None, method, operation)
-                })
+                operation
+                    .as_ref()
+                    .is_some_and(|operation| contextual(method, operation))
             })
             || item
                 .additional_operations
                 .iter()
-                .any(|(method, operation)| {
-                    keep(Some(name), method, operation) != keep(None, method, operation)
-                });
+                .any(|(method, operation)| contextual(method, operation));
         if contextual {
             *path = item;
         }
     }
 }
 
-fn resolved_path(document: &Value, path: &PathItem) -> Option<PathItem> {
+fn resolved_path(document: &Value, path: &PathItem) -> Option<(PathItem, Vec<String>)> {
     path.ref_path.as_ref()?;
     let mut item = serde_json::to_value(path).ok()?;
     let mut visited = HashSet::new();
+    let mut referenced = Vec::new();
     while let Some(reference) = item.get("$ref").and_then(Value::as_str) {
         let pointer = local_pointer(reference)?.into_owned();
         if !visited.insert(pointer.clone()) {
             return None;
         }
+        referenced.extend(route_path(&pointer));
         let mut parent = document.pointer(&pointer)?.as_object()?.clone();
         let overrides = item.as_object_mut()?;
         overrides.remove("$ref");
         parent.extend(overrides.clone());
         item = Value::Object(parent);
     }
-    serde_json::from_value(item).ok()
+    Some((serde_json::from_value(item).ok()?, referenced))
 }
 
 fn filter_operations(
@@ -165,10 +176,7 @@ fn filter_operations(
     path: &mut PathItem,
     keep: &impl Fn(Option<&str>, &str, &Operation) -> bool,
 ) -> Operations {
-    let name = pointer
-        .strip_prefix("/paths/")
-        .filter(|name| !name.contains('/'))
-        .map(|name| name.replace("~1", "/").replace("~0", "~"));
+    let name = route_path(pointer);
     let mut removed_operation = false;
     let mut has_public_operation = false;
     for (method, operation) in standard_operations(path) {
@@ -189,6 +197,13 @@ fn filter_operations(
     } else {
         Operations::Empty
     }
+}
+
+fn route_path(pointer: &str) -> Option<String> {
+    pointer
+        .strip_prefix("/paths/")
+        .filter(|name| !name.contains('/'))
+        .map(|name| name.replace("~1", "/").replace("~0", "~"))
 }
 
 fn referenced_operations<'a>(
@@ -494,9 +509,6 @@ impl OperationMetadata {
         for reference in response_references(operation) {
             self.responses.reserve(reference);
         }
-        if !is_internal(operation) {
-            return;
-        }
         for (index, parameter) in operation.parameters.iter().flatten().enumerate() {
             self.parameters
                 .originals
@@ -507,6 +519,19 @@ impl OperationMetadata {
                 path_pointer(&format!("{pointer}/responses"), status),
                 response.clone(),
             );
+        }
+    }
+
+    fn retain_operation(&mut self, pointer: &str, operation: &Operation) {
+        for (index, _) in operation.parameters.iter().flatten().enumerate() {
+            self.parameters
+                .originals
+                .remove(&format!("{pointer}/parameters/{index}"));
+        }
+        for status in operation.responses.responses.keys() {
+            self.responses
+                .originals
+                .remove(&path_pointer(&format!("{pointer}/responses"), status));
         }
     }
 }

@@ -21,6 +21,24 @@ use uuid::Uuid;
 
 pub use fixtures::FakeHostedStore;
 
+pub fn openapi() -> Document {
+    HostDocument::openapi()
+}
+
+pub fn ref_routes(store: Arc<FakeHostedStore>) -> HostRoute {
+    HostRoute::builder()
+        .listener(Listener::Public)
+        .path("/v1/ref")
+        .provides(vec![Capability::ManyOrgs, Capability::CreateOrg])
+        .router(
+            Router::new()
+                .route("/orgs", post(create))
+                .route("/orgs/{org}/people", post(add))
+                .layer(Extension(store)),
+        )
+        .build()
+}
+
 mod fixtures {
     lorebay_testkit::hosted_account_store!();
     pub use hosted_account_store::FakeHostedStore;
@@ -84,24 +102,6 @@ struct InvitedPerson {
 #[derive(OpenApi)]
 #[openapi(paths(create, add))]
 struct HostDocument;
-
-pub fn openapi() -> Document {
-    HostDocument::openapi()
-}
-
-pub fn ref_routes(store: Arc<FakeHostedStore>) -> HostRoute {
-    HostRoute::builder()
-        .listener(Listener::Public)
-        .path("/v1/ref")
-        .provides(vec![Capability::ManyOrgs, Capability::CreateOrg])
-        .router(
-            Router::new()
-                .route("/orgs", post(create))
-                .route("/orgs/{org}/people", post(add))
-                .layer(Extension(store)),
-        )
-        .build()
-}
 
 #[utoipa::path(post, path = "/v1/ref/orgs", operation_id = "create_org", request_body = OrgBody, responses(
     (status = 201, description = "The outcome, created tenant and its admin person", body = CreatedOrgResponse),

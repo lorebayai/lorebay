@@ -130,6 +130,7 @@ async fn public_document_filters_reusable_path_items() {
 #[tokio::test]
 async fn public_document_preserves_operations_and_metadata_across_local_path_references() {
     let document = local_reference_document();
+    assert_predicate_references(&document);
     let gated = filter_openapi(&document, |path, method, _| {
         path != Some("/v1/items/alias") && !(path == Some("/v1/mixed") && method == "get")
     });
@@ -172,8 +173,51 @@ async fn public_document_preserves_operations_and_metadata_across_local_path_ref
     );
     assert_mixed_references(&full, &public);
     assert_shared_parameter(&full, &public);
+    assert_eq!(full["paths"]["/events"]["post"]["x-internal"], true);
     assert_shared_operation_metadata(&full, &public);
     assert_referenced_schemas(&full, &public);
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "document readers need valid projected references"
+)]
+fn assert_predicate_references(document: &OpenApi) {
+    let mut full = serde_json::to_value(document).expect("the fixture renders a document");
+    let retained = serde_json::to_value(filter_openapi(document, |_, _, _| true))
+        .expect("the projection renders a document");
+    assert_eq!(
+        retained["paths"]["/events"]["get"], full["paths"]["/events"]["get"],
+        "references to retained Internal operations stay at their original locations"
+    );
+    full["paths"]["/events"]["post"]["x-internal"] = json!(false);
+    let document = serde_json::from_value(full.clone()).expect("the fixture uses public metadata");
+    let filtered = filter_openapi(&document, |path, method, _| {
+        !(path == Some("/events") && method == "post")
+    });
+    let filtered = serde_json::to_value(filtered).expect("the projection renders a document");
+    assert_shared_operation_metadata(&full, &filtered);
+    assert_eq!(
+        filtered["components"]["schemas"]["Event"], full["components"]["schemas"]["Event"],
+        "relocated responses keep their schema definitions"
+    );
+
+    full["components"]["pathItems"]["Alias"] = full["paths"]["/v1/items/alias"].clone();
+    for reference in ["#/paths/~1v1~1items", "#/components/pathItems/Alias"] {
+        full["paths"]["/v1/items/alias"]["$ref"] = json!(reference);
+        let document = serde_json::from_value(full.clone()).expect("the alias resolves locally");
+        let filtered = filter_openapi(&document, |path, _, _| path != Some("/v1/items"));
+        let filtered = serde_json::to_value(filtered).expect("the projection renders a document");
+        assert!(
+            filtered["paths"].get("/v1/items").is_none(),
+            "disabled concrete routes stay out of the projection"
+        );
+        assert_eq!(
+            resolved_path(&filtered, &filtered["paths"]["/v1/items/alias"]),
+            resolved_path(&full, &full["paths"]["/v1/items"]),
+            "enabled aliases retain the operations and metadata of their disabled target"
+        );
+    }
 }
 
 #[expect(
@@ -200,11 +244,10 @@ fn assert_referenced_schemas(full: &Value, public: &Value) {
 
 fn assert_shared_operation_metadata(full: &Value, public: &Value) {
     let events = &public["paths"]["/events"];
-    let internal = &full["paths"]["/events"]["post"];
-    assert_eq!(internal["x-internal"], true);
+    let removed = &full["paths"]["/events"]["post"];
     assert!(
         events.get("post").is_none(),
-        "only public operations belong in the public reference"
+        "removed operations stay out of the projection"
     );
     let full_get = &full["paths"]["/events"]["get"];
     let public_get = &events["get"];
@@ -213,13 +256,13 @@ fn assert_shared_operation_metadata(full: &Value, public: &Value) {
             "query parameter",
             &full_get["parameters"][0],
             &public_get["parameters"][0],
-            &internal["parameters"][0],
+            &removed["parameters"][0],
         ),
         (
             "successful response",
             &full_get["responses"]["200"],
             &public_get["responses"]["200"],
-            &internal["responses"]["200"],
+            &removed["responses"]["200"],
         ),
     ] {
         assert!(

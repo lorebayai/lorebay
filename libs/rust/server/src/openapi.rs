@@ -26,10 +26,6 @@ impl Debug for Documents {
     }
 }
 
-#[derive(DeriveOpenApi)]
-#[openapi(paths(crate::discovery::get_discovery, reference))]
-struct ServerDocument;
-
 pub(crate) fn check_openapi(
     routes: &[HostRoute],
     document: Option<&OpenApi>,
@@ -92,6 +88,10 @@ pub(crate) fn documents(
 pub(crate) fn reference<S: Clone + Send + Sync + 'static>(document: OpenApi) -> MethodRouter<S> {
     openapi_route(document)
 }
+
+#[derive(DeriveOpenApi)]
+#[openapi(paths(crate::discovery::get_discovery, reference))]
+struct ServerDocument;
 
 fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
     match path {

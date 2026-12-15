@@ -930,6 +930,8 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `lorebay-http` projects OpenAPI documents with
   `filter_openapi`, removing unreachable reusable components and schemas.
   `public_openapi` applies the same reference-preserving projection.
+  Shared parameter and response references survive operation removal, and
+  enabled aliases retain operations from disabled concrete routes.
 - **Breaking:** `lorebay-server::ServerError` adds
   `UnregisteredOpenApiPath { path }` for a Host document outside its registered
   route prefixes, refused before listeners or storage open.

@@ -182,6 +182,13 @@ fn documented_host_routes() -> (Vec<HostRoute>, OpenApi) {
         .listener(Listener::Public)
         .path("/v1/ref-whole")
         .surface(Some(Surface("host_surface")))
+        .method_surfaces(vec![
+            MethodSurface::builder()
+                .method(Method::GET)
+                .path("/value")
+                .surface(Surface("another_host_surface"))
+                .build(),
+        ])
         .router(Router::new().route("/value", get(|| async { "whole" })))
         .build();
     let internal = HostRoute::builder()
@@ -193,45 +200,45 @@ fn documented_host_routes() -> (Vec<HostRoute>, OpenApi) {
 }
 
 async fn assert_host_route_documents(config: ServerConfig, host: &'static [Surface]) {
-    let (routes, document) = documented_host_routes();
-    let router = Server::builder(config)
-        .release(host)
-        .openapi(document)
-        .routes(routes)
-        .build()
-        .await
-        .unwrap();
-    let path = "/api/v1/ref/split";
-    assert_unsupported(call(&router, "GET", path, None).await, "host_surface").await;
-    assert_eq!(
-        call(&router, "POST", path, None).await.status(),
-        StatusCode::OK,
-        "the closed GET must leave POST on its own released surface"
-    );
-    assert_unsupported(call(&router, "DELETE", path, None).await, "host_surface").await;
-    assert_eq!(
-        call(&router, "GET", "/api/v1/ref/always", None)
-            .await
-            .status(),
-        200
-    );
-    assert_unsupported(
-        call(&router, "GET", "/api/v1/ref-whole/value", None).await,
-        "host_surface",
-    )
-    .await;
-    let document = response_json(call(&router, "GET", "/api/v1/openapi.json", None).await).await;
-    let operations = document_operations(&document);
-    assert!(operations.contains("post /v1/ref/split"));
-    assert!(operations.contains("get /v1/ref/always"));
-    for key in [
-        "get /v1/ref/split",
-        "get /v1/ref-whole/value",
-        "get /v1/ref-internal/value",
-    ] {
-        assert!(!operations.contains(key));
+    for (whole, method) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut config = config.clone();
+        configure(&mut config);
+        config.release.insert("host_surface".into(), whole);
+        config.release.insert("another_host_surface".into(), method);
+        let (routes, document) = documented_host_routes();
+        let builder = Server::builder(config)
+            .release(host)
+            .openapi(document)
+            .routes(routes);
+        let (serving, (public, internal, _)) = serve(builder).await;
+        let public = public.unwrap();
+        let discovery = mounted_body(
+            &mounted_request(internal, ("GET", "/v1/discovery", None, "", "")).await,
+            200,
+        );
+        assert_eq!(surfaces_on(&discovery, "host_surface"), whole);
+        assert_eq!(surfaces_on(&discovery, "another_host_surface"), method);
+        assert_config_documents(
+            public,
+            internal,
+            &json!({}),
+            &discovery,
+            HOST_DOCUMENTED_ROUTES,
+        )
+        .await;
+        assert_documented_routes(public, internal, &discovery, HOST_DOCUMENTED_ROUTES).await;
+        let status = if surfaces_on(&discovery, "host_surface") {
+            405
+        } else {
+            501
+        };
+        for (address, path) in [(internal, "/v1/ref/split"), (public, "/api/v1/ref/split")] {
+            let response = mounted_request(address, ("DELETE", path, None, "", "")).await;
+            mounted_body(&response, status);
+        }
+        serving.abort();
+        let _ = serving.await;
     }
-    assert!(operations.contains("get /v1/namespaces"));
 }
 
 #[tokio::test]
@@ -1306,8 +1313,8 @@ async fn assert_release_documents() {
             &mounted_request(internal, ("GET", "/v1/discovery", None, "", "")).await,
             200,
         );
-        assert_config_documents(public.unwrap(), internal, &overrides, &discovery).await;
-        assert_documented_routes(internal, &discovery).await;
+        assert_config_documents(public.unwrap(), internal, &overrides, &discovery, "").await;
+        assert_documented_routes(public.unwrap(), internal, &discovery, DOCUMENTED_ROUTES).await;
         serving.abort();
         let _ = serving.await;
         fixture.close().await;
@@ -1329,6 +1336,7 @@ async fn assert_config_documents(
     internal: SocketAddr,
     overrides: &Value,
     discovery: &Value,
+    host_routes: &str,
 ) {
     let mut previous = None;
     for (address, url, public_only) in [
@@ -1345,14 +1353,8 @@ async fn assert_config_documents(
             continue;
         }
         let document = mounted_body(&response, 200);
-        let expected: BTreeSet<_> = DOCUMENTED_ROUTES
-            .lines()
-            .filter_map(|row| {
-                let columns: Vec<_> = row.split_whitespace().collect();
-                (surfaces_on(discovery, columns[2]) && (!public_only || columns[3] == "public"))
-                    .then(|| format!("{} {}", columns[0], columns[1]))
-            })
-            .collect();
+        let mut expected = expected_operations(DOCUMENTED_ROUTES, discovery, public_only);
+        expected.extend(expected_operations(host_routes, discovery, public_only));
         assert_eq!(
             document_operations(&document),
             expected,
@@ -1374,26 +1376,69 @@ async fn assert_config_documents(
     }
 }
 
-async fn assert_documented_routes(internal: SocketAddr, discovery: &Value) {
-    for row in DOCUMENTED_ROUTES.lines() {
+fn expected_operations(routes: &str, discovery: &Value, public_only: bool) -> BTreeSet<String> {
+    routes
+        .lines()
+        .filter_map(|row| {
+            let columns: Vec<_> = row.split_whitespace().collect();
+            (surfaces_on(discovery, columns[2]) && (!public_only || columns[3] == "public"))
+                .then(|| format!("{} {}", columns[0], columns[1]))
+        })
+        .collect()
+}
+
+async fn assert_documented_routes(
+    public: SocketAddr,
+    internal: SocketAddr,
+    discovery: &Value,
+    routes: &str,
+) {
+    for row in routes.lines() {
         let columns: Vec<_> = row.split_whitespace().collect();
         let path = filled_path(&columns[1].replace("{namespace}", "team"));
-        let response = mounted_request(
-            internal,
-            (&columns[0].to_uppercase(), &path, None, "", "{}"),
-        )
-        .await;
-        let on = surfaces_on(discovery, columns[2]);
-        assert_eq!(
-            response.starts_with("HTTP/1.1 501"),
-            !on,
-            "{row}: {response}"
-        );
-        if !on {
+        for (address, prefix) in [(internal, ""), (public, "/api")] {
+            if address == public && columns[3] == "internal" {
+                continue;
+            }
+            let response = mounted_request(
+                address,
+                (
+                    &columns[0].to_uppercase(),
+                    &format!("{prefix}{path}"),
+                    None,
+                    "Content-Type: application/json\r\n",
+                    "{}",
+                ),
+            )
+            .await;
+            if address == public && columns[3] == "internal-only" {
+                mounted_body(&response, 404);
+                continue;
+            }
+            let disabled = columns[2]
+                .split(',')
+                .find(|surface| !surfaces_on(discovery, surface));
             assert_eq!(
-                mounted_body(&response, 501)["code"],
-                "server.feature_unsupported"
+                response.starts_with("HTTP/1.1 501"),
+                disabled.is_some(),
+                "{prefix} {row}: {response}"
             );
+            if let Some(surface) = disabled {
+                let body = mounted_body(&response, 501);
+                assert_eq!(body["code"], "server.feature_unsupported");
+                assert_eq!(
+                    body["detail"],
+                    format!(
+                        "This Lorebay server doesn't support {}.",
+                        surface.replace('_', "-")
+                    )
+                );
+            } else if let Some(status) = columns.get(4) {
+                assert!(
+                    response.starts_with(&format!("HTTP/1.1 {status} ")),
+                    "enabled operations remain callable: {response}"
+                );
+            }
         }
     }
 }
@@ -1465,15 +1510,15 @@ fn assert_document_schemas(document: &Value) {
 }
 
 const DOCUMENTED_ROUTES: &str = "get /v1/discovery - public
-get /v1/me/device-requests/{user_code} cli_sign_in internal
-post /v1/me/device-requests/{user_code} cli_sign_in internal
+get /v1/me/device-requests/{user_code} cli_sign_in internal-only
+post /v1/me/device-requests/{user_code} cli_sign_in internal-only
 get /v1/me/profile web_api,profile public
-post /v1/me/sessions sign_in internal
-post /v1/me/sessions/refresh sign_in internal
-get /v1/me/setup-links/by-code sign_in internal
-get /v1/me/sign-in-requests/authorize oauth internal
-get /v1/me/sign-in-requests/{request} oauth internal
-post /v1/me/username/accept sign_in internal
+post /v1/me/sessions sign_in internal-only
+post /v1/me/sessions/refresh sign_in internal-only
+get /v1/me/setup-links/by-code sign_in internal-only
+get /v1/me/sign-in-requests/authorize oauth internal-only
+get /v1/me/sign-in-requests/{request} oauth internal-only
+post /v1/me/username/accept sign_in internal-only
 get /v1/namespaces web_api public
 get /v1/namespaces/{namespace} web_api public
 get /v1/namespaces/{namespace}/agents web_api public
@@ -1484,8 +1529,8 @@ post /v1/namespaces/{namespace}/agents/{agent}/ok web_api internal
 get /v1/namespaces/{namespace}/agents/{agent}/prompt web_api public
 get /v1/namespaces/{namespace}/agents/{agent}/session-start web_api public
 get /v1/namespaces/{namespace}/audit-events web_api,audit_log public
-get /v1/namespaces/{namespace}/inbox/counts web_api,inbox internal
-get /v1/namespaces/{namespace}/links/{token} oauth internal
+get /v1/namespaces/{namespace}/inbox/counts web_api,inbox internal-only
+get /v1/namespaces/{namespace}/links/{token} oauth internal-only
 get /v1/namespaces/{namespace}/people web_api public
 post /v1/namespaces/{namespace}/people web_api internal
 delete /v1/namespaces/{namespace}/people/{person} web_api public
@@ -1540,3 +1585,9 @@ post /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload web_api publi
 get /v1/namespaces/{namespace}/tasks web_api public
 get /v1/openapi.json api_reference public
 delete /v1/sign-in web_api public";
+
+const HOST_DOCUMENTED_ROUTES: &str = "get /v1/ref/always - public 200
+get /v1/ref/split host_surface public 200
+post /v1/ref/split another_host_surface public 200
+get /v1/ref-whole/value host_surface,another_host_surface public 200
+get /v1/ref-internal/value - internal-only 200";
