@@ -1261,6 +1261,7 @@ async fn open_join_request(
             decided_by: Set(None),
             decided_at: Set(None),
             created_at: Set(time),
+            ..Default::default()
         }])
         .await?;
     let models = waiters

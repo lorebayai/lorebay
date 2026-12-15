@@ -262,7 +262,13 @@ fn person_request_field(request: &Value, field: &str) -> String {
             .map(|decisions| {
                 decisions
                     .iter()
-                    .map(display_value)
+                    .map(|decision| {
+                        decision["label"]
+                            .as_str()
+                            .or_else(|| decision["operation"].as_str())
+                            .unwrap_or_default()
+                            .to_owned()
+                    })
                     .collect::<Vec<_>>()
                     .join(", ")
             })

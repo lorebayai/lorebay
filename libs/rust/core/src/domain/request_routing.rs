@@ -117,23 +117,30 @@ pub(crate) async fn pass_ineligible_requests(
     person: Uuid,
     (cause, removing_lead): (&str, Option<Uuid>),
 ) -> anyhow::Result<()> {
-    let transaction = write.transaction();
+    let now = super::request_decide::database_now(write.transaction()).await?;
     let mut handoffs = Vec::new();
     let mut changes = Vec::new();
     let mut assignments = Vec::new();
-    let (pending, rosters) = pending_rosters(transaction, tenant, spaces, person).await?;
-    let requests = PersonRequestRepository::builder()
-        .connection(transaction)
-        .build();
-    for row in pending {
+    let (pending, rosters) = pending_rosters(write.transaction(), tenant, spaces, person).await?;
+    for mut row in pending {
         let roster = rosters
             .get(&row.space_id)
             .ok_or_else(|| anyhow::anyhow!("Space roster is missing"))?;
         let Some((from, to, waiter)) =
-            next_waiter(transaction, &row, roster, (person, removing_lead)).await?
+            next_waiter(write.transaction(), &row, roster, (person, removing_lead)).await?
         else {
             continue;
         };
+        super::request_decide::settle_or_take_back(
+            write,
+            &mut row,
+            now,
+            super::request_decide::HoldAction::TakeBack,
+        )
+        .await?;
+        if row.status != "pending" {
+            continue;
+        }
         assignments.push(assignment_model(row.id, from, to, cause)?);
         changes.push((row.id, waiter));
         handoffs.push((
@@ -149,9 +156,13 @@ pub(crate) async fn pass_ineligible_requests(
             .into(),
         ));
     }
-    requests.set_waiters(&changes).await?;
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .set_waiters(&changes)
+        .await?;
     RequestAssignmentRepository::builder()
-        .connection(transaction)
+        .connection(write.transaction())
         .build()
         .insert_many(assignments)
         .await?;
@@ -233,6 +244,8 @@ fn eligible(request: &space_person_request::Model, roster: &[member::Model]) -> 
         || roster.iter().any(|member| {
             Some(member.account_id) == request.waits_on
                 && (matches!(member.role.as_str(), "owner" | "admin")
-                    || (member.role == "contributor" && member.account_id != request.requested_by))
+                    || (member.role == "contributor"
+                        && (matches!(request.kind.as_str(), "question" | "approval")
+                            || member.account_id != request.requested_by)))
         })
 }

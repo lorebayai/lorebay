@@ -43,6 +43,8 @@ use crate::{
 #[builder(field_defaults(setter(into)))]
 pub struct Caller {
     #[builder(default = None)]
+    pub sign_in_device: Option<String>,
+    #[builder(default = None)]
     pub account_id: Option<String>,
     pub person_id: String,
     pub agent: Option<AgentIdentity>,
@@ -98,6 +100,16 @@ impl Caller {
 }
 
 pub trait CallerResolver: Send + Sync {
+    fn connected_agent_in_space<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _tenant: &'a str,
+        _person: &'a str,
+        _space: &'a str,
+    ) -> BoxFuture<'a, InterfaceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+
     fn resolve<'a>(
         &'a self,
         headers: &'a HeaderMap,
@@ -255,6 +267,18 @@ impl LibraryState {
             entitlements: interfaces.entitlements,
             events: interfaces.events,
         })
+    }
+
+    pub(crate) async fn connected_agent_in_space(
+        &self,
+        tx: &DatabaseTransaction,
+        tenant: &str,
+        person: &str,
+        space: &str,
+    ) -> InterfaceResult<bool> {
+        self.caller
+            .connected_agent_in_space(tx, tenant, person, space)
+            .await
     }
 
     pub fn settings(&self) -> &LibrarySettings {
@@ -1048,6 +1072,42 @@ impl Write<'_> {
         }
     }
 
+    pub(crate) fn record_kind_metadata(
+        &mut self,
+        operation: WriteOperation,
+        kind: EventKind,
+        tenant: &str,
+        (refs, metadata): (Vec<Refs>, BTreeMap<String, serde_json::Value>),
+    ) {
+        self.record_metadata(operation, tenant, refs, metadata);
+        if let Some(record) = self.records.last_mut() {
+            record.event_kind = Some(kind);
+        }
+    }
+
+    pub(crate) fn record_settled_hold(
+        &mut self,
+        tenant: &str,
+        holder: Uuid,
+        deadline: DateTime<Utc>,
+        (refs, metadata): (Vec<Refs>, BTreeMap<String, serde_json::Value>),
+    ) {
+        self.record_metadata(WriteOperation::AnswerRequest, tenant, refs, metadata);
+        if let Some(record) = self.records.last_mut() {
+            let caller = Caller::builder()
+                .person_id(holder.to_string())
+                .tenant_id(tenant)
+                .tenant_kind(TenantKind::Org)
+                .org_role(None)
+                .agent(None)
+                .agent_sign_in_id(None)
+                .channel(Some(crate::ActorChannel::Web))
+                .build();
+            record.caller = Some(caller);
+            record.occurred_at = Some(deadline);
+        }
+    }
+
     pub(crate) fn record_with_names(
         &mut self,
         operation: WriteOperation,
@@ -1099,6 +1159,7 @@ impl Write<'_> {
         self.records.push(OperationWriteRecord {
             operation,
             event_kind: None,
+            occurred_at: None,
             caller: self.caller.clone(),
             scope,
             space_id,
@@ -1196,7 +1257,11 @@ pub enum WriteOperation {
     AddCheckpoint,
     AddMember,
     AddPerson,
+    AnswerRequest,
     ApprovePersonRequest,
+    ApproveRequest,
+    AskApproval,
+    AskQuestion,
     BindAgentSession,
     ChangeKnowledgeEntry,
     ChangeMember,
@@ -1218,6 +1283,7 @@ pub enum WriteOperation {
     CreateTask,
     CreateTenant,
     DeclineAgent,
+    DeclineRequest,
     DeleteAccount,
     DeleteAgentFile,
     DeleteExpiredAuthorizationCodes,
@@ -1236,6 +1302,7 @@ pub enum WriteOperation {
     MarkUnusedAgentSignIn,
     OkAgent,
     PassPersonRequest,
+    RecordRequestPickup,
     RefuseAgentFile,
     RegisterAgentFile,
     RejectPersonRequest,

@@ -1572,7 +1572,12 @@ post /v1/namespaces/{namespace}/spaces/{space}/members web_api public
 delete /v1/namespaces/{namespace}/spaces/{space}/members/{member} web_api public
 patch /v1/namespaces/{namespace}/spaces/{space}/members/{member} web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/requests web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/requests/ask web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/requests/{request} web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/answer web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/rotate-join-code web_api public

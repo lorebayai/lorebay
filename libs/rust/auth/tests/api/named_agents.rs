@@ -2730,7 +2730,17 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         .await?;
         assert_eq!(inbox.items.len(), 1);
         assert_eq!(inbox.items[0].kind, "agent_join");
-        assert_eq!(inbox.items[0].decisions, ["ok_agent", "decline_agent"]);
+        let decisions = serde_json::to_value(&inbox.items[0].decisions)?;
+        assert_eq!(decisions[0]["operation"], "ok_agent");
+        assert_eq!(decisions[1]["operation"], "decline_agent");
+        assert_eq!(decisions[0]["channel_limit"], "step_up_or_web");
+        assert_eq!(decisions[1]["channel_limit"], "ordinary");
+        for decision in decisions.as_array().unwrap() {
+            assert_eq!(
+                decision["bound"],
+                json!({"agent":alpha,"space":prompt.space.id})
+            );
+        }
         let (read, _) = read_person_request_by_id(&auth.library, &approver, request).await?;
         assert_eq!(
             read.details

@@ -300,6 +300,33 @@ impl Debug for SignInResolver {
 }
 
 impl CallerResolver for SignInResolver {
+    fn connected_agent_in_space<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        tenant: &'a str,
+        person: &'a str,
+        space: &'a str,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move {
+            let agents = crate::repository::agent::AgentRepository::builder()
+                .connection(tx)
+                .build()
+                .connected_for(tenant.parse()?, person.parse()?)
+                .await?;
+            // Core owns admission; its public transaction API reads one named agent at a time.
+            for agent in agents {
+                match lorebay_core::read_agent_admission(tx, tenant, &agent.id.to_string(), space)
+                    .await
+                {
+                    Ok(admission) if admission.state == "active" => return Ok(true),
+                    Ok(_) | Err(lorebay_core::AgentMembershipError::NotFound) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            Ok(false)
+        })
+    }
+
     fn resolve<'a>(
         &'a self,
         headers: &'a HeaderMap,

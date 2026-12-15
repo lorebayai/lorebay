@@ -594,6 +594,7 @@ impl DatabaseTransactions for Transactions {
                 records
                     .iter()
                     .map(|record| OperationWriteRecord {
+                        occurred_at: None,
                         operation: record.operation,
                         event_kind: record.event_kind,
                         caller: record.caller.cloned(),

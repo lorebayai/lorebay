@@ -374,10 +374,20 @@ impl SpaceSettings {
 }
 
 // Every operation is named, so a new one fails to build until Unlimited decides it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive write-operation registry keeps every operation explicit"
+)]
 fn creates_space(operation: WriteOperation) -> bool {
     match operation {
         WriteOperation::CreateSpace => true,
-        WriteOperation::BindAgentSession
+        WriteOperation::AnswerRequest
+        | WriteOperation::ApproveRequest
+        | WriteOperation::AskApproval
+        | WriteOperation::AskQuestion
+        | WriteOperation::DeclineRequest
+        | WriteOperation::RecordRequestPickup
+        | WriteOperation::BindAgentSession
         | WriteOperation::CreateAgentSignIn
         | WriteOperation::DeclineAgent
         | WriteOperation::DeleteExpiredConsentHandOffs

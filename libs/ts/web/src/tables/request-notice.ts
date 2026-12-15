@@ -26,11 +26,12 @@ function requestTitle(read: RequestRead): string {
 
 /** A single Knowledge proposal offers its own decisions, a batch none, and every other request its own. */
 function requestOperations(read: RequestRead): string[] {
-  if (!isKnowledgeProposal(read)) return [...read.decisions];
+  if (!isKnowledgeProposal(read))
+    return read.decisions.map(({ operation }) => operation);
   const [only, ...rest] = read.proposals;
   if (!only || rest.length > 0) return [];
   return only.decisions.flatMap((decision) => {
-    const operation = knowledgeOperations.get(decision);
+    const operation = knowledgeOperations.get(decision.operation);
     return operation ? [operation] : [];
   });
 }

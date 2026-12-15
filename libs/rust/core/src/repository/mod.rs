@@ -45,6 +45,8 @@ mod tenant;
 mod tenant_slug;
 
 mod request_assignment;
+mod request_hold;
+pub(crate) use request_hold::RequestHoldRepository;
 mod request_rotation;
 pub(crate) use request_assignment::RequestAssignmentRepository;
 pub(crate) use request_rotation::RequestRotationRepository;

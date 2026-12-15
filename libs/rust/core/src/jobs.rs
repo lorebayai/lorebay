@@ -3,10 +3,11 @@ use std::sync::Arc;
 use lorebay_jobs::Job;
 use lorebay_types::SystemClock;
 
-use crate::{EndAbandonedStoresJob, EventRetentionJob};
+use crate::{EndAbandonedStoresJob, EventRetentionJob, SettleHeldDecisionsJob};
 
 pub fn jobs() -> Vec<Arc<dyn Job>> {
     vec![
+        Arc::new(SettleHeldDecisionsJob),
         Arc::new(EventRetentionJob::new(Arc::new(SystemClock))),
         Arc::new(EndAbandonedStoresJob::new(Arc::new(SystemClock))),
     ]

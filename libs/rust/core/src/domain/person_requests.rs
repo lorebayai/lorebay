@@ -48,6 +48,9 @@ pub struct PersonRequest {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SubmittedPersonRequest {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub say: Option<String>,
     #[serde(flatten)]
     pub person_request: PersonRequest,
     pub proposal_ids: Vec<String>,
@@ -340,7 +343,10 @@ pub async fn submit_person_requests(
     }
     let mut results =
         project_submissions(write.handle(), caller, &rows, selected, task.as_ref()).await?;
-    for (result, removed) in results.iter_mut().zip(removals) {
+    for ((result, row), removed) in results.iter_mut().zip(&rows).zip(removals) {
+        result.say =
+            super::request_ask::waiting_words(write, caller, row, crate::RequestWordClass::Look)
+                .await?;
         result.removed = removed;
     }
     for (opened, refs) in records {
@@ -425,6 +431,7 @@ async fn project_submissions(
             .zip(rows)
             .zip(selected)
             .map(|((details, row), proposal_ids)| SubmittedPersonRequest {
+                say: None,
                 person_request: PersonRequest {
                     details,
                     from_task_id: task.map(|task| encode_task_id(task.random_id).into()),
@@ -561,6 +568,16 @@ pub(super) async fn person_request_result(
     } else {
         None
     };
+    let decided_at = details
+        .resolution
+        .as_ref()
+        .map(|resolution| resolution.resolved_at.0.timestamp_millis())
+        .or_else(|| row.decided_at.map(wire_time));
+    let decided_by = details
+        .resolution
+        .as_ref()
+        .map(|resolution| resolution.by.name.clone())
+        .or(decided_by);
     Ok(PersonRequest {
         details,
         from_task_id: task
@@ -568,7 +585,7 @@ pub(super) async fn person_request_result(
             .map(|task| encode_task_id(task.random_id).into()),
         from_task_key: task.map(|task| format_key(KeyKind::Task, task.number)),
         decided_by,
-        decided_at: row.decided_at.map(wire_time),
+        decided_at,
     })
 }
 
@@ -621,6 +638,22 @@ fn new_parent(
         waits_on: lead,
         status: "pending".to_owned(),
         kind: "knowledge".to_owned(),
+        target_version: 1,
+        blocking: false,
+        prompt: None,
+        why: None,
+        meanwhile: None,
+        if_no_answer_text: None,
+        if_no_answer_at: None,
+        options: None,
+        values: None,
+        decided_channel: None,
+        decided_device: None,
+        decision_id: None,
+        resolution_decision: None,
+        resolution_option_id: None,
+        resolution_text: None,
+        picked_up_at: None,
         cause: None,
         decided_by: None,
         decided_at: None,

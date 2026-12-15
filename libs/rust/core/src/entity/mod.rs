@@ -17,6 +17,7 @@ pub mod space_knowledge_version;
 pub mod space_person;
 pub mod space_person_request;
 pub mod space_request_assignment;
+pub mod space_request_hold;
 pub mod space_request_rotation;
 pub mod space_slug;
 pub mod space_task;

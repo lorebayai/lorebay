@@ -62,6 +62,13 @@ async fn assert_agent_waiting(server: &Server, alice: &Value, alice_agent: &Valu
     assert_eq!(own_first["waits_on"]["name"], "alice");
     let own_party = submit(server, alice_agent, creation("Agent-own-party")).await;
     assert_eq!(own_party["waits_on"]["name"], "bob");
+    assert_eq!(
+        own_party["say"],
+        format!(
+            "{} waits for bob to look; bob's agent gives it at its next session start.",
+            own_party["key"].as_str().unwrap()
+        )
+    );
     create_space(server, alice, "Third").await;
     let tern = authorize_for(server, alice, "Tern").await;
     body(
@@ -517,7 +524,10 @@ async fn assert_request_decisions(server: &Server, alice: &Value, bob: &Value, r
     let path = namespace_path("/requests");
     let id = request1["id"].as_str().unwrap();
     let own = submit(server, bob, creation("Bob-own")).await;
-    assert_eq!(own["proposals"][0]["decisions"], json!(["decline"]));
+    assert_eq!(
+        own["proposals"][0]["decisions"],
+        json!([{ "operation":"decline", "label":"Decline", "required_parts":[], "bound":{"revision":1}, "requires_step_up":false, "channel_limit":"ordinary" }])
+    );
     let agent = authorize_for(server, bob, "Reader").await;
     assert_eq!(
         list_page(server, &agent, &format!("{path}/{id}"), &[]).await["proposals"][0]["decisions"],

@@ -48,6 +48,10 @@ impl VerifiedCaller {
             Self::Person(_) => None,
         };
         Caller {
+            sign_in_device: match self {
+                Self::Person(caller) => caller.sign_in_device.clone(),
+                Self::Agent(_) => None,
+            },
             account_id: Some(self.account_id().to_owned()),
             tenant_kind: match self {
                 Self::Agent(caller) => caller.tenant_kind,
@@ -114,26 +118,19 @@ pub(crate) async fn load_verified_caller(
         }
         _ => browser_tenant(&transaction, account_id, access.org_tenant, target).await?,
     };
-    if verified.method == AGENT_SIGN_IN_METHOD {
-        let sign_in = AgentSignInRepository::builder()
-            .connection(&transaction)
-            .build()
-            .read_by_id(session_id)
-            .await?
-            .filter(|row| row.account_id == account_id && row.tenant_id.to_string() == tenant_id)
-            .ok_or(AccessError::Unauthorized)?;
-        if sign_in.ended_at.is_some() {
-            let timers = access.agent_timers;
-            let words = access.server_words;
-            return Err(
-                ended_sign_in_error(&transaction, &sign_in, timers, words, access.clock).await?,
-            );
-        }
-    }
+    check_agent_connection(
+        access,
+        &transaction,
+        &verified.method,
+        (account_id, session_id),
+        &tenant_id,
+    )
+    .await?;
     let kind = tenant_kind(&transaction, &tenant_id).await?;
     let (person, org_role) = linked_caller_person(&transaction, account_id, &tenant_id, kind)
         .await?
         .ok_or(AccessError::Unauthorized)?;
+    let device = cli_device(&transaction, &verified.method, session_id).await?;
     transaction.commit().await?;
     if verified.method == AGENT_SIGN_IN_METHOD {
         return Ok(VerifiedCaller::Agent(
@@ -155,6 +152,7 @@ pub(crate) async fn load_verified_caller(
     };
     Ok(VerifiedCaller::Person(
         PersonCaller::builder()
+            .sign_in_device(device)
             .tenant_id(tenant_id)
             .account_id(account_id.to_string())
             .person_id(person.id)
@@ -200,4 +198,48 @@ async fn browser_tenant(
         .await?
         .ok_or(AccessError::Unauthorized)?;
     Ok(account.namespace_tenant_id.to_string())
+}
+
+async fn check_agent_connection(
+    access: &CallerAccess<'_>,
+    transaction: &DatabaseTransaction,
+    method: &str,
+    (account_id, session_id): (Uuid, Uuid),
+    tenant_id: &str,
+) -> Result<(), AccessError> {
+    if method == AGENT_SIGN_IN_METHOD {
+        let sign_in = AgentSignInRepository::builder()
+            .connection(transaction)
+            .build()
+            .read_by_id(session_id)
+            .await?
+            .filter(|row| row.account_id == account_id && row.tenant_id.to_string() == tenant_id)
+            .ok_or(AccessError::Unauthorized)?;
+        if sign_in.ended_at.is_some() {
+            let timers = access.agent_timers;
+            let words = access.server_words;
+            return Err(
+                ended_sign_in_error(transaction, &sign_in, timers, words, access.clock).await?,
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn cli_device(
+    transaction: &DatabaseTransaction,
+    method: &str,
+    session_id: Uuid,
+) -> Result<Option<String>, AccessError> {
+    let device = if method == CLI_SIGN_IN_METHOD {
+        crate::repository::person_sign_in::PersonSignInRepository::builder()
+            .connection(transaction)
+            .build()
+            .read_by_id(session_id)
+            .await?
+            .map(|row| row.device_name)
+    } else {
+        None
+    };
+    Ok(device)
 }

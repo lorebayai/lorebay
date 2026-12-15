@@ -283,6 +283,15 @@ impl From<KnowledgeError> for ToolError {
 impl From<PersonRequestError> for ToolError {
     fn from(error: PersonRequestError) -> Self {
         match error {
+            PersonRequestError::TooManyCharacters { field, .. } => {
+                Self::validation_field(field, "too_long", &error.to_string())
+            }
+            PersonRequestError::Validation { field, ref detail } => {
+                Self::validation_field(field, "invalid", detail)
+            }
+            PersonRequestError::BrowserOnly => {
+                Self::operation(lorebay_http::CALLER_BROWSER_ONLY.code, error.to_string())
+            }
             PersonRequestError::Input(error) => error.into(),
             PersonRequestError::InvalidProposal => {
                 Self::validation_field("proposal_id", "invalid", &error.to_string())

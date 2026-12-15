@@ -19,6 +19,28 @@ pub(crate) struct AgentRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> AgentRepository<'_, C> {
+    pub async fn connected_for(&self, tenant: Uuid, person: Uuid) -> Result<Vec<Model>, DbErr> {
+        use crate::entity::{agent_sign_in as sign_in, agent_sign_in_agent as link};
+        use sea_orm::sea_query::Query;
+        let connections = Query::select()
+            .column(sign_in::Column::Id)
+            .from(sign_in::Entity)
+            .and_where(sign_in::Column::EndedAt.is_null())
+            .to_owned();
+        let agents = Query::select()
+            .column(link::Column::AgentId)
+            .from(link::Entity)
+            .and_where(link::Column::EndedAt.is_null())
+            .and_where(link::Column::AgentSignInId.in_subquery(connections))
+            .to_owned();
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SponsorPersonId.eq(person))
+            .filter(Column::DisconnectedAt.is_null())
+            .filter(Column::Id.in_subquery(agents))
+            .all(self.connection)
+            .await
+    }
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
     }

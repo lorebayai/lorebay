@@ -25,6 +25,7 @@ pub enum PersonRequestStatus {
     Pending,
     Rejected,
     Resolved,
+    Stale,
     Withdrawn,
 }
 
@@ -35,6 +36,7 @@ impl PersonRequestStatus {
             Self::Pending => "pending",
             Self::Rejected => "rejected",
             Self::Resolved => "resolved",
+            Self::Stale => "stale",
             Self::Withdrawn => "withdrawn",
         }
     }
@@ -49,6 +51,7 @@ impl TryFrom<&str> for PersonRequestStatus {
             "pending" => Ok(Self::Pending),
             "rejected" => Ok(Self::Rejected),
             "resolved" => Ok(Self::Resolved),
+            "stale" => Ok(Self::Stale),
             "withdrawn" => Ok(Self::Withdrawn),
             _ => Err(PersonRequestError::InvalidFilter),
         }
@@ -92,6 +95,7 @@ impl PersonRequestFilters {
                 status,
                 PersonRequestStatus::Pending
                     | PersonRequestStatus::Resolved
+                    | PersonRequestStatus::Stale
                     | PersonRequestStatus::Withdrawn
             )
         }) {
@@ -132,10 +136,14 @@ impl PersonRequestRejection {
 pub enum PersonRequestError {
     #[error(transparent)]
     Access(#[from] SpaceAccessError),
-    #[error("Request is already decided")]
-    AlreadyDecided,
+    #[error("{0}")]
+    AlreadyDecided(String),
+    #[error("{0}")]
+    AlreadyStale(String),
     #[error("More than one space has a request with this key. Open it by space or request ID.")]
     AmbiguousKey,
+    #[error("Open this request in a browser to hold or undo a pick.")]
+    BrowserOnly,
     #[error(transparent)]
     Caller(#[from] CallerError),
     #[error(transparent)]
@@ -166,6 +174,8 @@ pub enum PersonRequestError {
     Knowledge(KnowledgeError),
     #[error("Knowledge name is already in use")]
     NameTaken,
+    #[error("{0}")]
+    NotDecider(String),
     #[error("Request not found")]
     NotFound,
     #[error("Request is outdated; revise it before approval")]
@@ -176,6 +186,16 @@ pub enum PersonRequestError {
     RevisionChanged,
     #[error(transparent)]
     Task(#[from] TaskAccessError),
+    #[error("{field} has {} characters; the limit is {}.", super::format_count(*actual), super::format_count(*limit))]
+    TooManyCharacters {
+        field: &'static str,
+        actual: usize,
+        limit: usize,
+    },
+    #[error("{detail}")]
+    Validation { field: &'static str, detail: String },
+    #[error("{0}")]
+    VersionChanged(String),
     #[error("{0}")]
     Withdrawn(String),
 }
@@ -183,7 +203,12 @@ pub enum PersonRequestError {
 impl PersonRequestError {
     pub const fn code(&self) -> &'static str {
         match self {
-            Self::AlreadyDecided => "request.already_decided",
+            Self::AlreadyDecided(_) => "request.already_decided",
+            Self::AlreadyStale(_) => "request.already_stale",
+            Self::BrowserOnly => "caller.browser_only",
+            Self::NotDecider(_) => "request.not_decider",
+            Self::TooManyCharacters { .. } | Self::Validation { .. } => "validation.failed",
+            Self::VersionChanged(_) => "request.version_changed",
             Self::InvalidProposal => "validation.failed",
             Self::Withdrawn(_) => "request.already_withdrawn",
             Self::AmbiguousKey => "request.invalid_query",

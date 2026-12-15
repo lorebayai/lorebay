@@ -395,17 +395,33 @@ impl From<KnowledgeError> for ApiProblem {
 impl From<PersonRequestError> for ApiProblem {
     fn from(error: PersonRequestError) -> Self {
         match error {
+            PersonRequestError::AlreadyDecided(_) => {
+                Self::new(REQUEST_ALREADY_DECIDED, error.to_string())
+            }
+            PersonRequestError::AlreadyStale(_) => {
+                Self::new(REQUEST_ALREADY_STALE, error.to_string())
+            }
+            PersonRequestError::Withdrawn(_) => {
+                Self::new(REQUEST_ALREADY_WITHDRAWN, error.to_string())
+            }
+            PersonRequestError::NotDecider(_) => Self::new(REQUEST_NOT_DECIDER, error.to_string()),
+            PersonRequestError::VersionChanged(_) => {
+                Self::new(REQUEST_VERSION_CHANGED, error.to_string())
+            }
+            PersonRequestError::BrowserOnly => {
+                Self::new(lorebay_http::CALLER_BROWSER_ONLY, error.to_string())
+            }
+            PersonRequestError::TooManyCharacters { field, .. } => {
+                Self::invalid(field, "too_long", error.to_string())
+            }
+            PersonRequestError::Validation { field, ref detail } => {
+                Self::invalid(field, "invalid", detail.clone())
+            }
             PersonRequestError::AmbiguousKey => {
                 Self::invalid("request", "ambiguous", error.to_string())
             }
             PersonRequestError::Access(error) => error.into(),
             PersonRequestError::Caller(error) => error.into(),
-            PersonRequestError::AlreadyDecided => {
-                Self::new(REQUEST_ALREADY_DECIDED, error.to_string())
-            }
-            PersonRequestError::Withdrawn(_) => {
-                Self::new(REQUEST_ALREADY_WITHDRAWN, error.to_string())
-            }
             PersonRequestError::InvalidProposal => {
                 Self::invalid("proposal", "invalid", error.to_string())
             }
@@ -466,3 +482,24 @@ impl From<anyhow::Error> for ApiProblem {
         Self::internal(error.as_ref())
     }
 }
+
+const REQUEST_ALREADY_STALE: ErrorCode = ErrorCode {
+    code: "request.already_stale",
+    status: 409,
+    title: "Request already stale",
+    exit_code: 1,
+};
+
+const REQUEST_NOT_DECIDER: ErrorCode = ErrorCode {
+    code: "request.not_decider",
+    status: 403,
+    title: "Request waits on someone else",
+    exit_code: 1,
+};
+
+const REQUEST_VERSION_CHANGED: ErrorCode = ErrorCode {
+    code: "request.version_changed",
+    status: 409,
+    title: "Request version changed",
+    exit_code: 1,
+};

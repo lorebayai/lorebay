@@ -131,6 +131,7 @@ async fn waiting_requests(
     allowed: &[Uuid],
 ) -> Result<(Vec<PersonRequestListItem>, u64, u64), PersonRequestError> {
     let repository = WaitingRequestRepository::builder()
+        .now(super::request_decide::database_now(handle.transaction()).await?)
         .connection(handle.transaction())
         .tenant(caller.tenant_id.as_str())
         .person(caller.person_id())

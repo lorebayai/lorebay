@@ -6,6 +6,11 @@ use crate::{files, knowledge, namespaces, person_requests, space_members, spaces
 
 #[derive(OpenApi)]
 #[openapi(paths(
+    crate::person_requests_actions::ask,
+    crate::person_requests_actions::ask_approval,
+    crate::person_requests_actions::answer,
+    crate::person_requests_actions::approve,
+    crate::person_requests_actions::decline,
     namespaces::read,
     spaces::list,
     spaces::create,

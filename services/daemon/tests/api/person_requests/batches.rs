@@ -171,6 +171,10 @@ async fn assert_human_batch(server: &Server, owner: &Value, agent: &Value) {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one MCP batch lifecycle checks child revisions, replay and withdrawal"
+)]
 async fn mcp_revision_and_replays_keep_selected_child_in_task_batch() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Writer").await;
@@ -221,7 +225,15 @@ async fn mcp_revision_and_replays_keep_selected_child_in_task_batch() {
     let web = read(&server, &owner, first["id"].as_str().unwrap()).await;
     for (index, child) in web["proposals"].as_array().unwrap().iter().enumerate() {
         assert_eq!(child["id"], ids[index]);
-        assert_eq!(child["decisions"], json!(["approve", "decline"]));
+        assert_eq!(
+            child["decisions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|decision| decision["operation"].clone())
+                .collect::<Vec<_>>(),
+            vec![json!("approve"), json!("decline")]
+        );
     }
     assert_mcp_withdrawal(&server, &agent, (&first, &other), &ids, &revised).await;
     server.stop().await;

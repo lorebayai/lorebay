@@ -2,6 +2,7 @@ use lorebay_core::{ServerWordPlace, ServerWords};
 
 pub fn words() -> ServerWords {
     ServerWords::default()
+        .entry(ServerWordPlace::RequestWaiting, |input| Some(format!("{} waits on {}; open {} (request {}).", input.key, input.person, input.destination, input.request_id)))
         .entry(ServerWordPlace::FirstSpaceNextStep, |input| {
             let create = if input.sponsor_can_create_spaces && !input.agent.is_empty() { " or create a space for them" } else { "" };
             Some(format!("Ask {} for a space's join prompt{create}.", input.sponsor))

@@ -90,6 +90,7 @@ export const getTaskReview = {
 } as const;
 
 const requestPerson = z.object({ id: z.string(), name: z.string() });
+const requestDecision = z.object({ operation: z.string() });
 
 const request = z.object({
   id: z.string(),
@@ -101,7 +102,14 @@ const request = z.object({
   kind: z.string(),
   // Host request kinds supply their own verb.
   verb: z.string().optional(),
-  status: z.enum(["approved", "pending", "rejected", "resolved", "withdrawn"]),
+  status: z.enum([
+    "approved",
+    "pending",
+    "rejected",
+    "resolved",
+    "stale",
+    "withdrawn",
+  ]),
   requested_by: z.string(),
   requester_agent_name: z.string().nullable(),
   waits_on: requestPerson.nullable(),
@@ -110,13 +118,13 @@ const request = z.object({
     .object({
       kind: z.string(),
       key: z.string(),
-      path: z.string(),
+      path: z.string().default(""),
       title: z.string(),
     })
     .nullable(),
-  proposals: z.array(z.object({ decisions: z.array(z.string()) })),
+  proposals: z.array(z.object({ decisions: z.array(requestDecision) })),
   space: namedSpace,
-  decisions: z.array(z.string()),
+  decisions: z.array(requestDecision),
 });
 
 export const getRequest = {

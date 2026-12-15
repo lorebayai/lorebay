@@ -118,7 +118,19 @@ pub async fn end_agent_work(
     tenant: &str,
     input: &AgentDepartureInput,
 ) -> Result<AgentDeparture, AgentMembershipError> {
-    let rows = locked_departure_rows(write.transaction(), tenant, input).await?;
+    let mut rows = locked_departure_rows(write.transaction(), tenant, input).await?;
+    let now = super::request_decide::database_now(write.transaction()).await?;
+    for row in &mut rows.requests {
+        super::request_decide::settle_or_take_back(
+            write,
+            row,
+            now,
+            super::request_decide::HoldAction::TakeBack,
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
+    }
+    rows.requests.retain(|row| row.status == "pending");
     let counts = rows.counts();
     end_tasks(write.transaction(), &rows.tasks, input).await?;
     let requests = rows.requests.iter().map(|row| row.id).collect::<Vec<_>>();

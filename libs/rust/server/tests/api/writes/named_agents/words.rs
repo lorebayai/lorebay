@@ -130,6 +130,7 @@ async fn word_case(empty: bool) {
     assert_word(&first["next_step"], empty, "host first alice true");
     let joined = join(addresses.0, &token, &prompt, "Alpha", 200).await;
     let id = joined["agent"]["id"].as_str().unwrap();
+    request_waiting_override(addresses.0, (&alice, &token), empty).await;
     assert_ext_timeout(addresses.0, &token, &fail_extension_timeout, None).await;
     control_refusals(addresses, (&alice, &bob), (&prompt, id), empty).await;
     no_space_calls(addresses, (&alice, &token), (&prompt, id), empty).await;
@@ -205,6 +206,9 @@ async fn word_case(empty: bool) {
 
 fn words(empty: bool) -> ServerWords {
     ServerWords::default()
+        .entry(ServerWordPlace::RequestWaiting, move |input| {
+            (!empty).then(|| format!("host waiting {} {}", input.destination, input.request_id))
+        })
         .entry(ServerWordPlace::FirstSpaceNextStep, move |input| {
             (!empty).then(|| {
                 format!(
@@ -1636,4 +1640,49 @@ pub(super) async fn mcp(public: SocketAddr, token: &str, name: &str, arguments: 
     );
     assert!(response.get("error").is_none(), "{response}");
     response["result"].clone()
+}
+
+async fn request_waiting_override(public: SocketAddr, (person, agent): (&str, &str), empty: bool) {
+    let base = "/api/v1/namespaces/team/spaces/words";
+    json_call(
+        public,
+        ("POST", &format!("{base}/members")),
+        person,
+        json!({"person":"bob", "role":"contributor"}),
+        201,
+    )
+    .await;
+    let people = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team/people"),
+        person,
+        Value::Null,
+        200,
+    )
+    .await;
+    let bob = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == "bob")
+        .unwrap()["id"]
+        .clone();
+    let asked = json_call(
+        public,
+        ("POST", &format!("{base}/requests/ask")),
+        agent,
+        json!({"to":bob,"question":"Which region?"}),
+        201,
+    )
+    .await;
+    if empty {
+        assert!(asked["say"].is_null());
+    } else {
+        let say = asked["say"].as_str().unwrap();
+        assert!(say.contains(&format!(
+            "/team/words/requests/{}",
+            asked["key"].as_str().unwrap()
+        )));
+        assert!(say.ends_with(asked["id"].as_str().unwrap()));
+    }
 }

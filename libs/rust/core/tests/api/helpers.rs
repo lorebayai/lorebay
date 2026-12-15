@@ -28,7 +28,7 @@ use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbErr,
     IsolationLevel, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
-use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager, async_trait};
+use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::{sleep, timeout};
@@ -50,6 +50,7 @@ pub const SPACE: &str = "team";
 pub const POSTGRES_CONNECTIONS: usize = 6;
 
 pub struct Fixture {
+    pub runtime: RuntimeDatabase,
     pub database: DatabaseConnection,
     pub state: LibraryState,
     pub streams: FileStreams,
@@ -670,6 +671,7 @@ impl DatabaseTransactions for Transactions {
                     records
                         .iter()
                         .map(|record| OperationWriteRecord {
+                            occurred_at: None,
                             operation: record.operation,
                             event_kind: record.event_kind,
                             caller: record.caller.cloned(),
@@ -979,6 +981,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
             .unwrap();
     let (streams, directory, _service) = blob_streams(&runtime, "local").await;
     let person = Caller {
+        sign_in_device: None,
         account_id: None,
         person_id: PERSON_ID.to_owned(),
         agent: None,
@@ -998,6 +1001,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
     };
     let state = state(database.clone(), Gates::default());
     Fixture {
+        runtime,
         database,
         state,
         streams,
@@ -1046,10 +1050,14 @@ struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        let mut list: Vec<_> = [lorebay_core::migrations(), lorebay_storage::migrations()]
-            .into_iter()
-            .flatten()
-            .collect();
+        let mut list: Vec<_> = [
+            lorebay_core::migrations(),
+            lorebay_storage::migrations(),
+            lorebay_jobs::migrations(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         list.sort_by(|left, right| left.name().cmp(right.name()));
         list
     }
@@ -1120,10 +1128,6 @@ async fn with_blob_store(backend: &str, kind: &str, run: &impl AsyncFn(&StoreFix
     .await
     .unwrap();
     Migrator::up(&connection, None).await.unwrap();
-    let manager = SchemaManager::new(&connection);
-    for migration in lorebay_jobs::migrations() {
-        migration.up(&manager).await.unwrap();
-    }
     let fixture = fixture(connection.clone(), &url).await;
     initialize_tenant(&fixture).await;
     let runtime = RuntimeDatabase::connect(&DatabaseOptions::from_url(url.into()).unwrap())

@@ -60,6 +60,23 @@ that depends on a crate under `libs/rust/` can observe.
 - `lorebay knowledge rule` marks or unmarks an entry at its current version.
 - **Breaking:** Core's unfrozen Knowledge create schema and public entry
   and version records add Rule marks; recreate existing development data.
+- Tasks can ask people Questions and action Approvals through the Web API.
+  Questions accept a written answer or a pick; browser picks are held for ten
+  seconds and can be undone before settlement. Approvals can be approved or
+  declined, with an optional decline reason. A newer task result makes older
+  open Questions and Approvals stale. Request reads include words, task version
+  bindings, resolution receipts, agent pickup time and holder-only pick status.
+  Request and Waiting lists apply expired picks before filtering, ordering
+  and pagination;
+  asking agents retain pickup receipts when their sponsor becomes a Viewer.
+  Request events keep routing and decision facts without private request text.
+  Asking people and agents can withdraw Questions and Approvals, including
+  stale requests. Withdrawal takes a live pick back; an expired pick is
+  already decided and cannot be withdrawn.
+- `lorebay-core` hosts can customize `ServerWordPlace::RequestWaiting`,
+  including the request's ID, destination, urgency and connected-agent context.
+  Agent asks and Knowledge proposals return these words when waiting on
+  another person.
 - Text write responses carry `removed` sentences when secrets were removed,
   omitted when empty. OpenAPI describes these write-only fields. Human CLI
   output prints the sentences to stderr; JSON output keeps them in the body.
@@ -316,6 +333,18 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking, Library:** `lorebay-core` request decisions are structured
+  operation records with typed bindings and required parts. Request words,
+  resolutions and held picks have typed projections. `Caller` carries the
+  sign-in device; `OperationWriteRecord` can carry the event time.
+  `PersonRequestError::AlreadyDecided` carries the refusal detail.
+  `WriteOperation` and `ServerWordPlace` have request variants. Hosts
+  implementing these public types must update their matches and construction.
+- **Breaking, Web API:** Request decisions are structured objects with their
+  operation, label, required parts, binding and channel requirements.
+- **Breaking, Schema:** The unfrozen request migration adds Question, Approval,
+  stale, resolution and pickup fields and held picks. Recreate v0 databases
+  from the migration set before using this version.
 - **Breaking:** Space task lists use `own` in the Web API and MCP
   `list_tasks`, and `--own` in `lorebay task list`. HTTP returns `422
   validation.failed` on field `own_open` whenever that key is present. MCP

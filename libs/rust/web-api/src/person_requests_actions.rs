@@ -1,0 +1,441 @@
+use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
+use lorebay_core::{
+    ApprovalValue, AskApproval, AskQuestion, AskQuestionOption, CallTarget, Caller, DecidedRequest,
+    IfNoAnswer, PersonRequest, RequestAnswer, RequestApproval, RequestDecline, Write, WriteCall,
+    WriteOperation, Written, answer_request, approve_request, ask_question, decline_request,
+    read_person_request, read_person_request_by_id, write_once,
+};
+use lorebay_http::{IdempotencyKey, RecordedOutcome};
+use lorebay_problem::ProblemDocument;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::{
+    WebApiState,
+    extract::{ApiJson, ApiPath, NamespaceCaller},
+    idempotency::{keyed_write, resolve_write_space},
+    person_requests::PersonRequestResponse,
+    problems::ApiProblem,
+};
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ActionPath {
+    space: String,
+    #[serde(default)]
+    request: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ActionResponse {
+    outcome: String,
+    #[serde(flatten)]
+    request: PersonRequestResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    say: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct QuestionBody {
+    to: String,
+    question: String,
+    #[schema(nullable = false)]
+    options: Option<Vec<AskQuestionOption>>,
+    why: Option<String>,
+    meanwhile: Option<String>,
+    if_no_answer: Option<IfNoAnswer>,
+    task_id: Option<String>,
+    #[schema(nullable = false)]
+    wait: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ApprovalBody {
+    to: String,
+    action: String,
+    #[schema(nullable = false)]
+    values: Option<Vec<ApprovalValue>>,
+    meanwhile: Option<String>,
+    task_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct AnswerBody {
+    option: Option<String>,
+    text: Option<String>,
+    version: Option<i64>,
+    hold: Option<bool>,
+    undo: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ApproveBody {
+    version: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct DeclineBody {
+    reason: Option<String>,
+    version: Option<i64>,
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask", operation_id = "ask_question",
+    params(("namespace" = String, Path), ("space" = String, Path)), request_body = QuestionBody, responses(
+        (status = 201, body = ActionResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    ))]
+pub(crate) async fn ask<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<ActionPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<Value>,
+) -> Result<(StatusCode, Json<ActionResponse>), ApiProblem> {
+    perform(
+        &state,
+        &caller,
+        (path, key),
+        (
+            WriteOperation::AskQuestion,
+            "/v1/namespaces/{namespace}/spaces/{space}/requests/ask",
+        ),
+        body,
+    )
+    .await
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval", operation_id = "ask_approval",
+    params(("namespace" = String, Path), ("space" = String, Path)), request_body = ApprovalBody, responses(
+        (status = 201, body = ActionResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "task.agent_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    ))]
+pub(crate) async fn ask_approval<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<ActionPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<Value>,
+) -> Result<(StatusCode, Json<ActionResponse>), ApiProblem> {
+    perform(
+        &state,
+        &caller,
+        (path, key),
+        (
+            WriteOperation::AskApproval,
+            "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval",
+        ),
+        body,
+    )
+    .await
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/answer", operation_id = "answer_request",
+    params(("namespace" = String, Path), ("space" = String, Path), ("request" = String, Path)), request_body = AnswerBody, responses(
+        (status = 200, body = ActionResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; caller.browser_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    ))]
+pub(crate) async fn answer<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<ActionPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<Value>,
+) -> Result<(StatusCode, Json<ActionResponse>), ApiProblem> {
+    perform(
+        &state,
+        &caller,
+        (path, key),
+        (
+            WriteOperation::AnswerRequest,
+            "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/answer",
+        ),
+        body,
+    )
+    .await
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve", operation_id = "approve_request",
+    params(("namespace" = String, Path), ("space" = String, Path), ("request" = String, Path)), request_body = ApproveBody, responses(
+        (status = 200, body = ActionResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    ))]
+pub(crate) async fn approve<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<ActionPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<Value>,
+) -> Result<(StatusCode, Json<ActionResponse>), ApiProblem> {
+    perform(
+        &state,
+        &caller,
+        (path, key),
+        (
+            WriteOperation::ApproveRequest,
+            "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve",
+        ),
+        body,
+    )
+    .await
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline", operation_id = "decline_request",
+    params(("namespace" = String, Path), ("space" = String, Path), ("request" = String, Path)), request_body = DeclineBody, responses(
+        (status = 200, body = ActionResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    ))]
+pub(crate) async fn decline<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<ActionPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<Value>,
+) -> Result<(StatusCode, Json<ActionResponse>), ApiProblem> {
+    perform(
+        &state,
+        &caller,
+        (path, key),
+        (
+            WriteOperation::DeclineRequest,
+            "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline",
+        ),
+        body,
+    )
+    .await
+}
+
+pub(crate) fn routes<S: WebApiState>() -> Router<S> {
+    Router::new()
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/requests/ask",
+            post(ask::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/requests/ask-approval",
+            post(ask_approval::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/requests/{request}/answer",
+            post(answer::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/requests/{request}/approve",
+            post(approve::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/requests/{request}/decline",
+            post(decline::<S>),
+        )
+}
+
+#[derive(Clone, Debug)]
+enum Action {
+    Answer(RequestAnswer),
+    Approve(RequestApproval),
+    Ask(AskQuestion),
+    AskApproval(AskApproval),
+    Decline(RequestDecline),
+}
+
+impl Action {
+    fn parse(operation: WriteOperation, body: Value) -> Result<Self, ApiProblem> {
+        let error = |error: serde_json::Error| {
+            ApiProblem::invalid(
+                if error.to_string().contains("`to`") {
+                    "to"
+                } else {
+                    "body"
+                },
+                "invalid",
+                error.to_string(),
+            )
+        };
+        Ok(match operation {
+            WriteOperation::AskQuestion => Self::Ask(serde_json::from_value(body).map_err(error)?),
+            WriteOperation::AskApproval => {
+                Self::AskApproval(serde_json::from_value(body).map_err(error)?)
+            }
+            WriteOperation::AnswerRequest => {
+                Self::Answer(serde_json::from_value(body).map_err(error)?)
+            }
+            WriteOperation::ApproveRequest => {
+                Self::Approve(serde_json::from_value(body).map_err(error)?)
+            }
+            _ => Self::Decline(serde_json::from_value(body).map_err(error)?),
+        })
+    }
+
+    fn validate(&self, caller: &Caller) -> Result<(), ApiProblem> {
+        let version = match self {
+            Self::Answer(input) => {
+                input.validate(caller)?;
+                return Ok(());
+            }
+            Self::Approve(input) => input.version,
+            Self::Decline(input) => input.version,
+            Self::Ask(_) | Self::AskApproval(_) => None,
+        };
+        if version.is_some_and(|version| version < 1) {
+            return Err(ApiProblem::invalid(
+                "version",
+                "invalid",
+                "Provide a positive version.",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn write(
+        self,
+        write: &mut Write<'_>,
+        caller: &Caller,
+        space: &str,
+        request: &str,
+    ) -> Result<(PersonRequest, Option<String>, Vec<String>), ApiProblem> {
+        let decided = match self {
+            Self::Ask(input) => {
+                let result = ask_question(write, caller, space, input).await?;
+                return Ok((result.request, result.say, result.removed));
+            }
+            Self::AskApproval(input) => {
+                let result = lorebay_core::ask_approval(write, caller, space, input).await?;
+                return Ok((result.request, result.say, result.removed));
+            }
+            Self::Answer(input) => answer_request(write, caller, space, request, input).await?,
+            Self::Approve(input) => approve_request(write, caller, space, request, input).await?,
+            Self::Decline(input) => decline_request(write, caller, space, request, input).await?,
+        };
+        let DecidedRequest { request, removed } = decided;
+        Ok((request, None, removed))
+    }
+}
+
+async fn perform<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (path, key): (ActionPath, Option<IdempotencyKey>),
+    (operation, route): (WriteOperation, &str),
+    body: Value,
+) -> Result<(StatusCode, Json<ActionResponse>), ApiProblem> {
+    let (space, request, action) = prepare_action(state, caller, &path, operation, &body).await?;
+    let asking = request.is_empty();
+    let mut ids = vec![Uuid::parse_str(&space).map_err(anyhow::Error::from)?];
+    if !asking {
+        ids.push(Uuid::parse_str(&request).map_err(anyhow::Error::from)?);
+    }
+    let keyed = keyed_write(caller, key, ("POST", route, ids), Some(&body))?;
+    let call = WriteCall {
+        caller,
+        keyed: keyed.as_ref(),
+        operation,
+        target: CallTarget::Space(&space),
+    };
+    let status = if asking {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    let (request, say, removed) = match write_once(state.library(), call, async |write| {
+        let result = action.write(write, caller, &space, &request).await?;
+        let outcome = RecordedOutcome {
+            status: status.as_u16(),
+            result_ids: vec![Uuid::parse_str(&result.0.details.id).map_err(anyhow::Error::from)?],
+        };
+        Ok::<_, ApiProblem>((result, outcome))
+    })
+    .await?
+    {
+        Written::First(result) => result,
+        Written::Repeated(outcome) => {
+            let (request, _) = read_person_request_by_id(
+                state.library(),
+                caller,
+                &outcome.result_ids[0].to_string(),
+            )
+            .await?;
+            (request, None, Vec::new())
+        }
+    };
+    Ok((
+        status,
+        Json(ActionResponse {
+            outcome: "done".into(),
+            request: request.try_into()?,
+            say,
+            removed,
+        }),
+    ))
+}
+
+async fn prepare_action<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    path: &ActionPath,
+    operation: WriteOperation,
+    body: &Value,
+) -> Result<(String, String, Action), ApiProblem> {
+    match operation {
+        WriteOperation::AskApproval => {
+            caller.agent()?;
+        }
+        WriteOperation::AskQuestion => {}
+        _ => caller.person()?,
+    }
+    let space = resolve_write_space(state.library(), caller, &path.space, operation).await?;
+    let action = Action::parse(operation, body.clone())?;
+    action.validate(caller)?;
+    let asking = matches!(
+        operation,
+        WriteOperation::AskQuestion | WriteOperation::AskApproval
+    );
+    let request = if asking {
+        String::new()
+    } else {
+        read_person_request(state.library(), caller, &space, &path.request)
+            .await?
+            .details
+            .id
+    };
+    Ok((space, request, action))
+}
