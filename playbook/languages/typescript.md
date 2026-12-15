@@ -29,10 +29,9 @@
 - Each project's `eslint.config.js` must include `typescriptConfig` from the
   root `eslint.base.js`; Prettier uses the root `.prettierrc.json`. A project's
   own configs add only what that project needs.
-- Authors must run moon commands from the repo root:
-  `moon run <project>:format`, `moon run <project>:lint` and
-  `moon run <project>:typecheck`, plus `moon run <project>:build` where it
-  exists.
+- Authors must run affected projects' `moon run <project>:format`,
+  `moon run <project>:lint` and `moon run <project>:typecheck` from the repo
+  root, following [contribution.md](../core/contribution.md#ci).
 - moon infers a project's direct `workspace:*` packages from its
   `package.json`. A project's `moon.yml` must list in `dependsOn`, by package
   name, each one it reaches only through another or names in a project

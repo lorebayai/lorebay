@@ -65,7 +65,7 @@ Install [lychee](https://github.com/lycheeverse/lychee) at the release
 [ci/install-lychee.sh](ci/install-lychee.sh) pins; `root:lint` runs it to
 check the links in Markdown files.
 
-Run every check from the repo root:
+To run every check, use this command from the repo root:
 
 ```bash
 moon ci
@@ -97,7 +97,9 @@ root is `$HOME/.cache/lorebay/entity-tools-postgres`; its build directory is
    [playbook](playbook/README.md). They are written for coding agents and
    apply to people too.
 4. Fix every doc the change makes wrong, in the same pull request.
-5. Run `moon ci` from the repo root until it passes.
+5. Run only the fast checks for what the change touches and the tests it adds
+   or edits, by name, as [contribution.md](playbook/core/contribution.md#ci)
+   describes. Push once they pass; CI runs the full suites while reviews run.
 
 ## Pull requests
 

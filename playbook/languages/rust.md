@@ -39,11 +39,10 @@
 
 - Rust checks must use stock stable rustfmt and Clippy. A new convention
   must have a stock check unless this fragment states why it stays unchecked.
-- Authors must run moon commands from the repo root:
-  `moon run <project>:format`, `moon run <project>:lint` and
-  `moon run <project>:build`, plus `moon run <project>:test` and
-  `moon run <project>:integration` where those tasks exist. Tools must
-  inherit only `format`, `lint` and `build`, with no `test` task.
+- Authors must run affected projects' `moon run <project>:format` and
+  `moon run <project>:lint` from the repo root, and tests the change adds or
+  edits by name, following [contribution.md](../core/contribution.md#ci).
+  Tools must inherit only `format`, `lint` and `build`, with no `test` task.
 - The shared `format`, `lint` and `build` tasks in `.moon/tasks/rust.yml`,
   `test` in `rust-test.yml` and `integration` in `rust-integration.yml` take
   the `src/**/*` and `Cargo.toml` of every `dependsOn` crate through the
