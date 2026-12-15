@@ -5,7 +5,7 @@ use crate::knowledge::helpers::change as change_knowledge;
 
 use crate::helpers::{Server, create_space, list_page, namespace_space_path, request, request_key};
 
-pub const BODY_LIMIT: usize = 6 * 1024 * 1024 + 12 * (200 + 200 + 500 + 200) + 6 + 1024;
+pub const BODY_LIMIT: usize = 12 * 50_000 + 12 * (200 + 200 + 120 + 200) + 6 + 1024;
 
 pub fn knowledge_path() -> String {
     format!("{}/knowledge", namespace_space_path("team"))

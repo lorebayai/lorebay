@@ -541,6 +541,14 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
     assert_eq!(tool["name"], name);
     assert!(!tool["description"].as_str().unwrap().is_empty());
     assert_eq!(tool["inputSchema"]["type"], "object");
+    let properties = &tool["inputSchema"]["properties"];
+    if matches!(name, "create_request" | "revise_request") {
+        assert_eq!(properties["summary"]["maxLength"], 120);
+        assert_eq!(properties["content"]["maxLength"], 50_000);
+    }
+    if name == "add_checkpoint" {
+        assert_eq!(properties["body"]["maxLength"], 20_000);
+    }
     assert_eq!(tool["inputSchema"]["additionalProperties"], false);
     assert_eq!(
         tool["inputSchema"]["properties"]["idempotency_key"].is_null(),

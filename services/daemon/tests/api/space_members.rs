@@ -340,27 +340,61 @@ async fn add_space_member_fails_when_caller_is_contributor() {
 }
 
 #[tokio::test]
-async fn add_space_member_fails_when_role_is_admin() {
+async fn add_space_member_accepts_roles_allowed_for_lead() {
     let (server, owner) = setup().await;
-    let refused = (StatusCode::FORBIDDEN, "access.role_not_allowed");
-    let failed = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
-    for (role, (status, code)) in [
-        ("admin", refused),
-        ("owner", refused),
-        ("invalid", failed),
-        ("", failed),
+    for (name, role) in [("bob", "admin"), ("carol", "owner")] {
+        idempotency::replay(
+            &server,
+            &owner,
+            (Method::POST, &members_path()),
+            (json!({"person":name,"role":role}), None),
+            StatusCode::CREATED,
+        )
+        .await;
+        assert_target_role(&server, &owner, name, role).await;
+    }
+    let bob = login(&server, "bob").await;
+    for (role, status, code) in [
+        ("owner", StatusCode::FORBIDDEN, "access.role_not_allowed"),
+        (
+            "invalid",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+        ("", StatusCode::UNPROCESSABLE_ENTITY, "validation.failed"),
     ] {
         assert_problem(
-            mutation(&server, &owner, Method::POST, "bob", role).await,
+            mutation(&server, &bob, Method::POST, "dave", role).await,
             status,
             code,
         )
         .await;
     }
-    assert_eq!(
-        list(&server, &owner, &members_path()).await,
-        json!([{"type":"human", "username":"alice", "name":"alice", "role":"owner"}])
-    );
+    let (_, committed) = idempotency::replay(
+        &server,
+        &bob,
+        (Method::POST, &members_path()),
+        (json!({"person":"dave","role":"admin"}), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    for key in [uuid::Uuid::now_v7().to_string(), committed] {
+        for _ in 0..2 {
+            assert_problem(
+                idempotency::send(
+                    &server,
+                    &bob,
+                    (Method::POST, &members_path(), &key),
+                    json!({"person":"unknown","role":"owner"}),
+                )
+                .await,
+                StatusCode::FORBIDDEN,
+                "access.role_not_allowed",
+            )
+            .await;
+        }
+    }
+    assert_target_role(&server, &owner, "dave", "admin").await;
     server.stop().await;
 }
 
@@ -494,7 +528,7 @@ async fn assert_admin_carol_management(server: &Server, owner: &Value, bob: &Val
 }
 
 #[tokio::test]
-async fn change_space_member_role_fails_when_admin_changes_another_admin() {
+async fn change_space_member_role_allows_admin_to_manage_non_owners() {
     let (server, owner) = setup().await;
     let bob = login(&server, "bob").await;
     for username in ["bob", "carol", "dave"] {
@@ -503,34 +537,52 @@ async fn change_space_member_role_fails_when_admin_changes_another_admin() {
     for username in ["bob", "carol"] {
         change(&server, &owner, username, "admin").await;
     }
-    for (username, role) in [
-        ("carol", "viewer"),
-        ("bob", "contributor"),
-        ("dave", "admin"),
-        ("dave", "owner"),
-        ("alice", "viewer"),
-    ] {
+    for (username, role) in [("dave", "admin"), ("carol", "viewer")] {
+        change(&server, &bob, username, role).await;
+        assert_target_role(&server, &owner, username, role).await;
+    }
+    for (username, role) in [("dave", "owner"), ("alice", "viewer"), ("alice", "owner")] {
         assert_problem(
             mutation(&server, &bob, Method::PATCH, username, role).await,
             StatusCode::FORBIDDEN,
             "access.role_not_allowed",
         )
         .await;
+        idempotency::replay(
+            &server,
+            &bob,
+            (Method::PATCH, &format!("{}/{username}", members_path())),
+            (json!({"role":role}), None),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
     }
-    assert_problem(
+    assert_target_role(&server, &owner, "alice", "owner").await;
+    assert_target_role(&server, &owner, "dave", "admin").await;
+    change(&server, &bob, "bob", "contributor").await;
+    assert_target_role(&server, &owner, "bob", "contributor").await;
+    change(&server, &owner, "bob", "admin").await;
+    let problem = assert_problem(
         mutation(&server, &owner, Method::PATCH, "alice", "admin").await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
+        StatusCode::CONFLICT,
+        "space.last_owner",
+    )
+    .await;
+    assert_eq!(problem["detail"], "Make someone else Owner first.");
+    assert_eq!(problem["exit_code"], 1);
+    idempotency::replay(
+        &server,
+        &owner,
+        (Method::PATCH, &format!("{}/alice", members_path())),
+        (json!({"role":"admin"}), None),
+        StatusCode::CONFLICT,
     )
     .await;
     assert_target_role(&server, &owner, "alice", "owner").await;
-    assert_target_role(&server, &owner, "bob", "admin").await;
-    assert_target_role(&server, &owner, "carol", "admin").await;
-    assert_target_role(&server, &owner, "dave", "contributor").await;
-    change(&server, &owner, "carol", "viewer").await;
-    assert_target_role(&server, &owner, "carol", "viewer").await;
     change(&server, &owner, "bob", "owner").await;
-    assert_target_role(&server, &owner, "bob", "owner").await;
+    change(&server, &bob, "alice", "admin").await;
+    assert_target_role(&server, &bob, "alice", "admin").await;
+    assert_target_role(&server, &bob, "bob", "owner").await;
     server.stop().await;
 }
 
@@ -645,39 +697,72 @@ async fn remove_space_member_fails_when_caller_is_agent() {
 #[tokio::test]
 async fn remove_space_member_fails_when_target_is_owner() {
     let (server, owner) = setup().await;
-    assert_problem(
+    let problem = assert_problem(
         mutation(&server, &owner, Method::DELETE, "alice", "").await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
+        StatusCode::CONFLICT,
+        "space.last_owner",
+    )
+    .await;
+    assert_eq!(problem["detail"], "Make someone else Owner first.");
+    assert_eq!(problem["exit_code"], 1);
+    idempotency::replay(
+        &server,
+        &owner,
+        (Method::DELETE, &format!("{}/alice", members_path())),
+        (Value::Null, None),
+        StatusCode::CONFLICT,
     )
     .await;
     assert_role(&server, &owner, "owner").await;
     assert_target_role(&server, &owner, "alice", "owner").await;
+    add(&server, &owner, "bob", "contributor").await;
+    change(&server, &owner, "bob", "owner").await;
+    assert_eq!(
+        mutation(&server, &owner, Method::DELETE, "bob", "")
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_hidden_space(&server, &login(&server, "bob").await).await;
     server.stop().await;
 }
 
 #[tokio::test]
-async fn remove_space_member_fails_when_admin_removes_admin() {
+async fn remove_space_member_allows_admin_to_remove_non_owners() {
     let (server, owner) = setup().await;
     let bob = login(&server, "bob").await;
     for username in ["bob", "carol"] {
         add(&server, &owner, username, "contributor").await;
         change(&server, &owner, username, "admin").await;
     }
-    for username in ["bob", "carol", "alice"] {
-        assert_problem(
-            mutation(&server, &bob, Method::DELETE, username, "").await,
-            StatusCode::FORBIDDEN,
-            "access.role_not_allowed",
-        )
-        .await;
-    }
-    assert_target_role(&server, &owner, "bob", "admin").await;
-    assert_target_role(&server, &owner, "carol", "admin").await;
+    assert_problem(
+        mutation(&server, &bob, Method::DELETE, "alice", "").await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    idempotency::replay(
+        &server,
+        &bob,
+        (Method::DELETE, &format!("{}/alice", members_path())),
+        (Value::Null, None),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
     assert_target_role(&server, &owner, "alice", "owner").await;
-    let response = mutation(&server, &owner, Method::DELETE, "carol", "").await;
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert_hidden_space(&server, &login(&server, "carol").await).await;
+    for username in ["carol", "bob"] {
+        assert_eq!(
+            mutation(&server, &bob, Method::DELETE, username, "")
+                .await
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_hidden_space(&server, &login(&server, username).await).await;
+    }
+    assert_eq!(
+        list(&server, &owner, &members_path()).await,
+        json!([{"type":"human","username":"alice","name":"alice","role":"owner"}])
+    );
     server.stop().await;
 }
 

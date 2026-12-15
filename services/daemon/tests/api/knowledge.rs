@@ -699,7 +699,7 @@ async fn create_knowledge_entry_fails_when_name_breaks_naming_rules() {
     }
     for body in [
         json!({"path":"a".repeat(201),"summary":"Summary","content":"Content"}),
-        json!({"path":"Guide","summary":"s".repeat(501),"content":"Content"}),
+        json!({"path":"Guide","summary":"s".repeat(121),"content":"Content"}),
         json!({"path":"Guide","summary":"","content":"Content"}),
         json!({"path":"Guide","summary":"Summary","content":""}),
     ] {
@@ -762,7 +762,7 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
     let body = format!(
         "{{\"path\":\"{}\",\"summary\":\"{}\",\"content\":\"{}\"}}",
         "\\ud83d\\ude80".repeat(200),
-        "\\ud83d\\ude80".repeat(500),
+        "\\ud83d\\ude80".repeat(120),
         "\\u0061".repeat(CONTENT_LIMIT)
     );
     let body = padded_body(body, ENTRY_BODY_LIMIT);
@@ -770,7 +770,7 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
     let created = helpers::body(response, StatusCode::CREATED).await;
     let path = by_key(&knowledge_key(1));
     assert_eq!(created["path"], "\u{1f680}".repeat(200));
-    assert_eq!(created["summary"], "\u{1f680}".repeat(500));
+    assert_eq!(created["summary"], "\u{1f680}".repeat(120));
     assert_eq!(created["content"], "a".repeat(CONTENT_LIMIT));
     assert_eq!(read(&server, &owner, &path).await, created);
     let body = format!(
@@ -783,9 +783,9 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
     assert_eq!(read(&server, &owner, &path).await, changed);
     let clean = format!("{}—", "b".repeat(1024));
     let block = format!("{clean}<!-<!--x-->- y -->");
-    let non_ascii = format!("{}a", "\u{754C}".repeat(CONTENT_LIMIT / 3));
-    let copies = CONTENT_LIMIT / block.len();
-    let padding = "b".repeat(CONTENT_LIMIT % block.len());
+    let non_ascii = format!("{}a", "\u{754C}".repeat(CONTENT_LIMIT - 1));
+    let copies = CONTENT_LIMIT / block.chars().count();
+    let padding = "b".repeat(CONTENT_LIMIT % block.chars().count());
     for (input, expected, comments) in [
         (non_ascii.clone(), non_ascii, 0),
         (
@@ -794,7 +794,7 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
             copies * 2,
         ),
     ] {
-        assert_eq!(input.len(), CONTENT_LIMIT);
+        assert_eq!(input.chars().count(), CONTENT_LIMIT);
         let mut changed = change(&server, &owner, &path, json!({"content":input})).await;
         assert_eq!(changed["content"], expected);
         assert_eq!(
@@ -806,64 +806,48 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
         );
         assert_eq!(read(&server, &owner, &path).await, changed);
     }
+    assert_knowledge_text_limits(&server, &owner).await;
 }
 
 #[tokio::test]
 async fn create_knowledge_entry_fails_when_content_exceeds_size_limit() {
     let (server, owner) = setup().await;
-    for content in [
-        "a".repeat(CONTENT_LIMIT + 1),
-        "\u{00e9}".repeat(CONTENT_LIMIT / 2 + 1),
-    ] {
-        assert_problem(
-            request(
-                &server,
-                &owner,
-                Method::POST,
-                &knowledge_path(),
-                json!({"path":"Guide","summary":"Summary","content":content}),
-            )
-            .await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-    }
     seed(&server, &owner, "Guide").await;
-    for (method, path) in [
-        (Method::POST, knowledge_path()),
-        (Method::PATCH, by_key(&knowledge_key(1))),
-    ] {
-        let body = padded_body(
-            json!({"path":"Guide","summary":"Summary","content":"a".repeat(CONTENT_LIMIT)})
-                .to_string(),
-            ENTRY_BODY_LIMIT + 1,
-        );
-        assert_problem(
-            raw(&server, &owner, method, &path, body).await,
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "validation.payload_too_large",
-        )
-        .await;
+    let original = read(&server, &owner, &by_key(&knowledge_key(1))).await;
+    for (extra, field, detail) in text_refusals() {
+        for (method, path) in [
+            (Method::POST, knowledge_path()),
+            (Method::PATCH, by_key(&knowledge_key(1))),
+        ] {
+            let mut input = json!({"summary":"Summary","content":"Body"});
+            if method == Method::POST {
+                input["path"] = json!("Unused");
+            } else {
+                input["version"] = json!(1);
+            }
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let problem = assert_problem(
+                request(&server, &owner, method, &path, input).await,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "validation.failed",
+            )
+            .await;
+            assert_eq!(
+                problem["errors"][0],
+                json!({"field":field,"code":"invalid","detail":detail})
+            );
+        }
     }
-    let body = padded_body(json!({"name":"Space"}).to_string(), CONTENT_LIMIT + 1);
-    assert_problem(
-        raw(
-            &server,
-            &owner,
-            Method::POST,
-            &namespace_path("/spaces"),
-            body,
-        )
-        .await,
-        StatusCode::PAYLOAD_TOO_LARGE,
-        "validation.payload_too_large",
-    )
-    .await;
     assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await["version"],
-        1
+        read(&server, &owner, &by_key(&knowledge_key(1))).await,
+        original
     );
+    let entries = list(&server, &owner, &knowledge_path()).await;
+    assert_eq!(entries.as_array().unwrap().len(), 1);
+    assert_knowledge_body_cap(&server, &owner).await;
 }
 
 #[tokio::test]
@@ -1559,4 +1543,68 @@ async fn assert_keyed_knowledge_writes(server: &Server, owner: &Value) {
         "access.role_not_allowed",
     )
     .await;
+}
+
+async fn assert_knowledge_text_limits(server: &Server, owner: &Value) {
+    for (ch, replacement) in [("a", "b"), ("🚀", "é")] {
+        let name = format!("Guide-{ch}");
+        let content = ch.repeat(CONTENT_LIMIT);
+        let created = create(server, owner, &name, ch, &content).await;
+        assert_eq!(created["summary"], ch);
+        assert_eq!(created["content"], content);
+        let path = by_key(created["key"].as_str().unwrap());
+        assert_eq!(read(server, owner, &path).await, created);
+        let summary = ch.repeat(120);
+        let content = format!("{replacement}{}", ch.repeat(CONTENT_LIMIT - 1));
+        let changed = change(
+            server,
+            owner,
+            &path,
+            json!({"summary":summary,"content":content}),
+        )
+        .await;
+        assert_eq!(changed["summary"], summary);
+        assert_eq!(changed["content"], content);
+        assert_eq!(read(server, owner, &path).await, changed);
+    }
+}
+
+async fn assert_knowledge_body_cap(server: &Server, owner: &Value) {
+    for (method, path) in [
+        (Method::POST, knowledge_path()),
+        (Method::PATCH, by_key(&knowledge_key(1))),
+    ] {
+        let body = padded_body(
+            json!({"path":"Guide","summary":"Summary","content":"a".repeat(CONTENT_LIMIT)})
+                .to_string(),
+            ENTRY_BODY_LIMIT + 1,
+        );
+        assert_problem(
+            raw(server, owner, method, &path, body).await,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "validation.payload_too_large",
+        )
+        .await;
+    }
+    let body = padded_body(
+        json!({"name":"Space"}).to_string(),
+        lorebay_http::DEFAULT_BODY_LIMIT + 1,
+    );
+    assert_problem(
+        raw(
+            server,
+            owner,
+            Method::POST,
+            &namespace_path("/spaces"),
+            body,
+        )
+        .await,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "validation.payload_too_large",
+    )
+    .await;
+    assert_eq!(
+        read(server, owner, &by_key(&knowledge_key(1))).await["version"],
+        1
+    );
 }

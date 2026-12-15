@@ -212,7 +212,7 @@ fn checkpoint() -> TableCreateStatement {
             "space_checkpoint_body_check",
             Expr::col(SpaceCheckpoint::Body)
                 .is_null()
-                .or(length(SpaceCheckpoint::Body).lte(10000)),
+                .or(length(SpaceCheckpoint::Body).lte(20000)),
         ))
         .check((
             "space_checkpoint_chapter_check",

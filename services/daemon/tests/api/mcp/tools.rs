@@ -610,15 +610,26 @@ async fn call_add_checkpoint_returns_task_title() {
         )
         .await;
         assert_eq!(before.get("latest_checkpoint"), Some(&Value::Null));
+        let body = if version == NEWEST_VERSION {
+            "x".repeat(20_000)
+        } else {
+            "🚀".repeat(20_000)
+        };
         let result = call_version(
             &server,
             &peer,
             "add_checkpoint",
-            json!({"task_id":created["task_id"], "headline":"Work recorded","body":"Different body","steps":{"done":2,"of":4}}),
+            json!({"task_id":created["task_id"], "headline":"Work recorded","body":body,"steps":{"done":2,"of":4}}),
             version,
         )
         .await;
-        assert_mcp_checkpoint(&server, (&person, &peer), &created, (&result, &author_id)).await;
+        assert_mcp_checkpoint(
+            &server,
+            (&person, &peer),
+            &created,
+            (&result, &author_id, &body),
+        )
+        .await;
     }
     server.stop().await;
 }
@@ -627,7 +638,7 @@ async fn assert_mcp_checkpoint(
     server: &Server,
     (person, peer): (&Value, &Value),
     created: &Value,
-    (result, author_id): (&Value, &str),
+    (result, author_id, body): (&Value, &str, &str),
 ) {
     assert_eq!(result["title"], created["task_title"]);
     assert_eq!(result["outcome"], "done");
@@ -638,7 +649,7 @@ async fn assert_mcp_checkpoint(
         json!({"id":author_id,"name":"Other agent in same party"})
     );
     assert_eq!(result["checkpoint"]["headline"], "Work recorded");
-    assert_eq!(result["checkpoint"]["body"], "Different body");
+    assert_eq!(result["checkpoint"]["body"], body);
     assert_eq!(result["checkpoint"]["steps"], json!({"done":2,"of":4}));
     assert_eq!(result["checkpoint"]["chapter"], 2);
     assert!(result["checkpoint"]["at"].as_i64().unwrap() > 0);
@@ -693,7 +704,12 @@ async fn call_add_checkpoint_fails_when_content_is_invalid() {
         (json!({"body":"x"}), "headline", "required"),
         (json!({"headline":"Line 1\nLine 2"}), "headline", "invalid"),
         (
-            json!({"headline":"Valid","body":"x".repeat(10_001)}),
+            json!({"headline":"Valid","body":"🚀".repeat(20_001)}),
+            "body",
+            "too_long",
+        ),
+        (
+            json!({"headline":"Valid","body":"x".repeat(20_001)}),
             "body",
             "too_long",
         ),
@@ -726,10 +742,7 @@ async fn call_add_checkpoint_fails_when_content_is_invalid() {
         let mut arguments = body;
         arguments["task_id"] = task["task_id"].clone();
         let error = call_error(&server, &agent, "add_checkpoint", arguments).await;
-        assert_eq!(error["code"], "validation.failed");
-        assert_eq!(error["errors"].as_array().unwrap().len(), 1);
-        assert_eq!(error["errors"][0]["field"], field);
-        assert_eq!(error["errors"][0]["code"], code);
+        assert_checkpoint_refusal(&problem, &error, field, code);
     }
     assert_checkpoint_argument_errors(&server, &agent, &task).await;
     assert_eq!(
@@ -1467,4 +1480,18 @@ async fn assert_create_idempotency_and_org_visibility(
             .len(),
         before_count + 1
     );
+}
+
+fn assert_checkpoint_refusal(problem: &Value, error: &Value, field: &str, code: &str) {
+    assert_eq!(error["code"], "validation.failed");
+    assert_eq!(error["errors"].as_array().unwrap().len(), 1);
+    assert_eq!(error["errors"][0]["field"], field);
+    assert_eq!(error["errors"][0]["code"], code);
+    if field == "body" {
+        let detail =
+            "T-1's checkpoint is 20,001 characters; the limit is 20,000. Store the rest as a file.";
+        assert_eq!(problem["errors"][0]["detail"], detail);
+        assert_eq!(error["errors"][0]["detail"], detail);
+        assert_eq!(error["detail"], detail);
+    }
 }

@@ -23,10 +23,7 @@ use serde_json::{Value, to_value};
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use lorebay_core::{
-    Caller, FileStreams, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS,
-    LibraryState, request_arrivals,
-};
+use lorebay_core::{Caller, FileStreams, INLINE_STORE_LIMIT, LibraryState, request_arrivals};
 use lorebay_problem::InvalidField;
 use lorebay_types::Released;
 
@@ -39,9 +36,8 @@ pub use mcp_tool::*;
 pub use routes::*;
 pub use state::*;
 
-const MCP_ENVELOPE_MAX_BYTES: usize = 4096;
-const MCP_REQUEST_BODY_MAX_BYTES: usize =
-    KNOWLEDGE_FIELDS_MAX_JSON_BYTES + KNOWLEDGE_NAME_MAX_CHARACTERS * 12 + MCP_ENVELOPE_MAX_BYTES;
+// Inline UTF-8 uploads escape to six bytes per byte; file starts allow 64 KiB of metadata.
+const MCP_REQUEST_BODY_MAX_BYTES: usize = INLINE_STORE_LIMIT as usize * 6 + 64 * 1024;
 const PROTOCOL_VERSION_HEADER: &str = "mcp-protocol-version";
 const SUPPORTED_VERSIONS: &[ProtocolVersion] = &[
     ProtocolVersion::V_2025_03_26,

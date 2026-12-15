@@ -3,10 +3,10 @@ use thiserror::Error;
 use super::key::{ItemRef, KeyKind, is_key_shaped};
 
 pub const KNOWLEDGE_NAME_MAX_CHARACTERS: usize = 200;
-pub const KNOWLEDGE_SUMMARY_MAX_CHARACTERS: usize = 500;
-pub const KNOWLEDGE_CONTENT_MAX_BYTES: usize = 1024 * 1024;
+pub const KNOWLEDGE_SUMMARY_MAX_CHARACTERS: usize = 120;
+pub const KNOWLEDGE_CONTENT_MAX_CHARACTERS: usize = 50_000;
 /// Maximum JSON string payload for content, path and summary, excluding their enclosing object.
-pub const KNOWLEDGE_FIELDS_MAX_JSON_BYTES: usize = KNOWLEDGE_CONTENT_MAX_BYTES * 6
+pub const KNOWLEDGE_FIELDS_MAX_JSON_BYTES: usize = KNOWLEDGE_CONTENT_MAX_CHARACTERS * 12
     + (2 * KNOWLEDGE_NAME_MAX_CHARACTERS + KNOWLEDGE_SUMMARY_MAX_CHARACTERS) * 12
     + 6;
 
@@ -33,10 +33,12 @@ pub enum KnowledgeInputError {
     PathChange,
     #[error("Choose an existing content version to roll back to.")]
     RollbackVersion,
-    #[error("Must be at most {1} UTF-8 bytes.")]
-    TooManyBytes(&'static str, usize),
-    #[error("Must be at most {1} characters.")]
-    TooManyCharacters(&'static str, usize),
+    #[error("The {} is {} characters; the limit is {}.", if *field == "content" { "body" } else { field }, super::format_count(*actual), super::format_count(*limit))]
+    TooManyCharacters {
+        field: &'static str,
+        actual: usize,
+        limit: usize,
+    },
     #[error("Provide a positive version.")]
     Version,
 }
@@ -45,10 +47,9 @@ impl KnowledgeInputError {
     pub const fn field(&self) -> &'static str {
         match self {
             Self::DisplayName => "name",
-            Self::Empty(field)
-            | Self::NulByte(field)
-            | Self::TooManyBytes(field, _)
-            | Self::TooManyCharacters(field, _) => field,
+            Self::Empty(field) | Self::NulByte(field) | Self::TooManyCharacters { field, .. } => {
+                field
+            }
             Self::InvalidTarget => "target",
             Self::KeyShapedName | Self::Name | Self::PathChange => "path",
             Self::NoChanges => "body",
@@ -221,8 +222,13 @@ fn validate_characters(
     if value.is_empty() {
         return Err(KnowledgeInputError::Empty(field));
     }
-    if value.chars().count() > maximum {
-        return Err(KnowledgeInputError::TooManyCharacters(field, maximum));
+    let actual = value.chars().count();
+    if actual > maximum {
+        return Err(KnowledgeInputError::TooManyCharacters {
+            field,
+            actual,
+            limit: maximum,
+        });
     }
     Ok(())
 }
@@ -237,15 +243,7 @@ fn validate_summary(summary: &str) -> Result<(), KnowledgeInputError> {
 }
 
 fn validate_content(content: &str) -> Result<(), KnowledgeInputError> {
-    if content.is_empty() {
-        return Err(KnowledgeInputError::Empty("content"));
-    }
-    if content.len() > KNOWLEDGE_CONTENT_MAX_BYTES {
-        return Err(KnowledgeInputError::TooManyBytes(
-            "content",
-            KNOWLEDGE_CONTENT_MAX_BYTES,
-        ));
-    }
+    validate_characters("content", content, KNOWLEDGE_CONTENT_MAX_CHARACTERS)?;
     reject_nul_byte("content", content)
 }
 

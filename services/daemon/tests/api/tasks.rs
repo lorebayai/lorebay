@@ -358,7 +358,9 @@ async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
     let mut records = Vec::new();
     let cases = json!([
         {"input":{"headline":"שלום\u{200F}"},"headline":"שלום\u{200F}","body":null},
-        {"input":{"headline":format!("Found #K-999 sk-{}", "1234567890abcdefghijkl"),"body":format!("Body starts differently\nBearer {}", "abcdefghijklmnop"),"steps":{"done":2,"of":4}},"headline":"Found #K-999 [secret removed by Lorebay]","body":"Body starts differently\nBearer [secret removed by Lorebay]"}
+        {"input":{"headline":format!("Found #K-999 sk-{}", "1234567890abcdefghijkl"),"body":format!("Body starts differently\nBearer {}", "abcdefghijklmnop"),"steps":{"done":2,"of":4}},"headline":"Found #K-999 [secret removed by Lorebay]","body":"Body starts differently\nBearer [secret removed by Lorebay]"},
+        {"input":{"headline":"ASCII limit","body":"x".repeat(20_000)},"headline":"ASCII limit","body":"x".repeat(20_000)},
+        {"input":{"headline":"Unicode limit","body":"🚀".repeat(20_000)},"headline":"Unicode limit","body":"🚀".repeat(20_000)}
     ]);
     for (index, case) in cases.as_array().unwrap().iter().enumerate() {
         if index == 1 {
@@ -392,10 +394,9 @@ async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
         );
         records.push(record.clone());
     }
-    let overflow = format!("{}password=secret12", "a".repeat(178));
-    for headline in ["<!-- hidden -->", overflow.as_str()] {
+    {
         let refused = assert_problem(
-            checkpoint_request(&server, &agent, SPACE, id, headline).await,
+            checkpoint_request(&server, &agent, SPACE, id, "<!-- hidden -->").await,
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
         )
@@ -407,6 +408,7 @@ async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
             json!(records)
         );
     }
+    assert_checkpoint_headline_overflow(&server, &agent, id, &records).await;
     server.stop().await;
 }
 
@@ -532,12 +534,20 @@ async fn add_checkpoint_fails_when_task_belongs_to_another_party() {
     join_agent_in_space(&server, &bob, &bob_agent, server.space_id(), "Bob agent").await;
     for role in ["contributor", "admin"] {
         space_member(&server, &person, Method::PATCH, role).await;
-        assert_problem(
-            checkpoint_request(&server, &bob_agent, SPACE, id, "Forbidden").await,
+        let refused = assert_problem(
+            request(
+                &server,
+                &bob_agent,
+                Method::POST,
+                &format!("{}/{id}/checkpoints", tasks_path()),
+                json!({"headline":"Forbidden","body":"x".repeat(20_001)}),
+            )
+            .await,
             StatusCode::FORBIDDEN,
             "access.role_not_allowed",
         )
         .await;
+        assert!(!refused.to_string().contains("T-1"));
     }
     space_member(&server, &person, Method::DELETE, "").await;
     create_space(&server, &bob, "Bob only").await;
@@ -1159,4 +1169,40 @@ async fn assert_keyed_task_writes(server: &Server, person: &Value, agent: &Value
         "access.role_not_allowed",
     )
     .await;
+}
+
+async fn assert_checkpoint_headline_overflow(
+    server: &Server,
+    agent: &Value,
+    id: &str,
+    records: &[Value],
+) {
+    let overflow = format!("{}password=secret12", "a".repeat(178));
+    let refused = assert_problem(
+        checkpoint_request(server, agent, SPACE, id, &overflow).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(refused["errors"][0]["field"], "headline");
+    assert!(!refused.to_string().contains("secret12"));
+    let refused = assert_problem(
+        request(
+            server,
+            agent,
+            Method::POST,
+            &format!("{}/{id}/checkpoints", tasks_path()),
+            json!({"headline":"Body overflow","body":format!("{}password=secret12", "a".repeat(19_983))}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(
+        refused["errors"][0],
+        json!({"field":"body","code":"too_long","detail":"T-1's checkpoint is 20,019 characters; the limit is 20,000. Store the rest as a file."})
+    );
+    assert!(!refused.to_string().contains("secret12"));
+    assert_eq!(outline(server, agent, &task_key(1)).await, json!(records));
 }

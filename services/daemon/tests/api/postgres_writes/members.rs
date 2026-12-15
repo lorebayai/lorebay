@@ -142,7 +142,7 @@ async fn change_space_member_refuses_admin_write_when_owner_promotes_target() {
         &owner,
         Method::PATCH,
         &format!("{}/bob", members_path()),
-        json!({"role":"admin"}),
+        json!({"role":"owner"}),
     );
     wait(&server, 1).await;
     let demotion = send(
@@ -162,7 +162,7 @@ async fn change_space_member_refuses_admin_write_when_owner_promotes_target() {
         "access.role_not_allowed",
     )
     .await;
-    assert_target_role(&server, &owner, "bob", "admin").await;
+    assert_target_role(&server, &owner, "bob", "owner").await;
     server.stop().await;
 }
 

@@ -5,8 +5,8 @@ use crate::helpers::{
     Server, assert_problem, create_space, list_page, namespace_space_path, request,
 };
 
-pub const CONTENT_LIMIT: usize = 1024 * 1024;
-pub const ENTRY_BODY_LIMIT: usize = 6 * CONTENT_LIMIT + 12 * (200 + 200 + 500 + 200) + 6 + 1024;
+pub const CONTENT_LIMIT: usize = 50_000;
+pub const ENTRY_BODY_LIMIT: usize = 12 * CONTENT_LIMIT + 12 * (200 + 200 + 120 + 200) + 6 + 1024;
 
 pub fn knowledge_path() -> String {
     format!("{}/knowledge", namespace_space_path("team"))
@@ -217,4 +217,30 @@ pub async fn raw(
         .send()
         .await
         .unwrap()
+}
+
+pub fn text_refusals() -> Vec<(Value, &'static str, &'static str)> {
+    vec![
+        (json!({"summary":""}), "summary", "Must not be empty."),
+        (
+            json!({"summary":"s".repeat(121)}),
+            "summary",
+            "The summary is 121 characters; the limit is 120.",
+        ),
+        (
+            json!({"summary":"🚀".repeat(121)}),
+            "summary",
+            "The summary is 121 characters; the limit is 120.",
+        ),
+        (
+            json!({"content":"a".repeat(CONTENT_LIMIT + 1)}),
+            "content",
+            "The body is 50,001 characters; the limit is 50,000.",
+        ),
+        (
+            json!({"content":"🚀".repeat(CONTENT_LIMIT + 1)}),
+            "content",
+            "The body is 50,001 characters; the limit is 50,000.",
+        ),
+    ]
 }

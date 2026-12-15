@@ -220,3 +220,15 @@ pub fn validate_agent_session_key(session: Option<&str>) -> Result<(), CallerErr
     }
     Ok(())
 }
+
+pub(super) fn format_count(count: usize) -> String {
+    let digits = count.to_string();
+    let mut formatted = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index != 0 && (digits.len() - index).is_multiple_of(3) {
+            formatted.push(',');
+        }
+        formatted.push(digit);
+    }
+    formatted
+}

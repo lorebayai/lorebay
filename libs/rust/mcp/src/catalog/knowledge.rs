@@ -1,5 +1,5 @@
 use lorebay_core::{
-    KEYWORD_MAX_CHARACTERS, KNOWLEDGE_CONTENT_MAX_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS,
+    KEYWORD_MAX_CHARACTERS, KNOWLEDGE_CONTENT_MAX_CHARACTERS, KNOWLEDGE_NAME_MAX_CHARACTERS,
     KNOWLEDGE_SUMMARY_MAX_CHARACTERS, PersonRequestStatus,
 };
 use rmcp::model::{MetaObject, Tool};
@@ -35,15 +35,15 @@ pub(super) fn get_knowledge() -> (ToolName, Tool) {
 pub(super) fn create_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::CreatePersonRequest,
-        "Request a Knowledge change using task_id, not a space ID or task key. action create requires path, summary and content. action change requires exactly one of target_path or target_entry_id and at least one replacement path, name, summary or content. action delete requires exactly one target and no replacement fields. Content is nonempty Markdown, at most 1048576 UTF-8 bytes. Only your party's tasks accept submissions, including finished tasks. Set wait=true from your working task to wait for its decision. Only the holder submits from a held task. Returns the pending request and task title; Knowledge changes only after a person approves it.",
+        "Request a Knowledge change using task_id, not a space ID or task key. action create requires path, summary and content. action change requires exactly one of target_path or target_entry_id and at least one replacement path, name, summary or content. action delete requires exactly one target and no replacement fields. Content is nonempty Markdown, at most 50,000 characters. Only your party's tasks accept submissions, including finished tasks. Set wait=true from your working task to wait for its decision. Only the holder submits from a held task. Returns the pending request and task title; Knowledge changes only after a person approves it.",
         json!({
             "task_id":{"type":"string"},
             "wait":{"type":"boolean", "default":false},
             "action":{"type":"string", "enum":["change", "create", "delete"]},
             "target_path":path(), "target_entry_id":entry_id(), "name":display_name(), "path":path(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
-            "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_BYTES,
-                "description":"Nonempty Markdown, at most 1048576 UTF-8 bytes."}
+            "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_CHARACTERS,
+                "description":"Nonempty Markdown, at most 50,000 characters."}
         }),
         &["task_id", "action"],
         false,
@@ -80,7 +80,7 @@ pub(super) fn revise_person_request() -> (ToolName, Tool) {
         "Revise one pending child of your party's request by request_id and proposal_id. Replace any provided path, name, summary or content; omit replacement fields to refresh its target version and name. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept.",
         json!({"request_id":request_id(), "proposal_id": {"type":"string","format":"uuid","description":"The child proposal ID returned by create_request or get_request."}, "name":display_name(), "path":path(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
-            "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_BYTES}}),
+            "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_CHARACTERS}}),
         &["request_id", "proposal_id"],
         false,
     ))

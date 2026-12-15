@@ -34,6 +34,8 @@ pub enum SpaceMemberError {
     Internal(#[from] anyhow::Error),
     #[error("Invalid cursor")]
     InvalidCursor,
+    #[error("Make someone else Owner first.")]
+    LastOwner,
     #[error("Space member not found")]
     NotFound,
     #[error("User not found")]
@@ -165,6 +167,18 @@ pub async fn list_space_members_by_kind(
         .await
 }
 
+/// Only Owners may grant Owner; space leads may grant every other role.
+pub fn check_space_member_add_role(
+    caller_role: SpaceRole,
+    role: SpaceRole,
+) -> Result<(), SpaceAccessError> {
+    match caller_role {
+        SpaceRole::Owner => Ok(()),
+        SpaceRole::Admin if role != SpaceRole::Owner => Ok(()),
+        _ => Err(SpaceAccessError::PermissionRequired),
+    }
+}
+
 pub async fn add_space_member(
     state: &LibraryState,
     caller: &Caller,
@@ -198,9 +212,7 @@ pub async fn add_space_member_in(
     // Removal locks the person before deleting member rows, so locking the person first avoids deadlock.
     let target = lock_member_person(write.transaction(), caller, person).await?;
     let authorized = check_locked_space(write.transaction(), caller, slug).await?;
-    if !matches!(role, SpaceRole::Contributor | SpaceRole::Viewer) {
-        return Err(SpaceAccessError::PermissionRequired.into());
-    }
+    check_space_member_add_role(authorized.role, role)?;
     let account = target.ok_or(SpaceMemberError::UserNotFound)?;
     let username = account.username.as_str();
     let person_id = account.id;
@@ -499,9 +511,7 @@ async fn mutation_target(
     let target_role = SpaceRole::try_from(target.role.as_str())
         .map_err(|error| DbErr::Type(error.to_string()))?;
     let owner_change = target_role == SpaceRole::Owner || role == Some(SpaceRole::Owner);
-    if authorized.role != SpaceRole::Owner
-        && (owner_change || target_role == SpaceRole::Admin || role == Some(SpaceRole::Admin))
-    {
+    if authorized.role != SpaceRole::Owner && owner_change {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
     if target_role == SpaceRole::Owner && role != Some(SpaceRole::Owner) {
@@ -514,7 +524,7 @@ async fn mutation_target(
             .filter(|member| member.role == "owner")
             .count();
         if owners <= 1 {
-            return Err(SpaceAccessError::PermissionRequired.into());
+            return Err(SpaceMemberError::LastOwner);
         }
     }
     Ok((target, account.name))

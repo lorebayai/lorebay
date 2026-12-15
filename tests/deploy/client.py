@@ -233,8 +233,8 @@ def body_cap():
     )
     prefix = f'{{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{{{meta}'.encode()
     suffix = b"}}"
-    exact = prefix + b" " * (6306358 - len(prefix) - len(suffix)) + suffix
-    require(len(exact) == 6306358, "Unexpected exact MCP payload length")
+    exact = prefix + b" " * (6356992 - len(prefix) - len(suffix)) + suffix
+    require(len(exact) == 6356992, "Unexpected exact MCP payload length")
     request = urllib.request.Request(
         CLIENTS.mcp, exact, {"Content-Type": "application/json"} | mcp_headers, method="POST",
     )

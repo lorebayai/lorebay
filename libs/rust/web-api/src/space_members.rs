@@ -5,8 +5,8 @@ use axum::{Json, Router};
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{
     SpaceMember, SpaceMemberKind, SpaceRole, add_space_member_in, change_space_member_role_in,
-    list_space_members_by_kind, read_space_member, remove_space_member_in,
-    resolve_tenant_person_id,
+    check_space_member_add_role, list_space_members_by_kind, read_space_member,
+    remove_space_member_in, resolve_tenant_person_id,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_http::{Page, PageQuery};
@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
-use crate::idempotency::{keyed_write, resolve_write_space};
+use crate::idempotency::{keyed_write, resolve_write_space, resolve_write_space_with_role};
 use crate::pagination::page_options;
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
@@ -189,13 +189,13 @@ pub(crate) async fn add<S: WebApiState>(
     let role = parse_role(&request.role)?;
     let operation = WriteOperation::AddMember;
     let space = if key.is_some() {
-        resolve_write_space(state.library(), &caller, &path.space, operation).await?
+        let space =
+            resolve_write_space_with_role(state.library(), &caller, &path.space, operation).await?;
+        check_space_member_add_role(space.role, role)?;
+        space.id
     } else {
         path.space.clone()
     };
-    if key.is_some() && !matches!(role, SpaceRole::Contributor | SpaceRole::Viewer) {
-        return Err(lorebay_core::SpaceAccessError::PermissionRequired.into());
-    }
     let call = (
         "POST",
         MEMBERS_ROUTE,
@@ -264,6 +264,7 @@ pub(crate) async fn add<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.last_owner", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -346,6 +347,7 @@ pub(crate) async fn change<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.last_owner", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
