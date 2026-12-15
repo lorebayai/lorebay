@@ -881,7 +881,7 @@ impl Visit for ListenerAddress {
 }
 
 pub struct HostJob<F> {
-    pub key: &'static str,
+    pub key: String,
     pub role: ProcessRole,
     pub lease: i32,
     pub started: Mutex<Option<F>>,
@@ -892,7 +892,7 @@ where
     F: FnOnce(&JobContext) -> Result<()> + Send,
 {
     fn key(&self) -> &str {
-        self.key
+        &self.key
     }
     fn role(&self) -> ProcessRole {
         self.role
@@ -913,13 +913,13 @@ where
 }
 
 pub fn host_job(
-    key: &'static str,
+    key: impl Into<String>,
     role: ProcessRole,
     lease: i32,
     started: impl FnOnce(&JobContext) -> Result<()> + Send + 'static,
 ) -> Arc<dyn Job> {
     Arc::new(HostJob {
-        key,
+        key: key.into(),
         role,
         lease,
         started: Mutex::new(Some(started)),

@@ -8,11 +8,11 @@ use aws_sdk_s3::types::{ObjectLockEnabled, ObjectLockRetentionMode};
 use bytes::{Bytes, BytesMut};
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use typed_builder::TypedBuilder;
 
 use super::{client, reader};
-use crate::{JOURNAL_ENTRY_MAX_BYTES, JournalEntry, JournalPage, StorageError};
+use crate::{JOURNAL_ENTRY_MAX_BYTES, JOURNAL_TIMEOUT, JournalEntry, JournalPage, StorageError};
 
 const JOURNAL_PAGE_LIMIT: i32 = 32;
 const JOURNAL_WRITE_ATTEMPTS: u32 = 3;
@@ -67,11 +67,12 @@ pub(super) async fn check_lock(
         tracing::error!("`{JOURNAL_BUCKET_KEY}` is not set; no erasure journal is offered");
         return Ok(None);
     };
-    let config = match client
-        .get_object_lock_configuration()
-        .bucket(bucket)
-        .send()
-        .await
+    let config = match timeout(
+        JOURNAL_TIMEOUT,
+        client.get_object_lock_configuration().bucket(bucket).send(),
+    )
+    .await
+    .map_err(|_| anyhow!("erasure journal Object Lock check timed out"))?
     {
         Ok(output) => output.object_lock_configuration,
         Err(error) => {
@@ -152,7 +153,10 @@ pub(super) async fn list(
         .max_keys(JOURNAL_PAGE_LIMIT)
         .set_key_marker((!state.key_marker.is_empty()).then(|| state.key_marker.clone()))
         .set_version_id_marker(state.version_id_marker.take());
-    let page = request.send().await.map_err(client::request_error)?;
+    let page = timeout(JOURNAL_TIMEOUT, request.send())
+        .await
+        .map_err(|_| anyhow!("erasure journal listing timed out"))?
+        .map_err(client::request_error)?;
     let mut entries = read_versions(client, bucket, after, &mut state, &page).await?;
     let cursor = if page.is_truncated().unwrap_or(false) {
         state.key_marker = page
@@ -208,20 +212,24 @@ async fn read_entry(
     name: &str,
     version_id: &str,
 ) -> Result<Bytes, StorageError> {
-    let mut stream = reader::read(
-        client,
-        bucket,
-        reader::ReadRequest {
-            location: name,
-            range: None,
-            max_bytes: JOURNAL_ENTRY_MAX_BYTES,
-            version_id: Some(version_id),
-        },
-    )
-    .await?;
-    let mut bytes = BytesMut::new();
-    while let Some(chunk) = stream.try_next().await? {
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes.freeze())
+    timeout(JOURNAL_TIMEOUT, async {
+        let mut stream = reader::read(
+            client,
+            bucket,
+            reader::ReadRequest {
+                location: name,
+                range: None,
+                max_bytes: JOURNAL_ENTRY_MAX_BYTES,
+                version_id: Some(version_id),
+            },
+        )
+        .await?;
+        let mut bytes = BytesMut::new();
+        while let Some(chunk) = stream.try_next().await? {
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes.freeze())
+    })
+    .await
+    .map_err(|_| anyhow!("erasure journal entry read timed out"))?
 }
