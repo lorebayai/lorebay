@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 
-import type { Capabilities, Surface } from "./api/discovery";
+import type { Capabilities } from "./api/discovery";
 import { isRouteId, routes, type HintKind } from "./routes";
 import { isReservedRoot } from "./routes/reserved";
 import type { WebAuth } from "./server/auth";
@@ -39,6 +39,16 @@ export interface HostRole {
   readonly id: string;
   readonly label: string;
   readonly description: string;
+  readonly surface?: string;
+}
+
+export function releasedRoles(
+  roles: readonly HostRole[],
+  released: ReadonlySet<string>,
+) {
+  return roles.filter(
+    ({ surface }) => surface === undefined || released.has(surface),
+  );
 }
 
 /** The two Core org roles in the order every host lists them. */
@@ -53,7 +63,7 @@ export const coreRoles: readonly HostRole[] = [
 
 /** The release gates and page scope available to host content. */
 export interface HostContext {
-  readonly surfaces: ReadonlySet<Surface>;
+  readonly surfaces: ReadonlySet<string>;
   readonly capabilities: Capabilities;
   readonly namespace: {
     readonly id: string;

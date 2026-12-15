@@ -1,7 +1,7 @@
 language: "typescript"
 layer: "automation"
 
-dependsOn: ["@lorebay/ui"]
+dependsOn: ["@lorebay/ui", "@lorebay/host-pages"]
 
 tasks:
   story-sweep:
@@ -17,5 +17,15 @@ tasks:
     command: "playwright install chromium"
     options:
       # It installs a browser outside the workspace, so there is nothing to cache.
+      cache: false
+      runInCI: false
+  host-pages:
+    toolchains: ["javascript", "node", "typescript"]
+    command: "playwright test --config host-pages.config.ts --project=host --workers=1"
+    deps: ["@lorebay/ui:tokens"]
+    inputs:
+      - project: "@lorebay/host-pages"
+        filter: ["src/**/*", "next.config.ts", "tsconfig.json"]
+    options:
       cache: false
       runInCI: false

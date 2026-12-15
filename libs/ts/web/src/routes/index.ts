@@ -1,4 +1,5 @@
 import type { Surface } from "../api/discovery";
+import type { HostRoute } from "../host";
 import { isReservedRoot } from "./reserved";
 
 /** Permissions Core's namespace read can grant. */
@@ -534,6 +535,32 @@ export type RouteId = keyof typeof sharedRoutes;
 
 export const routes: Readonly<Record<RouteId, RouteEntry>> = sharedRoutes;
 
+export type PageRouteEntry = Omit<RouteEntry, "surface" | "audience"> & {
+  surface?: string;
+  audience: Audience | { readonly permission: string };
+};
+export type PageRoutes = typeof routes &
+  Readonly<Record<string, PageRouteEntry | undefined>>;
+
+/** Builds page metadata without carrying handlers or host adapters to the browser. */
+export function createPageRoutes(hostRoutes: readonly HostRoute[]): PageRoutes {
+  const pages: Record<string, PageRouteEntry> = { ...routes };
+  for (const entry of hostRoutes) {
+    if ("handler" in entry) continue;
+    if (Object.hasOwn(pages, entry.id))
+      throw new Error(`Duplicate page route ${entry.id}.`);
+    Object.defineProperty(pages, entry.id, { value: entry, enumerable: true });
+  }
+  return Object.freeze(pages) as PageRoutes;
+}
+
+export function pageRoute(
+  id: string,
+  pages: PageRoutes = routes,
+): PageRouteEntry | undefined {
+  return Object.hasOwn(pages, id) ? pages[id] : undefined;
+}
+
 export function isRouteId(value: string): value is RouteId {
   return Object.hasOwn(routes, value);
 }
@@ -556,30 +583,53 @@ function parseSegment(segment: string): Segment {
   return { kind: "static", value: segment };
 }
 
-const patterns = new Map(
-  Object.keys(routes)
-    .filter(isRouteId)
-    .map((id) => [id, segments(routes[id].path).map(parseSegment)]),
-);
-
 const rank = { static: 0, param: 1, catch_all: 2, optional: 3 };
-const matchOrder = [...patterns].sort(([, a], [, b]) => {
-  for (const [index, segment] of a.entries()) {
-    const other = b[index];
-    if (!other) return 1;
-    const difference = rank[segment.kind] - rank[other.kind];
-    if (difference) return difference;
-  }
-  return a.length - b.length;
-});
+type Patterns = {
+  patterns: Map<string, Segment[]>;
+  order: [string, Segment[]][];
+};
+const patternCache = new WeakMap<PageRoutes, Patterns>();
+
+function compiled(pages: PageRoutes): Patterns {
+  const cached = patternCache.get(pages);
+  if (cached) return cached;
+  const patterns = new Map(
+    Object.entries(pages).flatMap(([id, entry]) =>
+      entry ? [[id, segments(entry.path).map(parseSegment)] as const] : [],
+    ),
+  );
+  const order = [...patterns].sort(([, a], [, b]) => {
+    for (const [index, segment] of a.entries()) {
+      const other = b[index];
+      if (!other) return 1;
+      const difference = rank[segment.kind] - rank[other.kind];
+      if (difference) return difference;
+    }
+    return a.length - b.length;
+  });
+  const result = { patterns, order };
+  patternCache.set(pages, result);
+  return result;
+}
 
 /** Encodes each path segment and throws if a required parameter is missing. */
 export function routePath(
   id: RouteId,
+  params?: Readonly<Record<string, string>>,
+): string;
+export function routePath(
+  id: string,
+  params: Readonly<Record<string, string>>,
+  pages: PageRoutes,
+): string;
+export function routePath(
+  id: string,
   params: Readonly<Record<string, string>> = {},
+  pages: PageRoutes = routes,
 ): string {
+  if (!pageRoute(id, pages)) throw new Error(`Unknown page route ${id}.`);
   const values: string[] = [];
-  for (const segment of patterns.get(id) ?? []) {
+  for (const segment of compiled(pages).patterns.get(id) ?? []) {
     if (segment.kind === "static") {
       values.push(segment.value);
       continue;
@@ -620,9 +670,16 @@ function matchParts(
 }
 
 /** Matches a package-relative pathname and returns decoded parameters. */
+type RouteMatch<Id extends string> = {
+  id: Id;
+  params: Readonly<Record<string, string>>;
+} | null;
+export function matchRoute(path: string): RouteMatch<RouteId>;
+export function matchRoute(path: string, pages: PageRoutes): RouteMatch<string>;
 export function matchRoute(
   path: string,
-): { id: RouteId; params: Readonly<Record<string, string>> } | null {
+  pages: PageRoutes = routes,
+): RouteMatch<string> {
   if (!path.startsWith("/") || path.includes("//") || /[?#]/u.test(path))
     return null;
 
@@ -633,7 +690,7 @@ export function matchRoute(
     return null;
   }
 
-  for (const [id, pattern] of matchOrder) {
+  for (const [id, pattern] of compiled(pages).order) {
     if (pattern[0]?.kind === "param" && parts[0] && isReservedRoot(parts[0]))
       continue;
     const params = matchParts(pattern, parts);

@@ -1,0 +1,84 @@
+import "server-only";
+import {
+  coreRoles,
+  type Host,
+  type HostPageRoute,
+  type HostRoute,
+  type NavMode,
+} from "@lorebay/web";
+import { getConfig, ossAuth, ossSession } from "@lorebay/web/server";
+import { getFixtureConfig } from "./server/config";
+
+export const host: Host = {
+  brand: { name: "Lorebay" },
+  get bases() {
+    return getConfig().bases;
+  },
+  session: ossSession,
+  auth: ossAuth,
+  roles: [
+    ...coreRoles,
+    {
+      id: "helper",
+      label: "Helper",
+      description: "Helps the team",
+      surface: "fixture_extra",
+    },
+  ],
+  slots: {
+    navItems: (ctx) => [
+      {
+        id: "fixture_context",
+        label: ctx.surfaces.has("fixture_extra")
+          ? "Host surface on"
+          : "Host surface off",
+        href: "#fixture",
+      },
+    ],
+  },
+  restrictedTo(ctx): ReturnType<NavMode> {
+    if (getFixtureConfig().HOST_PAGES__VARIANT !== "mode") return null;
+    return {
+      entries: ctx.namespace?.permissions.has("fixture_unknown")
+        ? ["unknown_fixture"]
+        : ["fixture_page"],
+      redirects: ctx.namespace?.permissions.has("fixture_redirect")
+        ? { fixture_page: getConfig().bases.web + "/settings/profile" }
+        : {},
+    };
+  },
+  get routes(): readonly HostRoute[] {
+    const variant = getFixtureConfig().HOST_PAGES__VARIANT;
+    const page: HostPageRoute = {
+      id: "fixture_page",
+      path:
+        variant === "mode"
+          ? "/settings/fixture"
+          : variant === "static"
+            ? "/settings/[section]"
+            : "/help",
+      surface: "fixture_surface",
+      audience:
+        variant === "signed_out" || variant === "static"
+          ? "signed_out"
+          : variant === "permission"
+            ? { permission: "fixture_access" }
+            : variant === "any" || variant === "mode"
+              ? "any"
+              : "signed_in",
+      frame: "shell",
+      nav: variant === "mode" ? undefined : "rail",
+      hints: ["audit"],
+      searchName: "Host page",
+    };
+    return [
+      page,
+      {
+        id: "fixture_handler",
+        path: "/web/fixture",
+        surface: "fixture_extra",
+        handler: true,
+      },
+    ];
+  },
+};

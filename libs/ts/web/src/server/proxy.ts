@@ -6,7 +6,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getNamespace, listNamespaces } from "../api/namespaces";
 import { isReleased, releasedSurfaces, signUpOffered } from "../capabilities";
 import { checkHost, type Bases, type Host, type HostContext } from "../host";
-import { matchRoute } from "../routes";
+import { createPageRoutes, matchRoute, isRouteId } from "../routes";
 import { namespaceCandidate } from "../routes/namespace";
 import {
   accountDocumentHeaders,
@@ -298,6 +298,7 @@ export function createProxy(
   host: Host,
 ): (request: NextRequest) => Promise<NextResponse> {
   checkHost(host);
+  const pages = createPageRoutes(host.routes);
   const configuredPrefix = new URL(host.bases.web).pathname.replace(
     /\/+$/u,
     "",
@@ -310,14 +311,18 @@ export function createProxy(
         ([name]) => name !== "_rsc",
       ),
     );
-    const namespace = namespaceCandidate(path, query);
+    const namespace = namespaceCandidate(path, query, pages);
     const search = query.toString();
     const address = `${prefix}${path}${search ? `?${search}` : ""}`;
 
     const documentPath = path.replace(/\/$/, "");
     const mountedRoute =
-      prefix === configuredPrefix ? matchRoute(documentPath)?.id : undefined;
-    const accountRoute = accountDocumentRoute(mountedRoute);
+      prefix === configuredPrefix
+        ? matchRoute(documentPath, pages)?.id
+        : undefined;
+    const accountRoute = accountDocumentRoute(
+      mountedRoute && isRouteId(mountedRoute) ? mountedRoute : undefined,
+    );
     const isDocument =
       !path.startsWith("/web/") &&
       documentPath !== "/web" &&

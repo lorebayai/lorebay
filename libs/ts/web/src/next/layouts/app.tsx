@@ -2,7 +2,8 @@ import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
 
-import { matchRoute } from "../../routes";
+import { isRouteId, matchRoute } from "../../routes";
+import { readPageRoutes } from "../../server/page-routes";
 import {
   readInboxDocumentRestriction,
   requestAddress,
@@ -11,7 +12,7 @@ import {
 } from "../../server/address";
 import { WebApiError } from "../../server/caller";
 import { readFrame } from "../../server/frame";
-import { isInboxScopeDenial, readInboxAccess } from "../../server/gate";
+import { gate, isInboxScopeDenial, readInboxAccess } from "../../server/gate";
 import { pageNamespace, readNamespaceResolution } from "../../server/namespace";
 import {
   AccountStoreUnreachable,
@@ -33,7 +34,12 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const path = pathname.startsWith(prefix)
     ? `/${pathname.slice(prefix.length)}`
     : pathname;
-  const inbox = matchRoute(path)?.id === "inbox";
+  const match = matchRoute(path, readPageRoutes());
+  if (match && !isRouteId(match.id)) {
+    const access = await gate(match.id);
+    if (access.kind === "open" && !access.viewer) return children;
+  }
+  const inbox = match?.id === "inbox";
   const result = await readAppFrame(address, inbox, restriction).catch(
     (error: unknown) => {
       endSessionOnRefusal(error, address);

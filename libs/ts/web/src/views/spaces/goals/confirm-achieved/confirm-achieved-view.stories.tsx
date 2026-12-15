@@ -2,7 +2,7 @@ import { world } from "@lorebay/ui/story-data";
 import { useContext, useState } from "react";
 import { expect, userEvent, within } from "storybook/test";
 import { type GoalConfirmation } from "../../../../api/goal-confirmation";
-import { routePath, type RouteId } from "../../../../routes";
+import { routePath } from "../../../../routes";
 import {
   everySurface,
   sampleNavigation,
@@ -78,7 +78,7 @@ function GoalShortLink({
 }: {
   review?: boolean;
   phone?: boolean;
-  restrictedTo?: readonly RouteId[];
+  restrictedTo?: readonly string[];
 }) {
   const parentScope = useContext(SampleRouteScope);
   const scope = intersectSampleRouteScope(parentScope, {

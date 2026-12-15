@@ -1,4 +1,4 @@
-import { surfaces, type Surface } from "../api/discovery";
+import { surfaces } from "../api/discovery";
 import { matchRoute, routePath } from "../routes";
 import type { RouteNavigation } from "../shell/route-navigation";
 import { world } from "@lorebay/ui/story-data";
@@ -7,7 +7,7 @@ import { frameSearchGroups } from "./frame-search-data";
 import { pinnedFirst } from "./space-order";
 
 /** Every release gate the shared web knows, for stories of a server that releases them all. */
-export const everySurface: ReadonlySet<Surface> = new Set(surfaces);
+export const everySurface: ReadonlySet<string> = new Set(surfaces);
 
 type FrameSample = Omit<
   AppFrameProps,
@@ -65,7 +65,7 @@ export const sharedFrame: FrameSample = {
   breadcrumb: { ancestors: [researchCrumb], current: "Overview" },
 };
 
-const hiddenSpaceSections: ReadonlySet<Surface> = new Set([
+const hiddenSpaceSections: ReadonlySet<string> = new Set([
   "overview",
   "files_page",
   "activity",

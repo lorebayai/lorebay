@@ -7,7 +7,9 @@ import type { Discovery } from "../api/discovery";
 import { getInboxCounts } from "../api/notifications";
 import { listRequests } from "../api/requests";
 import { isReleased, releasedSurfaces } from "../capabilities";
-import { isRouteId, routes } from "../routes";
+import { pageRoute } from "../routes";
+import { visibleModeEntries as filterModeEntries } from "../routes/page-navigation";
+import { readPageRoutes } from "./page-routes";
 import { call } from "./caller";
 import type { PageNamespace } from "./namespace";
 
@@ -18,11 +20,10 @@ export function frameAvailability(
 ) {
   const released = releasedSurfaces(discovery);
   const mode = personalFrameMode(discovery, namespace);
-  const entries = visibleModeEntries(mode) ?? null;
+  const pages = readPageRoutes();
+  const entries = visibleModeEntries(mode, pages) ?? null;
   const restrictedTo = inboxDenied
-    ? (entries ?? Object.keys(routes).filter(isRouteId)).filter(
-        (id) => id !== "inbox",
-      )
+    ? (entries ?? Object.keys(pages)).filter((id) => id !== "inbox")
     : entries;
   const inbox =
     isReleased("inbox", released) &&
@@ -31,11 +32,13 @@ export function frameAvailability(
     isReleased("space_pages", released) &&
     (restrictedTo == null ||
       restrictedTo.includes("namespace") ||
-      restrictedTo.some(
-        (id) =>
-          routes[id].nav === "spaces" &&
-          isReleased(routes[id].surface, released),
-      ));
+      restrictedTo.some((id) => {
+        const entry = pageRoute(id, pages);
+        return (
+          entry?.nav === "spaces" &&
+          (entry.surface === undefined || released.has(entry.surface))
+        );
+      }));
   return { released, restrictedTo, inbox, spaces };
 }
 
@@ -50,11 +53,10 @@ export const personalFrameMode = cache(
 );
 
 export function visibleModeEntries(
-  mode: ReturnType<NonNullable<typeof host.restrictedTo>> | undefined,
+  mode: Parameters<typeof filterModeEntries>[0],
+  pages = readPageRoutes(),
 ) {
-  return mode?.entries
-    .filter(isRouteId)
-    .filter((id) => mode.redirects[id] === undefined);
+  return filterModeEntries(mode, pages);
 }
 
 export async function readFrameCounts(

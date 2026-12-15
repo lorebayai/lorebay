@@ -1,0 +1,61 @@
+import { endpoint } from "@lorebay/web/api";
+import {
+  call,
+  gate,
+  readDiscovery,
+  pageNamespace,
+  requestAddress,
+  DrawnNamespace,
+} from "@lorebay/web/server";
+import { LinkNoticeView } from "@lorebay/web/shell";
+import { z } from "zod";
+import { FixtureRoles } from "./fixture-roles";
+import { host } from "./host";
+
+const payload = endpoint({
+  method: "GET",
+  path: "/v1/fixture",
+  surface: "fixture_surface",
+  caller: "web_session",
+  input: z.object({}),
+  answer: z.object({ counter: z.number() }),
+});
+const extra = endpoint({
+  ...payload,
+  path: "/v1/fixture/extra",
+  surface: "fixture_extra",
+});
+
+export default async function FixturePage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const query = await searchParams;
+  const access = await gate(
+    query.unknown === "1" ? "unknown_fixture" : "fixture_page",
+  );
+  if (access.kind === "notice")
+    return <LinkNoticeView address={access.address} frame="shell" />;
+  if (!access.viewer) return <h1>Host page</h1>;
+  const namespace = await pageNamespace();
+  const discovery = await readDiscovery();
+  const answer = await call(payload, {});
+  const additional = discovery.surfaces.includes("fixture_extra")
+    ? await call(extra, {})
+    : null;
+  return (
+    <section id="fixture">
+      <DrawnNamespace id={namespace.id} address={await requestAddress()} />
+      <h1>Host page</h1>
+      <p data-testid="fixture-counter">{answer.counter}</p>
+      <p data-testid="fixture-extra">{additional?.counter ?? "Off"}</p>
+      {query.roles === "1" && (
+        <FixtureRoles
+          roles={host.roles}
+          released={new Set(discovery.surfaces)}
+        />
+      )}
+    </section>
+  );
+}

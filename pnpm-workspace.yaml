@@ -2,6 +2,7 @@ packages:
   - libs/ts/*
   - apps/app
   - tests/e2e
+  - tests/host-pages
 
 allowBuilds:
   esbuild: true

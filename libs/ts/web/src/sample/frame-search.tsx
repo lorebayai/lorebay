@@ -1,4 +1,5 @@
-import { matchRoute, routePath, routes } from "../routes";
+import { matchRoute, pageRoute, routePath, routes } from "../routes";
+import { pageSearchTargets } from "../routes/page-navigation";
 import { sampleBases } from "./ways-in";
 import { useSampleMe } from "./me-navigation";
 import {
@@ -62,6 +63,7 @@ export const SignedInFrameScope = createContext<
       Pick<
         AppFrameProps,
         | "searchGroups"
+        | "pageRoutes"
         | "appearance"
         | "namespace"
         | "viewer"
@@ -125,6 +127,7 @@ export function scopedStorySearch(
     spaces,
     spaceId,
     settingsNamespace,
+    pageRoutes = routes,
     released,
     restrictedTo,
   }: Omit<
@@ -138,6 +141,7 @@ export function scopedStorySearch(
       | "spaceId"
       | "released"
       | "restrictedTo"
+      | "pageRoutes"
     >,
     "searchGroups"
   > & { searchGroups?: readonly ScopedGroup[] } & SearchSettings,
@@ -155,10 +159,12 @@ export function scopedStorySearch(
 
   function readable(item: ScopedItem) {
     const target =
-      item.href && matchRoute(new URL(item.href, sampleBases.web).pathname);
+      item.href &&
+      matchRoute(new URL(item.href, sampleBases.web).pathname, pageRoutes);
     if (
       target &&
-      (!isReleased(routes[target.id].surface, released) ||
+      ((pageRoute(target.id, pageRoutes)?.surface !== undefined &&
+        !released.has(pageRoute(target.id, pageRoutes)?.surface ?? "")) ||
         (restrictedTo != null && !restrictedTo.includes(target.id)))
     )
       return false;
@@ -203,6 +209,25 @@ export function scopedStorySearch(
         : items,
     };
   });
+  if (pageRoutes !== routes) {
+    const slug = matchRoute(
+      new URL(namespace.href, sampleBases.web).pathname,
+      pageRoutes,
+    )?.params.namespace;
+    const targets = pageSearchTargets(
+      sampleBases.web,
+      pageRoutes,
+      {
+        released,
+        restrictedTo,
+        namespace: slug,
+        spaces,
+        permissions: settingsNamespace?.permissions,
+      },
+      slug ? { namespace: slug } : {},
+    );
+    groups.push({ id: "host-pages", items: targets });
+  }
   const permitted = new Map(
     groups.flatMap(({ items }) =>
       items.map((item) => [item.id, item] as const),

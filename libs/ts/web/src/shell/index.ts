@@ -13,6 +13,7 @@ export * from "./arrange-spaces";
 export * from "./cached-account";
 export * from "./confirm-dialog-presence";
 export * from "./copy-text";
+export * from "./page-routes";
 export * from "./dialog-parts";
 export * from "./frame-shortcuts";
 export * from "./link-notice/link-notice-view";

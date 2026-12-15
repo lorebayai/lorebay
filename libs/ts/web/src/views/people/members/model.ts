@@ -1,5 +1,4 @@
 import type { AgentIdentity } from "@lorebay/ui/at-work-now";
-import type { Surface } from "../../../api/discovery";
 import { isReleased } from "../../../capabilities";
 import type { HostRole, MemberFilters, RoleChange } from "../../../host";
 import { routePath, routes, type RouteId } from "../../../routes";
@@ -34,8 +33,8 @@ export type MembersAvailability = "ready" | "loading" | "failed" | "stale";
 
 export interface PeopleNavigation {
   webBase?: string;
-  restrictedTo?: readonly RouteId[] | null;
-  released: ReadonlySet<Surface>;
+  restrictedTo?: readonly string[] | null;
+  released: ReadonlySet<string>;
   onNavigate?: (href: string) => void;
 }
 

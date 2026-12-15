@@ -81,6 +81,9 @@ jobs:
           DATABASE_URL: ${{ matrix.database-url }}
           LOREBAY_E2E_OWN_DATABASE_URL: ${{ matrix.own-database-url }}
         run: moon run root:journeys
+      - name: Host page journeys
+        if: matrix.database == 'sqlite'
+        run: moon run tests/e2e:host-pages
       - name: Upload Test Results
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7.0.2

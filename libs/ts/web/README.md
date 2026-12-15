@@ -6,6 +6,14 @@ the modules a host's route files re-export. A host wires it with one `Host`
 object, whose type `@lorebay/web` exports. OSS hosts pass `ossSession` and
 `ossAuth` from `@lorebay/web/server`.
 
+Host pages call `gate(id)` before reading data and render `LinkNoticeView` for a
+notice answer. After a successful shell read, render `DrawnNamespace` from
+`@lorebay/web/server` with the resolved namespace ID and request address.
+Page metadata joins shared matching, navigation, named search and refresh hints;
+handlers stay outside the page table. `HostContext.surfaces` retains every
+released name, and endpoints accept host surface names. A role's optional
+`surface` controls its choices; a held role keeps its label when unavailable.
+
 ## Usage
 
 Run from the repository root:

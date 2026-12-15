@@ -21,7 +21,9 @@ import { notMe, requiresInboxHandoff, type NotMe } from "../../api/requests";
 import { getKnowledge, getTask } from "../../api/objects";
 import { getNamespace } from "../../api/namespaces";
 import { isReleased } from "../../capabilities";
-import { isRouteId, routePath } from "../../routes";
+import { routePath } from "../../routes";
+import { visibleModeEntries } from "../../routes/page-navigation";
+import { readPageRoutes } from "../../server/page-routes";
 import {
   requestAddress as currentAddress,
   webAddress,
@@ -293,7 +295,7 @@ async function targetNavigation(
       })
     : undefined;
   const entries = (mode: ReturnType<NavMode> | undefined) =>
-    mode?.entries.filter((id) => !mode.redirects[id]).filter(isRouteId);
+    visibleModeEntries(mode, readPageRoutes());
   const namespaceEntries = entries(access.mode);
   const spaceEntries = entries(scopedMode);
   const restrictedTo =

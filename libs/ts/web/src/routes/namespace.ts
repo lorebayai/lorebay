@@ -1,4 +1,4 @@
-import { matchRoute } from ".";
+import { matchRoute, routes, type PageRoutes } from ".";
 import { isReservedRoot } from "./reserved";
 
 function firstPathSegment(path: string): string {
@@ -13,8 +13,9 @@ function firstPathSegment(path: string): string {
 export function namespaceCandidate(
   path: string,
   query: URLSearchParams,
+  pages: PageRoutes = routes,
 ): string | null {
-  const match = matchRoute(path);
+  const match = matchRoute(path, pages);
   if (match) return match.params.namespace ?? query.get("namespace");
 
   const first = firstPathSegment(path);

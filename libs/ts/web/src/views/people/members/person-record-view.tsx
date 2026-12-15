@@ -27,7 +27,12 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { HostRole, HostRoleAdapter, RoleChange } from "../../../host";
+import {
+  releasedRoles,
+  type HostRole,
+  type HostRoleAdapter,
+  type RoleChange,
+} from "../../../host";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { OfflineNotice } from "../../../shell/state-view";
@@ -303,7 +308,9 @@ function Record({
       ? operation.intent
       : undefined;
   const unsentOption = unsentRole
-    ? roles.find(({ id }) => id === unsentRole.to)
+    ? releasedRoles(roles, navigation.released).find(
+        ({ id }) => id === unsentRole.to,
+      )
     : undefined;
   const snapshot = operation?.option;
   const invalidPreview =
@@ -338,7 +345,7 @@ function Record({
     current: currentRole,
     self,
   };
-  const roleOptions = roles
+  const roleOptions = releasedRoles(roles, navigation.released)
     .map(displayRoleOption)
     .filter(
       ({ id }) =>
@@ -584,6 +591,20 @@ function Record({
                   ref={picker}
                   person={person}
                   roles={roleOptions}
+                  trigger={
+                    !roleOptions.some(({ id }) => id === currentRole)
+                      ? (props) => (
+                          <Button
+                            {...props}
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Role for ${self ? "you" : person.name}: ${roleValue}`}
+                          >
+                            {roleValue}
+                          </Button>
+                        )
+                      : undefined
+                  }
                   loading={roleRunning}
                   lockedReason={locked ? noAnswer : undefined}
                   open={pickerOpen}
