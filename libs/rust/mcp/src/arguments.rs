@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 
 use rmcp::model::{JsonObject, Tool};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -31,6 +32,27 @@ pub(crate) struct Arguments {
 }
 
 impl Arguments {
+    pub fn ask_input<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
+        let mut values = self.values.clone();
+        values.remove("space_id");
+        values.remove("idempotency_key");
+        if values.contains_key("task_id") {
+            values.insert(
+                "task_id".into(),
+                json!(self.string("task_id").map(|id| {
+                    if lorebay_core::decode_task_id(&id).is_some() {
+                        id
+                    } else {
+                        String::new()
+                    }
+                })?),
+            );
+        }
+        serde_json::from_value(Value::Object(values)).map_err(|error| {
+            ToolError::validation_field("arguments", "invalid", &error.to_string())
+        })
+    }
+
     pub fn parse(
         caller: &Caller,
         tool: &Tool,
@@ -389,6 +411,7 @@ fn argument_error(name: &str, value: &Value, schema: &Value) -> Option<String> {
         Some("string") => (value.is_string(), "a string"),
         Some("boolean") => (value.is_boolean(), "a boolean"),
         Some("integer") => (value.is_i64() || value.is_u64(), "an integer"),
+        Some("array") => (array_matches(value, schema), "an array of valid items"),
         Some("object") => (
             object_matches(value, schema),
             "an object with the required fields",
@@ -423,6 +446,14 @@ fn argument_error(name: &str, value: &Value, schema: &Value) -> Option<String> {
         return Some(format!("`{name}` must be a UUID."));
     }
     None
+}
+
+fn array_matches(value: &Value, schema: &Value) -> bool {
+    value.as_array().is_some_and(|items| {
+        items
+            .iter()
+            .all(|item| argument_error("item", item, &schema["items"]).is_none())
+    })
 }
 
 fn object_matches(value: &Value, schema: &Value) -> bool {

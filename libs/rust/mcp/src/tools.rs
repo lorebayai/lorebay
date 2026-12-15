@@ -4,6 +4,7 @@ use lorebay_core::{
     change_task, claim_task, create_task, decode_task_id, encode_task_id, get_agent_file_download,
     list_spaces, list_task_groups, plan_task, read_checkpoint, read_task_by_id,
 };
+use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -25,15 +26,10 @@ pub(super) async fn call(
     arguments: Arguments,
 ) -> Result<CallToolResult, ToolError> {
     let result = match name {
-        ToolName::ListSpaces => page_response(
-            list_spaces(
-                state,
-                caller,
-                arguments.page()?,
-                arguments.spaces_q()?.as_ref(),
-            )
-            .await?,
-        ),
+        ToolName::ListSpaces => spaces(state, caller, &arguments).await,
+        ToolName::AskApproval | ToolName::AskQuestion => {
+            return knowledge::ask(state, caller, name, &arguments).await;
+        }
         ToolName::CreateTask => create(state, caller, &arguments).await,
         ToolName::ClaimTask => hold(state, caller, &arguments).await,
         ToolName::UpdateTask => update(state, caller, &arguments).await,
@@ -71,6 +67,28 @@ pub(super) async fn call(
         }
     }?;
     Ok(CallToolResult::structured(result))
+}
+
+async fn spaces(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let mut page = page_response(
+        list_spaces(
+            state,
+            caller,
+            arguments.page()?,
+            arguments.spaces_q()?.as_ref(),
+        )
+        .await?,
+    )?;
+    if let Some(items) = page["items"].as_array_mut() {
+        for item in items {
+            item["caller_person_id"] = json!(caller.person_id());
+        }
+    }
+    Ok(page)
 }
 
 async fn create(
@@ -138,7 +156,7 @@ async fn update(
         response["removed"] = value(removed)?;
     }
     response["task_title"] = json!(task_title);
-    Ok(response)
+    value(WriteResult::done(response))
 }
 
 async fn append(
@@ -175,6 +193,7 @@ fn target(task_id: &str) -> TaskTarget<'_> {
 
 fn task_response(read: TaskRead) -> Result<Value, ToolError> {
     let mut result = value(read.task)?;
+    result["waiting_requests"] = value(read.waiting_requests)?;
     result["files"] = value(read.files)?;
     if let Some(outline) = read.outline {
         result["outline"] = page_response(outline)?;

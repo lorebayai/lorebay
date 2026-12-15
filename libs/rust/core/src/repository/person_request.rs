@@ -48,6 +48,21 @@ pub(crate) struct PersonRequestAfter {
 }
 
 impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
+    pub async fn open_holding_for_tasks(&self, task_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if task_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::FromTaskId.is_in(task_ids.iter().copied().collect::<BTreeSet<_>>()))
+            .filter(Column::Kind.is_in(["question", "approval"]))
+            .filter(Column::Status.eq("pending"))
+            .filter(Column::Blocking.eq(true))
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn pending_task(&self, task: Uuid, version: i64) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::FromTaskId.eq(task))

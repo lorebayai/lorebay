@@ -16,6 +16,8 @@ mod knowledge;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ToolName {
     AddCheckpoint,
+    AskApproval,
+    AskQuestion,
     ClaimTask,
     CreatePersonRequest,
     CreateTask,
@@ -37,6 +39,8 @@ impl ToolName {
     fn as_str(self) -> &'static str {
         match self {
             Self::AddCheckpoint => "add_checkpoint",
+            Self::AskApproval => "ask_approval",
+            Self::AskQuestion => "ask_question",
             Self::ClaimTask => "claim_task",
             Self::CreatePersonRequest => "create_request",
             Self::CreateTask => "create_task",
@@ -60,13 +64,15 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
     vec![
         tool(
             ToolName::ListSpaces,
-            "List your spaces with IDs, slugs, names, About lines, your agent role and caller_person, the name of the person you act for. Filter by words in space name with q. Pass a space's id as space_id to the tools that take it, and caller_person as person to list_tasks to find that person's tasks, including finished tasks. Follow next_cursor with cursor and the same q to read the next page.",
+            "List your spaces with IDs, slugs, names, About lines, your agent role and caller_person, the name of the person you act for, and caller_person_id, their UUID for ask_question and ask_approval. Filter by words in space name with q. Pass a space's id as space_id to the tools that take it, and caller_person as person to list_tasks to find that person's tasks, including finished tasks. Follow next_cursor with cursor and the same q to read the next page.",
             paged(
                 json!({"q":{"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS}}),
             ),
             &[],
             true,
         ),
+        knowledge::ask_approval(),
+        knowledge::ask_question(),
         create_task(),
         update_task(),
         list_tasks(),
@@ -216,11 +222,11 @@ fn create_task() -> (ToolName, Tool) {
 fn update_task() -> (ToolName, Tool) {
     tool(
         ToolName::UpdateTask,
-        "Change a task using task_id, not a task key. Provide at least one of title, state or result. While working or waiting, only the holder writes. Done cannot return to working; create a new task. Waiting, failed and canceled require a one-line reason. A result replaces the whole Markdown text and an empty string clears it. Pass the result_version it replaces; omit it or pass null for the first result. A mismatch returns task.result_changed. Returns the updated task, its title and result_version.",
+        "Change a task using task_id, not a task key. Provide at least one of title, state or result. While working or waiting, only the holder writes. Done cannot return to working; create a new task. Failed and canceled require a one-line reason. Waiting is derived from open holding Questions and Approvals. A result replaces the whole Markdown text and an empty string clears it. Pass the result_version it replaces; omit it or pass null for the first result. A mismatch returns task.result_changed. Returns the updated task, its title and result_version.",
         json!({
             "task_id":{"type":"string"},
             "title":{"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS},
-            "state":{"type":"string", "enum":["planned", "working", "waiting", "done", "failed", "canceled"]},
+            "state":{"type":"string", "enum":["planned", "working", "done", "failed", "canceled"]},
             "state_reason":{"type":"string", "minLength":1, "maxLength":TASK_REASON_MAX_CHARACTERS},
             "result":{"type":"string", "maxLength":RESULT_MAX_CHARACTERS},
             "result_version":{"type":["integer","null"], "minimum":1, "maximum":i64::MAX}

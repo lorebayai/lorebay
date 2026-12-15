@@ -1277,8 +1277,9 @@ async fn person_history_keeps_identity_when_active_username_is_reused() {
 )]
 async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
     use lorebay_core::{
-        NewKnowledgeEntry, PersonRequestContent, PersonRequestSource, PersonRequestStatus,
-        TaskState, read_person_request_by_id, read_task_by_id, submit_person_request,
+        AskQuestion, NewKnowledgeEntry, PersonRequestContent, PersonRequestSource,
+        PersonRequestStatus, TaskState, ask_question, read_person_request_by_id, read_task_by_id,
+        submit_person_request,
     };
     let records = Records::default();
     let state = fixture.recording_state(&records);
@@ -1301,12 +1302,28 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
         read_namespace(&state, &fixture.person, SPACE).await?.id,
         TENANT_ID
     );
+    state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                &fixture.agent,
+                SPACE,
+                AskQuestion::builder()
+                    .to(fixture.person.person_id.clone())
+                    .question("Continue original work?")
+                    .task_id(Some(first.task_id.clone()))
+                    .wait(true)
+                    .build(),
+            )
+            .await
+        })
+        .await?;
     let request = state
         .run_write(async |write| {
             submit_person_request(
                 write,
                 &fixture.agent,
-                PersonRequestSource::WaitingTask(super::helpers::target(&first)),
+                PersonRequestSource::Task(super::helpers::target(&first)),
                 PersonRequestContent::Create(NewKnowledgeEntry::new(
                     "history-request".into(),
                     None,
@@ -1336,8 +1353,10 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
         Some("disconnected by Lorebay")
     );
 
-    let events =
-        lorebay_core::read_events(&fixture.database, lorebay_core::Position::START, 1_000).await?;
+    let events = super::helpers::wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "person.removed"
+    })
+    .await?;
     let removal = events
         .iter()
         .rev()

@@ -77,9 +77,9 @@ async fn run_write_in_transaction_leaves_no_writes_when_product_rolls_back() {
 )]
 async fn departure_rollback(fixture: &Fixture) {
     use lorebay_core::{
-        AgentMembershipEffect, CallTarget, NewKnowledgeEntry, PersonRequestContent,
-        PersonRequestSource, end_sponsored_agent_work, preview_sponsored_agent_departure,
-        submit_person_request,
+        AgentMembershipEffect, AskQuestion, CallTarget, NewKnowledgeEntry, PersonRequestContent,
+        PersonRequestSource, ask_question, end_sponsored_agent_work,
+        preview_sponsored_agent_departure, submit_person_request,
     };
     let task = fixture.task("Rollback departure").await;
     let request = fixture
@@ -88,13 +88,31 @@ async fn departure_rollback(fixture: &Fixture) {
             submit_person_request(
                 write,
                 &fixture.agent,
-                PersonRequestSource::WaitingTask(target(&task)),
+                PersonRequestSource::Task(target(&task)),
                 PersonRequestContent::Create(NewKnowledgeEntry::new(
                     "rollback-guide".into(),
                     None,
                     "Review".into(),
                     "Body".into(),
                 )?),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                &fixture.agent,
+                SPACE,
+                AskQuestion::builder()
+                    .to(fixture.person.person_id.clone())
+                    .question("Continue rollback work?")
+                    .task_id(Some(task.task_id.clone()))
+                    .wait(true)
+                    .build(),
             )
             .await
         })
@@ -171,7 +189,7 @@ async fn departure_snapshot(
     task: &CreatedTask,
     request: &str,
 ) -> serde_json::Value {
-    use lorebay_core::{Position, list_space_members, read_events, read_person_request_by_id};
+    use lorebay_core::{list_space_members, read_person_request_by_id};
     let members = list_space_members(&fixture.state, &fixture.person, SPACE, page())
         .await
         .unwrap();
@@ -184,7 +202,9 @@ async fn departure_snapshot(
         "task": fixture.read(task).await.task,
         "request": read_person_request_by_id(&fixture.state, &fixture.person, request).await.unwrap(),
         "members": roster,
-        "events": read_events(&fixture.database, Position::START, 1_000).await.unwrap(),
+        "events": super::helpers::wait_for_events(&fixture.database, 1, |event| {
+            event.operation == "AskQuestion"
+        }).await.unwrap(),
     })
 }
 

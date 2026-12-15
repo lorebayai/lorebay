@@ -23,8 +23,9 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
             Some("Awaiting an answer"),
         )
         .await;
-        assert_eq!(changed["state_reason"], "Awaiting an answer");
+        assert!(changed["state_reason"].is_null());
         if final_state == "done" {
+            assert_waiting_refusals(&server, &agent, &task, &changed).await;
             assert_eq!(call_error(&server, &agent, "create_task", json!({"space_id":server.space_id(),"title":"Refused plan","parent":task["task_id"]})).await["code"], "task.state_invalid");
         }
         changed = transition(&server, &agent, &task, "working", None).await;
@@ -37,10 +38,10 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
             &server,
             &agent,
             "update_task",
-            json!({"task_id":task["task_id"],"state":"planned"}),
+            json!({"task_id":task["task_id"],"state":"waiting"}),
         )
         .await;
-        assert_eq!(error["code"], "task.state_invalid");
+        assert_eq!(error["code"], "validation.failed");
         assert_eq!(
             tasks::read(&server, &person, task["key"].as_str().unwrap()).await["state"],
             changed["state"]
@@ -73,7 +74,7 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
 async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Wait for a person").await;
-    for state in ["waiting", "failed", "canceled"] {
+    for state in ["failed", "canceled"] {
         for reason in [
             None,
             Some(""),
@@ -105,11 +106,11 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
         tasks::read(&server, &person, &task_key(1)).await["state"],
         "working"
     );
-    let response = call_error(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"waiting","state_reason":format!("{}password=secret12", "a".repeat(1973))})).await;
+    let response = call_error(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"failed","state_reason":format!("{}password=secret12", "a".repeat(1973))})).await;
     assert_eq!(response["code"], "validation.failed");
     assert!(!response.to_string().contains("secret12"));
     assert_eq!(response["errors"][0]["field"], "state_reason");
-    let changed = call(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"waiting","state_reason":"password=secret12","result":format!("Bearer {}", "abcdefghijklmnop")})).await;
+    let changed = call(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"failed","state_reason":"password=secret12","result":format!("Bearer {}", "abcdefghijklmnop")})).await;
     assert_eq!(
         changed["state_reason"],
         "password=[secret removed by Lorebay]"
@@ -119,17 +120,17 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
         changed["removed"],
         json!([
             "1 secret removed from T-1's result; rotate it.",
-            "1 secret removed from T-1's waiting reason; rotate it."
+            "1 secret removed from T-1's failure reason; rotate it."
         ])
     );
     let open = call(
         &server,
         &agent,
         "list_tasks",
-        json!({"space_id":server.space_id(),"own":true}),
+        json!({"space_id":server.space_id()}),
     )
     .await;
-    assert_eq!(open["items"][0]["state"], "waiting");
+    assert_eq!(open["items"][0]["state"], "failed");
     server.stop().await;
 }
 
@@ -216,16 +217,12 @@ async fn create_request_waits_until_approved_or_withdrawn() {
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
     for (index, decision) in ["approve", "decline", "decline"].into_iter().enumerate() {
         let task = tasks::create(&server, &agent, SPACE, "Wait for Knowledge decision").await;
-        let proposed = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"wait":true,"action":"create","path":format!("guide-{index}"),"summary":"Guide","content":"Guide body"})).await;
+        let proposed = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"create","path":format!("guide-{index}"),"summary":"Guide","content":"Guide body"})).await;
         let waiting = tasks::read(&server, &person, task["key"].as_str().unwrap()).await;
-        assert_eq!(waiting["state"], "waiting");
+        assert_eq!(waiting["state"], "working");
         assert_attribution(&waiting, "alice", Some("Research agent"));
-        assert!(
-            waiting["state_reason"]
-                .as_str()
-                .unwrap()
-                .contains(proposed["key"].as_str().unwrap())
-        );
+        assert!(waiting["state_reason"].is_null());
+        assert_eq!(waiting["waiting_requests"], json!([]));
         if index == 0 {
             assert_waiting_request_appends(&server, &person, &agent, &task, &proposed).await;
         }
@@ -249,11 +246,7 @@ async fn create_request_waits_until_approved_or_withdrawn() {
         if index == 0 {
             assert_agent_waiting_requests(&server, (&person, &bob), &proposed, true).await;
         }
-        assert_attribution(
-            &after,
-            if index == 0 { "bob" } else { "alice" },
-            (index == 2).then_some("Research agent"),
-        );
+        assert_attribution(&after, "alice", Some("Research agent"));
         assert!(after["state_changed_at"].as_str() >= waiting["state_changed_at"].as_str());
         assert!(after["state_reason"].is_null());
     }
@@ -267,13 +260,90 @@ async fn transition(
     state: &str,
     reason: Option<&str>,
 ) -> Value {
+    if state == "waiting" {
+        let spaces = call(server, agent, "list_spaces", json!({})).await;
+        call(server, agent, "ask_question", json!({"space_id":server.space_id(),"task_id":task["task_id"],"to":spaces["items"][0]["caller_person_id"],"question":"Review?","wait":true})).await;
+        return call(
+            server,
+            agent,
+            "get_task",
+            json!({"task_id":task["task_id"]}),
+        )
+        .await;
+    }
+    if state == "working" {
+        let read = call(
+            server,
+            agent,
+            "get_task",
+            json!({"task_id":task["task_id"]}),
+        )
+        .await;
+        if read["state"] == "waiting" {
+            let person = server.tokens().await;
+            for request_id in read["waiting_requests"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|request| request["id"].as_str().unwrap())
+            {
+                let response = request(
+                    server,
+                    &person,
+                    Method::POST,
+                    &format!("{}/{request_id}/answer", requests_path()),
+                    json!({"text":"Proceed"}),
+                )
+                .await;
+                assert_eq!(response.status(), StatusCode::OK);
+            }
+        }
+    }
     let mut arguments = json!({"task_id":task["task_id"],"state":state});
     if let Some(reason) = reason {
         arguments["state_reason"] = json!(reason);
     }
     let changed = call(server, agent, "update_task", arguments).await;
+    assert_eq!(changed["outcome"], "done");
     assert_eq!(changed["state"], state);
     changed
+}
+
+async fn assert_waiting_refusals(server: &Server, agent: &Value, task: &Value, waiting: &Value) {
+    let error = call_error(
+        server,
+        agent,
+        "update_task",
+        json!({"task_id":task["task_id"],"state":"working"}),
+    )
+    .await;
+    assert_eq!(error["code"], "task.state_invalid");
+    let request_key = waiting["waiting_requests"][0]["key"].as_str().unwrap();
+    assert!(error["detail"].as_str().unwrap().contains(request_key));
+    assert!(
+        !error["detail"]
+            .as_str()
+            .unwrap()
+            .contains("resume it first")
+    );
+    let checkpoint = call(
+        server,
+        agent,
+        "add_checkpoint",
+        json!({"task_id":task["task_id"],"headline":"Read the deployment guide while waiting"}),
+    )
+    .await;
+    assert_eq!(checkpoint["outcome"], "done");
+    assert_eq!(
+        call(
+            server,
+            agent,
+            "get_task",
+            json!({"task_id":task["task_id"]})
+        )
+        .await["state"],
+        "waiting"
+    );
 }
 
 async fn hold(server: &Server, agent: &Value, task: &Value, tool: &str) -> Value {
@@ -366,7 +436,7 @@ async fn assert_waiting_request_appends(
         agent,
         "create_request",
         json!({
-            "task_id":task["task_id"],"wait":true,"action":"create","path":"duplicate-wait",
+            "task_id":task["task_id"],"action":"create","path":"duplicate-wait",
             "summary":"Guide","content":"Guide body"
         }),
     )
@@ -377,7 +447,7 @@ async fn assert_waiting_request_appends(
     assert_ne!(appended["proposal_ids"], original["proposal_ids"]);
     assert_eq!(
         tasks::read(server, person, task["key"].as_str().unwrap()).await["state"],
-        "waiting"
+        "working"
     );
     let child = appended["proposal_ids"][0].as_str().unwrap();
     let response = request(
@@ -392,7 +462,7 @@ async fn assert_waiting_request_appends(
     assert_eq!(response.json::<Value>().await.unwrap()["status"], "pending");
     assert_eq!(
         tasks::read(server, person, task["key"].as_str().unwrap()).await["state"],
-        "waiting"
+        "working"
     );
     let requests = list_page(server, person, &requests_path(), &[]).await;
     assert_eq!(requests["items"].as_array().unwrap().len(), 1);
@@ -444,7 +514,6 @@ async fn nonmember_admin_waiting(server: &Server, alice: &Value, bob: &Value) {
         "create_request",
         json!({
             "task_id": task["task_id"],
-            "wait": true,
             "action": "create",
             "path": "hidden-guide",
             "summary": "Hidden",
@@ -558,6 +627,7 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
     object.remove("outline");
     object.remove("files");
     object.remove("results");
+    object.remove("waiting_requests");
     assert_eq!(row["task"], expected);
     assert_eq!(row["space"], web["space"]);
     assert_eq!(row["checkpoints"], web["outline"]);

@@ -94,6 +94,10 @@ async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario includes request-backed Waiting setup and the existing task workflow"
+)]
 async fn list_tasks_returns_callers_working_and_waiting_tasks() {
     let (server, person, agent) = setup().await;
     let second = authorize_for(&server, &person, "Second").await;
@@ -106,8 +110,9 @@ async fn list_tasks_returns_callers_working_and_waiting_tasks() {
     create(&server, &agent, SPACE, "Alice ended").await;
     create(&server, &other, SPACE, "Bob current").await;
     end_task(&server, &person, 3).await;
-    let changes = json!({"task_id":first["task_id"],"state":"waiting","state_reason":"Wait"});
-    call_tool(&server, &agent, "update_task", changes).await;
+    let spaces = call_tool(&server, &agent, "list_spaces", json!({})).await;
+    let to = &spaces["items"][0]["caller_person_id"];
+    call_tool(&server, &agent, "ask_question", json!({"space_id":server.space_id(),"task_id":first["task_id"],"to":to,"question":"Review?","wait":true})).await;
     let own = [("own", "true")];
     for (tokens, expected, sibling_match) in [
         (&person, &[1, 2][..], &[2][..]),
@@ -146,6 +151,36 @@ async fn list_tasks_returns_callers_working_and_waiting_tasks() {
         "canceled"
     );
     assert_unfiltered(&server, &agent).await;
+    space_member(&server, &person, Method::PATCH, "contributor").await;
+    let other_task = create(&server, &other, SPACE, "Another person waits first").await;
+    let other_spaces = call_tool(&server, &other, "list_spaces", json!({})).await;
+    call_tool(&server, &other, "ask_question", json!({"space_id":server.space_id(),"task_id":other_task["task_id"],"to":other_spaces["items"][0]["caller_person_id"],"question":"Review?","wait":true})).await;
+    let latest = create(&server, &agent, SPACE, "Reader waits last").await;
+    call_tool(&server, &agent, "ask_question", json!({"space_id":server.space_id(),"task_id":latest["task_id"],"to":to,"question":"Review?","wait":true})).await;
+    let page = list_page(
+        &server,
+        &person,
+        &tasks_path(),
+        &[("group", "waiting_on_people")],
+    )
+    .await;
+    let waiting = page["items"].as_array().unwrap();
+    assert!(
+        waiting
+            .iter()
+            .position(|row| row["task_id"] == latest["task_id"])
+            .unwrap()
+            < waiting
+                .iter()
+                .position(|row| row["task_id"] == other_task["task_id"])
+                .unwrap()
+    );
+    assert_eq!(
+        read(&server, &person, latest["key"].as_str().unwrap()).await["waiting_requests"][0]["waits_on"]
+            ["id"],
+        *to
+    );
+
     server.stop().await;
 }
 

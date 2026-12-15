@@ -12,7 +12,9 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::person_requests::person_request_result;
-use super::request_decide::{database_now, request_event};
+use super::request_decide::{
+    database_now, hold_task_on_request, is_task_holding_caller, request_event,
+};
 use super::request_routing::lock_request_space;
 use super::space_access::WRITE_ROLES;
 use super::spaces::space_address;
@@ -115,7 +117,7 @@ pub async fn ask_question(
             CallTarget::Space(space),
         )
         .await??;
-    let mut row = opening(
+    let (mut row, task) = opening(
         write,
         caller,
         space,
@@ -124,14 +126,24 @@ pub async fn ask_question(
     )
     .await?;
     let cleaner = prepare_question(&mut row, input)?;
-    persist_ask(write, caller, row, WriteOperation::AskQuestion, cleaner).await
+    row.blocking &= task
+        .as_ref()
+        .is_some_and(|task| is_task_holding_caller(caller, task));
+    persist_ask(
+        write,
+        caller,
+        (row, task),
+        WriteOperation::AskQuestion,
+        cleaner,
+    )
+    .await
 }
 
 pub async fn ask_approval(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
-    mut input: AskApproval,
+    input: AskApproval,
 ) -> Result<AskedRequest, PersonRequestError> {
     caller.agent()?;
     write
@@ -141,7 +153,7 @@ pub async fn ask_approval(
             CallTarget::Space(space),
         )
         .await??;
-    let mut row = opening(
+    let (mut row, task) = opening(
         write,
         caller,
         space,
@@ -149,43 +161,18 @@ pub async fn ask_approval(
         "approval",
     )
     .await?;
-    let mut cleaner = TextSanitizer::new();
-    let location = format!("{}'s approval", format_key(KeyKind::Request, row.number));
-    clean_text(
-        &mut cleaner,
-        &mut input.action,
-        &location,
-        "action",
-        TITLE_MAX_CHARACTERS,
-    )?;
-    clean_optional(
-        &mut cleaner,
-        &mut input.meanwhile,
-        &location,
-        "meanwhile",
-        TITLE_MAX_CHARACTERS,
-    )?;
-    for value in &mut input.values {
-        clean_text(
-            &mut cleaner,
-            &mut value.name,
-            &location,
-            "values.name",
-            TITLE_MAX_CHARACTERS,
-        )?;
-        clean_text(
-            &mut cleaner,
-            &mut value.value,
-            &location,
-            "values.value",
-            PERSON_REQUEST_REASON_MAX_CHARACTERS,
-        )?;
-    }
-    row.prompt = Some(input.action);
-    row.meanwhile = input.meanwhile;
-    row.values = Some(serde_json::to_value(input.values).map_err(anyhow::Error::from)?);
-    row.blocking = row.from_task_id.is_some();
-    persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
+    let cleaner = prepare_approval(&mut row, input)?;
+    row.blocking = task
+        .as_ref()
+        .is_some_and(|task| is_task_holding_caller(caller, task));
+    persist_ask(
+        write,
+        caller,
+        (row, task),
+        WriteOperation::AskApproval,
+        cleaner,
+    )
+    .await
 }
 
 pub(super) fn invalid(field: &'static str, detail: &str) -> PersonRequestError {
@@ -332,7 +319,7 @@ async fn opening(
     space: &str,
     (to, task): (&str, Option<&Secret<String>>),
     kind: &str,
-) -> Result<space_person_request::Model, PersonRequestError> {
+) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
     let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
     let space_id = authorized.space.id.to_string();
     let members = MemberRepository::builder()
@@ -374,19 +361,20 @@ async fn opening(
         .build()
         .take_number(&space_id, space::Column::NextPersonRequestNumber)
         .await?;
-    new_request(
+    let row = new_request(
         caller,
         (authorized.space.id, number),
-        (kind, task),
+        (kind, task.as_ref()),
         recipient,
         database_now(write.transaction()).await?,
-    )
+    )?;
+    Ok((row, task))
 }
 
 fn new_request(
     caller: &Caller,
     (space_id, number): (Uuid, i64),
-    (kind, task): (&str, Option<space_task::Model>),
+    (kind, task): (&str, Option<&space_task::Model>),
     recipient: Uuid,
     now: DateTime<Utc>,
 ) -> Result<space_person_request::Model, PersonRequestError> {
@@ -428,7 +416,7 @@ fn new_request(
 async fn persist_ask(
     write: &mut Write<'_>,
     caller: &Caller,
-    row: space_person_request::Model,
+    (row, task): (space_person_request::Model, Option<space_task::Model>),
     operation: WriteOperation,
     cleaner: TextSanitizer,
 ) -> Result<AskedRequest, PersonRequestError> {
@@ -437,6 +425,17 @@ async fn persist_ask(
         .build()
         .insert_many(vec![row.clone().into_active_model()])
         .await?;
+    if row.blocking
+        && let Some(task) = task
+    {
+        hold_task_on_request(
+            write.transaction(),
+            caller,
+            task,
+            row.created_at.with_timezone(&Utc),
+        )
+        .await?;
+    }
     request_event(write, caller, &row, operation, None);
     let say = waiting_words(write, caller, &row, RequestWordClass::Urgent).await?;
     let request = person_request_result(
@@ -512,5 +511,47 @@ fn prepare_question(
         .map(|fallback| fallback.by.0.fixed_offset());
     row.options = Some(serde_json::Value::Array(options));
     row.blocking = input.wait;
+    Ok(cleaner)
+}
+
+fn prepare_approval(
+    row: &mut space_person_request::Model,
+    mut input: AskApproval,
+) -> Result<TextSanitizer, PersonRequestError> {
+    let mut cleaner = TextSanitizer::new();
+    let location = format!("{}'s approval", format_key(KeyKind::Request, row.number));
+    clean_text(
+        &mut cleaner,
+        &mut input.action,
+        &location,
+        "action",
+        TITLE_MAX_CHARACTERS,
+    )?;
+    clean_optional(
+        &mut cleaner,
+        &mut input.meanwhile,
+        &location,
+        "meanwhile",
+        TITLE_MAX_CHARACTERS,
+    )?;
+    for value in &mut input.values {
+        clean_text(
+            &mut cleaner,
+            &mut value.name,
+            &location,
+            "values.name",
+            TITLE_MAX_CHARACTERS,
+        )?;
+        clean_text(
+            &mut cleaner,
+            &mut value.value,
+            &location,
+            "values.value",
+            PERSON_REQUEST_REASON_MAX_CHARACTERS,
+        )?;
+    }
+    row.prompt = Some(input.action);
+    row.meanwhile = input.meanwhile;
+    row.values = Some(serde_json::to_value(input.values).map_err(anyhow::Error::from)?);
     Ok(cleaner)
 }

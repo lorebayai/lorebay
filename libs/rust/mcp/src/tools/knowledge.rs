@@ -6,12 +6,65 @@ use lorebay_core::{
     read_person_request_by_proposal_id, read_task_by_id, revise_person_request_by_id,
     submit_person_request_with_space, withdraw_person_request,
 };
+use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{Arguments, ToolError, page_response, target, value};
+use super::{Arguments, ToolError, ToolName, page_response, target, value};
 use crate::idempotency::{Written, first_id, record_id, recorded, write_once};
+
+pub(super) async fn ask(
+    state: &LibraryState,
+    caller: &Caller,
+    name: ToolName,
+    arguments: &Arguments,
+) -> Result<CallToolResult, ToolError> {
+    let space_id = arguments.id("space_id")?;
+    let operation = if name == ToolName::AskQuestion {
+        WriteOperation::AskQuestion
+    } else {
+        WriteOperation::AskApproval
+    };
+    let question = (name == ToolName::AskQuestion)
+        .then(|| arguments.ask_input::<lorebay_core::AskQuestion>())
+        .transpose()?;
+    let approval = (name == ToolName::AskApproval)
+        .then(|| arguments.ask_input::<lorebay_core::AskApproval>())
+        .transpose()?;
+    let call = arguments.write_call(caller, operation, CallTarget::Space(&space_id));
+    let written = write_once(state, call, async |write| {
+        let asked = match (question, approval) {
+            (Some(input), _) => lorebay_core::ask_question(write, caller, &space_id, input).await?,
+            (_, Some(input)) => lorebay_core::ask_approval(write, caller, &space_id, input).await?,
+            _ => return Err(ToolError::internal()),
+        };
+        let id = record_id(&asked.request.details.id)?;
+        Ok::<_, ToolError>((asked, recorded(id)))
+    })
+    .await?;
+    let asked = match written {
+        Written::First(asked) => asked,
+        Written::Repeated(outcome) => {
+            let (request, _) =
+                read_person_request_by_id(state, caller, &first_id(&outcome)?.to_string()).await?;
+            lorebay_core::AskedRequest {
+                request,
+                say: None,
+                removed: Vec::new(),
+            }
+        }
+    };
+    let space = asked.request.details.space.clone();
+    let mut body = value(WriteResult::done(asked.request))?;
+    if let Some(say) = asked.say {
+        body["say"] = json!(say);
+    }
+    if !asked.removed.is_empty() {
+        body["removed"] = json!(asked.removed);
+    }
+    request_result(body, space)
+}
 
 pub(super) async fn list(
     state: &LibraryState,
@@ -52,11 +105,7 @@ pub(super) async fn propose(
 ) -> Result<CallToolResult, ToolError> {
     let task_id = arguments.string("task_id")?;
     let content = arguments.person_request()?;
-    let source = if arguments.enabled("wait") {
-        PersonRequestSource::WaitingTask(target(&task_id))
-    } else {
-        PersonRequestSource::Task(target(&task_id))
-    };
+    let source = PersonRequestSource::Task(target(&task_id));
     let call = arguments.write_call(
         caller,
         WriteOperation::SubmitPersonRequest,

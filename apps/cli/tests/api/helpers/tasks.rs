@@ -206,13 +206,33 @@ pub async fn task_waiting_for_review(
     let task = task_with_agent_files(server, space, agent, title, result).await;
     let peer = agent.clone();
     upload_task_agent_file(server, space, &task, &peer, "continued.txt").await;
-    update_task(
-        server,
-        &task,
-        &peer,
-        json!({"state":"waiting","state_reason":"Awaiting review"}),
-    )
-    .await;
+    let read = read_task(server, space, task["key"].as_str().unwrap()).await;
+    let people = server
+        .json(
+            Method::GET,
+            "/api/v1/namespaces/team/people",
+            Value::Null,
+            server.credentials()["access_token"].as_str(),
+        )
+        .await;
+    let to = &people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == server.username)
+        .unwrap()["id"];
+    server
+        .json(
+            Method::POST,
+            &format!("{}/requests/ask", space_path(space)),
+            json!({"to":to,"question":"Review?","task_id":task["task_id"],"wait":true}),
+            peer["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(
+        read["space"]["id"],
+        read_task(server, space, task["key"].as_str().unwrap()).await["space"]["id"]
+    );
     read_task(server, space, task["key"].as_str().unwrap()).await
 }
 
@@ -240,13 +260,33 @@ pub async fn task_id_from_show(server: &Server, space: &str, key: &str, mode: &s
 pub async fn assert_waiting_task_listed(server: &Server, space: &str) {
     let agent = server.agent("Waiting agent").await;
     let task = create_task(server, space, &agent, "Awaiting a person").await;
-    update_task(
-        server,
-        &task,
-        &agent,
-        json!({"state":"waiting","state_reason":"Awaiting answer"}),
-    )
-    .await;
+    let read = read_task(server, space, task["key"].as_str().unwrap()).await;
+    let people = server
+        .json(
+            Method::GET,
+            "/api/v1/namespaces/team/people",
+            Value::Null,
+            server.credentials()["access_token"].as_str(),
+        )
+        .await;
+    let to = &people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == server.username)
+        .unwrap()["id"];
+    server
+        .json(
+            Method::POST,
+            &format!("{}/requests/ask", space_path(space)),
+            json!({"to":to,"question":"Review?","task_id":task["task_id"],"wait":true}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(
+        read["space"]["id"],
+        read_task(server, space, task["key"].as_str().unwrap()).await["space"]["id"]
+    );
     for filter in [vec!["--own"], vec!["--state", "waiting"]] {
         let mut args = vec!["task", "list", "--space", space, "--json"];
         args.extend(filter);
@@ -255,10 +295,7 @@ pub async fn assert_waiting_task_listed(server: &Server, space: &str) {
         assert_eq!(super::list_items(&listed).len(), 1);
         assert_eq!(super::list_items(&listed)[0]["state"], "waiting");
         assert_eq!(super::list_items(&listed)[0]["holder"], "Waiting agent");
-        assert_eq!(
-            super::list_items(&listed)[0]["state_reason"],
-            "Awaiting answer"
-        );
+        assert!(super::list_items(&listed)[0]["state_reason"].is_null());
     }
 }
 

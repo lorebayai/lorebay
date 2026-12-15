@@ -223,6 +223,10 @@ async fn assert_readback(server: &Server, person: &Value, updated: &Value) {
     let mut expected = updated.clone();
     expected.as_object_mut().unwrap().remove("task_title");
     assert_eq!(
+        expected.as_object_mut().unwrap().remove("outcome"),
+        Some(json!("done"))
+    );
+    assert_eq!(
         tasks::mcp_task(tasks::read(server, person, updated["key"].as_str().unwrap()).await),
         expected
     );

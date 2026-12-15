@@ -198,6 +198,7 @@ fn task_output(body: Value) -> Outcome {
                 ("Parent", "parent"),
                 ("Title", "title"),
                 ("State", "state"),
+                ("Waiting on", "waiting_requests"),
                 ("Person", "person"),
                 ("Agent name", "agent_name"),
                 ("Holder", "holder"),
@@ -216,9 +217,19 @@ fn task_output(body: Value) -> Outcome {
                 ("Files", "files"),
             ]
             .into_iter()
+            .filter(|(_, field)| match *field {
+                "waiting_requests" => body[*field]
+                    .as_array()
+                    .is_some_and(|requests| !requests.is_empty()),
+                "state_reason" => body["state"] != "waiting",
+                _ => true,
+            })
             .map(|(label, field)| {
                 let value = task_field(&body, field);
-                if field == "files" {
+                if field == "waiting_requests" {
+                    let waiting = task_waiting_requests(&body[field]);
+                    Field::SingleLine(label, waiting)
+                } else if field == "files" {
                     Field::Multiline(label, task_files(&body[field]))
                 } else if matches!(field, "title" | "result") {
                     Field::Multiline(label, value.replace('\n', "\n  "))
@@ -266,4 +277,20 @@ fn task_files(files: &Value) -> String {
         .build()
         .human();
     format!("\n  {}", table.replace('\n', "\n  "))
+}
+
+fn task_waiting_requests(requests: &Value) -> String {
+    requests
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|request| {
+            format!(
+                "{} ({})",
+                display_field(request, "key"),
+                display_field(&request["waits_on"], "name")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::iter::empty;
 use std::slice::from_ref;
 
+use lorebay_http::ApiTime;
 use lorebay_storage::{PurgeClass, record_bytes, take_bytes};
 use lorebay_types::{CursorBinding, Secret, SortKey, sha256_hex};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -36,12 +37,14 @@ use super::{
     TaskResult, TaskResultVersion, TaskState, TaskTextError, TaskTitle,
 };
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
-use crate::entity::{space, space_checkpoint as checkpoint, space_task as task};
+use crate::entity::{
+    space, space_checkpoint as checkpoint, space_person_request, space_task as task,
+};
 use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::{
     AgentFileRepository, CheckpointRepository, NamespaceTaskAfter, NamespaceTaskQuery,
-    SpaceRepository, TaskAfter, TaskListFilter, TaskRepository,
+    PersonRequestRepository, SpaceRepository, TaskAfter, TaskListFilter, TaskRepository,
 };
 use crate::{
     AgentIdentity, CallContext, CallOperation, CallTarget, Caller, LibraryState, OperationHandle,
@@ -76,7 +79,7 @@ pub enum TaskError {
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
     #[error(
-        "A one-line reason of 1 to 2000 characters without NUL bytes is required for waiting, failed and canceled; other states take no reason."
+        "A one-line reason of 1 to 2000 characters without NUL bytes is required for failed and canceled; other states take no reason."
     )]
     InvalidReason,
     #[error(transparent)]
@@ -205,11 +208,29 @@ pub struct TaskChanges {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskRead {
+    pub waiting_requests: Vec<TaskWaitingRequest>,
     pub space: SpaceIdentity,
     pub task: Task,
     pub outline: Option<Page<Checkpoint>>,
     pub files: Vec<AgentFile>,
     pub results: Option<Page<TaskResultVersion>>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskWaitingPerson {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TaskWaitingRequest {
+    pub id: String,
+    pub key: String,
+    pub kind: String,
+    pub waits_on: Option<TaskWaitingPerson>,
+    pub asked_at: ApiTime,
 }
 
 #[derive(Clone, Debug)]
@@ -551,7 +572,16 @@ pub async fn change_task(
     let handle = write.handle();
     let task = check_task(write.access(), caller, target.check(action)).await?;
     let has_result = changes.result.is_some();
-    let (changed, removed) = changed_task(task.clone(), changes, caller)?;
+    let (changed, removed) = match changed_task(task.clone(), changes, caller) {
+        Err(TaskError::Access(error @ TaskAccessError::Waiting { .. })) => {
+            return Err(
+                super::task_access::display_error(handle.transaction(), &task, error)
+                    .await?
+                    .into(),
+            );
+        }
+        result => result?,
+    };
     if changed == task {
         let result = full_task(&caller.tenant_id, handle, task, None).await?;
         write.finish_without_record();
@@ -569,11 +599,7 @@ pub async fn change_task(
         .build()
         .update(task.into_active_model().reset_all())
         .await?;
-    if has_result {
-        super::request_decide::stale_task_requests(write, caller, &task)
-            .await
-            .map_err(anyhow::Error::from)?;
-    }
+    let task = settle_task_requests(write, caller, task, has_result).await?;
     let handle = write.handle();
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
@@ -847,35 +873,38 @@ async fn task_read_pages(
     let now = now_millis()?;
     let transaction = handle.transaction();
     let parents = parents_for(handle, &records).await?;
+    let mut ids = records.iter().map(|row| row.id).collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids.dedup();
+    let holding = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .open_holding_for_tasks(&ids)
+        .await?;
     let names = names_for(
         &caller.tenant_id,
         handle,
         &records,
         records
             .iter()
-            .filter_map(|row| row.state_changed_by.map(|id| id.to_string())),
+            .filter_map(|row| row.state_changed_by.map(|id| id.to_string()))
+            .chain(
+                holding
+                    .iter()
+                    .filter_map(|row| row.waits_on.map(|id| id.to_string())),
+            ),
     )
     .await?;
-    let mut ids = records.iter().map(|row| row.id).collect::<Vec<_>>();
-    ids.sort_unstable();
-    ids.dedup();
+    let mut waiting = HashMap::<_, Vec<_>>::new();
+    for row in holding {
+        if let Some(task) = row.from_task_id {
+            waiting.entry(task).or_default().push(row);
+        }
+    }
     let agents = agent_names(transaction, &[require_stored_id(space)?]).await?;
     let identity = space_identity(transaction, space).await?;
     let checkpoints = first_checkpoint_pages(transaction, &ids, page_size).await?;
-    let mut files: HashMap<_, Vec<_>> = HashMap::new();
-    for row in AgentFileRepository::builder()
-        .connection(transaction)
-        .build()
-        .completed_for_tasks(&ids)
-        .await?
-    {
-        let task = row.task_id;
-        let name = agent_name(&agents, row.agent_id)?;
-        files
-            .entry(task)
-            .or_default()
-            .push(AgentFile::try_from((row, name))?);
-    }
+    let files = task_page_files(transaction, &ids, &agents).await?;
     records
         .into_iter()
         .map(|task| {
@@ -887,8 +916,11 @@ async fn task_read_pages(
                 &agents,
             )?;
             let files = files.get(&task.id).cloned().unwrap_or_default();
+            let requests = waiting.remove(&task.id).unwrap_or_default();
             let task = named_task(task, &names, Some(now), &parents)?;
-            task_record(task, &names, identity.clone(), Some(outline), files)
+            let mut read = task_record(task, &names, identity.clone(), Some(outline), files)?;
+            read.waiting_requests = waiting_request_records(requests, &names)?;
+            Ok(read)
         })
         .collect()
 }
@@ -1011,7 +1043,6 @@ impl<'a> TaskCreation<'a> {
             state_changed_by: Set(Some(require_stored_id(&caller.person_id)?)),
             state_changed_agent_id: Set(caller.agent_id()),
             state_changed_at: Set(stored_time(now)?),
-            waiting_request_id: Set(None),
             latest_checkpoint_headline: Set(None),
             latest_checkpoint_at: Set(None),
             checkpoint_count: Set(0),
@@ -1120,7 +1151,7 @@ fn changed_task(
         let reason = match task.state.as_str() {
             "canceled" => "cancel",
             "failed" => "failure",
-            _ => "waiting",
+            _ => "state",
         };
         sanitizer.clean_optional(&mut task.state_reason, &format!("{key}'s {reason} reason"));
         validate_reason_characters(task.state_reason.as_deref()).map_err(|_| TaskError::Text {
@@ -1254,17 +1285,58 @@ pub(super) async fn full_task(
 ) -> Result<TaskRead, TaskError> {
     let now = now_millis()?;
     let parents = parents_for(handle, from_ref(&task)).await?;
+    let holding = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .open_holding_for_tasks(&[task.id])
+        .await?;
     let names = names_for(
         tenant,
         handle,
         from_ref(&task),
-        task.state_changed_by.map(|id| id.to_string()).into_iter(),
+        task.state_changed_by
+            .map(|id| id.to_string())
+            .into_iter()
+            .chain(
+                holding
+                    .iter()
+                    .filter_map(|row| row.waits_on.map(|id| id.to_string())),
+            ),
     )
     .await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
     let files = completed_agent_files(handle.transaction(), &task.id.to_string()).await?;
     let task = named_task(task, &names, Some(now), &parents)?;
-    task_record(task, &names, space, checkpoints, files)
+    let mut read = task_record(task, &names, space, checkpoints, files)?;
+    read.waiting_requests = waiting_request_records(holding, &names)?;
+    Ok(read)
+}
+
+fn waiting_request_records(
+    rows: Vec<space_person_request::Model>,
+    names: &HashMap<String, String>,
+) -> Result<Vec<TaskWaitingRequest>, DbErr> {
+    rows.into_iter()
+        .map(|row| {
+            Ok(TaskWaitingRequest {
+                id: row.id.to_string(),
+                key: format_key(KeyKind::Request, row.number),
+                kind: row.kind,
+                waits_on: row
+                    .waits_on
+                    .map(|id| {
+                        let id = id.to_string();
+                        let name = names
+                            .get(&id)
+                            .cloned()
+                            .ok_or_else(|| DbErr::Type("Missing waiting person name".into()))?;
+                        Ok::<_, DbErr>(TaskWaitingPerson { id, name })
+                    })
+                    .transpose()?,
+                asked_at: ApiTime(row.created_at.with_timezone(&chrono::Utc)),
+            })
+        })
+        .collect()
 }
 
 fn task_record(
@@ -1284,6 +1356,7 @@ fn task_record(
         })
         .transpose()?;
     Ok(TaskRead {
+        waiting_requests: Vec::new(),
         space,
         task,
         outline: checkpoints,
@@ -1736,4 +1809,50 @@ fn check_task_changes(task: &task::Model, changes: &TaskChanges) -> Result<(), T
         return Err(TaskAccessError::StateInvalid(task.state.clone()).into());
     }
     Ok(())
+}
+
+async fn settle_task_requests(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    task: task::Model,
+    has_result: bool,
+) -> Result<task::Model, TaskError> {
+    if has_result {
+        super::request_decide::stale_task_requests(write, caller, &task)
+            .await
+            .map_err(anyhow::Error::from)?;
+    }
+    if matches!(task.state.as_str(), "done" | "failed" | "canceled") {
+        super::request_decide::withdraw_task_requests(write, caller, &task)
+            .await
+            .map_err(anyhow::Error::from)?;
+    }
+    TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(&task.id.to_string())
+        .await?
+        .ok_or(TaskError::NotFound)
+}
+
+async fn task_page_files(
+    transaction: &DatabaseTransaction,
+    ids: &[Uuid],
+    agents: &HashMap<Uuid, String>,
+) -> Result<HashMap<Uuid, Vec<AgentFile>>, DbErr> {
+    let mut files: HashMap<_, Vec<_>> = HashMap::new();
+    for row in AgentFileRepository::builder()
+        .connection(transaction)
+        .build()
+        .completed_for_tasks(ids)
+        .await?
+    {
+        let task = row.task_id;
+        let name = agent_name(agents, row.agent_id)?;
+        files
+            .entry(task)
+            .or_default()
+            .push(AgentFile::try_from((row, name))?);
+    }
+    Ok(files)
 }

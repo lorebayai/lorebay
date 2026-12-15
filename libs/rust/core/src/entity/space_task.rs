@@ -29,7 +29,6 @@ pub struct Model {
     pub state_changed_by: Option<Uuid>,
     pub state_changed_agent_id: Option<Uuid>,
     pub state_changed_at: DateTimeWithTimeZone,
-    pub waiting_request_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     #[sea_orm(column_type = "Text")]
     pub title: String,

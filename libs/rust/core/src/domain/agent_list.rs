@@ -10,7 +10,7 @@ use super::key::{KeyKind, format_key};
 use super::reject_nul;
 use super::space_access::SpaceRole;
 use super::stored::{require_stored_id, stored_id, wire_time};
-use crate::entity::{member, space_person_request, space_task};
+use crate::entity::{member, space_task};
 use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
     SpaceSlugRepository, TaskRepository,
@@ -405,10 +405,8 @@ async fn apply_open_tasks<C: sea_orm::ConnectionTrait>(
         let Some(owner) = task.holder else {
             continue;
         };
-        if task.state == "waiting"
-            && let Some(request_id) = task.waiting_request_id
-        {
-            waiting_requests.push((owner, request_id));
+        if task.state == "waiting" {
+            waiting_requests.push((owner, task.id));
         }
         let activity = wire_time(task.last_activity_at);
         let replace = best_open
@@ -461,7 +459,16 @@ async fn apply_request_facts(
     task_waiting_requests: &[(Uuid, Uuid)],
     facts: &mut HashMap<Uuid, AgentListItemFacts>,
 ) -> Result<(), AgentListError> {
-    let mut request_ids: Vec<Uuid> = task_waiting_requests.iter().map(|(_, id)| *id).collect();
+    let task_ids = task_waiting_requests
+        .iter()
+        .map(|(_, id)| *id)
+        .collect::<Vec<_>>();
+    let holding = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .open_holding_for_tasks(&task_ids)
+        .await?;
+    let mut request_ids: Vec<Uuid> = holding.iter().map(|row| row.id).collect();
     request_ids.sort_unstable();
     request_ids.dedup();
     let pending = PersonRequestRepository::builder()
@@ -469,8 +476,6 @@ async fn apply_request_facts(
         .build()
         .pending_for_agents(&catalog.ids, agent_ids, &request_ids)
         .await?;
-    let by_id: HashMap<Uuid, &space_person_request::Model> =
-        pending.iter().map(|row| (row.id, row)).collect();
     for row in &pending {
         let Some(agent_id) = row.requester_agent_id else {
             continue;
@@ -485,8 +490,12 @@ async fn apply_request_facts(
             entry.waiting_on_you = true;
         }
     }
-    for (agent_id, request_id) in task_waiting_requests {
-        if let Some(row) = by_id.get(request_id) {
+    let owners = task_waiting_requests
+        .iter()
+        .map(|(agent, task)| (*task, *agent))
+        .collect::<HashMap<_, _>>();
+    for row in &holding {
+        if let Some(agent_id) = row.from_task_id.and_then(|id| owners.get(&id)) {
             let entry = facts.entry(*agent_id).or_default();
             if row.waits_on == Some(catalog.reader_id) && catalog.reader_ids.contains(&row.space_id)
             {

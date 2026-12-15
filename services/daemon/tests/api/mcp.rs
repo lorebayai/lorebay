@@ -508,6 +508,8 @@ async fn assert_tools(version: &str, response: Response) {
     let tools = body["result"]["tools"].as_array().unwrap();
     let expected = [
         ("list_spaces", true),
+        ("ask_approval", false),
+        ("ask_question", false),
         ("create_task", false),
         ("update_task", false),
         ("list_tasks", true),
@@ -575,7 +577,12 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
     }
     if matches!(
         name,
-        "create_request" | "get_request" | "revise_request" | "list_requests"
+        "ask_approval"
+            | "ask_question"
+            | "create_request"
+            | "get_request"
+            | "revise_request"
+            | "list_requests"
     ) {
         assert_eq!(
             tool["_meta"]["ui"],

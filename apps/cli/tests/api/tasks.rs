@@ -147,15 +147,33 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
-            "Key: T-1\nTask ID: {id}\nParent: \nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nPerson: {}\nAgent name: Task agent\nHolder: Task agent\nReason: Awaiting review\nState changed by: {}\nState changed agent: Task agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nResult: # Findings\n  Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nResult version: 1\nFiles: {agent_files}\n",
-            server.username, server.username
+            "Key: T-1\nTask ID: {id}\nParent: \nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nWaiting on: R-1 ({})\nPerson: {}\nAgent name: Task agent\nHolder: Task agent\nState changed by: {}\nState changed agent: Task agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nResult: # Findings\n  Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nResult version: 1\nFiles: {agent_files}\n",
+            server.username, server.username, server.username
         )
     );
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "canceling held work verifies task output and the withdrawn request receipt"
+)]
 async fn task_cancel_cancels_task_named_by_task_id() {
     let (server, space, agent) = task_context().await;
+    let people = server
+        .json(
+            Method::GET,
+            "/api/v1/namespaces/team/people",
+            Value::Null,
+            server.credentials()["access_token"].as_str(),
+        )
+        .await;
+    let to = &people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == server.username)
+        .unwrap()["id"];
     for mode in ["human", "json"] {
         let mut expected = task_with_agent_files(
             &server,
@@ -165,6 +183,19 @@ async fn task_cancel_cancels_task_named_by_task_id() {
             "**Keep result**\nDetails",
         )
         .await;
+        server
+            .json(
+                Method::POST,
+                &format!("{}/requests/ask", space_path(&space)),
+                json!({"task_id":expected["task_id"],"to":to,"question":"Review?","wait":true}),
+                agent["access_token"].as_str(),
+            )
+            .await;
+        expected = read_task(&server, &space, expected["key"].as_str().unwrap()).await;
+        let request_key = expected["waiting_requests"][0]["key"]
+            .as_str()
+            .unwrap()
+            .to_owned();
         let key = expected["key"].as_str().unwrap().to_owned();
         let id = task_id_from_show(&server, &space, &key, mode).await;
         let closed = server
@@ -192,12 +223,20 @@ async fn task_cancel_cancels_task_named_by_task_id() {
             assert!(closed.stderr.is_empty());
         }
         assert!(!String::from_utf8_lossy(&closed.stdout).contains("secret12"));
+        let receipt = server
+            .run(&["request", "show", &request_key, "--space", &space])
+            .await;
+        assert_success(&receipt);
+        assert!(
+            String::from_utf8_lossy(&receipt.stdout).contains(&format!("withdrawn: {key} ended"))
+        );
         let after = read_task(&server, &space, &key).await;
         let ended = after["ended_at"].as_str().unwrap().to_owned();
         assert!(ended.as_str() >= expected["started_at"].as_str().unwrap());
         expected["state"] = json!("canceled");
         expected["group"] = json!("canceled");
         expected["state_reason"] = json!("password=[secret removed by Lorebay]");
+        expected["waiting_requests"] = json!([]);
         expected["holder"] = serde_json::Value::Null;
         expected["holder_id"] = serde_json::Value::Null;
         expected["ended_at"] = json!(ended);
