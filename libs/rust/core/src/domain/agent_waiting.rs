@@ -130,6 +130,7 @@ pub(super) async fn readable_waiting_spaces(
                     caller,
                     operation: operation.into(),
                     target: CallTarget::Space(&id.to_string()),
+                    person_add: None,
                 },
             )
             .await?
