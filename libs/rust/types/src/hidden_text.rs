@@ -1,0 +1,96 @@
+use std::ops::{Range, RangeInclusive};
+
+use unicode_general_category::{GeneralCategory, get_general_category};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HiddenTextKind {
+    BidiControl,
+    ZeroWidth,
+}
+
+/// UTF-8 byte ranges of hidden characters; direction marks and joiners within words or emoji stay intact.
+pub fn hidden_chars(text: &str) -> impl Iterator<Item = (Range<usize>, HiddenTextKind)> + '_ {
+    // Each candidate is three UTF-8 bytes; scanning their encodings skips decoding ordinary text.
+    text.as_bytes()
+        .windows(HIDDEN_CHAR_BYTES)
+        .enumerate()
+        .filter_map(move |(start, bytes)| {
+            let kind = match bytes {
+                [0xE2, 0x80, 0xAA..=0xAE] | [0xE2, 0x81, 0xA6..=0xA9] => {
+                    HiddenTextKind::BidiControl
+                }
+                [0xE2, 0x80, 0x8B] | [0xE2, 0x81, 0xA0] => HiddenTextKind::ZeroWidth,
+                [0xEF, 0xBB, 0xBF] if start > 0 => HiddenTextKind::ZeroWidth,
+                [0xE2, 0x80, 0x8C..=0x8D] if !joins(text, start) => HiddenTextKind::ZeroWidth,
+                _ => return None,
+            };
+            Some((start..start + HIDDEN_CHAR_BYTES, kind))
+        })
+}
+
+/// How much of `body`, the text after a `<!--`, an HTML parser reads into the comment: through its first close, or all
+/// of it when unclosed.
+pub fn html_comment_length(body: &str) -> usize {
+    if let Some(close) = COMMENT_ABRUPT_CLOSES
+        .iter()
+        .find(|close| body.starts_with(**close))
+    {
+        return close.len();
+    }
+    // Checking each `>` once for a close before it, rather than searching for every close, reads the text in one pass.
+    body.match_indices(COMMENT_CLOSE_END)
+        .map(|(at, close_end)| at + close_end.len())
+        .find(|&end| {
+            body.get(..end)
+                .is_some_and(|head| COMMENT_CLOSES.iter().any(|close| head.ends_with(close)))
+        })
+        .unwrap_or(body.len())
+}
+
+// An HTML parser ends a comment at a `>` or `->` right after its `<!--`.
+const COMMENT_ABRUPT_CLOSES: [&str; 2] = [">", "->"];
+const COMMENT_CLOSE_END: char = '>';
+const COMMENT_CLOSES: [&str; 2] = ["-->", "--!>"];
+const EMOJI: [RangeInclusive<char>; 3] = [
+    '\u{1F000}'..='\u{1FAFF}',
+    '\u{2600}'..='\u{27BF}',
+    '\u{FE0F}'..='\u{FE0F}',
+];
+const HIDDEN_CHAR_BYTES: usize = 3;
+
+fn joins(text: &str, start: usize) -> bool {
+    let before = &text[..start];
+    let Some(previous) = before.chars().next_back() else {
+        return false;
+    };
+    let next = text[start + HIDDEN_CHAR_BYTES..].chars().next();
+    if is_emoji(previous) && next.is_some_and(is_emoji) {
+        return true;
+    }
+    // Only the mark run immediately before this joiner needs a base; a prior joiner ends that run.
+    if is_mark(previous) {
+        return before
+            .chars()
+            .rev()
+            .find(|&c| !is_mark(c))
+            .is_some_and(char::is_alphabetic);
+    }
+    previous.is_alphabetic() && next.is_some_and(is_word)
+}
+
+fn is_emoji(character: char) -> bool {
+    EMOJI.iter().any(|range| range.contains(&character))
+}
+
+fn is_mark(character: char) -> bool {
+    matches!(
+        get_general_category(character),
+        GeneralCategory::EnclosingMark
+            | GeneralCategory::NonspacingMark
+            | GeneralCategory::SpacingMark
+    )
+}
+
+fn is_word(character: char) -> bool {
+    character.is_alphabetic() || is_mark(character)
+}

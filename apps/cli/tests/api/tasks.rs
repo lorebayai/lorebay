@@ -13,7 +13,7 @@ use crate::helpers::{
 #[tokio::test]
 async fn task_list_returns_tasks_in_activity_order() {
     let (server, space, agent) = task_context().await;
-    let title = "**First**\nLine\tTab\u{1b}[0m\u{202e}";
+    let title = "**First**\nLine\tTab\u{1b}[0m\u{200f}";
     let first_task = create_task(&server, &space, &agent, title).await;
     for number in 2..=26 {
         create_task(&server, &space, &agent, &format!("Task {number}")).await;
@@ -39,7 +39,7 @@ async fn task_list_returns_tasks_in_activity_order() {
             let text = String::from_utf8(first.stdout).unwrap();
             assert_eq!(text.lines().count(), 21);
             assert!(text.starts_with("Group\tKey\t"));
-            assert!(text.contains(&format!("working\tT-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{202e}}\tworking\t{}\tTask agent\tTask agent\t\t\t\t{time}\n", server.username)));
+            assert!(text.contains(&format!("working\tT-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{200f}}\tworking\t{}\tTask agent\tTask agent\t\t\t\t{time}\n", server.username)));
             assert!(!text.contains("T-2\tTask 2\t"));
             let last_text = String::from_utf8_lossy(&last.stdout);
             assert_eq!(last_text.lines().count(), 7);
@@ -92,8 +92,9 @@ async fn assert_task_list_summary(
 #[tokio::test]
 async fn task_show_prints_result_task_id_and_agent_files() {
     let (server, space, agent) = task_context().await;
-    let title = "# Work\nState: canceled\n- source\ttext\u{1b}[0m\r\u{7}\u{2066}";
-    let result = "# Findings\nTask ID: another-task\n\n- **Done**\tcode\u{1b}[0m\r\u{7}\u{202e}\n";
+    let title = "# Work\nState: canceled\n- source\ttext\u{1b}[0m\r\u{7}\u{200e}";
+    let result =
+        "# Findings\nTask ID: another-task\n\n- **Done**\tcode\u{1b}[0m\r\u{7}\u{202e}\u{200f}\n";
     let expected = task_after_takeover(&server, &space, &agent, title, result).await;
     let shown = server
         .run(&["task", "show", &task_key(1), "--space", &space, "--json"])
@@ -144,7 +145,7 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
-            "Key: T-1\nTask ID: {id}\nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{2066}}\nState: waiting\nPerson: {}\nAgent name: Continuing agent\nHolder: Continuing agent\nReason: Awaiting review\nState changed by: {}\nState changed agent: Continuing agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nResult: # Findings\n  Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{202e}}\n  \nResult version: 1\nFiles: {agent_files}\n",
+            "Key: T-1\nTask ID: {id}\nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nPerson: {}\nAgent name: Continuing agent\nHolder: Continuing agent\nReason: Awaiting review\nState changed by: {}\nState changed agent: Continuing agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nResult: # Findings\n  Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nResult version: 1\nFiles: {agent_files}\n",
             server.username, server.username
         )
     );
@@ -307,7 +308,7 @@ async fn task_outline_prints_checkpoints_in_time_order() {
     let task = create_task(&server, &space, &agent, "Checkpoints").await;
     let first_id =
         read_task(&server, &space, task["key"].as_str().unwrap()).await["holder_id"].clone();
-    let mut contents = vec!["**First**\n- detail\tcode\u{1b}[31m\r\u{7}\u{202e}".to_owned()];
+    let mut contents = vec!["**First**\n- detail\tcode\u{1b}[31m\r\u{7}\u{200f}".to_owned()];
     contents.extend((2..=26).map(|number| format!("Checkpoint {number}")));
     let first = json!({"headline":"First","body":contents[0],"steps":{"done":1,"of":26}});
     let mut times = vec![append_checkpoint(&server, &space, &task, &agent, &first).await];
@@ -333,7 +334,7 @@ async fn task_outline_prints_checkpoints_in_time_order() {
             assert_eq!(checkpoint_items(&first), expected[..25]);
         } else {
             let text = String::from_utf8(first.stdout).unwrap();
-            assert!(text.starts_with(&format!("Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n2\t{}\tTask agent\tFirst\t1 of 26\t**First**\n- detail\tcode\\u{{1b}}[31m\\r\\u{{7}}\\u{{202e}}\n", times[0])));
+            assert!(text.starts_with(&format!("Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n2\t{}\tTask agent\tFirst\t1 of 26\t**First**\n- detail\tcode\\u{{1b}}[31m\\r\\u{{7}}\\u{{200f}}\n", times[0])));
             for index in 1..25 {
                 assert!(text.contains(&format!(
                     "{}\t{}\tContinuing agent\t{}\t\t{}\n",

@@ -210,19 +210,24 @@ async fn round_trip(server: &Server, person: &Value, agent: &Value) {
         .map(|i| (i % 251) as u8)
         .collect::<Vec<_>>();
     bytes[..25].copy_from_slice(format!("sk-{}", "1234567890abcdefghijkl").as_bytes());
+    let hidden_bytes = "<!-- keep -->\u{202E}".as_bytes();
+    bytes[25..25 + hidden_bytes.len()].copy_from_slice(hidden_bytes);
     let response = registration(
         server,
         agent,
         SPACE,
         task["task_id"].as_str().unwrap(),
-        json!({"name":"report.bin", "size":bytes.len(), "description":"password=secret12"}),
+        json!({"name":"report.bin", "size":bytes.len(), "description":"\u{200B}\u{2060}password=secret12"}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let store = response.json::<Value>().await.unwrap();
     assert_eq!(
         store["removed"],
-        json!(["1 secret removed from F-1's description; rotate it."])
+        json!([
+            "1 secret removed from F-1's description; rotate it.",
+            "Hidden text removed from F-1's description: 2 zero-width characters."
+        ])
     );
     assert_eq!(store["outcome"], "done");
     assert_eq!(store["state"], "open");

@@ -3273,7 +3273,6 @@ dependencies = [
  "tokio-util",
  "tracing",
  "typed-builder",
- "unicode-general-category",
  "url",
  "utoipa",
  "uuid",
@@ -3412,6 +3411,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "typed-builder",
+ "unicode-general-category",
  "url",
  "uuid",
 ]

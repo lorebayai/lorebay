@@ -1,6 +1,4 @@
-use std::ops::RangeInclusive;
-
-use unicode_general_category::{GeneralCategory, get_general_category};
+use lorebay_types::{HiddenTextKind, hidden_chars, html_comment_length};
 
 use crate::cut::count;
 use crate::{ExtractedRun, HiddenKind};
@@ -25,93 +23,18 @@ pub(crate) fn push_merged(runs: &mut Vec<ExtractedRun>, start: u64, end: u64, ki
     runs.push(ExtractedRun { start, end, kind });
 }
 
-const BIDI_CONTROLS: [RangeInclusive<char>; 2] = ['\u{202A}'..='\u{202E}', '\u{2066}'..='\u{2069}'];
-const BOM: char = '\u{FEFF}';
-// An HTML parser ends a comment at a `>` or `->` right after its `<!--`.
-const COMMENT_ABRUPT_CLOSES: [&str; 2] = [">", "->"];
-const COMMENT_CLOSE_END: char = '>';
-const COMMENT_CLOSES: [&str; 2] = ["-->", "--!>"];
 const COMMENT_OPEN: &str = "<!--";
-const EMOJI: [RangeInclusive<char>; 3] = [
-    '\u{1F000}'..='\u{1FAFF}',
-    '\u{2600}'..='\u{27BF}',
-    '\u{FE0F}'..='\u{FE0F}',
-];
-const JOINERS: [char; 2] = ['\u{200C}', '\u{200D}'];
-const ZERO_WIDTH: [char; 2] = ['\u{200B}', '\u{2060}'];
 
 fn class_runs(text: &str) -> Vec<ExtractedRun> {
     let mut runs = Vec::new();
-    let (mut previous, mut base) = (None, None);
-    let mut characters = text.char_indices().peekable();
-    while let Some((start, character)) = characters.next() {
-        let next = characters.peek().map(|&(_, next)| next);
-        if let Some(kind) = class_kind(previous, base, character, next) {
-            let end = start + character.len_utf8();
-            push_merged(&mut runs, count(start), count(end), kind);
-        }
-        previous = Some(character);
-        if JOINERS.contains(&character) {
-            base = None;
-        } else if !is_mark(character) {
-            base = Some(character);
-        }
+    for (range, kind) in hidden_chars(text) {
+        let kind = match kind {
+            HiddenTextKind::BidiControl => HiddenKind::BidiControl,
+            HiddenTextKind::ZeroWidth => HiddenKind::ZeroWidth,
+        };
+        push_merged(&mut runs, count(range.start), count(range.end), kind);
     }
     runs
-}
-
-fn class_kind(
-    previous: Option<char>,
-    base: Option<char>,
-    character: char,
-    next: Option<char>,
-) -> Option<HiddenKind> {
-    if BIDI_CONTROLS.iter().any(|range| range.contains(&character)) {
-        Some(HiddenKind::BidiControl)
-    } else if ZERO_WIDTH.contains(&character) {
-        Some(HiddenKind::ZeroWidth)
-    } else if character == BOM {
-        // A byte order mark that starts the text gives its encoding and hides nothing; only one inside can.
-        previous.map(|_| HiddenKind::ZeroWidth)
-    } else if JOINERS.contains(&character) && !joins(previous, base, next) {
-        Some(HiddenKind::ZeroWidth)
-    } else {
-        None
-    }
-}
-
-/// Whether a joiner between `previous` and `next` sits inside a word or an emoji sequence, where it shapes the text;
-/// `base` is the last character before it that is not a combining mark, None when a joiner came after that one.
-fn joins(previous: Option<char>, base: Option<char>, next: Option<char>) -> bool {
-    let Some(previous) = previous else {
-        return false;
-    };
-    if is_emoji(previous) && next.is_some_and(is_emoji) {
-        return true;
-    }
-    // Indic scripts join after a virama, a combining mark on a letter: a half form inside a word, or a chillu that
-    // ends one.
-    if is_mark(previous) {
-        return base.is_some_and(char::is_alphabetic);
-    }
-    previous.is_alphabetic() && next.is_some_and(is_word)
-}
-
-fn is_emoji(character: char) -> bool {
-    EMOJI.iter().any(|range| range.contains(&character))
-}
-
-fn is_mark(character: char) -> bool {
-    matches!(
-        get_general_category(character),
-        GeneralCategory::EnclosingMark
-            | GeneralCategory::NonspacingMark
-            | GeneralCategory::SpacingMark
-    )
-}
-
-fn is_word(character: char) -> bool {
-    character.is_alphabetic() || is_mark(character)
 }
 
 fn comment_runs(text: &str) -> Vec<ExtractedRun> {
@@ -120,30 +43,11 @@ fn comment_runs(text: &str) -> Vec<ExtractedRun> {
     while let Some(open) = text.get(from..).and_then(|rest| rest.find(COMMENT_OPEN)) {
         let start = from + open;
         let body_start = start + COMMENT_OPEN.len();
-        let end = body_start + comment_length(text.get(body_start..).unwrap_or_default());
+        let end = body_start + html_comment_length(text.get(body_start..).unwrap_or_default());
         push_merged(&mut runs, count(start), count(end), HiddenKind::HtmlComment);
         from = end;
     }
     runs
-}
-
-/// How much of `body`, the text after a `<!--`, an HTML parser reads into the comment: through its first close, or all
-/// of it when unclosed.
-fn comment_length(body: &str) -> usize {
-    if let Some(close) = COMMENT_ABRUPT_CLOSES
-        .iter()
-        .find(|close| body.starts_with(**close))
-    {
-        return close.len();
-    }
-    // Checking each `>` once for a close before it, rather than searching for every close, reads the text in one pass.
-    body.match_indices(COMMENT_CLOSE_END)
-        .map(|(at, close_end)| at + close_end.len())
-        .find(|&end| {
-            body.get(..end)
-                .is_some_and(|head| COMMENT_CLOSES.iter().any(|close| head.ends_with(close)))
-        })
-        .unwrap_or(body.len())
 }
 
 #[cfg(test)]
@@ -157,8 +61,9 @@ mod tests {
         &'static [(u64, u64, HiddenKind)],
     );
 
-    const CASES: [Case; 37] = [
+    const CASES: [Case; 38] = [
         ("plain text hides nothing", "plain", &[]),
+        ("a non-joiner between emoji stays", "👨\u{200C}👩", &[]),
         (
             "a right-to-left override reorders what follows it",
             "a\u{202E}b",

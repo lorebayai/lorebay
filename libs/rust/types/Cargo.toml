@@ -1,6 +1,6 @@
 [package]
 name = "lorebay-types"
-description = "The secret type, SHA-256 hashing, the cursor codec and time conversion for library consumers."
+description = "The secret type, SHA-256 hashing, the cursor codec, time conversion and hidden-text classification for library consumers."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,6 +14,7 @@ base64.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 typed-builder.workspace = true
+unicode-general-category.workspace = true
 url.workspace = true
 uuid.workspace = true
 

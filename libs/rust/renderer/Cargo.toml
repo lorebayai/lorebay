@@ -29,7 +29,6 @@ sidecar = [
     "dep:quick-xml",
     "dep:sha2",
     "dep:tokio-util",
-    "dep:unicode-general-category",
     "dep:utoipa",
     "dep:zip",
     "tokio/io-util",
@@ -73,7 +72,6 @@ tokio = { workspace = true, features = ["sync"] }
 tokio-util = { workspace = true, optional = true, features = ["io", "rt"] }
 tracing.workspace = true
 typed-builder.workspace = true
-unicode-general-category = { workspace = true, optional = true }
 url = { workspace = true, features = ["serde"] }
 utoipa = { workspace = true, optional = true }
 uuid = { workspace = true, features = ["serde", "v7"] }

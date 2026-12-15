@@ -718,46 +718,47 @@ async fn create_knowledge_entry_accepts_content_at_size_limit() {
         "\\ud83d\\ude80".repeat(500),
         "\\u0061".repeat(CONTENT_LIMIT)
     );
-    let created = helpers::body(
-        raw(
-            &server,
-            &owner,
-            Method::POST,
-            &knowledge_path(),
-            padded_body(body, ENTRY_BODY_LIMIT),
-        )
-        .await,
-        StatusCode::CREATED,
-    )
-    .await;
+    let body = padded_body(body, ENTRY_BODY_LIMIT);
+    let response = raw(&server, &owner, Method::POST, &knowledge_path(), body).await;
+    let created = helpers::body(response, StatusCode::CREATED).await;
+    let path = by_key(&knowledge_key(1));
     assert_eq!(created["path"], "\u{1f680}".repeat(200));
     assert_eq!(created["summary"], "\u{1f680}".repeat(500));
     assert_eq!(created["content"], "a".repeat(CONTENT_LIMIT));
-    assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
-        created
-    );
+    assert_eq!(read(&server, &owner, &path).await, created);
     let body = format!(
         "{{\"version\":1,\"content\":\"{}\"}}",
         "\\u0062".repeat(CONTENT_LIMIT)
     );
-    let changed = helpers::body(
-        raw(
-            &server,
-            &owner,
-            Method::PATCH,
-            &by_key(&knowledge_key(1)),
-            body,
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
+    let response = raw(&server, &owner, Method::PATCH, &path, body).await;
+    let changed = helpers::body(response, StatusCode::OK).await;
     assert_eq!(changed["content"], "b".repeat(CONTENT_LIMIT));
-    assert_eq!(
-        read(&server, &owner, &by_key(&knowledge_key(1))).await,
-        changed
-    );
+    assert_eq!(read(&server, &owner, &path).await, changed);
+    let clean = format!("{}—", "b".repeat(1024));
+    let block = format!("{clean}<!-<!--x-->- y -->");
+    let non_ascii = format!("{}a", "\u{754C}".repeat(CONTENT_LIMIT / 3));
+    let copies = CONTENT_LIMIT / block.len();
+    let padding = "b".repeat(CONTENT_LIMIT % block.len());
+    for (input, expected, comments) in [
+        (non_ascii.clone(), non_ascii, 0),
+        (
+            format!("{}{padding}", block.repeat(copies)),
+            format!("{}{padding}", clean.repeat(copies)),
+            copies * 2,
+        ),
+    ] {
+        assert_eq!(input.len(), CONTENT_LIMIT);
+        let mut changed = change(&server, &owner, &path, json!({"content":input})).await;
+        assert_eq!(changed["content"], expected);
+        assert_eq!(
+            changed.as_object_mut().unwrap().remove("removed"),
+            (comments > 0).then(|| json!([format!(
+                "Hidden text removed from {}: {comments} HTML comments.",
+                "🚀".repeat(200)
+            )]))
+        );
+        assert_eq!(read(&server, &owner, &path).await, changed);
+    }
 }
 
 #[tokio::test]
@@ -827,17 +828,20 @@ async fn change_knowledge_entry_adds_version_that_readers_see() {
         &server,
         &owner,
         &by_key(&knowledge_key(1)),
-        json!({"content":format!("Bearer {}", "abcdefghijklmnop"), "summary":"password=secret12", "name":format!("sk-{}", "1234567890abcdefghijkl")}),
+        json!({"content":format!("sk-{}<!-- hidden -->", "proj-1234567890abcdefghijkl"), "summary":"New\u{200B}\u{2060} summary", "name":"Pricing<!-- note -->"}),
     )
     .await;
     assert_eq!(changed["version"], 2);
-    assert_eq!(changed["content"], "Bearer [secret removed by Lorebay]");
-    assert_eq!(changed["name"], "[secret removed by Lorebay]");
+    assert_eq!(changed["content"], "[secret removed by Lorebay]");
+    assert_eq!(changed["name"], "Pricing");
     assert_eq!(
         changed.as_object_mut().unwrap().remove("removed"),
-        Some(json!(["3 secrets removed from Guide; rotate them."]))
+        Some(json!([
+            "1 secret removed from Guide; rotate it.",
+            "Hidden text removed from Guide: 2 zero-width characters, 2 HTML comments."
+        ]))
     );
-    assert_eq!(changed["summary"], "password=[secret removed by Lorebay]");
+    assert_eq!(changed["summary"], "New summary");
     assert_eq!(changed["applied_by"], "alice");
     assert_eq!(
         read(&server, &agent, &by_key(&knowledge_key(1))).await,

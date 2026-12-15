@@ -45,7 +45,7 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
         &peer,
         "revise_request",
         json!({
-            "request_id":first["id"],"proposal_id":first["proposals"][0]["id"],"path":"Revised guide","name":null,"content":format!("Bearer {}", "abcdefghijklmnop")
+            "request_id":first["id"],"proposal_id":first["proposals"][0]["id"],"path":"Revised guide","name":null,"content":format!("Bearer {}\u{200B}\u{2060}", "abcdefghijklmnop")
         }),
     )
     .await;
@@ -55,7 +55,10 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
     );
     assert_eq!(
         third.as_object_mut().unwrap().remove("removed"),
-        Some(json!(["1 secret removed from R-1's proposal; rotate it."]))
+        Some(json!([
+            "1 secret removed from R-1's proposal; rotate it.",
+            "Hidden text removed from R-1's proposal: 2 zero-width characters."
+        ]))
     );
     assert_eq!(third["key"], first["key"]);
     assert_eq!(third["proposals"][0]["target"]["title"], "Revised guide");

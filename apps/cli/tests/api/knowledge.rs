@@ -17,8 +17,8 @@ use crate::helpers::{
 #[tokio::test]
 async fn knowledge_create_then_show_prints_content() {
     let (server, space) = knowledge_context().await;
-    let content = "# Guide\n\t**source**\r\n\u{1b}[31m\u{7}\u{202e}";
-    let summary = "Summary\n\t\u{1b}[31m\u{202e}";
+    let content = "# Guide\n\t**source**\r\n\u{1b}[31m\u{7}\u{200f}";
+    let summary = "Summary\n\t\u{1b}[31m\u{200f}";
     let entry = create_entry(&server, &space, "guide.md", summary, content).await;
     assert_eq!(entry["key"], knowledge_key(1));
     assert_eq!(entry["version"], 1);
@@ -37,9 +37,9 @@ async fn knowledge_create_then_show_prints_content() {
     assert_success(&shown);
     assert!(shown.stderr.is_empty());
     let text = String::from_utf8(shown.stdout).unwrap();
-    assert!(text.contains("Summary: Summary\\n\\t\\u{1b}[31m\\u{202e}\n"));
-    assert!(text.contains("Content: # Guide\n\t**source**\\r\n\\u{1b}[31m\\u{7}\\u{202e}\n"));
-    assert!(!text.contains(['\u{1b}', '\r', '\u{7}', '\u{202e}', '\0']));
+    assert!(text.contains("Summary: Summary\\n\\t\\u{1b}[31m\\u{200f}\n"));
+    assert!(text.contains("Content: # Guide\n\t**source**\\r\n\\u{1b}[31m\\u{7}\\u{200f}\n"));
+    assert!(!text.contains(['\u{1b}', '\r', '\u{7}', '\u{200f}', '\0']));
     let created = server
         .run(&[
             "knowledge",
