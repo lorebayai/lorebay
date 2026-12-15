@@ -151,17 +151,17 @@ pub const REQUEST_CREATED: EventKind = EventKind {
     name: "request.created",
     version: 1,
 };
-/// `ApprovePersonRequest` and `RejectPersonRequest`.
+/// `ApprovePersonRequest`, `RejectPersonRequest` and `WithdrawRequest`.
 pub const REQUEST_RESOLVED: EventKind = EventKind {
     name: "request.resolved",
     version: 1,
 };
-/// `RevisePersonRequest`.
+/// `RevisePersonRequest` and `WithdrawRequest`.
 pub const REQUEST_REVISED: EventKind = EventKind {
     name: "request.revised",
     version: 1,
 };
-/// `WithdrawPersonRequest`.
+/// `WithdrawPersonRequest` and `WithdrawRequest`.
 pub const REQUEST_WITHDRAWN: EventKind = EventKind {
     name: "request.withdrawn",
     version: 1,

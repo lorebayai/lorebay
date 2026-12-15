@@ -176,10 +176,10 @@ pub async fn read_person_request_after_withdrawal(
                     && super::person_request_withdraw::asking_join(caller, &row)
                 {
                     let space = row.space_id.to_string();
-                    super::person_request_withdraw::check_join_sponsor(
+                    super::person_request_withdraw::check_join_withdrawal_access(
                         OperationAccess::Read(handle),
                         caller,
-                        &space,
+                        &row,
                     )
                     .await?;
                     return person_request_result(caller, handle, &space, ItemRef::Id(request_id))
@@ -191,6 +191,7 @@ pub async fn read_person_request_after_withdrawal(
             },
         )
         .await
+        .map_err(unknown_request)
 }
 
 /// Reads a proposal's actual parent for callers retaining the child identity, including idempotent submissions.

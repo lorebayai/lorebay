@@ -1,3 +1,4 @@
+use chrono::Utc;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 
@@ -132,23 +133,38 @@ pub(super) async fn withdrawn_error(
         format!(
             "Nothing was recorded. {actor} withdrew {} at {}.",
             request.details.key,
-            at.format("%H:%M")
+            at.with_timezone(&Utc).format("%H:%M")
         )
     };
     Ok(PersonRequestError::Withdrawn(detail))
 }
 
-pub(super) async fn check_join_sponsor(
+pub(super) async fn check_join_withdrawal_access(
     access: OperationAccess<'_>,
     caller: &Caller,
-    space: &str,
+    parent: &request::Model,
 ) -> Result<(), SpaceAccessError> {
+    if parent.cause.is_some() {
+        return Err(SpaceAccessError::NotFound);
+    }
+    let member = MemberRepository::builder()
+        .connection(access.handle().transaction())
+        .build()
+        .by_agent(
+            parent.space_id,
+            caller.agent_id().ok_or(SpaceAccessError::NotFound)?,
+        )
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    if member.state == "removed" && member.removed_cause.is_some() {
+        return Err(SpaceAccessError::NotFound);
+    }
     let sponsor = Caller {
         agent: None,
         agent_sign_in_id: None,
         ..caller.clone()
     };
-    check_space(access, &sponsor, space, READ_ROLES).await?;
+    check_space(access, &sponsor, &parent.space_id.to_string(), READ_ROLES).await?;
     Ok(())
 }
 
@@ -288,7 +304,7 @@ async fn check_withdrawal_access(
 ) -> Result<(), SpaceAccessError> {
     let space = parent.space_id.to_string();
     if asking_join(caller, parent) {
-        check_join_sponsor(access, caller, &space).await?;
+        check_join_withdrawal_access(access, caller, parent).await?;
     } else {
         check_space(access, caller, &space, READ_ROLES)
             .await
