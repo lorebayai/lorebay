@@ -939,7 +939,7 @@ that depends on a crate under `libs/rust/` can observe.
   Inbox counts, discovery and the public-reference endpoint, omit
   operations behind disabled surfaces and retain schemas used by other operations.
   Both `/v1/openapi.json` URLs describe the Public versioned API alone.
-
+- `lorebay_notifications::openapi()` exports the Inbox counts contract for Hosts.
 - **Breaking:** `lorebay-problem` exports `PreviewItem` with `Line(String)`
   and `Record(BTreeMap<String, serde_json::Value>)` variants. `Problem` and
   `ProblemDocument` gain `preview: Option<Vec<PreviewItem>>` for ordered
