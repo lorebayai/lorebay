@@ -476,7 +476,7 @@ async fn session_work_pages(
                     .person(None)
                     .agent(Some(caller.agent()?.into()))
                     .state(None)
-                    .own_open(true)
+                    .own(true)
                     .keyword(None)
                     .build(),
             )

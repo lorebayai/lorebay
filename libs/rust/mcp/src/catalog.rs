@@ -170,7 +170,7 @@ fn task_list_properties() -> Value {
             "space_id":space_id(), "person":{"type":"string"}, "agent":{"type":"string","format":"uuid","description":"Stable named agent ID."},
             "group":{"type":"string", "enum":TaskGroup::ORDER.map(TaskGroup::as_str)},
             "state":{"type":"string", "enum":["planned", "working", "waiting", "done", "failed", "canceled"]},
-            "own_open":{"type":"boolean", "default":false},
+            "own":{"type":"boolean", "default":false},
             "claimable":{"type":"boolean", "default":false},
             "keyword":{"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS}
         }),
@@ -239,7 +239,7 @@ fn update_task() -> (ToolName, Tool) {
 fn list_tasks() -> (ToolName, Tool) {
     tool(
         ToolName::ListTasks,
-        "List a space's tasks in their groups: waiting_on_people, failed_or_quiet, working, planned, done (the last 7 days), canceled, each in its own order. The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, state or keyword in titles/results. own_open selects your party's working and waiting tasks and cannot combine with person or state. claimable selects planned tasks and requires a non-viewer agent. Rows include task_id for every other task tool. To read past a group's first page, pass that group's cursor with the same filters.",
+        "List a space's tasks in their groups: waiting_on_people, failed_or_quiet, working, planned, done (the last 7 days), canceled, each in its own order. The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool. To read past a group's first page, pass that group's cursor with the same filters.",
         task_list_properties(),
         &["space_id"],
         true,

@@ -263,6 +263,7 @@ pub async fn assert_task_schema(server: &Server) {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let document = response.json::<Value>().await.unwrap();
+    assert_task_list_parameters(&document);
     let schema = &document["paths"]["/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}"]["get"]
         ["responses"]["200"]["content"]["application/json"]["schema"];
     let task = document
@@ -308,6 +309,22 @@ pub async fn assert_task_schema(server: &Server) {
         assert_eq!(space["properties"][field]["type"], "string");
     }
     assert_namespace_task_schema(&document, summary_ref, &task["properties"]["space"]);
+}
+
+fn assert_task_list_parameters(document: &Value) {
+    let path = "/v1/namespaces/{namespace}/spaces/{space}/tasks";
+    let params = document["paths"][path]["get"]["parameters"]
+        .as_array()
+        .unwrap();
+    for name in ["own", "claimable"] {
+        let param = params.iter().find(|param| param["name"] == name).unwrap();
+        assert_eq!(param["schema"]["type"], "boolean");
+        assert_ne!(param["required"], true);
+    }
+    for name in ["limit", "cursor"] {
+        assert!(params.iter().any(|param| param["name"] == name));
+    }
+    assert!(!params.iter().any(|param| param["name"] == "own_open"));
 }
 
 pub async fn assert_task_paths(server: &Server, callers: &[&Value], expected: &Value) {

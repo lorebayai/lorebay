@@ -11,6 +11,7 @@ async fn task_list_returns_matching_tasks_when_filtered() {
             &server,
             &space,
             &[
+                "--own",
                 "--person",
                 &server.username,
                 "--agent",
@@ -26,7 +27,7 @@ async fn task_list_returns_matching_tasks_when_filtered() {
         assert_filtered_pages(
             &server,
             &space,
-            &["--own-open", "--agent", &agent, "--keyword", FILTER_KEYWORD],
+            &["--own", "--agent", &agent, "--keyword", FILTER_KEYWORD],
             mode,
         )
         .await;

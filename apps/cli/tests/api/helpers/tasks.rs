@@ -237,7 +237,7 @@ pub async fn assert_waiting_task_listed(server: &Server, space: &str) {
         json!({"state":"waiting","state_reason":"Awaiting answer"}),
     )
     .await;
-    for filter in [vec!["--own-open"], vec!["--state", "waiting"]] {
+    for filter in [vec!["--own"], vec!["--state", "waiting"]] {
         let mut args = vec!["task", "list", "--space", space, "--json"];
         args.extend(filter);
         let listed = server.run(&args).await;

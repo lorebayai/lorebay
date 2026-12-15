@@ -588,6 +588,9 @@ fn assert_paged_tool(tool: &Value, name: &str) {
     assert_eq!(properties["cursor"]["type"], "string");
     assert!(properties.get("page_size").is_none());
     if name == "list_tasks" {
+        assert_eq!(properties["own"], json!({"type":"boolean","default":false}));
+        assert!(properties.get("own_open").is_none());
+        assert_eq!(tool["inputSchema"]["required"], json!(["space_id"]));
         assert_eq!(
             properties["group"]["enum"],
             json!([

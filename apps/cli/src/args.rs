@@ -585,8 +585,11 @@ pub(crate) struct TaskFilters {
     pub agent: Option<String>,
     #[arg(long, value_enum, help = "Filter by task state")]
     pub state: Option<TaskState>,
-    #[arg(long, help = "Show only your party's working and waiting tasks")]
-    pub own_open: bool,
+    #[arg(
+        long,
+        help = "Show only your working and waiting tasks; for a person, their agents' tasks"
+    )]
+    pub own: bool,
     #[arg(long, help = "Show only claimable planned tasks")]
     pub claimable: bool,
     #[arg(long, help = "Search tasks by keyword in title or result")]

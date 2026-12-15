@@ -7,14 +7,10 @@ use super::{TaskKeyword, TaskState};
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum TaskFilterError {
-    #[error("Claimable tasks cannot be combined with person, agent, state or own_open.")]
+    #[error("Claimable tasks cannot be combined with person, agent or state.")]
     ClaimableConflict,
     #[error("Must not contain NUL bytes.")]
     NulByte(&'static str),
-    #[error("Own open tasks cannot be combined with a person filter.")]
-    PersonConflict,
-    #[error("Own open tasks cannot be combined with a state filter.")]
-    StateConflict,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -23,7 +19,7 @@ pub struct TaskFilters {
     pub person: Option<String>,
     pub agent: Option<String>,
     pub state: Option<TaskState>,
-    pub own_open: bool,
+    pub own: bool,
     #[builder(default = false)]
     pub claimable: bool,
     pub keyword: Option<TaskKeyword>,
@@ -34,8 +30,6 @@ impl TaskFilterError {
         match self {
             Self::ClaimableConflict => "claimable",
             Self::NulByte(field) => field,
-            Self::PersonConflict => "person",
-            Self::StateConflict => "state",
         }
     }
 }
@@ -47,30 +41,21 @@ impl TaskFilters {
                 super::reject_nul(value, || TaskFilterError::NulByte(field))?;
             }
         }
-        if self.claimable
-            && (self.own_open
-                || self.person.is_some()
-                || self.agent.is_some()
-                || self.state.is_some())
+        if self.claimable && (self.person.is_some() || self.agent.is_some() || self.state.is_some())
         {
             return Err(TaskFilterError::ClaimableConflict);
-        }
-        if self.own_open && self.person.is_some() {
-            return Err(TaskFilterError::PersonConflict);
-        }
-        if self.own_open && self.state.is_some() {
-            return Err(TaskFilterError::StateConflict);
         }
         Ok(())
     }
 
     pub(super) fn cursor_version(&self, space: &str) -> Result<String, serde_json::Error> {
         let scope = serde_json::to_string(&(
+            "own",
             space,
             &self.person,
             &self.agent,
             self.state.map(TaskState::as_str),
-            self.own_open,
+            self.own,
             self.claimable,
             self.keyword.as_ref().map(TaskKeyword::as_str),
         ))?;

@@ -23,8 +23,8 @@ export function tasksQuery(search: TasksSearch) {
   return {
     q: nonempty(search.q),
     agent: nonempty(search.agent),
-    person: own ? undefined : nonempty(search.person),
-    state: own ? undefined : taskStates.find((state) => state === search.state),
+    person: nonempty(search.person),
+    state: taskStates.find((state) => state === search.state),
     own,
     group: taskGroupNames.find((group) => group === search.group),
   };
@@ -38,7 +38,7 @@ export function apiInput({ q, agent, person, state, own }: TasksQuery) {
     agent,
     person,
     state,
-    own_open: own,
+    own,
     limit: 20 as const,
   };
 }

@@ -30,7 +30,7 @@ cargo run -p lorebay-cli -- member add alice --role viewer --space acme/team
 cargo run -p lorebay-cli -- member set-role alice --role contributor --space acme/team
 cargo run -p lorebay-cli -- member remove alice --space acme/team
 cargo run -p lorebay-cli -- task list --json --space acme/team
-cargo run -p lorebay-cli -- task list --person alice --agent '<agent-id>' --state working --keyword review --space acme/team
+cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --state working --keyword review --space acme/team
 cargo run -p lorebay-cli -- task show T-1 --space acme/team
 cargo run -p lorebay-cli -- task outline T-1 --space acme/team
 cargo run -p lorebay-cli -- task plan --title 'Queued work' --space acme/team

@@ -207,7 +207,7 @@ impl Arguments {
             person: self.optional_string("person"),
             agent: self.optional_string("agent"),
             state,
-            own_open: self.enabled("own_open"),
+            own: self.enabled("own"),
             claimable: self.enabled("claimable"),
             keyword,
         };

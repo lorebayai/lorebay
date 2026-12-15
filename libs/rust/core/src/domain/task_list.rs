@@ -98,7 +98,7 @@ pub async fn list_task_groups(
                     repository: TaskRepository::builder()
                         .connection(handle.transaction())
                         .build(),
-                    filter: listing_filter(&filters, person_id.as_deref()),
+                    filter: listing_filter(&filters, person_id.as_deref(), caller)?,
                     space_id,
                     binding,
                     reader: require_stored_id(&caller.person_id)?,

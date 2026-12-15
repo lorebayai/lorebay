@@ -57,7 +57,7 @@ pub(super) async fn read(space: &Space, task: &str) -> Result<Outcome> {
     Ok(task_output(body))
 }
 
-const OWN_OPEN: &str = "own_open";
+const OWN: &str = "own";
 const OUTLINE: &str = "outline";
 const TASKS: &str = "tasks";
 
@@ -77,8 +77,8 @@ async fn list(space: &Space, page: Page, filters: TaskFilters) -> Result<Outcome
     let query = filter_query(filters);
     let mut command = format!("task list --space {}", space.argument());
     for (name, value) in &query {
-        if matches!(*name, OWN_OPEN | "claimable") {
-            command.push_str(&format!(" --{}", name.replace('_', "-")));
+        if matches!(*name, OWN | "claimable") {
+            command.push_str(&format!(" --{name}"));
         } else {
             command.push_str(&format!(" --{name} {}", output::shell_word(value)));
         }
@@ -176,8 +176,8 @@ fn filter_query(filters: TaskFilters) -> Vec<(&'static str, String)> {
     if filters.claimable {
         query.push(("claimable", "true".to_owned()));
     }
-    if filters.own_open {
-        query.push((OWN_OPEN, "true".to_owned()));
+    if filters.own {
+        query.push((OWN, "true".to_owned()));
     }
     query
 }

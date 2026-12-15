@@ -1,5 +1,6 @@
-use axum::extract::State;
+use axum::extract::{FromRequestParts, Query, State};
 use axum::http::StatusCode;
+use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
@@ -10,7 +11,7 @@ use lorebay_core::{
     TaskTitle, TaskWrite, add_checkpoint, change_task, claim_task, create_task,
     list_namespace_tasks, list_task_groups, plan_task, read_outline, read_task,
 };
-use lorebay_http::{ApiTime, Page, PageQuery};
+use lorebay_http::{ApiTime, Page, PageQuery, malformed};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -128,8 +129,11 @@ pub(crate) struct ListTasksQuery {
     person: Option<String>,
     agent: Option<String>,
     state: Option<String>,
+    /// Selects the calling agent's Working and Waiting tasks, or those of the calling person's agents.
+    #[param(required = false)]
     #[serde(default)]
-    own_open: bool,
+    own: bool,
+    #[param(required = false)]
     #[serde(default)]
     claimable: bool,
     keyword: Option<String>,
@@ -484,6 +488,25 @@ impl TryFrom<CancelTaskRequest> for TaskChanges {
     }
 }
 
+impl<S: Send + Sync> FromRequestParts<S> for ListTasksQuery {
+    type Rejection = ApiProblem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiProblem> {
+        let Query(values) = Query::<Vec<(String, String)>>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| ApiProblem::from(malformed()))?;
+        if values.iter().any(|(key, _)| key == "own_open") {
+            return Err(ApiProblem::invalid(
+                "own_open",
+                "invalid",
+                "Use `own` instead of `own_open`.",
+            ));
+        }
+        let ApiQuery(query) = ApiQuery::<Self>::from_request_parts(parts, state).await?;
+        Ok(query)
+    }
+}
+
 impl TryFrom<ListTasksQuery> for TaskGroupQuery {
     type Error = ApiProblem;
 
@@ -502,7 +525,7 @@ impl TryFrom<ListTasksQuery> for TaskGroupQuery {
             .person(query.person)
             .agent(query.agent)
             .state(state)
-            .own_open(query.own_open)
+            .own(query.own)
             .claimable(query.claimable)
             .keyword(keyword)
             .build();
@@ -797,8 +820,8 @@ pub(crate) async fn list<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
+    query: ListTasksQuery,
     page: PageQuery,
-    ApiQuery(query): ApiQuery<ListTasksQuery>,
 ) -> Result<Json<TaskGroupsResponse>, ApiProblem> {
     let options = PageOptions::builder()
         .page_size(u64::from(page.limit_or(DEFAULT_TASK_PAGE_LIMIT)))

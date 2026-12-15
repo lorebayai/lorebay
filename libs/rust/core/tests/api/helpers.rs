@@ -929,7 +929,7 @@ pub fn filters(keyword: Option<&str>) -> TaskFilters {
         person: None,
         agent: None,
         state: None,
-        own_open: false,
+        own: false,
         claimable: false,
         keyword: keyword.map(|value| value.to_owned().try_into().unwrap()),
     }
