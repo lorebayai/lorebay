@@ -90,7 +90,7 @@ Names and attribution need no Auth tables; pending joins retain approvals.
 Any active space Owner or Admin can decide the space's pending join
 approval; the assigned lead still receives its wait and notices. Named
 Host approvals remain independent, and one person cannot give two OKs.
-`ServerWords` replaces or suppresses five Host instruction places.
+`ServerWords` replaces or suppresses six Host instruction places.
 `create_space_for_agent` makes the sponsor Owner and admits the named agent;
 `remove_agent_for_sponsor` requires `manage_agents` when naming a sponsor.
 `LibraryState::permissions` reads the Host's hook in an existing transaction.

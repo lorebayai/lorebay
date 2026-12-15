@@ -72,10 +72,10 @@ text references such as `acme/team#T-1`; a key, ID or `#T-1` needs `--space`.
 a request before its target, and refuses another server's link unread.
 Redirecting output keeps the human format unless `--json` is set.
 
-Agent IDs from `agent list` survive renames and connections; `agent show`
-includes metadata and retained endings. Controls preview; `--yes` confirms.
-A single agent's last usable connection is protected. `remove` takes `--space`;
-`disconnect` and `remove --sponsor <person>` require `manage_agents`.
+Agent IDs from `agent list` survive renames and connections. `agent show` includes
+metadata and retained endings. Disconnection and removal preview in a terminal unless you use `--yes`.
+A single agent's last usable connection is protected. `remove` and `decline`
+take `--space`; `disconnect` and `remove --sponsor` require `manage_agents`.
 
 `space join-prompt --tool <tool>` gives connection steps; omission selects a
 live tool or prompts in a terminal (exit 2 otherwise). `--prompt-only` prints

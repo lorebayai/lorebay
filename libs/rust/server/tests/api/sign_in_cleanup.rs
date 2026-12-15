@@ -1594,11 +1594,11 @@ async fn seed_sign_in_with_dependents(
         &format!("/namespaces/team/agents/{agent_id}/session-start"),
     )
     .await?;
-    join_team_space(
+    join_team_space_body(
         auth,
         agent_bearer,
-        prompt,
-        pending_name,
+        &prompt.space.id,
+        json!({"name": pending_name, "code": prompt.join_code, "new_agent": true}),
         StatusCode::ACCEPTED,
     )
     .await?;
@@ -1702,13 +1702,30 @@ async fn join_team_space(
     name: &str,
     status: StatusCode,
 ) -> Result<Value> {
+    join_team_space_body(
+        auth,
+        bearer,
+        &prompt.space.id,
+        json!({"name": name, "code": prompt.join_code}),
+        status,
+    )
+    .await
+}
+
+async fn join_team_space_body(
+    auth: &AuthState,
+    bearer: &str,
+    space_id: &str,
+    body: Value,
+    status: StatusCode,
+) -> Result<Value> {
     credential_body(
         credential_request(
             auth,
             (
                 Method::POST,
-                &format!("/namespaces/team/spaces/{}/join", prompt.space.id),
-                json!({"name": name, "code": prompt.join_code}),
+                &format!("/namespaces/team/spaces/{space_id}/join"),
+                body,
                 Some(bearer),
             ),
         )

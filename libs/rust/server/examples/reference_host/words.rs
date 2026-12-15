@@ -7,6 +7,13 @@ pub fn words() -> ServerWords {
             Some(format!("Ask {} for a space's join prompt{create}.", input.sponsor))
         })
         .entry(ServerWordPlace::AgentNoSpace, |input| Some(format!("{} needs a space. Ask {} for its join prompt.", input.agent, input.sponsor)))
+        .entry(ServerWordPlace::InboxTail, |input| {
+            Some(if input.inbox_released {
+                format!("Open {}/inbox?namespace={} to read them.", input.host, input.namespace)
+            } else {
+                "Read them with lorebay request list.".into()
+            })
+        })
         .entry(ServerWordPlace::JoinPromptConnectLine, |input| Some(format!("{} connects from its vendor's network. {} must be reachable over public HTTPS, or use a coding tool on your network.", input.tool, input.host)))
         .entry(ServerWordPlace::SponsorOnlyAgentControl, |input| {
             let space = input.space.as_ref().map(|space|format!(" from {space}")).unwrap_or_default();

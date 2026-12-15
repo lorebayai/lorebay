@@ -15,6 +15,7 @@ pub enum ServerWordPlace {
     AgentNoSpace,
     DepartedSponsorBringBack,
     FirstSpaceNextStep,
+    InboxTail,
     JoinPromptConnectLine,
     SponsorOnlyAgentControl,
 }
@@ -35,6 +36,10 @@ pub struct ServerWordsInput {
     pub tool: String,
     #[builder(default = String::new())]
     pub host: String,
+    #[builder(default = String::new())]
+    pub namespace: String,
+    #[builder(default = false)]
+    pub inbox_released: bool,
     #[builder(default = String::new())]
     pub action: String,
     #[builder(default = false)]
@@ -72,6 +77,16 @@ impl ServerWords {
                     String::new()
                 };
                 format!("You're in no space yet. Ask {} to paste a space's join prompt here{create}; the Lorebay CLI prints a join prompt with lorebay space join-prompt and the space's slug.", input.sponsor)
+            }
+            ServerWordPlace::InboxTail => {
+                if input.inbox_released {
+                    format!(
+                        "Read them at {}/inbox?namespace={} or from the Lorebay CLI: lorebay request list.",
+                        input.host.trim_end_matches('/'), input.namespace
+                    )
+                } else {
+                    "Read them from the Lorebay CLI: lorebay request list.".into()
+                }
             }
             ServerWordPlace::JoinPromptConnectLine => "The chat app connects from its vendor's side, so this server must be reachable from the internet over HTTPS. Otherwise, connect a coding tool from your own network.".into(),
             ServerWordPlace::SponsorOnlyAgentControl => {
