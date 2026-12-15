@@ -25,7 +25,7 @@ use lorebay_storage::{ErasureRegistry, purge_functions};
 use lorebay_testkit::database::{postgres, sqlite};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbErr,
     IsolationLevel, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager, async_trait};
@@ -243,28 +243,64 @@ impl Fixture {
     }
 
     pub async fn wait_for_lock(&self, pid: i32) {
-        timeout(TIMEOUT, async {
-            loop {
-                let row = self
-                    .database
-                    .query_one(
-                        Query::select()
-                            .expr(Expr::value(1))
-                            .from(Alias::new("pg_locks"))
-                            .and_where(Expr::col(Alias::new("pid")).eq(pid))
-                            .and_where(Expr::col(Alias::new("granted")).eq(false)),
-                    )
-                    .await
-                    .unwrap();
-                if row.is_some() {
-                    break;
-                }
-                yield_now().await;
-            }
-        })
-        .await
-        .expect("expected the second transaction to wait for a PostgreSQL lock");
+        wait_for_lock(&self.database, pid).await;
     }
+}
+
+pub async fn wait_for_lock(database: &DatabaseConnection, pid: i32) {
+    timeout(TIMEOUT, async {
+        loop {
+            let row = database
+                .query_one(
+                    Query::select()
+                        .expr(Expr::value(1))
+                        .from(Alias::new("pg_locks"))
+                        .and_where(Expr::col(Alias::new("pid")).eq(pid))
+                        .and_where(Expr::col(Alias::new("granted")).eq(false)),
+                )
+                .await
+                .unwrap();
+            if row.is_some() {
+                break;
+            }
+            yield_now().await;
+        }
+    })
+    .await
+    .expect("expected the second transaction to wait for a PostgreSQL lock");
+}
+
+pub async fn wait_for_database_lock_waiters(
+    database: &DatabaseConnection,
+    count: usize,
+    matches: impl Fn(&[String]) -> bool,
+) -> Result<()> {
+    timeout(TIMEOUT, async {
+        loop {
+            let waiting = database
+                .query_all(
+                    Query::select()
+                        .column(Alias::new("query"))
+                        .from(Alias::new("pg_stat_activity"))
+                        .and_where(
+                            Expr::col(Alias::new("datname"))
+                                .eq(Func::cust(Alias::new("current_database"))),
+                        )
+                        .and_where(Expr::col(Alias::new("wait_event_type")).eq("Lock")),
+                )
+                .await?;
+            let queries = waiting
+                .into_iter()
+                .map(|row| row.try_get_by_index(0))
+                .collect::<Result<Vec<String>, DbErr>>()?;
+            if queries.len() == count && matches(&queries) {
+                return Ok(());
+            }
+            yield_now().await;
+        }
+    })
+    .await
+    .context("timed out waiting for database lock waiters")?
 }
 
 // Each fixture can open seven connections against a shared 100-connection service.
@@ -525,7 +561,7 @@ pub struct Gate {
 }
 
 impl Gate {
-    async fn hold(&self) -> Result<()> {
+    pub async fn hold(&self) -> Result<()> {
         self.reached.notify_one();
         timeout(TIMEOUT * 2, self.release.notified())
             .await

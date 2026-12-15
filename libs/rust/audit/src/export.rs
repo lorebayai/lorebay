@@ -10,11 +10,12 @@ use chrono::{DateTime, Utc};
 use futures_util::stream::unfold;
 use lorebay_auth::{AuthProblem, AuthState, VerifiedCaller};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, AuditContext, Caller, Event, EventError, Refs,
+    Actor, ActorChannel, ActorKind, AuditContext, Caller, Event, EventError, FactName, Refs,
     SpaceAccessError, active_member_space_subquery, check_audit_export_write, check_audit_read,
     keep_moment_facts,
 };
 use lorebay_database::begin_read;
+use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::DbErr;
 use sea_orm::sea_query::SelectStatement;
 use thiserror::Error;
@@ -131,10 +132,7 @@ async fn record_export_event(
             ))
             .refs(Refs::default())
             .build();
-        let names = BTreeMap::from([
-            (context.tenant_id, context.tenant_name),
-            (context.caller_person_id, context.caller_name),
-        ]);
+        let names = export_fact_names(context);
         keep_moment_facts(&tx, &event, &names).await?;
         auth.library.events().append(&tx, &[event]).await?;
         Ok::<_, ExportError>((refreshed, exported_at))
@@ -230,6 +228,28 @@ struct CsvStreamState {
     cursor: Option<AuditCursor>,
     header_sent: bool,
     finished: bool,
+}
+
+fn export_fact_names(context: AuditContext) -> BTreeMap<Uuid, FactName> {
+    BTreeMap::from([
+        (
+            context.tenant_id,
+            FactName {
+                name: context.tenant_name,
+                scopes: Vec::new(),
+            },
+        ),
+        (
+            context.caller_person_id,
+            FactName {
+                name: context.caller_name,
+                scopes: vec![Scope {
+                    kind: ScopeKind::Record,
+                    id: context.caller_person_id,
+                }],
+            },
+        ),
+    ])
 }
 
 async fn next_csv_chunk(

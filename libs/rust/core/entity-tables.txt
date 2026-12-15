@@ -3,6 +3,7 @@ consumer_position
 event
 member
 moment_fact
+moment_fact_scope
 parked_event
 space
 space_agent_approval

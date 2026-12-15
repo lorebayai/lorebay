@@ -598,7 +598,7 @@ enum Guard {
     Sqlite { _file: SqliteFile },
 }
 
-struct FixedClock(SystemTime);
+pub struct FixedClock(pub SystemTime);
 
 impl Clock for FixedClock {
     fn now(&self) -> SystemTime {

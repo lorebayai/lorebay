@@ -36,6 +36,7 @@ pub const OSS_TABLES: &[&str] = &[
     "live_outbox",
     "member",
     "moment_fact",
+    "moment_fact_scope",
     "notification",
     "notification_batch_window",
     "notification_code",

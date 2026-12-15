@@ -17,9 +17,9 @@ use sea_orm::{
 use tracing::error;
 use uuid::Uuid;
 
-use super::Position;
 use super::log::committed_prefix;
 use super::positions::lock_retention;
+use super::{Position, delete_moment_facts};
 use crate::entity::{
     consumer_position::{Column as ConsumerColumn, Entity as ConsumerPosition},
     event::{Column as EventColumn, Entity as Events},
@@ -111,9 +111,22 @@ async fn delete_batch(
     // A new consumer's first position and this run never cross: both take the event retention lock.
     lock_retention(transaction).await?;
     let floor = retention_floor(transaction).await?;
-    let events = delete_events(transaction, cutoff, now, floor.as_ref().map(|(_, at)| *at)).await?;
+    let (seqs, mut fact_ids) =
+        expired_event_batch(transaction, cutoff, now, floor.as_ref().map(|(_, at)| *at)).await?;
+    let released = released_fact_ids(transaction, now).await?;
+    let facts = released.len() as u64;
+    fact_ids.extend(released);
+    delete_moment_facts(transaction, &fact_ids).await?;
+    let events = if seqs.is_empty() {
+        0
+    } else {
+        Events::delete_many()
+            .filter(EventColumn::Seq.is_in(seqs))
+            .exec(transaction)
+            .await?
+            .rows_affected
+    };
     let parked = delete_completed_parks(transaction, cutoff).await?;
-    let facts = delete_released_facts(transaction, now).await?;
     if events == RETENTION_BATCH || parked == RETENTION_BATCH || facts == RETENTION_BATCH {
         return Ok(SweepProgress::More);
     }
@@ -200,12 +213,12 @@ fn floor_candidate(mut query: SelectStatement) -> SelectStatement {
         .take()
 }
 
-async fn delete_events(
+async fn expired_event_batch(
     transaction: &DatabaseTransaction,
     cutoff: DateTime<FixedOffset>,
     now: DateTime<FixedOffset>,
     floor: Option<Position>,
-) -> Result<u64, DbErr> {
+) -> Result<(Vec<i64>, Vec<Uuid>), DbErr> {
     let mut expired = expired_events(transaction, cutoff);
     if let Some(at) = floor {
         expired = expired.filter(behind(at));
@@ -220,24 +233,23 @@ async fn delete_events(
         .await?;
     let (seqs, ids): (Vec<_>, Vec<_>) = batch.into_iter().unzip();
     if seqs.is_empty() {
-        return Ok(0);
+        return Ok((seqs, Vec::new()));
     }
-    MomentFacts::delete_many()
+    let release_ids = MomentFacts::find()
+        .select_only()
+        .column(FactColumn::EventId)
         .filter(FactColumn::EventId.is_in(ids))
         .filter(unheld(now))
-        .exec(transaction)
+        .into_tuple::<Uuid>()
+        .all(transaction)
         .await?;
-    let deleted = Events::delete_many()
-        .filter(EventColumn::Seq.is_in(seqs))
-        .exec(transaction)
-        .await?;
-    Ok(deleted.rows_affected)
+    Ok((seqs, release_ids))
 }
 
-async fn delete_released_facts(
+async fn released_fact_ids(
     transaction: &DatabaseTransaction,
     now: DateTime<FixedOffset>,
-) -> Result<u64, DbErr> {
+) -> Result<Vec<Uuid>, DbErr> {
     let event_remains = Query::select()
         .expr(Expr::val(1))
         .from(Events)
@@ -249,11 +261,7 @@ async fn delete_released_facts(
         .filter(FactColumn::HeldUntil.lt(now))
         .filter(Expr::exists(event_remains).not())
         .limit(RETENTION_BATCH);
-    let deleted = MomentFacts::delete_many()
-        .filter(FactColumn::EventId.in_subquery(batch.into_query()))
-        .exec(transaction)
-        .await?;
-    Ok(deleted.rows_affected)
+    batch.into_tuple::<Uuid>().all(transaction).await
 }
 
 async fn delete_completed_parks(

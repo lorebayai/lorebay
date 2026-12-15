@@ -406,7 +406,7 @@ impl ObjectKind {
 }
 
 impl ScopeKind {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Account => "account",
             Self::Export => "export",

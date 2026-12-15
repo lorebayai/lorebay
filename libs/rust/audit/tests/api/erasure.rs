@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use lorebay_audit::{AUDIT_CONSUMER, AuditConsumer, AuditEntry, AuditGate};
 use lorebay_core::{
-    ChangeConsumer, Event, EventLog, EventWake, Hint, OWNER_AUTHORIZED, RecordRef,
+    ChangeConsumer, Event, EventLog, EventWake, FactName, Hint, OWNER_AUTHORIZED, RecordRef,
     Scope as LiveScope, keep_moment_facts, register_positions,
 };
 use lorebay_storage::{
@@ -139,6 +139,21 @@ async fn tenant_deletion_holds_moment_facts_in_own_write() -> Result<()> {
     let mut deleted = tenant_deleted(tenant);
     deleted.occurred_at = DateTime::from_timestamp(1_800_000_000, 0).context("a valid time")?;
     let names = harbor_names();
+    let kept_names: BTreeMap<_, _> = names
+        .iter()
+        .map(|(id, name)| {
+            (
+                *id,
+                FactName {
+                    name: name.clone(),
+                    scopes: vec![Scope {
+                        kind: ScopeKind::Record,
+                        id: *id,
+                    }],
+                },
+            )
+        })
+        .collect();
     let erasures = [erasure(
         ScopeKind::Tenant,
         tenant,
@@ -154,7 +169,7 @@ async fn tenant_deletion_holds_moment_facts_in_own_write() -> Result<()> {
             erase(tx, &registry, &erasures, &ErasureParts::new())
                 .await
                 .map_err(io::Error::other)?;
-            keep_moment_facts(tx, &deleted, &names)
+            keep_moment_facts(tx, &deleted, &kept_names)
                 .await
                 .map_err(io::Error::other)?;
             log.append(tx, from_ref(&deleted))

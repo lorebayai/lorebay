@@ -13,11 +13,12 @@ use lorebay_audit::{
 };
 use lorebay_core::{
     APPLY_FAILED, Actor, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, EventLog,
-    EventWake, HandlerFailure, HandlerVersion, Hint, LogHandler, Position, RecordRef, Refs, Scope,
-    Start, keep_moment_facts, parked_events, read_events, register_positions,
+    EventWake, FactName, HandlerFailure, HandlerVersion, Hint, LogHandler, Position, RecordRef,
+    Refs, Scope, Start, keep_moment_facts, parked_events, read_events, register_positions,
 };
 use lorebay_database::{Database, WriteError, is_database_timeout};
 use lorebay_jobs::{JobRunner, LeaseKey, jobs};
+use lorebay_storage::{Scope as StorageScope, ScopeKind};
 use lorebay_types::{Parts, SystemClock};
 use sea_orm::{ConnAcquireErr, DatabaseExecutor, DatabaseTransaction, DbErr};
 use serde_json::json;
@@ -82,10 +83,25 @@ async fn audit_entry_holds_moment_facts() -> Result<()> {
     let wake = EventWake::default();
     let created = event("task.created", "CreateTask", Some(tenant), at);
     let names = harbor_names();
+    let kept_names: BTreeMap<_, _> = names
+        .iter()
+        .map(|(id, name)| {
+            (
+                *id,
+                FactName {
+                    name: name.clone(),
+                    scopes: vec![StorageScope {
+                        kind: ScopeKind::Record,
+                        id: *id,
+                    }],
+                },
+            )
+        })
+        .collect();
     let log = EventLog::new(Vec::new(), wake.clone());
     database
         .write(async |tx| {
-            keep_moment_facts(tx, &created, &names)
+            keep_moment_facts(tx, &created, &kept_names)
                 .await
                 .map_err(io::Error::other)?;
             log.append(tx, from_ref(&created))

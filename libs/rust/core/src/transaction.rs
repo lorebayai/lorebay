@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::FactName;
 use crate::{
     AgentWriteReservation, Caller, EventKind, Refs, WriteOperation, WriteRecord, WriteScope,
 };
@@ -19,7 +20,7 @@ pub struct OperationWriteRecord {
     #[builder(default = BTreeMap::new())]
     pub metadata: BTreeMap<String, serde_json::Value>,
     #[builder(default = BTreeMap::new())]
-    pub fact_names: BTreeMap<Uuid, String>,
+    pub fact_names: BTreeMap<Uuid, FactName>,
 }
 
 #[derive(Debug, TypedBuilder)]

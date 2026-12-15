@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};
 use chrono::Utc;
-use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
+use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, EntityTrait, PrimaryKeyTrait, QueryFilter, QuerySelect,
 };
@@ -11,8 +11,8 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::{
-    Actor, ActorChannel, ActorKind, Event, OWNER_AUTHORIZED, TARGET_PUBLIC_ID, keep_moment_facts,
-    push_fact_key_scopes, target_scope_kind,
+    Actor, ActorChannel, ActorKind, Event, FactName, OWNER_AUTHORIZED, TARGET_PUBLIC_ID,
+    keep_moment_facts, target_scope_kind,
 };
 use crate::domain::display_name_or_derived;
 use crate::domain::id::encode_task_id;
@@ -657,41 +657,34 @@ async fn tenant_moment(transaction: &DatabaseTransaction, event: &mut Event) -> 
 async fn keep_names(
     transaction: &DatabaseTransaction,
     event: &Event,
-    fact_names: &BTreeMap<Uuid, String>,
+    fact_names: &BTreeMap<Uuid, FactName>,
 ) -> Result<()> {
-    let erased = erased_scopes_for_event(transaction, event, fact_names).await?;
-    if event.tenant_id.is_some_and(|id| erased.contains(&id))
-        || event.account_id.is_some_and(|id| erased.contains(&id))
-    {
-        return Ok(());
-    }
     let mut names = BTreeMap::new();
-    keep_scope_names(transaction, event, &erased, &mut names).await?;
-    let space_erased = event.refs.space_id.is_some_and(|id| erased.contains(&id));
-    let outermost_erased = event
-        .refs
-        .outermost
-        .as_ref()
-        .is_some_and(|outermost| erased.contains(&outermost.id));
-    if !space_erased {
-        if let Some(outermost) = &event.refs.outermost
-            && !erased.contains(&outermost.id)
-        {
-            keep_reference_name(transaction, outermost, &mut names).await?;
-        }
-        if let Some(record) = &event.refs.record
-            && !erased.contains(&record.id)
-            && !outermost_erased
-        {
-            keep_reference_name(transaction, record, &mut names).await?;
-        }
-        if !outermost_erased {
-            for (id, name) in fact_names {
-                if !erased.contains(id) {
-                    names.entry(*id).or_insert_with(|| name.clone());
-                }
-            }
-        }
+    keep_scope_names(transaction, event, &mut names).await?;
+    if let Some(outermost) = &event.refs.outermost {
+        keep_reference_name(
+            transaction,
+            outermost,
+            reference_scopes(event, outermost, None),
+            &mut names,
+        )
+        .await?;
+    }
+    if let Some(record) = &event.refs.record {
+        keep_reference_name(
+            transaction,
+            record,
+            reference_scopes(event, record, event.refs.outermost.as_ref()),
+            &mut names,
+        )
+        .await?;
+    }
+    for (id, name) in fact_names {
+        let kept = names.entry(*id).or_insert_with(|| name.clone());
+        kept.scopes.extend(name.scopes.iter().copied());
+        kept.scopes
+            .sort_unstable_by_key(|scope| (scope.kind.as_str(), scope.id));
+        kept.scopes.dedup();
     }
     keep_moment_facts(transaction, event, &names).await?;
     Ok(())
@@ -700,11 +693,9 @@ async fn keep_names(
 async fn keep_scope_names(
     transaction: &DatabaseTransaction,
     event: &Event,
-    erased: &HashSet<Uuid>,
-    names: &mut BTreeMap<Uuid, String>,
+    names: &mut BTreeMap<Uuid, FactName>,
 ) -> Result<()> {
     if let Some(tenant_id) = event.tenant_id
-        && !erased.contains(&tenant_id)
         && let Some(name) = space_tenant::Entity::find_by_id(tenant_id)
             .select_only()
             .column(space_tenant::Column::Name)
@@ -712,10 +703,15 @@ async fn keep_scope_names(
             .one(transaction)
             .await?
     {
-        names.insert(tenant_id, name);
+        names.insert(
+            tenant_id,
+            FactName {
+                name,
+                scopes: Vec::new(),
+            },
+        );
     }
     if let Some(space_id) = event.refs.space_id
-        && !erased.contains(&space_id)
         && let Some(name) = space::Entity::find_by_id(space_id)
             .select_only()
             .column(space::Column::Name)
@@ -723,10 +719,26 @@ async fn keep_scope_names(
             .one(transaction)
             .await?
     {
-        names.insert(space_id, name);
+        names.insert(
+            space_id,
+            FactName {
+                name,
+                scopes: vec![Scope {
+                    kind: ScopeKind::Space,
+                    id: space_id,
+                }],
+            },
+        );
     }
+    keep_actor_names(transaction, event, names).await
+}
+
+async fn keep_actor_names(
+    transaction: &DatabaseTransaction,
+    event: &Event,
+    names: &mut BTreeMap<Uuid, FactName>,
+) -> Result<()> {
     if let Some(actor) = &event.actor
-        && !erased.contains(&actor.person_id)
         && let Some(name) = space_person::Entity::find_by_id(actor.person_id)
             .select_only()
             .column(space_person::Column::Name)
@@ -734,11 +746,18 @@ async fn keep_scope_names(
             .one(transaction)
             .await?
     {
-        names.insert(actor.person_id, name);
+        names.insert(
+            actor.person_id,
+            FactName {
+                name,
+                scopes: vec![Scope {
+                    kind: ScopeKind::Record,
+                    id: actor.person_id,
+                }],
+            },
+        );
     }
     if let (Some(space), Some(agent)) = (event.refs.space_id, agent_subject(event))
-        && !erased.contains(&space)
-        && !erased.contains(&agent)
         && let Some(member) = MemberRepository::builder()
             .connection(transaction)
             .build()
@@ -746,76 +765,66 @@ async fn keep_scope_names(
             .await?
         && let Some(name) = member.agent_name
     {
-        names.insert(agent, name);
+        names.insert(
+            agent,
+            FactName {
+                name,
+                scopes: vec![
+                    Scope {
+                        kind: ScopeKind::Space,
+                        id: space,
+                    },
+                    Scope {
+                        kind: ScopeKind::Record,
+                        id: agent,
+                    },
+                ],
+            },
+        );
     }
     Ok(())
 }
 
-async fn erased_scopes_for_event(
-    transaction: &DatabaseTransaction,
+fn reference_scopes(
     event: &Event,
-    fact_names: &BTreeMap<Uuid, String>,
-) -> Result<HashSet<Uuid>> {
-    let mut scopes = Vec::new();
-    if let Some(account_id) = event.account_id {
-        scopes.push(Scope {
-            kind: ScopeKind::Account,
-            id: account_id,
-        });
-    }
-    if let Some(tenant_id) = event.tenant_id {
-        scopes.push(Scope {
-            kind: ScopeKind::Tenant,
-            id: tenant_id,
-        });
-    }
-    if let Some(space_id) = event.refs.space_id {
-        scopes.push(Scope {
-            kind: ScopeKind::Space,
-            id: space_id,
-        });
-    }
-    if let Some(actor) = &event.actor {
-        scopes.push(Scope {
+    reference: &super::RecordRef,
+    outermost: Option<&super::RecordRef>,
+) -> Vec<Scope> {
+    match reference.kind.as_str() {
+        "tenant" => Vec::new(),
+        "person" => vec![Scope {
             kind: ScopeKind::Record,
-            id: actor.person_id,
-        });
-        if let Some(agent_id) = actor.agent_id {
-            scopes.push(Scope {
-                kind: ScopeKind::Record,
-                id: agent_id,
-            });
-        }
-    }
-    for reference in [&event.refs.record, &event.refs.outermost]
-        .into_iter()
-        .flatten()
-    {
-        scopes.push(Scope {
-            kind: target_scope_kind(&reference.kind),
             id: reference.id,
-        });
+        }],
+        "space" => vec![Scope {
+            kind: ScopeKind::Space,
+            id: reference.id,
+        }],
+        _ => event
+            .refs
+            .space_id
+            .map(|id| Scope {
+                kind: ScopeKind::Space,
+                id,
+            })
+            .into_iter()
+            .chain(outermost.map(|r| Scope {
+                kind: target_scope_kind(&r.kind),
+                id: r.id,
+            }))
+            .chain([Scope {
+                kind: target_scope_kind(&reference.kind),
+                id: reference.id,
+            }])
+            .collect(),
     }
-    for &id in fact_names.keys() {
-        push_fact_key_scopes(id, &mut scopes);
-    }
-    let tombstones = covering_tombstones(transaction, &scopes).await?;
-    Ok(tombstones
-        .into_iter()
-        .filter(|tombstone| {
-            matches!(
-                tombstone.cause,
-                ErasureCause::Erasure | ErasureCause::Removal
-            )
-        })
-        .map(|tombstone| tombstone.scope.id)
-        .collect())
 }
 
 async fn keep_reference_name(
     transaction: &DatabaseTransaction,
     reference: &super::RecordRef,
-    names: &mut BTreeMap<Uuid, String>,
+    scopes: Vec<Scope>,
+    names: &mut BTreeMap<Uuid, FactName>,
 ) -> Result<()> {
     let resolved = match reference.kind.as_str() {
         "task" => {
@@ -853,7 +862,7 @@ async fn keep_reference_name(
         _ => None,
     };
     if let Some(name) = resolved {
-        names.insert(reference.id, name);
+        names.insert(reference.id, FactName { name, scopes });
     }
     Ok(())
 }
