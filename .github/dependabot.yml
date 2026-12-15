@@ -8,6 +8,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: rmcp
+        versions: [">=3.13"]
     groups:
       cargo:
         patterns: ["*"]
