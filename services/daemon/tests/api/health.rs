@@ -99,7 +99,7 @@ async fn restart_preserves_spaces_and_sign_ins() {
     );
     assert_eq!(
         restarted
-            .refresh(person["refresh_token"].as_str().unwrap())
+            .refresh_oauth("lorebay-cli", person["refresh_token"].as_str().unwrap())
             .await
             .status(),
         StatusCode::OK

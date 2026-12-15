@@ -16,6 +16,7 @@ use utoipa::ToSchema;
 
 use crate::AuthState;
 use crate::caller::bearer;
+use crate::domain::person_sign_in::{self, Tokens};
 use crate::domain::session::{
     PasswordSessionInput, SessionCreated, create_password_session, valid_device_id,
 };
@@ -63,6 +64,25 @@ pub(crate) struct CreateSessionResponse {
     session: SessionSummary,
 }
 
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RefreshRequest {
+    #[schema(value_type = String, min_length = 1)]
+    refresh_token: Secret<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TokenResponse {
+    #[schema(value_type = String)]
+    access_token: Secret<String>,
+    #[schema(value_type = String)]
+    refresh_token: Secret<String>,
+    token_type: &'static str,
+    expires_in: u64,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SessionSummary {
@@ -70,6 +90,17 @@ pub(crate) struct SessionSummary {
     method: String,
     new_device: bool,
     signed_in_at: ApiTime,
+}
+
+impl From<Tokens> for TokenResponse {
+    fn from(tokens: Tokens) -> Self {
+        Self::builder()
+            .access_token(tokens.access_token)
+            .refresh_token(tokens.refresh_token)
+            .token_type("Bearer")
+            .expires_in(tokens.expires_in)
+            .build()
+    }
 }
 
 impl From<SessionCreated> for CreateSessionResponse {
@@ -166,6 +197,43 @@ pub(crate) async fn create(
             create_password(&state, address, &device, login, password).await
         }
     }
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/me/sessions/refresh",
+    operation_id = "refresh_session",
+    security(()),
+    request_body = RefreshRequest,
+    responses(
+        (status = 200, description = "Refreshed browser session.", body = TokenResponse,
+            headers(("Cache-Control" = String, description = "no-store"), ("Pragma" = String, description = "no-cache"))),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    ),
+    extensions(("x-internal" = json!(true))),
+)]
+pub(crate) async fn refresh(
+    State(state): State<AuthState>,
+    request: Request,
+) -> Result<Response, AuthProblem> {
+    let request: RefreshRequest = read_json(request, &state).await?;
+    require_non_empty("refresh_token", request.refresh_token.expose())?;
+    let tokens = person_sign_in::refresh_browser_session(
+        &state,
+        &state.database,
+        request.refresh_token.expose(),
+    )
+    .await?;
+    Ok((no_store_headers(), Json(TokenResponse::from(tokens))).into_response())
 }
 
 async fn create_password(
