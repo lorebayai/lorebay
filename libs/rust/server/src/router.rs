@@ -21,7 +21,7 @@ use url::Url;
 
 use crate::bases::{base_authority, join, request_authority};
 use crate::discovery::DISCOVERY_PATH;
-use crate::release_gate::{gate, gate_method, gate_methods};
+use crate::release_gate::{gate, gate_method, gate_methods, gate_other_session};
 use crate::signature::{apply_signature, apply_signed_limits};
 use crate::web_proxy::{WebProxy, public_web};
 use crate::{AppState, HostRoute, Listener, fallback, health};
@@ -347,6 +347,7 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             Some(WEB_API_SURFACE),
         ));
     }
+    routes = routes.merge(browser_session_routes(state, listener));
     gate(routes, state, WEB_API_SURFACE, Some(WEB_API_SURFACE))
 }
 
@@ -420,6 +421,16 @@ fn finish(router: Router, ready: Arc<AtomicBool>) -> Router {
 // Only the web calls these routes, so their problems carry no `exit_code`; the link read is a command's.
 fn internal_auth_routes(state: &AppState) -> Router<AppState> {
     Router::new()
+        .route(
+            "/v1/me/sessions",
+            gate_method(
+                lorebay_auth::create_session_route(),
+                state,
+                Surface("sign_in"),
+                None,
+            )
+            .layer(map_response(omit_exit_codes)),
+        )
         .merge(Router::new().nest(
             "/v1",
             without_exit_codes(gate(
@@ -466,4 +477,48 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
             )
             .layer(map_response(omit_exit_codes)),
         )
+}
+
+fn browser_session_routes(state: &AppState, listener: Listener) -> Router<AppState> {
+    let session_list = lorebay_auth::list_sessions_route();
+    let routes = if listener == Listener::Internal {
+        Router::new().route(
+            "/me/sessions",
+            gate_method(
+                session_list,
+                state,
+                Surface("sign_in_security"),
+                Some(WEB_API_SURFACE),
+            ),
+        )
+    } else {
+        Router::new().merge(gate(
+            Router::new().route("/me/sessions", session_list),
+            state,
+            Surface("sign_in_security"),
+            Some(WEB_API_SURFACE),
+        ))
+    };
+    routes
+        .merge(gate(
+            Router::new().route(
+                "/me/sessions/current",
+                lorebay_auth::delete_current_session_route(),
+            ),
+            state,
+            Surface("sign_in"),
+            Some(WEB_API_SURFACE),
+        ))
+        .merge(gate(
+            gate_other_session(
+                Router::new().route(
+                    "/me/sessions/{session}",
+                    lorebay_auth::delete_session_route(),
+                ),
+                state,
+            ),
+            state,
+            Surface("sign_in"),
+            Some(WEB_API_SURFACE),
+        ))
 }

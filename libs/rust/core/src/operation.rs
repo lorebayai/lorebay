@@ -32,11 +32,11 @@ use crate::repository::AgentDepartureNoticeRepository;
 use crate::{AGENT_WRITE_LIMIT, AGENT_WRITE_WINDOW};
 
 use crate::{
-    AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError, CallerPolicy,
-    Entitlements, EventKind, EventLog, EventWake, OperationWriteRecord, OrgRole, PersonAddVia,
-    RecordRef, Refs, SpaceRole, StoreAsk, TaskKeyword, TenantError, TenantKind, WriteAsk,
-    WriteOutcome, WriteSubject, append_write_events, lock_tenant_for_write, require_live_tenant,
-    space_of_target,
+    AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
+    CallerPolicy, Entitlements, EventKind, EventLog, EventWake, OperationWriteRecord, OrgRole,
+    PersonAddVia, RecordRef, Refs, SpaceRole, StoreAsk, TaskKeyword, TenantError, TenantKind,
+    WriteAsk, WriteOutcome, WriteSubject, append_write_events, lock_tenant_for_write,
+    require_live_tenant, space_of_target,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
@@ -570,6 +570,41 @@ impl LibraryState {
             .await?
             .refusal
             .is_none())
+    }
+
+    /// Asks the account caller policy before taking any row lock.
+    pub async fn allow_account_call(
+        &self,
+        transaction: &DatabaseTransaction,
+        call: &AccountCall,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        Ok(allowed(
+            self.caller_policy.allow_account(transaction, call).await?,
+        ))
+    }
+
+    /// Asks account-scoped Entitlements after locking the account, before other locks.
+    pub async fn allow_account_write(
+        &self,
+        transaction: &DatabaseTransaction,
+        account_id: Uuid,
+        operation: WriteOperation,
+    ) -> InterfaceResult<Result<(), CallerError>> {
+        if !self
+            .entitlements
+            .capabilities()
+            .operations
+            .contains(&operation)
+        {
+            return Ok(Ok(()));
+        }
+        let ask = WriteAsk {
+            operation,
+            caller: None,
+            space_id: None,
+            subject: Some(WriteSubject::Account(account_id)),
+        };
+        Ok(allowed(self.entitlements.allow(transaction, &ask).await?))
     }
 
     pub(crate) async fn allow_call(
@@ -1294,6 +1329,7 @@ pub enum WriteOperation {
     DeleteExpiredSignIns,
     DeleteKnowledgeEntry,
     DeleteReplacedRefreshTokens,
+    DeleteSession,
     DeleteTask,
     DeleteTenant,
     DeleteUnusedClients,

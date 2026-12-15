@@ -4,6 +4,7 @@ use std::ops::Deref;
 use std::path::Path;
 use std::thread;
 
+use chrono::{TimeDelta, Utc};
 use lorebay_testkit::DbBackend;
 use lorebay_testkit::database::{PostgresDatabase, postgres};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
@@ -183,4 +184,23 @@ pub async fn wait_for_postgres_locks(database: &DatabaseConnection, expected: us
     })
     .await
     .unwrap();
+}
+
+pub async fn backdate_device_last_signed_in(server: &Server, account: &str, device_hash: &str) {
+    let database = server.directory.open_database().await;
+    let cutoff = Utc::now() - TimeDelta::days(401);
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("device"))
+                .value(Alias::new("last_signed_in_at"), cutoff.fixed_offset())
+                .and_where(
+                    Expr::col(Alias::new("account_id")).eq(Uuid::parse_str(account).unwrap()),
+                )
+                .and_where(Expr::col(Alias::new("device_hash")).eq(device_hash))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    database.close().await.unwrap();
 }

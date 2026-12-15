@@ -537,6 +537,7 @@ async fn request_with_key(
     let response = lorebay_auth::routes::<AuthState>()
         .merge(lorebay_auth::oauth_routes())
         .merge(lorebay_auth::session_routes())
+        .route("/me/sessions", lorebay_auth::create_session_route())
         .merge(lorebay_auth::consent_request_routes().route(
             "/namespaces/{namespace}/sign-ins",
             lorebay_auth::consent_decision_route(),

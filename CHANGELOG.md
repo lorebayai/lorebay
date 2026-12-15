@@ -92,6 +92,12 @@ that depends on a crate under `libs/rust/` can observe.
   including the request's ID, destination, urgency and connected-agent context.
   Agent asks and Knowledge proposals return these words when waiting on
   another person.
+- `PATCH /v1/me/profile` changes a signed-in person's name, username and IANA
+  time zone in one keyed write. Stores without username changes refuse renames.
+- `GET /v1/me/sessions` pages devices signed in within 400 days, current first.
+  `DELETE /v1/me/sessions/{session}` ends a browser by ID, `current`, or
+  `others`;
+  `others` also ends CLI sign-ins, keeping agents and the current browser.
 - Text write responses carry `removed` sentences when secrets were removed,
   omitted when empty. OpenAPI describes these write-only fields. Human CLI
   output prints the sentences to stderr; JSON output keeps them in the body.
@@ -360,6 +366,8 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking, Schema:** The unfrozen request migration adds Question, Approval,
   stale, resolution and pickup fields and held picks. Recreate v0 databases
   from the migration set before using this version.
+- `sign_in_security` is released by default; operators can turn it off with
+  `release.sign_in_security = false`.
 - **Breaking:**
   `DELETE /v1/namespaces/{namespace}/spaces/{space}/members/{member}`
   answers 200 with `outcome` instead of 204; retries with the same
@@ -946,6 +954,8 @@ that depends on a crate under `libs/rust/` can observe.
 - Direct Knowledge writes check space membership before caller kind, so
   agents cannot distinguish private spaces they have not joined from missing spaces.
 - Session-start Rule notices describe only the current active content version.
+- Profile renames record `ChangeTenant` before `ChangeProfile`, and all
+  non-confirming username changes enforce the store's `username_change` feature.
 - Password browser sign-ins record one event atomically, distinguishing first,
   known-device and new-device sign-ins; failed attempts and session reuse do not
   record events. Notification HTML supports an escaped, optional hidden
@@ -1105,6 +1115,19 @@ that depends on a crate under `libs/rust/` can observe.
   enums must handle the additions. `withdraw_person_request` accepts a
   `PersonRequestTarget` and optional proposal ID. A later proposal decision
   or revision refuses withdrawn requests with `request.already_withdrawn`.
+- **Breaking:** `lorebay-core` adds `WriteOperation::DeleteSession`.
+- `lorebay-core` adds `AccountCall`, defaulted `CallerPolicy::allow_account`,
+  and `LibraryState::{allow_account_call, allow_account_write}` for account
+  writes.
+- **Breaking:** `lorebay-auth` records Personal namespace renames before profile
+  changes and enforces `AccountFeature::UsernameChange` on non-confirming
+  renames.
+  `ProfileChange` adds optional `time_zone`; `ProfileError` adds `Caller` and
+  `InvalidTimeZone`. `session_routes` mounts password creation separately
+  through
+  `create_session_route`; session list and delete method routers are
+  exported.
+- **Breaking:** `lorebay-server` reserves the `sign_out` problem category.
 - `lorebay-http` exports `WriteOutcome`, `OutcomeResponse` and `WriteResult<T>`.
 - **Breaking:** `lorebay-problem` exports `PreviewItem` with `Line(String)`
   and `Record(BTreeMap<String, serde_json::Value>)` variants. `Problem` and

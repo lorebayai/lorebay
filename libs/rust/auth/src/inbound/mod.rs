@@ -14,7 +14,7 @@ use crate::sign_up_policy::{SignUpError, check_sign_up};
 mod email;
 pub(crate) mod ensure_account;
 mod events;
-mod sessions;
+pub(crate) mod sessions;
 mod usernames;
 
 pub(crate) use events::{AccountEvent, AccountEventKind, append_account_event};

@@ -34,7 +34,9 @@ pub use hosted::{
 pub use inbound::*;
 pub use jobs::*;
 pub use lorebay_core::OrgRole;
-pub use me::profile_routes;
+pub use me::{
+    delete_current_session_route, delete_session_route, list_sessions_route, profile_routes,
+};
 pub use migration::*;
 pub use oauth::{no_store_headers, oauth_routes};
 pub use oidc_verifier::OutsideTokens;

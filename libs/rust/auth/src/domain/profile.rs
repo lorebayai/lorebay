@@ -2,9 +2,10 @@ use lorebay_http::{Claim, IdempotencyError, KeyedWrite, RecordedOutcome, claim_w
 use std::slice::from_ref;
 
 use chrono::{DateTime, FixedOffset};
+use jiff::tz::TimeZone;
 use lorebay_core::{
-    PersonDetails, PersonError, TenantDetails, TenantError, TenantKind, TenantSlug, WriteOperation,
-    change_tenant, lock_tenant_for_rename, tenants_by_id,
+    AccountCall, CallerError, PersonDetails, PersonError, TenantDetails, TenantError, TenantKind,
+    TenantSlug, WriteOperation, change_tenant, lock_tenant_for_rename, tenants_by_id,
 };
 use lorebay_database::begin_read;
 use lorebay_types::unix_millis;
@@ -34,6 +35,8 @@ pub struct ProfileChange {
     pub name: Option<String>,
     #[builder(default = None)]
     pub username: Option<TenantSlug>,
+    #[builder(default = None)]
+    pub time_zone: Option<String>,
     /// Marks the account's suggested username confirmed.
     #[builder(default = false)]
     pub confirm_username: bool,
@@ -44,7 +47,11 @@ pub enum ProfileError {
     #[error("This account was deleted.")]
     AccountDeleted,
     #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error(transparent)]
     Idempotency(#[from] IdempotencyError),
+    #[error("Give an IANA time zone.")]
+    InvalidTimeZone,
     #[error("account not found")]
     NotFound,
     #[error(transparent)]
@@ -87,7 +94,7 @@ pub async fn change_profile(
     account_id: Uuid,
     change: ProfileChange,
 ) -> Result<(), ProfileError> {
-    change_profile_keyed(state, account_id, change, None).await
+    change_profile_keyed(state, account_id, change, None, None).await
 }
 
 pub(crate) async fn change_profile_keyed(
@@ -95,6 +102,7 @@ pub(crate) async fn change_profile_keyed(
     account_id: Uuid,
     change: ProfileChange,
     keyed: Option<&KeyedWrite>,
+    call: Option<AccountCall>,
 ) -> Result<(), ProfileError> {
     let transaction = state.database.begin_write().await?;
     let claim = match keyed {
@@ -111,7 +119,7 @@ pub(crate) async fn change_profile_keyed(
             Some(Claim::Fresh(run)) => Some(run),
             _ => None,
         };
-        let prepared = write_profile_change(state, &transaction, account_id, change).await?;
+        let prepared = write_profile_change(state, &transaction, account_id, change, call).await?;
         if let Some(run) = run {
             run.record(
                 &transaction,
@@ -157,13 +165,18 @@ async fn write_profile_change(
     transaction: &DatabaseTransaction,
     account_id: Uuid,
     change: ProfileChange,
+    call: Option<AccountCall>,
 ) -> Result<PreparedWrite<bool>, ProfileError> {
+    let account = lock_profile_account(state, transaction, account_id, call).await?;
     let accounts = AccountRepository::builder().connection(transaction).build();
-    let account = accounts
-        .lock_for_no_key_update(account_id)
-        .await?
-        .ok_or(ProfileError::NotFound)?;
-    refuse_deleted_account(transaction, account.id).await?;
+    let time_zone = change
+        .time_zone
+        .as_deref()
+        .map(validate_time_zone)
+        .transpose()?;
+    let time_zone_changed = time_zone
+        .as_ref()
+        .is_some_and(|zone| *zone != account.time_zone);
     if let Some(ref name) = change.name {
         validate_name(name)?;
     }
@@ -174,14 +187,9 @@ async fn write_profile_change(
     let new_username =
         resolve_new_username(transaction, account_id, &personal_id, change.username).await?;
     let username_changed = new_username.is_some();
-    if username_changed && change.confirm_username && !confirming {
-        let features = state.identity.account_store.capabilities().features;
-        if !features.contains(&AccountFeature::UsernameChange) {
-            return Err(ProfileError::UsernameFixed);
-        }
-    }
+    require_username_change(state, username_changed && !confirming)?;
     let propagate = name_changed || username_changed;
-    if !propagate && !confirming {
+    if !propagate && !time_zone_changed && !confirming {
         return Ok(PreparedWrite::empty(false));
     }
     let locked_name = if username_changed {
@@ -202,6 +210,7 @@ async fn write_profile_change(
         .update(account_profile_update(
             account_id,
             name_changed.then_some(target_name),
+            time_zone_changed.then_some(time_zone.as_deref()).flatten(),
             confirming,
             now,
         ))
@@ -217,7 +226,7 @@ async fn write_profile_change(
     Ok(prepared.with_value(propagate))
 }
 
-fn validate_name(name: &str) -> Result<(), PersonError> {
+pub(crate) fn validate_name(name: &str) -> Result<(), PersonError> {
     if name.chars().count() > MAX_NAME_CHARS {
         return Err(PersonError::InvalidName);
     }
@@ -265,7 +274,7 @@ async fn commit_profile_change(
             Ok::<_, ProfileError>(())
         })
         .await?;
-    outcome.records.insert(0, profile_record);
+    outcome.records.push(profile_record);
     Ok(PreparedWrite::from(outcome))
 }
 
@@ -288,12 +297,14 @@ fn profile_change_model(
 fn account_profile_update(
     id: Uuid,
     name: Option<&str>,
+    time_zone: Option<&str>,
     confirming: bool,
     now: DateTime<FixedOffset>,
 ) -> account::ActiveModel {
     account::ActiveModel {
         id: Unchanged(id),
         name: name.map_or(NotSet, |name| Set(name.to_owned())),
+        time_zone: time_zone.map_or(NotSet, |zone| Set(zone.to_owned())),
         username_confirmed_at: if confirming { Set(Some(now)) } else { NotSet },
         updated_at: Set(now),
         ..Default::default()
@@ -309,4 +320,52 @@ pub async fn person_time_zone(
         .build()
         .person_time_zone(person_id)
         .await?)
+}
+
+pub(crate) fn validate_time_zone(value: &str) -> Result<String, ProfileError> {
+    TimeZone::get(value)
+        .ok()
+        .and_then(|zone| zone.iana_name().map(str::to_owned))
+        .ok_or(ProfileError::InvalidTimeZone)
+}
+
+async fn lock_profile_account(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    call: Option<AccountCall>,
+) -> Result<account::Model, ProfileError> {
+    if let Some(call) = &call {
+        state
+            .library
+            .allow_account_call(transaction, call)
+            .await??;
+    }
+    let accounts = AccountRepository::builder().connection(transaction).build();
+    let account = accounts
+        .lock_for_no_key_update(account_id)
+        .await?
+        .ok_or(ProfileError::NotFound)?;
+    refuse_deleted_account(transaction, account.id).await?;
+    if call.is_some() {
+        state
+            .library
+            .allow_account_write(transaction, account_id, WriteOperation::ChangeProfile)
+            .await??;
+    }
+    Ok(account)
+}
+
+fn require_username_change(state: &AuthState, changing: bool) -> Result<(), ProfileError> {
+    if changing
+        && !state
+            .identity
+            .account_store
+            .capabilities()
+            .features
+            .contains(&AccountFeature::UsernameChange)
+    {
+        return Err(ProfileError::UsernameFixed);
+    }
+    Ok(())
 }

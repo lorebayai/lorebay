@@ -1282,7 +1282,11 @@ async fn auth_request_inner(
         .extension(SocketAddr::from(([127, 0, 0, 1], 12345)))
         .extension(ClientIp([127, 0, 0, 1].into()))
         .header("content-type", content_type);
-    if path == "/me/sessions" {
+    if path == "/me/sessions"
+        && !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("Lorebay-Device"))
+    {
         request = request.header("lorebay-device", URL_SAFE_NO_PAD.encode([1_u8; 32]));
     }
     if let Some(token) = token {
@@ -1301,6 +1305,18 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
         routes()
             .merge(oauth_routes())
             .merge(session_routes())
+            .route(
+                "/me/sessions",
+                lorebay_auth::create_session_route().merge(lorebay_auth::list_sessions_route()),
+            )
+            .route(
+                "/me/sessions/current",
+                lorebay_auth::delete_current_session_route(),
+            )
+            .route(
+                "/me/sessions/{session}",
+                lorebay_auth::delete_session_route(),
+            )
             .merge(cli_sign_in_routes())
             .merge(profile_routes())
             .merge(

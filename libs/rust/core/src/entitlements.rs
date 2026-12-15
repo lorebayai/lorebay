@@ -427,6 +427,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::DeleteExpiredDeviceSignInRequests
         | WriteOperation::DeleteExpiredSignIns
         | WriteOperation::DeleteKnowledgeEntry
+        | WriteOperation::DeleteSession
         | WriteOperation::DeleteReplacedRefreshTokens
         | WriteOperation::DeleteTask
         | WriteOperation::DeleteTenant
