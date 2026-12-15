@@ -32,6 +32,7 @@ async fn knowledge_paths_keep_identity_and_display_overrides_when_moved() {
     let moved = move_with_display_override(&server, &alice, &first).await;
     assert_operation_suffixes(&server, &alice, &moved).await;
     assert_knowledge_methods(&server, &alice).await;
+    assert_rule_methods(&server, &alice, &root).await;
     assert_tree_refusals(&server, &alice).await;
     assert_uuid_shaped_path(&server, &alice).await;
     server.stop().await;
@@ -399,6 +400,20 @@ async fn assert_knowledge_methods(server: &Server, alice: &Value) {
             .await,
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
+        )
+        .await;
+    }
+}
+
+async fn assert_rule_methods(server: &Server, alice: &Value, root: &str) {
+    let rules = format!("{root}/rules");
+    for method in [Method::POST, Method::PATCH, Method::DELETE] {
+        let response = request(server, alice, method, &rules, json!({})).await;
+        assert_eq!(response.headers()["allow"], "GET, HEAD");
+        assert_problem(
+            response,
+            StatusCode::METHOD_NOT_ALLOWED,
+            "validation.method_not_allowed",
         )
         .await;
     }

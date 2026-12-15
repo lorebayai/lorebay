@@ -9,8 +9,8 @@ use crate::helpers::{
     assert_prior_knowledge_version, assert_rollback_content, assert_rollback_refusals,
     assert_single_knowledge_entry, assert_success, assert_usage, assert_version_usage,
     assert_viewer_reads_history, assert_viewer_reads_knowledge, body, confirm_deletion,
-    content_input, create_entry, knowledge_context, knowledge_json, knowledge_key, output_args,
-    pages, piped_yes, read_entry_version, rollback_second_version, show_entry,
+    content_input, create_entry, knowledge_context, knowledge_json, knowledge_key, list_items,
+    output_args, pages, piped_yes, read_entry_version, rollback_second_version, show_entry,
 };
 
 #[tokio::test]
@@ -134,6 +134,7 @@ async fn assert_rule_marks(server: &Server, space: &str, key: &str, versions: &m
     .await;
     assert_eq!(marked["outcome"], "done");
     assert_eq!(marked["rule"], true);
+    assert_rule_listing(server, space, key, true).await;
     assert_eq!(
         marked["effect"],
         "every agent reads this at session start · Rules limit 0% → 1%"
@@ -154,7 +155,35 @@ async fn assert_rule_marks(server: &Server, space: &str, key: &str, versions: &m
     assert!(String::from_utf8_lossy(&output.stdout).contains("Rules limit 1% → 0%"));
     let latest = show_entry(server, space, key).await;
     assert_eq!(latest["rule"], false);
+    assert_rule_listing(server, space, key, false).await;
     versions.push(latest);
+}
+
+async fn assert_rule_listing(server: &Server, space: &str, key: &str, marked: bool) {
+    let args = ["knowledge", "rules", "--space", space];
+    let output = server.run(&args).await;
+    assert_success(&output);
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("Agents read these first. Lorebay can't force an agent to follow them."));
+    assert!(text.contains("Path\tName\tKey\tShare"));
+    let mut json_args = args.to_vec();
+    json_args.push("--json");
+    let output = server.run(&json_args).await;
+    assert_success(&output);
+    assert!(output.stderr.is_empty());
+    let rows = list_items(&output);
+    assert_eq!(rows.len(), if marked { 2 } else { 1 });
+    let metadata = &rows[usize::from(marked)];
+    assert_eq!(metadata["usage"]["count"], u64::from(marked));
+    assert_eq!(metadata["usage"]["share"], u64::from(marked));
+    if marked {
+        assert_eq!(rows[0]["key"], key);
+        assert_eq!(rows[0]["share"], 1);
+        assert!(text.starts_with("1 Rule · 1%"));
+    } else {
+        assert!(text.starts_with("0 Rules · 0%"));
+    }
 }
 
 #[tokio::test]

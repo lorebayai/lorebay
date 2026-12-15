@@ -1,7 +1,7 @@
 # lorebay-core
 
 Core operations for tenant people, spaces, tasks, checkpoints, files,
-Knowledge and requests, with versioned Rule marks and a shared Rules limit.
+Knowledge and requests, with versioned Rule marks, shares and a Rules list.
 It rotates waiters and handles departures. Hosts supply `takes_ownerless`
 grants; `lorebayd` is the first Host.
 

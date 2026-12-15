@@ -66,6 +66,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),
     (
         "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/rules",
+    ),
+    (
+        "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}",
     ),
     (

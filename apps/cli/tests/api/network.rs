@@ -19,8 +19,8 @@ use url::{Url, form_urlencoded};
 
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
-    agents_path, api, assert_success, assert_usage, body, create, list_items, oauth, output_args,
-    path_commands, promote_admin,
+    agents_path, api, assert_success, assert_usage, body, create, create_entry, knowledge_json,
+    list_items, next_command, oauth, output_args, path_commands, promote_admin, run_list_hint,
 };
 
 #[tokio::test]
@@ -113,6 +113,54 @@ async fn path_arguments_fail_without_request_when_segment_is_empty_or_dot() {
     let agents = proxy.server.run(&["agent", "list", "--json"]).await;
     assert_success(&agents);
     assert_eq!(list_items(&agents)[0]["name"], "Keep agent");
+    assert_rule_continuation(&proxy, &space).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario requires entry IDs and a continuation hint."
+)]
+async fn assert_rule_continuation(proxy: &Proxy, space: &str) {
+    for path in ["rules-a", "rules-b"] {
+        let entry = create_entry(&proxy.server, space, path, "Rule", "Body").await;
+        knowledge_json(
+            &proxy.server,
+            &[
+                "rule",
+                entry["id"].as_str().unwrap(),
+                "--space",
+                space,
+                "--version",
+                "1",
+                "--rule",
+                "true",
+            ],
+        )
+        .await;
+    }
+    proxy.fault.store(RULE_PAGE_ONE, Ordering::SeqCst);
+    let args = ["knowledge", "rules", "--space", space];
+    let human = proxy.server.run(&args).await;
+    assert_success(&human);
+    assert!(String::from_utf8_lossy(&human.stdout).contains("1 of 2 shown."));
+    assert!(
+        String::from_utf8_lossy(&human.stderr).starts_with("Next page: lorebay knowledge rules ")
+    );
+    let mut args = args.to_vec();
+    args.push("--json");
+    let first = proxy.server.run(&args).await;
+    assert_success(&first);
+    assert!(first.stderr.is_empty());
+    let rows = list_items(&first);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1]["usage"]["count"], 2);
+    assert_eq!(rows[1]["usage"]["share"], 1);
+    let hint = next_command(&first).unwrap();
+    let last = run_list_hint(&proxy.server, &hint).await;
+    assert_success(&last);
+    assert!(next_command(&last).is_none());
+    assert_eq!(list_items(&last).len(), 2);
+    proxy.fault.store(0, Ordering::SeqCst);
 }
 
 #[tokio::test]
@@ -533,6 +581,7 @@ const CSV_QUOTED: u8 = 46;
 const CSV_TRUNCATED: u8 = 47;
 const STALE_KNOWLEDGE_READ: u8 = 48;
 const LOSE_KNOWLEDGE_WRITE: u8 = 49;
+const RULE_PAGE_ONE: u8 = 50;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -743,6 +792,7 @@ fn assert_minimum_spacing(requests: &[Value], milliseconds: u64) {
 
 async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     let (request, headers, body) = read_request(&mut socket).await?;
+    let request = limited_rule_request(request, &headers, state.fault.load(Ordering::SeqCst));
     state.calls.fetch_add(1, Ordering::SeqCst);
     let refresh = headers.starts_with(&format!("POST {} ", oauth("/token")))
         && form_value(&body, "grant_type").as_deref() == Some("refresh_token");
@@ -790,16 +840,35 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
             .await
             .push(json!({"status": status, "error": error, "elapsed_ms": elapsed}));
     }
-    if headers.starts_with("POST ")
+    if (headers.starts_with("POST ")
         && headers.contains("/knowledge/")
-        && take_fault(&state.fault, LOSE_KNOWLEDGE_WRITE)
+        && take_fault(&state.fault, LOSE_KNOWLEDGE_WRITE))
+        || (refresh && take_fault(&state.fault, LOSE_REFRESH))
     {
         return Ok(());
     }
-    if refresh && take_fault(&state.fault, LOSE_REFRESH) {
-        return Ok(());
-    }
     write_response(&mut socket, &state, &response).await
+}
+
+fn limited_rule_request(request: Vec<u8>, headers: &str, fault: u8) -> Vec<u8> {
+    if fault != RULE_PAGE_ONE
+        || !headers.starts_with("GET ")
+        || !headers.contains("/knowledge/rules")
+    {
+        return request;
+    }
+    let separator = if headers
+        .lines()
+        .next()
+        .is_some_and(|line| line.contains('?'))
+    {
+        "&"
+    } else {
+        "?"
+    };
+    String::from_utf8_lossy(&request)
+        .replacen(" HTTP/1.1", &format!("{separator}limit=1 HTTP/1.1"), 1)
+        .into_bytes()
 }
 
 async fn write_response(

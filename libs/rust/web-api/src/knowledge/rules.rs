@@ -1,10 +1,10 @@
 use axum::{Json, extract::State};
 use lorebay_core::{
-    CallTarget, KnowledgeRuleChange, KnowledgeTarget, RulesUsage, VersionedKnowledgeTarget,
-    WriteCall, WriteOperation, Written, authorize_repeat, read_knowledge_rule_change, read_space,
-    rule_knowledge, write_once,
+    CallTarget, KnowledgeRuleChange, KnowledgeRuleListItem, KnowledgeTarget, RulesUsage,
+    VersionedKnowledgeTarget, WriteCall, WriteOperation, Written, authorize_repeat,
+    list_knowledge_rules, read_knowledge_rule_change, read_space, rule_knowledge, write_once,
 };
-use lorebay_http::{IdempotencyKey, RecordedOutcome};
+use lorebay_http::{IdempotencyKey, Page, PageQuery, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -15,7 +15,9 @@ use super::{EntryPath, KnowledgeEntryResponse};
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
+use crate::pagination::page_options;
 use crate::problems::ApiProblem;
+use crate::spaces::SpacePath;
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -37,6 +39,37 @@ pub(crate) struct RuleAnswer {
     effect: String,
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RulesAnswer {
+    usage: UsageResponse,
+    notice: String,
+    #[serde(flatten)]
+    page: Page<RuleListItem>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RuleListItem {
+    id: String,
+    key: String,
+    path: String,
+    name: String,
+    share: u64,
+}
+
+impl From<KnowledgeRuleListItem> for RuleListItem {
+    fn from(item: KnowledgeRuleListItem) -> Self {
+        Self {
+            id: item.id,
+            key: item.key,
+            path: item.path,
+            name: item.name,
+            share: item.share,
+        }
+    }
+}
+
 impl TryFrom<KnowledgeRuleChange> for RuleAnswer {
     type Error = ApiProblem;
 
@@ -49,6 +82,54 @@ impl TryFrom<KnowledgeRuleChange> for RuleAnswer {
             effect: change.effect,
         })
     }
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/rules",
+    operation_id = "list_knowledge_rules",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        PageQuery,
+    ),
+    responses(
+        (status = 200, body = RulesAnswer),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; agent.declined; agent.disconnected; agent.join_waiting; space.sponsor_removed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 405, description = "validation.method_not_allowed", body = ProblemDocument, content_type = "application/problem+json", headers(("Allow" = String, description = "GET, HEAD"))),
+        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn list_rules<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    page: PageQuery,
+) -> Result<Json<RulesAnswer>, ApiProblem> {
+    let result =
+        list_knowledge_rules(state.library(), &caller, &path.space, page_options(&page)).await?;
+    Ok(Json(RulesAnswer {
+        usage: result.usage.into(),
+        notice: result.notice,
+        page: Page::builder()
+            .items(
+                result
+                    .page
+                    .items
+                    .into_iter()
+                    .map(RuleListItem::from)
+                    .collect::<Vec<_>>(),
+            )
+            .next_cursor(result.page.next_cursor)
+            .build(),
+    }))
 }
 
 #[utoipa::path(

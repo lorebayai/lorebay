@@ -47,6 +47,7 @@ use crate::{files, knowledge, namespaces, person_requests, space_members, spaces
     knowledge::history,
     knowledge::restore,
     knowledge::rule,
+    knowledge::list_rules,
     files::list,
     files::read,
     files::start,

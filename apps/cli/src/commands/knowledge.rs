@@ -48,15 +48,7 @@ pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outc
             space,
             entry,
             version,
-        } => {
-            versioned_request(
-                store,
-                space.as_deref(),
-                &entry,
-                ("restore", json!({"from":version})),
-            )
-            .await
-        }
+        } => restore(store, space.as_deref(), &entry, version).await,
         KnowledgeCommand::Move { space, entry, to } => {
             versioned_request(store, space.as_deref(), &entry, ("move", json!({"to":to}))).await
         }
@@ -66,6 +58,9 @@ pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outc
             version,
             rule,
         } => mark_rule(store, space.as_deref(), &entry, version, rule).await,
+        KnowledgeCommand::Rules { space, page } => {
+            super::knowledge_rules::list(store, &space, page).await
+        }
         KnowledgeCommand::Show {
             space,
             entry,
@@ -152,6 +147,15 @@ async fn delete_entry(
         None,
     )
     .await
+}
+
+async fn restore(
+    store: &Store,
+    supplied: Option<&str>,
+    entry: &str,
+    version: i64,
+) -> Result<Outcome> {
+    versioned_request(store, supplied, entry, ("restore", json!({"from":version}))).await
 }
 
 async fn versioned_request(

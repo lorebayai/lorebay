@@ -96,6 +96,19 @@ impl Outcome {
         self
     }
 
+    pub fn with_human_header(mut self, line: String) -> Self {
+        self.human = shared(
+            Stack::builder()
+                .parts(vec![
+                    shared(Sentence::builder().text(line).build()),
+                    self.human,
+                ])
+                .separator("\n")
+                .build(),
+        );
+        self
+    }
+
     pub fn plain(text: String) -> Self {
         let mut outcome = Self::new(json!(text), PlainText(text));
         outcome.shape = JsonShape::Plain;

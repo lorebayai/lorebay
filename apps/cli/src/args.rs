@@ -266,6 +266,13 @@ pub(crate) enum KnowledgeCommand {
         #[arg(long, action = ArgAction::Set, required = true, help = "Whether the entry is a Rule")]
         rule: bool,
     },
+    /// List the space's Rules and their shares of the Rules limit.
+    Rules {
+        #[arg(long, help = "Space to list Rules from")]
+        space: String,
+        #[command(flatten)]
+        page: Page,
+    },
     /// Show an entry's latest or chosen version by key, ID or text reference.
     Show {
         #[arg(long, help = "Space containing the entry")]
