@@ -288,6 +288,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
             Expr::col((KnowledgePage::Table, KnowledgePage::Position))
         };
         query
+            .column((VersionEntity, VersionColumn::Summary))
             .expr_as(position.clone(), KnowledgePage::Position)
             .order_by_expr(collated(backend, position), Order::Asc)
             .limit(request.limit);
@@ -381,7 +382,6 @@ fn latest_rows(space: &str) -> SelectStatement {
             ]
             .map(|column| (Entity, column)),
         )
-        .column((VersionEntity, VersionColumn::Summary))
         .from(Entity)
         .join(
             JoinType::InnerJoin,

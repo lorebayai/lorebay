@@ -19,8 +19,8 @@ use url::{Url, form_urlencoded};
 
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
-    agents_path, api, assert_success, assert_usage, body, create, create_entry, knowledge_json,
-    list_items, next_command, oauth, output_args, path_commands, promote_admin, run_list_hint,
+    agents_path, api, assert_success, assert_usage, body, create, knowledge_json, list_items,
+    next_command, oauth, output_args, path_commands, promote_admin, run_list_hint,
 };
 
 #[tokio::test]
@@ -113,21 +113,19 @@ async fn path_arguments_fail_without_request_when_segment_is_empty_or_dot() {
     let agents = proxy.server.run(&["agent", "list", "--json"]).await;
     assert_success(&agents);
     assert_eq!(list_items(&agents)[0]["name"], "Keep agent");
-    assert_rule_continuation(&proxy, &space).await;
 }
 
 #[expect(
     clippy::unwrap_used,
-    reason = "The scenario requires entry IDs and a continuation hint."
+    reason = "The scenario requires a continuation hint."
 )]
-async fn assert_rule_continuation(proxy: &Proxy, space: &str) {
-    for path in ["rules-a", "rules-b"] {
-        let entry = create_entry(&proxy.server, space, path, "Rule", "Body").await;
+pub(super) async fn assert_rule_continuation(proxy: &Proxy, space: &str, keys: &[String]) {
+    for key in keys {
         knowledge_json(
             &proxy.server,
             &[
                 "rule",
-                entry["id"].as_str().unwrap(),
+                key,
                 "--space",
                 space,
                 "--version",

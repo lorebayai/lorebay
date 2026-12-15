@@ -118,6 +118,9 @@ impl Space {
     }
 
     pub fn knowledge_path(&self, entry: &str, suffix: Option<&str>) -> Result<String> {
+        if entry.eq_ignore_ascii_case("rules") {
+            return Err(Failure::not_found());
+        }
         let mut tail = vec![KNOWLEDGE_GROUP];
         tail.extend(entry.split('/'));
         if let Some(suffix) = suffix {

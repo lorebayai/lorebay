@@ -9,9 +9,11 @@ use crate::helpers::{
     assert_prior_knowledge_version, assert_rollback_content, assert_rollback_refusals,
     assert_single_knowledge_entry, assert_success, assert_usage, assert_version_usage,
     assert_viewer_reads_history, assert_viewer_reads_knowledge, body, confirm_deletion,
-    content_input, create_entry, knowledge_context, knowledge_json, knowledge_key, list_items,
-    output_args, pages, piped_yes, read_entry_version, rollback_second_version, show_entry,
+    content_input, create, create_entry, knowledge_context, knowledge_json, knowledge_key,
+    list_items, output_args, pages, piped_yes, read_entry_version, rollback_second_version,
+    show_entry,
 };
+use crate::network::{Proxy, assert_rule_continuation};
 
 #[tokio::test]
 async fn knowledge_write_then_show_prints_content() {
@@ -276,16 +278,19 @@ async fn assert_knowledge_move_conflicts(server: &Server, space: &str, entry: &V
 
 #[tokio::test]
 async fn knowledge_list_prints_entries_and_prefixes() {
-    let (server, space) = knowledge_context().await;
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
     for name in ["a.md", "Deploy/a.md", "deploy/nested/b.md", "z.md"] {
-        create_entry(&server, &space, name, "Summary\n\t\u{1b}[31m", "Content").await;
+        create_entry(server, &space, name, "Summary\n\t\u{1b}[31m", "Content").await;
     }
     for number in 0..24 {
         for name in [
             format!("b{number:02}.md"),
             format!("Deploy/b{number:02}.md"),
         ] {
-            create_entry(&server, &space, &name, "Summary\n\t\u{1b}[31m", "Content").await;
+            create_entry(server, &space, &name, "Summary\n\t\u{1b}[31m", "Content").await;
         }
     }
     let mut names = vec!["a.md".to_owned()];
@@ -293,7 +298,7 @@ async fn knowledge_list_prints_entries_and_prefixes() {
     names.extend(["Deploy/".to_owned(), "z.md".to_owned()]);
     let names: Vec<_> = names.iter().map(String::as_str).collect();
     let items = pages(
-        &server,
+        server,
         &["knowledge", "list", "--space", &space],
         "path",
         &names,
@@ -305,7 +310,8 @@ async fn knowledge_list_prints_entries_and_prefixes() {
     let entry = items.iter().find(|item| item["path"] == "a.md").unwrap();
     assert_eq!(entry["key"], knowledge_key(1));
     assert_eq!(entry["summary"], "Summary\n\t\u{1b}[31m");
-    assert_knowledge_prefix_pages(&server, &space).await;
+    assert_knowledge_prefix_pages(server, &space).await;
+    assert_rule_continuation(&proxy, &space, &[knowledge_key(1), knowledge_key(4)]).await;
 }
 
 #[tokio::test]
@@ -595,6 +601,7 @@ async fn knowledge_show_reads_key_form_as_key() {
         "K-1.md",
         "K-1a",
         "K-9223372036854775808",
+        "folder/rules",
     ] {
         let entry = create_entry(&server, &space, name, "Name", "Named content").await;
         assert_eq!(
@@ -602,6 +609,10 @@ async fn knowledge_show_reads_key_form_as_key() {
             entry
         );
     }
+    assert_eq!(
+        show_entry(&server, &space, "folder/rules").await["path"],
+        "folder/rules"
+    );
     assert_key_history(&server, &space).await;
     let changed = server
         .run(&[
@@ -774,6 +785,7 @@ async fn knowledge_restore_fails_with_server_error_when_caller_is_contributor() 
 async fn knowledge_reads_preserve_server_errors() {
     let (server, space) = knowledge_context().await;
     create_entry(&server, &space, "guide.md", "Summary", "Keep content").await;
+    assert_reserved_knowledge_target(&server, &space).await;
     for mode in ["human", "json"] {
         for (mut arguments, code) in [
             (
@@ -821,4 +833,47 @@ async fn knowledge_reads_preserve_server_errors() {
         show_entry(&server, &space, &knowledge_key(1)).await["content"],
         "Keep content"
     );
+}
+
+async fn assert_reserved_knowledge_target(server: &Server, space: &str) {
+    for mode in ["human", "json"] {
+        for mut arguments in [
+            vec!["knowledge", "show", "rules", "--space", space],
+            vec![
+                "knowledge",
+                "move",
+                "rules",
+                "--space",
+                space,
+                "--to",
+                "moved.md",
+            ],
+            vec![
+                "knowledge",
+                "restore",
+                "rules",
+                "--space",
+                space,
+                "--version",
+                "1",
+            ],
+        ] {
+            arguments.extend(output_args(mode, &[]));
+            let output = server.run(&arguments).await;
+            assert_eq!(output.status.code(), Some(4));
+            assert!(output.stdout.is_empty());
+            let detail = "It doesn't exist or you don't have access.";
+            if mode == "json" {
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&output.stderr).ok(),
+                    Some(json!({"code":"not_found.generic","detail":detail,"exit_code":4}))
+                );
+            } else {
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stderr),
+                    format!("{detail}\n")
+                );
+            }
+        }
+    }
 }
