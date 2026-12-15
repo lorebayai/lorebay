@@ -22,6 +22,7 @@ use lorebay_core::{
     list_space_members, person_by_id, read_events, resolve_tenant_slug, tenants_by_id,
 };
 use lorebay_http::{ListenerKind, TargetNamespace};
+use lorebay_problem::ExitCodes;
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{Parts, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
@@ -1876,13 +1877,11 @@ impl RefuseRemovePerson {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(person.to_owned());
-        Ok(Some(
-            Refusal::builder()
-                .kind(self.kind)
-                .code("test.remove_refused")
-                .sentence("Removal refused by entitlements.")
-                .build(),
-        ))
+        Ok(Some(Refusal {
+            kind: self.kind,
+            code: "test.remove_refused",
+            sentence: "Removal refused by entitlements.".to_owned(),
+        }))
     }
 }
 
@@ -2122,12 +2121,10 @@ async fn assert_remove_refusals(
         (RefusalKind::Rule, StatusCode::FORBIDDEN),
         (RefusalKind::Conflict, StatusCode::CONFLICT),
     ] {
-        let port = Arc::new(
-            RefuseRemovePerson::builder()
-                .kind(kind)
-                .targets(Arc::default())
-                .build(),
-        );
+        let port = Arc::new(RefuseRemovePerson {
+            kind,
+            targets: Arc::default(),
+        });
         let refused_state = harness.with_entitlements(state, port.clone())?;
         let response = auth_request(
             &refused_state,
@@ -2138,13 +2135,11 @@ async fn assert_remove_refusals(
         )
         .await?;
         let body = response_json(response, status).await?;
-        assert_eq!(body["code"], "test.remove_refused");
-        assert_eq!(body["detail"], "Removal refused by entitlements.");
         assert!(verify_token(parts, token(&alice.cli)?).await?.is_some());
         assert!(resolve_agent(parts, token(&alice.agent)?).await?.is_some());
         let caller = org_person_caller(state, token(&alice.cli)?, "org-a").await?;
         let person = alice_person.to_string();
-        assert_remove_preview(&port, state, &caller, &person, status).await?;
+        assert_eq!(body, remove_preview(&port, state, &caller, &person).await?);
         let events = read_events(state.database.connection(), Position::default(), 1000).await?;
         assert!(events.iter().all(|event| event.kind != "person.removed"));
     }
@@ -2152,13 +2147,12 @@ async fn assert_remove_refusals(
     Ok(())
 }
 
-async fn assert_remove_preview(
+async fn remove_preview(
     port: &RefuseRemovePerson,
     state: &AuthState,
     caller: &Caller,
     person: &str,
-    status: StatusCode,
-) -> Result<()> {
+) -> Result<Value> {
     let ask = WriteAsk {
         operation: WriteOperation::RemovePerson,
         caller: Some(caller),
@@ -2168,15 +2162,12 @@ async fn assert_remove_preview(
     let read = state.database.connection().begin().await?;
     let preview = port.preview(&(&read).into(), &ask).await?;
     let problem = CallerError::Refused(preview.refusal.context("removal refusal")?).problem();
-    assert_eq!(problem.code.status, status.as_u16());
-    assert_eq!(problem.code.code, "test.remove_refused");
-    assert_eq!(problem.detail, "Removal refused by entitlements.");
     assert_eq!(
         *port.targets.lock().unwrap_or_else(PoisonError::into_inner),
-        [person.to_owned(), person.to_owned()]
+        [person, person]
     );
     read.commit().await?;
-    Ok(())
+    Ok(serde_json::to_value(problem.document(ExitCodes::Include))?)
 }
 
 async fn assert_admin_remove_person_interleaving() -> Result<()> {

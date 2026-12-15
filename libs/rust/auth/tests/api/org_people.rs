@@ -3,59 +3,52 @@ use std::slice::from_ref;
 use anyhow::Result;
 use chrono::Utc;
 use lorebay_auth::{
-    AccountInbound, CreatedOrg, NewOrg, OrgPersonJoin, OrgRoleState, ProfileChange,
-    active_org_admins_in, add_org_person, change_profile, create_org, delete_account,
-    org_members_in, org_role_in,
+    AccountInbound, CreatedOrg, NewOrg, ProfileChange, active_org_admins_in, change_profile,
+    create_org, delete_account, org_members_in, org_role_in,
 };
-use lorebay_core::{
-    Caller, OrgRole, Person, TenantDetails, TenantError, TenantKind, TenantSlug, remove_person,
-};
+use lorebay_core::{OrgRole, TenantDetails, TenantError, remove_person};
 use lorebay_database::begin_read;
-use sea_orm::{ConnectionTrait, DatabaseExecutor};
+use sea_orm::DatabaseExecutor;
 use uuid::Uuid;
 
-use super::helpers::{AuthHarness, TestDatabase, past_org_id, with_database};
+use super::helpers::{AuthHarness, TestDatabase, with_database};
 
 #[tokio::test]
 async fn org_role_read_returns_none_for_removed_person() -> Result<()> {
     with_database(async |db| {
-        let (harness, org, other, bob, _) = fixture(db).await?;
-        let tx = harness.state.database.begin_write().await?;
-        assert_initial_roles(&tx, &org, &other, &bob).await?;
-        let outcome = harness
-            .state
+        let (harness, org, other) = fixture(db).await?;
+        let state = &harness.state;
+        let (tenant, person) = (&org.tenant.id, &org.person.id);
+        let tx = state.database.begin_write().await?;
+        let role = org_role_in(&tx, tenant, person).await?;
+        assert_eq!((role.role, role.active), (Some(OrgRole::Admin), true));
+        assert_eq!(active_org_admins_in(&tx, tenant).await?, from_ref(person));
+        for person in [&other.person.id, "invalid"] {
+            let role = org_role_in(&tx, tenant, person).await?;
+            assert_eq!((role.role, role.active), (None, false));
+        }
+        let outcome = state
             .library
             .run_write_in_transaction(&tx, async |write| {
-                remove_person(write, &org.tenant.id, &org.person.id).await?;
-                let connection: DatabaseExecutor<'_> = write.transaction().into();
-                let role = org_role_in(&connection, &org.tenant.id, &org.person.id).await?;
-                assert_eq!(role.role, None);
-                assert!(!role.active);
-                assert_eq!(
-                    active_org_admins_in(&connection, &org.tenant.id).await?,
-                    from_ref(&bob.id)
-                );
-                assert!(
-                    org_members_in(&connection, &org.tenant.id)
-                        .await?
-                        .iter()
-                        .all(|member| member.person_id != org.person.id)
-                );
-                Ok::<_, anyhow::Error>(())
+                remove_person(write, tenant, person).await
             })
             .await?;
-        harness
-            .state
+        let connection: DatabaseExecutor<'_> = (&tx).into();
+        let role = org_role_in(&connection, tenant, person).await?;
+        assert_eq!((role.role, role.active), (None, false));
+        assert!(active_org_admins_in(&connection, tenant).await?.is_empty());
+        assert!(
+            org_members_in(&connection, tenant)
+                .await?
+                .iter()
+                .all(|member| member.person_id != *person)
+        );
+        state
             .library
             .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
             .await?;
-        let read = begin_read(harness.state.database.connection()).await?;
-        assert_eq!(
-            org_role_in(&read, &org.tenant.id, &org.person.id)
-                .await?
-                .role,
-            None
-        );
+        let read = begin_read(state.database.connection()).await?;
+        assert_eq!(org_role_in(&read, tenant, person).await?.role, None);
         assert_eq!(
             active_org_admins_in(&read, &other.tenant.id).await?,
             from_ref(&other.person.id)
@@ -65,7 +58,7 @@ async fn org_role_read_returns_none_for_removed_person() -> Result<()> {
             .delete_org(Uuid::parse_str(&other.tenant.id)?)
             .await?;
         assert!(matches!(
-            org_members_in(harness.state.database.connection(), &other.tenant.id).await,
+            org_members_in(state.database.connection(), &other.tenant.id).await,
             Err(TenantError::NotFound)
         ));
         Ok(())
@@ -76,13 +69,37 @@ async fn org_role_read_returns_none_for_removed_person() -> Result<()> {
 #[tokio::test]
 async fn member_read_returns_address_and_deleting_state_for_tenant_alone() -> Result<()> {
     with_database(async |db| {
-        let (harness, org, other, bob, carol) = fixture(db).await?;
-        prepare_member_facts(&harness, &org, &carol).await?;
-        let read = begin_read(harness.state.database.connection()).await?;
+        let (harness, org, other) = fixture(db).await?;
+        let state = &harness.state;
+        let alice = harness.personal_tenant("alice").await?;
+        let account = harness.account_id_from_records(&alice.id)?;
+        AccountInbound::new(state.clone())
+            .change_account_email(account, "alice@example.com", Utc::now())
+            .await?;
+        let bob = harness.personal_tenant("bob").await?;
+        change_profile(
+            state,
+            harness.account_id_from_records(&bob.id)?,
+            ProfileChange::builder().name("Bobby".to_owned()).build(),
+        )
+        .await?;
+        let personal = harness.people_in(&alice.id).await?.remove(0);
+        let read = begin_read(state.database.connection()).await?;
+        let role = org_role_in(&read, &alice.id, &personal.id).await?;
+        assert_eq!((role.role, role.active), (None, true));
+        assert!(active_org_admins_in(&read, &alice.id).await?.is_empty());
+        read.commit().await?;
+        let mut expected = harness
+            .people_in(&org.tenant.id)
+            .await?
+            .into_iter()
+            .map(|person| person.id)
+            .collect::<Vec<_>>();
+        expected.sort();
+        delete_account(state, account).await?;
+        let read = begin_read(state.database.connection()).await?;
         let connection: DatabaseExecutor<'_> = (&read).into();
         let members = org_members_in(&connection, &org.tenant.id).await?;
-        let mut expected = vec![org.person.id.clone(), bob.id.clone()];
-        expected.sort();
         assert_eq!(
             members
                 .iter()
@@ -91,11 +108,19 @@ async fn member_read_returns_address_and_deleting_state_for_tenant_alone() -> Re
             expected
         );
         for member in members {
-            assert_eq!(member.role, Some(OrgRole::Admin));
-            assert_eq!(member.deleting, member.person_id == org.person.id);
+            let alice = member.person_id == org.person.id;
+            assert_eq!(
+                member.role,
+                Some(if alice {
+                    OrgRole::Admin
+                } else {
+                    OrgRole::Member
+                })
+            );
+            assert_eq!(member.deleting, alice);
             assert_eq!(
                 member.verified_address.as_deref(),
-                (member.person_id == org.person.id).then_some("alice@example.com")
+                alice.then_some("alice@example.com")
             );
             assert_ne!(member.person_id, other.person.id);
         }
@@ -105,130 +130,25 @@ async fn member_read_returns_address_and_deleting_state_for_tenant_alone() -> Re
     .await
 }
 
-async fn assert_initial_roles<C: ConnectionTrait>(
-    connection: &C,
-    org: &CreatedOrg,
-    other: &CreatedOrg,
-    bob: &Person,
-) -> Result<()> {
-    assert_eq!(
-        org_role_in(connection, &org.tenant.id, &org.person.id).await?,
-        OrgRoleState::builder()
-            .role(Some(OrgRole::Admin))
-            .active(true)
-            .build()
-    );
-    let mut admins = vec![org.person.id.clone(), bob.id.clone()];
-    admins.sort();
-    assert_eq!(
-        active_org_admins_in(connection, &org.tenant.id).await?,
-        admins
-    );
-    for person in [&other.person.id, "invalid"] {
-        let role = org_role_in(connection, &org.tenant.id, person).await?;
-        assert_eq!(role.role, None);
-        assert!(!role.active);
-    }
-    Ok(())
-}
-
-async fn prepare_member_facts(
-    harness: &AuthHarness,
-    org: &CreatedOrg,
-    carol: &Person,
-) -> Result<()> {
-    let personal = harness.personal_tenant("alice").await?;
-    let account = harness.account_id_from_records(&personal.id)?;
-    AccountInbound::new(harness.state.clone())
-        .change_account_email(account, "alice@example.com", Utc::now())
-        .await?;
-    let bob_personal = harness.personal_tenant("bob").await?;
-    change_profile(
-        &harness.state,
-        harness.account_id_from_records(&bob_personal.id)?,
-        ProfileChange::builder()
-            .name(Some("Bobby".to_owned()))
-            .build(),
-    )
-    .await?;
-    let personal_person = harness.people_in(&personal.id).await?.remove(0);
-    let read = begin_read(harness.state.database.connection()).await?;
-    assert_eq!(
-        org_role_in(&read, &personal.id, &personal_person.id).await?,
-        OrgRoleState::builder().role(None).active(true).build()
-    );
-    assert!(active_org_admins_in(&read, &personal.id).await?.is_empty());
-    read.commit().await?;
-    harness
-        .state
-        .library
-        .run_write(async |write| remove_person(write, &org.tenant.id, &carol.id).await)
-        .await?;
-    delete_account(&harness.state, account).await?;
-    Ok(())
-}
-
-async fn fixture(
-    db: &TestDatabase,
-) -> Result<(AuthHarness, CreatedOrg, CreatedOrg, Person, Person)> {
-    let harness = AuthHarness::new(db).await?;
-    let seed = past_org_id(1);
-    harness.create_org(seed, "seed").await?;
-    harness
-        .apply_users(seed, "seed", &["alice", "bob", "carol"])
-        .await?;
+async fn fixture(db: &TestDatabase) -> Result<(AuthHarness, CreatedOrg, CreatedOrg)> {
+    let harness = AuthHarness::with_people(db, &["alice", "bob"]).await?;
     let org = make_org(&harness, "alice", "first").await?;
     let other = make_org(&harness, "bob", "second").await?;
-    let bob = join(&harness, &org, "bob", OrgRole::Admin).await?;
-    let carol = join(&harness, &org, "carol", OrgRole::Member).await?;
-    join(&harness, &other, "alice", OrgRole::Member).await?;
-    Ok((harness, org, other, bob, carol))
+    harness
+        .apply_users(Uuid::parse_str(&org.tenant.id)?, "first", &["alice", "bob"])
+        .await?;
+    Ok((harness, org, other))
 }
 
 async fn make_org(harness: &AuthHarness, username: &str, slug: &str) -> Result<CreatedOrg> {
     let personal = harness.personal_tenant(username).await?;
     Ok(create_org(
         &harness.state,
-        NewOrg::builder()
-            .creator(harness.account_id_from_records(&personal.id)?)
-            .details(TenantDetails::new(
-                slug.to_owned(),
-                TenantSlug::try_from(slug.to_owned())?,
-            )?)
-            .build(),
-    )
-    .await?)
-}
-
-async fn join(
-    harness: &AuthHarness,
-    org: &CreatedOrg,
-    username: &str,
-    role: OrgRole,
-) -> Result<Person> {
-    let actor_personal = harness.personal_tenant(&org.person.username).await?;
-    let actor = harness.account_id_from_records(&actor_personal.id)?;
-    let personal = harness.personal_tenant(username).await?;
-    Ok(add_org_person(
-        &harness.state,
-        OrgPersonJoin::builder()
-            .tenant_id(Uuid::parse_str(&org.tenant.id)?)
-            .actor_account_id(actor)
-            .target_account_id(harness.account_id_from_records(&personal.id)?)
-            .username(username)
-            .name(username)
-            .role(role)
-            .caller(Caller {
-                account_id: Some(actor.to_string()),
-                org_role: Some(OrgRole::Admin),
-                person_id: org.person.id.clone(),
-                agent: None,
-                agent_sign_in_id: None,
-                tenant_id: org.tenant.id.clone(),
-                tenant_kind: TenantKind::Org,
-                channel: None,
-            })
-            .build(),
+        NewOrg {
+            creator: harness.account_id_from_records(&personal.id)?,
+            details: TenantDetails::new(slug.to_owned(), slug.to_owned().try_into()?)?,
+            first_space: None,
+        },
     )
     .await?)
 }
