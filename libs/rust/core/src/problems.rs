@@ -26,6 +26,7 @@ impl CallerError {
                     1
                 };
                 match refusal.kind {
+                    RefusalKind::Conflict => (409, "Conflict", exit_code),
                     RefusalKind::Limit => (402, "Limit reached", exit_code),
                     RefusalKind::Rule => (403, "Not allowed", exit_code),
                 }

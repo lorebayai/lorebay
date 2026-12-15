@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::slice::from_ref;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -12,16 +12,17 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountDeletionError, AuthState, OrgTenant, OutsideIdentity, ProfileChange, ProfileError,
     TenantDeletionError, VerifiedCaller, change_profile, delete_account, delete_org_tenant,
-    remove_expired_credentials,
+    org_role_in, remove_expired_credentials,
 };
 use lorebay_core::{
     Allowance, Caller, CallerError, CliSignInEndReason, Entitlements, EntitlementsCapabilities,
-    FreedBytes, Limit, LimitSubject, NewSpace, OperationWriteRecord, PageOptions, Preview,
-    RecordRef, Refs, Refusal, RefusalKind, SpaceRole, StoreAsk, TenantError, TenantSlug, WriteAsk,
-    WriteOperation, WriteScope, add_space_member, create_space_as_owner, list_space_members,
-    person_by_id, resolve_tenant_slug, tenants_by_id,
+    FreedBytes, Limit, LimitSubject, NewSpace, OperationWriteRecord, PageOptions, Position,
+    Preview, RecordRef, Refs, Refusal, RefusalKind, SpaceRole, StoreAsk, TenantError, TenantSlug,
+    WriteAsk, WriteOperation, WriteScope, WriteSubject, add_space_member, create_space_as_owner,
+    list_space_members, person_by_id, read_events, resolve_tenant_slug, tenants_by_id,
 };
 use lorebay_http::{ListenerKind, TargetNamespace};
+use lorebay_problem::ExitCodes;
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{Parts, sha256_hex};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
@@ -1770,17 +1771,25 @@ fn refresh(tokens: &Value) -> Result<&str> {
         .context("missing refresh_token")
 }
 
-#[derive(Debug)]
-struct RefuseRemovePerson;
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct RefuseRemovePerson {
+    kind: RefusalKind,
+    targets: Arc<Mutex<Vec<String>>>,
+}
 
 impl Entitlements for RefuseRemovePerson {
     fn allow<'a>(
         &'a self,
-        _transaction: &'a sea_orm::DatabaseTransaction,
+        transaction: &'a sea_orm::DatabaseTransaction,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
-        let refusal = remove_person_refusal(ask.operation);
-        Box::pin(async move { Ok(refusal.map_or(Allowance::Allowed, Allowance::Refused)) })
+        Box::pin(async move {
+            Ok(self
+                .refusal(transaction, ask)
+                .await?
+                .map_or(Allowance::Allowed, Allowance::Refused))
+        })
     }
 
     fn audit_enabled<'a>(
@@ -1809,14 +1818,13 @@ impl Entitlements for RefuseRemovePerson {
 
     fn preview<'a>(
         &'a self,
-        _connection: &'a DatabaseExecutor<'a>,
+        connection: &'a DatabaseExecutor<'a>,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Preview>> {
-        let refusal = remove_person_refusal(ask.operation);
         Box::pin(async move {
             Ok(Preview {
                 lines: Vec::new(),
-                refusal,
+                refusal: self.refusal(connection, ask).await?,
             })
         })
     }
@@ -1847,14 +1855,34 @@ impl Entitlements for RefuseRemovePerson {
     }
 }
 
-fn remove_person_refusal(operation: WriteOperation) -> Option<Refusal> {
-    (operation == WriteOperation::RemovePerson).then(|| {
-        Refusal::builder()
-            .kind(RefusalKind::Rule)
-            .code("test.remove_refused")
-            .sentence("Removal refused by entitlements.")
-            .build()
-    })
+impl RefuseRemovePerson {
+    async fn refusal<C: ConnectionTrait>(
+        &self,
+        connection: &C,
+        ask: &WriteAsk<'_>,
+    ) -> Result<Option<Refusal>> {
+        if ask.operation != WriteOperation::RemovePerson {
+            return Ok(None);
+        }
+        let Some(WriteSubject::Person(person)) = ask.subject else {
+            anyhow::bail!("removal must name its person");
+        };
+        let caller = ask.caller.context("removal caller")?;
+        assert!(
+            org_role_in(connection, &caller.tenant_id, person)
+                .await?
+                .active
+        );
+        self.targets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(person.to_owned());
+        Ok(Some(Refusal {
+            kind: self.kind,
+            code: "test.remove_refused",
+            sentence: "Removal refused by entitlements.".to_owned(),
+        }))
+    }
 }
 
 async fn org_person_caller(state: &AuthState, bearer: &str, slug: &str) -> Result<Caller> {
@@ -2046,19 +2074,7 @@ async fn people_admin_remove_person_locks_auth_credentials_before_core_removal_a
             .await?
             .context("named worker")?;
 
-        // Entitlements refusal in Core rolls back Auth credential ending.
-        let refused_state = harness.with_entitlements(&state, Arc::new(RefuseRemovePerson))?;
-        let refused = auth_request(
-            &refused_state,
-            Method::DELETE,
-            &format!("/namespaces/org-a/people/{alice_person}"),
-            json!({}),
-            Some(token(&alice.cli)?),
-        )
-        .await?;
-        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
-        assert!(verify_token(&parts, token(&alice.cli)?).await?.is_some());
-        assert!(resolve_agent(&parts, token(&alice.agent)?).await?.is_some());
+        assert_remove_refusals(&harness, &state, &parts, &alice, alice_person).await?;
 
         let state_bg = state.clone();
         let alice_bearer = token(&alice.cli)?.to_owned();
@@ -2092,6 +2108,66 @@ async fn people_admin_remove_person_locks_auth_credentials_before_core_removal_a
     })
     .await?;
     assert_admin_remove_person_interleaving().await
+}
+
+async fn assert_remove_refusals(
+    harness: &AuthHarness,
+    state: &AuthState,
+    parts: &Parts,
+    alice: &UserCreds,
+    alice_person: Uuid,
+) -> Result<()> {
+    for (kind, status) in [
+        (RefusalKind::Rule, StatusCode::FORBIDDEN),
+        (RefusalKind::Conflict, StatusCode::CONFLICT),
+    ] {
+        let port = Arc::new(RefuseRemovePerson {
+            kind,
+            targets: Arc::default(),
+        });
+        let refused_state = harness.with_entitlements(state, port.clone())?;
+        let response = auth_request(
+            &refused_state,
+            Method::DELETE,
+            &format!("/namespaces/org-a/people/{alice_person}"),
+            json!({}),
+            Some(token(&alice.cli)?),
+        )
+        .await?;
+        let body = response_json(response, status).await?;
+        assert!(verify_token(parts, token(&alice.cli)?).await?.is_some());
+        assert!(resolve_agent(parts, token(&alice.agent)?).await?.is_some());
+        let caller = org_person_caller(state, token(&alice.cli)?, "org-a").await?;
+        let person = alice_person.to_string();
+        assert_eq!(body, remove_preview(&port, state, &caller, &person).await?);
+        let events = read_events(state.database.connection(), Position::default(), 1000).await?;
+        assert!(events.iter().all(|event| event.kind != "person.removed"));
+    }
+
+    Ok(())
+}
+
+async fn remove_preview(
+    port: &RefuseRemovePerson,
+    state: &AuthState,
+    caller: &Caller,
+    person: &str,
+) -> Result<Value> {
+    let ask = WriteAsk {
+        operation: WriteOperation::RemovePerson,
+        caller: Some(caller),
+        space_id: None,
+        subject: Some(WriteSubject::Person(person)),
+    };
+    let read = state.database.connection().begin().await?;
+    let preview = port.preview(&(&read).into(), &ask).await?;
+    let problem = CallerError::Refused(preview.refusal.context("removal refusal")?).problem();
+    assert_eq!(
+        *port.targets.lock().unwrap_or_else(PoisonError::into_inner),
+        [person, person]
+    );
+    read.commit().await?;
+    Ok(serde_json::to_value(problem.document(ExitCodes::Include))?)
 }
 
 async fn assert_admin_remove_person_interleaving() -> Result<()> {

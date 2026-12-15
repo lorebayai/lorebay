@@ -157,9 +157,10 @@ pub struct Refusal {
     pub sentence: String,
 }
 
-/// A rule answers 403; a server's limit answers 402.
+/// A state conflict answers 409, a server's limit 402, and a rule 403.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RefusalKind {
+    Conflict,
     Limit,
     Rule,
 }

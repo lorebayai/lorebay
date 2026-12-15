@@ -431,6 +431,14 @@ impl AuthHarness {
         Self::open_with(db, None, default_bases()?, None, None).await
     }
 
+    pub async fn with_people(db: &TestDatabase, names: &[&str]) -> Result<Self> {
+        let harness = Self::new(db).await?;
+        let seed = Uuid::now_v7();
+        harness.create_org(seed, "seed").await?;
+        harness.apply_org(seed, "seed", names).await?;
+        Ok(harness)
+    }
+
     pub async fn open_with(
         db: &TestDatabase,
         key_file: Option<PathBuf>,

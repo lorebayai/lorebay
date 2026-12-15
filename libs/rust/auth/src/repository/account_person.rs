@@ -1,13 +1,18 @@
 use sea_orm::ActiveValue::{Set, Unchanged};
-use sea_orm::sea_query::{LockType, Query, SelectStatement};
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::{
+    Alias, Cond, Expr, ExprTrait, JoinType, LockType, Order, Query, SelectStatement,
+};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QuerySelect,
+    ActiveEnum as _, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, DeriveIden,
+    EntityTrait, FromQueryResult, QueryFilter, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::account_person::{ActiveModel, Column, Entity, Model};
+use crate::entity::{account, account_change};
+use crate::repository::account_change::AccountChangeKind;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -15,7 +20,76 @@ pub(crate) struct AccountPersonRepository<'a, C> {
     pub connection: &'a C,
 }
 
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OrgMemberRow {
+    pub person_id: Uuid,
+    pub role: Option<String>,
+    pub email: Option<String>,
+    pub email_verified_at: Option<DateTimeWithTimeZone>,
+    pub deleting: bool,
+}
+
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OrgRoleRow {
+    pub person_id: Uuid,
+    pub role: Option<String>,
+}
+
 impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
+    pub async fn active_roles(
+        &self,
+        tenant: Uuid,
+        person: Option<Uuid>,
+        role: Option<&str>,
+    ) -> Result<Vec<OrgRoleRow>, DbErr> {
+        let mut query = active_people_select(tenant);
+        if let Some(person) = person {
+            query.and_where(Expr::col((Entity, Column::PersonId)).eq(person));
+        }
+        if let Some(role) = role {
+            query.and_where(Expr::col((Entity, Column::Role)).eq(role));
+        }
+        OrgRoleRow::find_by_statement(self.connection.get_database_backend().build(&query))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn active_members(&self, tenant: Uuid) -> Result<Vec<OrgMemberRow>, DbErr> {
+        let query = active_people_select(tenant)
+            .columns([
+                (account::Entity, account::Column::Email),
+                (account::Entity, account::Column::EmailVerifiedAt),
+            ])
+            .expr_as(
+                Expr::col((account_change::Entity, account_change::Column::Id)).is_not_null(),
+                Alias::new("deleting"),
+            )
+            .inner_join(
+                account::Entity,
+                Expr::col((account::Entity, account::Column::Id))
+                    .equals((Entity, Column::AccountId)),
+            )
+            .join(
+                JoinType::LeftJoin,
+                account_change::Entity,
+                Cond::all()
+                    .add(
+                        Expr::col((account_change::Entity, account_change::Column::AccountId))
+                            .equals((Entity, Column::AccountId)),
+                    )
+                    .add(
+                        Expr::col((account_change::Entity, account_change::Column::Kind))
+                            .eq(AccountChangeKind::Deletion.to_value()),
+                    ),
+            )
+            .to_owned();
+        OrgMemberRow::find_by_statement(self.connection.get_database_backend().build(&query))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn in_tenant(&self, tenant_id: Uuid) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
@@ -126,5 +200,35 @@ pub(crate) fn tenant_roles_select(tenant_id: Uuid) -> SelectStatement {
         .column(Column::Role)
         .from(Entity)
         .and_where(Column::TenantId.eq(tenant_id))
+        .to_owned()
+}
+
+#[derive(DeriveIden)]
+enum SpacePerson {
+    Id,
+    RemovedAt,
+    Table,
+    TenantId,
+}
+
+fn active_people_select(tenant: Uuid) -> SelectStatement {
+    Query::select()
+        .columns([(Entity, Column::PersonId), (Entity, Column::Role)])
+        .from(Entity)
+        .inner_join(
+            SpacePerson::Table,
+            Cond::all()
+                .add(
+                    Expr::col((SpacePerson::Table, SpacePerson::Id))
+                        .equals((Entity, Column::PersonId)),
+                )
+                .add(
+                    Expr::col((SpacePerson::Table, SpacePerson::TenantId))
+                        .equals((Entity, Column::TenantId)),
+                ),
+        )
+        .and_where(Expr::col((Entity, Column::TenantId)).eq(tenant))
+        .and_where(Expr::col((SpacePerson::Table, SpacePerson::RemovedAt)).is_null())
+        .order_by((Entity, Column::PersonId), Order::Asc)
         .to_owned()
 }

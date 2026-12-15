@@ -24,7 +24,7 @@ the link read; `consent_decision_route()` supplies the consent POST at
 `/me/device-requests/{user_code}` behind `cli_sign_in`. `oauth_routes()` serves
 root OAuth/metadata. Converted auth routes and `VerifiedCaller` answer contract
 problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
-
+`org_role_in`, `active_org_admins_in` and `org_members_in` read the supplied connection: active roles/admins and members' verified addresses/deletion state, tenant-scoped.
 `create_setup_link` renews 72h org links under `CreateSetupLink`, with a code only
 for new links; `setup_link_address` builds their URL. `create_org` owns the
 org/admin/optional-space write; `create_org_in_write` takes a host's `Write`.

@@ -275,10 +275,7 @@ async fn setup(
     db: &TestDatabase,
     result: Result<(), &'static str>,
 ) -> Result<(AuthHarness, Arc<CreationHost>)> {
-    let mut harness = AuthHarness::new(db).await?;
-    let seed = Uuid::now_v7();
-    harness.create_org(seed, "seed").await?;
-    harness.apply_org(seed, "seed", &["alice"]).await?;
+    let mut harness = AuthHarness::with_people(db, &["alice"]).await?;
     let personal = harness.personal_tenant("alice").await?;
     let host = Arc::new(CreationHost {
         creator: harness.account_id_from_records(&personal.id)?,
