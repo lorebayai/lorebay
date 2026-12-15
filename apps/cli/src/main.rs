@@ -5,7 +5,7 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches};
 
 use crate::args::{Cli, Command, OutputMode};
-use crate::constants::{WEB_API_GROUPS, WEB_API_SURFACE};
+use crate::constants::{AUDIT_GROUP, AUDIT_LOG_SURFACE, WEB_API_GROUPS, WEB_API_SURFACE};
 use crate::error::{Failure, Result};
 
 mod addressing;
@@ -57,7 +57,7 @@ async fn main() -> ExitCode {
         Some(Command::Unsupported(arguments)) => {
             return finish(fallback, Err(commands::unsupported(&arguments)));
         }
-        Some(command) => commands::run(command, cli.namespace)
+        Some(command) => commands::run(command, cli.namespace, cli.json)
             .await
             .and_then(|outcome| output::success(mode, outcome)),
         None => output::help(&help_command().render_help().to_string()),
@@ -66,7 +66,7 @@ async fn main() -> ExitCode {
 }
 
 fn help_command() -> clap::Command {
-    let command = Cli::command();
+    let mut command = Cli::command();
     let saved = credentials::Store::from_environment()
         .and_then(|store| store.read())
         .ok();
@@ -77,6 +77,14 @@ fn help_command() -> clap::Command {
             .rev()
             .find(|entry| Some(&entry.bases.api) == saved.current_server.as_ref())
     });
+    if sign_in.as_ref().is_some_and(|entry| {
+        !entry
+            .surfaces
+            .iter()
+            .any(|surface| surface == AUDIT_LOG_SURFACE)
+    }) {
+        command = command.mut_subcommand(AUDIT_GROUP, |command| command.hide(true));
+    }
     if sign_in.is_some_and(|entry| {
         !entry
             .surfaces

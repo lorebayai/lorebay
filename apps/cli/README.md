@@ -2,7 +2,6 @@
 
 The command-line client for people using Lorebay.
 ## Usage
-
 On Linux, get `lorebay` from a release, as the
 [root README](../../README.md#getting-started) shows; elsewhere, install it
 with Cargo at the server's release tag:
@@ -54,6 +53,7 @@ cargo run -p lorebay-cli -- request revise R-1 --space acme/team --proposal-id <
 cargo run -p lorebay-cli -- request approve <proposal-uuid> --space acme/team --revision 1
 cargo run -p lorebay-cli -- request reject <proposal-uuid> --space acme/team --reason 'Superseded' --revision 1
 cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
+cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout
 cargo run -p lorebay-cli -- --help
 ```

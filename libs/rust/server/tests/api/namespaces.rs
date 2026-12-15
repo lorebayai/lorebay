@@ -778,6 +778,15 @@ fn assert_audit_events_openapi(document: &Value) {
             "missing parameter {name}: {operation}"
         );
     }
+    for (name, field) in [
+        ("Lorebay-Hidden-Events", "hidden.events"),
+        ("Lorebay-Hidden-Private-Spaces", "hidden.private_spaces"),
+    ] {
+        let header = &operation["responses"]["200"]["headers"][name];
+        assert_eq!(header["schema"]["type"], "integer");
+        assert_eq!(header["schema"]["minimum"], 0);
+        assert!(header["description"].as_str().unwrap().contains(field));
+    }
     let page_ref = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
         .as_str()
         .unwrap();

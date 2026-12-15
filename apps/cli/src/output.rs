@@ -77,6 +77,25 @@ impl Outcome {
         outcome
     }
 
+    pub fn streamed() -> Self {
+        let mut outcome = Self::plain(String::new());
+        outcome.shape = JsonShape::Streamed;
+        outcome
+    }
+
+    pub fn with_human_footer(mut self, line: String) -> Self {
+        self.human = shared(
+            Stack::builder()
+                .parts(vec![
+                    self.human,
+                    shared(Sentence::builder().text(line).build()),
+                ])
+                .separator("\n")
+                .build(),
+        );
+        self
+    }
+
     pub fn plain(text: String) -> Self {
         let mut outcome = Self::new(json!(text), PlainText(text));
         outcome.shape = JsonShape::Plain;
@@ -146,6 +165,9 @@ impl Render for Table {
 }
 
 pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<()> {
+    if matches!(outcome.shape, JsonShape::Streamed) {
+        return Ok(());
+    }
     let mut stdout = io::stdout().lock();
     if matches!(outcome.shape, JsonShape::Plain) {
         writeln!(stdout, "{}", outcome.human.human())?;
@@ -220,16 +242,12 @@ pub(crate) fn confirm(action: &str, target: &str) -> Result<()> {
     }
 }
 
+pub(crate) fn csv(text: &str) -> String {
+    escape(text, &['\r', '\n', '\t'])
+}
+
 pub(crate) fn safe(text: &str) -> String {
-    text.chars()
-        .flat_map(|c| {
-            if is_terminal_control(c) {
-                c.escape_default().collect::<Vec<_>>()
-            } else {
-                vec![c]
-            }
-        })
-        .collect()
+    escape(text, &[])
 }
 
 pub(crate) fn shell_word(text: &str) -> String {
@@ -241,6 +259,7 @@ enum JsonShape {
     List,
     Plain,
     Record,
+    Streamed,
 }
 
 #[derive(Clone, Debug)]
@@ -299,16 +318,20 @@ fn shared(human: impl Render + 'static) -> Arc<dyn Render> {
     Arc::new(human)
 }
 
-fn multiline(text: &str) -> String {
+fn escape(text: &str, keep: &[char]) -> String {
     text.chars()
         .flat_map(|c| {
-            if is_terminal_control(c) && !matches!(c, '\n' | '\t') {
+            if is_terminal_control(c) && !keep.contains(&c) {
                 c.escape_default().collect::<Vec<_>>()
             } else {
                 vec![c]
             }
         })
         .collect()
+}
+
+fn multiline(text: &str) -> String {
+    escape(text, &['\n', '\t'])
 }
 
 fn is_terminal_control(c: char) -> bool {

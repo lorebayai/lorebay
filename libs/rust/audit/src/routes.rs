@@ -139,6 +139,10 @@ enum AuditRepresentation {
             content(
                 (AuditEventsPage = "application/json"),
                 (String = "text/csv"),
+            ),
+            headers(
+                ("Lorebay-Hidden-Events" = u64, description = "Matches `hidden.events` over the export's whole filtered range; sent on every `text/csv` answer, `0` included."),
+                ("Lorebay-Hidden-Private-Spaces" = u64, description = "Matches `hidden.private_spaces` over the export's whole filtered range; sent on every `text/csv` answer, `0` included."),
             )
         ),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),

@@ -7,8 +7,10 @@ use lorebay_storage::{ErasureCause, ScopeKind};
 use lorebay_types::{CursorBinding, KeysetPosition, SortKey, encode_keyset_cursor};
 use serde_json::{Value, json};
 use tokio::spawn;
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+use super::export::{assert_csv_headers, assert_hidden_csv_counts};
 use super::support::{
     AuditedWorld, ExpectedEvents, create_space, decode_http_body, delete_agent_file_in_host,
     delete_task_in_host, erase_scope_in_host, json_get, parse_csv_rows, problem_get, raw_get,
@@ -650,22 +652,15 @@ pub async fn assert_paused_read_and_hidden_move(world: &AuditedWorld, expected: 
         filtered_before["hidden"],
         json!({"events": 1, "private_spaces": 1})
     );
+    let csv_path = "/v1/namespaces/team/audit-events?kind=knowledge.written";
+    assert_hidden_csv_counts(world, "kind=knowledge.written", 1, 1).await;
     let visible_before = filtered_before["items"].as_array().unwrap().len();
     assert!(
         filtered_before.to_string().contains("Before Removal Name"),
         "{filtered_before}"
     );
 
-    // SQLite pools a single connection, so holding a paused read blocks concurrent writers there.
-    let paused = if world.fixture.postgres.is_some() {
-        world.pause.arm();
-        let (internal, alice) = (world.internal, world.alice.clone());
-        let task = spawn(async move { json_get(internal, url, &alice).await });
-        world.pause.entered.notified().await;
-        Some(task)
-    } else {
-        None
-    };
+    let paused = pause_audit_reads(world, url, csv_path).await;
 
     remove_space_member(world.public, &world.bob, &expected.shared_slug, "alice").await;
     rename_knowledge(
@@ -676,9 +671,12 @@ pub async fn assert_paused_read_and_hidden_move(world: &AuditedWorld, expected: 
         "After Removal Name",
     )
     .await;
-    if let Some(task) = paused {
+    if let Some((task, csv)) = paused {
+        world.pause.release.notify_one();
         world.pause.release.notify_one();
         let page = task.await.unwrap();
+        let csv = csv.await.unwrap();
+        assert_csv_headers(&decode_http_body(&csv).0, 1, 1);
         assert!(
             page.to_string().contains("Before Removal Name"),
             "paused snapshot should retain pre-removal target: {page}"
@@ -694,6 +692,7 @@ pub async fn assert_paused_read_and_hidden_move(world: &AuditedWorld, expected: 
         filtered_after["hidden"],
         json!({"events": 2, "private_spaces": 2})
     );
+    assert_hidden_csv_counts(world, "kind=knowledge.written", 2, 2).await;
     assert_eq!(
         filtered_after["items"].as_array().unwrap().len(),
         visible_before - 1
@@ -709,6 +708,28 @@ pub async fn assert_host_named_reader(
     let res = json_get(internal, "/v1/namespaces/team/audit-events", bob).await;
     assert!(!res["items"].as_array().unwrap().is_empty());
     policy.override_permissions.store(false, Ordering::SeqCst);
+}
+
+async fn pause_audit_reads(
+    world: &AuditedWorld,
+    url: &'static str,
+    csv_path: &'static str,
+) -> Option<(JoinHandle<Value>, JoinHandle<String>)> {
+    // SQLite pools a single connection, so holding a paused read blocks concurrent writers there.
+    if world.fixture.postgres.is_some() {
+        world.pause.arm();
+        let (internal, alice) = (world.internal, world.alice.clone());
+        let task = spawn(async move { json_get(internal, url, &alice).await });
+        world.pause.entered.notified().await;
+        world.pause.arm_after(2);
+        let (internal, alice) = (world.internal, world.alice.clone());
+        let csv =
+            spawn(async move { raw_get(internal, csv_path, &alice, "Accept: text/csv\r\n").await });
+        world.pause.entered.notified().await;
+        Some((task, csv))
+    } else {
+        None
+    }
 }
 
 fn find_event<'a>(items: &'a [Value], event_id: &str) -> &'a Value {
