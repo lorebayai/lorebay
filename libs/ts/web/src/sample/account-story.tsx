@@ -87,7 +87,7 @@ import {
 } from "./settings";
 import styles from "./account-story.module.css";
 
-export function useAccountStory(state: string) {
+function useAccountStory(state: string) {
   const [ready, setReady] = useState(false);
   const [singleKeyShortcuts, onSingleKeyShortcutsChange] = useState(true);
   const { navigate, destination, onBack, scope, openRecord, recordPage } =

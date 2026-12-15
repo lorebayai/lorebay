@@ -15,7 +15,7 @@ import { PriorVerdict } from "../prior-verdict";
 import type { TaskView } from "../use-task";
 import css from "./history.module.css";
 
-export interface HistoryRecord {
+interface HistoryRecord {
   id: string;
   title: string;
   words: string;

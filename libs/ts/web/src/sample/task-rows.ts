@@ -81,18 +81,6 @@ export const deadEnd =
 export const otherNote =
   "The launch email gives the user limit too. Publish both together.";
 
-export const changeTags = [
-  { id: "incomplete", label: "Incomplete", value: "It’s incomplete." },
-  { id: "evidence", label: "Needs evidence", value: "It needs evidence." },
-  { id: "errors", label: "Has errors", value: "It has errors." },
-];
-
-export const declineTags = [
-  { id: "duplicate", label: "Duplicate" },
-  { id: "unneeded", label: "Not needed", value: "It’s not needed." },
-  { id: "wrong", label: "Wrong approach", value: "It’s the wrong approach." },
-];
-
 const goal: Fact = {
   id: "goal",
   label: "Goal",

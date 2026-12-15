@@ -25,7 +25,7 @@ import css from "./task-live-view.module.css";
 
 export type OpenTaskRecord = (selection: TaskLiveSelection) => void;
 
-export function previewOf(file: TaskLiveFile): FileThumbnailPreview {
+function previewOf(file: TaskLiveFile): FileThumbnailPreview {
   return {
     kind: "cover",
     file: {

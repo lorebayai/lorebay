@@ -1,4 +1,4 @@
-import type { Doc, Text } from "@lorebay/ui/result-reader";
+import type { Doc } from "@lorebay/ui/result-reader";
 
 export const faq: Doc = {
   id: "faq",
@@ -249,14 +249,6 @@ export const launchWeek: Doc = {
 
 export const planSheet = "Crew plan sheet";
 
-export function textNow(text: Text): string {
-  return typeof text === "string"
-    ? text
-    : text
-        .map((run) => (typeof run === "string" ? run : (run.now ?? "")))
-        .join("");
-}
-
 export const planCheck: Doc = {
   id: "plan-sheet-check.csv",
   name: "plan-sheet-check.csv",
@@ -302,7 +294,6 @@ export const linkCheck: Doc = {
 };
 
 export const requested = [faq, launchEmail, fleetEmail];
-export const supporting = [planCheck, linkCheck];
 export const docs: Record<string, Doc> = Object.fromEntries(
   [...requested, launchWeek, planCheck, linkCheck].map((doc) => [doc.id, doc]),
 );

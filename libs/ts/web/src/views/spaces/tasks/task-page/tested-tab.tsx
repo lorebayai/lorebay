@@ -10,7 +10,7 @@ import { Row, Says, WhenAppeared } from "./tabs";
 import type { TaskView } from "./use-task";
 import css from "./tabs.module.css";
 
-export function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
+function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
   const [words, setWords] = useState("");
   const [open, setOpen] = useState(view.initialCheck === item.id);
   const [outcome, setOutcome] = useState<"passed" | "failed">();
@@ -163,7 +163,7 @@ export function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
   );
 }
 
-export function testedMeta(item: Tested): ReactNode {
+function testedMeta(item: Tested): ReactNode {
   if (!item.who) return "not run";
   const first = item.who.split(" ")[0] ?? item.who;
   const words =

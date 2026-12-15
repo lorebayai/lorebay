@@ -180,7 +180,7 @@ function JoinPrompt({
   );
 }
 
-export function JoinPromptPreview({
+function JoinPromptPreview({
   previewRef,
   labelledBy,
   children,

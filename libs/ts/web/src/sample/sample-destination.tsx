@@ -331,7 +331,7 @@ export function subscribeStoryHistory(listener: () => void) {
   return subscribe(listener);
 }
 
-export function sourceStoryDestination() {
+function sourceStoryDestination() {
   const visit = currentVisit();
   return visit?.source ?? destinationHistory()?.sampleDestination;
 }

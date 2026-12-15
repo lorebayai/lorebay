@@ -28,7 +28,7 @@ export type Answer = Decision & {
   addressedHref?: string;
 };
 
-export type HeldAnswer = { answer: Answer; seconds: number };
+type HeldAnswer = { answer: Answer; seconds: number };
 
 export interface Suggestion {
   goalId: string;

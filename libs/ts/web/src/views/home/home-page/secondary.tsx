@@ -52,7 +52,7 @@ import { healthWords, linkedRequests, requestHref } from "./model";
 import { PinUndoScope, usePinUndoFeedback } from "../../../shell/pin-undo";
 
 export type { ResultCard } from "@lorebay/ui/latest-results";
-export type SecondaryKind =
+type SecondaryKind =
   | "week"
   | "results"
   | "asked"

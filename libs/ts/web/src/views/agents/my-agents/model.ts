@@ -25,7 +25,7 @@ export type AgentSpace = {
   href?: string;
   role: string;
 };
-export type AgentTask = {
+type AgentTask = {
   title: string;
   key: string;
   href?: string;

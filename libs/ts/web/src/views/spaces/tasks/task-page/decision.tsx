@@ -303,7 +303,7 @@ function QuestionOptions({ view, ask }: { view: TaskView; ask: Ask }) {
   );
 }
 
-export function Receipt({ view }: { view: TaskView }) {
+function Receipt({ view }: { view: TaskView }) {
   if (!view.receipt) return null;
   return (
     <div className={css.receipt}>

@@ -317,7 +317,7 @@ export function WidgetCard({
   );
 }
 
-export function AgentFace({
+function AgentFace({
   name,
   actor,
   compact,

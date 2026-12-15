@@ -87,93 +87,91 @@ const standingStories = {
     "Standing goal catch-up with missing update open",
 } as const;
 
-export const goalLiveStories = {
-  after: "Goal outline",
-  waiting: "Something waits on you",
-  quiet: "Nothing waits on you",
-  overview: "Overview zoom",
-  detail: "Detail",
-  older: "Chapter 2 opened",
-  selected: "A failed check selected",
-  task: "A task opened from the goal",
-  "waiting-other": "Waiting on someone else",
-  payment: "Payment open",
-  "payment-gate": "Printing gate",
-  result: "Result review open",
-  question: "Send-date question open",
-  "held-pick": "Send date held",
-  "answer-race": "Answered elsewhere",
-  fifty: "50 tasks",
-  "two-hundred": "Plan region at 200 tasks",
-  "history-at-scale": "200 tasks and 39 chapters",
-
-  "catch-up": "Catch-up",
-  "catch-up-request": "Catch-up request",
-  "catch-up-chapter": "Catch-up chapter",
-  "catch-up-exception": "Catch-up exception",
-  "catch-up-no-update": "Catch-up without an update",
-  "catch-up-all-seen": "Catch-up all seen",
-  "catch-up-worst": "Catch-up with long records",
-  ...standingStories,
-  "achievement-motion": "Achievement",
-  "offline-cached": "Offline · saved live view",
-  "paused-update": "Incoming update while paused",
-  done: "Reported done",
-  finished: "Finished",
-  "claimed-done": "Confirm with a claimed pass",
-  "confirm-focused": "Confirm achievement",
-  "claimed-focused": "Confirm with a claimed pass",
-  "done-viewer": "Reported done · from a member",
-  dropped: "Dropped",
-  reopened: "Reopened",
-  first: "Before the first update",
-  "before-plan": "Before the first plan",
-  unassigned: "No one pursues it",
-  paused: "Live view paused",
-  revised: "Plan revision",
-  "out-of-plan": "Not in the plan",
-  proposed: "Proposed work",
-  suggest: "Suggest from the canvas",
-  sent: "Suggestion sent",
-  "picked-up": "Suggestion picked up",
-  understood: "Suggestion read back",
-  addressed: "Suggestion addressed",
-  "addressed-without-read-back": "Suggestion addressed without read-back",
-  "addressed-with-decision": "Suggestion addressed by a decision",
-  withdrawn: "Suggestion withdrawn",
-  corrected: "Suggestion corrected",
-  outdated: "Suggestion anchor outdated",
-  viewer: "Viewer",
-  history: "History",
-  loading: "Loading",
-  "not-found": "Address unknown",
-  "no-access": "No access",
-  offline: "Offline",
-  "read-only": "Read-only space",
-  moved: "Moved",
-  archived: "Archived",
-  removed: "Removed",
-  "old-version": "Version unavailable",
-  "kept-version": "Older version kept",
-  outline: "Goal outline outline",
-  "canvas-fit": "Canvas doesn’t fit",
-  blocked: "Blocked goal",
-  "zero-chapters": "No finished chapters",
-  "one-chapter": "1 finished chapter",
-  "three-chapters": "3 finished chapters",
-  "twelve-chapters": "12 finished chapters",
-  "thirty-nine-chapters": "39 finished chapters",
-  "no-next": "No planned steps",
-  "one-next": "1 planned step",
-  "seven-next": "7 next steps",
-  "one-check": "1 check",
-  "three-checks": "3 checks",
-  "nine-checks": "9 checks",
-  "no-requests": "No requests",
-  "one-request": "1 request",
-  "nine-requests": "9 requests",
-  "four-agents": "4 agents",
-};
+type GoalLiveExample =
+  | "after"
+  | "waiting"
+  | "quiet"
+  | "overview"
+  | "detail"
+  | "older"
+  | "selected"
+  | "task"
+  | "waiting-other"
+  | "payment"
+  | "payment-gate"
+  | "result"
+  | "question"
+  | "held-pick"
+  | "answer-race"
+  | "fifty"
+  | "two-hundred"
+  | "history-at-scale"
+  | "catch-up"
+  | "catch-up-request"
+  | "catch-up-chapter"
+  | "catch-up-exception"
+  | "catch-up-no-update"
+  | "catch-up-all-seen"
+  | "catch-up-worst"
+  | "achievement-motion"
+  | "offline-cached"
+  | "paused-update"
+  | "done"
+  | "finished"
+  | "claimed-done"
+  | "confirm-focused"
+  | "claimed-focused"
+  | "done-viewer"
+  | "dropped"
+  | "reopened"
+  | "first"
+  | "before-plan"
+  | "unassigned"
+  | "paused"
+  | "revised"
+  | "out-of-plan"
+  | "proposed"
+  | "suggest"
+  | "sent"
+  | "picked-up"
+  | "understood"
+  | "addressed"
+  | "addressed-without-read-back"
+  | "addressed-with-decision"
+  | "withdrawn"
+  | "corrected"
+  | "outdated"
+  | "viewer"
+  | "history"
+  | "loading"
+  | "not-found"
+  | "no-access"
+  | "offline"
+  | "read-only"
+  | "moved"
+  | "archived"
+  | "removed"
+  | "old-version"
+  | "kept-version"
+  | "outline"
+  | "canvas-fit"
+  | "blocked"
+  | "zero-chapters"
+  | "one-chapter"
+  | "three-chapters"
+  | "twelve-chapters"
+  | "thirty-nine-chapters"
+  | "no-next"
+  | "one-next"
+  | "seven-next"
+  | "one-check"
+  | "three-checks"
+  | "nine-checks"
+  | "no-requests"
+  | "one-request"
+  | "nine-requests"
+  | "four-agents"
+  | "worst";
 
 const goalHref = primaryGoalHref;
 const planSheetHref = `${goalHref}/live?at=2#r-sheet`;
@@ -224,7 +222,7 @@ const fleetEmail: FileThumbnailPreview = {
   ],
 };
 
-export const checks: readonly Check[] = [
+const checks: readonly Check[] = [
   {
     id: "limits",
     key: "C-1",
@@ -2803,10 +2801,7 @@ const examples: Record<string, SampleScene> = {
     ],
   },
   worst: stress,
-} satisfies Record<
-  Exclude<keyof typeof goalLiveStories, keyof typeof standingStories> | "worst",
-  SampleScene
->;
+} satisfies Record<GoalLiveExample, SampleScene>;
 
 const handoffActions = {
   "read-only": { label: "Open space", href: base.spaceHref },

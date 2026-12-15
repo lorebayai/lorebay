@@ -31,7 +31,6 @@ export const widgetNames = {
   evidence: "Evidence for checks",
 } as const;
 export type WidgetKey = keyof typeof widgetNames;
-export const widgetOrder = Object.keys(widgetNames) as WidgetKey[];
 
 export function deletedCopyPreview(
   filename: string,
@@ -48,7 +47,7 @@ export function deletedCopyPreview(
   };
 }
 
-export const tasks = {
+const tasks = {
   "T-19": {
     title: "Crew FAQ and emails",
     agent: "Harbor",
@@ -152,7 +151,7 @@ export function fileAccessWords(access: LinkAccess) {
   }
 }
 
-export type OlderVersion = {
+type OlderVersion = {
   number: number;
   mb?: number;
   keptBy?: "check" | "result";
@@ -794,7 +793,7 @@ export function filesCheckEvidence(
   };
 }
 
-export type SpaceFilePin = { version: number; by: string; order: number };
+type SpaceFilePin = { version: number; by: string; order: number };
 export type SpaceFilePins = Readonly<Record<string, SpaceFilePin | undefined>>;
 const pinAuthors: Readonly<Record<string, string>> = {
   "launch-deck": "Elena Ortiz",
@@ -824,7 +823,7 @@ export function initialFilePins(
   );
 }
 
-export const stressNames = [
+const stressNames = [
   "Подготовка запуска для международной поддержки и выездных команд",
   "إطلاق خدمة الجدولة وإدارة عمليات الدعم الميداني للعملاء",
   "Kundendienstvereinbarungsdokumentationsfreigabe",
@@ -999,7 +998,7 @@ export const fieldNames: Record<string, string> = {
   pinned: "Pinned",
   access: "Access",
 };
-export const kindNames: Record<string, string> = {
+const kindNames: Record<string, string> = {
   documents: "Documents",
   slides: "Slides",
   data: "Spreadsheets and data",
@@ -1017,7 +1016,7 @@ export const reviewNames: Record<string, string> = {
   declined: "Declined",
   delivered: "Delivered",
 };
-export const updatedNames: Record<string, string> = {
+const updatedNames: Record<string, string> = {
   today: "Today",
   week: "This week",
   month: "This month",

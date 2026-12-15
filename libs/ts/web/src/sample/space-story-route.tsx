@@ -456,11 +456,6 @@ export function RoutedSpaceStory({
   );
 }
 
-export function backInStory(fallback: () => void) {
-  if (storyHistory()?.backToStoryEntry) history.back();
-  else fallback();
-}
-
 type StoryHistory = {
   sampleDestination?: string;
   previousDestination?: string;
@@ -1957,7 +1952,7 @@ const crewOverviewReviews = [
   },
 ] satisfies readonly SpaceTask[];
 
-export function worldSpaceTasks(
+function worldSpaceTasks(
   session: StorySession,
   space: string,
 
@@ -2615,7 +2610,7 @@ export function storySpaceAttachments(
   );
 }
 
-export function storySpaceFiles(
+function storySpaceFiles(
   session: StorySession,
   space: { id: string; href: string },
   reader: string,

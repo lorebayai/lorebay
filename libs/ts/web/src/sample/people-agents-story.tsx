@@ -185,10 +185,7 @@ function startingConnection(mode: string): ToolConnection {
   return "ready";
 }
 
-export function removeAgentSpace(
-  item: AgentRecord,
-  spaceId: string,
-): AgentRecord {
+function removeAgentSpace(item: AgentRecord, spaceId: string): AgentRecord {
   if (!item.spaces.some(({ id }) => id === spaceId)) return item;
   const spaces = item.spaces.filter(({ id }) => id !== spaceId);
   const task = item.task?.spaceId === spaceId ? undefined : item.task;

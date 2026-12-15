@@ -46,7 +46,3 @@ export function withSavedOrder(
     ...arranged.filter((space) => !space.pinned),
   ];
 }
-
-export function orderOf(spaces: readonly FrameSpace[]): SpaceOrder {
-  return spaces.map(({ id, pinned = false }) => ({ id, pinned }));
-}

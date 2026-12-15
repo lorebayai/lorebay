@@ -57,7 +57,7 @@ export type SponsorQuestion = {
   status?: string;
 };
 
-export type Availability =
+type Availability =
   "ready" | "loading" | "not-found" | "no-access" | "offline" | "read-only";
 
 export type TaskApproval =
@@ -244,8 +244,6 @@ export interface TaskPageViewProps extends SceneNavigation {
   onWithdrawSuggestion?: (id: string) => void;
   onAskSponsor?: (topic: SponsorQuestionTopic, words: string) => void;
 }
-
-export type TaskViewProps = TaskPageViewProps;
 
 const settled: Record<Verdict, Pick<Scene, "status" | "tone" | "word">> = {
   accepted: { status: "accepted", tone: "ok", word: "Accepted" },

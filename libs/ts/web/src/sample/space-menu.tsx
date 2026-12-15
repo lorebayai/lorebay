@@ -27,7 +27,7 @@ import css from "./space-menu.module.css";
 
 export const partnerJoinPrompt = `Join Partner launch in Rowanfield. Use ${sampleBases.mcp}/${world.org.slug} with join code partner-48q. Keep Rowanfield’s material out of other organizations.`;
 
-export function spaceMemberCounts(
+function spaceMemberCounts(
   state: Pick<MemberState, "rows">,
   connectedAgentIds?: readonly string[],
 ) {

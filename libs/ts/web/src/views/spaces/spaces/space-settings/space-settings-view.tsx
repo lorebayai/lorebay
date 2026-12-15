@@ -67,7 +67,7 @@ type Choice = {
   icon?: LucideIcon;
   disabled?: boolean;
 };
-export type SpaceSettingEditor =
+type SpaceSettingEditor =
   | {
       kind: "text";
       label: string;

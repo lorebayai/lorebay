@@ -9,7 +9,7 @@ export const roleDescriptions: Readonly<Record<SpaceRole, string>> = {
   Contributor: "Adds work; accepts others' results, not own",
   Viewer: "Reads only",
 };
-export interface MemberTask {
+interface MemberTask {
   id: string;
   title: string;
   href?: string;

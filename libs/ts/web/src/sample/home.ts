@@ -94,19 +94,11 @@ export const states = {
 };
 
 export const spaces = sharedFrame.spaces;
-export const spaceName = (id: string) =>
-  spaces.find((space) => space.id === id)?.name ?? id;
-export const spaceHref = (id: string) =>
+const spaceHref = (id: string) =>
   spaces.find((space) => space.id === id)?.href ??
   routePath("namespace", { namespace: world.org.slug });
-export const requestHref = (request: Request) =>
-  routePath("request", {
-    namespace: world.org.slug,
-    space: request.target.spaceId,
-    key: request.id,
-  });
 
-export const crewFaqTitle = "Crew FAQ and emails";
+const crewFaqTitle = "Crew FAQ and emails";
 export const requests: readonly Request[] = inboxRequests
   .filter(({ id }) => ["R-31", "R-34", "R-35"].includes(id))
   .map((request: Request) => {
@@ -118,10 +110,10 @@ export const requests: readonly Request[] = inboxRequests
     };
   });
 
-export const currentGoals: readonly HomeGoal[] = ["G-1", "G-2", "G-5"].flatMap(
-  (key) => world.goals.filter((goal) => goal.key === key),
+const currentGoals: readonly HomeGoal[] = ["G-1", "G-2", "G-5"].flatMap((key) =>
+  world.goals.filter((goal) => goal.key === key),
 );
-export const ownedGoals = currentGoals.filter(({ key }) => key !== "G-5");
+const ownedGoals = currentGoals.filter(({ key }) => key !== "G-5");
 const [sampleCrewGoal] = ownedGoals;
 const [crewQuestion] = requests;
 if (!sampleCrewGoal || !crewQuestion)
@@ -194,7 +186,7 @@ export const stressRequests: readonly Request[] = [
     };
   }),
 ];
-export const stressGoals: readonly HomeGoal[] = [
+const stressGoals: readonly HomeGoal[] = [
   ...ownedGoals,
   ...Array.from({ length: 22 }, (_, index) => ({
     ...(ownedGoals[index % ownedGoals.length] ?? crewGoal),
@@ -212,7 +204,7 @@ const larkWork = {
   step: 4,
   total: 7,
 };
-export const myAgents: readonly HomeAgent[] = [
+const myAgents: readonly HomeAgent[] = [
   {
     ...lark,
     state: "Working",
@@ -242,19 +234,19 @@ export const larkQuestion: Request = {
     { id: "add-help", label: "Add the Help Center update" },
   ],
 };
-export const waitingLark: readonly HomeAgent[] = [
+const waitingLark: readonly HomeAgent[] = [
   { ...lark, state: "Waiting", requestId: larkQuestion.id, task: larkWork },
 ];
-export const changes = [
+const changes = [
   { space: "crew", parts: [3, 4, 2, 1, 0] },
   { space: "research", parts: [1, 3, 1, 0, 1] },
   { space: "ops", parts: [2, 1, 0, 2, 1] },
 ] as const;
 
-export const viewerChanges = changes.filter(({ space }) => space !== "ops");
-export const followedGoals = currentGoals.filter(({ key }) => key === "G-1");
+const viewerChanges = changes.filter(({ space }) => space !== "ops");
+const followedGoals = currentGoals.filter(({ key }) => key === "G-1");
 
-export const noActionStates = [
+const noActionStates = [
   "empty",
   "first",
   "first-setup",
@@ -276,7 +268,7 @@ export const initialEdit = [
   "resize",
   "limit",
 ];
-export const firstVisits = ["first", "first-setup", "viewer-first"];
+const firstVisits = ["first", "first-setup", "viewer-first"];
 
 export function startLayout(state: string) {
   const id = ["viewer", "viewer-first"].includes(state) ? "follow" : state;

@@ -21,7 +21,7 @@ import {
 const paymentId = "R-33";
 const reviewId = "R-34";
 const requestIds = [paymentId, reviewId] as const;
-export type CrewRequestId = (typeof requestIds)[number];
+type CrewRequestId = (typeof requestIds)[number];
 
 type Transfer = {
   id: string;

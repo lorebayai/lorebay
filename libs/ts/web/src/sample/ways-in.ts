@@ -14,81 +14,77 @@ export const sampleBases = {
   mcp: "https://mcp.lorebay.example.com",
 } satisfies Bases;
 
-export const waysInStates = {
-  "sign-up:default": "Sign up",
-  "sign-up:filled": "Filled in",
-  "sign-up:setup": "Sign up from a setup link",
-
-  "sign-up:errors": "Errors at the fields",
-  "sign-up:provider": "GitHub shares no address",
-  "sign-up:allowlist": "Not on the list",
-  "sign-up:check-email": "Sign up, check your email",
-  "sign-up:already": "Has an account already (reads the same)",
-  "sign-up:change": "Change the email address",
-  "sign-up:confirm": "Confirm an email link",
-  "sign-up:expired": "Link expired",
-  "sign-up:email-change": "Confirm your new email",
-  "sign-up:email-changed-one": "Confirmed at one address",
-  "sign-up:email-changed": "Confirmed at both addresses",
-  "sign-up:slow": "Slow",
-  "sign-up:offline": "Offline",
-  "sign-up:loading": "Loading",
-  "sign-up:worst-case": "WorstCase",
-  "sign-in:default": "Sign in",
-  "sign-in:errors": "Errors at the fields",
-  "sign-in:wrong": "Wrong password",
-  "sign-in:uses-google": "Uses Google (reads the same)",
-  "sign-in:unconfirmed": "Unconfirmed address",
-  "sign-in:unconfirmed-sent": "Confirmation link sent again",
-  "sign-in:rate": "Too many tries",
-  "sign-in:provider": "GitHub shares no address",
-  "sign-in:allowlist": "Not on the list",
-  "sign-in:unfinished": "Sign-in didn't finish",
-  "sign-in:link": "From a link",
-  "sign-in:fresh": "Sign in again, for what",
-  "sign-in:fresh-wrong": "Sign in again · wrong password",
-  "sign-in:fresh-offline": "Sign in again · offline",
-  "sign-in:fresh-slow": "Sign in again · slow",
-  "sign-in:fresh-loading": "Sign in again · loading",
-  "sign-in:cli": "The CLI and its code",
-  "sign-in:cli-auth": "Sign in from the CLI",
-  "sign-in:cli-code": "The CLI, code typed here",
-  "sign-in:cli-code-signed-out": "The CLI, code typed in a signed-out browser",
-  "sign-in:cli-code-error": "The CLI · enter the code",
-  "sign-in:cli-elsewhere": "The CLI, another computer",
-  "sign-in:cli-lapsed": "The CLI, code lapsed",
-  "sign-in:cli-done": "The CLI is signed in",
-  "sign-in:cli-offline": "The CLI · offline",
-  "sign-in:cli-slow": "The CLI · slow",
-  "sign-in:cli-loading": "The CLI · loading",
-  "sign-in:cli-worst-case": "The CLI · WorstCase",
-  "sign-in:deleted": "Account deleted",
-  "sign-in:slow": "Slow",
-  "sign-in:offline": "Offline",
-  "sign-in:loading": "Loading",
-  "sign-in:worst-case": "WorstCase",
-  "forgot-password:default": "Empty form",
-  "forgot-password:errors": "Error at the field",
-  "forgot-password:sent": "Sent",
-  "forgot-password:google-only": "Google only (reads the same)",
-  "forgot-password:unknown": "Unknown address (reads the same)",
-  "forgot-password:slow": "Slow",
-  "forgot-password:offline": "Offline",
-  "forgot-password:loading": "Loading",
-  "forgot-password:worst-case": "WorstCase",
-  "new-password:default": "Empty form",
-  "new-password:confirm": "Confirm the link",
-  "new-password:weak": "Too short",
-  "new-password:unchanged": "Password unchanged",
-  "new-password:expired": "Link expired",
-  "new-password:saved": "Saved",
-  "new-password:slow": "Slow",
-  "new-password:offline": "Offline",
-  "new-password:loading": "Loading",
-  "new-password:worst-case": "WorstCase",
-} as const;
-
-export type WaysInState = keyof typeof waysInStates;
+export type WaysInState =
+  | "sign-up:default"
+  | "sign-up:filled"
+  | "sign-up:setup"
+  | "sign-up:errors"
+  | "sign-up:provider"
+  | "sign-up:allowlist"
+  | "sign-up:check-email"
+  | "sign-up:already"
+  | "sign-up:change"
+  | "sign-up:confirm"
+  | "sign-up:expired"
+  | "sign-up:email-change"
+  | "sign-up:email-changed-one"
+  | "sign-up:email-changed"
+  | "sign-up:slow"
+  | "sign-up:offline"
+  | "sign-up:loading"
+  | "sign-up:worst-case"
+  | "sign-in:default"
+  | "sign-in:errors"
+  | "sign-in:wrong"
+  | "sign-in:uses-google"
+  | "sign-in:unconfirmed"
+  | "sign-in:unconfirmed-sent"
+  | "sign-in:rate"
+  | "sign-in:provider"
+  | "sign-in:allowlist"
+  | "sign-in:unfinished"
+  | "sign-in:link"
+  | "sign-in:fresh"
+  | "sign-in:fresh-wrong"
+  | "sign-in:fresh-offline"
+  | "sign-in:fresh-slow"
+  | "sign-in:fresh-loading"
+  | "sign-in:cli"
+  | "sign-in:cli-auth"
+  | "sign-in:cli-code"
+  | "sign-in:cli-code-signed-out"
+  | "sign-in:cli-code-error"
+  | "sign-in:cli-elsewhere"
+  | "sign-in:cli-lapsed"
+  | "sign-in:cli-done"
+  | "sign-in:cli-offline"
+  | "sign-in:cli-slow"
+  | "sign-in:cli-loading"
+  | "sign-in:cli-worst-case"
+  | "sign-in:deleted"
+  | "sign-in:slow"
+  | "sign-in:offline"
+  | "sign-in:loading"
+  | "sign-in:worst-case"
+  | "forgot-password:default"
+  | "forgot-password:errors"
+  | "forgot-password:sent"
+  | "forgot-password:google-only"
+  | "forgot-password:unknown"
+  | "forgot-password:slow"
+  | "forgot-password:offline"
+  | "forgot-password:loading"
+  | "forgot-password:worst-case"
+  | "new-password:default"
+  | "new-password:confirm"
+  | "new-password:weak"
+  | "new-password:unchanged"
+  | "new-password:expired"
+  | "new-password:saved"
+  | "new-password:slow"
+  | "new-password:offline"
+  | "new-password:loading"
+  | "new-password:worst-case";
 
 export const waysInAddresses = {
   link: routePath("knowledge_link", { token: "2fw9rj5a" }),

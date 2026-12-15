@@ -27,7 +27,7 @@ import css from "./members-view.module.css";
 
 const firstName = (name: string) => name.split(" ")[0] ?? name;
 
-export function FormSelect({
+function FormSelect({
   label,
   context,
   value,

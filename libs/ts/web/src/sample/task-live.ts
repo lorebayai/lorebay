@@ -517,69 +517,68 @@ const first: Scene = {
   ],
 };
 
-export const taskLiveStates = {
-  default: "To review · Crew FAQ, version 2",
-  working: "Working · Help center page",
-  waiting: "Waiting on you",
-  "open-question": "Pause card open",
-  other: "Waiting on someone else",
-  "other-no-chat": "Someone else · web only",
-  two: "Two questions",
-  held: "Answered with Undo",
-  answered: "Answered",
-  "answer-race": "Another answer won",
-  review: "Version 2 review open",
-  returned: "Returned attempt",
-  ended: "Ended",
-  failed: "Failed",
-  canceled: "Canceled",
-  children: "Children",
-  arrivals: "3 new",
-  paused: "Hold updates",
-  resumed: "Updates resumed",
-  outline: "Outline",
-  phone: "Phone outline",
-  overview: "Overview",
-  detail: "Detail",
-  older: "Detail · earlier checkpoint",
-  first: "Before the first checkpoint",
-  one: "One chapter",
-  twelve: "12 chapters",
-  long: "39 chapters",
-  caption: "Long chapter",
-  "dead-end": "Dead end",
-  "no-files": "No files yet",
-  "one-file": "One file",
-  "nine-files": "Nine files",
-  files: "Latest files open",
-  file: "Crew FAQ open",
-  "download-only": "Download-only file",
-  evidence: "Tested evidence open",
-  proposal: "Proposal",
-  "proposal-open": "Proposal in review",
-  "proposal-decided": "Decided proposal",
-  suggest: "Suggest",
-  "suggest-sent": "Suggestion · Sent",
-  "suggest-picked-up": "Suggestion · Picked up",
-  "suggest-addressed": "Suggestion · Addressed",
-  "suggest-declined": "Suggestion · Declined",
-  "suggest-outdated": "Suggestion · Outdated",
-  history: "History",
-  "full-screen": "Full screen",
-  catchup: "Since you looked",
-  loading: "Loading",
-  offline: "Offline",
-  "not-found": "Not found",
-  "no-access": "No access",
-  removed: "Removed checkpoint",
-  archived: "Archived space",
-  moved: "Moved task",
-  "read-only": "Read-only space",
-  viewer: "Viewer",
-  "kept-version": "Kept version",
-  "expired-version": "Version no longer kept",
-  "worst-case": "Worst case",
-};
+export type TaskLiveState =
+  | "default"
+  | "working"
+  | "waiting"
+  | "open-question"
+  | "other"
+  | "other-no-chat"
+  | "two"
+  | "held"
+  | "answered"
+  | "answer-race"
+  | "review"
+  | "returned"
+  | "ended"
+  | "failed"
+  | "canceled"
+  | "children"
+  | "arrivals"
+  | "paused"
+  | "resumed"
+  | "outline"
+  | "phone"
+  | "overview"
+  | "detail"
+  | "older"
+  | "first"
+  | "one"
+  | "twelve"
+  | "long"
+  | "caption"
+  | "dead-end"
+  | "no-files"
+  | "one-file"
+  | "nine-files"
+  | "files"
+  | "file"
+  | "download-only"
+  | "evidence"
+  | "proposal"
+  | "proposal-open"
+  | "proposal-decided"
+  | "suggest"
+  | "suggest-sent"
+  | "suggest-picked-up"
+  | "suggest-addressed"
+  | "suggest-declined"
+  | "suggest-outdated"
+  | "history"
+  | "full-screen"
+  | "catchup"
+  | "loading"
+  | "offline"
+  | "not-found"
+  | "no-access"
+  | "removed"
+  | "archived"
+  | "moved"
+  | "read-only"
+  | "viewer"
+  | "kept-version"
+  | "expired-version"
+  | "worst-case";
 
 const movedTaskHref = routePath("task", {
   namespace: "rowanfield",
@@ -587,7 +586,7 @@ const movedTaskHref = routePath("task", {
   key: "T-43",
 });
 
-const sources: Partial<Record<keyof typeof taskLiveStates, Scene>> = {
+const sources: Partial<Record<TaskLiveState, Scene>> = {
   default: review,
   working,
   waiting,
@@ -792,8 +791,6 @@ const sources: Partial<Record<keyof typeof taskLiveStates, Scene>> = {
     },
   },
 };
-
-export type TaskLiveState = keyof typeof taskLiveStates;
 
 function withChapterLinks(scene: Scene): Scene {
   return {

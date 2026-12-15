@@ -1,4 +1,4 @@
-export type Reading<T> =
+type Reading<T> =
   { state: "ready"; value: T } | { state: "loading" | "stale" | "failed" };
 
 type Goal = {
@@ -9,7 +9,7 @@ type Goal = {
   href?: string;
 };
 
-export type Clause =
+type Clause =
   | { kind: "waiting" | "changes" | "goals"; text: string; href?: string }
   | { kind: "goal"; goal: Goal; status: string; text: string; href?: string };
 

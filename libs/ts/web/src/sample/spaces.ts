@@ -13,7 +13,7 @@ const healthOrder = [
   "on-track",
   "proposed",
 ] as const;
-export const ownerName = requiredFixture(
+const ownerName = requiredFixture(
   world.people.find(({ id }) => id === "jordan"),
   "Jordan Ellis",
 ).name;
@@ -245,7 +245,7 @@ export function initialSpaces(state: string, worst: boolean): Space[] {
   ];
 }
 
-export function withoutMembership(space: Space): Space {
+function withoutMembership(space: Space): Space {
   if (!space.joined) return space;
   return {
     ...space,

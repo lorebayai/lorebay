@@ -43,7 +43,7 @@ export type HomeActionScope = Readonly<{
 }>;
 
 /** False refuses the change and leaves the caller's current value in place. */
-export type HomeAction<Args extends unknown[]> =
+type HomeAction<Args extends unknown[]> =
   | ((...args: Args) => void | Promise<void>)
   | ((...args: Args) => boolean | Promise<boolean>);
 

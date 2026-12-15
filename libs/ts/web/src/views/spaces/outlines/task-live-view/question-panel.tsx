@@ -17,7 +17,7 @@ import { PageLink, PanelFrame } from "./panel-frame";
 import { PersonLine } from "../goal-live-view/request-panel";
 import css from "./task-panel.module.css";
 
-export function targetOf(scene: TaskLiveScene): Request["target"] {
+function targetOf(scene: TaskLiveScene): Request["target"] {
   return {
     section: "tasks",
     spaceId: scene.spaceId,

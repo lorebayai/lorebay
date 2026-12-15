@@ -6,11 +6,7 @@ import {
   type KnowledgeReview,
 } from "../../api/decision-review";
 
-import {
-  getInboxCounts,
-  getInboxUpdate,
-  listInbox,
-} from "../../api/notifications";
+import { getInboxCounts, listInbox } from "../../api/notifications";
 import {
   getGoal,
   getKnowledge,
@@ -58,7 +54,6 @@ export type InboxCursor = z.output<typeof inboxCursor>;
 
 type Waiting = z.output<typeof listWaitingFirst.answer>;
 type Update = z.output<typeof listInbox.answer>["items"][number];
-export type UpdateDetail = z.output<typeof getInboxUpdate.answer>;
 export type InboxItem = { row: InboxRequest } | { update: Update };
 
 export type InboxData = {

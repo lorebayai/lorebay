@@ -5,7 +5,7 @@ import type {
   ResultEvidence,
 } from "../../../spaces/requests/request";
 
-export type UpdateKind =
+type UpdateKind =
   "Requests" | "Results and tasks" | "Goals" | "People and spaces" | "Security";
 
 export type ActivityTime = {
