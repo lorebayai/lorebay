@@ -1,24 +1,24 @@
 # lorebay-server
 
 `lorebay-server` builds a server from the OSS crates. A host calls
-`Server::builder(config)`, sets `users_file_accounts`, account store, caller
-policy, entitlements, server words and key provider, adds routes, MCP tools,
-jobs, consumers, notifications, purges, migrations and surfaces, then calls
-`run()` to bind the role listeners until SIGINT or SIGTERM. It drains
-connections and jobs for at most ten seconds before closing the database.
-It also holds `OrgDirectory`, its default, Core's release table and create
-migration. `build().await?` opens stores, migrates, loads identity and
-constructs library, auth and Web API states, returning the Public router
-without binding listeners. Both entry points insert absent
-`server_setting` defaults: unlimited quotas, everyone as creators and admins
-as ownerless takers; existing values and timestamps survive restarts. It adds
-health, readiness, discovery, OpenAPI and problem fallback routes. With `org.bootstrap`
-on, it creates or renames the org at start, with or without a users file.
-Org changes commit through Core's `finish_write` with their full records; an
-unchanged org forwards an empty batch. A `users_file` requires
-`users_file_accounts` (and no custom `account_store`) to provision and sync.
-`FileStreams` seal content; `jobs` uses configured leases and opened parts.
-`initialize` binds host adapters
+`Server::builder(config)`, sets `users_file_accounts`, account store, sign-in
+methods, caller policy, entitlements, server words, edition and key provider,
+adds routes, MCP tools, jobs, consumers, notifications, problem codes, purges,
+migrations and surfaces, then calls `run()` to bind the role listeners until
+SIGINT or SIGTERM. It drains connections and jobs for at most ten seconds
+before closing the database. It also holds `OrgDirectory`, its default,
+Core's release table and create migration. `build().await?` opens stores,
+migrates, loads identity and constructs library, auth and Web API states,
+returning the Public router without binding listeners. Both entry points insert absent
+`server_setting` defaults: unlimited quotas, everyone as creators and admins as
+ownerless takers; existing values and timestamps survive restarts. It adds
+health, readiness, discovery, OpenAPI and problem fallback routes. With
+`org.bootstrap` on, it creates or renames the org at start, with or
+without a users file. Org changes
+commit through Core's `finish_write` with their full records; an unchanged org
+forwards an empty batch. A `users_file` requires `users_file_accounts` (and no
+custom `account_store`) to provision and sync. `FileStreams` seal content;
+`jobs` uses configured leases and opened parts. `initialize` binds host adapters
 before serving. `mcp_server_name` sets the MCP name (default `Lorebay`).
 
 `run()` parses `serve` or `allowlist add|remove <address>`; `build()` does not.

@@ -10,6 +10,7 @@ use lorebay_auth::{AuthState, NoAccounts};
 use lorebay_config::SectionsError;
 use lorebay_jobs::{Job, ProcessRole};
 use lorebay_notifications::core_types;
+use lorebay_problem::ErrorCode;
 use lorebay_server::{HostRoute, Listener, Server, ServerCommand, ServerConfig, ServerError};
 use lorebay_storage::purge_functions;
 use serde_json::{Value, json};
@@ -364,7 +365,7 @@ async fn duplicate_job_fails_startup_with_its_key() {
 }
 
 #[tokio::test]
-async fn duplicate_notification_type_fails_startup_with_its_key() {
+async fn duplicate_notification_type_or_problem_code_fails_startup_with_its_key() {
     let fixture = Fixture::new().await;
     let declaration = core_types().remove(0);
     let key = declaration.key.clone();
@@ -378,6 +379,39 @@ async fn duplicate_notification_type_fails_startup_with_its_key() {
         Some(ServerError::NotificationType(_))
     ));
     assert!(error.to_string().contains(&key));
+    let declared = |code| ErrorCode {
+        code,
+        status: 409,
+        title: "Conflict",
+        exit_code: 1,
+    };
+    let mut config = fixture.config.clone();
+    config.data_directory = fixture.directory.path().join("refused");
+    let core = Server::builder(config.clone())
+        .problem_codes(vec![declared("not_found.generic")])
+        .build()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(core.downcast_ref::<ServerError>(), Some(ServerError::HostProblemCodeInCoreCategory { code }) if code == "not_found.generic")
+    );
+    assert!(core.to_string().contains("not_found.generic"));
+    let twice = Server::builder(config)
+        .problem_codes(vec![declared("ref.taken"), declared("ref.taken")])
+        .build()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(twice.downcast_ref::<ServerError>(), Some(ServerError::DuplicateProblemCode { code }) if code == "ref.taken")
+    );
+    assert!(twice.to_string().contains("ref.taken"));
+    assert!(!fixture.directory.path().join("refused").exists());
+    let router = Server::builder(fixture.config.clone())
+        .problem_codes(vec![declared("ref.taken"), declared("ref.other")])
+        .build()
+        .await
+        .unwrap();
+    drop(router);
     fixture.close().await;
 }
 

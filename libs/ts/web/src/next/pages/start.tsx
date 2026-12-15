@@ -17,10 +17,14 @@ export default async function StartPage() {
   const address = await requestAddress();
   const start = webAddress(host.bases, routePath("start"));
   const query = new URL(address, start).searchParams;
-  if (!(await getViewer()))
-    redirect(
-      host.signedOutHome ?? webAddress(host.bases, routePath("sign_in")).href,
-    );
+  if (!(await getViewer())) {
+    const SignedOutHome = host.signedOutHome;
+    if (SignedOutHome === undefined || typeof SignedOutHome === "string")
+      redirect(
+        SignedOutHome ?? webAddress(host.bases, routePath("sign_in")).href,
+      );
+    return <SignedOutHome />;
+  }
 
   const lost = query.get("lost");
   if (lost) {
