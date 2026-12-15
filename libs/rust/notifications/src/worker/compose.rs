@@ -409,6 +409,7 @@ impl<'a> RelayContent<'a> {
             request_why: None,
             text: RenderedText {
                 subject: format!("{agents} recorded {decisions} in your name · {spaces}"),
+                preheader: None,
                 lines: Vec::new(),
                 action: None,
             },
@@ -506,6 +507,7 @@ fn batch_text(row: &Model, context: &RenderContext) -> Result<RenderedText, Reso
     let namespace = named(&context.names, tenant)?;
     Ok(RenderedText {
         subject: format!("More from {agent} are waiting · open your Inbox"),
+        preheader: None,
         lines: vec![format!(
             "More from {agent} are waiting on you in {namespace}."
         )],

@@ -43,6 +43,20 @@
     <title>{{ data.rendered.subject }}</title>
   </head>
   <body style="margin: 0; padding: 0; background-color: #f8f5f1">
+    {% if let Some(preheader) = data.rendered.preheader %}
+    <div
+      aria-hidden="true"
+      style="
+        display: none;
+        max-height: 0;
+        overflow: hidden;
+        opacity: 0;
+        mso-hide: all;
+      "
+    >
+      {{- preheader -}}
+    </div>
+    {% endif %}
     <table
       role="presentation"
       cellpadding="0"

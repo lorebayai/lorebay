@@ -91,6 +91,7 @@ impl TypeHandler for NewSignIn {
         let link = context.namespace_link(tenant_id, AGENTS_PATH, "Disconnect it");
         Some(RenderedText {
             subject: format!("New sign-in for {agent}"),
+            preheader: None,
             lines: vec![line],
             action: Some(Action {
                 sentence: "Was this you? If not, disconnect it.".into(),

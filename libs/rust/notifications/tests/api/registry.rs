@@ -355,6 +355,7 @@ fn registry_renders_registered_type() -> Result<()> {
         registry.render("example.reviewed", &fields, &context),
         Some(RenderedText {
             subject: "Review completed".into(),
+            preheader: None,
             lines: vec!["Ada completed the review".into()],
             action: None,
         }),

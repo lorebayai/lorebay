@@ -786,6 +786,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
+- Password browser sign-ins record one event atomically, distinguishing first,
+  known-device and new-device sign-ins; failed attempts and session reuse do not
+  record events. Notification HTML supports an escaped, optional hidden
+  preheader; plain-text messages are unchanged.
 - Confirming a suggested username on the first sign-in page goes on to the
   sign-in's destination instead of reporting a failure: the web reads the
   account inside the answer. Refusals from routes only the web calls, the
@@ -873,6 +877,11 @@ that depends on a crate under `libs/rust/` can observe.
   Ownership narrows task lists alongside explicit filters. `own=true` with
   `claimable=true` returns an empty list for permitted readers. `claimable`
   with `person`, `agent` or `state` still returns `ClaimableConflict`.
+- **Breaking:** `lorebay-notifications::RenderedText` adds the optional
+  `preheader: Option<String>` field. Existing struct literals must add
+  `preheader: None`; builders default it to `None`. Password sign-in events are
+  available with the `first_sign_in`, `new_browser`, `browser` and `system`
+  metadata fields.
 - `lorebay-core` adds `find_first_secret`, `SecretMatch`, `TextSanitizer`, and
   write-only `TaskWrite`, `KnowledgeEntryWrite` and `PersonRequestWrite`
   results.

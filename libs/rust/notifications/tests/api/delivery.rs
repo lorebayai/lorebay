@@ -249,7 +249,7 @@ pub(super) fn declaration(
         .class(class)
         .email(email)
         .moments(BTreeMap::from([(key.into(), vec![1])]))
-        .handler(Arc::new(HostNotice))
+        .handler(Arc::new(HostNotice { preheader: None }))
         .build()
 }
 
@@ -338,7 +338,9 @@ impl AddressRead for Confirmation {
     }
 }
 
-struct HostNotice;
+pub(super) struct HostNotice {
+    pub(super) preheader: Option<String>,
+}
 
 impl TypeHandler for HostNotice {
     fn fields(&self, _event: &Event) -> Option<Fields> {
@@ -349,6 +351,7 @@ impl TypeHandler for HostNotice {
         Some(
             RenderedText::builder()
                 .subject("Your update")
+                .preheader(self.preheader.clone())
                 .lines(Vec::new())
                 .build(),
         )
