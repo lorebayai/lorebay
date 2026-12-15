@@ -1,19 +1,27 @@
 use axum::Json;
-use axum::extract::{Request, State};
+use axum::extract::{FromRequestParts, Request, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::{StreamExt, TryStreamExt};
-use lorebay_core::{FileAt, StorePart, StoreReport, put_agent_file_part, report_agent_file};
+use lorebay_core::{
+    AgentFileError, Caller, FileAt, StartedAgentFile, StorePart, StoreReport, complete_agent_file,
+    find_repeat, prepare_agent_file_report, put_agent_file_part, read_space, read_space_file,
+    read_started_agent_file,
+};
+use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::malformed;
+use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use lorebay_storage::StorageError;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
 
 use super::start::FileAnswer;
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
+use crate::idempotency::keyed_write;
 use crate::problems::ApiProblem;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -72,12 +80,12 @@ struct UploadProgress {
         (status = 409, description = "file.part_changed; file.store_ended; file.store_incomplete; file.version_deleted", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "file.larger_than_declared; validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "file.part_misaligned; validation.failed (sent below the received bytes, or malformed Idempotency-Key or Idempotency-Item)", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "file.part_misaligned; validation.failed (sent below the received bytes, or malformed Idempotency-Key or Idempotency-Item); idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "request.too_many_uploads (four part uploads already open for the caller)", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "1 second"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout; storage.keys_unavailable", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; storage.keys_unavailable; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -117,21 +125,7 @@ pub(super) async fn upload<S: WebApiState>(
             })
             .into_response())
         }
-        (None, Some(sent)) => {
-            empty_report(request).await?;
-            let file = report_agent_file(
-                state.library(),
-                state.file_streams(),
-                &caller,
-                StoreReport {
-                    at: Some(at),
-                    store: &query.store,
-                    sent,
-                },
-            )
-            .await?;
-            Ok((StatusCode::CREATED, Json(FileAnswer::try_from(file)?)).into_response())
-        }
+        (None, Some(sent)) => report(&state, &caller, (&path, &query, sent), request).await,
         _ => Err(malformed().into()),
     }
 }
@@ -152,4 +146,119 @@ async fn empty_report(request: Request) -> Result<(), ApiProblem> {
         }
     }
     Ok(())
+}
+
+async fn report<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (path, query, sent): (&FilePath, &UploadQuery, u64),
+    request: Request,
+) -> Result<Response, ApiProblem> {
+    let (mut parts, body) = request.into_parts();
+    let key = Option::<IdempotencyKey>::from_request_parts(&mut parts, state)
+        .await
+        .unwrap_or_else(|never| match never {});
+    empty_report(Request::from_parts(parts, body)).await?;
+    caller.agent()?;
+    let (space, file) = resolve_report_target(state, caller, (path, query), key).await?;
+    let call = (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/upload",
+        if key.is_some() {
+            vec![
+                Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+                Uuid::parse_str(&file).map_err(anyhow::Error::from)?,
+            ]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(caller, key, call, Some(&(&query.store, sent)))?;
+    let call = WriteCall {
+        caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::CompleteAgentFile,
+        target: CallTarget::Object(lorebay_core::TargetKind::File, &file),
+    };
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), caller, call.operation, call.target)
+            .await?;
+    }
+    let written = match find_repeat::<ApiProblem>(state.library(), &call).await? {
+        Some(outcome) => Written::Repeated(outcome),
+        None => finish_report(state, caller, (&space, &file, &query.store, sent), call).await?,
+    };
+    let file = match written {
+        Written::First(file) => file,
+        Written::Repeated(outcome) => match read_started_agent_file(
+            state.library(),
+            caller,
+            &outcome.result_ids[0].to_string(),
+        )
+        .await?
+        {
+            StartedAgentFile::Completed(file) => file,
+            StartedAgentFile::Open(_) => {
+                return Err(anyhow::anyhow!("Recorded file report is incomplete").into());
+            }
+        },
+    };
+    Ok((StatusCode::CREATED, Json(FileAnswer::try_from(file)?)).into_response())
+}
+
+async fn resolve_report_target<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (path, query): (&FilePath, &UploadQuery),
+    key: Option<IdempotencyKey>,
+) -> Result<(String, String), ApiProblem> {
+    if key.is_some() {
+        let space = read_space(state.library(), caller, &path.space).await?.id;
+        let file = match read_space_file(state.library(), caller, &space, &path.file).await {
+            Ok(file) => file.file.file.id,
+            Err(AgentFileError::NotFound) => {
+                match read_started_agent_file(state.library(), caller, &query.store).await? {
+                    StartedAgentFile::Open(store)
+                        if store.space_id == space
+                            && (path.file == store.id || path.file == store.key) =>
+                    {
+                        store.id
+                    }
+                    _ => return Err(ApiProblem::not_found()),
+                }
+            }
+            Err(error) => return Err(error.into()),
+        };
+        Ok((space, file))
+    } else {
+        Ok((path.space.clone(), path.file.clone()))
+    }
+}
+
+async fn finish_report<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (space, file, store, sent): (&str, &str, &str, u64),
+    call: WriteCall<'_>,
+) -> Result<Written<lorebay_core::AgentFileCompleted>, ApiProblem> {
+    let prepared = prepare_agent_file_report(
+        state.library(),
+        state.file_streams(),
+        caller,
+        StoreReport {
+            at: Some(FileAt { space, file }),
+            store,
+            sent,
+        },
+    )
+    .await?;
+    write_once(state.library(), call, async |write| {
+        let file = complete_agent_file(write, caller, prepared).await?;
+        let outcome = RecordedOutcome {
+            status: 201_u16,
+            result_ids: vec![Uuid::parse_str(&file.agent_file.id).map_err(anyhow::Error::from)?],
+        };
+        Ok::<_, ApiProblem>((file, outcome))
+    })
+    .await
 }

@@ -48,6 +48,7 @@ impl VerifiedCaller {
             Self::Person(_) => None,
         };
         Caller {
+            account_id: Some(self.account_id().to_owned()),
             tenant_kind: match self {
                 Self::Agent(caller) => caller.tenant_kind,
                 Self::Person(caller) => caller.tenant_kind,

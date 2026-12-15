@@ -211,6 +211,7 @@ impl From<lorebay_core::AgentMembershipError> for ApiProblem {
         }
         match error {
             lorebay_core::AgentMembershipError::Space(error) => error.into(),
+            lorebay_core::AgentMembershipError::Idempotency(error) => error.into(),
             error => Self::internal(&error),
         }
     }
@@ -410,5 +411,16 @@ pub(crate) fn text_problem(field: &str, error: TaskTextError) -> ApiProblem {
 impl From<CheckpointStepsError> for ApiProblem {
     fn from(error: CheckpointStepsError) -> Self {
         Self::invalid("steps", "invalid", error.to_string())
+    }
+}
+
+impl From<lorebay_http::IdempotencyError> for ApiProblem {
+    fn from(error: lorebay_http::IdempotencyError) -> Self {
+        ProblemResponse::from(error).into()
+    }
+}
+impl From<anyhow::Error> for ApiProblem {
+    fn from(error: anyhow::Error) -> Self {
+        Self::internal(error.as_ref())
     }
 }

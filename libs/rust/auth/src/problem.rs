@@ -198,6 +198,7 @@ impl From<LoginError> for AuthProblem {
             LoginError::AgentSignInEnded { reason, sentence } => {
                 CallerError::AgentSignInEnded { reason, sentence }.into()
             }
+            LoginError::Idempotency(error) => idempotency_problem(error),
             LoginError::AccountDeleted => account_deleted().into(),
             LoginError::CliSignInEnded { .. } => Problem::builder()
                 .code(CLI_SIGN_IN_ENDED)
@@ -225,6 +226,7 @@ impl From<LoginError> for AuthProblem {
 impl From<DeviceError> for AuthProblem {
     fn from(error: DeviceError) -> Self {
         match error {
+            DeviceError::Idempotency(error) => idempotency_problem(error),
             DeviceError::AccountDeleted => account_deleted().into(),
             DeviceError::Tenant(error) => error.into(),
             DeviceError::Login(error) => error.into(),
@@ -636,4 +638,15 @@ fn tenant_problem_inner(error: TenantError, operation: &'static str) -> Problem 
 
 fn refused_problem(refusal: Refusal) -> Problem {
     CallerError::Refused(refusal).problem()
+}
+
+impl From<lorebay_http::IdempotencyError> for AuthProblem {
+    fn from(error: lorebay_http::IdempotencyError) -> Self {
+        idempotency_problem(error)
+    }
+}
+impl From<anyhow::Error> for AuthProblem {
+    fn from(error: anyhow::Error) -> Self {
+        internal_problem(error.as_ref(), "write operation").into()
+    }
 }

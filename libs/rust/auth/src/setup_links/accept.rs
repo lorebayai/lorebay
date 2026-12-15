@@ -159,6 +159,7 @@ async fn read_context(
         .account_id(account_id)
         .tenant_id(tenant_id)
         .caller(Caller {
+            account_id: None,
             org_role: None,
             person_id: person_id.to_string(),
             agent: None,

@@ -1094,6 +1094,7 @@ async fn assert_leaving_person_record(state: &LibraryState, records: &super::hel
         .await
         .unwrap();
     let second_caller = Caller {
+        account_id: None,
         person_id: second_id.clone(),
         agent: None,
         agent_sign_in_id: None,
@@ -1231,6 +1232,7 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
         })
         .await?;
     let caller = Caller {
+        account_id: None,
         person_id: id.clone(),
         agent: Some(lorebay_core::AgentIdentity {
             id: Uuid::now_v7().to_string(),

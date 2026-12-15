@@ -58,11 +58,6 @@ impl<C: ConnectionTrait> DeviceSignInRequestRepository<'_, C> {
         model.update(self.connection).await
     }
 
-    pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
-        Entity::delete_by_id(id).exec(self.connection).await?;
-        Ok(())
-    }
-
     pub async fn expired_page(
         &self,
         now: i64,

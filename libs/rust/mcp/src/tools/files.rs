@@ -8,7 +8,7 @@ use lorebay_core::{
 use serde_json::Value;
 
 use super::{Arguments, ToolError, target, value};
-use crate::idempotency::{Written, find_repeat, record_id, write_once};
+use crate::idempotency::{Written, find_repeat, first_id, record_id, recorded, write_once};
 
 pub(super) async fn upload(
     state: &LibraryState,
@@ -31,13 +31,14 @@ pub(super) async fn upload(
     let written = write_once(state, call, async |write| {
         let store = start_agent_file_store(write, streams, caller, target(&task_id), input).await?;
         let id = record_id(&store.id)?;
-        Ok((store, id))
+        Ok::<_, ToolError>((store, recorded(id)))
     })
     .await?;
     // The key holds the start alone, so a repeat that finds the store open takes the steps after it again.
     let store = match written {
         Written::First(store) => store,
-        Written::Repeated(id) => {
+        Written::Repeated(outcome) => {
+            let id = first_id(&outcome)?;
             match read_started_agent_file(state, caller, &id.to_string()).await? {
                 StartedAgentFile::Completed(file) => return value(file),
                 StartedAgentFile::Open(store) => store,
@@ -83,21 +84,22 @@ async fn complete(
         CallTarget::Object(TargetKind::File, report.store),
     );
     // Preparing finishes the object outside any transaction, so a key that can't write is refused before it.
-    let written = match find_repeat(state, &call).await? {
+    let written = match find_repeat::<ToolError>(state, &call).await? {
         Some(id) => Written::Repeated(id),
         None => {
             let prepared = prepare_agent_file_report(state, streams, caller, report).await?;
             write_once(state, call, async |write| {
                 let file = complete_agent_file(write, caller, prepared).await?;
                 let id = record_id(&file.agent_file.id)?;
-                Ok((file, id))
+                Ok::<_, ToolError>((file, recorded(id)))
             })
             .await?
         }
     };
     match written {
         Written::First(file) => Ok(file),
-        Written::Repeated(id) => {
+        Written::Repeated(outcome) => {
+            let id = first_id(&outcome)?;
             match read_started_agent_file(state, caller, &id.to_string()).await? {
                 StartedAgentFile::Completed(file) => Ok(file),
                 StartedAgentFile::Open(_) => Err(ToolError::internal()),

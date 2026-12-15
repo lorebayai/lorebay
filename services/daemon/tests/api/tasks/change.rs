@@ -1,11 +1,13 @@
+use crate::helpers as api_helpers;
+use crate::idempotency;
 use std::time::Duration;
 
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
-use crate::helpers::named_agent_id;
-use crate::helpers::{
+use api_helpers::named_agent_id;
+use api_helpers::{
     Server, TEST_PASSWORD, assert_problem, authorize_for, call as call_tool, create_space,
     decode_claims, list_page, login, millis, namespace_space_path, request, task_key,
 };
@@ -371,6 +373,10 @@ async fn change_task_fails_when_path_names_no_task_of_space() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API replay flow includes its successful writes and required refusal boundaries"
+)]
 async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
     let (server, person, agent) = setup().await;
     let bob = login(&server, "bob").await;
@@ -424,6 +430,33 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
     expected["state_changed_at"] = ended["ended_at"].clone();
     assert!(millis(&ended["ended_at"]).as_i64().unwrap() > 0);
     assert_eq!(ended, expected);
+    let task = create(&server, &agent, SPACE, "Keyed administrative cancel").await;
+    let path = format!(
+        "{}/{}/cancel",
+        tasks_path(),
+        task["task_id"].as_str().unwrap()
+    );
+    let (_, key) = idempotency::replay(
+        &server,
+        &bob,
+        (Method::POST, &path),
+        (json!({"reason":"Administrative cancel"}), None),
+        StatusCode::OK,
+    )
+    .await;
+    space_member(&server, &person, Method::PATCH, "contributor").await;
+    assert_problem(
+        idempotency::send(
+            &server,
+            &bob,
+            (Method::POST, &path, &key),
+            json!({"reason":"Administrative cancel"}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
     space_member(&server, &person, Method::DELETE, "").await;
     server.stop().await;
 }

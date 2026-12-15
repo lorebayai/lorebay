@@ -142,7 +142,10 @@ fn device_sign_in_request() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(
             DeviceSignInRequest::LastPolledAt,
         ))
-        .check(Expr::col(DeviceSignInRequest::Status).is_in(["pending", "approved", "declined"]))
+        .check(
+            Expr::col(DeviceSignInRequest::Status)
+                .is_in(["pending", "approved", "declined", "used"]),
+        )
         .check((
             "device_sign_in_request_account_id_tenant_id_check",
             Expr::col(DeviceSignInRequest::AccountId)

@@ -1,36 +1,17 @@
 use std::collections::BTreeMap;
 use std::time::SystemTime;
 
-use lorebay_core::{
-    CallTarget, Caller, LibraryState, TaskError, Write, WriteOperation, authorize_repeat,
-};
+use lorebay_core::{Caller, TaskError};
+pub(crate) use lorebay_core::{WriteCall, Written, find_repeat, write_once};
 use lorebay_http::{
-    Claim, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest,
-    RouteCall, claim_write, find_outcome,
+    IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest, RouteCall,
 };
 use rmcp::model::{JsonObject, Tool};
-use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::error::ToolError;
 
 pub(crate) const KEY_ARGUMENT: &str = "idempotency_key";
-
-/// A tool call that writes: what a repeat is authorized as, and its claim when it has a key.
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct WriteCall<'a> {
-    pub caller: &'a Caller,
-    pub keyed: Option<&'a KeyedWrite>,
-    pub operation: WriteOperation,
-    pub target: CallTarget<'a>,
-}
-
-pub(crate) enum Written<T> {
-    First(T),
-    /// The record an earlier call with the key wrote, for its answer to be read again.
-    Repeated(Uuid),
-}
 
 /// The claim of one checked call; an argument left out equals its default or null.
 pub(crate) fn keyed_write(
@@ -64,63 +45,6 @@ pub(crate) fn keyed_write(
         .build())
 }
 
-/// Finds what an earlier call with the key wrote, for work that must not start before its key is known.
-pub(crate) async fn find_repeat(
-    state: &LibraryState,
-    call: &WriteCall<'_>,
-) -> Result<Option<Uuid>, ToolError> {
-    let Some(keyed) = call.keyed else {
-        return Ok(None);
-    };
-    let outcome = state
-        .run_server_read(async |handle| {
-            find_outcome(handle.transaction(), keyed)
-                .await
-                .map_err(ToolError::from)
-        })
-        .await?;
-    match outcome {
-        Some(outcome) => repeated(state, call, &outcome.result_ids).await.map(Some),
-        None => Ok(None),
-    }
-}
-
-/// Runs a write once for its key: the claim, the write and the record ID it answers commit together.
-pub(crate) async fn write_once<T>(
-    state: &LibraryState,
-    call: WriteCall<'_>,
-    write: impl AsyncFnOnce(&mut Write<'_>) -> Result<(T, Uuid), ToolError>,
-) -> Result<Written<T>, ToolError> {
-    let result = state
-        .run_write(async |context| {
-            let Some(keyed) = call.keyed else {
-                return Ok(write(context).await?.0);
-            };
-            let run = match claim_write(context.transaction(), keyed)
-                .await
-                .map_err(ToolError::from)?
-            {
-                Claim::Fresh(run) => run,
-                Claim::Recorded(outcome) => return Err(Exit::Repeated(outcome.result_ids)),
-            };
-            let (value, id) = write(context).await?;
-            let outcome = RecordedOutcome::builder()
-                .status(DONE)
-                .result_ids([id])
-                .build();
-            run.record(context.transaction(), &outcome)
-                .await
-                .map_err(ToolError::from)?;
-            Ok(value)
-        })
-        .await;
-    match result {
-        Ok(value) => Ok(Written::First(value)),
-        Err(Exit::Failed(error)) => Err(error),
-        Err(Exit::Repeated(ids)) => repeated(state, &call, &ids).await.map(Written::Repeated),
-    }
-}
-
 pub(crate) fn take_key(
     tool: &Tool,
     values: &mut JsonObject,
@@ -143,32 +67,21 @@ pub(crate) fn record_id(id: &str) -> Result<Uuid, ToolError> {
     Uuid::parse_str(id).map_err(|_| ToolError::internal())
 }
 
+pub(crate) fn recorded(id: Uuid) -> RecordedOutcome {
+    RecordedOutcome {
+        status: DONE,
+        result_ids: vec![id],
+    }
+}
+
+pub(crate) fn first_id(outcome: &RecordedOutcome) -> Result<Uuid, ToolError> {
+    outcome
+        .result_ids
+        .first()
+        .copied()
+        .ok_or_else(ToolError::internal)
+}
+
 const CALL_METHOD: &str = "tools/call";
 // A tool's answer has no HTTP status, and the record needs a successful one.
 const DONE: u16 = 200;
-
-async fn repeated(
-    state: &LibraryState,
-    call: &WriteCall<'_>,
-    ids: &[Uuid],
-) -> Result<Uuid, ToolError> {
-    authorize_repeat(state, call.caller, call.operation, call.target).await?;
-    ids.first().copied().ok_or_else(ToolError::internal)
-}
-
-enum Exit {
-    Failed(ToolError),
-    Repeated(Vec<Uuid>),
-}
-
-impl From<ToolError> for Exit {
-    fn from(error: ToolError) -> Self {
-        Self::Failed(error)
-    }
-}
-
-impl From<anyhow::Error> for Exit {
-    fn from(error: anyhow::Error) -> Self {
-        Self::Failed(error.into())
-    }
-}

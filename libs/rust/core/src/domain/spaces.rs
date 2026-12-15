@@ -726,8 +726,7 @@ async fn persist_space_change(
     })
 }
 
-/// Authorizes the repeat of a committed write as the write itself, without running it: the caller policy, then a role that writes in the target's space.
-/// It asks no Entitlements, which the first run already passed, and lets a target in no space the caller is in pass, since the read that answers the repeat refuses it.
+/// Rechecks current caller kind and access without charging or repeating state transitions.
 pub async fn authorize_repeat(
     state: &LibraryState,
     caller: &Caller,
@@ -736,6 +735,20 @@ pub async fn authorize_repeat(
 ) -> Result<(), SpaceError> {
     state
         .run_read(caller, operation, target, async |handle| {
+            let roles = repeat_roles(caller, operation)?;
+            if matches!(
+                operation,
+                WriteOperation::OkAgent | WriteOperation::DeclineAgent
+            ) && let CallTarget::Object(_, request) = target
+            {
+                return super::agent_members::authorize_agent_join_decision_repeat(
+                    handle.transaction(),
+                    caller,
+                    request,
+                )
+                .await
+                .map_err(SpaceError::from);
+            }
             let space = match target {
                 CallTarget::Space(space) => Some(space.to_owned()),
                 _ => space_of_target(handle.transaction(), caller, target)
@@ -743,7 +756,24 @@ pub async fn authorize_repeat(
                     .map(|space| space.id),
             };
             if let Some(space) = space {
-                check_space(OperationAccess::Read(handle), caller, &space, WRITE_ROLES).await?;
+                let authorized =
+                    check_space(OperationAccess::Read(handle), caller, &space, roles).await?;
+                if operation == WriteOperation::ChangeTask
+                    && !matches!(authorized.role, SpaceRole::Owner | SpaceRole::Admin)
+                {
+                    let CallTarget::Object(crate::TargetKind::Task, id) = target else {
+                        return Err(SpaceAccessError::PermissionRequired.into());
+                    };
+                    let task = TaskRepository::builder()
+                        .connection(handle.transaction())
+                        .build()
+                        .by_random_id(id)
+                        .await?
+                        .ok_or(SpaceAccessError::NotFound)?;
+                    if task.person_id.to_string() != caller.person_id {
+                        return Err(SpaceAccessError::PermissionRequired.into());
+                    }
+                }
             }
             Ok(())
         })
@@ -1002,4 +1032,40 @@ pub async fn create_space_for_agent(
             create_begun_space_for_agent(write, caller, input).await
         })
         .await
+}
+
+fn repeat_roles(
+    caller: &Caller,
+    operation: WriteOperation,
+) -> Result<&'static [SpaceRole], CallerError> {
+    use WriteOperation::{
+        AddCheckpoint, AddMember, ApprovePersonRequest, ChangeKnowledgeEntry, ChangeMember,
+        ChangeSpace, ClaimTask, CompleteAgentFile, CreateKnowledgeEntry, CreateSpace, DeclineAgent,
+        DeleteKnowledgeEntry, OkAgent, RegisterAgentFile, RejectPersonRequest, ReleaseTask,
+        RemoveMember, RollBackKnowledgeEntry, RotateJoinCode, StartTask,
+    };
+    match operation {
+        AddMember
+        | ChangeKnowledgeEntry
+        | ChangeMember
+        | ChangeSpace
+        | CreateKnowledgeEntry
+        | DeleteKnowledgeEntry
+        | RemoveMember
+        | RollBackKnowledgeEntry
+        | RotateJoinCode => {
+            caller.person()?;
+            Ok(CHANGE_ROLES)
+        }
+        ApprovePersonRequest | CreateSpace | DeclineAgent | OkAgent | RejectPersonRequest => {
+            caller.person()?;
+            Ok(WRITE_ROLES)
+        }
+        AddCheckpoint | ClaimTask | CompleteAgentFile | RegisterAgentFile | ReleaseTask
+        | StartTask => {
+            caller.agent()?;
+            Ok(WRITE_ROLES)
+        }
+        _ => Ok(WRITE_ROLES),
+    }
 }

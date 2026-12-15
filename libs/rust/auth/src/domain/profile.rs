@@ -1,3 +1,4 @@
+use lorebay_http::{Claim, IdempotencyError, KeyedWrite, RecordedOutcome, claim_write};
 use std::slice::from_ref;
 
 use chrono::{DateTime, FixedOffset};
@@ -42,6 +43,8 @@ pub struct ProfileChange {
 pub enum ProfileError {
     #[error("This account was deleted.")]
     AccountDeleted,
+    #[error(transparent)]
+    Idempotency(#[from] IdempotencyError),
     #[error("account not found")]
     NotFound,
     #[error(transparent)]
@@ -84,8 +87,44 @@ pub async fn change_profile(
     account_id: Uuid,
     change: ProfileChange,
 ) -> Result<(), ProfileError> {
+    change_profile_keyed(state, account_id, change, None).await
+}
+
+pub(crate) async fn change_profile_keyed(
+    state: &AuthState,
+    account_id: Uuid,
+    change: ProfileChange,
+    keyed: Option<&KeyedWrite>,
+) -> Result<(), ProfileError> {
     let transaction = state.database.begin_write().await?;
-    let result = write_profile_change(state, &transaction, account_id, change).await;
+    let claim = match keyed {
+        Some(keyed) => Some(claim_write(&transaction, keyed).await),
+        None => None,
+    };
+    if matches!(claim, Some(Ok(Claim::Recorded(_)))) {
+        transaction.rollback().await.map_err(anyhow::Error::from)?;
+        read_profile(state, account_id).await?;
+        return Ok(());
+    }
+    let result = async {
+        let run = match claim.transpose()? {
+            Some(Claim::Fresh(run)) => Some(run),
+            _ => None,
+        };
+        let prepared = write_profile_change(state, &transaction, account_id, change).await?;
+        if let Some(run) = run {
+            run.record(
+                &transaction,
+                &RecordedOutcome {
+                    status: 200_u16,
+                    result_ids: vec![account_id],
+                },
+            )
+            .await?;
+        }
+        Ok::<_, ProfileError>(prepared)
+    }
+    .await;
     let changed = finish_write(&state.library, transaction, result, "profile change").await?;
     if changed {
         state.identity.account_changes.notify_one();

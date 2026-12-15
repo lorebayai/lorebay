@@ -6,6 +6,7 @@ pub use consumers::*;
 pub use domain::*;
 pub use entitlements::*;
 pub use events::*;
+pub use idempotency::*;
 pub use jobs::*;
 pub use live_bus::*;
 pub use members::*;
@@ -31,6 +32,7 @@ mod entitlements;
 )]
 mod entity;
 mod events;
+mod idempotency;
 mod jobs;
 mod live_bus;
 mod members;

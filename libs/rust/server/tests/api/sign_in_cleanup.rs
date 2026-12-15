@@ -88,7 +88,7 @@ async fn sign_in_cleanup_records_each_removal() {
         assert_eq!(removed.authorization_codes, 2);
         assert_eq!(removed.person_sign_ins, 2);
         assert_eq!(removed.agent_sign_ins, 1);
-        assert_eq!(removed.device_sign_in_requests, 3);
+        assert_eq!(removed.device_sign_in_requests, 4);
         assert_eq!(
             removed.refresh_token_history,
             u64::try_from(BATCH_OVERFLOW_REFRESHES + 4)?
@@ -505,6 +505,9 @@ async fn seed_device_rows(auth: &AuthState, bearer: &str) -> Result<(String, Str
         bearer,
     )
     .await?;
+    let used = request_device(auth).await?;
+    decide_device(auth, used["user_code"].as_str().unwrap(), "confirm", bearer).await?;
+    credential_body(credential_request(auth, (Method::POST, "/oauth/token", json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli", "device_code":used["device_code"]}), None)).await?, StatusCode::OK).await?;
     let pending = request_device(auth).await?;
     let declined = request_device(auth).await?;
     decide_device(
@@ -523,6 +526,18 @@ async fn seed_device_rows(auth: &AuthState, bearer: &str) -> Result<(String, Str
         )
         .await?;
     }
+    let tx = auth.database.begin_write().await?;
+    tx.execute(
+        Query::update()
+            .table(Alias::new("device_sign_in_request"))
+            .value(Alias::new("expires_at"), epoch_time()?)
+            .and_where(
+                Expr::col(Alias::new("device_code_hash"))
+                    .eq(sha256_hex(used["device_code"].as_str().unwrap())),
+            ),
+    )
+    .await?;
+    auth.database.commit_write(tx).await?;
     let future = request_device(auth).await?;
     Ok((
         future["device_code"].as_str().unwrap().to_owned(),
@@ -551,7 +566,7 @@ fn assert_cleanup_records(records: &Records, org: &str, account: &str) {
     let device_records = assert_member_records(
         &committed,
         WriteOperation::DeleteExpiredDeviceSignInRequests,
-        3,
+        4,
         |scope| {
             matches!(scope, WriteScope::Account(id) if id == account)
                 || *scope == WriteScope::Server
@@ -563,7 +578,7 @@ fn assert_cleanup_records(records: &Records, org: &str, account: &str) {
             .iter()
             .filter(|record| record.scope == WriteScope::Account(account.to_owned()))
             .count(),
-        1
+        2
     );
     assert_eq!(
         device_records
@@ -1529,6 +1544,7 @@ async fn create_team_space_prompt(
     slug: &str,
 ) -> Result<lorebay_core::SpaceJoinPrompt> {
     let caller = lorebay_core::Caller {
+        account_id: None,
         person_id: person_id.to_owned(),
         tenant_id: team_id.to_owned(),
         agent: None,
@@ -2091,6 +2107,7 @@ async fn verify_org_departure_keeps_sign_in_and_audit(
     let prompt =
         create_team_space_prompt(auth, &team_str, &alice_person, "Bob Work", "bob-work").await?;
     let alice_caller = lorebay_core::Caller {
+        account_id: None,
         person_id: alice_person.clone(),
         tenant_id: team_str.clone(),
         agent: None,

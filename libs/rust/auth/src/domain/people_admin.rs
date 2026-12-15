@@ -212,6 +212,7 @@ impl WriteContext {
     fn new(caller: &PersonCaller, target: PeopleTarget) -> Result<Self, PeopleError> {
         Ok(Self {
             library_caller: Caller {
+                account_id: None,
                 org_role: caller.org_role,
                 person_id: caller.person_id.clone(),
                 agent: None,

@@ -5,6 +5,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{
     KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, NewKnowledgeEntry, PersonRequest,
     PersonRequestAction, PersonRequestContent, PersonRequestEntry, PersonRequestFilters,
@@ -12,19 +13,23 @@ use lorebay_core::{
     PersonRequestSource, PersonRequestStatus, PersonRequestWrite, RequestAssignment,
     RevisedPersonRequest, SubmittedPersonRequest, TaskTarget, WaitingRequestFilters,
     WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage, approve_person_request,
-    list_person_requests, list_waiting_requests, read_person_request,
-    read_person_request_in_namespace, reject_person_request, revise_person_request,
+    decode_task_id, list_person_requests, list_waiting_requests, read_person_request,
+    read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
+    read_submitted_person_requests, read_task, reject_person_request, revise_person_request,
     submit_person_requests,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
+use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::{Deserialize, Deserializer, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::knowledge::{
     KNOWLEDGE_BODY_MAX_BYTES, method_refusal, present_nullable_string, present_string,
 };
@@ -34,7 +39,7 @@ use crate::spaces::SpacePath;
 use crate::tasks::TaskSpaceResponse;
 use crate::times::{api_time, optional_time};
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProposalRequest {
@@ -49,6 +54,7 @@ pub(crate) struct ProposalRequest {
     #[schema(nullable = false)]
     path: Option<String>,
     #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<Option<String>>,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
@@ -58,7 +64,7 @@ pub(crate) struct ProposalRequest {
     content: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SubmitRequest {
@@ -91,7 +97,7 @@ pub(crate) struct ListQuery {
     keyword: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RejectRequest {
@@ -99,7 +105,7 @@ pub(crate) struct RejectRequest {
     revision: i64,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[schema(as = KnowledgeProposalDecisionRequest)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
@@ -107,7 +113,7 @@ pub(crate) struct DecisionRequest {
     revision: i64,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReviseRequest {
@@ -116,6 +122,7 @@ pub(crate) struct ReviseRequest {
     #[schema(nullable = false)]
     path: Option<String>,
     #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<Option<String>>,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
@@ -294,7 +301,9 @@ pub(crate) struct RevisedResponse {
     #[serde(flatten)]
     request: PersonRequestResponse,
     proposal_id: String,
-    was_outdated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    was_outdated: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
 }
@@ -602,7 +611,7 @@ impl TryFrom<RevisedPersonRequest> for RevisedResponse {
             request: revised.person_request.try_into()?,
             removed: revised.removed,
             proposal_id: revised.proposal_id,
-            was_outdated: revised.was_outdated,
+            was_outdated: Some(revised.was_outdated),
         })
     }
 }
@@ -800,11 +809,11 @@ pub(crate) async fn read<S: WebApiState>(
         (status = 409, description = "task.not_holder", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -812,25 +821,57 @@ pub(crate) async fn submit<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<SubmitRequest, KNOWLEDGE_BODY_MAX_BYTES>,
 ) -> Result<(StatusCode, Json<SubmittedBatchResponse>), ApiProblem> {
-    let task_id = request.task_id;
-    let contents = request
-        .proposals
-        .into_iter()
-        .map(PersonRequestContent::try_from)
-        .collect::<Result<Vec<_>, _>>()?;
-    let source = match &task_id {
-        Some(task_id) => PersonRequestSource::Task(TaskTarget {
-            path_space: Some(&path.space),
-            task_id: task_id.expose(),
-        }),
-        None => PersonRequestSource::Space(&path.space),
+    let mut request = request;
+    let (space, ids, contents) =
+        prepare_submission(&state, &caller, &path.space, &mut request, key).await?;
+    let call = (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/propose",
+        ids,
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::SubmitPersonRequest,
+        target: CallTarget::Space(&space),
     };
-    let submitted = state
-        .library()
-        .run_write(async |write| submit_person_requests(write, &caller, source, contents).await)
-        .await?;
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
+            .await?;
+    }
+    let source = match &request.task_id {
+        Some(task) => PersonRequestSource::Task(TaskTarget {
+            path_space: Some(&space),
+            task_id: task.expose(),
+        }),
+        None => PersonRequestSource::Space(&space),
+    };
+    let submitted = match write_once(state.library(), call, async |write| {
+        let submitted = submit_person_requests(write, &caller, source, contents).await?;
+        let ids = submitted
+            .iter()
+            .flat_map(|request| &request.proposal_ids)
+            .map(|id| Uuid::parse_str(id).map_err(anyhow::Error::from))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok::<_, ApiProblem>((
+            submitted,
+            RecordedOutcome {
+                status: 201_u16,
+                result_ids: ids,
+            },
+        ))
+    })
+    .await?
+    {
+        Written::First(submitted) => submitted,
+        Written::Repeated(outcome) => {
+            read_submitted_person_requests(state.library(), &caller, &outcome.result_ids).await?
+        }
+    };
     Ok((
         StatusCode::CREATED,
         Json(SubmittedBatchResponse {
@@ -863,11 +904,11 @@ pub(crate) async fn submit<S: WebApiState>(
         (status = 409, description = "request.already_decided", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -875,39 +916,67 @@ pub(crate) async fn revise<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<RequestPath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<ReviseRequest, KNOWLEDGE_BODY_MAX_BYTES>,
 ) -> Result<(StatusCode, Json<RevisedResponse>), ApiProblem> {
-    let changes = if request.path.is_none()
-        && request.name.is_none()
-        && request.summary.is_none()
-        && request.content.is_none()
-    {
-        None
+    let revision = request.clone().try_into()?;
+    let operation = WriteOperation::RevisePersonRequest;
+    let space = if key.is_some() {
+        resolve_write_space(state.library(), &caller, &path.space, operation).await?
     } else {
-        Some(KnowledgeChanges::new(
-            request.path,
-            request.name.into(),
-            request.summary,
-            request.content,
-        )?)
+        path.space.clone()
     };
-    let revised = state
-        .library()
-        .run_write(async |write| {
-            revise_person_request(
-                write,
-                &caller,
-                &path.space,
-                &path.request,
-                PersonRequestRevision {
-                    proposal_id: request.proposal_id.clone(),
-                    changes,
-                },
-            )
-            .await
-        })
-        .await?;
-    Ok((StatusCode::CREATED, Json(revised.try_into()?)))
+    let request_id = if key.is_some() {
+        read_person_request(state.library(), &caller, &space, &path.request)
+            .await?
+            .details
+            .id
+    } else {
+        path.request.clone()
+    };
+    let call = (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions",
+        if key.is_some() {
+            vec![
+                Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+                Uuid::parse_str(&request_id).map_err(anyhow::Error::from)?,
+            ]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation,
+        target: CallTarget::Space(&space),
+    };
+    let response = match write_once(state.library(), call, async |write| {
+        let revised = revise_person_request(write, &caller, &space, &request_id, revision).await?;
+        let outcome = RecordedOutcome {
+            status: 201_u16,
+            result_ids: vec![Uuid::parse_str(&revised.proposal_id).map_err(anyhow::Error::from)?],
+        };
+        Ok::<_, ApiProblem>((revised, outcome))
+    })
+    .await?
+    {
+        Written::First(revised) => revised.try_into()?,
+        Written::Repeated(outcome) => {
+            let id = outcome.result_ids[0].to_string();
+            let (request, _) =
+                read_person_request_by_proposal_id(state.library(), &caller, &id).await?;
+            RevisedResponse {
+                request: request.try_into()?,
+                proposal_id: id,
+                was_outdated: None,
+                removed: Vec::new(),
+            }
+        }
+    };
+    Ok((StatusCode::CREATED, Json(response)))
 }
 
 #[utoipa::path(
@@ -931,10 +1000,10 @@ pub(crate) async fn revise<S: WebApiState>(
         (status = 409, description = "knowledge.path_taken; knowledge.proposal_changed; knowledge.proposal_out_of_date; request.already_decided", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -942,22 +1011,63 @@ pub(crate) async fn approve<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<ProposalPath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<DecisionRequest>,
 ) -> Result<Json<PersonRequestResponse>, ApiProblem> {
-    let approved = state
-        .library()
-        .run_write(async |write| {
-            approve_person_request(
-                write,
+    let space = if key.is_some() {
+        let space = read_space(state.library(), &caller, &path.space).await?;
+        caller.person()?;
+        space.id
+    } else {
+        path.space.clone()
+    };
+    let call = (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve",
+        if key.is_some() {
+            vec![
+                Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+                Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?,
+            ]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::ApprovePersonRequest,
+        target: CallTarget::Space(&space),
+    };
+    let response = match write_once(state.library(), call, async |write| {
+        let request =
+            approve_person_request(write, &caller, &space, &path.proposal, request.revision)
+                .await?;
+        Ok::<_, ApiProblem>((
+            request,
+            RecordedOutcome {
+                status: 200_u16,
+                result_ids: vec![
+                    Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?,
+                ],
+            },
+        ))
+    })
+    .await?
+    {
+        Written::First(request) => request.try_into()?,
+        Written::Repeated(outcome) => {
+            let (request, _) = read_person_request_by_proposal_id(
+                state.library(),
                 &caller,
-                &path.space,
-                &path.proposal,
-                request.revision,
+                &outcome.result_ids[0].to_string(),
             )
-            .await
-        })
-        .await?;
-    Ok(Json(approved.try_into()?))
+            .await?;
+            request.try_into()?
+        }
+    };
+    Ok(Json(response))
 }
 
 #[utoipa::path(
@@ -981,10 +1091,10 @@ pub(crate) async fn approve<S: WebApiState>(
         (status = 409, description = "knowledge.proposal_changed; request.already_decided", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -992,16 +1102,66 @@ pub(crate) async fn decline<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<ProposalPath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<RejectRequest>,
 ) -> Result<Json<DeclinedRequestResponse>, ApiProblem> {
-    let rejection = PersonRequestRejection::new(request.reason, request.revision)?;
-    let declined = state
-        .library()
-        .run_write(async |write| {
-            reject_person_request(write, &caller, &path.space, &path.proposal, rejection).await
-        })
-        .await?;
-    Ok(Json(declined.try_into()?))
+    let rejection = PersonRequestRejection::new(request.reason.clone(), request.revision)?;
+    let space = if key.is_some() {
+        let space = read_space(state.library(), &caller, &path.space).await?;
+        caller.person()?;
+        space.id
+    } else {
+        path.space.clone()
+    };
+    let call = (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline",
+        if key.is_some() {
+            vec![
+                Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+                Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?,
+            ]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::RejectPersonRequest,
+        target: CallTarget::Space(&space),
+    };
+    let response = match write_once(state.library(), call, async |write| {
+        let request =
+            reject_person_request(write, &caller, &space, &path.proposal, rejection).await?;
+        Ok::<_, ApiProblem>((
+            request,
+            RecordedOutcome {
+                status: 200_u16,
+                result_ids: vec![
+                    Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?,
+                ],
+            },
+        ))
+    })
+    .await?
+    {
+        Written::First(request) => request.try_into()?,
+        Written::Repeated(outcome) => {
+            let (request, _) = read_person_request_by_proposal_id(
+                state.library(),
+                &caller,
+                &outcome.result_ids[0].to_string(),
+            )
+            .await?;
+            DeclinedRequestResponse {
+                request: request.try_into()?,
+                removed: Vec::new(),
+            }
+        }
+    };
+    Ok(Json(response))
 }
 
 #[utoipa::path(
@@ -1161,6 +1321,70 @@ impl TryFrom<PersonRequestWrite> for DeclinedRequestResponse {
         Ok(Self {
             request: written.request.try_into()?,
             removed: written.removed,
+        })
+    }
+}
+
+async fn prepare_submission<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    path_space: &str,
+    request: &mut SubmitRequest,
+    key: Option<IdempotencyKey>,
+) -> Result<(String, Vec<Uuid>, Vec<PersonRequestContent>), ApiProblem> {
+    let contents = request
+        .proposals
+        .iter()
+        .cloned()
+        .map(PersonRequestContent::try_from)
+        .collect::<Result<Vec<_>, _>>()?;
+    if contents.is_empty() {
+        return Err(lorebay_core::PersonRequestError::EmptyBatch.into());
+    }
+    let space = if key.is_some() {
+        read_space(state.library(), caller, path_space).await?.id
+    } else {
+        path_space.to_owned()
+    };
+    if key.is_some()
+        && let Some(task) = &request.task_id
+    {
+        let read = read_task(state.library(), caller, &space, task.expose(), None).await?;
+        request.task_id = Some(read.task.task_id);
+    }
+    let mut ids = Vec::new();
+    if key.is_some() {
+        ids.push(Uuid::parse_str(&space).map_err(anyhow::Error::from)?);
+        if let Some(task) = &request.task_id {
+            ids.push(
+                decode_task_id(task.expose())
+                    .ok_or_else(|| anyhow::anyhow!("Invalid task identity"))?,
+            );
+        }
+    }
+    Ok((space, ids, contents))
+}
+
+impl TryFrom<ReviseRequest> for PersonRequestRevision {
+    type Error = ApiProblem;
+    fn try_from(request: ReviseRequest) -> Result<Self, Self::Error> {
+        let changes = if request.path.is_none()
+            && request.name.is_none()
+            && request.summary.is_none()
+            && request.content.is_none()
+        {
+            None
+        } else {
+            Some(KnowledgeChanges::new(
+                request.path,
+                request.name.into(),
+                request.summary,
+                request.content,
+            )?)
+        };
+        Ok(Self {
+            proposal_id: request.proposal_id,
+            changes,
         })
     }
 }

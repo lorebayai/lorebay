@@ -1,3 +1,5 @@
+use crate::helpers as api_helpers;
+use crate::idempotency;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -12,7 +14,8 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::authorization::read_request;
-use crate::helpers::{
+use crate::tasks::helpers as tasks;
+use api_helpers::{
     AuthorizedAgent, DEVICE_A, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_TIMEOUT,
     TEST_USERNAME, agent_path, agents_path, assert_problem, authorize_for, authorize_for_client,
     authorize_for_client_with, call, call_error, call_version, create_password_session_ok,
@@ -20,7 +23,6 @@ use crate::helpers::{
     join_agent_in_space, list_page, list_response, login, named_agent_id, namespace_path,
     namespace_space_path, request, two_people, walk,
 };
-use crate::tasks::helpers as tasks;
 
 #[tokio::test]
 async fn list_agents_returns_own_agents_only() {
@@ -414,8 +416,12 @@ async fn assert_sign_in_cursors(server: &Server, person: &Value, bob: &Value) {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API replay flow includes its successful writes and required refusal boundaries"
+)]
 async fn disconnect_agent_ends_agent_sign_in() {
-    let server = Server::start().await;
+    let server = two_people().await;
     let person = server.tokens().await;
     let people = list_page(&server, &person, &namespace_path("/people"), &[]).await;
     let sponsor_id = people["items"][0]["id"].as_str().unwrap();
@@ -474,14 +480,19 @@ async fn disconnect_agent_ends_agent_sign_in() {
         StatusCode::OK
     );
     assert_reauthorized_agent(&server, &person, &agent, name).await;
+    assert_keyed_agent_writes(&server, &person).await;
     server.stop().await;
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API flow includes malformed identities and caller-kind refusal"
+)]
 async fn disconnect_agent_fails_when_name_is_not_utf8() {
     let server = Server::start().await;
     let person = server.tokens().await;
-    server.authorize_agent("Build agent").await;
+    let agent = server.authorize_agent("Build agent").await;
     let response = server
         .json(
             Method::POST,
@@ -493,6 +504,55 @@ async fn disconnect_agent_fails_when_name_is_not_utf8() {
     assert_agent_not_found(response).await;
     let sp = create_space(&server, &person, "S").await;
     let sid = sp["id"].as_str().unwrap();
+    api_helpers::join_agent_in_space(&server, &person, &agent.tokens, sid, "Build agent").await;
+    let (_, person_key) = idempotency::replay(
+        &server,
+        &person,
+        (Method::POST, &namespace_path("/spaces")),
+        (json!({"name":"Person key"}), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    let mut observed = Vec::new();
+    for id in ["not-a-uuid", "01900000-0000-7000-8000-000000000000"] {
+        let path = format!("{}/disconnect", agent_path(id));
+        let response = idempotency::send(
+            &server,
+            &agent.tokens,
+            (Method::POST, &path, &person_key),
+            json!({"confirm":true}),
+        )
+        .await;
+        let status = response.status();
+        let problem = response.json::<Value>().await.unwrap();
+        observed.push((id, status, problem["code"].clone()));
+    }
+    assert_eq!(
+        observed,
+        [
+            (
+                "not-a-uuid",
+                StatusCode::FORBIDDEN,
+                json!("caller.person_only")
+            ),
+            (
+                "01900000-0000-7000-8000-000000000000",
+                StatusCode::FORBIDDEN,
+                json!("caller.person_only")
+            ),
+        ]
+    );
+    let removal = namespace_path(&format!("/spaces/{sid}/agents/not-a-uuid"));
+    assert_contract_person_required(
+        idempotency::send(
+            &server,
+            &agent.tokens,
+            (Method::DELETE, &removal, &Uuid::now_v7().to_string()),
+            json!({"confirm":true}),
+        )
+        .await,
+    )
+    .await;
     let tok = person["access_token"].as_str();
     for id in ["not-a-uuid", "00000000000000000000000000000001"] {
         let rm = namespace_path(&format!("/spaces/{sid}/agents/{id}"));
@@ -506,7 +566,19 @@ async fn disconnect_agent_fails_when_name_is_not_utf8() {
             assert_agent_not_found(server.json(Method::POST, &ad, sb.clone(), tok).await).await;
             assert_agent_not_found(server.json(Method::POST, &si, b.clone(), tok).await).await;
             assert_agent_not_found(server.json(Method::DELETE, &rm, b, tok).await).await;
-            assert_agent_not_found(server.json(Method::DELETE, &rm, sb, tok).await).await;
+            assert_agent_not_found(server.json(Method::DELETE, &rm, sb.clone(), tok).await).await;
+            for body in [json!({"confirm":c}), sb] {
+                assert_agent_not_found(
+                    idempotency::send(
+                        &server,
+                        &person,
+                        (Method::DELETE, &rm, &Uuid::now_v7().to_string()),
+                        body,
+                    )
+                    .await,
+                )
+                .await;
+            }
         }
     }
     assert_eq!(
@@ -991,6 +1063,10 @@ async fn assert_retained_agent_order(server: &Server, person: &Value) {
     assert_eq!(next["next_cursor"], Value::Null);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API flow includes replay and required refusal boundaries"
+)]
 async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value) {
     let tokens = authorize_for(server, alice, "Alice's worker").await;
     let id = named_agent_id(server, &tokens).await;
@@ -1022,10 +1098,81 @@ async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value)
         .await;
         assert_eq!(denied["exit_code"], 1);
     }
+    let private = create_space(server, alice, "Secret space").await;
+    let (_, key) = idempotency::replay(
+        server,
+        bob,
+        (Method::POST, &namespace_path("/spaces")),
+        (json!({"name":"Bob's space"}), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    for body in [
+        json!({"confirm":true,"sponsor":"alice"}),
+        json!({"confirm":true}),
+    ] {
+        for space in ["missing-private-space", private["slug"].as_str().unwrap()] {
+            let path = namespace_path(&format!(
+                "/spaces/{space}/agents/01900000-0000-7000-8000-000000000000"
+            ));
+            assert_problem(
+                idempotency::send(server, bob, (Method::DELETE, &path, &key), body.clone()).await,
+                StatusCode::NOT_FOUND,
+                "not_found.generic",
+            )
+            .await;
+        }
+    }
     grant_org_admin(server, alice, "alice").await;
     let tokens = authorize_for(server, bob, "Bob's worker").await;
     assert_admin_all_and_privacy(server, alice, bob, &tokens).await;
     let id = named_agent_id(server, &tokens).await;
+    let private = create_space(server, bob, "Sponsored private").await;
+    api_helpers::join_agent_in_space(
+        server,
+        bob,
+        &tokens,
+        private["id"].as_str().unwrap(),
+        "Bob's worker",
+    )
+    .await;
+    let (_, admin_key) = idempotency::replay(
+        server,
+        alice,
+        (Method::POST, &namespace_path("/spaces")),
+        (json!({"name":"Admin key"}), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    for space in ["missing-private-space", private["slug"].as_str().unwrap()] {
+        let path = namespace_path(&format!(
+            "/spaces/{space}/agents/01900000-0000-7000-8000-000000000000"
+        ));
+        assert_problem(
+            idempotency::send(
+                server,
+                alice,
+                (Method::DELETE, &path, &admin_key),
+                json!({"confirm":true,"sponsor":"bob"}),
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
+    let removal = format!(
+        "{}/agents/{id}",
+        namespace_space_path(private["id"].as_str().unwrap())
+    );
+    idempotency::replay(
+        server,
+        alice,
+        (Method::DELETE, &removal),
+        (json!({"confirm":true,"sponsor":"bob"}), None),
+        StatusCode::OK,
+    )
+    .await;
     let path = namespace_path(&format!("/agents/{id}/disconnect"));
     for _ in 0..2 {
         let answer = server
@@ -1273,8 +1420,30 @@ async fn seed_daemon_retention_sign_ins(
         .unwrap()
         .to_owned();
     let replay_key = Uuid::now_v7().to_string();
+    assert_problem(
+        disconnect_with_key(server, person, &Uuid::now_v7().to_string(), &replay_key).await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     let dc_exp = disconnect_with_key(server, person, &sid_exp, &replay_key).await;
     assert_eq!(dc_exp.status(), StatusCode::OK);
+    assert_problem(
+        idempotency::send(
+            server,
+            person,
+            (
+                Method::POST,
+                &namespace_path(&format!("/sign-ins/{sid_exp}/disconnect")),
+                &replay_key,
+            ),
+            json!({"confirm":false}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "idempotency.key_reused",
+    )
+    .await;
     let dc_yng = revoke(server, "RetYounger", person["access_token"].as_str()).await;
     assert_eq!(dc_yng.status(), StatusCode::OK);
     server
@@ -1420,6 +1589,19 @@ async fn assert_post_sweep_retention_api(
     );
     let replayed = disconnect_with_key(server, person, sid_exp, replay_key).await;
     assert_eq!(replayed.status(), StatusCode::OK);
+    assert_eq!(
+        server
+            .log_out(person["access_token"].as_str())
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_problem(
+        disconnect_with_key(server, person, sid_exp, replay_key).await,
+        StatusCode::UNAUTHORIZED,
+        "cli_sign_in.ended",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -3061,7 +3243,16 @@ async fn agent_write_limit_shares_across_sign_ins_and_channels() {
     let arguments = json!({"task_id":id,"headline":"Recorded once","idempotency_key":"0f3b1c52-7a44-4d19-9d3e-2f6a0c1b8e01"});
     let recorded = call(&server, &first, "add_checkpoint", arguments.clone()).await;
     // The initial join and task creation each count once; consent for the second sign-in does not.
-    for index in 0..57 {
+    let path = format!("{}/tasks/{id}/checkpoints", namespace_space_path("team"));
+    let (http_recorded, http_key) = idempotency::replay(
+        &server,
+        &first,
+        (Method::POST, &path),
+        (json!({"headline":"HTTP recorded"}), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    for index in 0..56 {
         if index % 2 == 0 {
             tasks::append(&server, &second, &task, &format!("Checkpoint {index}")).await;
         } else {
@@ -3074,7 +3265,14 @@ async fn agent_write_limit_shares_across_sign_ins_and_channels() {
             .await;
         }
     }
-    let response = tasks::checkpoint_request(&server, &second, "team", id, "Refused").await;
+    let refused_key = uuid::Uuid::now_v7().to_string();
+    let response = idempotency::send(
+        &server,
+        &second,
+        (Method::POST, &path, &refused_key),
+        json!({"headline":"Refused"}),
+    )
+    .await;
     let retry: u64 = response
         .headers()
         .get("retry-after")
@@ -3122,6 +3320,15 @@ async fn agent_write_limit_shares_across_sign_ins_and_channels() {
         call(&server, &second, "add_checkpoint", arguments).await,
         recorded
     );
+    let http_repeat = idempotency::send(
+        &server,
+        &first,
+        (Method::POST, &path, &http_key),
+        json!({"headline":"HTTP recorded"}),
+    )
+    .await;
+    assert_eq!(http_repeat.status(), StatusCode::CREATED);
+    assert_eq!(http_repeat.json::<Value>().await.unwrap(), http_recorded);
     let outline = call(
         &server,
         &first,
@@ -3164,6 +3371,22 @@ async fn agent_write_limit_shares_across_sign_ins_and_channels() {
     )
     .await;
     assert_eq!(list["items"].as_array().unwrap().len(), 3);
+    server
+        .expire_oauth_credential("rate_limit", "expires_at")
+        .await;
+    server
+        .expire_oauth_credential("rate_limit", "window_started_at")
+        .await;
+    let directory = server.stop().await;
+    let server = Server::restart(directory).await;
+    let accepted = idempotency::send(
+        &server,
+        &second,
+        (Method::POST, &path, &refused_key),
+        json!({"headline":"Free after refusal"}),
+    )
+    .await;
+    assert_eq!(accepted.status(), StatusCode::CREATED);
     server.stop().await;
 }
 
@@ -3204,4 +3427,278 @@ async fn agent_write_limit_shares_across_postgres_replicas() {
     tasks::create(&peer, &other, "team", "Other task").await;
     peer.stop().await;
     primary.stop().await;
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API replay flow includes its successful writes and required refusal boundaries"
+)]
+async fn assert_keyed_agent_writes(server: &Server, person: &Value) {
+    let bob = server
+        .create_session(
+            "127.0.0.1",
+            Some(DEVICE_A),
+            None,
+            api_helpers::password_session("bob", TEST_PASSWORD),
+        )
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    let tokens = authorize_for(server, person, "Replay worker").await;
+    let agent = named_agent_id(server, &tokens).await;
+    let second = authorize_for(server, person, "Removal worker").await;
+    let second_id = named_agent_id(server, &second).await;
+    for (name, action, scoped) in [
+        ("Replay approval", "ok", true),
+        ("Replay decline", "decline", true),
+        ("Unscoped replay decline", "decline", false),
+    ] {
+        let response = request(
+            server,
+            person,
+            Method::POST,
+            &namespace_path("/spaces"),
+            json!({"name":name,"agent_ok":true}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let space = response.json::<Value>().await.unwrap();
+        let prompt = list_page(
+            server,
+            person,
+            &format!(
+                "{}/join-prompt?tool=other",
+                namespace_space_path(space["id"].as_str().unwrap())
+            ),
+            &[],
+        )
+        .await;
+        let pending = call(
+            server,
+            &tokens,
+            "join_space",
+            json!({"name":"Replay worker","code":prompt["join_code"]}),
+        )
+        .await;
+        assert_eq!(pending["join"], "pending");
+        let reference = if action == "decline" {
+            "Replay worker"
+        } else {
+            &agent
+        };
+        let path = format!("{}/{reference}/{action}", agents_path());
+        let members = format!(
+            "{}/members",
+            namespace_space_path(space["id"].as_str().unwrap())
+        );
+        assert_eq!(
+            request(
+                server,
+                person,
+                Method::POST,
+                &members,
+                json!({"person":"bob","role":"contributor"})
+            )
+            .await
+            .status(),
+            StatusCode::CREATED
+        );
+        let body = if scoped {
+            json!({"space":space["id"]})
+        } else {
+            json!({})
+        };
+        let key = Uuid::now_v7().to_string();
+        let refused =
+            idempotency::send(server, &bob, (Method::POST, &path, &key), body.clone()).await;
+        // A non-approver cannot resolve a pending decision; no successful outcome is recorded.
+        let (status, code) = if action == "decline" && scoped {
+            (StatusCode::FORBIDDEN, "access.role_not_allowed")
+        } else {
+            (StatusCode::NOT_FOUND, "not_found.generic")
+        };
+        assert_problem(refused, status, code).await;
+        assert_eq!(
+            request(
+                server,
+                person,
+                Method::PATCH,
+                &format!("{members}/bob"),
+                json!({"role":"admin"})
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+        let response =
+            idempotency::send(server, &bob, (Method::POST, &path, &key), body.clone()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let first = response.json::<Value>().await.unwrap();
+        let repeated =
+            idempotency::send(server, &bob, (Method::POST, &path, &key), body.clone()).await;
+        assert_eq!(repeated.status(), StatusCode::OK);
+        assert_eq!(repeated.json::<Value>().await.unwrap(), first);
+        let changed_path = if action == "ok" {
+            format!("{}/{agent}/decline", agents_path())
+        } else {
+            path.clone()
+        };
+        let changed = if action == "ok" || !scoped {
+            json!({"space":space["id"]})
+        } else {
+            json!({})
+        };
+        assert_problem(
+            idempotency::send(server, &bob, (Method::POST, &changed_path, &key), changed).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "idempotency.key_reused",
+        )
+        .await;
+        if action == "decline" {
+            let id_path = format!("{}/{agent}/decline", agents_path());
+            let response = idempotency::send(
+                server,
+                &bob,
+                (Method::POST, &id_path, &key),
+                if scoped {
+                    json!({"space":space["slug"]})
+                } else {
+                    json!({})
+                },
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.json::<Value>().await.unwrap(), first);
+            let response = idempotency::send(
+                server,
+                &bob,
+                (Method::POST, &id_path, &uuid::Uuid::now_v7().to_string()),
+                json!({"space":space["id"]}),
+            )
+            .await;
+            assert_problem(response, StatusCode::CONFLICT, "agent.not_waiting").await;
+        }
+        assert_eq!(
+            request(
+                server,
+                person,
+                Method::PATCH,
+                &format!("{members}/bob"),
+                json!({"role":"contributor"})
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+        let refused = idempotency::send(server, &bob, (Method::POST, &path, &key), body).await;
+        let (status, code) = if action == "decline" && scoped {
+            (StatusCode::FORBIDDEN, "access.role_not_allowed")
+        } else {
+            (StatusCode::NOT_FOUND, "not_found.generic")
+        };
+        assert_problem(refused, status, code).await;
+    }
+    let path = format!("{}/{agent}/disconnect", agents_path());
+    let free_key = Uuid::now_v7().to_string();
+    assert_problem(
+        idempotency::send(
+            server,
+            person,
+            (
+                Method::POST,
+                &format!("{}/{}/disconnect", agents_path(), Uuid::now_v7()),
+                &free_key,
+            ),
+            json!({"confirm":true}),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_eq!(
+        idempotency::send(
+            server,
+            person,
+            (Method::POST, &path, &free_key),
+            json!({"confirm":true})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let disconnect_path = path.clone();
+    let (_, disconnect_key) = idempotency::replay(
+        server,
+        person,
+        (Method::POST, &path),
+        (json!({"confirm":true}), Some(json!({"confirm":false}))),
+        StatusCode::OK,
+    )
+    .await;
+    let spaces = list_page(server, person, &namespace_path("/spaces"), &[]).await;
+    let space = spaces["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|space| space["name"].as_str().unwrap().starts_with("Agent setup "))
+        .unwrap();
+    let path = format!(
+        "{}/agents/{second_id}",
+        namespace_space_path(space["id"].as_str().unwrap())
+    );
+    idempotency::replay(
+        server,
+        person,
+        (Method::DELETE, &path),
+        (json!({"confirm":false}), Some(json!({"confirm":true}))),
+        StatusCode::OK,
+    )
+    .await;
+    let key = uuid::Uuid::now_v7().to_string();
+    assert_eq!(
+        idempotency::send(
+            server,
+            person,
+            (Method::DELETE, &path, &key),
+            json!({"confirm":true})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let response = idempotency::send(
+        server,
+        person,
+        (Method::DELETE, &path, &key),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = response.json::<Value>().await.unwrap();
+    assert_eq!(response["outcome"], "done");
+    assert_eq!(
+        response["effects"],
+        json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0})
+    );
+    assert_eq!(
+        server
+            .log_out(person["access_token"].as_str())
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_problem(
+        idempotency::send(
+            server,
+            person,
+            (Method::POST, &disconnect_path, &disconnect_key),
+            json!({"confirm":true}),
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+        "cli_sign_in.ended",
+    )
+    .await;
 }

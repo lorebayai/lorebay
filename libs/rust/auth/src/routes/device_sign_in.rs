@@ -1,8 +1,8 @@
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, Request, State};
+use axum::extract::{FromRequestParts, Path, Request, State};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use lorebay_http::{ApiTime, ClientIp};
+use lorebay_http::{ApiTime, ClientIp, IdempotencyKey};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::{Clock, Secret};
 use serde::{Deserialize, Serialize};
@@ -93,13 +93,14 @@ pub(crate) async fn read(
         (status = 404, description = "not_found.generic for an unknown, expired or already decided request or an unavailable namespace", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed for an empty namespace, a missing namespace when confirming with several active namespaces, or malformed idempotency headers", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed for an empty namespace, a missing namespace when confirming with several active namespaces, or malformed idempotency headers; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "sign_in.locked. retry_at gives the time verification can be retried.", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))
         ),
         (status = 500, description = "server.internal", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = Object, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = Object, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     ),
     extensions(("x-internal" = json!(true))),
 )]
@@ -110,6 +111,11 @@ pub(crate) async fn decide(
     path: Result<Path<Secret<String>>, PathRejection>,
     request: Request,
 ) -> Result<Response, AuthProblem> {
+    let (mut parts, body) = request.into_parts();
+    let key = Option::<IdempotencyKey>::from_request_parts(&mut parts, &state)
+        .await
+        .unwrap_or_else(|never| match never {});
+    let request = Request::from_parts(parts, body);
     let Path(user_code) = path.map_err(|_| not_found_problem())?;
     let input: DeviceDecisionRequest = read_json(request, &state).await?;
     if let Some(namespace) = &input.namespace {
@@ -121,7 +127,6 @@ pub(crate) async fn decide(
     };
     device_sign_in::decide_device_request(
         &state,
-        &state.database,
         caller.account_id,
         DeviceVerification::builder()
             .user_code(user_code)
@@ -129,6 +134,7 @@ pub(crate) async fn decide(
             .namespace(input.namespace)
             .build(),
         decision,
+        key,
     )
     .await
     .map_err(|error| device_problem(state.clock.as_ref(), error))?;

@@ -1,13 +1,16 @@
+use crate::helpers as api_helpers;
+use crate::idempotency;
+use crate::tasks::helpers as task_helpers;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::helpers::{
+use api_helpers::{
     Server, TEST_PASSWORD, assert_invalid_cursor_times, assert_problem, authorize_for,
     create_space, knowledge_key, list_page, list_response, login, millis, namespace_space_path,
     request, request_key, task_key,
 };
-use crate::tasks::helpers::{create as create_task, space_member, tasks_path};
+use task_helpers::{create as create_task, space_member, tasks_path};
 
 use helpers::*;
 
@@ -55,6 +58,7 @@ async fn submit_person_request_returns_pending_person_request_with_key() {
         list_page(&server, &owner, &knowledge_path(), &[]).await["items"],
         json!([])
     );
+    assert_keyed_request_writes(&server, &owner).await;
 }
 
 #[tokio::test]
@@ -154,7 +158,35 @@ async fn submit_person_request_fails_when_person_is_viewer() {
     let bob = login(&server, "bob").await;
     let agent = authorize_for(&server, &bob, "Viewer").await;
     let task = create_task(&server, &agent, "team", "Existing task").await;
+    let (_, key) = idempotency::replay(
+        &server,
+        &bob,
+        (Method::POST, &tasks_path()),
+        (json!({"title":"Prior key","planned":true}), None),
+        StatusCode::CREATED,
+    )
+    .await;
     space_member(&server, &owner, Method::PATCH, "viewer").await;
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for (path, body) in [
+        (submit_path(), batch(creation("Denied"))),
+        (
+            format!("{}/R-999/revisions", requests_path()),
+            json!({"proposal_id":"01900000-0000-7000-8000-000000000000","summary":"Revised"}),
+        ),
+    ] {
+        let response = idempotency::send(&server, &bob, (Method::POST, &path, &key), body).await;
+        let status = response.status();
+        let problem = response.json::<Value>().await.unwrap();
+        observed.push((path.clone(), status, problem["code"].clone()));
+        expected.push((
+            path,
+            StatusCode::FORBIDDEN,
+            json!("access.role_not_allowed"),
+        ));
+    }
+    assert_eq!(observed, expected);
     for (caller, body) in [
         (&bob, creation("Denied")),
         (&agent, with_task(creation("Denied"), &task)),
@@ -178,9 +210,43 @@ async fn submit_person_request_fails_when_person_is_viewer() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API scenario keeps keyed refusal ordering beside its existing unkeyed flow"
+)]
 async fn submit_person_request_fails_when_change_carries_no_field() {
     let (server, owner) = setup().await;
     seed(&server, &owner, "Guide").await;
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for (suffix, body) in [
+        (
+            "/knowledge/propose",
+            json!({"proposals":[{"action":"create","path":"", "summary":"Summary","content":"Body"}]}),
+        ),
+        (
+            "/requests/R-999/revisions",
+            json!({"proposal_id":"01900000-0000-7000-8000-000000000000","summary":""}),
+        ),
+    ] {
+        let path = format!("{}{suffix}", namespace_space_path("missing"));
+        let response = idempotency::send(
+            &server,
+            &owner,
+            (Method::POST, &path, &uuid::Uuid::now_v7().to_string()),
+            body,
+        )
+        .await;
+        let status = response.status();
+        let problem = response.json::<Value>().await.unwrap();
+        observed.push((path.clone(), status, problem["code"].clone()));
+        expected.push((
+            path,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!("validation.failed"),
+        ));
+    }
+    assert_eq!(observed, expected);
     for body in [
         json!({"action":"change","target_key":knowledge_key(1)}),
         json!({"action":"change","target_path":"Guide","target_key":knowledge_key(1),"content":"New"}),
@@ -602,11 +668,73 @@ async fn pending_create_reserves_name_until_declined() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API scenario keeps keyed refusal ordering beside its existing unkeyed flow"
+)]
 async fn approve_person_request_creates_entry_that_agents_can_read() {
     let (server, owner) = setup().await;
+    for action in ["approve", "decline"] {
+        let path = format!(
+            "{}/knowledge/proposals/not-a-uuid/{action}",
+            namespace_space_path("team")
+        );
+        assert_problem(
+            idempotency::send(
+                &server,
+                &owner,
+                (Method::POST, &path, &uuid::Uuid::now_v7().to_string()),
+                if action == "approve" {
+                    json!({"revision":1})
+                } else {
+                    json!({"reason":"Invalid proposal", "revision":1})
+                },
+            )
+            .await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
     space_member(&server, &owner, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
     let agent = authorize_for(&server, &bob, "Reader").await;
+    let mut observed = Vec::new();
+    for action in ["approve", "decline"] {
+        let path = format!(
+            "{}/knowledge/proposals/not-a-uuid/{action}",
+            namespace_space_path("team")
+        );
+        let response = idempotency::send(
+            &server,
+            &agent,
+            (Method::POST, &path, &uuid::Uuid::now_v7().to_string()),
+            if action == "approve" {
+                json!({"revision":1})
+            } else {
+                json!({"revision":1,"reason":"Declined"})
+            },
+        )
+        .await;
+        let status = response.status();
+        let problem = response.json::<Value>().await.unwrap();
+        observed.push((action, status, problem["code"].clone()));
+    }
+    assert_eq!(
+        observed,
+        [
+            (
+                "approve",
+                StatusCode::FORBIDDEN,
+                json!("caller.person_only")
+            ),
+            (
+                "decline",
+                StatusCode::FORBIDDEN,
+                json!("caller.person_only")
+            ),
+        ]
+    );
     let proposed = submit(&server, &bob, creation("Guide")).await;
     let approved = approve(&server, &owner, proposed["key"].as_str().unwrap()).await;
     assert_eq!(approved["proposals"][0]["status"], "approved");
@@ -1269,4 +1397,109 @@ async fn approve_person_request_deletes_entry_when_action_is_delete() {
         list_page(&server, &owner, &knowledge_path(), &[]).await["items"],
         json!([])
     );
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API replay flow includes its successful writes and required refusal boundaries"
+)]
+async fn assert_keyed_request_writes(server: &Server, owner: &Value) {
+    let proposals = json!({"proposals":[creation("Keyed proposal"), creation("Keyed second")]});
+    let (batch, _) = idempotency::replay(
+        server,
+        owner,
+        (Method::POST, &submit_path()),
+        (proposals, Some(json!({"proposals":[creation("Changed")]}))),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(batch["requests"].as_array().unwrap().len(), 2);
+    let first = &batch["requests"][0];
+    let proposal = first["proposal_ids"][0].as_str().unwrap();
+    let revisions = format!(
+        "{}/{}/revisions",
+        requests_path(),
+        first["id"].as_str().unwrap()
+    );
+    idempotency::replay(
+        server,
+        owner,
+        (Method::POST, &revisions),
+        (
+            json!({"proposal_id":proposal,"summary":"Revised"}),
+            Some(json!({"proposal_id":proposal,"summary":"Revised","name":null})),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    let path = format!(
+        "{}/knowledge/proposals/{proposal}/approve",
+        namespace_space_path("team")
+    );
+    idempotency::replay(
+        server,
+        owner,
+        (Method::POST, &path),
+        (json!({"revision":2}), Some(json!({"revision":1}))),
+        StatusCode::OK,
+    )
+    .await;
+    let second = batch["requests"][1]["proposal_ids"][0].as_str().unwrap();
+    let path = format!(
+        "{}/knowledge/proposals/{second}/decline",
+        namespace_space_path("team")
+    );
+    idempotency::replay(
+        server,
+        owner,
+        (Method::POST, &path),
+        (
+            json!({"revision":1,"reason":"Declined"}),
+            Some(json!({"revision":1,"reason":"Different"})),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    let free = uuid::Uuid::now_v7().to_string();
+    assert_problem(
+        idempotency::send(
+            server,
+            owner,
+            (Method::POST, &submit_path(), &free),
+            json!({"proposals":[{"action":"delete","target_key":"K-999"}]}),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_eq!(
+        idempotency::send(
+            server,
+            owner,
+            (Method::POST, &submit_path(), &free),
+            json!({"proposals":[creation("After refused proposal")]})
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    space_member(server, owner, Method::POST, "contributor").await;
+    let bob = login(server, "bob").await;
+    let body = json!({"proposals":[creation("Contributor keyed proposal")]});
+    let (_, key) = idempotency::replay(
+        server,
+        &bob,
+        (Method::POST, &submit_path()),
+        (body.clone(), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    space_member(server, owner, Method::PATCH, "viewer").await;
+    assert_problem(
+        idempotency::send(server, &bob, (Method::POST, &submit_path(), &key), body).await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
 }

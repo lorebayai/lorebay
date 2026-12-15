@@ -11,6 +11,7 @@ mod caller;
 mod error;
 mod extract;
 mod files;
+mod idempotency;
 mod knowledge;
 mod namespaces;
 mod openapi;

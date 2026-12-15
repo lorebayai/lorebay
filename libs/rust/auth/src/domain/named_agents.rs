@@ -1369,6 +1369,16 @@ pub async fn disconnect_agent_for_sponsor(
     confirm: bool,
     sponsor: Option<&str>,
 ) -> Result<AgentControl, NamedAgentError> {
+    disconnect_agent_keyed(state, caller, id, (confirm, sponsor), None).await
+}
+
+pub(crate) async fn disconnect_agent_keyed(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    id: &str,
+    (confirm, sponsor): (bool, Option<&str>),
+    keyed: Option<&KeyedWrite>,
+) -> Result<AgentControl, NamedAgentError> {
     run_control(
         state,
         caller,
@@ -1376,6 +1386,7 @@ pub async fn disconnect_agent_for_sponsor(
             .id(id)
             .mode(ControlMode::from_confirm(confirm))
             .subject(ControlSubject::Agent(sponsor))
+            .keyed(keyed)
             .build(),
     )
     .await
@@ -2513,10 +2524,10 @@ async fn try_run_control(
                 .await??;
             if let Some(outcome) = recorded {
                 return replay_control_connection(
+                    state,
                     write,
                     (caller, current_caller),
-                    spec.id,
-                    spec.mode,
+                    spec,
                     outcome,
                 )
                 .await;
@@ -2562,7 +2573,7 @@ async fn execute_control_write(
         }
     }
     .map_err(RoleRefreshStep::Failed)?;
-    record_control_outcome(write.transaction(), run, &control)
+    record_control_outcome(write.transaction(), run, &control, spec.subject)
         .await
         .map_err(RoleRefreshStep::Failed)?;
     Ok(control)
@@ -2588,15 +2599,23 @@ async fn record_control_outcome(
     transaction: &DatabaseTransaction,
     run: Option<FreshRun>,
     control: &AgentControl,
+    subject: ControlSubject<'_>,
 ) -> Result<(), NamedAgentError> {
     let Some(run) = run else {
         return Ok(());
     };
-    let result_ids = control
-        .agents
-        .iter()
-        .map(|agent| require_stored_id(&agent.id))
-        .collect::<Result<Vec<_>, _>>()?;
+    let result_ids = match subject {
+        ControlSubject::SignIn => control
+            .agents
+            .iter()
+            .map(|agent| require_stored_id(&agent.id))
+            .collect::<Result<Vec<_>, _>>()?,
+        ControlSubject::Agent(_) => control
+            .connections
+            .iter()
+            .map(|id| require_stored_id(id))
+            .collect::<Result<Vec<_>, _>>()?,
+    };
     run.record(
         transaction,
         &RecordedOutcome {
@@ -2609,12 +2628,17 @@ async fn record_control_outcome(
 }
 
 async fn replay_control_connection(
+    state: &AuthState,
     write: &mut lorebay_core::Write<'_>,
     (caller, current_caller): (&VerifiedCaller, &Caller),
-    id: &str,
-    mode: ControlMode,
+    spec: ControlSpec<'_>,
     outcome: RecordedOutcome,
 ) -> Result<AgentControl, RoleRefreshStep> {
+    if let ControlSubject::Agent(_) = spec.subject {
+        return replay_control_agent(state, write, (caller, current_caller), spec, outcome).await;
+    }
+    let id = spec.id;
+    let mode = spec.mode;
     let person = caller
         .person()
         .map_err(|_| NamedAgentError::SponsorRequired)?;
@@ -3134,4 +3158,48 @@ async fn end_exclusive_connections(
             .await?;
     }
     Ok(())
+}
+
+async fn replay_control_agent(
+    state: &AuthState,
+    write: &mut Write<'_>,
+    callers: (&VerifiedCaller, &Caller),
+    spec: ControlSpec<'_>,
+    outcome: RecordedOutcome,
+) -> Result<AgentControl, RoleRefreshStep> {
+    let (_, sponsor, _) = locked_control_rows(state, write, callers, spec.id, spec.subject).await?;
+    let caller = callers.1;
+    let named = AgentRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .in_sponsor(
+            require_stored_id(&caller.tenant_id)?,
+            require_stored_id(&sponsor)?,
+        )
+        .await?;
+    let agent = named
+        .iter()
+        .find(|row| row.id.to_string() == spec.id)
+        .ok_or(NamedAgentError::NotFound)?;
+    let effects = lorebay_core::preview_agent_departure(
+        write.transaction(),
+        &caller.tenant_id,
+        &lorebay_core::AgentDepartureInput::builder()
+            .agent_id(spec.id)
+            .space_id(None)
+            .cause("agent_disconnected")
+            .membership(lorebay_core::AgentMembershipEffect::Remove)
+            .actor_id(Some(caller.person_id.clone()))
+            .now(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)
+            .build(),
+    )
+    .await
+    .map_err(NamedAgentError::from)?;
+    write.finish_without_record();
+    Ok(AgentControl {
+        outcome: spec.mode.outcome().into(),
+        agents: vec![identity(agent)],
+        connections: outcome.result_ids.iter().map(ToString::to_string).collect(),
+        effects: Some(effects),
+    })
 }

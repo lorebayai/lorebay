@@ -1,10 +1,12 @@
+use crate::helpers as api_helpers;
+use crate::idempotency;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, TimeDelta, Utc};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::helpers::{
+use api_helpers::{
     REDIRECT_URI, Server, assert_problem, authorize_for_client, create_space,
     create_space_with_slug, list_page, list_response, login, namespace_path, namespace_space_path,
     request, two_people, walk,
@@ -420,6 +422,10 @@ async fn read_space_fails_when_caller_is_not_in_space() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one API replay flow includes its successful writes and required refusal boundaries"
+)]
 async fn change_space_updates_name_and_about_when_caller_is_owner() {
     let server = Server::start().await;
     let person = server.tokens().await;
@@ -461,6 +467,71 @@ async fn change_space_updates_name_and_about_when_caller_is_owner() {
         list_page(&server, &person, &namespace_path("/spaces"), &[]).await["items"],
         json!([expected])
     );
+    let (_, _) = idempotency::replay(
+        &server,
+        &person,
+        (Method::POST, &namespace_path("/spaces")),
+        (
+            json!({"name":"Keyed space", "slug":"keyed"}),
+            Some(json!({"name":"Different"})),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    let path = namespace_space_path("keyed");
+    let (renamed, rename_key) = idempotency::replay(
+        &server,
+        &person,
+        (Method::PATCH, &path),
+        (
+            json!({"name":"Keyed rename", "slug":"keyed-renamed"}),
+            Some(json!({"name":"Different"})),
+        ),
+        StatusCode::OK,
+    )
+    .await;
+    let response = idempotency::send(
+        &server,
+        &person,
+        (
+            Method::PATCH,
+            &namespace_space_path("keyed-renamed"),
+            &rename_key,
+        ),
+        json!({"name":"Keyed rename", "slug":"keyed-renamed"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.json::<Value>().await.unwrap(), renamed);
+    idempotency::replay(
+        &server,
+        &person,
+        (Method::POST, &format!("{path}/rotate-join-code")),
+        (Value::Null, None),
+        StatusCode::OK,
+    )
+    .await;
+    let free = Uuid::now_v7().to_string();
+    assert_problem(
+        idempotency::send(
+            &server,
+            &person,
+            (Method::POST, &namespace_path("/spaces"), &free),
+            json!({"name":"Taken", "slug":"keyed-renamed"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "space.slug_taken",
+    )
+    .await;
+    let accepted = idempotency::send(
+        &server,
+        &person,
+        (Method::POST, &namespace_path("/spaces"), &free),
+        json!({"name":"After refusal", "slug":"key-free"}),
+    )
+    .await;
+    assert_eq!(accepted.status(), StatusCode::CREATED);
     server.stop().await;
 }
 

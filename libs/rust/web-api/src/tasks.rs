@@ -8,18 +8,23 @@ use lorebay_core::{
     LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, PageOptions, SpaceIdentity, TaskChanges,
     TaskFilters, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskInclude, TaskKeyword,
     TaskRead, TaskResult, TaskResultVersion, TaskState, TaskSummary, TaskTarget, TaskTextError,
-    TaskTitle, TaskWrite, add_checkpoint, change_task, claim_task, create_task,
-    list_namespace_tasks, list_task_groups, plan_task, read_outline, read_task,
+    TaskTitle, TaskWrite, add_checkpoint, change_task, claim_task, create_task, decode_task_id,
+    encode_task_id, list_namespace_tasks, list_task_groups, plan_task, read_checkpoint,
+    read_outline, read_task, read_task_by_id,
 };
+use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::{ApiTime, Page, PageQuery, malformed};
+use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::{Deserialize, Deserializer, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::pagination::{api_page, page_options};
 use crate::problems::{ApiProblem, text_problem};
 use crate::spaces::{AgentIdentityResponse, SpacePath};
@@ -35,7 +40,7 @@ pub(crate) struct NamespaceTaskSummaryResponse {
     summary: TaskSummaryResponse,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateTaskRequest {
@@ -44,7 +49,7 @@ pub(crate) struct CreateTaskRequest {
     planned: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AddCheckpointRequest {
@@ -57,7 +62,7 @@ pub(crate) struct AddCheckpointRequest {
     steps: Option<CheckpointStepsRequest>,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckpointStepsRequest {
@@ -79,7 +84,7 @@ pub(crate) struct LatestCheckpointResponse {
     at: ApiTime,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ChangeTaskRequest {
@@ -92,7 +97,7 @@ pub(crate) struct ChangeTaskRequest {
     result_version: Option<i64>,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FinishTaskRequest {
@@ -106,7 +111,7 @@ pub(crate) struct FinishTaskRequest {
     result_version: Option<i64>,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CancelTaskRequest {
@@ -466,6 +471,7 @@ impl TryFrom<FinishTaskRequest> for TaskChanges {
             .result_version(request.result_version)
             .build();
         changes.validate()?;
+        lorebay_core::validate_reason_characters(changes.state_reason.as_deref())?;
         Ok(changes)
     }
 }
@@ -484,6 +490,7 @@ impl TryFrom<CancelTaskRequest> for TaskChanges {
             .result(None::<TaskResult>)
             .build();
         changes.validate()?;
+        lorebay_core::validate_reason_characters(changes.state_reason.as_deref())?;
         Ok(changes)
     }
 }
@@ -857,11 +864,11 @@ pub(crate) async fn list<S: WebApiState>(
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -869,20 +876,65 @@ pub(crate) async fn create<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<CreateTaskRequest>,
 ) -> Result<(StatusCode, Json<CreatedTaskResponse>), ApiProblem> {
-    let planned = request.planned;
-    let title = request.try_into()?;
-    let task = state
-        .library()
-        .run_write(async |write| {
-            if planned {
-                plan_task(write, &caller, &path.space, title).await
-            } else {
-                create_task(write, &caller, &path.space, title).await
+    let (planned, title) = (request.planned, request.clone().try_into()?);
+    if !planned {
+        caller.agent()?;
+    }
+    let operation = if planned {
+        WriteOperation::CreateTask
+    } else {
+        WriteOperation::StartTask
+    };
+    let space = if key.is_some() {
+        resolve_write_space(state.library(), &caller, &path.space, operation).await?
+    } else {
+        path.space.clone()
+    };
+    let call = (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks",
+        if key.is_some() {
+            vec![Uuid::parse_str(&space).map_err(anyhow::Error::from)?]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation,
+        target: CallTarget::Space(&space),
+    };
+    let task = match write_once(state.library(), call, async |write| {
+        let task = if planned {
+            plan_task(write, &caller, &space, title).await?
+        } else {
+            create_task(write, &caller, &space, title).await?
+        };
+        let outcome = RecordedOutcome {
+            status: 201_u16,
+            result_ids: vec![task_record(task.task_id.expose())?],
+        };
+        Ok::<_, ApiProblem>((task, outcome))
+    })
+    .await?
+    {
+        Written::First(task) => task,
+        Written::Repeated(outcome) => {
+            let id = encode_task_id(outcome.result_ids[0]);
+            let read = read_task_by_id(state.library(), &caller, &id, None).await?;
+            CreatedTask {
+                task_title: read.task.title,
+                key: read.task.key,
+                task_id: read.task.task_id,
+                removed: Vec::new(),
             }
-        })
-        .await?;
+        }
+    };
     Ok((StatusCode::CREATED, Json(task.into())))
 }
 
@@ -952,11 +1004,11 @@ pub(crate) async fn read<S: WebApiState>(
         (status = 409, description = "task.not_holder; task.result_changed; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -964,17 +1016,53 @@ pub(crate) async fn change<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<ChangeTaskRequest>,
 ) -> Result<Json<TaskWriteResponse>, ApiProblem> {
-    let changes = request.try_into()?;
-    let target = TaskTarget {
-        path_space: Some(&path.space),
-        task_id: path.task.expose(),
+    let changes = request.clone().try_into()?;
+    let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
+    let call = (
+        "PATCH",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}",
+        ids,
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::ChangeTask,
+        target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    let task = state
-        .library()
-        .run_write(async |write| change_task(write, &caller, target, changes).await)
-        .await?;
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
+            .await?;
+    }
+    let target = TaskTarget {
+        path_space: Some(&space),
+        task_id: &task_id,
+    };
+    let written = write_once(state.library(), call, async |write| {
+        let task = change_task(write, &caller, target, changes).await?;
+        let outcome = RecordedOutcome {
+            status: 200_u16,
+            result_ids: vec![task_record(task.read.task.task_id.expose())?],
+        };
+        Ok::<_, ApiProblem>((task, outcome))
+    })
+    .await?;
+    let task = match written {
+        Written::First(task) => task,
+        Written::Repeated(outcome) => TaskWrite {
+            read: read_task_by_id(
+                state.library(),
+                &caller,
+                &encode_task_id(outcome.result_ids[0]),
+                None,
+            )
+            .await?,
+            removed: Vec::new(),
+        },
+    };
     Ok(Json(task.try_into()?))
 }
 
@@ -995,11 +1083,11 @@ pub(crate) async fn change<S: WebApiState>(
         (status = 403, description = "access.role_not_allowed; task.agent_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "task.held; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -1007,15 +1095,54 @@ pub(crate) async fn claim<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
+    key: Option<IdempotencyKey>,
 ) -> Result<Json<TaskResponse>, ApiProblem> {
-    let target = TaskTarget {
-        path_space: Some(&path.space),
-        task_id: path.task.expose(),
+    caller.agent()?;
+    let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
+    let call = (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/claim",
+        ids,
+    );
+    let keyed = keyed_write(&caller, key, call, None::<&()>)?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::ClaimTask,
+        target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    let task = state
-        .library()
-        .run_write(async |write| claim_task(write, &caller, target).await)
-        .await?;
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
+            .await?;
+    }
+    let target = TaskTarget {
+        path_space: Some(&space),
+        task_id: &task_id,
+    };
+    let written = write_once(state.library(), call, async |write| {
+        let task = claim_task(write, &caller, target).await?;
+        let outcome = RecordedOutcome {
+            status: 200_u16,
+            result_ids: vec![
+                decode_task_id(task.task.task_id.expose())
+                    .ok_or_else(|| anyhow::anyhow!("Invalid task identity"))?,
+            ],
+        };
+        Ok::<_, ApiProblem>((task, outcome))
+    })
+    .await?;
+    let task = match written {
+        Written::First(task) => task,
+        Written::Repeated(outcome) => {
+            read_task_by_id(
+                state.library(),
+                &caller,
+                &encode_task_id(outcome.result_ids[0]),
+                None,
+            )
+            .await?
+        }
+    };
     Ok(Json(task.try_into()?))
 }
 
@@ -1040,11 +1167,11 @@ pub(crate) async fn claim<S: WebApiState>(
         (status = 409, description = "task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -1052,17 +1179,56 @@ pub(crate) async fn append_checkpoint<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<AddCheckpointRequest>,
 ) -> Result<(StatusCode, Json<CheckpointAddedResponse>), ApiProblem> {
-    let content = request.try_into()?;
-    let target = TaskTarget {
-        path_space: Some(&path.space),
-        task_id: path.task.expose(),
+    let changes = request.clone().try_into()?;
+    caller.agent()?;
+    let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
+    let call = (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/checkpoints",
+        ids,
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::AddCheckpoint,
+        target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    let checkpoint = state
-        .library()
-        .run_write(async |write| add_checkpoint(write, &caller, target, content).await)
-        .await?;
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
+            .await?;
+    }
+    let target = TaskTarget {
+        path_space: Some(&space),
+        task_id: &task_id,
+    };
+    let written = write_once(state.library(), call, async |write| {
+        let checkpoint = add_checkpoint(write, &caller, target, changes).await?;
+        let outcome = RecordedOutcome {
+            status: 201_u16,
+            result_ids: vec![
+                task_record(checkpoint.task_id.expose())?,
+                Uuid::parse_str(&checkpoint.checkpoint.id).map_err(anyhow::Error::from)?,
+            ],
+        };
+        Ok::<_, ApiProblem>((checkpoint, outcome))
+    })
+    .await?;
+    let checkpoint = match written {
+        Written::First(checkpoint) => checkpoint,
+        Written::Repeated(outcome) => {
+            read_checkpoint(
+                state.library(),
+                &caller,
+                &encode_task_id(outcome.result_ids[0]),
+                &outcome.result_ids[1].to_string(),
+            )
+            .await?
+        }
+    };
     Ok((StatusCode::CREATED, Json(checkpoint.try_into()?)))
 }
 
@@ -1129,11 +1295,11 @@ pub(crate) async fn outline<S: WebApiState>(
         (status = 409, description = "task.not_holder; task.result_changed; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -1141,17 +1307,53 @@ pub(crate) async fn finish<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<FinishTaskRequest>,
 ) -> Result<Json<TaskWriteResponse>, ApiProblem> {
-    let changes = request.try_into()?;
-    let target = TaskTarget {
-        path_space: Some(&path.space),
-        task_id: path.task.expose(),
+    let changes = request.clone().try_into()?;
+    let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
+    let call = (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/finish",
+        ids,
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::ChangeTask,
+        target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    let task = state
-        .library()
-        .run_write(async |write| change_task(write, &caller, target, changes).await)
-        .await?;
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
+            .await?;
+    }
+    let target = TaskTarget {
+        path_space: Some(&space),
+        task_id: &task_id,
+    };
+    let written = write_once(state.library(), call, async |write| {
+        let task = change_task(write, &caller, target, changes).await?;
+        let outcome = RecordedOutcome {
+            status: 200_u16,
+            result_ids: vec![task_record(task.read.task.task_id.expose())?],
+        };
+        Ok::<_, ApiProblem>((task, outcome))
+    })
+    .await?;
+    let task = match written {
+        Written::First(task) => task,
+        Written::Repeated(outcome) => TaskWrite {
+            read: read_task_by_id(
+                state.library(),
+                &caller,
+                &encode_task_id(outcome.result_ids[0]),
+                None,
+            )
+            .await?,
+            removed: Vec::new(),
+        },
+    };
     Ok(Json(task.try_into()?))
 }
 
@@ -1176,11 +1378,11 @@ pub(crate) async fn finish<S: WebApiState>(
         (status = 409, description = "task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -1188,17 +1390,53 @@ pub(crate) async fn cancel<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<CancelTaskRequest>,
 ) -> Result<Json<TaskWriteResponse>, ApiProblem> {
-    let changes = request.try_into()?;
-    let target = TaskTarget {
-        path_space: Some(&path.space),
-        task_id: path.task.expose(),
+    let changes = request.clone().try_into()?;
+    let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
+    let call = (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
+        ids,
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::ChangeTask,
+        target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    let task = state
-        .library()
-        .run_write(async |write| change_task(write, &caller, target, changes).await)
-        .await?;
+    if key.is_some() {
+        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
+            .await?;
+    }
+    let target = TaskTarget {
+        path_space: Some(&space),
+        task_id: &task_id,
+    };
+    let written = write_once(state.library(), call, async |write| {
+        let task = change_task(write, &caller, target, changes).await?;
+        let outcome = RecordedOutcome {
+            status: 200_u16,
+            result_ids: vec![task_record(task.read.task.task_id.expose())?],
+        };
+        Ok::<_, ApiProblem>((task, outcome))
+    })
+    .await?;
+    let task = match written {
+        Written::First(task) => task,
+        Written::Repeated(outcome) => TaskWrite {
+            read: read_task_by_id(
+                state.library(),
+                &caller,
+                &encode_task_id(outcome.result_ids[0]),
+                None,
+            )
+            .await?,
+            removed: Vec::new(),
+        },
+    };
     Ok(Json(task.try_into()?))
 }
 
@@ -1274,4 +1512,37 @@ impl TryFrom<TaskWrite> for TaskWriteResponse {
             removed: written.removed,
         })
     }
+}
+
+fn task_record(id: &str) -> Result<Uuid, ApiProblem> {
+    decode_task_id(id).ok_or_else(|| anyhow::anyhow!("Invalid task identity").into())
+}
+
+pub(crate) async fn resolve_task_write<S: WebApiState>(
+    state: &S,
+    caller: &lorebay_core::Caller,
+    path: &TaskPath,
+    key: Option<IdempotencyKey>,
+) -> Result<(String, String, Vec<Uuid>), ApiProblem> {
+    if key.is_none() {
+        return Ok((
+            path.space.clone(),
+            path.task.expose().to_owned(),
+            Vec::new(),
+        ));
+    }
+    let read = read_task(
+        state.library(),
+        caller,
+        &path.space,
+        path.task.expose(),
+        None,
+    )
+    .await?;
+    let task = read.task.task_id.expose().to_owned();
+    let ids = vec![
+        Uuid::parse_str(&read.space.id).map_err(anyhow::Error::from)?,
+        task_record(&task)?,
+    ];
+    Ok((read.space.id, task, ids))
 }

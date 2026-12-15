@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::arguments::Arguments;
 use super::catalog::ToolName;
 use super::error::ToolError;
-use super::idempotency::{Written, record_id, write_once};
+use super::idempotency::{Written, first_id, record_id, recorded, write_once};
 
 mod files;
 mod knowledge;
@@ -94,12 +94,13 @@ async fn create(
             create_task(write, caller, &space, title).await?
         };
         let id = task_record(task.task_id.expose())?;
-        Ok((task, id))
+        Ok::<_, ToolError>((task, recorded(id)))
     })
     .await?;
     let task = match written {
         Written::First(task) => task,
-        Written::Repeated(id) => {
+        Written::Repeated(outcome) => {
+            let id = first_id(&outcome)?;
             let read = read_task_by_id(state, caller, &encode_task_id(id), None).await?;
             CreatedTask {
                 removed: Vec::new(),
@@ -149,12 +150,14 @@ async fn append(
     let written = write_once(state, call, async |write| {
         let checkpoint = add_checkpoint(write, caller, target(&task_id), input).await?;
         let id = record_id(&checkpoint.checkpoint.id)?;
-        Ok((checkpoint, id))
+        Ok::<_, ToolError>((checkpoint, recorded(id)))
     })
     .await?;
     let checkpoint = match written {
         Written::First(checkpoint) => checkpoint,
-        Written::Repeated(id) => read_checkpoint(state, caller, &task_id, &id.to_string()).await?,
+        Written::Repeated(outcome) => {
+            read_checkpoint(state, caller, &task_id, &first_id(&outcome)?.to_string()).await?
+        }
     };
     let mut response = value(checkpoint)?;
     response["outcome"] = json!("done");
@@ -261,7 +264,7 @@ async fn write_task(
     match write_once(state, call, async |context| {
         let read = write(context, target(&task_id)).await?;
         let id = task_record(read.read.task.task_id.expose())?;
-        Ok((read, id))
+        Ok::<_, ToolError>((read, recorded(id)))
     })
     .await?
     {

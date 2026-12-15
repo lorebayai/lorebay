@@ -710,6 +710,7 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
         transaction.commit().await?;
         assert_resolved_people(&fixture, (&auth, &source_parts), &token, &alice.id, None).await?;
         let caller = Caller {
+            account_id: None,
             person_id: alice.id.clone(),
             tenant_id: tenant.clone(),
             agent: None,
@@ -1421,6 +1422,7 @@ async fn sync_people_removes_by_link_and_restores_the_linked_person_among_userna
         assert_eq!(rows[0]["account_id"], account);
         assert_ne!(account, original.id);
         let caller = Caller {
+            account_id: None,
             person_id: original.id.clone(),
             tenant_id: tenant.clone(),
             agent: None,
@@ -1608,14 +1610,15 @@ async fn assert_credentials(auth: &AuthState, retained: &[Value]) -> Result<()> 
     assert_eq!(sign_in_rows(auth).await?, retained);
     use sea_orm::sea_query::{Expr, ExprTrait};
     for table in ["agent_sign_in", "oauth_code", "device_sign_in_request"] {
+        let mut query = Query::select();
+        query.expr(Expr::value(1).count()).from(Alias::new(table));
+        if table == "device_sign_in_request" {
+            query.and_where(Expr::col(Alias::new("status")).ne("used"));
+        }
         let row = auth
             .database
             .connection()
-            .query_one(
-                Query::select()
-                    .expr(Expr::value(1).count())
-                    .from(Alias::new(table)),
-            )
+            .query_one(&query)
             .await?
             .context("missing credential count")?;
         assert_eq!(row.try_get_by_index::<i64>(0)?, 0, "{table}");
@@ -2583,15 +2586,15 @@ async fn credentials_keep_bound_device_slowdown_and_exchange_under_tenant_lock()
         let person = people_in_tenant(auth.database.connection(), auth.org_tenant.get().unwrap()).await?.remove(0);
         auth.library.run_write(async |write| lorebay_core::remove_person(write, &person.tenant_id, &person.id).await).await?;
         let future_poll = "2100-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?;
-        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).value(Alias::new("last_polled_at"), future_poll).value(Alias::new("poll_interval_seconds"), 5)).await?;
+        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).and_where(Expr::col(Alias::new("status")).eq("approved")).value(Alias::new("last_polled_at"), future_poll).value(Alias::new("poll_interval_seconds"), 5)).await?;
         let slow = credential_body(credential_request(&auth, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::BAD_REQUEST).await?;
         assert_eq!(slow["error"], "slow_down");
-        let scheduled = observer.query_one(Query::select().column(Asterisk).from(Alias::new("device_sign_in_request"))).await?.unwrap();
+        let scheduled = observer.query_one(Query::select().column(Asterisk).from(Alias::new("device_sign_in_request")).and_where(Expr::col(Alias::new("status")).eq("approved"))).await?.unwrap();
         assert_eq!(scheduled.try_get::<i64>("", "poll_interval_seconds")?, 10);
         assert!(scheduled.try_get::<DateTimeWithTimeZone>("", "last_polled_at")? < future_poll);
         let org = auth.org_tenant.get().context("missing org")?.to_owned();
         let deleted_at = Some("2026-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?);
-        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).value(Alias::new("last_polled_at"), Option::<DateTimeWithTimeZone>::None)).await?;
+        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).and_where(Expr::col(Alias::new("status")).eq("approved")).value(Alias::new("last_polled_at"), Option::<DateTimeWithTimeZone>::None)).await?;
         let mut missing = auth.clone(); missing.org_tenant = OrgTenant::default(); missing.org_tenant.set(Uuid::now_v7().to_string())?;
         set_tenant_deleted(&observer, &org, deleted_at).await?;
         let refused = credential_body(credential_request(&missing, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::BAD_REQUEST).await?;
@@ -2602,15 +2605,15 @@ async fn credentials_keep_bound_device_slowdown_and_exchange_under_tenant_lock()
         let refusal = credential_body(credential_request(&missing, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::NOT_FOUND).await?;
         assert_eq!(refusal["error"], "not_found.generic");
         let expired = "2000-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?;
-        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).value(Alias::new("expires_at"), expired)).await?;
+        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).and_where(Expr::col(Alias::new("status")).eq("approved")).value(Alias::new("expires_at"), expired)).await?;
         let refusal = credential_body(credential_request(&missing, (Method::POST, "/oauth/token", input.clone(), None)).await?, StatusCode::BAD_REQUEST).await?;
         assert_eq!(refusal["error"], "expired_token");
         set_tenant_deleted(&observer, &org, None).await?;
-        let retained = observer.query_one(Query::select().column(Asterisk).from(Alias::new("device_sign_in_request"))).await?.unwrap();
+        let retained = observer.query_one(Query::select().column(Asterisk).from(Alias::new("device_sign_in_request")).and_where(Expr::col(Alias::new("status")).eq("approved"))).await?.unwrap();
         assert_eq!(retained.try_get::<i64>("", "poll_interval_seconds")?, 10);
         assert_eq!(retained.try_get::<Option<DateTimeWithTimeZone>>("", "last_polled_at")?, None);
         let future = "2100-01-01T00:00:00+00:00".parse::<DateTimeWithTimeZone>()?;
-        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).value(Alias::new("expires_at"), future)).await?;
+        observer.execute(Query::update().table(Alias::new("device_sign_in_request")).and_where(Expr::col(Alias::new("status")).eq("approved")).value(Alias::new("expires_at"), future)).await?;
         let tokens = credential_step(&auth, &observer, (Method::POST, "/oauth/token", input.clone(), None), StatusCode::OK).await?;
         assert!(tokens["access_token"].is_string());
         let replay = credential_body(credential_request(&auth, (Method::POST, "/oauth/token", input, None)).await?, StatusCode::BAD_REQUEST).await?;

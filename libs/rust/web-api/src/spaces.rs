@@ -4,25 +4,29 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::routing::{delete, post};
+use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{
-    NewSpace, Space, SpaceChanges, SpaceRole, TaskKeyword, change_space, create_space_as_owner,
+    NewSpace, Space, SpaceChanges, SpaceRole, TaskKeyword, change_space, create_space_as_owner_in,
     list_spaces, read_space,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
+use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Deserializer, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
 
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
+use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::knowledge::present_nullable_string;
 use crate::pagination::{api_page, page_options};
 use crate::problems::{ApiProblem, text_problem};
 use crate::tasks::TaskSpaceResponse;
 use crate::times::api_time;
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CreateSpaceRequest {
@@ -35,7 +39,7 @@ pub(crate) struct CreateSpaceRequest {
     agent_role: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ChangeSpaceRequest {
@@ -44,6 +48,7 @@ pub(crate) struct ChangeSpaceRequest {
     name: Option<String>,
     /// The About line, at most 120 characters; null clears it.
     #[serde(default, deserialize_with = "present_nullable_string")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     about: Option<Option<String>>,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
@@ -248,14 +253,53 @@ pub(crate) async fn join_prompt<S: WebApiState>(
     ))
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",operation_id="rotate_join_code",params(("namespace"=String,Path),("space"=String,Path)),responses((status=200,body=JoinPromptResponse)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code",operation_id="rotate_join_code",params(("namespace"=String,Path),("space"=String,Path)),responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=JoinPromptResponse)))]
 pub(crate) async fn rotate_join_code<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
+    key: Option<IdempotencyKey>,
 ) -> Result<Json<JoinPromptResponse>, ApiProblem> {
+    let space = if key.is_some() {
+        resolve_write_space(
+            state.library(),
+            &caller,
+            &path.space,
+            WriteOperation::RotateJoinCode,
+        )
+        .await?
+    } else {
+        path.space.clone()
+    };
+    let call = (
+        "POST",
+        ROTATE_ROUTE,
+        if key.is_some() {
+            vec![Uuid::parse_str(&space).map_err(anyhow::Error::from)?]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(&caller, key, call, None::<&()>)?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::RotateJoinCode,
+        target: CallTarget::Space(&space),
+    };
+    write_once(state.library(), call, async |write| {
+        let id = lorebay_core::rotate_space_join_code_in(write, &caller, &space).await?;
+        Ok::<_, ApiProblem>((
+            (),
+            RecordedOutcome {
+                status: 200_u16,
+                result_ids: vec![id],
+            },
+        ))
+    })
+    .await?;
     Ok(Json(
-        lorebay_core::rotate_space_join_code(state.library(), &caller, &path.space)
+        lorebay_core::get_space_join_prompt(state.library(), &caller, &space)
             .await?
             .into(),
     ))
@@ -280,19 +324,44 @@ pub(crate) async fn rotate_join_code<S: WebApiState>(
         (status = 409, description = "space.slug_taken", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
 pub(crate) async fn create<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<CreateSpaceRequest>,
 ) -> Result<(StatusCode, Json<SpaceResponse>), ApiProblem> {
-    let space = create_space_as_owner(state.library(), &caller, request.try_into()?).await?;
+    let call = ("POST", SPACES_ROUTE, vec![]);
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::CreateSpace,
+        target: CallTarget::None,
+    };
+    let input = request.try_into()?;
+    caller.person()?;
+    let space = match write_once(state.library(), call, async |write| {
+        let space = create_space_as_owner_in(write, &caller, input).await?;
+        let outcome = RecordedOutcome {
+            status: 201_u16,
+            result_ids: vec![Uuid::parse_str(&space.id).map_err(anyhow::Error::from)?],
+        };
+        Ok::<_, ApiProblem>((space, outcome))
+    })
+    .await?
+    {
+        Written::First(space) => space,
+        Written::Repeated(outcome) => {
+            read_space(state.library(), &caller, &outcome.result_ids[0].to_string()).await?
+        }
+    };
     Ok((StatusCode::CREATED, Json(space.try_into()?)))
 }
 
@@ -385,10 +454,10 @@ pub(crate) async fn read<S: WebApiState>(
         (status = 409, description = "space.slug_taken", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
 )]
@@ -396,13 +465,52 @@ pub(crate) async fn change<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<ChangeSpaceRequest>,
 ) -> Result<Json<SpaceResponse>, ApiProblem> {
-    let changes = request.try_into()?;
-    let space = state
-        .library()
-        .run_write(async |write| change_space(write, &caller, &path.space, changes).await)
-        .await?;
+    let changes = request.clone().try_into()?;
+    let space = if key.is_some() {
+        resolve_write_space(
+            state.library(),
+            &caller,
+            &path.space,
+            WriteOperation::ChangeSpace,
+        )
+        .await?
+    } else {
+        path.space.clone()
+    };
+    let call = (
+        "PATCH",
+        SPACE_ROUTE,
+        if key.is_some() {
+            vec![Uuid::parse_str(&space).map_err(anyhow::Error::from)?]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::ChangeSpace,
+        target: CallTarget::Space(&space),
+    };
+    let space = match write_once(state.library(), call, async |write| {
+        let space = change_space(write, &caller, &space, changes).await?;
+        let outcome = RecordedOutcome {
+            status: 200_u16,
+            result_ids: vec![Uuid::parse_str(&space.id).map_err(anyhow::Error::from)?],
+        };
+        Ok::<_, ApiProblem>((space, outcome))
+    })
+    .await?
+    {
+        Written::First(space) => space,
+        Written::Repeated(outcome) => {
+            read_space(state.library(), &caller, &outcome.result_ids[0].to_string()).await?
+        }
+    };
     Ok(Json(space.try_into()?))
 }
 
@@ -441,7 +549,7 @@ pub(crate) struct AgentSpacePath {
     agent: String,
 }
 
-#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemoveAgentRequest {
@@ -475,22 +583,50 @@ pub(crate) struct RemoveAgentResponse {
     effects: AgentEffectsResponse,
 }
 
-#[utoipa::path(delete,path="/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",operation_id="remove_agent",params(("namespace"=String,Path),("space"=String,Path),("agent"=String,Path)),request_body=RemoveAgentRequest,responses((status=200,body=RemoveAgentResponse)))]
+#[utoipa::path(delete,path="/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",operation_id="remove_agent",params(("namespace"=String,Path),("space"=String,Path),("agent"=String,Path)),request_body=RemoveAgentRequest,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=RemoveAgentResponse)))]
 pub(crate) async fn remove_agent<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<AgentSpacePath>,
+    key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<RemoveAgentRequest>,
 ) -> Result<Json<RemoveAgentResponse>, ApiProblem> {
-    let result = lorebay_core::remove_agent_for_sponsor(
+    let space = if key.is_some() {
+        lorebay_core::read_agent_removal_space(
+            state.library(),
+            &caller,
+            &path.space,
+            &path.agent,
+            request.sponsor.as_deref(),
+        )
+        .await?
+        .id
+    } else {
+        path.space.clone()
+    };
+    let call = (
+        "DELETE",
+        REMOVE_AGENT_ROUTE,
+        if key.is_some() {
+            vec![
+                Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+                Uuid::parse_str(&path.agent).map_err(|_| ApiProblem::not_found())?,
+            ]
+        } else {
+            Vec::new()
+        },
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let result = lorebay_core::remove_agent_for_sponsor_keyed(
         state.library(),
         &caller,
-        &path.space,
+        &space,
         lorebay_core::RemoveAgentInput::builder()
             .agent(path.agent)
             .sponsor(request.sponsor)
             .confirm(request.confirm)
             .build(),
+        keyed.as_ref(),
     )
     .await?;
     Ok(Json(RemoveAgentResponse {
@@ -508,3 +644,8 @@ pub(crate) async fn remove_agent<S: WebApiState>(
         },
     }))
 }
+
+const SPACES_ROUTE: &str = "/v1/namespaces/{namespace}/spaces";
+const SPACE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}";
+const ROTATE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code";
+const REMOVE_AGENT_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}";
