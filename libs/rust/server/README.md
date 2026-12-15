@@ -80,8 +80,9 @@ warnings. Public preview paths answer 501 without `exit_code`.
 
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.
 Builder entry points refuse non-HTTPS bases outside loopback, unreserved first
-segments, overlapping bases (except root web) and duplicate jobs or lease keys
-before directory or database effects; the full list is checked again after the store opens.
+segments and overlapping bases (except root web) before directory or database effects.
+Duplicate job or lease keys among known jobs are refused before setup; collisions
+with the purge job or orphan scan are checked after the store opens.
 `release.<surface>` takes `true` or `false`, quoted or not, from JSON, dotenv or the environment; other values refuse loading with the full key.
 
 `.release(&[Surface("host_surface")])` adds host surfaces, on by default.

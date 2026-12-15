@@ -916,20 +916,22 @@ async fn stalled_journal(step: JournalStall) -> (S3Config, Arc<Notify>, JoinHand
 
 async fn assert_lock_check_timeout() -> anyhow::Result<()> {
     let (config, stalled, server) = stalled_journal(JournalStall::Lock).await;
-    let mut connecting = Box::pin(S3BlobStore::connect(&config));
+    let capture = LogCapture::new();
+    let connecting = S3BlobStore::connect(&config).with_subscriber(capture.dispatch.clone());
+    tokio::pin!(connecting);
     tokio::select! {
         _ = stalled.notified() => {},
         result = &mut connecting => bail!("connect finished before the held call: {:?}", result.err()),
         _ = sleep(TIMEOUT) => bail!("lock check did not arrive"),
     }
-    let error = timeout(JOURNAL_GUARD, connecting)
-        .await
-        .unwrap()
-        .err()
-        .unwrap();
+    let error = timeout(JOURNAL_GUARD, connecting).await?.err().unwrap();
+    let expected = "Object Lock check timed out";
+    assert!(format!("{error:#}").contains(expected), "{error:#}");
+    let logs = capture.text();
+    assert_eq!(logs.matches("ERROR").count(), 1, "{logs}");
     assert!(
-        format!("{error:#}").contains("Object Lock check timed out"),
-        "{error:#}"
+        logs.contains("bucket=journal") && logs.contains(expected),
+        "{logs}"
     );
     server.abort();
     let _ = server.await;

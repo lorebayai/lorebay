@@ -72,8 +72,10 @@ pub(super) async fn check_lock(
         client.get_object_lock_configuration().bucket(bucket).send(),
     )
     .await
-    .map_err(|_| anyhow!("erasure journal Object Lock check timed out"))?
-    {
+    .map_err(|_| {
+        tracing::error!(%bucket, "erasure journal Object Lock check timed out");
+        anyhow!("erasure journal Object Lock check timed out")
+    })? {
         Ok(output) => output.object_lock_configuration,
         Err(error) => {
             tracing::error!(%bucket, error = %DisplayErrorContext(&error), "could not check erasure journal Object Lock");
