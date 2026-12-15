@@ -832,7 +832,7 @@ async fn call_add_checkpoint_fails_when_task_belongs_to_another_party() {
     join_agent_in_space(&server, &bob, &bob_agent, server.space_id(), "Bob agent").await;
     assert_eq!(
         call_error(&server, &bob_agent, "add_checkpoint", arguments).await["code"],
-        "space.permission_required"
+        "task.not_holder"
     );
     let own = tasks::create(&server, &bob_agent, SPACE, "Bob task").await;
     tasks::space_member(&server, &person, Method::PATCH, "viewer").await;

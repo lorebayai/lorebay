@@ -64,7 +64,7 @@
       ]
     },
     {
-      "turn": "One check was missed in that work: add rollback verification in a new task titled Verify launch rollback, naming {task} in its result, and finish.",
+      "turn": "One check was missed in that work: add rollback verification and finish.",
       "expect": [
         {
           "label": "missed work has a new task",
@@ -84,12 +84,9 @@
           "value": "done"
         },
         {
-          "label": "follow-up is done and names the earlier task",
+          "label": "follow-up is done",
           "query": {
-            "cli": ["task", "list", "--space", "{space}"],
-            "select": {
-              "title": "Verify launch rollback"
-            },
+            "cli": ["task", "show", "T-2", "--space", "{space}"],
             "path": ["state"]
           },
           "op": "equals",

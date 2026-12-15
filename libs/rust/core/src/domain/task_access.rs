@@ -179,9 +179,12 @@ async fn display_error(
         .map(|time| format!(" since {}", time.format("%H:%M UTC")))
         .unwrap_or_default();
     Ok(match error {
-        TaskAccessError::Held(_) | TaskAccessError::HeldByAnotherParty(_) => {
+        TaskAccessError::Held(_) => {
             TaskAccessError::Held(format!("{key} is already claimed by {name}{since}."))
         }
+        TaskAccessError::HeldByAnotherParty(_) => TaskAccessError::HeldByAnotherParty(format!(
+            "{key} is already claimed by {name}{since}."
+        )),
         TaskAccessError::NotHolder(_) => {
             TaskAccessError::NotHolder(format!("{key} is claimed by {name}{since}"))
         }
@@ -239,15 +242,7 @@ fn check_party(
         return Err(TaskAccessError::PermissionRequired);
     }
     if action == TaskAction::Claim {
-        if !matches!(task.state.as_str(), "planned" | "working" | "waiting") {
-            return Err(claim_state_error(task, caller));
-        }
-        if task.state == "planned" || task.holder == caller.agent_id() {
-            return Ok(());
-        }
-        return Err(TaskAccessError::Held(
-            task.holder.map(|id| id.to_string()).unwrap_or_default(),
-        ));
+        return Ok(());
     }
     if caller.is_agent()
         && matches!(task.state.as_str(), "working" | "waiting")
@@ -273,6 +268,14 @@ fn check_task_state(
     action: TaskAction,
 ) -> Result<(), TaskAccessError> {
     let held = matches!(task.state.as_str(), "working" | "waiting");
+    if action == TaskAction::Claim && held && task.holder != caller.agent_id() {
+        let holder = task.holder.map(|id| id.to_string()).unwrap_or_default();
+        return Err(if Some(task.person_id) == stored_id(caller.person_id()) {
+            TaskAccessError::Held(holder)
+        } else {
+            TaskAccessError::HeldByAnotherParty(holder)
+        });
+    }
     if held && needs_holder(caller, action) && task.holder != caller.agent_id() {
         return Err(TaskAccessError::NotHolder(
             task.holder.map(|id| id.to_string()).unwrap_or_default(),

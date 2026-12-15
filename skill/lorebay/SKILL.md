@@ -90,8 +90,7 @@ continuing any task, read its result and checkpoints with `get_task`.
 - **Another agent's held task:** never take it over. If a claim is refused,
   tell the person it is held and name the holder, including when both agents
   act for the same person.
-- **An ended task:** read its recorded work and create a new task for further
-  work, naming the finished task (practice 13).
+- **An ended task:** follow practice 13 to record further work.
 
 Find a lost task ID, such as after compaction, the same way: list your own
 party's `working` and `waiting` tasks, and `done` ones you finished in this
@@ -218,9 +217,8 @@ person, not only when the session ends. Describe the whole piece of work so
 far, not just the last stretch. On `task.result_changed`, read the latest
 result and reconcile it before writing again.
 
-When continuing someone else's `done` task, reference it in the result, such
-as `#T-12`. Carry over what is still unresolved in its Open, so a reader
-needs only the latest task.
+For further work after an ended task, follow practice 13. Carry over what is
+still unresolved in its Open, so a reader needs only the latest task.
 
 ### 11. Propose Knowledge
 
@@ -257,9 +255,7 @@ When the session has a task (practice 2), end it with `update_task` in three cas
 - the person switches to unrelated work in the same session: end the current
   task with its unfinished work in Open, then create a new one.
 
-An ended task stays ended. For more work after finishing, create a new task
-naming the earlier one (practice 13). End another current task first, as on a
-switch.
+An ended task stays ended. For further work, follow practice 13.
 
 Set `done` when work is done, `failed` with a one-line `state_reason` when it
 could not be done, or `canceled` with a reason when the person drops it. `done`
@@ -269,21 +265,24 @@ When work cannot continue without a person, set `waiting` with a one-line
 `state_reason` naming whom and what it waits on. Return to `working` when the
 person answers.
 
-### 13. Record missed work in a new task
+### 13. Record further work after an ended task
 
-When something turns out missing after a task is `done`, read its result and
-checkpoints and create a new task naming the finished task. A `failed` or
-`canceled` task also stays final. In a new session, find it by practice 3.
+When further work is needed after a task is `done`, `failed` or `canceled`,
+read its result and checkpoints. In a new session, find it by practice 3.
 If you notice missed work yourself, tell the person and start only after
 they agree.
 
-If the server offers a next attempt after a reviewer requests changes, use
-that attempt for the same person's correction. Otherwise create a new task;
-never change the ended task back to `working`.
-
 If another task is `working` or `waiting`, end it first with its unfinished
-work in Open. Record the correction by practice 5, from plan to result, then
-end the new task.
+work in Open. Choose how to record the follow-up:
+
+- **Requested changes:** if the server offers a next attempt after a reviewer
+  requests changes, an agent acting for the original sponsor claims that
+  attempt with `claim_task`.
+- **Ordinary follow-up:** create a new task and reference the finished task
+  in its result, such as `#T-12`, whoever sponsored the finished task.
+
+Never use `update_task` to change an ended task back to `working`. Record
+this work by practice 5, from plan to result, then end the new task.
 
 ## Connecting to a server
 

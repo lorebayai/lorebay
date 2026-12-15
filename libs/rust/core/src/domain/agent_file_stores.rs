@@ -858,7 +858,7 @@ async fn read_report_store(
                     report.store,
                 )
                 .await?;
-                if row.completed_at.is_none() {
+                if row.completed_at.is_none() && row.refused_at.is_none() {
                     check_file_report(handle.transaction(), &task, caller).await?;
                 }
                 Ok::<_, AgentFileError>(row)

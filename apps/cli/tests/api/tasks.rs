@@ -306,22 +306,19 @@ async fn task_cancel_fails_with_server_error_when_task_belongs_to_another_person
 async fn task_outline_prints_checkpoints_in_time_order() {
     let (server, space, agent) = task_context().await;
     let task = create_task(&server, &space, &agent, "Checkpoints").await;
-    let first_id =
+    let author_id =
         read_task(&server, &space, task["key"].as_str().unwrap()).await["holder_id"].clone();
     let mut contents = vec!["**First**\n- detail\tcode\u{1b}[31m\r\u{7}\u{200f}".to_owned()];
     contents.extend((2..=26).map(|number| format!("Checkpoint {number}")));
     let first = json!({"headline":"First","body":contents[0],"steps":{"done":1,"of":26}});
     let mut times = vec![append_checkpoint(&server, &space, &task, &agent, &first).await];
-    let peer = agent.clone();
     for content in &contents[1..] {
         let checkpoint = json!({"headline":content,"body":content});
-        times.push(append_checkpoint(&server, &space, &task, &peer, &checkpoint).await);
+        times.push(append_checkpoint(&server, &space, &task, &agent, &checkpoint).await);
     }
     assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
-    let peer_id =
-        read_task(&server, &space, task["key"].as_str().unwrap()).await["holder_id"].clone();
     let expected: Vec<_> = contents.iter().zip(&times).enumerate().map(|(index, (content, time))|
-        json!({"at":time,"agent":{"id":if index == 0 { &first_id } else { &peer_id },"name":"Task agent"},"headline":if index == 0 { "First" } else { content },"body":content,"steps":if index == 0 {json!({"done":1,"of":26})} else {Value::Null},"chapter":index+2})).collect();
+        json!({"at":time,"agent":{"id":&author_id,"name":"Task agent"},"headline":if index == 0 { "First" } else { content },"body":content,"steps":if index == 0 {json!({"done":1,"of":26})} else {Value::Null},"chapter":index+2})).collect();
     for mode in ["human", "json"] {
         let (first, last) = task_pages(
             &server,

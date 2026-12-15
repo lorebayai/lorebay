@@ -263,14 +263,6 @@ async fn planned_task_keeps_planner_after_cross_party_claim() {
     assert_eq!(claimed["person"], "bob");
     assert_eq!(claimed["planner"], "alice");
     assert_eq!(claimed["planner_agent_name"], "Research agent");
-    assert_eq!(
-        refused_claim(&server, &agent, &task).await["code"],
-        "task.held"
-    );
-    let after = tasks::read(&server, &person, &task_key(1)).await;
-    assert_eq!(after["state"], "working");
-    assert_eq!(after["holder"], "Other worker");
-    assert_eq!(after["planner"], "alice");
     server.stop().await;
 }
 

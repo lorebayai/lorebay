@@ -15,11 +15,18 @@ that depends on a crate under `libs/rust/` can observe.
   refuses with `task.held`, and holder-only writes refuse with `task.not_holder`,
   naming the task and holder with its claim time when known. Done tasks cannot
   return to Working; further work needs a new task. Fresh file reports require
-  the holder of a Working or Waiting task; completed reports still replay.
+  the holder of a Working or Waiting task; completed reports and recorded
+  refusals still replay.
 - **Breaking (Library):** Remove `release_task`, `WriteOperation::ReleaseTask`
   and the release-only `TaskError::HasWork`. MCP no longer offers `release_task`.
 - **Breaking (schema):** `space_task` adds nullable `claimed_at` in its create
   migration. Recreate existing development databases.
+  The string payloads of `TaskAccessError::Held`, `HeldByAnotherParty` and
+  `NotHolder` include the task key, holder and claim time when known, instead
+  of just the holder's name.
+- **Breaking (schema):** `space_task` adds nullable `claimed_at` and removes
+  the unused `work_recorded` flag in its create migration. Recreate existing
+  development databases.
 - **Breaking:** Agent file uploads scan raw text, code, JSON, CSV and PDF
   text before committing. Secrets refuse with `422 file.secret_found`, naming
   the line or PDF page; invalid UTF-8 text and unreadable or encrypted PDFs

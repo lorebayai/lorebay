@@ -490,7 +490,24 @@ async fn assert_mcp_scan_refusals(server: &Server, agent: &Value) {
     }
     let store = call(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"launch.env","description":"Config","size":text.len()})).await;
     upload_ok(server, agent, &store, text).await;
-    for _ in 0..2 {
+    let bytes = include_bytes!("../../../../../../libs/rust/renderer/tests/fixtures/locked.pdf");
+    let error = call_error(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"locked.pdf","description":"PDF","content":BASE64_STANDARD.encode(bytes),"encoding":"base64","size":bytes.len()})).await;
+    assert_eq!(error["code"], "file.scan_unfinished");
+    let binary = call(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"data.bin","description":"Binary","content":text,"encoding":"utf-8","size":text.len()})).await;
+    assert_eq!(binary["scanned"], false);
+    let read = read_task(server, agent, task).await;
+    assert_eq!(read["files"].as_array().unwrap().len(), 1);
+    assert_eq!(read["files"][0]["scanned"], false);
+    for ended in [false, true] {
+        if ended {
+            call(
+                server,
+                agent,
+                "update_task",
+                json!({"task_id":task["task_id"],"state":"done"}),
+            )
+            .await;
+        }
         let error = call_error(
             server,
             agent,
@@ -501,12 +518,4 @@ async fn assert_mcp_scan_refusals(server: &Server, agent: &Value) {
         assert_eq!(error["code"], "file.secret_found");
         assert!(error["detail"].as_str().unwrap().contains("line 4"));
     }
-    let bytes = include_bytes!("../../../../../../libs/rust/renderer/tests/fixtures/locked.pdf");
-    let error = call_error(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"locked.pdf","description":"PDF","content":BASE64_STANDARD.encode(bytes),"encoding":"base64","size":bytes.len()})).await;
-    assert_eq!(error["code"], "file.scan_unfinished");
-    let binary = call(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"data.bin","description":"Binary","content":text,"encoding":"utf-8","size":text.len()})).await;
-    assert_eq!(binary["scanned"], false);
-    let read = read_task(server, agent, task).await;
-    assert_eq!(read["files"].as_array().unwrap().len(), 1);
-    assert_eq!(read["files"][0]["scanned"], false);
 }

@@ -471,7 +471,6 @@ pub async fn add_checkpoint(
     refs.outermost = Some(object_ref("task", task.id));
     let mut task = task.into_active_model();
     task.last_activity_at = Set(stored_time(time)?);
-    task.work_recorded = Set(1);
     task.latest_checkpoint_headline = Set(Some(headline));
     task.latest_checkpoint_at = Set(Some(stored_time(time)?));
     task.checkpoint_count = Set(next_count);
@@ -947,7 +946,6 @@ impl TaskCreation {
             state_changed_agent_id: Set(caller.agent_id()),
             state_changed_at: Set(stored_time(now)?),
             waiting_request_id: Set(None),
-            work_recorded: Set(0),
             latest_checkpoint_headline: Set(None),
             latest_checkpoint_at: Set(None),
             checkpoint_count: Set(0),
@@ -1056,7 +1054,6 @@ fn changed_task(
             &mut sanitizer,
         )?;
         task.result = result.into();
-        task.work_recorded = 1;
         task.last_activity_at = stored_time(now_millis()?.max(wire_time(task.last_activity_at)))?;
     }
     if has_reason {

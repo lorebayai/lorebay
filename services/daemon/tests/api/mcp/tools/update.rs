@@ -2,20 +2,18 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::join_agent_in_space;
-use crate::helpers::named_agent_id;
 use crate::helpers::{
-    NEWEST_VERSION, Server, assert_problem, authorize_for, call, call_error, call_version,
-    initialize, login, request, task_key,
+    NEWEST_VERSION, Server, assert_problem, authorize_for, call_error, call_version, initialize,
+    invoke, login, request, task_key,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 #[tokio::test]
 async fn call_update_task_returns_task_title_and_sets_status() {
     let (server, person, agent) = tasks::setup().await;
-    let peer = agent.clone();
     for version in [NEWEST_VERSION, "2025-03-26", "2025-06-18", "2025-11-25"] {
         if version != NEWEST_VERSION {
-            initialize(&server, &peer, version).await;
+            initialize(&server, &agent, version).await;
         }
         let task = call_version(
             &server,
@@ -25,7 +23,7 @@ async fn call_update_task_returns_task_title_and_sets_status() {
             version,
         )
         .await;
-        update_and_refuse_reopen(&server, &person, &peer, &task, version).await;
+        update_and_refuse_reopen(&server, &person, &agent, &task, version).await;
     }
     server.stop().await;
 }
@@ -157,17 +155,6 @@ async fn update_and_refuse_reopen(
     task: &Value,
     version: &str,
 ) {
-    let checkpoint = call(
-        server,
-        agent,
-        "add_checkpoint",
-        json!({"task_id":task["task_id"],"headline":"Before ending"}),
-    )
-    .await;
-    assert_eq!(
-        checkpoint["checkpoint"]["agent"]["id"],
-        named_agent_id(server, agent).await
-    );
     let updated = call_version(server, agent, "update_task", json!({
         "task_id":task["task_id"], "title":"Revised title", "state":"done", "result":"# Findings\nFirst result"
     }), version).await;
@@ -189,13 +176,16 @@ async fn update_and_refuse_reopen(
         error["detail"],
         "Operation is not allowed while the task is done; create a new task"
     );
-    let refused = call_error(
+    let response = invoke(
         server,
         agent,
         "update_task",
         json!({"task_id":task["task_id"],"state":"working"}),
+        version,
     )
     .await;
+    assert_eq!(response["isError"], true, "{response}");
+    let refused = &response["structuredContent"];
     assert_eq!(refused["code"], "task.state_invalid");
     assert!(
         refused["detail"]

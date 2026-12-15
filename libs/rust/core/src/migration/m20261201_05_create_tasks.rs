@@ -70,7 +70,6 @@ fn task() -> TableCreateStatement {
         .col(uuid_null(SpaceTask::StateChangedAgentId))
         .col(timestamp_with_time_zone(SpaceTask::StateChangedAt))
         .col(uuid_null(SpaceTask::WaitingRequestId))
-        .col(big_integer(SpaceTask::WorkRecorded).default(0))
         .col(timestamp_with_time_zone(SpaceTask::CreatedAt))
         .col(text(SpaceTask::Title))
         .col(text(SpaceTask::State))
@@ -141,7 +140,6 @@ fn task_checks(table: &mut TableCreateStatement) {
                 .is_in(["waiting", "failed", "canceled"])
                 .eq(Expr::col(SpaceTask::StateReason).is_not_null()),
         )
-        .check(Expr::col(SpaceTask::WorkRecorded).is_in([0, 1]))
         .check((
             "space_task_latest_checkpoint_headline_check",
             Expr::col(SpaceTask::LatestCheckpointHeadline)
