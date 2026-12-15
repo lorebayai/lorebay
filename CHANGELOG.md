@@ -69,27 +69,35 @@ that depends on a crate under `libs/rust/` can observe.
   recorded), and the reason.
 - MCP `create_space` creates a space for the named agent's sponsor, makes
   that person Owner and admits the agent at the space's agent role. The
-  response includes session start and a canonical address; `short_link`
-  remains null until general short links are available.
+  response includes session start and the space's canonical address,
+  `<web base>/<namespace>/<slug>`; `short_link` remains null until general
+  short links are available.
 - Space join prompts offer connect steps for Claude app, ChatGPT, Claude
   Code, Codex, Cursor, Copilot CLI, Gemini CLI and other tools. A named live
   tool needs no step; omission selects the most recently used live tool,
   or returns 422 listing the tools. Nothing is stored or remembered.
   CLI `space join-prompt` adds `--tool`, `--prompt-only` and a terminal picker.
 - `agent disconnect` and `agent remove` accept `--sponsor` for callers with
-  `manage_agents`. Hosts can replace or suppress all five agent instruction
-  places through `ServerBuilder::server_words`.
+  `manage_agents`. Hosts can replace or suppress all six agent instruction
+  places, including where a person reads requests their agent can't show,
+  through `ServerBuilder::server_words`.
 - Named agents join spaces through HTTP or MCP using a current space code,
-  with sponsor consent for additional agents or connections and durable
-  lead/Host approvals. Session start selects a carried identity and reads
-  its currently supported work. Session keys allow at most 256 UTF-8 bytes;
-  each connection retains 128 bindings, evicting the oldest updated choice.
+  joining as the tool's one agent when `name` is left out (`agent.not_named`
+  when it carries none or several); a new name on a tool that carries an
+  agent needs `new_agent: true` (`agent.sign_in_has_agent` without it) and
+  sponsor consent. Session start selects a carried identity, reads its
+  currently supported work and gives `waiting`, what waits on its person in
+  the spaces it may read within 2,000 characters, with the rest counted.
+  Session keys allow at most 256 UTF-8 bytes; each connection retains 128
+  bindings, evicting the oldest updated choice.
   Agent departure also withdraws taskless space requests and releases their
   reserved unpublished entries.
 - People can inspect retained connection history, rotate join codes and
-  preview agent, connection or space-only removal. Browser sessions can
-  approve or decline joins. Connection inactivity, security endings and
-  disconnection are audit-only moments.
+  preview agent, connection or space-only removal. Browser sessions approve
+  joins; leads decline them from a browser, a CLI sign-in or a personal
+  token, or with `lorebay agent decline <agent> --space <space>`,
+  naming the agent by ID or by name. Connection inactivity, security endings
+  and disconnection are audit-only moments.
 - `GET /v1/namespaces` lists the caller's active namespaces for people (CLI
   sign-ins on Public and browser sessions on Internal), returning Personal first
   and orgs by `(joined_at, tenant_id)` with roles, join timestamps and
@@ -1035,9 +1043,22 @@ that depends on a crate under `libs/rust/` can observe.
   replacing the former `get_namespace` and `list_requests` read names there.
   Client namespace and request reads retain their original names and guards.
 - Core adds `ServerWords`, `ServerWordPlace`, `ServerWordsInput`,
-  `LibrarySettings::server_words` and `personal_spaces_released`,
-  `create_space_for_agent`, `CreatedAgentSpace`,
-  `get_space_join_prompt_for_tool`, `remove_agent_for_sponsor` and its input.
+  `LibrarySettings::server_words`, `personal_spaces_released` and
+  `inbox_released`, `create_space_for_agent`,
+  `CreatedAgentSpace`, `get_space_join_prompt_for_tool`,
+  `remove_agent_for_sponsor` and its input.
+- **Breaking:** Auth's `JoinSpaceInput::name` is optional and it adds
+  `new_agent`. Auth adds `NamedAgentError::NotNamed` and
+  `NamedAgentError::SignInHasAgent`.
+  `get_session_start` and `get_space_session_start` remove `work[].requests`.
+  The no-space `waiting_count` counts requests that wait on the agent's
+  sponsor instead of the agent's own open requests. Core adds
+  `ServerWordsInput::namespace` and `ServerWordsInput::inbox_released`, plus
+  `space_address`, `and_list`, `read_agent_waiting`,
+  `AgentWaiting`, `WaitingRequest`, `resolve_waiting_agent_join`,
+  `PendingAgentJoin`, `ServerWordPlace::InboxTail` and
+  `AgentMembershipError::AmbiguousAgent`, `NotWaiting` and `SeveralWaiting`,
+  and removes `count_agent_waiting_requests`.
 - Core adds a departure-notice table and nullable member departure fields.
   `consume_departure_notice` commits consumption before business work;
   Hosts surface its returned sentence. `read_agent_session_start_spaces`
@@ -1112,7 +1133,11 @@ that depends on a crate under `libs/rust/` can observe.
   or `SignIn(id)` for joins.
 - **Breaking:** Connection inactivity, credential reuse and disconnection
   moments are audit-only and register no Inbox or email notification types.
-- **Breaking:** Agent join OK and decline operations require a web session.
+- **Breaking:** Agent join OK requires a web session. Decline refuses agents
+  with `caller.person_only`, takes the agent's ID or its name among the agents
+  waiting for an OK, takes `space` as a slug or ID that may be left out while
+  one OK waits, answers `outcome` `done` with the agent record, and refuses a
+  join that no longer waits with `agent.not_waiting`.
 - **Breaking:** Auth replaces `consent_routes` with
   `consent_request_routes` and `consent_decision_route`, allowing Hosts to
   gate consent POST separately from connection GET on their shared path.

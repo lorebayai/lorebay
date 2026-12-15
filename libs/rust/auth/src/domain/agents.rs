@@ -7,8 +7,8 @@ use chrono::DateTime;
 
 use lorebay_core::{
     AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts,
-    AgentPromptError, AgentPromptInput, CallerError, Page, PageOptions, PromptKind, Refusal,
-    RefusalKind, SpaceRole, TenantError, VENDORS, WaitingProposal, load_agent_list_facts,
+    AgentPromptError, AgentPromptInput, Caller, CallerError, Page, PageOptions, PromptKind,
+    Refusal, RefusalKind, SpaceRole, TenantError, VENDORS, WaitingProposal, load_agent_list_facts,
     person_by_id, person_by_username, read_agent_prompt_transaction, read_agent_transaction,
 };
 use lorebay_http::ApiTime;
@@ -23,6 +23,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::access::{AccessError, linked_caller_person};
 use super::authorization::{AuthorizationError, validate_agent_name};
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::encode_random_id;
@@ -1028,8 +1029,41 @@ pub(crate) async fn read_agent(
     id: &str,
     can_manage: bool,
 ) -> Result<Agent, AgentError> {
+    read_agent_inner(
+        state,
+        caller,
+        id,
+        AgentReadAccess::SponsorOrManager { can_manage },
+    )
+    .await
+}
+
+/// Reads the agent after Core authorizes the caller to decide its join.
+pub(crate) async fn read_decided_agent(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    id: &str,
+) -> Result<Agent, AgentError> {
+    read_agent_inner(state, caller, id, AgentReadAccess::Decider).await
+}
+
+enum AgentReadAccess {
+    Decider,
+    SponsorOrManager { can_manage: bool },
+}
+
+async fn read_agent_inner(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    id: &str,
+    access: AgentReadAccess,
+) -> Result<Agent, AgentError> {
     let person = caller.person()?;
-    let transaction = state.database.connection().begin().await?;
+    let connection = state.database.connection();
+    let transaction = match access {
+        AgentReadAccess::Decider => lorebay_database::begin_read(connection).await?,
+        AgentReadAccess::SponsorOrManager { .. } => connection.begin().await?,
+    };
     let row = AgentRepository::builder()
         .connection(&transaction)
         .build()
@@ -1039,12 +1073,29 @@ pub(crate) async fn read_agent(
         )
         .await?
         .into_iter()
-        .find(|row| can_manage || row.sponsor_person_id.to_string() == person.person_id)
+        .next()
         .ok_or(AgentError::NotFound)?;
+    let can_read_sign_ins = if row.sponsor_person_id.to_string() == person.person_id {
+        true
+    } else {
+        match access {
+            AgentReadAccess::Decider => {
+                decider_can_read_sign_ins(state, &transaction, caller, caller.library_caller())
+                    .await?
+            }
+            AgentReadAccess::SponsorOrManager { can_manage: true } => true,
+            AgentReadAccess::SponsorOrManager { can_manage: false } => {
+                return Err(AgentError::NotFound);
+            }
+        }
+    };
     let sign_in_cutoff = retention_cutoff(state)?;
     let facts =
         facts_for_agents(&transaction, row.tenant_id, from_ref(&row), sign_in_cutoff).await?;
-    let result = project_agent(row, &facts, projection_time(state)?)?;
+    let mut result = project_agent(row, &facts, projection_time(state)?)?;
+    if !can_read_sign_ins {
+        result.sign_ins.clear();
+    }
     transaction.commit().await?;
     Ok(result)
 }
@@ -1328,6 +1379,31 @@ async fn resolve_agent_target(
     repo.by_name(tenant, expected_sponsor, &agent_ref.to_lowercase())
         .await?
         .ok_or(AgentError::NotFound)
+}
+
+async fn decider_can_read_sign_ins(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    caller: &VerifiedCaller,
+    mut person: Caller,
+) -> Result<bool, AgentError> {
+    let account = require_stored_id(caller.person()?.account_id.as_str())?;
+    let linked = linked_caller_person(transaction, account, &person.tenant_id, person.tenant_kind)
+        .await
+        .map_err(|error| match error {
+            AccessError::Tenant(error) => AgentError::Tenant(error),
+            other => AgentError::Internal(other.into()),
+        })?;
+    let Some((_, role)) = linked.filter(|(linked, _)| linked.id == person.person_id) else {
+        return Ok(false);
+    };
+    person.org_role = role;
+    Ok(state
+        .library
+        .permissions(transaction, &person)
+        .await?
+        .iter()
+        .any(|permission| permission == "manage_agents"))
 }
 
 pub(crate) async fn list_sign_ins(

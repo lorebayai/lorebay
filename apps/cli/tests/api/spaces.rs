@@ -503,6 +503,31 @@ async fn assert_join_controls(server: &Server, space: &str) {
         .run(&["space", "change", space, "--agent-ok", "true", "--json"])
         .await;
     assert_success(&changed);
+    assert_pending_decline(server, space).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario reads the ID from the successful agent list"
+)]
+async fn assert_pending_decline(server: &Server, space: &str) {
+    server.agent("Pending decline").await;
+    let agents = server.run(&["agent", "list", "--json"]).await;
+    assert_success(&agents);
+    let pending = list_items(&agents)
+        .into_iter()
+        .find(|agent| agent["name"] == "Pending decline")
+        .unwrap();
+    let id = pending["id"].as_str().unwrap();
+    let command = ["agent", "decline", id, "--space", space, "--json"];
+    let declined = server.run(&command).await;
+    assert_success(&declined);
+    let declined = body(&declined);
+    assert_eq!(declined["outcome"], "done");
+    assert_eq!(declined["agent"]["name"], "Pending decline");
+    let stale = server.run(&command).await;
+    assert_eq!(stale.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("agent.not_waiting"));
 }
 
 #[expect(

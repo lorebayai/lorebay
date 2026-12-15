@@ -13,6 +13,7 @@ use super::{Listing, api_path, list_page};
 
 pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome> {
     match command {
+        AgentCommand::Decline { agent, space } => decline(store, &agent, &space).await,
         AgentCommand::Disconnect {
             agent,
             sponsor,
@@ -61,6 +62,26 @@ pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome>
             Ok(agent_output(body))
         }
     }
+}
+
+async fn decline(store: &Store, agent: &str, space: &str) -> Result<Outcome> {
+    let space = Space::resolve(store, space, AGENT_GROUP)?;
+    let path = api_path(&[
+        NAMESPACES,
+        &space.session.sign_in.namespace,
+        "agents",
+        agent,
+        "decline",
+    ])?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &path,
+            Some(&json!({"space": space.slug})),
+        )
+        .await?;
+    Ok(changed_output(body))
 }
 
 async fn disconnect(
@@ -121,13 +142,17 @@ async fn control(
     let body = http
         .authorized(session, method, path, Some(&request))
         .await?;
+    Ok(changed_output(body))
+}
+
+fn changed_output(body: Value) -> Outcome {
     let text = control_description(&body);
-    Ok(Outcome::new(
+    Outcome::new(
         body,
         Fields::builder()
             .values(vec![Field::Multiline("Changed", text)])
             .build(),
-    ))
+    )
 }
 
 fn control_description(body: &Value) -> String {

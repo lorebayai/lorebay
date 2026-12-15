@@ -608,8 +608,6 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
         json!({"space_id":server.space_id(),"claimable":true}),
     )
     .await;
-    let requests =
-        with_millis(list_page(server, agent, &requests_path(), &[("status", "pending")]).await);
     let start = call(server, agent, "get_session_start", json!({})).await;
     assert!(start.get("spaces_next_cursor").is_none());
     assert_eq!(start["agent"]["id"], held["holder_id"]);
@@ -649,17 +647,15 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
             .iter()
             .any(|row| row["task_id"] == planned["task_id"])
     );
-    assert_eq!(work["requests"]["items"], requests["items"]);
     assert!(
-        work["requests"]["items"]
+        start["waiting"]["items"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|row| row["id"] == pending["id"])
+            .any(|row| row["request_id"] == pending["id"])
     );
     assert!(work["tasks"]["next_cursor"].is_null());
     assert!(work["claimable"]["next_cursor"].is_null());
-    assert!(work["requests"]["next_cursor"].is_null());
     for future in ["goals", "bearings", "rules", "map"] {
         assert!(start.get(future).is_none());
     }
