@@ -14,6 +14,7 @@ use lorebay_http::{ProblemResponse, feature_unsupported};
 use lorebay_mcp::McpState;
 use lorebay_types::{Released, Surface};
 use lorebay_web_api::WebApiError;
+use typed_builder::TypedBuilder;
 
 use crate::{AppState, MethodSurface, fallback};
 
@@ -83,6 +84,8 @@ pub(crate) fn gate_methods(
         ))
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct ClosedMethod {
     method: Method,
     matched: Box<str>,
