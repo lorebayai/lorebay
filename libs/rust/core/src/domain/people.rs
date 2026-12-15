@@ -111,19 +111,6 @@ pub enum RoleChange {
     Unchanged,
 }
 
-impl RoleChange {
-    /// A missing or repeated role has no delta, including in an Entitlements preview.
-    pub fn between(current: OrgRole, proposed: Option<OrgRole>) -> Self {
-        match proposed {
-            Some(after) if after != current => Self::Changed {
-                before: current,
-                after,
-            },
-            _ => Self::Unchanged,
-        }
-    }
-}
-
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonChange {
@@ -223,6 +210,19 @@ pub struct ListedPeoplePage {
     pub next_cursor: Option<String>,
 }
 
+impl RoleChange {
+    /// A missing or repeated role has no delta, including in an Entitlements preview.
+    pub fn between(current: OrgRole, proposed: Option<OrgRole>) -> Self {
+        match proposed {
+            Some(after) if after != current => Self::Changed {
+                before: current,
+                after,
+            },
+            _ => Self::Unchanged,
+        }
+    }
+}
+
 /// The product supplies a stable person ID; re-adding a removed person restores only their record.
 /// A returning person keeps their name and takes the given username.
 pub async fn add_person(
@@ -297,8 +297,11 @@ pub async fn change_person_as(
     write: &mut Write<'_>,
     caller: &Caller,
     id: &str,
-    change: PersonChange,
+    mut change: PersonChange,
 ) -> Result<Person, PersonError> {
+    if let RoleChange::Changed { before, after } = change.role {
+        change.role = RoleChange::between(before, Some(after));
+    }
     write
         .begin_operation_on(
             caller,

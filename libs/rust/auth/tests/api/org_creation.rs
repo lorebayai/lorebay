@@ -13,15 +13,19 @@ use lorebay_core::{
     WriteSubject, person_matches_identity, read_space, tenant_slug_availability, tenants_by_id,
 };
 use lorebay_database::begin_read;
-use sea_orm::sea_query::{Alias, Asterisk, ColumnDef, Expr, ExprTrait, Query, Table};
-use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction};
+use sea_orm::sea_query::{Asterisk, ColumnDef, Expr, ExprTrait, Query, Table};
+use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DeriveIden};
 use serde_json::json;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::helpers::{AuthHarness, TestDatabase, wait_for_events, with_database};
 
-const HOST_ROWS: &str = "test_host_rows";
+#[derive(DeriveIden)]
+pub(super) enum TestHostRows {
+    Id,
+    Table,
+}
 const HOST_FAILURE: &str = "host write failed";
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -128,8 +132,8 @@ impl ChangeConsumer for CreationHost {
             assert_eq!(events.len(), 3);
             tx.execute(
                 &Query::insert()
-                    .into_table(Alias::new(HOST_ROWS))
-                    .columns([Alias::new("id")])
+                    .into_table(TestHostRows::Table)
+                    .columns([TestHostRows::Id])
                     .values_panic([event.tenant_id.context("missing tenant")?.into()])
                     .values_panic([event
                         .actor
@@ -283,15 +287,7 @@ async fn setup(
         asked: Arc::default(),
         events: Arc::default(),
     });
-    let tx = harness.state.database.begin_write().await?;
-    tx.execute(
-        &Table::create()
-            .table(Alias::new(HOST_ROWS))
-            .col(ColumnDef::new(Alias::new("id")).uuid().primary_key())
-            .to_owned(),
-    )
-    .await?;
-    harness.state.database.commit_write(tx).await?;
+    create_host_rows(&harness.state).await?;
     Arc::get_mut(&mut harness.parts)
         .context("shared harness")?
         .insert(host.clone() as Arc<dyn Entitlements>);
@@ -320,17 +316,30 @@ fn tenant_created(events: &[Event]) -> Result<&Event> {
         .context("missing creation")
 }
 
-async fn host_row_count(auth: &AuthState) -> Result<i64> {
+pub(super) async fn create_host_rows(auth: &AuthState) -> Result<()> {
+    let tx = auth.database.begin_write().await?;
+    tx.execute(
+        &Table::create()
+            .table(TestHostRows::Table)
+            .col(ColumnDef::new(TestHostRows::Id).uuid().primary_key())
+            .to_owned(),
+    )
+    .await?;
+    auth.database.commit_write(tx).await?;
+    Ok(())
+}
+
+pub(super) async fn host_row_count(auth: &AuthState) -> Result<i64> {
     let tx = begin_read(auth.database.connection()).await?;
     let query = Query::select()
-        .expr_as(Expr::col(Asterisk).count(), Alias::new("total"))
-        .from(Alias::new(HOST_ROWS))
+        .expr(Expr::col(Asterisk).count())
+        .from(TestHostRows::Table)
         .to_owned();
     let count = tx
         .query_one(&query)
         .await?
         .context("missing count")?
-        .try_get("", "total")?;
+        .try_get_by_index(0)?;
     tx.commit().await?;
     Ok(count)
 }

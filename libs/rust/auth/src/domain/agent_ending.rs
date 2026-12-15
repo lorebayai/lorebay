@@ -1,7 +1,7 @@
 use std::slice::from_ref;
 
 use chrono::{DateTime, FixedOffset, Utc};
-use lorebay_core::{TenantError, person_by_id, tenants_by_id};
+use lorebay_core::{ActorChannel, TenantError, person_by_id, tenants_by_id};
 use sea_orm::{DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -21,6 +21,7 @@ pub(crate) struct AgentEnding {
     pub at: i64,
     pub reason: String,
     pub actor: Option<Uuid>,
+    pub channel: ActorChannel,
 }
 
 impl AgentEnding {
@@ -29,7 +30,12 @@ impl AgentEnding {
             at,
             reason: reason.into(),
             actor,
+            channel: ActorChannel::WebApi,
         }
+    }
+    pub(crate) fn with_channel(mut self, channel: Option<ActorChannel>) -> Self {
+        self.channel = channel.unwrap_or(ActorChannel::WebApi);
+        self
     }
 }
 

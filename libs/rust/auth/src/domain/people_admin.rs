@@ -18,7 +18,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::access::{PersonCaller, active_linked_person, tenant_kind};
+use super::access::{PersonCaller, active_linked_person, link_org_role, tenant_kind};
 use super::stored::require_stored_id;
 use super::tenant_deletion::{CliTenantEnding, end_tenant_credentials};
 use crate::entity::account_person;
@@ -56,6 +56,9 @@ pub async fn change_org_person_in(
             detail: "Send `name` or `role`.",
         });
     }
+    if let Some(name) = &change.name {
+        validate_person_name(name)?;
+    }
     let mut context = WriteContext::new(
         caller,
         PeopleTarget {
@@ -66,6 +69,16 @@ pub async fn change_org_person_in(
     )?;
     context.requested_role = change.role;
     run_person_change(write, &context, change).await
+}
+
+pub(crate) fn validate_person_name(name: &str) -> Result<(), OrgPersonError> {
+    if name.is_empty() || name.trim() != name || name.contains('\0') {
+        return Err(OrgPersonError::InvalidChange {
+            field: "name",
+            detail: "Name must be nonempty without NUL bytes or leading or trailing whitespace.",
+        });
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -387,13 +400,8 @@ async fn run_person_change(
     if target_person.removed_at.is_some() {
         return Err(OrgPersonError::NotFound);
     }
-    let current = target_link
-        .role
-        .as_deref()
-        .map(|value| {
-            OrgRole::parse(value).ok_or_else(|| DbErr::Type("Invalid stored org role".to_owned()))
-        })
-        .transpose()?;
+    let current =
+        link_org_role(&target_link, context.namespace.kind).map_err(anyhow::Error::from)?;
     let role_change = current.map_or(RoleChange::Unchanged, |role| {
         RoleChange::between(role, body.role)
     });
@@ -460,8 +468,9 @@ async fn run_person_removal(
                     } else {
                         "removed"
                     },
-                    Some(require_stored_id(context.library_caller.person_id())?),
-                ),
+                    Some(context.actor_person_id),
+                )
+                .with_channel(context.library_caller.channel),
             ),
         )
         .await?;
@@ -493,6 +502,17 @@ async fn lock_and_authorize(
     else {
         return Err(OrgPersonError::NotFound);
     };
+    if context.requested_role.is_some()
+        && target_link.account_id != context.actor_account_id
+        && (AccountChangeRepository {
+            connection: write.transaction(),
+        })
+        .deletion_by_account(target_link.account_id)
+        .await?
+        .is_some()
+    {
+        return Err(OrgPersonError::NotFound);
+    }
     let Some(target_person) = person_by_id(
         write.transaction(),
         &context.library_caller.tenant_id,
@@ -513,7 +533,7 @@ async fn acquire_locks(
 ) -> Result<LockedTarget, OrgPersonError> {
     lock_accounts(tx, context.actor_account_id, target_account_id).await?;
     lock_tenant_for_person_change(tx, &context.library_caller.tenant_id).await?;
-    check_locked_state(tx, context, target_account_id).await?;
+    check_locked_state(tx, context).await?;
     let links = AccountPersonRepository { connection: tx };
     let (actor_link, target_link) = match target_account_id {
         Some(target_acct) if target_acct == context.actor_account_id => {
@@ -550,7 +570,6 @@ async fn acquire_locks(
 async fn check_locked_state(
     tx: &DatabaseTransaction,
     context: &WriteContext,
-    target_account_id: Option<Uuid>,
 ) -> Result<(), OrgPersonError> {
     let kind = tenant_kind(tx, &context.library_caller.tenant_id).await?;
     if kind == TenantKind::Personal && context.requested_role.is_some() {
@@ -567,13 +586,6 @@ async fn check_locked_state(
     {
         return Err(OrgPersonError::AccountDeleted);
     }
-    if context.requested_role.is_some()
-        && let Some(target) = target_account_id.filter(|id| *id != context.actor_account_id)
-        && changes.deletion_by_account(target).await?.is_some()
-    {
-        return Err(OrgPersonError::NotFound);
-    }
-
     Ok(())
 }
 

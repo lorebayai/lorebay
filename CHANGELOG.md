@@ -962,13 +962,23 @@ that depends on a crate under `libs/rust/` can observe.
   and `WriteSubject::PersonChange` names the target and proposed delta.
   `lorebay-auth::change_org_person_in` shares the people route's name/role
   change inside a host write, checks Entitlements against old state, and
-  records role metadata with the caller's channel.
+  records role metadata with the caller's channel. Existing people PATCH
+  and DELETE policies and consumers receive the caller's account and original
+  channel, including removal's agent cleanup events. Authorized role PATCHes
+  against a deleting target return 404; unauthorized callers retain 403.
 - **Breaking:** `lorebay-core::RefusalKind` adds `Conflict`, which returns
   409 with the host's problem code and sentence for writes and previews.
 - `lorebay-auth` exposes `org_role_in`, `active_org_admins_in` and
   `org_members_in` on a supplied connection or transaction. Reads stay in
   the given tenant and omit removed people; member facts include only
   verified addresses and mark accounts whose deletion has started.
+- `lorebay-auth::create_org_in_write` creates an org, creator and optional
+  first space inside a host's write, committing or rolling back with its rows.
+- **Breaking:** `NewTenant` requires `kind` and `creator_account_id` inputs.
+  `CreateTenant` gives Entitlements its creating account as subject;
+  `tenant.created` adds `creator_account_id` and `tenant_kind` metadata,
+  retaining schema version 1. Accountless creation records a null account;
+  Personal provisioning keeps its separate creation path.
 - **Breaking:** `lorebay-core` adds `AgentFileError::SecretFound` and
   `AgentFileError::ScanUnfinished`, serializes `AgentFile.scanned`, and scans
   text and PDF uploads before publishing their versions. Its file migration
@@ -988,13 +998,6 @@ that depends on a crate under `libs/rust/` can observe.
   operations behind disabled surfaces and retain schemas used by other operations.
   Both `/v1/openapi.json` URLs describe the Public versioned API alone.
 - `lorebay_notifications::openapi()` exports the Inbox counts contract for Hosts.
-- `lorebay-auth::create_org_in_write` creates an org, creator and optional
-  first space inside a host's write, committing or rolling back with its rows.
-- **Breaking:** `NewTenant` requires `kind` and `creator_account_id` inputs.
-  `CreateTenant` gives Entitlements its creating account as subject;
-  `tenant.created` adds `creator_account_id` and `tenant_kind` metadata,
-  retaining schema version 1. Accountless creation records a null account;
-  Personal provisioning keeps its separate creation path.
 - **Breaking:** `WriteOperation` adds `WithdrawRequest`, and
   `AgentMembershipError` adds `Withdrawn`; Hosts matching these exhaustive
   enums must handle the additions. `withdraw_person_request` accepts a

@@ -1,4 +1,5 @@
 use lorebay_core::{CallerError, OrgRole, Person, PersonError, TenantError, require_live_tenant};
+use lorebay_http::{CALLER_ACCOUNT_DELETED, NOT_FOUND_GENERIC, SERVER_INTERNAL, VALIDATION_FAILED};
 use sea_orm::{ConnectionTrait, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -39,32 +40,6 @@ pub struct ChangedOrgPerson {
     pub role: Option<OrgRole>,
 }
 
-impl OrgPersonError {
-    pub const fn code(&self) -> &'static str {
-        match self {
-            Self::AccountDeleted => "caller.account_deleted",
-            Self::Caller(error) => error.code(),
-            Self::Database(_) | Self::Internal(_) => "server.internal",
-            Self::InvalidChange { .. } | Self::PersonalNamespaceRole => "validation.failed",
-            Self::NotFound => "not_found.generic",
-            Self::Person(error) => error.code(),
-            Self::RoleNotAllowed { .. } => "access.role_not_allowed",
-        }
-    }
-}
-
-impl From<TenantError> for OrgPersonError {
-    fn from(error: TenantError) -> Self {
-        match error {
-            TenantError::Caller(error) => Self::Caller(error),
-            TenantError::Database(error) => Self::Database(error),
-            TenantError::Internal(error) => Self::Internal(error),
-            TenantError::NotFound => Self::NotFound,
-            other => Self::Internal(other.into()),
-        }
-    }
-}
-
 /// Active membership facts for a host; only verified addresses are returned.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -82,6 +57,32 @@ pub struct OrgMember {
 pub struct OrgRoleState {
     pub role: Option<OrgRole>,
     pub active: bool,
+}
+
+impl OrgPersonError {
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::AccountDeleted => CALLER_ACCOUNT_DELETED.code,
+            Self::Caller(error) => error.code(),
+            Self::Database(_) | Self::Internal(_) => SERVER_INTERNAL.code,
+            Self::InvalidChange { .. } | Self::PersonalNamespaceRole => VALIDATION_FAILED.code,
+            Self::NotFound => NOT_FOUND_GENERIC.code,
+            Self::Person(error) => error.code(),
+            Self::RoleNotAllowed { .. } => "access.role_not_allowed",
+        }
+    }
+}
+
+impl From<TenantError> for OrgPersonError {
+    fn from(error: TenantError) -> Self {
+        match error {
+            TenantError::Caller(error) => Self::Caller(error),
+            TenantError::Database(error) => Self::Database(error),
+            TenantError::Internal(error) => Self::Internal(error),
+            TenantError::NotFound => Self::NotFound,
+            other => Self::Internal(other.into()),
+        }
+    }
 }
 
 /// Lists only this live tenant's active admins, ordered by person ID.

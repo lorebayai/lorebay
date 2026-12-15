@@ -235,13 +235,8 @@ fn parse_name(value: &Value) -> Result<String, InvalidField> {
     let Some(name) = value.as_str() else {
         return Err(invalid_field("name", "invalid", "Send `name` as a string."));
     };
-    if name.is_empty() || name.trim() != name || name.contains('\0') {
-        return Err(invalid_field(
-            "name",
-            "invalid",
-            "Name must be nonempty without NUL bytes or leading or trailing whitespace.",
-        ));
-    }
+    people_admin::validate_person_name(name)
+        .map_err(|error| invalid_field("name", "invalid", error.to_string()))?;
     Ok(name.to_owned())
 }
 
