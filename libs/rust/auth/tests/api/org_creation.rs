@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_auth::{NewOrg, create_org, create_org_in_write};
+use lorebay_auth::{AuthState, NewOrg, create_org, create_org_in_write};
 use lorebay_core::{
     AllowAll, Allowance, CREATOR_ACCOUNT_ID, ChangeConsumer, Entitlements,
     EntitlementsCapabilities, Event, FreedBytes, Limit, LimitSubject, NewSpace, Position, Preview,
-    StoreAsk, TENANT_KIND, TenantDetails, TenantKind, WriteAsk, WriteOperation, WriteSubject,
-    person_matches_identity, read_space, tenant_slug_availability, tenants_by_id,
+    StoreAsk, TENANT_CREATED, TENANT_KIND, TenantDetails, TenantKind, WriteAsk, WriteOperation,
+    WriteSubject, person_matches_identity, read_space, tenant_slug_availability, tenants_by_id,
 };
 use lorebay_database::begin_read;
 use sea_orm::sea_query::{Alias, Asterisk, ColumnDef, Expr, ExprTrait, Query, Table};
@@ -121,10 +121,7 @@ impl ChangeConsumer for CreationHost {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             assert!(self.asked.load(Ordering::SeqCst));
-            let event = events
-                .iter()
-                .find(|e| e.kind == "tenant.created")
-                .context("missing creation")?;
+            let event = tenant_created(events)?;
             assert_eq!(event.metadata[CREATOR_ACCOUNT_ID], json!(self.creator));
             assert_eq!(event.metadata[TENANT_KIND], "org");
             assert!(events.iter().all(|e| e.position != Position::START));
@@ -183,8 +180,8 @@ async fn create_org_rolls_back_first_space_and_host_rows_when_host_write_fails()
                 .available
         );
         assert!(!person_matches_identity(&read, &created.person.id, None).await?);
-        assert_eq!(host_row_count(&read).await?, 0);
         read.commit().await?;
+        assert_eq!(host_row_count(auth).await?, 0);
         let caller = outcome.records[0].caller.as_ref().unwrap();
         assert_eq!(
             read_space(&auth.library, caller, "team")
@@ -231,8 +228,12 @@ async fn create_org_names_creating_account_and_kind_in_write_ask_and_event() -> 
             .await?;
         let created = outcome.value;
         assert_eq!(harness.people_in(&created.tenant.id).await?.len(), 1);
+        assert_eq!(host_row_count(auth).await?, 2);
+        let caller = outcome.records[0].caller.as_ref().unwrap();
+        let space = read_space(&auth.library, caller, "team").await?;
+        assert_eq!(space.id, created.space.as_ref().unwrap().id);
         let events = wait_for_events(auth.database.connection(), 3, |e| {
-            e.kind == "tenant.created"
+            e.kind == TENANT_CREATED.name
         })
         .await?;
         let personal = harness.personal_tenant("alice").await?;
@@ -263,10 +264,7 @@ async fn create_org_names_creating_account_and_kind_in_write_ask_and_event() -> 
             assert_eq!(record.id, event.tenant_id.unwrap());
         }
         let observed = host.events.lock().unwrap();
-        let event = observed
-            .iter()
-            .find(|e| e.kind == "tenant.created")
-            .unwrap();
+        let event = tenant_created(&observed)?;
         assert_eq!(events.iter().find(|e| e.id == event.id), Some(event));
         Ok(())
     })
@@ -318,14 +316,24 @@ fn org(creator: Uuid) -> Result<NewOrg> {
     })
 }
 
-async fn host_row_count(tx: &DatabaseTransaction) -> Result<i64> {
+fn tenant_created(events: &[Event]) -> Result<&Event> {
+    events
+        .iter()
+        .find(|event| event.kind == TENANT_CREATED.name)
+        .context("missing creation")
+}
+
+async fn host_row_count(auth: &AuthState) -> Result<i64> {
+    let tx = begin_read(auth.database.connection()).await?;
     let query = Query::select()
         .expr_as(Expr::col(Asterisk).count(), Alias::new("total"))
         .from(Alias::new(HOST_ROWS))
         .to_owned();
-    Ok(tx
+    let count = tx
         .query_one(&query)
         .await?
         .context("missing count")?
-        .try_get("", "total")?)
+        .try_get("", "total")?;
+    tx.commit().await?;
+    Ok(count)
 }
