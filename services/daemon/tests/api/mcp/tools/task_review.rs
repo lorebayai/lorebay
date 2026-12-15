@@ -15,8 +15,8 @@ async fn claim_task_names_other_party_and_explains_final_states() {
     let error = refused_claim(&server, &other, &task).await;
     assert_eq!(error["code"], "task.held");
     let message = error["detail"].as_str().unwrap();
-    assert!(message.contains("Research agent in another party"));
-    assert!(!message.contains("claim"));
+    assert!(message.contains("Research agent since"));
+    assert!(!message.contains("take over"));
     let done_task = tasks::create(&server, &agent, SPACE, "Done work").await;
     call(
         &server,
@@ -25,7 +25,7 @@ async fn claim_task_names_other_party_and_explains_final_states() {
         json!({"task_id":done_task["task_id"],"state":"done"}),
     )
     .await;
-    for (caller, expected_hint) in [(&agent, "reopen it first"), (&other, "create a new task")] {
+    for (caller, expected_hint) in [(&agent, "create a new task"), (&other, "create a new task")] {
         let error = refused_claim(&server, caller, &done_task).await;
         assert_eq!(error["code"], "task.state_invalid");
         assert_eq!(
@@ -170,7 +170,7 @@ async fn state_invalid_mcp_hints_fit_planned_done_and_final_tasks() {
 }
 
 #[tokio::test]
-async fn update_task_to_planned_hints_release_before_work_and_end_after_work() {
+async fn update_task_to_planned_refuses_before_and_after_work() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Started work").await;
     let before_work = call_error(
@@ -183,7 +183,7 @@ async fn update_task_to_planned_hints_release_before_work_and_end_after_work() {
     assert_eq!(before_work["code"], "task.state_invalid");
     assert_eq!(
         before_work["detail"],
-        "Operation is not allowed while the task is working; release it instead"
+        "Operation is not allowed while the task is working; end the task instead"
     );
     assert_eq!(
         tasks::read(&server, &person, &task_key(1)).await["state"],
@@ -207,7 +207,7 @@ async fn update_task_to_planned_hints_release_before_work_and_end_after_work() {
     assert_eq!(after_work["code"], "task.state_invalid");
     assert_eq!(
         after_work["detail"],
-        "Operation is not allowed while the task is working; end the task instead because it already has recorded work"
+        "Operation is not allowed while the task is working; end the task instead"
     );
     assert_eq!(
         tasks::read(&server, &person, &task_key(1)).await,
@@ -247,28 +247,30 @@ async fn assert_checkpoint_hint(
 }
 
 #[tokio::test]
-async fn release_task_records_planner_before_cross_party_claim() {
+async fn planned_task_keeps_planner_after_cross_party_claim() {
     let (server, person, agent) = tasks::setup().await;
-    let peer = authorize_for(&server, &person, "Continuing agent").await;
     let bob = login(&server, "bob").await;
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
     let other = authorize_for(&server, &bob, "Other worker").await;
-    let task = tasks::create(&server, &agent, SPACE, "Started work").await;
-    assert!(tasks::read(&server, &person, &task_key(1)).await["planner"].is_null());
-    hold(&server, &peer, &task, "claim_task").await;
-    let released = hold(&server, &peer, &task, "release_task").await;
-    assert_eq!(released["state"], "planned");
-    assert_eq!(released["planner"], "alice");
-    assert_eq!(released["planner_agent_name"], "Continuing agent");
+    let task = call(
+        &server,
+        &agent,
+        "create_task",
+        json!({"space_id":server.space_id(),"title":"Planned work","planned":true}),
+    )
+    .await;
     let claimed = hold(&server, &other, &task, "claim_task").await;
     assert_eq!(claimed["person"], "bob");
-    hold(&server, &other, &task, "release_task").await;
+    assert_eq!(claimed["planner"], "alice");
+    assert_eq!(claimed["planner_agent_name"], "Research agent");
+    assert_eq!(
+        refused_claim(&server, &agent, &task).await["code"],
+        "task.held"
+    );
     let after = tasks::read(&server, &person, &task_key(1)).await;
-    assert_eq!(after["state"], "planned");
-    assert_eq!(after["person"], "alice");
+    assert_eq!(after["state"], "working");
+    assert_eq!(after["holder"], "Other worker");
     assert_eq!(after["planner"], "alice");
-    assert_eq!(after["planner_agent_name"], "Continuing agent");
-    assert!(after["holder"].is_null());
     server.stop().await;
 }
 

@@ -1,6 +1,6 @@
 mod membership;
 
-use lorebay_core::{WriteOperation, claim_task, plan_task};
+use lorebay_core::{claim_task, plan_task};
 use tokio::sync::mpsc;
 
 use super::helpers::{Gates, Pause, SPACE, next_pid, target, with_postgres};
@@ -66,18 +66,18 @@ async fn claim_task_allows_exactly_one_concurrent_claim_of_planned_task() {
 }
 
 #[tokio::test]
-async fn claim_task_omits_record_for_current_holder_and_records_takeover() {
+async fn claim_task_omits_record_for_current_holder_and_refuses_takeover() {
     with_postgres(async |fixture| claim_records(fixture).await).await;
 }
 
 #[tokio::test]
-async fn claim_task_omits_record_for_current_holder_and_records_takeover_sqlite() {
+async fn claim_task_omits_record_for_current_holder_and_refuses_takeover_sqlite() {
     super::helpers::with_sqlite(async |fixture, _| claim_records(fixture).await).await;
 }
 
 #[expect(
     clippy::unwrap_used,
-    reason = "scenario verifies effective holder changes through owned commits"
+    reason = "scenario verifies exclusive ownership and empty records for own claims"
 )]
 async fn claim_records(fixture: &super::helpers::Fixture) {
     use super::helpers::Records;
@@ -95,17 +95,19 @@ async fn claim_records(fixture: &super::helpers::Fixture) {
         before
     );
     let caller = fixture.agent_named(&fixture.agent, "replacement").await;
-    state
+    let refused = state
         .run_write(async |write| claim_task(write, &caller, target(&task)).await)
         .await
-        .unwrap();
-    let committed = records.lock().unwrap().clone();
-    assert!(committed[0].is_empty());
-    assert_eq!(committed[1].len(), 1);
-    assert_eq!(committed[1][0].operation, WriteOperation::ClaimTask);
-    assert_eq!(committed[1][0].caller.as_ref().unwrap().agent, caller.agent);
+        .unwrap_err();
+    assert_eq!(refused.code(), "task.held");
+    let detail = refused.to_string();
+    assert!(detail.contains(&task.key));
+    assert!(detail.contains("since"));
     assert_eq!(
-        fixture.read(&task).await.task.holder.as_deref(),
-        Some("replacement")
+        serde_json::to_value(fixture.read(&task).await.task).unwrap(),
+        before
     );
+    let committed = records.lock().unwrap().clone();
+    assert_eq!(committed.len(), 1);
+    assert!(committed[0].is_empty());
 }

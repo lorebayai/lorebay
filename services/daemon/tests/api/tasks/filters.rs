@@ -135,17 +135,10 @@ async fn list_tasks_returns_callers_working_and_waiting_tasks() {
     for tokens in [&bob, &other] {
         assert_keys(&server, tokens, &own, &[4]).await;
     }
-    call_tool(
-        &server,
-        &agent,
-        "claim_task",
-        json!({"task_id":task["task_id"]}),
-    )
-    .await;
-    append(&server, &agent, &task, "Found and continued").await;
-    append(&server, &agent, &task, "Still working").await;
-    assert_keys(&server, &agent, &own, &[1, 2]).await;
-    assert_keys(&server, &second, &own, &[]).await;
+    append(&server, &second, &task, "Found and continued").await;
+    append(&server, &second, &task, "Still working").await;
+    assert_keys(&server, &agent, &own, &[1]).await;
+    assert_keys(&server, &second, &own, &[2]).await;
     space_member(&server, &person, Method::PATCH, "viewer").await;
     assert_keys(&server, &other, &own, &[]).await;
     assert_eq!(

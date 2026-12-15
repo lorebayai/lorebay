@@ -104,7 +104,7 @@ async fn assert_invalid_slug_not_found(server: &Server) {
 }
 
 #[tokio::test]
-async fn list_tools_returns_seventeen_tools_in_fixed_order() {
+async fn list_tools_returns_tools_in_fixed_order() {
     let server = Server::start().await;
     let agent = server.authorize_agent("MCP agent").await;
     let token = agent.tokens["access_token"].as_str().unwrap();
@@ -514,7 +514,6 @@ async fn assert_tools(version: &str, response: Response) {
         ("get_task", true),
         ("add_checkpoint", false),
         ("claim_task", false),
-        ("release_task", false),
         ("upload_file", false),
         ("get_file_url", true),
         ("list_knowledge", true),

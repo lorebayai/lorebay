@@ -27,7 +27,6 @@ pub(crate) enum ToolName {
     ListPersonRequests,
     ListSpaces,
     ListTasks,
-    ReleaseTask,
     RevisePersonRequest,
     UpdateTask,
     UploadAgentFile,
@@ -49,7 +48,6 @@ impl ToolName {
             Self::ListPersonRequests => "list_requests",
             Self::ListSpaces => "list_spaces",
             Self::ListTasks => "list_tasks",
-            Self::ReleaseTask => "release_task",
             Self::RevisePersonRequest => "revise_request",
             Self::UpdateTask => "update_task",
             Self::UploadAgentFile => "upload_file",
@@ -83,7 +81,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         ),
         tool(
             ToolName::AddCheckpoint,
-            "Append a checkpoint with a required one-line headline and optional body and steps using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, reopen an own-party done one, or create a new task after failed or canceled. Returns outcome done, task_id, key, title and the saved checkpoint.",
+            "Append a checkpoint with a required one-line headline and optional body and steps using task_id, not a task key. Only the holder of a working or waiting task may append; claim a planned task, or create a new task after done, failed or canceled. Returns outcome done, task_id, key, title and the saved checkpoint.",
             json!({"task_id":{"type":"string"}, "headline":{"type":"string", "minLength":1, "maxLength":CHECKPOINT_HEADLINE_MAX_CHARACTERS},
                 "body":{"type":["string","null"],"maxLength":CHECKPOINT_MAX_CHARACTERS},
                 "steps":{"type":["object","null"],"properties":{"done":{"type":"integer","minimum":0,"maximum":i64::MAX},"of":{"type":"integer","minimum":1,"maximum":i64::MAX}},"required":["done","of"],"additionalProperties":false}}),
@@ -92,14 +90,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         ),
         tool(
             ToolName::ClaimTask,
-            "Claim a planned task, moving it to your party, or take over a held task of your party. Returns its state, holder and planner. A task held by another party is refused with task.held naming its holder.",
-            json!({"task_id":{"type":"string"}}),
-            &["task_id"],
-            false,
-        ),
-        tool(
-            ToolName::ReleaseTask,
-            "Release your working task to planned before recording any checkpoint, file or result. Recorded work is refused with task.has_work.",
+            "Claim a planned task, moving it to your party. Repeating your own claim changes nothing. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person. Returns state, holder and planner.",
             json!({"task_id":{"type":"string"}}),
             &["task_id"],
             false,
@@ -184,7 +175,7 @@ fn task_list_properties() -> Value {
 fn upload_agent_file() -> (ToolName, Tool) {
     tool(
         ToolName::UploadAgentFile,
-        "Store a file on a task, in one call or two. To start, pass task_id, name, description and size, the file's exact bytes (at most 100 MB). For a file up to 1 MiB, also pass content with encoding utf-8 or base64: the file is complete when the call answers. Otherwise the answer holds a store's id and its upload address. POST each part to upload with &offset= and the number of bytes already sent, as application/octet-stream, with the MCP bearer token; a part is at most 8 MiB, and every part before the last is whole 64 KiB frames and at least 5 MiB. Then call upload_file again with store_id and sent, the declared size. The start and the report are two writes, each with its own idempotency_key. The server requires exactly those bytes, and repeating the report changes nothing. Before committing, it scans raw text and PDF text for secrets: file.secret_found names the line or PDF page; file.scan_unfinished explains unreadable text. Refusals end the store and remove its bytes. File results carry scanned; Office and other kinds stay unscanned. Only the holder of a working or waiting task may start a file; a store may be reported after its task ends.",
+        "Store a file on a task, in one call or two. To start, pass task_id, name, description and size, the file's exact bytes (at most 100 MB). For a file up to 1 MiB, also pass content with encoding utf-8 or base64: the file is complete when the call answers. Otherwise the answer holds a store's id and its upload address. POST each part to upload with &offset= and the number of bytes already sent, as application/octet-stream, with the MCP bearer token; a part is at most 8 MiB, and every part before the last is whole 64 KiB frames and at least 5 MiB. Then call upload_file again with store_id and sent, the declared size. The start and the report are two writes, each with its own idempotency_key. The server requires exactly those bytes, and repeating the report changes nothing. Before committing, it scans raw text and PDF text for secrets: file.secret_found names the line or PDF page; file.scan_unfinished explains unreadable text. Refusals end the store and remove its bytes. File results carry scanned; Office and other kinds stay unscanned. Only the holder of a working or waiting task may start or publish a file; completed reports replay without publishing again.",
         json!({
             "task_id":{"type":"string"},
             "name":{"type":"string", "minLength":1, "maxLength":AGENT_FILE_NAME_MAX_BYTES, "description":"Nonempty file name, at most 255 UTF-8 bytes."},
@@ -225,7 +216,7 @@ fn create_task() -> (ToolName, Tool) {
 fn update_task() -> (ToolName, Tool) {
     tool(
         ToolName::UpdateTask,
-        "Change a task using task_id, not a task key. Provide at least one of title, state or result. Only the holder writes. Reopen done with state working; waiting, failed and canceled require a one-line reason. A result replaces the whole Markdown text and an empty string clears it. Pass the result_version it replaces; omit it or pass null for the first result. A mismatch returns task.result_changed. Returns the updated task, its title and result_version.",
+        "Change a task using task_id, not a task key. Provide at least one of title, state or result. While working or waiting, only the holder writes. Done cannot return to working; create a new task. Waiting, failed and canceled require a one-line reason. A result replaces the whole Markdown text and an empty string clears it. Pass the result_version it replaces; omit it or pass null for the first result. A mismatch returns task.result_changed. Returns the updated task, its title and result_version.",
         json!({
             "task_id":{"type":"string"},
             "title":{"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS},

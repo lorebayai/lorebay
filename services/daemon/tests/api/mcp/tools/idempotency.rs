@@ -25,8 +25,6 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     let task = resend(&server, &agent, "create_task", arguments).await;
     let task_arguments = json!({"task_id":task["task_id"]});
     resend(&server, &agent, "claim_task", task_arguments.clone()).await;
-    let released = resend(&server, &agent, "release_task", task_arguments.clone()).await;
-    assert_eq!(released["state"], "planned");
     call(&server, &agent, "claim_task", task_arguments).await;
     let checkpoint = resend(
         &server,

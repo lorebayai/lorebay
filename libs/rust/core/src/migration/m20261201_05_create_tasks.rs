@@ -62,6 +62,7 @@ fn task() -> TableCreateStatement {
         .col(uuid(SpaceTask::PersonId))
         .col(uuid_null(SpaceTask::AgentId))
         .col(uuid_null(SpaceTask::Holder))
+        .col(timestamp_with_time_zone_null(SpaceTask::ClaimedAt))
         .col(uuid_null(SpaceTask::PlannerPersonId))
         .col(uuid_null(SpaceTask::PlannerAgentId))
         .col(text_null(SpaceTask::StateReason))

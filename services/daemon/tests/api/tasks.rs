@@ -543,11 +543,11 @@ async fn add_checkpoint_fails_when_task_belongs_to_another_party() {
                 json!({"headline":"Forbidden","body":"x".repeat(20_001)}),
             )
             .await,
-            StatusCode::FORBIDDEN,
-            "access.role_not_allowed",
+            StatusCode::CONFLICT,
+            "task.not_holder",
         )
         .await;
-        assert!(!refused.to_string().contains("T-1"));
+        assert!(refused["detail"].as_str().unwrap().contains("T-1"));
     }
     space_member(&server, &person, Method::DELETE, "").await;
     create_space(&server, &bob, "Bob only").await;
@@ -577,7 +577,7 @@ async fn add_checkpoint_fails_when_task_belongs_to_another_party() {
 }
 
 #[tokio::test]
-async fn add_checkpoint_succeeds_when_task_was_created_by_another_agent_of_same_person() {
+async fn add_checkpoint_refuses_takeover_by_another_agent_of_same_person() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Shared party").await;
     let second = authorize_for(&server, &person, "Other agent").await;
@@ -608,16 +608,18 @@ async fn add_checkpoint_succeeds_when_task_was_created_by_another_agent_of_same_
         json!({}),
     )
     .await;
-    assert_eq!(claimed.status(), StatusCode::OK);
-    let claimed = claimed.json::<Value>().await.unwrap();
-    assert_task_space(&server, &second, &claimed).await;
-    assert_eq!(claimed["task_id"], task["task_id"]);
-    let checkpoint = append(&server, &second, &task, "Continuing").await;
-    assert_eq!(checkpoint["checkpoint"]["agent"]["id"], author_id);
-    assert_eq!(checkpoint["title"], "Shared party");
+    let refused = assert_problem(claimed, StatusCode::CONFLICT, "task.held").await;
+    assert!(
+        refused["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Research agent since")
+    );
+    let checkpoint = append(&server, &agent, &task, "Continuing").await;
+    assert_ne!(checkpoint["checkpoint"]["agent"]["id"], author_id);
     assert_eq!(
         read(&server, &person, &task_key(1)).await["agent_name"],
-        "Other agent"
+        "Research agent"
     );
     assert_eq!(
         outline(&server, &second, &task_key(1)).await,

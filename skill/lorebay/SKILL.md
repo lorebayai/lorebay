@@ -80,17 +80,18 @@ Look for an earlier task only when the person says to continue or names a
 planned task. List your own party's tasks, including those created by the
 person's other agents: call `list_tasks` with `person` set to the
 `caller_person` that `list_spaces` returns. For a named planned task, list
-claimable tasks and claim the one the person means with `claim_task`.
+claimable tasks and claim the one the person means with `claim_task`, even
+when another person or agent planned it.
 If none matches, or several look alike, ask the person; don't guess. Before
 continuing any task, read its result and checkpoints with `get_task`.
 
-- **Your own party's task:** claim a `working` or `waiting` task before
-  writing, taking it over when another of the person's agents holds it.
-  Reopen a `done` task with `update_task` setting `working`, only where
-  practice 12 or 13 permits.
-- **Someone else's `done` task:** continue in a separate task (practice 10).
-- **Someone else's `working` or `waiting` task:** don't continue it; tell the
-  person it is held, and by whom.
+- **A task you hold:** continue while it is `working` or `waiting`; resume
+  from `waiting` when the person answers.
+- **Another agent's held task:** never take it over. If a claim is refused,
+  tell the person it is held and name the holder, including when both agents
+  act for the same person.
+- **An ended task:** read its recorded work and create a new task for further
+  work, naming the finished task (practice 13).
 
 Find a lost task ID, such as after compaction, the same way: list your own
 party's `working` and `waiting` tasks, and `done` ones you finished in this
@@ -99,9 +100,8 @@ session. Pick by title and last activity time, asking the person if unsure.
 After every write, check the task title in the response to confirm the write
 went to the right task. When a write is refused:
 
-- **Another agent holds the task:** another of the person's agents took it
-  over. Tell the person, and write to it again only if they ask you to take
-  it back.
+- **Another agent holds the task:** tell the person who holds it. Record
+  further work on your own task; a person's request does not transfer a hold.
 - **A task you wrote to before is not found:** a person deleted it. Tell the
   person once that the rest of this session goes unrecorded, and don't look
   for another task.
@@ -130,10 +130,9 @@ request (practice 11) after the result, before or after the end.
 
 Write checkpoints with `add_checkpoint`:
 
-- **The plan,** at the start of each session's work on the task and of each
-  reopening of a `done` task: what was missed, when you reopen to fix it
-  (practice 13); what the person wants this time; then the steps you intend to
-  take.
+- **The plan,** at the start of each session's work on the task: what the
+  person wants this time, what was missed in earlier work when relevant
+  (practice 13), then the steps you intend to take.
 - **After each step:** what you did, and why. The steps are each thing the
   person asks for this time, including a check they ask for, and each further
   step the plan names. A task of one step gets this checkpoint too; the result
@@ -258,11 +257,9 @@ When the session has a task (practice 2), end it with `update_task` in three cas
 - the person switches to unrelated work in the same session: end the current
   task with its unfinished work in Open, then create a new one.
 
-When the person asks for more on the same work after you finished its task in
-this session, set the task back to `working` and continue in it instead of
-creating one; if another task is `working` or `waiting`, end it first, as on a
-switch. Work is the same unless it is unrelated to what the task's title names;
-if unsure, treat it as the same work.
+An ended task stays ended. For more work after finishing, create a new task
+naming the earlier one (practice 13). End another current task first, as on a
+switch.
 
 Set `done` when work is done, `failed` with a one-line `state_reason` when it
 could not be done, or `canceled` with a reason when the person drops it. `done`
@@ -272,21 +269,21 @@ When work cannot continue without a person, set `waiting` with a one-line
 `state_reason` naming whom and what it waits on. Return to `working` when the
 person answers.
 
-### 13. Fix missed work in the original task
+### 13. Record missed work in a new task
 
-When something turns out missing after a task is `done`, continue in that task
-instead of creating one. A `failed` or `canceled` task is final: create a new
-task referencing it. In a new session, find it by practice 3.
+When something turns out missing after a task is `done`, read its result and
+checkpoints and create a new task naming the finished task. A `failed` or
+`canceled` task also stays final. In a new session, find it by practice 3.
+If you notice missed work yourself, tell the person and start only after
+they agree.
 
-- **The person points it out:** set the task back to `working`.
-- **You notice it yourself:** tell the person, and reopen it only after they
-  agree.
+If the server offers a next attempt after a reviewer requests changes, use
+that attempt for the same person's correction. Otherwise create a new task;
+never change the ended task back to `working`.
 
-If you are working on another task at the time, end it first, with its
-unfinished work in Open, so only one task is `working` or `waiting` at a time.
-
-After reopening, record the fix by practice 5, from the plan to the result, then
-end the task.
+If another task is `working` or `waiting`, end it first with its unfinished
+work in Open. Record the correction by practice 5, from plan to result, then
+end the new task.
 
 ## Connecting to a server
 

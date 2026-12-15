@@ -408,7 +408,6 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::RefuseAgentFile
         | WriteOperation::RegisterAgentFile
         | WriteOperation::RejectPersonRequest
-        | WriteOperation::ReleaseTask
         | WriteOperation::RemoveMember
         | WriteOperation::RemovePerson
         | WriteOperation::WithdrawRequest

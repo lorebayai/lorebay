@@ -29,6 +29,7 @@ pub async fn claim_task(
             task.state = "working".to_owned();
             task.person_id = require_stored_id(&caller.person_id)?;
             task.started_at = task.started_at.or(Some(stored_time(time)?));
+            task.claimed_at = Some(stored_time(time)?);
         }
         "working" | "waiting" => {}
         _ => return Err(claim_state_error(&task, caller).into()),
@@ -41,35 +42,6 @@ pub async fn claim_task(
         return Ok(result);
     }
     save_hold(write, &caller.tenant_id, task, WriteOperation::ClaimTask).await
-}
-
-pub async fn release_task(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    target: TaskTarget<'_>,
-) -> Result<TaskRead, TaskError> {
-    write
-        .begin_operation(caller, WriteOperation::ReleaseTask, target.into())
-        .await??;
-    caller.agent()?;
-    let mut task = check_task(write.access(), caller, target.check(TaskAction::Release)).await?;
-    if task.work_recorded != 0 {
-        return Err(TaskError::HasWork);
-    }
-    if task.planner_person_id.is_none() {
-        task.planner_person_id = Some(task.person_id);
-        task.planner_agent_id = caller.agent_id();
-    }
-    task.state = "planned".to_owned();
-    record_state_change(&mut task, caller, now_millis()?)?;
-    task.holder = None;
-    task.agent_id = None;
-    task.state_reason = None;
-    task.waiting_request_id = None;
-    if let Some(planner) = &task.planner_person_id {
-        task.person_id = *planner;
-    }
-    save_hold(write, &caller.tenant_id, task, WriteOperation::ReleaseTask).await
 }
 
 async fn save_hold(

@@ -3,13 +3,13 @@ use serde_json::{Value, json};
 
 use crate::agent_files::helpers::{complete, register};
 use crate::helpers::{
-    Server, authorize_for, call, millis, request, task_key, upload_ok, with_millis,
+    Server, authorize_for, call, call_error, millis, request, task_key, upload_ok, with_millis,
 };
 
 use super::helpers::{SPACE, append, create, outline, read, setup, tasks_path};
 
 #[tokio::test]
-async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
+async fn get_task_preserves_writer_after_refused_takeover_and_person_cancel() {
     let (server, person, agent) = setup().await;
     let peer = authorize_for(&server, &person, "Continuing agent").await;
     let task = create(&server, &agent, SPACE, "Shared work").await;
@@ -19,33 +19,31 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
     let first = append(&server, &agent, &task, "First step").await;
     let registered = register(&server, &agent, &task, 12).await;
     upload_ok(&server, &agent, &registered, "First report").await;
-    let held = call(
+    let refused = call_error(
         &server,
         &peer,
         "claim_task",
         json!({"task_id":task["task_id"]}),
     )
     .await;
-    assert_eq!(
-        held["state_changed_at"],
-        millis(&original["state_changed_at"])
-    );
-    assert_actor(&held, Some("Research agent"));
-    let second = append(&server, &peer, &task, "Second step").await;
-    complete_ok(&server, &peer, &task, &registered).await;
-    let other = register(&server, &peer, &task, 13).await;
-    upload_ok(&server, &peer, &other, "Second report").await;
-    complete_ok(&server, &peer, &task, &other).await;
-    let changed = wait_for_review(&server, &peer, &task).await;
+    assert_eq!(refused["code"], "task.held");
+    let held = read(&server, &person, &task_key(1)).await;
+    assert_eq!(held["holder_id"], original["holder_id"]);
+    let second = append(&server, &agent, &task, "Second step").await;
+    complete_ok(&server, &agent, &task, &registered).await;
+    let other = register(&server, &agent, &task, 13).await;
+    upload_ok(&server, &agent, &other, "Second report").await;
+    complete_ok(&server, &agent, &task, &other).await;
+    let changed = wait_for_review(&server, &agent, &task).await;
     assert_eq!(
         json!([first["checkpoint"]["agent"], second["checkpoint"]["agent"]]),
-        json!([{"id":original["holder_id"],"name":"Research agent"},{"id":held["holder_id"],"name":"Continuing agent"}])
+        json!([{"id":original["holder_id"],"name":"Research agent"},{"id":held["holder_id"],"name":"Research agent"}])
     );
     let checkpoints = json!([first["checkpoint"], second["checkpoint"]]);
     assert_eq!(outline(&server, &person, &task_key(1)).await, checkpoints);
     let fetched = call(
         &server,
-        &peer,
+        &agent,
         "get_task",
         json!({"task_id":task["task_id"],"include_outline":true}),
     )
@@ -55,7 +53,7 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
         with_millis(checkpoints.clone())
     );
     assert_eq!(fetched["files"][0]["agent_name"], "Research agent");
-    assert_eq!(fetched["files"][1]["agent_name"], "Continuing agent");
+    assert_eq!(fetched["files"][1]["agent_name"], "Research agent");
     let canceled = cancel_task(&server, &person, &task).await;
     assert_actor(&canceled, None);
     assert_eq!(canceled["state_changed_at"], canceled["ended_at"]);
@@ -96,7 +94,7 @@ async fn wait_for_review(server: &Server, peer: &Value, task: &Value) -> Value {
         json!({"task_id":task["task_id"],"state":"waiting","state_reason":"Awaiting review"}),
     )
     .await;
-    assert_actor(&changed, Some("Continuing agent"));
+    assert_actor(&changed, Some("Research agent"));
     let repeated = call(
         server,
         peer,

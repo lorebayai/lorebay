@@ -27,14 +27,7 @@ async fn update_task_keeps_result_versions_and_refuses_stale_replacements() {
     )
     .await;
     assert_eq!(first["result_version"], 1);
-    let peer = authorize_for(&server, &person, "Continuing agent").await;
-    call(
-        &server,
-        &peer,
-        "claim_task",
-        json!({"task_id":task["task_id"]}),
-    )
-    .await;
+    let peer = agent.clone();
     let second = replace(
         &server,
         &peer,
@@ -173,8 +166,8 @@ fn assert_result_history(history: &Value, first: &Value, second: &Value, third: 
     assert_eq!(
         with_millis(history["results"]["items"].clone()),
         json!([
-            {"version":3,"result":"","person":"alice","agent_name":"Continuing agent","agent_id":third["agent_id"],"created_at":third["last_activity_at"]},
-            {"version":2,"result":"Second result","person":"alice","agent_name":"Continuing agent","agent_id":second["agent_id"],"created_at":millis(&second["last_activity_at"])},
+            {"version":3,"result":"","person":"alice","agent_name":"Research agent","agent_id":third["agent_id"],"created_at":third["last_activity_at"]},
+            {"version":2,"result":"Second result","person":"alice","agent_name":"Research agent","agent_id":second["agent_id"],"created_at":millis(&second["last_activity_at"])},
             {"version":1,"result":"First result","person":"alice","agent_name":"Research agent","agent_id":first["agent_id"],"created_at":first["last_activity_at"]}
         ])
     );

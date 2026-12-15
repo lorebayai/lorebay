@@ -11,6 +11,15 @@ that depends on a crate under `libs/rust/` can observe.
 - People list a space's Knowledge Rules through Core, the Web API and
   `lorebay knowledge rules`, with each Rule's share and whole-space usage.
   The list pages in path order and refuses agents.
+- **Breaking:** A held task stays with its agent: another agent's claim
+  refuses with `task.held`, and holder-only writes refuse with `task.not_holder`,
+  naming the task and holder with its claim time when known. Done tasks cannot
+  return to Working; further work needs a new task. Fresh file reports require
+  the holder of a Working or Waiting task; completed reports still replay.
+- **Breaking (Library):** Remove `release_task`, `WriteOperation::ReleaseTask`
+  and the release-only `TaskError::HasWork`. MCP no longer offers `release_task`.
+- **Breaking (schema):** `space_task` adds nullable `claimed_at` in its create
+  migration. Recreate existing development databases.
 - **Breaking:** Agent file uploads scan raw text, code, JSON, CSV and PDF
   text before committing. Secrets refuse with `422 file.secret_found`, naming
   the line or PDF page; invalid UTF-8 text and unreadable or encrypted PDFs

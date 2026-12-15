@@ -20,6 +20,7 @@ pub struct Model {
     pub person_id: Uuid,
     pub agent_id: Option<Uuid>,
     pub holder: Option<Uuid>,
+    pub claimed_at: Option<DateTimeWithTimeZone>,
     pub planner_person_id: Option<Uuid>,
     pub planner_agent_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]

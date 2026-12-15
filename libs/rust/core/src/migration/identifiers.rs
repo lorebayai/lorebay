@@ -206,6 +206,7 @@ pub(super) enum SpaceTenantSlug {
 pub(super) enum SpaceTask {
     AgentId,
     CheckpointCount,
+    ClaimedAt,
     CreatedAt,
     EndedAt,
     Holder,

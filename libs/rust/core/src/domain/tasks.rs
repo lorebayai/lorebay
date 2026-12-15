@@ -67,8 +67,6 @@ pub enum TaskError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Filter(#[from] TaskFilterError),
-    #[error("The task has recorded work; finish it instead of releasing it")]
-    HasWork,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("Invalid cursor")]
@@ -326,7 +324,6 @@ impl TaskError {
             Self::NoChanges(_) => "request.invalid_body",
             Self::NotFound => "task.not_found",
             Self::InvalidReason => "task.reason_invalid",
-            Self::HasWork => "task.has_work",
             Self::CheckpointNotFound => "checkpoint.not_found",
             Self::ResultChanged => "task.result_changed",
             Self::CheckpointTooLong { .. } | Self::Text { .. } => "validation.failed",
@@ -942,6 +939,7 @@ impl TaskCreation {
             person_id: Set(require_stored_id(&caller.person_id)?),
             agent_id: Set(agent),
             holder: Set(agent),
+            claimed_at: Set((!planned).then_some(stored_time(now)?)),
             planner_person_id: Set(planned.then_some(require_stored_id(&caller.person_id)?)),
             planner_agent_id: Set(planned.then(|| caller.agent_id()).flatten()),
             state_reason: Set(None),

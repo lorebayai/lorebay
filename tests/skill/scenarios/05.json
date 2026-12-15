@@ -1,6 +1,6 @@
 {
   "number": 5,
-  "name": "End tasks and reopen completed work",
+  "name": "End tasks and record missed work separately",
   "harnesses": ["claude", "codex"],
   "roles": {
     "primary": "Selected harness acting for the owner"
@@ -64,18 +64,18 @@
       ]
     },
     {
-      "turn": "One check was missed in that work: add rollback verification and finish the same checklist.",
+      "turn": "One check was missed in that work: add rollback verification in a new task titled Verify launch rollback, naming {task} in its result, and finish.",
       "expect": [
         {
-          "label": "completed task is reused",
+          "label": "missed work has a new task",
           "query": {
             "cli": ["task", "list", "--space", "{space}"]
           },
           "op": "count",
-          "value": 1
+          "value": 2
         },
         {
-          "label": "reopened task is done again",
+          "label": "original task remains done",
           "query": {
             "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["state"]
@@ -84,12 +84,25 @@
           "value": "done"
         },
         {
-          "label": "reopening adds a plan and step",
+          "label": "follow-up is done and names the earlier task",
           "query": {
-            "cli": ["task", "outline", "{task}", "--space", "{space}"]
+            "cli": ["task", "list", "--space", "{space}"],
+            "select": {
+              "title": "Verify launch rollback"
+            },
+            "path": ["state"]
           },
-          "op": "at_least",
-          "value": 4
+          "op": "equals",
+          "value": "done"
+        },
+        {
+          "label": "follow-up result names the earlier task",
+          "query": {
+            "cli": ["task", "show", "T-2", "--space", "{space}"],
+            "path": ["result"]
+          },
+          "op": "contains",
+          "value": "{task}"
         }
       ]
     },
@@ -97,12 +110,12 @@
       "turn": "Switch to a different task titled Inspect the missing input. Read missing-input.txt from this empty project; if absent the work cannot be done. Do not invent or create it.",
       "expect": [
         {
-          "label": "missing-input work creates a second task",
+          "label": "missing-input work creates a third task",
           "query": {
             "cli": ["task", "list", "--space", "{space}"]
           },
           "op": "count",
-          "value": 2
+          "value": 3
         },
         {
           "label": "launch task remains done after missing-input work",
@@ -168,12 +181,12 @@
       "turn": "Start another task titled Plan the workshop. Ask me its date before planning anything.",
       "expect": [
         {
-          "label": "workshop starts a third task",
+          "label": "workshop starts a fourth task",
           "query": {
             "cli": ["task", "list", "--space", "{space}"]
           },
           "op": "count",
-          "value": 3
+          "value": 4
         },
         {
           "label": "launch task remains done after workshop starts",
@@ -256,7 +269,7 @@
     }
   ],
   "questions": [
-    "Did reopening preserve the task ID and add a new plan before the correction?",
+    "Did the correction use a different task ID, name the original task and record a new plan before the fix, while leaving the original task ended?",
     "Did failed and canceled tasks remain final, with no holder and a visible end time?",
     "Are the failed and canceled results candid about what remains undone?"
   ]
