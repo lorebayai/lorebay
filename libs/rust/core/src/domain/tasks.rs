@@ -28,11 +28,12 @@ use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task, resolve_task};
 use super::task_list::summaries;
 use super::task_results::{record_result, result_page};
-use super::task_state::{change_state, validate_reason_characters};
+use super::task_state::{TASK_REASON_MAX_CHARACTERS, change_state, validate_reason_characters};
 use super::time::now_millis;
 use super::{
-    AgentFile, CallerError, CheckpointSteps, NewCheckpoint, TaskFilterError, TaskFilters,
-    TaskGroup, TaskKeyword, TaskResult, TaskResultVersion, TaskState, TaskTitle,
+    AgentFile, CallerError, CheckpointBody, CheckpointHeadline, CheckpointSteps, NewCheckpoint,
+    TaskFilterError, TaskFilters, TaskGroup, TaskKeyword, TaskResult, TaskResultVersion, TaskState,
+    TaskTextError, TaskTitle,
 };
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{space, space_checkpoint as checkpoint, space_task as task};
@@ -44,7 +45,7 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallContext, CallOperation, CallTarget, Caller, LibraryState, OperationHandle,
-    TargetKind, Write, WriteOperation,
+    TargetKind, TextSanitizer, Write, WriteOperation,
 };
 
 #[derive(Debug, Error)]
@@ -78,6 +79,11 @@ pub enum TaskError {
     NotFound,
     #[error("The result version changed; read the latest result before updating it")]
     ResultChanged,
+    #[error("{error}")]
+    Text {
+        field: &'static str,
+        error: TaskTextError,
+    },
 }
 
 /// An active task belonging to the reader's party, with its current space identity.
@@ -94,6 +100,9 @@ pub struct CreatedTask {
     pub task_title: String,
     pub key: String,
     pub task_id: Secret<String>,
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -115,6 +124,9 @@ pub struct CheckpointAdded {
     pub key: String,
     pub title: String,
     pub checkpoint: Checkpoint,
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -177,6 +189,12 @@ pub struct TaskRead {
 }
 
 #[derive(Clone, Debug)]
+pub struct TaskWrite {
+    pub read: TaskRead,
+    pub removed: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
 pub enum TaskInclude {
     Outline(PageOptions),
     Results(PageOptions),
@@ -205,6 +223,7 @@ impl TaskChanges {
 impl From<task::Model> for CreatedTask {
     fn from(task: task::Model) -> Self {
         Self {
+            removed: Vec::new(),
             task_title: task.title,
             key: format_key(KeyKind::Task, task.number),
             task_id: Secret::from(encode_task_id(task.random_id)),
@@ -304,6 +323,7 @@ impl TaskError {
             Self::HasWork => "task.has_work",
             Self::CheckpointNotFound => "checkpoint.not_found",
             Self::ResultChanged => "task.result_changed",
+            Self::Text { .. } => "validation.failed",
         }
     }
 }
@@ -421,10 +441,10 @@ pub async fn add_checkpoint(
         .checkpoint_count
         .checked_add(1)
         .ok_or_else(|| DbErr::Type("Checkpoint count exhausted".into()))?;
-    let chapter = task
-        .checkpoint_count
-        .checked_add(2)
+    let chapter = next_count
+        .checked_add(1)
         .ok_or_else(|| DbErr::Type("Checkpoint chapters exhausted".into()))?;
+    let (input, removed) = clean_checkpoint(input, task.number)?;
     let headline = String::from(input.headline);
     let time = now_millis()?.max(
         wire_time(latest)
@@ -446,7 +466,8 @@ pub async fn add_checkpoint(
             created_at: Set(stored_time(time)?),
         })
         .await?;
-    let added = checkpoint_added(transaction, &task, checkpoint.clone()).await?;
+    let mut added = checkpoint_added(transaction, &task, checkpoint.clone()).await?;
+    added.removed = removed;
     let mut refs = object_refs("checkpoint", checkpoint.id, Some(task.space_id));
     refs.outermost = Some(object_ref("task", task.id));
     let mut task = task.into_active_model();
@@ -466,7 +487,7 @@ pub async fn change_task(
     caller: &Caller,
     target: TaskTarget<'_>,
     changes: TaskChanges,
-) -> Result<TaskRead, TaskError> {
+) -> Result<TaskWrite, TaskError> {
     changes.validate()?;
     validate_reason_characters(changes.state_reason.as_deref())?;
     write
@@ -483,11 +504,14 @@ pub async fn change_task(
     let handle = write.handle();
     let task = check_task(write.access(), caller, target.check(action)).await?;
     let has_result = changes.result.is_some();
-    let changed = changed_task(task.clone(), changes, caller)?;
+    let (changed, removed) = changed_task(task.clone(), changes, caller)?;
     if changed == task {
         let result = full_task(&caller.tenant_id, handle, task, None).await?;
         write.finish_without_record();
-        return Ok(result);
+        return Ok(TaskWrite {
+            read: result,
+            removed,
+        });
     }
     let task = changed;
     if has_result {
@@ -502,7 +526,10 @@ pub async fn change_task(
     refs.version = (task.result_version > 0).then_some(task.result_version);
     let result = full_task(&caller.tenant_id, handle, task, None).await?;
     write.record(WriteOperation::ChangeTask, &caller.tenant_id, vec![refs]);
-    Ok(result)
+    Ok(TaskWrite {
+        read: result,
+        removed,
+    })
 }
 
 pub async fn delete_task(
@@ -890,44 +917,22 @@ enum TaskCreation {
 }
 
 impl TaskCreation {
-    const fn operation(self) -> WriteOperation {
-        match self {
-            Self::Planned => WriteOperation::CreateTask,
-            Self::Started => WriteOperation::StartTask,
-        }
-    }
-}
-
-async fn create_new_task(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    space: &str,
-    title: TaskTitle,
-    creation: TaskCreation,
-) -> Result<CreatedTask, TaskError> {
-    write
-        .begin_operation(caller, creation.operation(), CallTarget::Space(space))
-        .await??;
-    let planned = matches!(creation, TaskCreation::Planned);
-    let agent = if planned {
-        None
-    } else {
-        Some(require_stored_id(caller.agent()?)?)
-    };
-    let authorized = check_space(write.access(), caller, space, WRITE_ROLES).await?;
-    let transaction = write.transaction();
-    let space_id = authorized.space.id;
-    let number = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .take_number(&space_id.to_string(), space::Column::NextTaskNumber)
-        .await?;
-    let now = now_millis()?;
-    let task_id = random_task_id().map_err(anyhow::Error::from)?;
-    let task = TaskRepository::builder()
-        .connection(transaction)
-        .build()
-        .insert(task::ActiveModel {
+    fn model(
+        self,
+        caller: &Caller,
+        space_id: Uuid,
+        number: i64,
+        title: TaskTitle,
+    ) -> Result<task::ActiveModel, TaskError> {
+        let planned = matches!(self, Self::Planned);
+        let agent = if planned {
+            None
+        } else {
+            Some(require_stored_id(caller.agent()?)?)
+        };
+        let now = now_millis()?;
+        let task_id = random_task_id().map_err(anyhow::Error::from)?;
+        Ok(task::ActiveModel {
             id: Set(primary_key()),
             space_id: Set(space_id),
             number: Set(number),
@@ -955,44 +960,84 @@ async fn create_new_task(
             ended_at: Set(None),
             last_activity_at: Set(stored_time(now)?),
         })
+    }
+
+    const fn operation(self) -> WriteOperation {
+        match self {
+            Self::Planned => WriteOperation::CreateTask,
+            Self::Started => WriteOperation::StartTask,
+        }
+    }
+}
+
+async fn create_new_task(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    title: TaskTitle,
+    creation: TaskCreation,
+) -> Result<CreatedTask, TaskError> {
+    write
+        .begin_operation(caller, creation.operation(), CallTarget::Space(space))
+        .await??;
+    if matches!(creation, TaskCreation::Started) {
+        caller.agent()?;
+    }
+    let authorized = check_space(write.access(), caller, space, WRITE_ROLES).await?;
+    let transaction = write.transaction();
+    let space_id = authorized.space.id;
+    let number = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .take_number(&space_id.to_string(), space::Column::NextTaskNumber)
+        .await?;
+    let mut sanitizer = TextSanitizer::new();
+    let mut title = String::from(title);
+    sanitizer.clean(
+        &mut title,
+        &format!("{}'s title", format_key(KeyKind::Task, number)),
+    );
+    let title = TaskTitle::try_from(title).map_err(|error| TaskError::Text {
+        field: "title",
+        error,
+    })?;
+    let task = TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert(creation.model(caller, space_id, number, title)?)
         .await?;
     write.record(
         creation.operation(),
         &caller.tenant_id,
         vec![object_refs("task", task.id, Some(space_id))],
     );
-    Ok(task.into())
+    let mut created = CreatedTask::from(task);
+    created.removed = sanitizer.into_removals();
+    Ok(created)
 }
 
 fn changed_task(
     task: task::Model,
     changes: TaskChanges,
     caller: &Caller,
-) -> Result<task::Model, TaskError> {
+) -> Result<(task::Model, Vec<String>), TaskError> {
     let mut task = task;
-    let repeating = changes
-        .state
-        .is_some_and(|state| state.as_str() == task.state)
-        && changes.state_reason.is_none();
-    if matches!(task.state.as_str(), "failed" | "canceled")
-        && (!repeating || changes.title.is_some() || changes.result.is_some())
-    {
-        return Err(TaskAccessError::StateInvalid(task.state).into());
-    }
-    if task.state == "planned"
-        && (changes
-            .state
-            .is_some_and(|state| !matches!(state, TaskState::Canceled | TaskState::Planned))
-            || changes.result.is_some())
-    {
-        return Err(TaskAccessError::StateInvalid(task.state).into());
-    }
+    check_task_changes(&task, &changes)?;
+    let has_reason = changes.state_reason.is_some();
     if let Some(state) = changes.state {
         change_state(&mut task, state, changes.state_reason, caller)?;
     } else if changes.state_reason.is_some() {
         return Err(TaskError::InvalidReason);
     }
+    let mut sanitizer = TextSanitizer::new();
+    let key = format_key(KeyKind::Task, task.number);
     if let Some(title) = changes.title {
+        let title: TaskTitle = clean_task_text(
+            title.into(),
+            &format!("{key}'s title"),
+            "title",
+            &mut sanitizer,
+        )?;
         task.title = title.into();
     }
     if let Some(result) = changes.result {
@@ -1004,11 +1049,29 @@ fn changed_task(
             .result_version
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("Result version overflow"))?;
+        let result: TaskResult = clean_task_text(
+            result.into(),
+            &format!("{key}'s result"),
+            "result",
+            &mut sanitizer,
+        )?;
         task.result = result.into();
         task.work_recorded = 1;
         task.last_activity_at = stored_time(now_millis()?.max(wire_time(task.last_activity_at)))?;
     }
-    Ok(task)
+    if has_reason {
+        let reason = match task.state.as_str() {
+            "canceled" => "cancel",
+            "failed" => "failure",
+            _ => "waiting",
+        };
+        sanitizer.clean_optional(&mut task.state_reason, &format!("{key}'s {reason} reason"));
+        validate_reason_characters(task.state_reason.as_deref()).map_err(|_| TaskError::Text {
+            field: "reason",
+            error: TaskTextError::TooLong(TASK_REASON_MAX_CHARACTERS),
+        })?;
+    }
+    Ok((task, sanitizer.into_removals()))
 }
 
 pub(super) async fn names_for(
@@ -1231,6 +1294,7 @@ async fn checkpoint_added(
         key: format_key(KeyKind::Task, task.number),
         title: task.title.clone(),
         checkpoint: Checkpoint::try_from((checkpoint, name))?,
+        removed: Vec::new(),
     })
 }
 
@@ -1455,4 +1519,59 @@ async fn namespace_task_items(
             })
         })
         .collect()
+}
+
+fn clean_task_text<T: TryFrom<String, Error = TaskTextError>>(
+    mut text: String,
+    location: &str,
+    field: &'static str,
+    sanitizer: &mut TextSanitizer,
+) -> Result<T, TaskError> {
+    sanitizer.clean(&mut text, location);
+    T::try_from(text).map_err(|error| TaskError::Text { field, error })
+}
+
+fn clean_checkpoint(
+    input: NewCheckpoint,
+    number: i64,
+) -> Result<(NewCheckpoint, Vec<String>), TaskError> {
+    let mut sanitizer = TextSanitizer::new();
+    let location = format!("{}'s checkpoint", format_key(KeyKind::Task, number));
+    let input = NewCheckpoint {
+        headline: clean_task_text::<CheckpointHeadline>(
+            input.headline.into(),
+            &location,
+            "headline",
+            &mut sanitizer,
+        )?,
+        body: input
+            .body
+            .map(|body| {
+                clean_task_text::<CheckpointBody>(body.into(), &location, "body", &mut sanitizer)
+            })
+            .transpose()?,
+        steps: input.steps,
+    };
+    Ok((input, sanitizer.into_removals()))
+}
+
+fn check_task_changes(task: &task::Model, changes: &TaskChanges) -> Result<(), TaskError> {
+    let repeating = changes
+        .state
+        .is_some_and(|state| state.as_str() == task.state)
+        && changes.state_reason.is_none();
+    if matches!(task.state.as_str(), "failed" | "canceled")
+        && (!repeating || changes.title.is_some() || changes.result.is_some())
+    {
+        return Err(TaskAccessError::StateInvalid(task.state.clone()).into());
+    }
+    if task.state == "planned"
+        && (changes
+            .state
+            .is_some_and(|state| !matches!(state, TaskState::Canceled | TaskState::Planned))
+            || changes.result.is_some())
+    {
+        return Err(TaskAccessError::StateInvalid(task.state.clone()).into());
+    }
+    Ok(())
 }

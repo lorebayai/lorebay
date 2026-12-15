@@ -63,7 +63,11 @@ pub(super) async fn upload(
         store: &store.id,
         sent: store.declared_size,
     };
-    value(report_agent_file(state, streams, caller, report).await?)
+    let mut response = value(report_agent_file(state, streams, caller, report).await?)?;
+    if !store.removed.is_empty() {
+        response["removed"] = value(store.removed)?;
+    }
+    Ok(response)
 }
 
 async fn complete(

@@ -468,41 +468,25 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
 #[tokio::test]
 async fn person_request_reject_requires_reason() {
     let (server, space) = knowledge_context().await;
+    let key = request_key(1);
     let person_request =
         create_person_request(&server, &space, "guide.md", "Summary", "Content").await;
-    assert_usage(
-        &server
-            .run(&[
-                "request",
-                "reject",
-                &request_key(1),
-                "--space",
-                &space,
-                "--json",
-                "--revision",
-                "1",
-            ])
-            .await,
-    );
-    let proposal = request_proposal_id(&server, &space, &request_key(1)).await;
+    let proposal = request_proposal_id(&server, &space, &key).await;
+    let command = [
+        "request",
+        "reject",
+        &proposal,
+        "--space",
+        &space,
+        "--revision",
+        "1",
+    ];
+    assert_usage(&server.run(&output_args("json", &command)).await);
     for mode in ["human", "json"] {
         for reason in ["", " "] {
-            let output = server
-                .run(&output_args(
-                    mode,
-                    &[
-                        "request",
-                        "reject",
-                        &proposal,
-                        "--space",
-                        &space,
-                        "--reason",
-                        reason,
-                        "--revision",
-                        "1",
-                    ],
-                ))
-                .await;
+            let mut args = command.to_vec();
+            args.extend(["--reason", reason]);
+            let output = server.run(&output_args(mode, &args)).await;
             assert_person_request_error(
                 &server,
                 &output,
@@ -510,17 +494,30 @@ async fn person_request_reject_requires_reason() {
                     &space,
                     &proposal,
                     "reject",
-                    json!({"revision":1,"reason": reason}),
+                    json!({"revision":1,"reason":reason}),
                 ),
                 mode,
             )
             .await;
             assert_eq!(
-                show_person_request(&server, &space, &request_key(1)).await,
+                show_person_request(&server, &space, &key).await,
                 person_request
             );
         }
     }
+    let mut args = command.to_vec();
+    args.extend(["--reason", "password=secret12"]);
+    let output = server.run(&args).await;
+    assert_success(&output);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "1 secret removed from R-1's decline reason; rotate it.\n"
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("secret12"));
+    assert_eq!(
+        show_person_request(&server, &space, &key).await["proposals"][0]["reject_reason"],
+        "password=[secret removed by Lorebay]"
+    );
     assert_eq!(
         knowledge_json(&server, &["list", "--space", &space]).await,
         json!([])

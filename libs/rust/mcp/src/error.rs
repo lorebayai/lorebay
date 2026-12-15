@@ -244,6 +244,7 @@ impl From<AgentFileError> for ToolError {
             );
         }
         match error {
+            AgentFileError::Text { field, error } => Self::agent_file_text(field, error),
             AgentFileError::PartChanged { received }
             | AgentFileError::StoreIncomplete { received } => Self::operation(
                 error.code(),
@@ -309,6 +310,14 @@ impl From<TaskError> for ToolError {
             TaskError::InvalidCursor => Self::invalid_cursor(),
             TaskError::InvalidPageSize(_) => Self::invalid_limit(),
             TaskError::NoChanges(error) => error.into(),
+            TaskError::Text { field, error } => Self::task_text(
+                if field == "reason" {
+                    "state_reason"
+                } else {
+                    field
+                },
+                error,
+            ),
             error => Self::from_operation(error.code(), &error),
         }
     }

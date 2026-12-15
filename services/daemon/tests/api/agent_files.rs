@@ -206,10 +206,24 @@ async fn upload_file_round_trips_on_s3() {
 
 async fn round_trip(server: &Server, person: &Value, agent: &Value) {
     let task = create(server, agent, SPACE, "Multipart attachment").await;
-    let bytes = (0..11 * MIB + 100)
+    let mut bytes = (0..11 * MIB + 100)
         .map(|i| (i % 251) as u8)
         .collect::<Vec<_>>();
-    let store = register(server, agent, &task, bytes.len()).await;
+    bytes[..25].copy_from_slice(format!("sk-{}", "1234567890abcdefghijkl").as_bytes());
+    let response = registration(
+        server,
+        agent,
+        SPACE,
+        task["task_id"].as_str().unwrap(),
+        json!({"name":"report.bin", "size":bytes.len(), "description":"password=secret12"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let store = response.json::<Value>().await.unwrap();
+    assert_eq!(
+        store["removed"],
+        json!(["1 secret removed from F-1's description; rotate it."])
+    );
     assert_eq!(store["outcome"], "done");
     assert_eq!(store["state"], "open");
     assert_eq!(store["version"], 1);
@@ -229,6 +243,7 @@ async fn round_trip(server: &Server, person: &Value, agent: &Value) {
     let response = complete(server, agent, &store).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let file = response.json::<Value>().await.unwrap();
+    assert_eq!(file["description"], "password=[secret removed by Lorebay]");
     assert_eq!(file["size"], bytes.len());
     assert_eq!(file["scanned"], false);
     assert_eq!(
@@ -262,9 +277,15 @@ async fn part(
 }
 
 async fn assert_inline_files(server: &Server, agent: &Value, task: &Value) {
+    let bearer = format!("Bearer {}", "abcdefghijklmnop");
     for (name, bytes, encoding, text) in [
-        ("report.txt", b"hello\0world".to_vec(), "utf-8", ""),
-        ("image.png", vec![7; MIB], "base64", "A rendition"),
+        (
+            "report.txt",
+            format!("sk-{}\0", "1234567890abcdefghijkl").into_bytes(),
+            "utf-8",
+            "",
+        ),
+        ("image.png", vec![7; MIB], "base64", bearer.as_str()),
     ] {
         let encoded = if encoding == "utf-8" {
             String::from_utf8(bytes.clone()).unwrap()
@@ -272,11 +293,29 @@ async fn assert_inline_files(server: &Server, agent: &Value, task: &Value) {
             BASE64_STANDARD.encode(&bytes)
         };
         let response = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(),
-            json!({"name":name,"size":bytes.len(),"description":"Inline","role":"supporting","text":text,"content":encoded,"encoding":encoding})).await;
+            json!({"name":name,"size":bytes.len(),"description":"password=secret12","role":"supporting","text":text,"content":encoded,"encoding":encoding})).await;
         assert_eq!(response.status(), StatusCode::CREATED);
         let file = response.json::<Value>().await.unwrap();
         assert_eq!(file["role"], "supporting");
-        assert_eq!(file["text"], text);
+        assert_eq!(file["description"], "password=[secret removed by Lorebay]");
+        assert_eq!(
+            file["text"],
+            if text.is_empty() {
+                ""
+            } else {
+                "Bearer [secret removed by Lorebay]"
+            }
+        );
+        let key = file["key"].as_str().unwrap();
+        let mut removed = vec![format!(
+            "1 secret removed from {key}'s description; rotate it."
+        )];
+        if !text.is_empty() {
+            removed.push(format!(
+                "1 secret removed from {key}'s image text; rotate it."
+            ));
+        }
+        assert_eq!(file["removed"], json!(removed));
         let response = request(
             server,
             agent,

@@ -61,6 +61,8 @@ struct StoreAnswer {
     upload: String,
     state: &'static str,
     expires_at: ApiTime,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -79,6 +81,8 @@ pub(super) struct FileAnswer {
     created_at: ApiTime,
     completed_at: ApiTime,
     task_title: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -93,6 +97,7 @@ impl TryFrom<AgentFileStore> for StoreAnswer {
 
     fn try_from(store: AgentFileStore) -> Result<Self, Self::Error> {
         Ok(Self {
+            removed: store.removed,
             outcome: "done",
             file: FileRef {
                 id: store.id.clone(),
@@ -127,6 +132,7 @@ impl TryFrom<AgentFileCompleted> for FileAnswer {
             created_at: api_time(file.created_at)?,
             completed_at: api_time(file.completed_at)?,
             task_title: completed.task_title,
+            removed: Vec::new(),
         })
     }
 }
@@ -299,6 +305,8 @@ pub(super) async fn start<S: WebApiState>(
         },
     )
     .await?;
-    let answer = StartAnswer::File(FileAnswer::try_from(file)?);
+    let mut answer = FileAnswer::try_from(file)?;
+    answer.removed = store.removed;
+    let answer = StartAnswer::File(answer);
     Ok((StatusCode::CREATED, Json(answer)).into_response())
 }

@@ -14,14 +14,16 @@ use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::stored::require_stored_id;
 use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::time::now_millis;
-use super::{CallerError, NewAgentFile, TaskTarget};
+use super::{AgentFileSummary, AgentFileTextError, CallerError, NewAgentFile, TaskTarget};
 use crate::Refs;
 use crate::domain::stored::{stored_time, wire_time};
 use crate::entity::{space, space_agent_file as agent_file, space_task as task};
 use crate::operation::OperationAccess;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::{AgentFileRepository, SpaceRepository, TaskRepository};
-use crate::{AgentFileRole, Caller, OperationHandle, TenantError, Write, WriteOperation};
+use crate::{
+    AgentFileRole, Caller, OperationHandle, TenantError, TextSanitizer, Write, WriteOperation,
+};
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -67,6 +69,11 @@ pub enum AgentFileError {
     StoreIncomplete { received: u64 },
     #[error(transparent)]
     Tenant(#[from] TenantError),
+    #[error("{error}")]
+    Text {
+        field: &'static str,
+        error: AgentFileTextError,
+    },
     #[error("The file version was deleted")]
     VersionDeleted,
 }
@@ -172,6 +179,7 @@ impl AgentFileError {
             Self::NotFound => "agent_file.not_found",
             Self::NotUploaded => "agent_file.not_uploaded",
             Self::Tenant(error) => error.code(),
+            Self::Text { .. } => "validation.failed",
         }
     }
 }
@@ -241,7 +249,7 @@ pub(super) async fn insert_registration(
     target: TaskTarget<'_>,
     input: NewAgentFile,
     store: agent_file::ActiveModel,
-) -> Result<(agent_file::Model, String), AgentFileError> {
+) -> Result<(agent_file::Model, String, Vec<String>), AgentFileError> {
     let task = check_task(
         write.access(),
         caller,
@@ -264,6 +272,11 @@ pub(super) async fn insert_registration(
         .build()
         .take_number(&space_id.to_string(), space::Column::NextAgentFileNumber)
         .await?;
+    let mut sanitizer = TextSanitizer::new();
+    let key = format_key(KeyKind::File, number);
+    let summary = clean_file_summary(input.summary, &key, &mut sanitizer)?;
+    let mut text = input.text.map(String::from);
+    sanitizer.clean_optional(&mut text, &format!("{key}'s image text"));
     let file = AgentFileRepository::builder()
         .connection(transaction)
         .build()
@@ -274,9 +287,9 @@ pub(super) async fn insert_registration(
             agent_id: Set(require_stored_id(caller.agent()?)?),
             number: Set(number),
             file_name: Set(input.file_name.into()),
-            summary: Set(input.summary.into()),
+            summary: Set(summary),
             role: Set(input.role.as_str().to_owned()),
-            text: Set(input.text.map(String::from)),
+            text: Set(text),
             storage_key: store.storage_key,
             size: Set(None),
             created_at: Set(stored_time(now_millis()?)?),
@@ -291,7 +304,7 @@ pub(super) async fn insert_registration(
         &caller.tenant_id,
         vec![agent_file_refs(&file)],
     );
-    Ok((file, title))
+    Ok((file, title, sanitizer.into_removals()))
 }
 
 pub(super) async fn completed(
@@ -327,4 +340,19 @@ pub(super) async fn completed_file(
         .completed_in_space(&space.space.id.to_string(), item)
         .await?
         .ok_or(AgentFileError::NotFound)
+}
+
+fn clean_file_summary(
+    summary: AgentFileSummary,
+    key: &str,
+    sanitizer: &mut TextSanitizer,
+) -> Result<String, AgentFileError> {
+    let mut summary = String::from(summary);
+    sanitizer.clean(&mut summary, &format!("{key}'s description"));
+    AgentFileSummary::try_from(summary)
+        .map(String::from)
+        .map_err(|error| AgentFileError::Text {
+            field: "description",
+            error,
+        })
 }

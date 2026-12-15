@@ -1,6 +1,6 @@
 use lorebay_core::{
     CallTarget, Caller, CreatedTask, DEFAULT_PAGE_SIZE, FileStreams, LibraryState, Page, TaskError,
-    TaskGroups, TaskRead, TaskTarget, TaskTitle, Write, WriteOperation, add_checkpoint,
+    TaskGroups, TaskRead, TaskTarget, TaskTitle, TaskWrite, Write, WriteOperation, add_checkpoint,
     change_task, claim_task, create_task, decode_task_id, encode_task_id, get_agent_file_download,
     list_spaces, list_task_groups, plan_task, read_checkpoint, read_task_by_id, release_task,
 };
@@ -102,6 +102,7 @@ async fn create(
         Written::Repeated(id) => {
             let read = read_task_by_id(state, caller, &encode_task_id(id), None).await?;
             CreatedTask {
+                removed: Vec::new(),
                 task_title: read.task.title,
                 key: read.task.key,
                 task_id: read.task.task_id,
@@ -127,8 +128,12 @@ async fn update(
         },
     )
     .await?;
+    let TaskWrite { read, removed } = read;
     let task_title = read.task.title.clone();
     let mut response = task_response(read)?;
+    if !removed.is_empty() {
+        response["removed"] = value(removed)?;
+    }
     response["task_title"] = json!(task_title);
     Ok(response)
 }
@@ -215,7 +220,12 @@ async fn hold(
             arguments,
             WriteOperation::ClaimTask,
             async |write: &mut Write<'_>, target: TaskTarget<'_>| {
-                claim_task(write, caller, target).await
+                claim_task(write, caller, target)
+                    .await
+                    .map(|read| TaskWrite {
+                        read,
+                        removed: Vec::new(),
+                    })
             },
         )
         .await?
@@ -226,12 +236,17 @@ async fn hold(
             arguments,
             WriteOperation::ReleaseTask,
             async |write: &mut Write<'_>, target: TaskTarget<'_>| {
-                release_task(write, caller, target).await
+                release_task(write, caller, target)
+                    .await
+                    .map(|read| TaskWrite {
+                        read,
+                        removed: Vec::new(),
+                    })
             },
         )
         .await?
     };
-    task_response(read)
+    task_response(read.read)
 }
 
 async fn write_task(
@@ -239,19 +254,22 @@ async fn write_task(
     caller: &Caller,
     arguments: &Arguments,
     operation: WriteOperation,
-    write: impl AsyncFnOnce(&mut Write<'_>, TaskTarget<'_>) -> Result<TaskRead, TaskError>,
-) -> Result<TaskRead, ToolError> {
+    write: impl AsyncFnOnce(&mut Write<'_>, TaskTarget<'_>) -> Result<TaskWrite, TaskError>,
+) -> Result<TaskWrite, ToolError> {
     let task_id = arguments.string("task_id")?;
     let call = arguments.write_call(caller, operation, target(&task_id));
     match write_once(state, call, async |context| {
         let read = write(context, target(&task_id)).await?;
-        let id = task_record(read.task.task_id.expose())?;
+        let id = task_record(read.read.task.task_id.expose())?;
         Ok((read, id))
     })
     .await?
     {
         Written::First(read) => Ok(read),
-        Written::Repeated(_) => Ok(read_task_by_id(state, caller, &task_id, None).await?),
+        Written::Repeated(_) => Ok(TaskWrite {
+            read: read_task_by_id(state, caller, &task_id, None).await?,
+            removed: Vec::new(),
+        }),
     }
 }
 

@@ -477,7 +477,22 @@ async fn create_knowledge_entry_returns_key_and_first_version() {
         read(&server, &owner, &by_key(&knowledge_key(1))).await,
         created
     );
-    assert_eq!(seed(&server, &owner, "Next").await["key"], knowledge_key(2));
+    let response = request(&server, &owner, Method::POST, &knowledge_path(),
+        json!({"path":"Next", "name":format!("sk-{}", "1234567890abcdefghijkl"), "summary":"password=secret12", "content":format!("Bearer {}", "abcdefghijklmnop")})).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let mut created = response.json::<Value>().await.unwrap();
+    assert_eq!(created["name"], "[secret removed by Lorebay]");
+    assert_eq!(created["summary"], "password=[secret removed by Lorebay]");
+    assert_eq!(created["content"], "Bearer [secret removed by Lorebay]");
+    assert_eq!(
+        created["removed"],
+        json!(["3 secrets removed from Next; rotate them."])
+    );
+    created.as_object_mut().unwrap().remove("removed");
+    assert_eq!(
+        read(&server, &owner, &by_key(&knowledge_key(2))).await,
+        created
+    );
 }
 
 #[tokio::test]
@@ -808,16 +823,21 @@ async fn change_knowledge_entry_adds_version_that_readers_see() {
     let (server, owner) = setup().await;
     seed(&server, &owner, "Guide").await;
     let agent = authorize_for(&server, &owner, "Reader").await;
-    let changed = change(
+    let mut changed = change(
         &server,
         &owner,
         &by_key(&knowledge_key(1)),
-        json!({"content":"New content", "summary":"New summary"}),
+        json!({"content":format!("Bearer {}", "abcdefghijklmnop"), "summary":"password=secret12", "name":format!("sk-{}", "1234567890abcdefghijkl")}),
     )
     .await;
     assert_eq!(changed["version"], 2);
-    assert_eq!(changed["content"], "New content");
-    assert_eq!(changed["summary"], "New summary");
+    assert_eq!(changed["content"], "Bearer [secret removed by Lorebay]");
+    assert_eq!(changed["name"], "[secret removed by Lorebay]");
+    assert_eq!(
+        changed.as_object_mut().unwrap().remove("removed"),
+        Some(json!(["3 secrets removed from Guide; rotate them."]))
+    );
+    assert_eq!(changed["summary"], "password=[secret removed by Lorebay]");
     assert_eq!(changed["applied_by"], "alice");
     assert_eq!(
         read(&server, &agent, &by_key(&knowledge_key(1))).await,

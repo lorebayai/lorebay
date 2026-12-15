@@ -7,8 +7,8 @@ use lorebay_core::{
     LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, PageOptions, SpaceIdentity, TaskChanges,
     TaskFilters, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskInclude, TaskKeyword,
     TaskRead, TaskResult, TaskResultVersion, TaskState, TaskSummary, TaskTarget, TaskTextError,
-    TaskTitle, add_checkpoint, change_task, claim_task, create_task, list_namespace_tasks,
-    list_task_groups, plan_task, read_outline, read_task,
+    TaskTitle, TaskWrite, add_checkpoint, change_task, claim_task, create_task,
+    list_namespace_tasks, list_task_groups, plan_task, read_outline, read_task,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -169,9 +169,12 @@ pub(crate) enum ApiTaskState {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CreatedTaskResponse {
+    title: String,
     key: String,
     #[schema(value_type = String)]
     task_id: Secret<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -297,6 +300,8 @@ pub(crate) struct CheckpointAddedResponse {
     key: String,
     title: String,
     checkpoint: CheckpointResponse,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -533,7 +538,12 @@ impl ReadTaskQuery {
 
 impl From<CreatedTask> for CreatedTaskResponse {
     fn from(task: CreatedTask) -> Self {
-        Self::builder().key(task.key).task_id(task.task_id).build()
+        Self::builder()
+            .key(task.key)
+            .task_id(task.task_id)
+            .title(task.task_title)
+            .removed(task.removed)
+            .build()
     }
 }
 
@@ -685,6 +695,7 @@ impl TryFrom<CheckpointAdded> for CheckpointAddedResponse {
             .key(checkpoint.key)
             .title(checkpoint.title)
             .checkpoint(CheckpointResponse::try_from(checkpoint.checkpoint)?)
+            .removed(checkpoint.removed)
             .build())
     }
 }
@@ -908,7 +919,7 @@ pub(crate) async fn read<S: WebApiState>(
     ),
     request_body = ChangeTaskRequest,
     responses(
-        (status = 200, body = TaskResponse),
+        (status = 200, body = TaskWriteResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -931,7 +942,7 @@ pub(crate) async fn change<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
     ApiJson(request): ApiJson<ChangeTaskRequest>,
-) -> Result<Json<TaskResponse>, ApiProblem> {
+) -> Result<Json<TaskWriteResponse>, ApiProblem> {
     let changes = request.try_into()?;
     let target = TaskTarget {
         path_space: Some(&path.space),
@@ -1085,7 +1096,7 @@ pub(crate) async fn outline<S: WebApiState>(
     ),
     request_body = FinishTaskRequest,
     responses(
-        (status = 200, body = TaskResponse),
+        (status = 200, body = TaskWriteResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -1108,7 +1119,7 @@ pub(crate) async fn finish<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
     ApiJson(request): ApiJson<FinishTaskRequest>,
-) -> Result<Json<TaskResponse>, ApiProblem> {
+) -> Result<Json<TaskWriteResponse>, ApiProblem> {
     let changes = request.try_into()?;
     let target = TaskTarget {
         path_space: Some(&path.space),
@@ -1132,7 +1143,7 @@ pub(crate) async fn finish<S: WebApiState>(
     ),
     request_body = CancelTaskRequest,
     responses(
-        (status = 200, body = TaskResponse),
+        (status = 200, body = TaskWriteResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -1155,7 +1166,7 @@ pub(crate) async fn cancel<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
     ApiJson(request): ApiJson<CancelTaskRequest>,
-) -> Result<Json<TaskResponse>, ApiProblem> {
+) -> Result<Json<TaskWriteResponse>, ApiProblem> {
     let changes = request.try_into()?;
     let target = TaskTarget {
         path_space: Some(&path.space),
@@ -1221,4 +1232,23 @@ fn task_result(result: Option<String>) -> Result<Option<TaskResult>, ApiProblem>
 
 fn present_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     String::deserialize(deserializer).map(Some)
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskWriteResponse {
+    #[serde(flatten)]
+    read: TaskResponse,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<String>,
+}
+
+impl TryFrom<TaskWrite> for TaskWriteResponse {
+    type Error = ApiProblem;
+    fn try_from(written: TaskWrite) -> Result<Self, Self::Error> {
+        Ok(Self {
+            read: written.read.try_into()?,
+            removed: written.removed,
+        })
+    }
 }

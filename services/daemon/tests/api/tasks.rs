@@ -35,7 +35,13 @@ async fn create_task_returns_task_id_and_key() {
     );
     assert!(created.get("id").is_none());
     assert_eq!(created["key"], task_key(1));
+    assert_eq!(created["title"], "Research #K-999");
     let task = read(&server, &person, &task_key(1)).await;
+    assert_eq!(task["latest_checkpoint"], Value::Null);
+    assert_eq!(
+        list_page(&server, &person, &tasks_path(), &[]).await["items"][0]["latest_checkpoint"],
+        Value::Null
+    );
     assert_eq!(task["title"], "Research #K-999");
     assert_eq!(task["state"], "working");
     assert_eq!(task["person"], "alice");
@@ -264,58 +270,61 @@ async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
     let (server, person, agent) = setup().await;
     let author_id = named_agent_id(&server, &agent).await;
     let task = create(&server, &agent, SPACE, "Research").await;
-    let mut expected = read(&server, &person, &task_key(1)).await;
-    assert_eq!(expected.get("latest_checkpoint"), Some(&Value::Null));
-    assert_eq!(
-        list_page(&server, &person, &tasks_path(), &[]).await["items"][0]["latest_checkpoint"],
-        Value::Null
-    );
-    let first = append(&server, &agent, &task, "First pass done").await;
-    let first_record = &first["checkpoint"];
-    assert!(first_record["id"].is_string());
-    assert!(first_record["at"].as_str().unwrap() >= expected["started_at"].as_str().unwrap());
-    assert_eq!(
-        first,
-        json!({"outcome":"done","task_id":task["task_id"],"key":task["key"],"title":"Research",
-        "checkpoint":{"id":first_record["id"],"at":first_record["at"],"agent":{"id":author_id,"name":"Research agent"},
-        "headline":"First pass done","body":null,"steps":null,"chapter":2}})
-    );
-    expected["last_activity_at"] = first_record["at"].clone();
-    expected["latest_checkpoint"] = json!({"headline":"First pass done","at":first_record["at"]});
-    assert_eq!(read(&server, &person, &task_key(1)).await, expected);
-    let waiting = call_tool(
-        &server,
-        &agent,
-        "update_task",
-        json!({"task_id":task["task_id"],"state":"waiting","state_reason":"Review"}),
-    )
-    .await;
-    assert_eq!(waiting["state"], "waiting");
-    let response = request(&server, &agent, Method::POST,
-        &format!("{}/{}/checkpoints",tasks_path(),task["task_id"].as_str().unwrap()),
-        json!({"headline":"Found #K-999","body":"Body starts differently\nTwo checks remain","steps":{"done":2,"of":4}})).await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let second = response.json::<Value>().await.unwrap();
-    let second_record = &second["checkpoint"];
-    assert_eq!(second_record["headline"], "Found #K-999");
-    assert_eq!(
-        second_record["body"],
-        "Body starts differently\nTwo checks remain"
-    );
-    assert_eq!(second_record["steps"], json!({"done":2,"of":4}));
-    assert_eq!(second_record["chapter"], 3);
-    let latest = json!({"headline":"Found #K-999","at":second_record["at"]});
-    assert_eq!(
-        read(&server, &person, &task_key(1)).await["latest_checkpoint"],
-        latest
-    );
-    assert_eq!(
-        list_page(&server, &person, &tasks_path(), &[]).await["items"][0]["latest_checkpoint"],
-        latest
-    );
+    let id = task["task_id"].as_str().unwrap();
+    let path = format!("{}/{id}/checkpoints", tasks_path());
+    let mut records = Vec::new();
+    let cases = json!([
+        {"input":{"headline":"First pass done"},"headline":"First pass done","body":null},
+        {"input":{"headline":format!("Found #K-999 sk-{}", "1234567890abcdefghijkl"),"body":format!("Body starts differently\nBearer {}", "abcdefghijklmnop"),"steps":{"done":2,"of":4}},"headline":"Found #K-999 [secret removed by Lorebay]","body":"Body starts differently\nBearer [secret removed by Lorebay]"}
+    ]);
+    for (index, case) in cases.as_array().unwrap().iter().enumerate() {
+        if index == 1 {
+            let waiting = call_tool(
+                &server,
+                &agent,
+                "update_task",
+                json!({"task_id":task["task_id"],"state":"waiting","state_reason":"Review"}),
+            )
+            .await;
+            assert_eq!(waiting["state"], "waiting");
+        }
+        let mut expected = read(&server, &person, &task_key(1)).await;
+        let response = request(&server, &agent, Method::POST, &path, case["input"].clone()).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let added = response.json::<Value>().await.unwrap();
+        let record = &added["checkpoint"];
+        assert!(record["at"].as_str().unwrap() >= expected["started_at"].as_str().unwrap());
+        let mut answer = json!({"outcome":"done","task_id":task["task_id"],"key":task["key"],"title":"Research",
+            "checkpoint":{"id":record["id"],"at":record["at"],"agent":{"id":author_id,"name":"Research agent"},"headline":case["headline"],"body":case["body"],"steps":case["input"]["steps"],"chapter":index+2}});
+        if index == 1 {
+            answer["removed"] = json!(["2 secrets removed from T-1's checkpoint; rotate them."]);
+        }
+        assert_eq!(added, answer);
+        expected["last_activity_at"] = record["at"].clone();
+        expected["latest_checkpoint"] = json!({"headline":case["headline"],"at":record["at"]});
+        assert_eq!(read(&server, &person, &task_key(1)).await, expected);
+        assert_eq!(
+            list_page(&server, &person, &tasks_path(), &[]).await["items"][0]["latest_checkpoint"],
+            expected["latest_checkpoint"]
+        );
+        records.push(record.clone());
+    }
     assert_eq!(
         outline(&server, &person, &task_key(1)).await,
-        json!([first_record, second_record])
+        json!(records)
+    );
+    let overflow = format!("{}password=secret12", "a".repeat(178));
+    let refused = assert_problem(
+        checkpoint_request(&server, &agent, SPACE, id, &overflow).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(refused["errors"][0]["field"], "headline");
+    assert!(!refused.to_string().contains("secret12"));
+    assert_eq!(
+        outline(&server, &person, &task_key(1)).await,
+        json!(records)
     );
     server.stop().await;
 }

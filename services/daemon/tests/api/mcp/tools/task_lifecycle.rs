@@ -89,32 +89,36 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
             );
         }
     }
-    let id = task["task_id"].as_str().unwrap();
-    assert_problem(
-        request(
-            &server,
-            &person,
-            Method::POST,
-            &format!("{}/{id}/finish", tasks_path()),
-            json!({"state":"done"}),
-        )
-        .await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
+    let response = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{}/{}/finish", tasks_path(), task_key(1)),
+        json!({"state":"done"}),
     )
     .await;
+    assert_problem(response, StatusCode::FORBIDDEN, "access.role_not_allowed").await;
     assert_eq!(
         tasks::read(&server, &person, &task_key(1)).await["state"],
         "working"
     );
-    transition(
-        &server,
-        &agent,
-        &task,
-        "waiting",
-        Some("Awaiting the person's answer"),
-    )
-    .await;
+    let response = call_error(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"waiting","state_reason":format!("{}password=secret12", "a".repeat(1973))})).await;
+    assert_eq!(response["code"], "validation.failed");
+    assert!(!response.to_string().contains("secret12"));
+    assert_eq!(response["errors"][0]["field"], "state_reason");
+    let changed = call(&server, &agent, "update_task", json!({"task_id":task["task_id"],"state":"waiting","state_reason":"password=secret12","result":format!("Bearer {}", "abcdefghijklmnop")})).await;
+    assert_eq!(
+        changed["state_reason"],
+        "password=[secret removed by Lorebay]"
+    );
+    assert_eq!(changed["result"], "Bearer [secret removed by Lorebay]");
+    assert_eq!(
+        changed["removed"],
+        json!([
+            "1 secret removed from T-1's result; rotate it.",
+            "1 secret removed from T-1's waiting reason; rotate it."
+        ])
+    );
     let open = call(
         &server,
         &agent,

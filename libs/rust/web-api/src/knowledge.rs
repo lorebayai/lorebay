@@ -6,8 +6,8 @@ use axum::routing::{any, get};
 use axum::{Json, Router};
 use lorebay_core::{
     CallOperation, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS,
-    KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeFilters, KnowledgeListItem,
-    KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind, NewKnowledgeEntry,
+    KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite, KnowledgeError, KnowledgeFilters,
+    KnowledgeListItem, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind, NewKnowledgeEntry,
     VersionedKnowledgeTarget, WriteOperation, change_knowledge_entry, create_knowledge_entry,
     delete_knowledge_entry, list_knowledge, list_knowledge_versions, move_knowledge_entry,
     read_knowledge_entry, read_knowledge_version, resolve_knowledge_target,
@@ -302,7 +302,7 @@ pub(crate) async fn list<S: WebApiState>(
     ),
     request_body = CreateRequest,
     responses(
-        (status = 201, body = KnowledgeEntryResponse),
+        (status = 201, body = KnowledgeWriteResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -324,7 +324,7 @@ pub(crate) async fn create<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     ApiJson(request): ApiJson<CreateRequest, KNOWLEDGE_BODY_MAX_BYTES>,
-) -> Result<(StatusCode, Json<KnowledgeEntryResponse>), ApiProblem> {
+) -> Result<(StatusCode, Json<KnowledgeWriteResponse>), ApiProblem> {
     let input = NewKnowledgeEntry::try_from(request)?;
     let entry = state
         .library()
@@ -384,7 +384,7 @@ pub(crate) async fn read<S: WebApiState>(
     ),
     request_body = ChangeRequest,
     responses(
-        (status = 200, body = KnowledgeEntryResponse),
+        (status = 200, body = KnowledgeWriteResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -406,7 +406,7 @@ pub(crate) async fn change<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<EntryPath>,
     ApiJson(request): ApiJson<ChangeRequest, KNOWLEDGE_BODY_MAX_BYTES>,
-) -> Result<Json<KnowledgeEntryResponse>, ApiProblem> {
+) -> Result<Json<KnowledgeWriteResponse>, ApiProblem> {
     let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
     let changes = KnowledgeChanges::try_from(request)?;
     let entry = state
@@ -909,4 +909,23 @@ async fn resolve_operation<S: WebApiState>(
         return Ok((path, EntryOperation::Entry));
     }
     Err(ApiProblem::not_found())
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeWriteResponse {
+    #[serde(flatten)]
+    entry: KnowledgeEntryResponse,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<String>,
+}
+
+impl TryFrom<KnowledgeEntryWrite> for KnowledgeWriteResponse {
+    type Error = ApiProblem;
+    fn try_from(written: KnowledgeEntryWrite) -> Result<Self, Self::Error> {
+        Ok(Self {
+            entry: written.entry.try_into()?,
+            removed: written.removed,
+        })
+    }
 }

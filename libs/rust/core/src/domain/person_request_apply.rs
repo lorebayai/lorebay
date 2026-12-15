@@ -10,9 +10,9 @@ use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository, TaskRepository,
 };
-use crate::{CallTarget, Caller, Refs, Write, WriteOperation};
+use crate::{CallTarget, Caller, Refs, TextSanitizer, Write, WriteOperation};
 
-use super::key::ItemRef;
+use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{append_version, apply_changes, ensure_path_available, next_version};
 use super::person_requests::person_request_result;
 use super::request_routing::lock_request_space;
@@ -61,13 +61,19 @@ pub async fn approve_person_request(
     .await
 }
 
+#[derive(Clone, Debug)]
+pub struct PersonRequestWrite {
+    pub request: PersonRequest,
+    pub removed: Vec<String>,
+}
+
 pub async fn reject_person_request(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
     proposal_id: &str,
-    rejection: PersonRequestRejection,
-) -> Result<PersonRequest, PersonRequestError> {
+    mut rejection: PersonRequestRejection,
+) -> Result<PersonRequestWrite, PersonRequestError> {
     write
         .begin_operation(
             caller,
@@ -77,6 +83,15 @@ pub async fn reject_person_request(
         .await??;
     let (parent, model, _, _) = decision_person_request(write, caller, space, proposal_id).await?;
     check_revision(&model, rejection.revision)?;
+    let mut sanitizer = TextSanitizer::new();
+    sanitizer.clean(
+        &mut rejection.reason,
+        &format!(
+            "{}'s decline reason",
+            format_key(KeyKind::Request, parent.number)
+        ),
+    );
+    let rejection = PersonRequestRejection::new(rejection.reason, rejection.revision)?;
     if model.action == "create" {
         let repository = KnowledgeRepository::builder()
             .connection(write.transaction())
@@ -102,14 +117,18 @@ pub async fn reject_person_request(
     )
     .await?;
     let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
-    finish_decision(
+    let request = finish_decision(
         write,
         caller,
         parent,
         refs,
         (WriteOperation::RejectPersonRequest, KNOWLEDGE_DECLINED),
     )
-    .await
+    .await?;
+    Ok(PersonRequestWrite {
+        request,
+        removed: sanitizer.into_removals(),
+    })
 }
 
 async fn finish_decision(

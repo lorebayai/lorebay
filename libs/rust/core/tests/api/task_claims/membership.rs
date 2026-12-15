@@ -187,6 +187,7 @@ async fn race(fixture: &Fixture, guardian: &Caller, cause: &str, reopen: bool) -
                             .build(),
                     )
                     .await
+                    .map(|written| written.read)
                 } else {
                     claim_task(write, &caller, target).await
                 }

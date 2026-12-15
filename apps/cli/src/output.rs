@@ -176,6 +176,11 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<()> {
     match mode {
         OutputMode::Human => {
             writeln!(stdout, "{}", outcome.human.human())?;
+            if let Some(removed) = outcome.body.get("removed").and_then(Value::as_array) {
+                for line in removed.iter().filter_map(Value::as_str) {
+                    hint(line)?;
+                }
+            }
             if let Some(next) = outcome.next {
                 hint(&format!("Next page: {next}"))?;
             }

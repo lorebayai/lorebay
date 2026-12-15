@@ -164,7 +164,6 @@ async fn task_cancel_cancels_task_named_by_task_id() {
         .await;
         let key = expected["key"].as_str().unwrap().to_owned();
         let id = task_id_from_show(&server, &space, &key, mode).await;
-        assert_eq!(expected["task_id"], id);
         let closed = server
             .run(&output_args(
                 mode,
@@ -175,18 +174,27 @@ async fn task_cancel_cancels_task_named_by_task_id() {
                     "--space",
                     &space,
                     "--reason",
-                    "Stopped",
+                    "password=secret12",
                 ],
             ))
             .await;
         assert_success(&closed);
-        assert!(closed.stderr.is_empty());
+        let removed = format!("1 secret removed from {key}'s cancel reason; rotate it.");
+        if mode == "human" {
+            assert_eq!(
+                String::from_utf8_lossy(&closed.stderr),
+                format!("{removed}\n")
+            );
+        } else {
+            assert!(closed.stderr.is_empty());
+        }
+        assert!(!String::from_utf8_lossy(&closed.stdout).contains("secret12"));
         let after = read_task(&server, &space, &key).await;
         let ended = after["ended_at"].as_str().unwrap().to_owned();
         assert!(ended.as_str() >= expected["started_at"].as_str().unwrap());
         expected["state"] = json!("canceled");
         expected["group"] = json!("canceled");
-        expected["state_reason"] = json!("Stopped");
+        expected["state_reason"] = json!("password=[secret removed by Lorebay]");
         expected["holder"] = serde_json::Value::Null;
         expected["holder_id"] = serde_json::Value::Null;
         expected["ended_at"] = json!(ended);
@@ -196,14 +204,12 @@ async fn task_cancel_cancels_task_named_by_task_id() {
         expected["state_changed_at"] = json!(ended);
         assert_eq!(after, expected);
         if mode == "json" {
+            expected["removed"] = json!([removed]);
             assert_eq!(body(&closed), expected);
         } else {
             let shown = server.run(&["task", "show", &key, "--space", &space]).await;
             assert_success(&shown);
             assert_eq!(closed.stdout, shown.stdout);
-            let text = String::from_utf8(closed.stdout).unwrap();
-            assert!(text.contains("State: canceled\n"));
-            assert!(text.contains(&format!("Ended at: {}\n", human_time(&json!(ended)))));
         }
     }
 }
@@ -449,7 +455,7 @@ async fn task_plan_lists_queue_and_cancel_requires_reason() {
         ])
         .await;
     assert_success(&planned);
-    assert_eq!(body(&planned).as_object().unwrap().len(), 2);
+    assert_eq!(body(&planned).as_object().unwrap().len(), 3);
     let id = body(&planned)["task_id"].as_str().unwrap().to_owned();
     let shown = read_task(&server, &space, &task_key(1)).await;
     assert_eq!(shown["state"], "planned");
@@ -541,18 +547,21 @@ async fn assert_human_task_plan(server: &Server, space: &str) {
             "--space",
             space,
             "--title",
-            "Human queued work",
+            "password=secret12",
         ])
         .await;
     assert_success(&planned);
-    assert!(planned.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&planned.stderr),
+        "1 secret removed from T-3's title; rotate it.\n"
+    );
     let read = read_task(server, space, "T-3").await;
-    assert_eq!(read["title"], "Human queued work");
+    assert_eq!(read["title"], "password=[secret removed by Lorebay]");
     assert_eq!(read["state"], "planned");
     assert_eq!(
         String::from_utf8_lossy(&planned.stdout),
         format!(
-            "Key: T-3\nTask ID: {}\nTitle: Human queued work\n",
+            "Key: T-3\nTask ID: {}\nTitle: password=[secret removed by Lorebay]\n",
             read["task_id"].as_str().unwrap()
         )
     );

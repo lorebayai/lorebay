@@ -271,16 +271,7 @@ async fn plan(space: &Space, title: &str) -> Result<Outcome> {
         .await?;
     let values = [("Key", "key"), ("Task ID", "task_id"), ("Title", "title")]
         .into_iter()
-        .map(|(label, field)| {
-            Field::SingleLine(
-                label,
-                if field == "title" {
-                    title.to_owned()
-                } else {
-                    display_value(&body[field])
-                },
-            )
-        })
+        .map(|(label, field)| Field::SingleLine(label, display_value(&body[field])))
         .collect::<Vec<_>>();
     Ok(Outcome::new(body, Fields::builder().values(values).build()))
 }

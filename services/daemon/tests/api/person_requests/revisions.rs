@@ -16,7 +16,7 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
     let peer = authorize_for(&server, &person, "Revising agent").await;
     let task = create_task(&server, &author, "team", "Review guide").await;
     let first = call(&server, &author, "create_request", json!({
-        "task_id":task["task_id"],"action":"create","path":"Guide","name":"Custom guide","summary":"Summary","content":"Original"
+        "task_id":task["task_id"],"action":"create","path":"Guide","name":"Custom guide","summary":"Summary","content":format!("sk-{}", "1234567890abcdefghijkl")
     })).await;
     assert_eq!(first["proposals"][0]["revision"], 1);
     assert!(first.get("was_outdated").is_none());
@@ -25,7 +25,7 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
         &server,
         &person,
         &request_key(1),
-        json!({"summary":"Person revision"}),
+        json!({"summary":"password=secret12"}),
     )
     .await;
     assert_eq!(second["proposals"][0]["revision"], 2);
@@ -40,15 +40,23 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
             .unwrap()
             > 0
     );
-    let third = call(
+    let mut third = call(
         &server,
         &peer,
         "revise_request",
         json!({
-            "request_id":first["id"],"proposal_id":first["proposals"][0]["id"],"path":"Revised guide","name":null,"content":"Agent revision"
+            "request_id":first["id"],"proposal_id":first["proposals"][0]["id"],"path":"Revised guide","name":null,"content":format!("Bearer {}", "abcdefghijklmnop")
         }),
     )
     .await;
+    assert_eq!(
+        second["removed"],
+        json!(["1 secret removed from R-1's proposal; rotate it."])
+    );
+    assert_eq!(
+        third.as_object_mut().unwrap().remove("removed"),
+        Some(json!(["1 secret removed from R-1's proposal; rotate it."]))
+    );
     assert_eq!(third["key"], first["key"]);
     assert_eq!(third["proposals"][0]["target"]["title"], "Revised guide");
     assert_eq!(third["proposals"][0]["new_name"], Value::Null);
@@ -58,27 +66,40 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
         third["proposals"][0]["reviser_agent_name"],
         "Revising agent"
     );
-    assert_eq!(third["proposals"][0]["new_summary"], "Person revision");
-    let web_record = read(&server, &person, &request_key(1)).await;
-    assert_mcp_revision_record(&server, &web_record, &third, false, &task["task_id"]);
-    assert_list_attribution(&server, &peer, &third).await;
-    refuse_other_decisions(&server, &person, &web_record).await;
-    let approved = approve_revision(&server, &person, &request_key(1), 3).await;
-    assert_eq!(approved["proposals"][0]["status"], "approved");
-    assert_eq!(
-        entry(&server, &person, &knowledge_key(1)).await["content"],
-        "Agent revision"
-    );
-    refuse_decided_and_preview_names(&server, &person, &peer, &first).await;
+    assert_final_revision(&server, &person, &peer, &first, &third).await;
     server.stop().await;
 }
 
-async fn refuse_decided_and_preview_names(
+async fn assert_final_revision(
     server: &Server,
     person: &Value,
     peer: &Value,
     first: &Value,
+    third: &Value,
 ) {
+    assert_eq!(
+        first["removed"],
+        json!(["1 secret removed from R-1's proposal; rotate it."])
+    );
+    assert_eq!(
+        first["proposals"][0]["new_content"],
+        "[secret removed by Lorebay]"
+    );
+    assert_eq!(
+        third["proposals"][0]["new_summary"],
+        "password=[secret removed by Lorebay]"
+    );
+    let web_record = read(server, person, &request_key(1)).await;
+    assert_mcp_revision_record(server, &web_record, third, false, &first["from_task_id"]);
+    assert_list_attribution(server, peer, third).await;
+    refuse_other_decisions(server, person, &web_record).await;
+    let approved = approve_revision(server, person, &request_key(1), 3).await;
+    assert_eq!(approved["proposals"][0]["status"], "approved");
+    assert_eq!(
+        entry(server, person, &knowledge_key(1)).await["content"],
+        "Bearer [secret removed by Lorebay]"
+    );
+
     refuse_decided_revision(server, peer, first).await;
     assert_clear_and_keep_name_preview(server, person).await;
 }
