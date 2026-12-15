@@ -64,7 +64,6 @@ def build(project):
     target = os.environ["RELEASE_TARGET"]
     if target not in TARGETS or not target.startswith(platform.machine().replace("arm64", "aarch64")):
         raise SystemExit(f"Release builds need a native Linux runner for {target}")
-    run("rustup", "target", "add", target)
     environment = dict(os.environ)
     environment[f"CARGO_TARGET_{target.upper().replace('-', '_')}_LINKER"] = "musl-gcc"
     environment[f"CC_{target.replace('-', '_')}"] = "musl-gcc"
@@ -72,6 +71,7 @@ def build(project):
 
 
 def setup():
+    run("rustup", "target", "add", os.environ["RELEASE_TARGET"])
     run("sudo", "apt-get", "update")
     run("sudo", "apt-get", "install", "-y", "musl-tools", "cmake", "pkg-config", "skopeo")
 
