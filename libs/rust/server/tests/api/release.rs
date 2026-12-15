@@ -1537,6 +1537,7 @@ delete /v1/namespaces/{namespace}/people/{person} web_api public
 patch /v1/namespaces/{namespace}/people/{person} web_api public
 get /v1/namespaces/{namespace}/requests web_api public
 get /v1/namespaces/{namespace}/requests/{request} web_api public
+post /v1/namespaces/{namespace}/requests/{request}/withdraw web_api public
 get /v1/namespaces/{namespace}/session-start web_api public
 get /v1/namespaces/{namespace}/sign-ins web_api public
 post /v1/namespaces/{namespace}/sign-ins oauth internal
@@ -1571,6 +1572,7 @@ patch /v1/namespaces/{namespace}/spaces/{space}/members/{member} web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/requests web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/requests/{request} web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/rotate-join-code web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/tasks web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/tasks web_api public
