@@ -48,17 +48,3 @@ tasks:
     outputs:
       - ".next/standalone"
       - ".next/static"
-  dev:
-    toolchains: ["javascript", "node", "typescript"]
-    command: "next dev"
-    deps: ["@lorebay/ui:tokens"]
-    preset: "server"
-    env:
-      NEXT_TELEMETRY_DISABLED: "1"
-    inputs:
-      - "@group(typescript)"
-      - "public/**/*"
-      - project: "^"
-        filter: ["src/**/*", "package.json"]
-      - project: "@lorebay/ui"
-        filter: ["design/DESIGN.md", "scripts/tokens.ts", "design/brand/**/*"]

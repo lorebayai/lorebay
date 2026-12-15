@@ -1,6 +1,6 @@
 "use client";
 import type { HostRole } from "@lorebay/web";
-import { PersonRecordView } from "../../../libs/ts/web/src/views/people/members/person-record-view";
+import { PersonRecordView } from "@lorebay/web/views";
 
 const refuseWrite = () =>
   Promise.reject(new Error("No role write in this fixture"));

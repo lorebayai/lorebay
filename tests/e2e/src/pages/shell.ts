@@ -25,6 +25,41 @@ export class Shell {
     await expect(this.areas()).toHaveCount(0);
   }
 
+  areaLink(name: string): Locator {
+    return this.areas().getByRole("link", { name, exact: true });
+  }
+
+  phoneLink(name: string): Locator {
+    return this.page
+      .getByRole("navigation", { name: "Phone navigation", exact: true })
+      .getByRole("link", { name, exact: true });
+  }
+
+  async usePhone(): Promise<void> {
+    await this.page.setViewportSize({ width: 400, height: 800 });
+  }
+
+  async searchPages(query: string): Promise<Locator> {
+    const menu = await this.openAccountMenu();
+    await this.page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await this.page.keyboard.press("Control+k");
+    const dialog = this.page.getByRole("dialog", {
+      name: "Search",
+      exact: true,
+    });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("combobox").fill(query);
+    return dialog;
+  }
+
+  async closeSearch(): Promise<void> {
+    await this.page.keyboard.press("Escape");
+    await expect(
+      this.page.getByRole("dialog", { name: "Search", exact: true }),
+    ).toBeHidden();
+  }
+
   async openAccountMenu(): Promise<Locator> {
     const trigger = this.page.getByRole("button", { name: yourAccount });
     await expect(trigger).toBeVisible();

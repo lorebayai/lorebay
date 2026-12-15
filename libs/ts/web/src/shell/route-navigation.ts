@@ -9,7 +9,12 @@ import {
 } from "../routes";
 
 type Params = Readonly<Record<string, string>>;
-type NavigationSpace = { id: string; href: string; lead?: boolean };
+type NavigationSpace = {
+  id: string;
+  href: string;
+  name?: string;
+  lead?: boolean;
+};
 
 export type RouteNavigation = {
   released: ReadonlySet<string>;

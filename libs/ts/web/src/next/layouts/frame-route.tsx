@@ -163,8 +163,16 @@ export default function FrameRoute({
   );
   const entry = match ? pageRoute(match.id, pages) : undefined;
   const spaceAddress =
-    match?.params.namespace && match.params.space
-      ? new URL(base + routePath("space", match.params)).href
+    match?.params.space &&
+    (match.params.namespace === undefined ||
+      match.params.namespace === namespace.slug)
+      ? new URL(
+          base +
+            routePath("space", {
+              namespace: namespace.slug,
+              space: match.params.space,
+            }),
+        ).href
       : undefined;
   const currentSpace = spaceAddress
     ? frame.spaces.find(({ href }) => href === spaceAddress)
@@ -351,10 +359,8 @@ export default function FrameRoute({
           (scope) =>
             scope.scope !== "switcher" ||
             (match !== null &&
-              (isRouteId(match.id)
-                ? structuralSwitcherHints[match.id]
-                : undefined
-              )?.includes(kind) === true),
+              (!isRouteId(match.id) ||
+                structuralSwitcherHints[match.id]?.includes(kind) === true)),
         );
       const refreshAfterCounts =
         accessChanged || pageShowsHint || shellMetadataHints.has(kind);
@@ -409,7 +415,10 @@ export default function FrameRoute({
     spaces: frame.spaces,
     pageRoutes: pages,
   };
-  const params = { namespace: namespace.slug, ...match?.params };
+  const activeSpace = currentSpace ? match?.params.space : undefined;
+  const params: Readonly<Record<string, string>> = activeSpace
+    ? { namespace: namespace.slug, space: activeSpace }
+    : { namespace: namespace.slug };
   const pageNav = pageNavigation(base, pages, navigation, params, match?.id);
   const targets =
     frame.hostPages.length && isReleased("search_by_name", frame.released)
@@ -431,7 +440,7 @@ export default function FrameRoute({
           }
           pageNav={pageNav}
           pageRoutes={pages}
-          filteredPageSearch={targets !== undefined}
+          filteredPageSearch={targets !== undefined && targets.length > 0}
           searchGroups={
             targets
               ? [{ id: "pages", label: "Pages", items: targets }]

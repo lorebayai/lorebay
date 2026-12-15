@@ -59,7 +59,12 @@ function pageAddress(
     { ...navigation, pageRoutes: pages },
     path,
     id,
-    { params: match.params, selectNamespace: true },
+    {
+      params: match.params,
+      selectNamespace:
+        match.params.space !== undefined &&
+        match.params.namespace === undefined,
+    },
   );
 }
 
@@ -71,7 +76,12 @@ export function pageNavigation(
   currentId?: string,
 ): PageNavItem[] {
   return Object.entries(pages).flatMap(([id, entry]) => {
-    if (!entry || isRouteId(id) || entry.frame !== "shell") return [];
+    if (!entry || isRouteId(id)) return [];
+    if (
+      navigation.restrictedTo == null &&
+      /^\/(?:\[namespace\]\/)?settings(?:\/|$)/u.test(entry.path)
+    )
+      return [];
     const place = navigation.restrictedTo != null ? "rail" : entry.nav;
     if (place !== "rail" && place !== "tabs" && place !== "spaces") return [];
     const href = pageAddress(base, pages, navigation, id, params);
@@ -98,18 +108,38 @@ export function pageSearchTargets(
   return Object.entries(pages).flatMap(([id, entry]) => {
     if (!entry?.searchName) return [];
     const title = entry.searchName;
-    const candidates =
-      entry.path.includes("/[space]") && !params.space
-        ? (navigation.spaces ?? []).flatMap((space) => {
-            const prefix = new URL(base).pathname.replace(/\/$/u, "");
-            const path = new URL(space.href, base).pathname;
-            const match = matchRoute(path.slice(prefix.length) || "/", pages);
-            return match?.id === "space" ? [match.params] : [];
-          })
-        : [params];
-    return candidates.flatMap((values) => {
-      const href = pageAddress(base, pages, navigation, id, values);
-      return href ? [{ id: `${id}:${href}`, title, href }] : [];
-    });
+    if (entry.path.includes("/[space]")) {
+      return (navigation.spaces ?? []).flatMap((space) => {
+        const prefix = new URL(base).pathname.replace(/\/$/u, "");
+        const path = new URL(space.href, base).pathname;
+        const match = matchRoute(path.slice(prefix.length) || "/", pages);
+        if (
+          match?.id !== "space" ||
+          (params.space && match.params.space !== params.space)
+        )
+          return [];
+        const href = pageAddress(
+          base,
+          pages,
+          { ...navigation, spaces: [space] },
+          id,
+          match.params,
+        );
+        return href
+          ? [
+              {
+                id: `${id}:${href}`,
+                title,
+                href,
+                description: space.name ?? match.params.space,
+              },
+            ]
+          : [];
+      });
+    }
+    const href = pageAddress(base, pages, navigation, id, params);
+    return href
+      ? [{ id: `${id}:${href}`, title, href, description: undefined }]
+      : [];
   });
 }

@@ -7,7 +7,7 @@ import {
   type NavMode,
 } from "@lorebay/web";
 import { getConfig, ossAuth, ossSession } from "@lorebay/web/server";
-import { getFixtureConfig } from "./server/config";
+import { getConfig as getFixtureConfig } from "./server/config";
 
 export const host: Host = {
   brand: { name: "Lorebay" },
@@ -37,18 +37,18 @@ export const host: Host = {
     ],
   },
   restrictedTo(ctx): ReturnType<NavMode> {
-    if (getFixtureConfig().HOST_PAGES__VARIANT !== "mode") return null;
+    if (getFixtureConfig().WEB__FIXTURE__VARIANT !== "mode") return null;
     return {
       entries: ctx.namespace?.permissions.has("fixture_unknown")
         ? ["unknown_fixture"]
-        : ["fixture_page"],
+        : ["fixture_page", "fixture_context"],
       redirects: ctx.namespace?.permissions.has("fixture_redirect")
         ? { fixture_page: getConfig().bases.web + "/settings/profile" }
         : {},
     };
   },
   get routes(): readonly HostRoute[] {
-    const variant = getFixtureConfig().HOST_PAGES__VARIANT;
+    const variant = getFixtureConfig().WEB__FIXTURE__VARIANT;
     const page: HostPageRoute = {
       id: "fixture_page",
       path:
@@ -76,7 +76,7 @@ export const host: Host = {
       {
         id: "fixture_handler",
         path: "/web/fixture",
-        surface: "fixture_extra",
+        surface: "fixture_surface",
         handler: true,
       },
     ];

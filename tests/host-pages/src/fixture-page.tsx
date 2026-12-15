@@ -48,8 +48,8 @@ export default async function FixturePage({
     <section id="fixture">
       <DrawnNamespace id={namespace.id} address={await requestAddress()} />
       <h1>Host page</h1>
-      <p data-testid="fixture-counter">{answer.counter}</p>
-      <p data-testid="fixture-extra">{additional?.counter ?? "Off"}</p>
+      <p>Page reads: {answer.counter}</p>
+      <p>Extra reads: {additional?.counter ?? "Off"}</p>
       {query.roles === "1" && (
         <FixtureRoles
           roles={host.roles}

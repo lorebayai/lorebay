@@ -2,6 +2,7 @@ import "server-only";
 
 import { host } from "@host";
 import type { HostPageRoute } from "../host";
+import { modeRedirect } from "../routes/page-navigation";
 import { cache } from "react";
 import type { z } from "zod";
 
@@ -148,7 +149,9 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     released,
     restrictedTo,
     navItems: (host.slots.navItems?.(ctx) ?? []).filter(
-      ({ id }) => mode == null || restrictedTo?.includes(id) === true,
+      ({ id }) =>
+        mode == null ||
+        (mode.entries.includes(id) && modeRedirect(mode, id) === undefined),
     ),
     namespaceMenuEnd: host.slots.namespaceMenuEnd?.(ctx),
   };

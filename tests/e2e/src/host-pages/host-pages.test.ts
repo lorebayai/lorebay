@@ -6,34 +6,12 @@ import {
   personAt,
   Shell,
 } from "../index";
-import type { Page, TestInfo } from "@playwright/test";
 import { test } from "./fixture";
-
-async function search(page: Page) {
-  const menu = await new Shell(
-    page,
-    new URL(page.url()).origin,
-  ).openAccountMenu();
-  await page.keyboard.press("Escape");
-  await expect(menu).toBeHidden();
-  await page.keyboard.press("Control+k");
-  const dialog = page.getByRole("dialog", { name: "Search", exact: true });
-  await expect(dialog).toBeVisible();
-  return dialog;
-}
-async function screens(page: Page, info: TestInfo, name: string) {
-  for (const theme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme: theme });
-    await page.screenshot({
-      path: info.outputPath(`${name}-${theme}.png`),
-      animations: "disabled",
-    });
-  }
-}
 
 for (const signedIn of [true, false]) {
   test(`web/host-pages/access: Refuse an unreleased page ${signedIn ? "signed in" : "signed out"}`, async ({
     target,
+    discovery,
     hostRun,
     page,
     signIn,
@@ -41,63 +19,55 @@ for (const signedIn of [true, false]) {
     const org = await target.makeOrg(1);
     const reader = signedIn ? (await signIn(org, personAt(org, 0))).page : page;
     hostRun.backend.set({ page: false });
-    const address = new URL("/help", hostRun.web);
+    const address = new URL("/help", discovery.bases.web);
     await reader.goto(address.href);
     if (signedIn) await expectLinkNotice(reader);
     else
-      await reader.waitForURL((url) => isSignInFor(url, hostRun.web, address));
+      await reader.waitForURL((url) =>
+        isSignInFor(url, discovery.bases.web, address),
+      );
     expect(hostRun.backend.counts.payload).toBe(0);
   });
 }
 
 test("web/host-pages/navigation: List a host page in the rail, phone and filtered search", async ({
   target,
-  hostRun,
+  discovery,
   signIn,
-}, info) => {
+}) => {
   const org = await target.makeOrg(1);
   const { page } = await signIn(org, personAt(org, 0));
-  await page.goto(hostRun.web + "/help");
-  const shell = new Shell(page, hostRun.web);
+  await page.goto(discovery.bases.web + "/help");
+  const shell = new Shell(page, discovery.bases.web);
   await shell.expectNamespace(org.name);
-  await expect(
-    page
-      .getByRole("navigation", { name: "Areas", exact: true })
-      .getByRole("link", { name: "Host page", exact: true }),
-  ).toBeVisible();
-  const palette = await search(page);
-  await palette.getByRole("combobox").fill("Host page");
+  await expect(shell.areaLink("Host page")).toBeVisible();
+  await expect(shell.areaLink("fixture_handler")).toHaveCount(0);
+  const palette = await shell.searchPages("Host page");
   await expect(
     palette.getByRole("option", { name: /Host page/u }),
   ).toBeVisible();
+  await palette.getByRole("combobox").fill("fixture_handler");
   await expect(
-    palette.getByText("fixture_handler", { exact: true }),
+    palette.getByRole("option", { name: /fixture_handler/u }),
   ).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await screens(page, info, "rail-desktop");
-  await page.setViewportSize({ width: 400, height: 800 });
-  await expect(
-    page
-      .getByRole("navigation", { name: "Phone navigation", exact: true })
-      .getByRole("link", { name: "Host page", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: "fixture_handler", exact: true }),
-  ).toHaveCount(0);
-  await screens(page, info, "rail-phone");
+  await shell.closeSearch();
+  await shell.usePhone();
+  await expect(shell.phoneLink("Host page")).toBeVisible();
+  await expect(shell.phoneLink("fixture_handler")).toHaveCount(0);
 });
 
 test("web/host-pages/live: Refresh a host page on its declared hint", async ({
   target,
+  discovery,
   hostRun,
   signIn,
 }) => {
   hostRun.backend.set({ live: true });
   const org = await target.makeOrg(1);
   const { page } = await signIn(org, personAt(org, 0));
-  await page.goto(hostRun.web + "/help");
-  const counter = page.getByTestId("fixture-counter");
-  await expect(counter).toHaveText(/\d+/u);
+  await page.goto(discovery.bases.web + "/help");
+  const counter = page.getByText(/^Page reads: \d+$/u);
+  await expect(counter).toHaveText(/^Page reads: \d+$/u);
   const before = await counter.textContent();
   await expect.poll(() => hostRun.backend.streams.size).toBeGreaterThan(0);
   hostRun.backend.audit();
@@ -106,12 +76,13 @@ test("web/host-pages/live: Refresh a host page on its declared hint", async ({
 
 test("web/host-pages/surfaces: Expose host releases to a fill and a guarded read", async ({
   target,
+  discovery,
   hostRun,
   signIn,
 }) => {
   const org = await target.makeOrg(1);
   const { page } = await signIn(org, personAt(org, 0));
-  await page.goto(hostRun.web + "/help");
+  await page.goto(discovery.bases.web + "/help");
   await expect(
     page.getByRole("link", { name: "Host surface off", exact: true }),
   ).toBeVisible();
@@ -121,44 +92,41 @@ test("web/host-pages/surfaces: Expose host releases to a fill and a guarded read
   await expect(
     page.getByRole("link", { name: "Host surface on", exact: true }),
   ).toBeVisible();
-  await expect(page.getByTestId("fixture-extra")).toHaveText("1");
+  await expect(page.getByText("Extra reads: 1", { exact: true })).toBeVisible();
   expect(hostRun.backend.counts.extra).toBe(1);
 });
 
 test("web/host-pages/roles: Offer a host role only while released", async ({
   target,
+  discovery,
   hostRun,
   signIn,
-}, info) => {
+}) => {
   const org = await target.makeOrg(1);
   const { page } = await signIn(org, personAt(org, 0));
   for (const released of [false, true]) {
     hostRun.backend.set({ extra: released });
-    await page.goto(hostRun.web + "/help?roles=1");
+    await page.goto(discovery.bases.web + "/help?roles=1");
     await page.getByRole("button", { name: /^Role for /u }).click();
+    await expect(
+      page.getByRole("menuitemradio", { name: /^Member/u }),
+    ).toBeVisible();
     await expect(
       page.getByRole("menuitemradio", { name: /^Helper/u }),
     ).toHaveCount(released ? 1 : 0);
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await screens(
-      page,
-      info,
-      released ? "role-on-desktop" : "role-off-desktop",
-    );
-    await page.setViewportSize({ width: 400, height: 800 });
-    await screens(page, info, released ? "role-on-phone" : "role-off-phone");
     await page.keyboard.press("Escape");
   }
 });
 
 test("web/host-pages/access: Refuse an unknown gate ID", async ({
   target,
+  discovery,
   hostRun,
   signIn,
 }) => {
   const org = await target.makeOrg(1);
   const { page } = await signIn(org, personAt(org, 0));
-  await page.goto(hostRun.web + "/help?unknown=1");
+  await page.goto(discovery.bases.web + "/help?unknown=1");
   await expectGenericPage(page);
   expect(hostRun.backend.counts.payload).toBe(0);
 });
@@ -167,8 +135,8 @@ const publicTest = test.extend({ variant: "any" });
 publicTest.describe("public audience", () => {
   publicTest(
     "web/host-pages/access: Serve an any page signed out",
-    async ({ hostRun, page }) => {
-      await page.goto(hostRun.web + "/help");
+    async ({ discovery, page }) => {
+      await page.goto(discovery.bases.web + "/help");
       await expect(
         page.getByRole("heading", { name: "Host page", exact: true }),
       ).toBeVisible();
@@ -180,10 +148,10 @@ for (const variant of ["signed_out", "permission"] as const) {
   audienceTest.describe(variant, () => {
     audienceTest(
       `web/host-pages/access: Refuse ${variant === "signed_out" ? "a signed-in reader of a signed-out page" : "a reader without the permission"}`,
-      async ({ target, hostRun, signIn }) => {
+      async ({ target, discovery, hostRun, signIn }) => {
         const org = await target.makeOrg(1);
         const { page } = await signIn(org, personAt(org, 0));
-        await page.goto(hostRun.web + "/help");
+        await page.goto(discovery.bases.web + "/help");
         await expectGenericPage(page);
         expect(hostRun.backend.counts.payload).toBe(0);
       },
@@ -195,10 +163,10 @@ const staticTest = test.extend({ variant: "static" });
 staticTest.describe("static precedence", () => {
   staticTest(
     "web/host-pages/navigation: Prefer a shared static segment",
-    async ({ target, hostRun, signIn }) => {
+    async ({ target, discovery, signIn }) => {
       const org = await target.makeOrg(1);
       const { page } = await signIn(org, personAt(org, 0));
-      await page.goto(hostRun.web + "/settings/profile");
+      await page.goto(discovery.bases.web + "/settings/profile");
       await expectLinkNotice(page);
     },
   );
@@ -208,45 +176,41 @@ const modeTest = test.extend({ variant: "mode" });
 modeTest.describe("nav mode", () => {
   modeTest(
     "web/host-pages/navigation: List and redirect a host page in a nav mode",
-    async ({ target, hostRun, signIn }) => {
+    async ({ target, discovery, hostRun, signIn }) => {
       const org = await target.makeOrg(1);
       const { page } = await signIn(org, personAt(org, 0));
-      await page.goto(hostRun.web + "/settings/fixture");
-      await expect(
-        page
-          .getByRole("navigation", { name: "Areas", exact: true })
-          .getByRole("link", { name: "Host page", exact: true }),
-      ).toBeVisible();
-      const palette = await search(page);
-      await palette.getByRole("combobox").fill("Host page");
+      await page.goto(discovery.bases.web + "/settings/fixture");
+      const shell = new Shell(page, discovery.bases.web);
+      await expect(shell.areaLink("Host page")).toBeVisible();
+      await expect(shell.areaLink("Host surface off")).toBeVisible();
+      const palette = await shell.searchPages("Host page");
       await expect(
         palette.getByRole("option", { name: /Host page/u }),
       ).toBeVisible();
-      await page.keyboard.press("Escape");
-      await page.setViewportSize({ width: 400, height: 800 });
-      await expect(
-        page
-          .getByRole("navigation", { name: "Phone navigation", exact: true })
-          .getByRole("link", { name: "Host page", exact: true }),
-      ).toBeVisible();
+      await shell.closeSearch();
+      await shell.usePhone();
+      await expect(shell.phoneLink("Host page")).toBeVisible();
       hostRun.backend.set({ redirect: true });
       await page.reload();
-      await expect(page).toHaveURL(hostRun.web + "/settings/profile");
+      await expect(page).toHaveURL(discovery.bases.web + "/settings/profile");
       await expectLinkNotice(page);
     },
   );
   modeTest(
     "web/host-pages/navigation: Ignore an unknown nav entry",
-    async ({ target, hostRun, signIn }) => {
+    async ({ target, discovery, hostRun, signIn }) => {
       const org = await target.makeOrg(1);
       const { page } = await signIn(org, personAt(org, 0));
       hostRun.backend.set({ unknown: true });
-      await page.goto(hostRun.web + "/settings/fixture");
+      await page.goto(discovery.bases.web + "/settings/fixture");
       await expect(
         page.getByRole("heading", { name: "Host page", exact: true }),
       ).toBeVisible();
       await expect(
         page.getByRole("link", { name: "unknown_fixture", exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: "Search", exact: true }),
       ).toHaveCount(0);
     },
   );

@@ -35,31 +35,31 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     ? `/${pathname.slice(prefix.length)}`
     : pathname;
   const match = matchRoute(path, readPageRoutes());
-  if (match && !isRouteId(match.id)) {
-    const access = await gate(match.id);
-    if (access.kind === "open" && !access.viewer) return children;
-  }
   const inbox = match?.id === "inbox";
-  const result = await readAppFrame(address, inbox, restriction).catch(
-    (error: unknown) => {
-      endSessionOnRefusal(error, address);
-      const outage =
-        error instanceof AccountStoreUnreachable ||
-        (error instanceof WebApiError &&
-          (error.kind !== "problem" ||
-            error.status >= 500 ||
-            (inbox && error.status === 429)));
-      const denied = inbox && isInboxScopeDenial(error);
-      if (restriction === "denied" && (denied || outage))
-        return { scopeDenied: true };
-      if (denied) notFound();
-      if (outage)
-        return {
-          detail: error instanceof WebApiError ? error.detail : undefined,
-        };
-      throw error;
-    },
-  );
+  const result = await readAppFrame(
+    address,
+    inbox,
+    restriction,
+    match && !isRouteId(match.id) ? match.id : undefined,
+  ).catch((error: unknown) => {
+    endSessionOnRefusal(error, address);
+    const outage =
+      error instanceof AccountStoreUnreachable ||
+      (error instanceof WebApiError &&
+        (error.kind !== "problem" ||
+          error.status >= 500 ||
+          (inbox && error.status === 429)));
+    const denied = inbox && isInboxScopeDenial(error);
+    if (restriction === "denied" && (denied || outage))
+      return { scopeDenied: true };
+    if (denied) notFound();
+    if (outage)
+      return {
+        detail: error instanceof WebApiError ? error.detail : undefined,
+      };
+    throw error;
+  });
+  if ("outside" in result) return children;
   if ("scopeDenied" in result) return <NotFoundPage />;
   if ("detail" in result)
     return (
@@ -93,7 +93,12 @@ async function readAppFrame(
   address: string,
   inbox: boolean,
   restriction: InboxDocumentRestriction | undefined,
+  hostPage?: string,
 ) {
+  if (hostPage) {
+    const access = await gate(hostPage);
+    if (access.kind === "open" && !access.viewer) return { outside: true };
+  }
   if (restriction === "unavailable") return { detail: undefined };
   if (restriction === "scope-denied") return { scopeDenied: true };
   if (!restriction && inbox) {

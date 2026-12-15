@@ -2,11 +2,11 @@ import "server-only";
 import { z } from "zod";
 
 const environment = z.object({
-  HOST_PAGES__VARIANT: z
+  WEB__FIXTURE__VARIANT: z
     .enum(["rail", "any", "signed_out", "permission", "mode", "static"])
     .default("rail"),
 });
-let config: z.output<typeof environment> | undefined;
-export function getFixtureConfig() {
-  return (config ??= environment.parse(process.env));
+let config: Readonly<z.output<typeof environment>> | undefined;
+export function getConfig() {
+  return (config ??= Object.freeze(environment.parse(process.env)));
 }

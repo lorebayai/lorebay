@@ -46,7 +46,7 @@ async function startHost(variant: Variant, output: string) {
         ...process.env,
         NODE_ENV: "development",
         NEXT_TELEMETRY_DISABLED: "1",
-        HOST_PAGES__VARIANT: variant,
+        WEB__FIXTURE__VARIANT: variant,
         WEB__BASES__WEB: web,
         WEB__BASES__API: backend.origin,
         WEB__BASES__MCP: backend.origin + "/mcp",
@@ -121,7 +121,7 @@ async function startHost(variant: Variant, output: string) {
       renameOrg: () => Promise.reject(new Error("No rename in this fixture")),
       close,
     };
-    return { backend, target, web, close };
+    return { backend, target, close };
   } catch (error) {
     await close();
     throw error;
