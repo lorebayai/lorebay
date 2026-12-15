@@ -122,7 +122,7 @@ pub(crate) async fn rule<S: WebApiState>(
     {
         Written::First(change) => change,
         Written::Repeated(outcome) => {
-            let target = KnowledgeTarget::from_reference(outcome.result_ids[0].to_string())?;
+            let target = KnowledgeTarget::new(None, Some(outcome.result_ids[0].to_string()))?;
             read_knowledge_rule_change(state.library(), &caller, &space, target).await?
         }
     };

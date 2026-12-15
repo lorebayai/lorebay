@@ -148,6 +148,7 @@ pub(super) async fn check_rules_limit(
 }
 
 const RULES_LIMIT: u64 = 10_000;
+const RULES_PERCENT_CHARACTERS: u64 = RULES_LIMIT / 100;
 
 async fn save_mark(
     write: &mut Write<'_>,
@@ -208,15 +209,15 @@ fn admit(used: u64, characters: u64) -> Result<(), KnowledgeError> {
     let remaining = RULES_LIMIT.saturating_sub(used);
     if characters > remaining {
         return Err(KnowledgeError::RulesLimitReached {
-            needed: characters.div_ceil(100),
-            left: remaining / 100,
+            needed: characters.div_ceil(RULES_PERCENT_CHARACTERS),
+            left: remaining / RULES_PERCENT_CHARACTERS,
         });
     }
     Ok(())
 }
 
 fn usage(count: u64, characters: u64) -> RulesUsage {
-    let share = characters.div_ceil(100);
+    let share = characters.div_ceil(RULES_PERCENT_CHARACTERS);
     RulesUsage {
         count,
         share,

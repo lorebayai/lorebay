@@ -26,6 +26,7 @@ that depends on a crate under `libs/rust/` can observe.
 - Space Owners and Admins mark Knowledge entries as Rules, with a shared
   limit, versioned marks and `knowledge.rule_changed` events. Direct edits
   and restores enforce the limit; Rule proposal approvals require proof.
+  Session-start notices describe only the current active Rule version.
 - `lorebay knowledge rule` marks or unmarks an entry at its current version.
 - **Breaking:** Core's unfrozen Knowledge create schema and public entry
   and version records add Rule marks; recreate existing development data.
