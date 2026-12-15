@@ -99,11 +99,15 @@ impl LocalBlobStore {
                 result => result?,
             };
         let hash = format!("{}.", upload_hash(location));
+        let mut names = Vec::new();
         for entry in entries(&directory)? {
             let entry = entry.map_err(path_error)?;
             if entry.file_name().to_string_lossy().starts_with(&hash) {
-                remove_entry(&directory, entry.file_name())?;
+                names.push(entry.file_name().to_owned());
             }
+        }
+        for name in names {
+            remove_entry(&directory, &name)?;
         }
         Ok(())
     }
@@ -142,10 +146,13 @@ fn remove_entry(directory: &OwnedFd, name: &CStr) -> Result<(), StorageError> {
                 Err(StorageError::NotFound) => return Ok(()),
                 result => result?,
             };
-        for entry in entries(&child)? {
-            let entry = entry.map_err(path_error)?;
-            if !matches!(entry.file_name().to_bytes(), b"." | b"..") {
-                remove_entry(&child, entry.file_name())?;
+        let names = entries(&child)?
+            .map(|entry| entry.map(|entry| entry.file_name().to_owned()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(path_error)?;
+        for name in names {
+            if !matches!(name.to_bytes(), b"." | b"..") {
+                remove_entry(&child, &name)?;
             }
         }
         AtFlags::REMOVEDIR

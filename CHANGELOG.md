@@ -845,7 +845,6 @@ that depends on a crate under `libs/rust/` can observe.
 - Inline UTF-8 uploads of up to 1 MiB accept JSON that escapes every byte,
   and downloads preserve those bytes. Local file reads, listings and deletes
   stay inside the storage directory, and reads refuse special files promptly.
-
 - Password browser sign-ins record one event atomically, distinguishing first,
   known-device and new-device sign-ins; failed attempts and session reuse do not
   record events. Notification HTML supports an escaped, optional hidden
@@ -937,7 +936,6 @@ that depends on a crate under `libs/rust/` can observe.
   link, and empty-range reads keep their existing empty stream.
 - `lorebay-web-api` admits up to 6,356,992 bytes on inline upload starts,
   allowing all JSON escaping within the 1 MiB decoded-content limit.
-
 - **Breaking:** `lorebay-core` adds `AgentFileError::SecretFound` and
   `AgentFileError::ScanUnfinished`, serializes `AgentFile.scanned`, and scans
   text and PDF uploads before publishing their versions. Its file migration
