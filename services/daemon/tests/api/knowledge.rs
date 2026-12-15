@@ -56,10 +56,9 @@ async fn rule_knowledge_keeps_marked_versions_and_releases_capacity() {
     let unmarked = mark(&server, &owner, &second_path, false).await;
     assert_eq!(unmarked["rules_after"]["share"], 70);
     assert_eq!(unmarked["content"], second["content"]);
-    assert_eq!(
-        read(&server, &owner, &format!("{second_path}?r=2")).await["rule"],
-        true
-    );
+    let historical = read(&server, &owner, &format!("{second_path}?r=2")).await;
+    assert_eq!(historical["rule"], true);
+    assert!(historical.get("rule_notice").is_none());
     assert_eq!(read(&server, &owner, &second_path).await["rule"], false);
     assert_rule_audit(&server, &owner).await;
     server.stop().await;
@@ -125,6 +124,7 @@ async fn assert_rules_limit(server: &Server, owner: &Value, path: &str) {
         )
         .await;
         assert_eq!(problem["exit_code"], 1);
+        assert_eq!(problem["title"], "Rules limit reached");
         let left = if needed == 101 { 0 } else { 70 };
         assert_eq!(
             problem["detail"],
@@ -761,8 +761,12 @@ async fn create_knowledge_entry_fails_when_caller_is_agent() {
 }
 
 async fn assert_agent_cannot_probe_spaces(server: &Server, owner: &Value, agent: &Value) {
-    create_space(server, owner, "Private").await;
-    for space in ["private", "missing"] {
+    let private = create_space(server, owner, "Private").await;
+    for space in [
+        private["slug"].as_str().unwrap(),
+        private["id"].as_str().unwrap(),
+        "missing",
+    ] {
         assert_problem(
             request(
                 server,
@@ -1071,6 +1075,18 @@ async fn change_knowledge_entry_adds_version_that_readers_see() {
     assert_eq!(changed["rule"], true);
     assert_eq!(changed["content"], "Rule body");
     assert_eq!(changed["name"], "Rule title");
+    let prior = read(
+        &server,
+        &owner,
+        &format!(
+            "{}?r={}",
+            by_key(&knowledge_key(1)),
+            changed["version"].as_i64().unwrap() - 1
+        ),
+    )
+    .await;
+    assert_eq!(prior["rule"], true);
+    assert!(prior.get("rule_notice").is_none());
 }
 
 #[tokio::test]
@@ -1247,7 +1263,7 @@ async fn delete_knowledge_entry_hides_entry_from_agents() {
     let deleted = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
     assert_eq!(deleted["kind"], "deletion");
     assert_eq!(deleted["version"], 3);
-    assert_eq!(deleted["rule"], true);
+    assert_deleted_rule_notice(&server, &owner, &deleted).await;
     assert_problem(
         request(
             &server,
@@ -1293,6 +1309,17 @@ async fn delete_knowledge_entry_hides_entry_from_agents() {
     .await;
     assert_eq!(marked["rules_before"]["share"], 0);
     assert_eq!(marked["rules_after"]["share"], 100);
+}
+
+async fn assert_deleted_rule_notice(server: &Server, owner: &Value, deleted: &Value) {
+    assert_eq!(deleted["rule"], true);
+    assert!(deleted.get("rule_notice").is_none());
+    let path = by_key(deleted["key"].as_str().unwrap());
+    for suffix in ["", "?r=2"] {
+        let entry = read(server, owner, &format!("{path}{suffix}")).await;
+        assert_eq!(entry["rule"], true);
+        assert!(entry.get("rule_notice").is_none());
+    }
 }
 
 #[tokio::test]
@@ -1762,6 +1789,94 @@ async fn assert_keyed_knowledge_writes(server: &Server, owner: &Value) {
         "access.role_not_allowed",
     )
     .await;
+    space_member(server, owner, Method::PATCH, "admin").await;
+    let (body, key) = assert_keyed_rule(server, &bob, &path).await;
+    space_member(server, owner, Method::PATCH, "contributor").await;
+    assert_problem(
+        idempotency::send(
+            server,
+            &bob,
+            (Method::POST, &resource(&path, "rule"), &key),
+            body,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+}
+
+async fn assert_keyed_rule(server: &Server, caller: &Value, path: &str) -> (Value, String) {
+    let version = read(server, caller, path).await["version"].clone();
+    let body = json!({"version":version,"rule":true});
+    let route = resource(path, "rule");
+    let key = uuid::Uuid::now_v7().to_string();
+    let first = helpers::body(
+        idempotency::send(server, caller, (Method::POST, &route, &key), body.clone()).await,
+        StatusCode::OK,
+    )
+    .await;
+    let repeated = helpers::body(
+        idempotency::send(server, caller, (Method::POST, &route, &key), body.clone()).await,
+        StatusCode::OK,
+    )
+    .await;
+    let mut expected = first.clone();
+    expected["rules_before"] = first["rules_after"].clone();
+    let share = first["rules_after"]["share"].as_u64().unwrap();
+    expected["effect"] = json!(format!(
+        "every agent reads this at session start · Rules limit {share}% → {share}%"
+    ));
+    assert_eq!(repeated, expected);
+    assert_eq!(
+        read(server, caller, path).await["version"],
+        first["version"]
+    );
+    assert_problem(
+        idempotency::send(
+            server,
+            caller,
+            (Method::POST, &route, &key),
+            json!({"version":version,"rule":false}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "idempotency.key_reused",
+    )
+    .await;
+    assert_rule_replay_reads_current(server, caller, path, (&body, &key)).await;
+    (body, key)
+}
+
+async fn assert_rule_replay_reads_current(
+    server: &Server,
+    caller: &Value,
+    path: &str,
+    (body, key): (&Value, &str),
+) {
+    change(server, caller, path, json!({"content":"Revised Rule"})).await;
+    let unmarked = mark(server, caller, path, false).await;
+    let repeated = helpers::body(
+        idempotency::send(
+            server,
+            caller,
+            (Method::POST, &resource(path, "rule"), key),
+            body.clone(),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(repeated["id"], unmarked["id"]);
+    assert_eq!(repeated["version"], unmarked["version"]);
+    assert_eq!(repeated["content"], "Revised Rule");
+    assert_eq!(repeated["rule"], false);
+    assert!(repeated.get("rule_notice").is_none());
+    assert_eq!(repeated["rules_before"], repeated["rules_after"]);
+    assert_eq!(
+        read(server, caller, path).await["version"],
+        unmarked["version"]
+    );
 }
 
 async fn assert_knowledge_text_limits(server: &Server, owner: &Value) {

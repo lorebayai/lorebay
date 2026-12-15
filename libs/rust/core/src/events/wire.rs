@@ -96,14 +96,14 @@ pub const KNOWLEDGE_REMOVED: EventKind = EventKind {
     name: "knowledge.removed",
     version: 1,
 };
-/// An entry marked or unmarked as a Rule.
-pub const KNOWLEDGE_RULE_CHANGED: EventKind = EventKind {
-    name: "knowledge.rule_changed",
-    version: 1,
-};
 /// `RollBackKnowledgeEntry`: an earlier version restored, a removed entry included.
 pub const KNOWLEDGE_RESTORED: EventKind = EventKind {
     name: "knowledge.restored",
+    version: 1,
+};
+/// An entry marked or unmarked as a Rule.
+pub const KNOWLEDGE_RULE_CHANGED: EventKind = EventKind {
+    name: "knowledge.rule_changed",
     version: 1,
 };
 /// `CreateKnowledgeEntry`.

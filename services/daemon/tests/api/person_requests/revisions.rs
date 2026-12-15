@@ -231,7 +231,7 @@ async fn refuse_marked_proposals(server: &Server, person: &Value) {
         let marked = mark(server, person, &path, true).await;
         let before = entry(server, person, &knowledge_key(1)).await;
         let proposal_id = proposed["proposals"][0]["id"].as_str().unwrap();
-        assert_problem(
+        let problem = assert_problem(
             request(
                 server,
                 person,
@@ -244,6 +244,7 @@ async fn refuse_marked_proposals(server: &Server, person: &Value) {
             "knowledge.rule_approval_required",
         )
         .await;
+        assert_eq!(problem["title"], "Rule approval required");
         assert_eq!(entry(server, person, &knowledge_key(1)).await, before);
         assert_eq!(
             read(server, person, proposed["key"].as_str().unwrap()).await["proposals"][0]["status"],

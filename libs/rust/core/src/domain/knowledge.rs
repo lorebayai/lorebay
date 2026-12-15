@@ -402,7 +402,12 @@ pub(super) async fn named_entry(
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?;
     let kind = KnowledgeVersionKind::try_from(version.kind.as_str())?;
-    let rule_notice = if version.rule {
+    let rule_notice = if version.rule
+        && matches!(kind, KnowledgeVersionKind::Content)
+        && entry.rule
+        && entry.deleted_at.is_none()
+        && entry.latest_version == Some(version.version)
+    {
         let space = SpaceRepository::builder()
             .connection(handle.transaction())
             .build()

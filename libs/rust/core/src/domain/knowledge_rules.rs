@@ -5,17 +5,16 @@ use typed_builder::TypedBuilder;
 use super::knowledge::{
     append_version, check_version, direct_space, latest, locked_entry, named_entry, next_version,
 };
+use super::space_access::{READ_ROLES, check_space};
 use super::stored::stored_time;
 use super::time::now_millis;
 use crate::entity::space_knowledge;
-use crate::operation::object_refs;
+use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository};
 use crate::{
-    CallTarget, Caller, KnowledgeEntry, KnowledgeError, VersionedKnowledgeTarget, Write,
-    WriteOperation,
+    CallTarget, Caller, KnowledgeEntry, KnowledgeError, KnowledgeTarget, LibraryState,
+    VersionedKnowledgeTarget, Write, WriteOperation,
 };
-
-const RULES_LIMIT: u64 = 10_000;
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -70,23 +69,85 @@ pub async fn rule_knowledge(
         .await?;
     let after = usage(count, used);
     let version = latest(write.transaction(), &entry).await?;
-    let effect = format!(
-        "{}Rules limit {}% → {}%",
-        if rule {
-            "every agent reads this at session start · "
-        } else {
-            ""
-        },
-        before.share,
-        after.share
-    );
-    Ok(KnowledgeRuleChange {
-        entry: named_entry(&caller.tenant_id, write.handle(), entry, version).await?,
-        rules_before: before,
-        rules_after: after,
-        effect,
-    })
+    let entry = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
+    Ok(change(entry, before, after))
 }
+
+/// Rebuilds a completed Rule write from the entry and usage currently visible to its caller.
+pub async fn read_knowledge_rule_change(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    target: KnowledgeTarget,
+) -> Result<KnowledgeRuleChange, KnowledgeError> {
+    state
+        .run_read(
+            caller,
+            "get_knowledge",
+            CallTarget::Space(space),
+            async |handle| {
+                let space =
+                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+                caller.person()?;
+                let repository = KnowledgeRepository::builder()
+                    .connection(handle.transaction())
+                    .build();
+                let entry = repository
+                    .target(&space.space.id.to_string(), &target, false)
+                    .await?
+                    .filter(|entry| entry.latest_version.is_some())
+                    .ok_or(KnowledgeError::NotFound)?;
+                let version = latest(handle.transaction(), &entry).await?;
+                let (count, used) = repository.rules_usage(&space.space.id.to_string()).await?;
+                let entry = named_entry(&caller.tenant_id, handle, entry, version).await?;
+                let current = usage(count, used);
+                Ok(change(entry, current.clone(), current))
+            },
+        )
+        .await
+}
+
+pub(super) fn refuse_unproven_change(entry: &space_knowledge::Model) -> Result<(), KnowledgeError> {
+    if entry.rule {
+        return Err(KnowledgeError::RuleApprovalRequired {
+            path: entry.path.clone(),
+        });
+    }
+    Ok(())
+}
+
+pub(super) async fn check_rules_limit(
+    transaction: &DatabaseTransaction,
+    entry: &space_knowledge::Model,
+    content: &str,
+) -> Result<(), KnowledgeError> {
+    if !entry.rule {
+        return Ok(());
+    }
+    let (_, mut used) = KnowledgeRepository::builder()
+        .connection(transaction)
+        .build()
+        .rules_usage(&entry.space_id.to_string())
+        .await?;
+    if entry.deleted_at.is_none() {
+        let current = KnowledgeVersionRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_number(
+                &entry.id.to_string(),
+                entry.latest_version.ok_or(KnowledgeError::NotFound)?,
+            )
+            .await?;
+        used -= u64::try_from(current.content.unwrap_or_default().chars().count())
+            .map_err(anyhow::Error::from)?;
+    }
+    admit(
+        used,
+        u64::try_from(content.chars().count()).map_err(anyhow::Error::from)?,
+    )
+}
+
+const RULES_LIMIT: u64 = 10_000;
 
 async fn save_mark(
     write: &mut Write<'_>,
@@ -143,46 +204,6 @@ async fn save_mark(
     Ok(entry)
 }
 
-pub(super) fn refuse_unproven_change(entry: &space_knowledge::Model) -> Result<(), KnowledgeError> {
-    if entry.rule {
-        return Err(KnowledgeError::RuleApprovalRequired {
-            path: entry.path.clone(),
-        });
-    }
-    Ok(())
-}
-
-pub(super) async fn check_rules_limit(
-    transaction: &DatabaseTransaction,
-    entry: &space_knowledge::Model,
-    content: &str,
-) -> Result<(), KnowledgeError> {
-    if !entry.rule {
-        return Ok(());
-    }
-    let (_, mut used) = KnowledgeRepository::builder()
-        .connection(transaction)
-        .build()
-        .rules_usage(&entry.space_id.to_string())
-        .await?;
-    if entry.deleted_at.is_none() {
-        let current = KnowledgeVersionRepository::builder()
-            .connection(transaction)
-            .build()
-            .by_number(
-                &entry.id.to_string(),
-                entry.latest_version.ok_or(KnowledgeError::NotFound)?,
-            )
-            .await?;
-        used -= u64::try_from(current.content.unwrap_or_default().chars().count())
-            .map_err(anyhow::Error::from)?;
-    }
-    admit(
-        used,
-        u64::try_from(content.chars().count()).map_err(anyhow::Error::from)?,
-    )
-}
-
 fn admit(used: u64, characters: u64) -> Result<(), KnowledgeError> {
     let remaining = RULES_LIMIT.saturating_sub(used);
     if characters > remaining {
@@ -203,5 +224,20 @@ fn usage(count: u64, characters: u64) -> RulesUsage {
             "{count} {} · {share}% of the Rules limit · set by Lorebay",
             if count == 1 { "Rule" } else { "Rules" }
         ),
+    }
+}
+
+fn change(entry: KnowledgeEntry, before: RulesUsage, after: RulesUsage) -> KnowledgeRuleChange {
+    let prefix = if entry.rule_notice.is_some() {
+        "every agent reads this at session start · "
+    } else {
+        ""
+    };
+    let effect = format!("{prefix}Rules limit {}% → {}%", before.share, after.share);
+    KnowledgeRuleChange {
+        entry,
+        rules_before: before,
+        rules_after: after,
+        effect,
     }
 }

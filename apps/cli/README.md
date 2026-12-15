@@ -9,8 +9,7 @@ with Cargo at the server's release tag:
 cargo install --locked --git https://github.com/lorebayai/lorebay --tag v0.1.4 lorebay-cli
 ```
 
-The installed `lorebay` takes the arguments below in place of
-`cargo run -p lorebay-cli --`. Run these from the repo root:
+From the repo root (installed `lorebay` replaces `cargo run -p lorebay-cli --`):
 
 ```bash
 moon run apps/cli:format apps/cli:lint apps/cli:build apps/cli:integration

@@ -22,9 +22,6 @@ use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-pub(crate) use rules::{__path_rule, rule};
-mod rules;
-
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::keyed_write;
@@ -32,6 +29,8 @@ use crate::pagination::{api_page, page_options};
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
 use crate::times::{api_time, optional_time};
+
+pub(crate) use rules::{__path_rule, rule};
 
 // Requests also name a target entry; the envelope allowance covers field names and metadata.
 pub(crate) const KNOWLEDGE_BODY_MAX_BYTES: usize =
@@ -138,6 +137,7 @@ pub(crate) struct KnowledgeListItemResponse {
 pub(crate) struct KnowledgeEntryResponse {
     rule: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     rule_notice: Option<String>,
     id: String,
     key: String,
@@ -1083,7 +1083,7 @@ async fn execute_operation<S: WebApiState>(
                 .into_response())
         }
         (EntryAction::Rule, PreparedInput::Rule(body)) => {
-            Ok(rule(state_extract, caller, path, body)
+            Ok(rule(state_extract, caller, path, key, body)
                 .await?
                 .into_response())
         }
@@ -1180,3 +1180,5 @@ const KNOWLEDGE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/knowled
 const ENTRY_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}";
 const RESTORE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore";
 const MOVE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/move";
+
+mod rules;

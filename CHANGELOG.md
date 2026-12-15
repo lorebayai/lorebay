@@ -26,7 +26,6 @@ that depends on a crate under `libs/rust/` can observe.
 - Space Owners and Admins mark Knowledge entries as Rules, with a shared
   limit, versioned marks and `knowledge.rule_changed` events. Direct edits
   and restores enforce the limit; Rule proposal approvals require proof.
-  Rule mark requests validate idempotency headers without outcome replay.
 - `lorebay knowledge rule` marks or unmarks an entry at its current version.
 - **Breaking:** Core's unfrozen Knowledge create schema and public entry
   and version records add Rule marks; recreate existing development data.
@@ -851,6 +850,9 @@ that depends on a crate under `libs/rust/` can observe.
 - Inline UTF-8 uploads of up to 1 MiB accept JSON that escapes every byte,
   and downloads preserve those bytes. Local file reads, listings and deletes
   stay inside the storage directory, and reads refuse special files promptly.
+- Direct Knowledge writes check space membership before caller kind, so
+  agents cannot distinguish private spaces they have not joined from missing spaces.
+- Session-start Rule notices describe only the current active content version.
 - Password browser sign-ins record one event atomically, distinguishing first,
   known-device and new-device sign-ins; failed attempts and session reuse do not
   record events. Notification HTML supports an escaped, optional hidden
