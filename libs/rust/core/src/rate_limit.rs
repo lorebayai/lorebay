@@ -1,0 +1,68 @@
+use std::time::Duration;
+
+use crate::WriteOperation;
+
+pub const AGENT_WRITE_LIMIT: u32 = 60;
+pub const AGENT_WRITE_WINDOW: Duration = Duration::from_secs(60);
+pub(crate) const AGENT_WRITE_PREFIX: &str = "agent-write";
+
+pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -> bool {
+    match operation {
+        WriteOperation::AddCheckpoint
+        | WriteOperation::ChangeTask
+        | WriteOperation::ClaimTask
+        | WriteOperation::CreateSpace
+        | WriteOperation::CreateTask
+        | WriteOperation::JoinSpace
+        | WriteOperation::RegisterAgentFile
+        | WriteOperation::ReleaseTask
+        | WriteOperation::RevisePersonRequest
+        | WriteOperation::StartTask
+        | WriteOperation::SubmitPersonRequest => true,
+        WriteOperation::AddMember
+        | WriteOperation::AddPerson
+        | WriteOperation::ApprovePersonRequest
+        | WriteOperation::BindAgentSession
+        | WriteOperation::ChangeKnowledgeEntry
+        | WriteOperation::ChangeMember
+        | WriteOperation::ChangePerson
+        | WriteOperation::ChangePersonGrants
+        | WriteOperation::ChangeProfile
+        | WriteOperation::ChangeSpace
+        | WriteOperation::ChangeTenant
+        | WriteOperation::CompleteAgentFile
+        | WriteOperation::CreateAccount
+        | WriteOperation::CreateAgentSignIn
+        | WriteOperation::CreateCliSignIn
+        | WriteOperation::CreateKnowledgeEntry
+        | WriteOperation::CreateSession
+        | WriteOperation::CreateSetupLink
+        | WriteOperation::CreateTenant
+        | WriteOperation::DeclineAgent
+        | WriteOperation::DeleteAccount
+        | WriteOperation::DeleteAgentFile
+        | WriteOperation::DeleteExpiredAuthorizationCodes
+        | WriteOperation::DeleteExpiredConsentHandOffs
+        | WriteOperation::DeleteExpiredDeviceSignInRequests
+        | WriteOperation::DeleteExpiredSignIns
+        | WriteOperation::DeleteKnowledgeEntry
+        | WriteOperation::DeleteReplacedRefreshTokens
+        | WriteOperation::DeleteTask
+        | WriteOperation::DeleteTenant
+        | WriteOperation::DeleteUnusedClients
+        | WriteOperation::DisconnectAgent
+        | WriteOperation::DisconnectSignIn
+        | WriteOperation::EndAbandonedStores
+        | WriteOperation::MarkUnusedAgentSignIn
+        | WriteOperation::OkAgent
+        | WriteOperation::PassPersonRequest
+        | WriteOperation::RefuseAgentFile
+        | WriteOperation::RejectPersonRequest
+        | WriteOperation::RemoveAgent
+        | WriteOperation::RemoveMember
+        | WriteOperation::RemovePerson
+        | WriteOperation::RollBackKnowledgeEntry
+        | WriteOperation::RotateJoinCode
+        | WriteOperation::WithdrawPersonRequest => false,
+    }
+}

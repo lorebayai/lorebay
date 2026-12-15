@@ -2,8 +2,8 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use anyhow::Context;
-use aws_lc_rs::hmac;
 use lorebay_http::{AttemptLimit, Decision, DoublingWait, RateLimitStore};
+use lorebay_types::{HashKey, LimiterKey};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
@@ -57,49 +57,13 @@ impl FixedRateLimit {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct HashKey(hmac::Key);
-
-#[derive(Clone, Debug)]
-pub(crate) struct LimiterKey(String);
-
-impl LimiterKey {
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl HashKey {
-    pub(crate) fn new(config: &Config) -> anyhow::Result<Self> {
-        config.validate()?;
-        let key = config
-            .hash_key
-            .as_ref()
-            .context("missing identity.hash_key")?;
-        let bytes = (0..key.expose().len())
-            .step_by(2)
-            .map(|index| u8::from_str_radix(&key.expose()[index..index + 2], 16))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self(hmac::Key::new(hmac::HMAC_SHA256, &bytes)))
-    }
-
-    pub(crate) fn limiter_key(&self, label: &str, value: &str) -> LimiterKey {
-        LimiterKey(self.keyed_hash(label, value))
-    }
-
-    /// HMAC-SHA-256 of the length-prefixed label and value, as lowercase hex.
-    pub(crate) fn keyed_hash(&self, label: &str, value: &str) -> String {
-        let mut mac = hmac::Context::with_key(&self.0);
-        for part in [label, value] {
-            mac.update(&(part.len() as u64).to_be_bytes());
-            mac.update(part.as_bytes());
-        }
-        mac.sign()
-            .as_ref()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
-    }
+pub(crate) fn hash_key(config: &Config) -> anyhow::Result<HashKey> {
+    config.validate()?;
+    let key = config
+        .hash_key
+        .as_ref()
+        .context("missing identity.hash_key")?;
+    Ok(HashKey::from_hex(key.expose())?)
 }
 
 pub(crate) async fn precheck_rate_limit(
@@ -107,7 +71,7 @@ pub(crate) async fn precheck_rate_limit(
     key: &LimiterKey,
 ) -> Result<(), RateLimitError> {
     match store
-        .check(&key.0)
+        .check(key.as_str())
         .await
         .map_err(RateLimitError::Unavailable)?
     {
@@ -122,7 +86,7 @@ pub(crate) async fn check_rate_limit(
     window: &FixedRateLimit,
 ) -> Result<(), RateLimitError> {
     match store
-        .hit(&key.0, window.window, &window.limit)
+        .hit(key.as_str(), window.window, &window.limit)
         .await
         .map_err(RateLimitError::Unavailable)?
     {
@@ -137,11 +101,11 @@ pub(crate) async fn check_two_rate_limits(
     second: &LimiterKey,
 ) -> Result<(), RateLimitError> {
     let first_decision = store
-        .check(&first.0)
+        .check(first.as_str())
         .await
         .map_err(RateLimitError::Unavailable)?;
     let second_decision = store
-        .check(&second.0)
+        .check(second.as_str())
         .await
         .map_err(RateLimitError::Unavailable)?;
     let later = [first_decision, second_decision]
@@ -163,11 +127,11 @@ pub(crate) async fn hit_two_rate_limits(
     second: (&LimiterKey, &FixedRateLimit),
 ) -> Result<(), RateLimitError> {
     store
-        .hit(&first.0.0, first.1.window, &first.1.limit)
+        .hit(first.0.as_str(), first.1.window, &first.1.limit)
         .await
         .map_err(RateLimitError::Unavailable)?;
     store
-        .hit(&second.0.0, second.1.window, &second.1.limit)
+        .hit(second.0.as_str(), second.1.window, &second.1.limit)
         .await
         .map_err(RateLimitError::Unavailable)?;
     Ok(())
@@ -178,7 +142,7 @@ pub(crate) async fn reset_rate_limit(
     key: &LimiterKey,
 ) -> Result<(), RateLimitError> {
     store
-        .reset(&key.0)
+        .reset(key.as_str())
         .await
         .map_err(RateLimitError::Unavailable)
 }

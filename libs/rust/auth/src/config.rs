@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use lorebay_config::{ConfigDiagnostic, DiagnosticLevel, FieldPresence, SectionsError};
-use lorebay_types::Secret;
+use lorebay_types::{HashKey, Secret};
 use serde::Deserialize;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -111,12 +111,7 @@ impl Config {
     /// Checks the shared hash key and outside issuer settings without revealing their values.
     pub fn validate(&self) -> Result<(), SectionsError> {
         let key = self.hash_key.as_ref().map(Secret::expose);
-        if !key.is_some_and(|key| {
-            key.len() == 64
-                && key
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        }) {
+        if !key.is_some_and(|key| HashKey::from_hex(key).is_ok()) {
             return Err(SectionsError::Invalid {
                 key: "identity.hash_key".into(),
                 reason: "a shared key of 64 lowercase hexadecimal characters is required".into(),

@@ -128,7 +128,7 @@ async fn record_export_event(
     match result {
         Ok(refreshed) => {
             auth.library
-                .finish_write(tx, &[])
+                .finish_write(tx, &[], None)
                 .await
                 .map_err(|error| internal(error.as_ref(), "commit audit export write"))?;
             Ok(refreshed)

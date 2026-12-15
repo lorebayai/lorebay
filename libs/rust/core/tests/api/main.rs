@@ -608,7 +608,7 @@ async fn change_task_returns_coherent_space_when_renamed_concurrently() {
             .unwrap();
         fixture
             .state
-            .finish_write(renaming, &renamed.records)
+            .finish_write(renaming, &renamed.records, renamed.rate_limit_reservation)
             .await
             .unwrap();
         let updated = update.await.unwrap().unwrap();

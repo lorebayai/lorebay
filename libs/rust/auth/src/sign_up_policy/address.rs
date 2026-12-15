@@ -1,4 +1,4 @@
-use crate::rate_limit::HashKey;
+use lorebay_types::HashKey;
 
 /// Trims and lowercases an address, returning `None` for invalid email form.
 pub(crate) fn normalized_address(address: &str) -> Option<String> {

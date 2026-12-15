@@ -565,7 +565,7 @@ fn inbox_library(
     host: Arc<InboxHost>,
     policy: Arc<dyn lorebay_core::CallerPolicy>,
 ) -> Result<LibraryState> {
-    Ok(LibraryState::new(
+    LibraryState::new(
         LibrarySettings::builder()
             .web_base("http://localhost")
             .public_url("http://localhost:8080")
@@ -579,7 +579,7 @@ fn inbox_library(
             .caller_policy(policy)
             .database(host)
             .build(),
-    ))
+    )
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

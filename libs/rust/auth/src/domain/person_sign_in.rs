@@ -14,7 +14,7 @@ use lorebay_core::{
 use lorebay_database::Database;
 use lorebay_http::{RateLimitStore, address_key};
 use lorebay_storage::KeyProvider;
-use lorebay_types::{Clock, Parts, Secret, sha256_hex, unix_millis};
+use lorebay_types::{Clock, HashKey, LimiterKey, Parts, Secret, sha256_hex, unix_millis};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, Query, UnionType};
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, Set, TransactionTrait};
@@ -47,8 +47,8 @@ use crate::caller::PersonAccount;
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::{agent_sign_in, refresh_token_history, session as session_entity};
 use crate::rate_limit::{
-    FixedRateLimit, HashKey, LimiterKey, RateLimitError, SIGN_IN_PREFIX, SIGN_IN_USERNAME_PREFIX,
-    check_two_rate_limits, hit_two_rate_limits,
+    FixedRateLimit, RateLimitError, SIGN_IN_PREFIX, SIGN_IN_USERNAME_PREFIX, check_two_rate_limits,
+    hash_key, hit_two_rate_limits,
 };
 use crate::repository::OAuthClientRepository;
 use crate::repository::account::AccountRepository;
@@ -134,6 +134,11 @@ pub(crate) struct Tokens {
 }
 
 impl Identity {
+    /// The server's shared key for opaque purpose-separated hashes.
+    pub fn hash_key(&self) -> HashKey {
+        self.hash_key.clone()
+    }
+
     /// Opens or creates the wrapped token-signing key and validates the sign-in rate limits.
     pub async fn new(
         config: &Config,
@@ -141,7 +146,7 @@ impl Identity {
         parts: &Parts,
         org_tenant: OrgTenant,
     ) -> anyhow::Result<Self> {
-        let hash_key = HashKey::new(config)?;
+        let hash_key = hash_key(config)?;
         let database = parts.get::<Database>().context("missing Database")?;
         let keys = parts
             .get::<Arc<dyn KeyProvider>>()

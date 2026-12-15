@@ -48,7 +48,11 @@ pub use tenant_input::*;
 pub use tenants::*;
 pub use waiting_requests::*;
 
+use crate::AGENT_WRITE_LIMIT;
+use chrono::SecondsFormat;
+use lorebay_http::ApiTime;
 use lorebay_types::{CALLER_ACCOUNT_DELETED_CODE, CLI_SIGN_IN_ENDED_CODE, SESSION_ENDED_CODE};
+use std::time::Duration;
 use thiserror::Error;
 
 use crate::Refusal;
@@ -84,6 +88,12 @@ pub enum CallerError {
     AgentSignInEnded { reason: String, sentence: String },
     #[error("{0}")]
     AgentSponsorDeparted(String),
+    #[error("{agent} made {AGENT_WRITE_LIMIT} writes this minute; try again at {}.", retry_at.0.to_rfc3339_opts(SecondsFormat::Millis, true))]
+    AgentTooManyWrites {
+        agent: String,
+        retry_after: Duration,
+        retry_at: ApiTime,
+    },
     #[error("{}", format_cli_sign_in_ended(device, *reason, host))]
     CliSignInEnded {
         device: String,
@@ -124,6 +134,7 @@ impl CallerError {
             Self::AgentNoSpace(_) => "agent.no_space",
             Self::AgentNotNamed => "agent.not_named",
             Self::AgentNotFound => "not_found.generic",
+            Self::AgentTooManyWrites { .. } => "agent.too_many_writes",
             Self::AgentSponsorDeparted(_) => "agent_sign_in.ended",
             Self::AgentSignInEnded { .. } => "agent_sign_in.ended",
             Self::CliSignInEnded { .. } => CLI_SIGN_IN_ENDED_CODE,

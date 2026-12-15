@@ -55,9 +55,15 @@ impl OrgDirectory for ConfigOrg {
                 Ok((id, outcome)) => {
                     match outcome {
                         Some(outcome) => {
-                            library.finish_write(transaction, &outcome.records).await?
+                            library
+                                .finish_write(
+                                    transaction,
+                                    &outcome.records,
+                                    outcome.rate_limit_reservation,
+                                )
+                                .await?
                         }
-                        None => library.finish_write(transaction, &[]).await?,
+                        None => library.finish_write(transaction, &[], None).await?,
                     }
                     Ok(Some(id))
                 }

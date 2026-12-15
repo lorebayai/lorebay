@@ -52,7 +52,7 @@ use lorebay_storage::{
     Upload, default_blob_store, purge_functions,
 };
 use lorebay_testkit::database::{postgres, sqlite};
-use lorebay_types::{Bases, Clock, Parts, Secret};
+use lorebay_types::{Bases, Clock, HashKey, Parts, Secret};
 use sea_orm::sea_query::{
     Alias, Asterisk, Cond, Expr, ExprTrait, Func, LockBehavior, LockType, Query,
 };
@@ -459,19 +459,13 @@ impl AuthHarness {
         let key_file = key_source.file.unwrap_or_else(|| dir.path().join("keys"));
         let records = Records::default();
         let hold = Arc::new(CommitHold::default());
-        let map = Arc::new(InMemoryAccountMap::default());
-        let library = build_library_state(db.database.clone(), records.clone(), hold.clone())?;
-        let blobs = Arc::new(JournalingBlobStore::new(
-            default_blob_store(
-                &StorageConfig::builder()
-                    .path(dir.path().join("blobs"))
-                    .build(),
-            )
-            .await?,
-        ));
-        let config = Config::builder()
-            .hash_key(Secret::from("0".repeat(64)))
+        let storage = StorageConfig::builder()
+            .path(dir.path().join("blobs"))
             .build();
+        let blobs = default_blob_store(&storage).await?;
+        let blobs = Arc::new(JournalingBlobStore::new(blobs));
+        let key = Secret::from("0".repeat(64));
+        let config = Config::builder().hash_key(key).build();
         let org_tenant = OrgTenant::default();
         if let Some(org_id) = org_id {
             org_tenant.set(org_id.to_string())?;
@@ -485,7 +479,6 @@ impl AuthHarness {
         parts.insert(org_tenant.clone());
         parts.insert(db.database.clone());
         parts.insert(db.database.connection().clone());
-        parts.insert(library);
         parts.insert(ErasureRegistry::new(purge_functions(), Vec::new())?);
         parts.insert(blobs.clone() as Arc<dyn BlobStore>);
         let clock = Arc::new(SettableClock::default());
@@ -498,6 +491,13 @@ impl AuthHarness {
         let identity =
             Arc::new(Identity::new(&config, bases.api.as_str(), &parts, org_tenant).await?);
         parts.insert(identity);
+        parts.insert(build_library_state_with_consumers(
+            db.database.clone(),
+            records.clone(),
+            hold.clone(),
+            Vec::new(),
+            &parts,
+        )?);
         parts.insert(token_verifier(&parts)?);
         parts.insert(default_sign_up_policy(&config));
         Ok(Self::builder()
@@ -510,12 +510,19 @@ impl AuthHarness {
             .store(store)
             .records(records)
             .hold(hold)
-            .map(map)
+            .map(Arc::new(InMemoryAccountMap::default()))
             .files_written(Arc::new(AtomicUsize::new(0)))
             .build())
     }
 
-    fn with_overrides(&self, state: &AuthState, overrides: LibraryOverrides) -> Result<AuthState> {
+    fn with_overrides(
+        &self,
+        state: &AuthState,
+        mut overrides: LibraryOverrides,
+    ) -> Result<AuthState> {
+        overrides.clock = Some(state.clock.clone());
+        overrides.rate_limits = self.parts.get::<Arc<dyn RateLimitStore>>();
+        overrides.hash_key = Some(state.identity.hash_key());
         let mut updated = state.clone();
         updated.library = build_library_state_with(
             state.database.clone(),
@@ -579,13 +586,6 @@ impl AuthHarness {
         consumers: Vec<Arc<dyn ChangeConsumer>>,
     ) -> Result<()> {
         let parts = Arc::get_mut(&mut self.parts).context("harness parts already shared")?;
-        let library = build_library_state_with_consumers(
-            self.state.database.clone(),
-            self.records.clone(),
-            self.hold.clone(),
-            consumers,
-        )?;
-        parts.insert(library);
         parts.insert(config.clone());
         parts.insert(timers);
         parts.insert(store);
@@ -599,6 +599,13 @@ impl AuthHarness {
             )
             .await?,
         ));
+        parts.insert(build_library_state_with_consumers(
+            self.state.database.clone(),
+            self.records.clone(),
+            self.hold.clone(),
+            consumers,
+            parts,
+        )?);
         parts.insert(token_verifier(parts)?);
         self.state = auth_state(parts)?;
         Ok(())
@@ -720,19 +727,14 @@ impl AuthHarness {
         queries: Arc<AtomicUsize>,
         policy: Arc<dyn CallerPolicy>,
     ) -> Result<AuthState> {
-        let mut updated = state.clone();
-        updated.library = build_library_state_with(
-            state.database.clone(),
-            self.records.clone(),
-            self.hold.clone(),
-            Vec::new(),
+        self.with_overrides(
+            state,
             LibraryOverrides {
                 read_queries: Some(queries),
                 policy: Some(policy),
                 ..Default::default()
             },
-        )?;
-        Ok(updated)
+        )
     }
 
     pub fn state_with_policy(&self, policy: Arc<dyn CallerPolicy>) -> Result<AuthState> {
@@ -744,19 +746,14 @@ impl AuthHarness {
         policy: Arc<dyn CallerPolicy>,
         caller: Arc<dyn CallerResolver>,
     ) -> Result<AuthState> {
-        let mut state = self.state.clone();
-        state.library = build_library_state_with(
-            self.state.database.clone(),
-            self.records.clone(),
-            self.hold.clone(),
-            Vec::new(),
+        self.with_overrides(
+            &self.state,
             LibraryOverrides {
                 policy: Some(policy),
                 caller: Some(caller),
                 ..Default::default()
             },
-        )?;
-        Ok(state)
+        )
     }
 
     pub async fn start_job(&self, db: &TestDatabase) -> Result<RunningJobs> {
@@ -1869,17 +1866,12 @@ async fn open_database(
         .build())
 }
 
-fn build_library_state(
-    database: Database,
-    records: Records,
-    hold: Arc<CommitHold>,
-) -> Result<LibraryState> {
-    build_library_state_with_consumers(database, records, hold, Vec::new())
-}
-
 #[derive(Clone, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct LibraryOverrides {
+    clock: Option<Arc<dyn Clock>>,
+    rate_limits: Option<Arc<dyn RateLimitStore>>,
+    hash_key: Option<HashKey>,
     read_queries: Option<Arc<AtomicUsize>>,
     entitlements: Option<Arc<dyn Entitlements>>,
     policy: Option<Arc<dyn CallerPolicy>>,
@@ -1904,13 +1896,24 @@ fn build_library_state_with_consumers(
     records: Records,
     hold: Arc<CommitHold>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
+    parts: &Parts,
 ) -> Result<LibraryState> {
     build_library_state_with(
         database,
         records,
         hold,
         consumers,
-        LibraryOverrides::default(),
+        LibraryOverrides {
+            clock: parts.get::<Arc<dyn Clock>>(),
+            rate_limits: parts.get::<Arc<dyn RateLimitStore>>(),
+            hash_key: Some(
+                parts
+                    .get::<Arc<Identity>>()
+                    .context("missing Identity")?
+                    .hash_key(),
+            ),
+            ..Default::default()
+        },
     )
 }
 
@@ -1920,6 +1923,9 @@ fn build_library_state_with(
     hold: Arc<CommitHold>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
     LibraryOverrides {
+        clock,
+        rate_limits,
+        hash_key,
         entitlements,
         policy,
         caller,
@@ -1938,13 +1944,18 @@ fn build_library_state_with(
                 .build(),
         ))
         .build();
+    if let Some(clock) = clock {
+        interfaces.clock = clock;
+    }
+    interfaces.rate_limits = rate_limits;
+    interfaces.hash_key = hash_key;
     if let Some(entitlements) = entitlements {
         interfaces.entitlements = entitlements;
     }
     if let Some(policy) = policy {
         interfaces.caller_policy = policy;
     }
-    Ok(LibraryState::new(
+    LibraryState::new(
         LibrarySettings::builder()
             .web_base("http://localhost")
             .public_url("http://127.0.0.1:8080")
@@ -1954,7 +1965,7 @@ fn build_library_state_with(
             .authorization_server("http://127.0.0.1:8080/api")
             .build(),
         interfaces,
-    ))
+    )
 }
 
 fn test_password_hash() -> Result<&'static Secret<String>> {

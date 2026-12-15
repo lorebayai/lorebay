@@ -13,6 +13,13 @@ that depends on a crate under `libs/rust/` can observe.
   10-second retry window. Internal `/openapi.json` documents it; Public
   `/v1/openapi.json` omits it. CLI and agent tokens use `POST /oauth/token`
   alone.
+- Each named agent has a budget of 60 writes per minute across sign-ins,
+  channels and Postgres replicas. Further writes answer `429
+  agent.too_many_writes` with `Retry-After` and `exit_code: 1` over HTTP (CLI
+  exits 1), or a tool error carrying `agent.too_many_writes` and the retry
+  sentence over MCP, leaving no record or event. Reads, other agents, people
+  and recorded idempotent retries remain available. One file upload counts
+  once.
 - `GET /v1/namespaces/{namespace}/tasks` lists the reader's agents' working
   and waiting tasks across readable spaces, with each task's current space.
 - `GET /v1/namespaces/{namespace}/spaces` and MCP `list_spaces` accept `q`,
@@ -832,6 +839,21 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `lorebay_auth::routes()` stops exporting the refresh route;
   Hosts mount `session_routes()` on Internal behind `sign_in` to serve
   `POST /me/sessions/refresh` for browser sessions.
+- **Breaking:** `lorebay-core` depends on `lorebay-http` and limits named
+  agents to 60 writes per minute through its write entry. It adds
+  `CallerError::AgentTooManyWrites`, `AGENT_WRITE_LIMIT`, `AGENT_WRITE_WINDOW`,
+  `LibraryInterfaces.clock`, `rate_limits` and `hash_key`,
+  `Write::charge_agent_write` and `WriteOutcome.rate_limit_reservation`.
+  `LibraryState::new` returns `anyhow::Result` so random-key failures
+  propagate. An absent `hash_key` defaults to a random key; an absent store
+  defaults to `MemoryRateLimitStore` over `clock`. `LibraryState::finish_write`
+  takes an `Option<AgentWriteReservation>` after its records. This Core
+  guard releases an uncommitted debit on drop; `WriteOutcome` no longer
+  implements `Clone`. `lorebay-types` adds `HashKey` (`from_hex`, `random`,
+  `limiter_key`, `keyed_hash`),
+  `HashKeyError` and `LimiterKey` (`as_str`); `lorebay-auth` adds
+  `Identity::hash_key`. `lorebay-server` forwards its shared store, clock and
+  key.
 - **Breaking:** `lorebay-server` removes unserved surfaces from Core's release
   table: `home`, `feed`, `activity`, `overview`, `live_view`, `goal_page`,
   `goals_timeline`, `goal_check_forms`, `copy_done_condition`,

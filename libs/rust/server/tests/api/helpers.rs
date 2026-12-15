@@ -683,7 +683,7 @@ async fn test_interfaces(
 }
 
 fn build_test_library(interfaces: LibraryInterfaces) -> Result<LibraryState> {
-    Ok(LibraryState::new(
+    LibraryState::new(
         LibrarySettings::builder()
             .web_base("http://localhost")
             .public_url("http://127.0.0.1:8080".to_owned())
@@ -693,7 +693,7 @@ fn build_test_library(interfaces: LibraryInterfaces) -> Result<LibraryState> {
             .authorization_server("http://127.0.0.1:8080/api".to_owned())
             .build(),
         interfaces,
-    ))
+    )
 }
 
 pub async fn wait_for_database_lock_waiters(
