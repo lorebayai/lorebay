@@ -61,9 +61,14 @@ cleanup. Applies to every change in the repo. Issues follow
 - Before pushing, run only the fast checks for what the change touches:
   format, lint (Clippy with `-D warnings`), type checks, and tests the change
   adds or edits, run by name.
-- CI runs full suites on the pushed head: every integration backend,
-  dependency and license checks, builds, Storybook and image builds. Run
-  those locally only when changing that check or reproducing a CI failure.
+- On each pull request push, CI runs `format`, `lint`, `typecheck`, `build`,
+  `unit`, `deny`, and integration suites on SQLite and Postgres. Run those
+  full checks locally only when changing the check or reproducing a CI failure.
+- Nightly runs E2E journeys and the Storybook sweep. Deployment images build
+  and smoke in the manual `image-smoke.yml` workflow and releases.
+- For changes covered only by nightly or manual workflows (Storybook stories,
+  E2E sweeps or deployment images), run the affected check locally or trigger
+  its manual workflow, and require it to pass before landing.
 - Push as soon as the fast checks pass; reviews run while CI does.
 - After a rebase without conflicts, skip local checks; CI checks the new head.
 - Batch every known fix before the next push.
