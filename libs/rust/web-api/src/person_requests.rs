@@ -18,12 +18,13 @@ use lorebay_core::{
     PersonRequestListItem, PersonRequestPerson, PersonRequestRejection, PersonRequestRevision,
     PersonRequestSource, PersonRequestStatus, PersonRequestTarget, PersonRequestWrite,
     RequestAssignment, RevisedPersonRequest, SubmittedPersonRequest, TaskTarget,
-    WaitingRequestFilters, WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage,
-    approve_person_request, decode_task_id, list_person_requests, list_waiting_requests,
-    prepare_person_request_withdrawal, read_person_request, read_person_request_after_withdrawal,
-    read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
-    read_submitted_person_requests, read_task, record_pickup_if_needed, reject_person_request,
-    revise_person_request, submit_person_requests, withdraw_person_request,
+    VersionedKnowledgeTarget, WaitingRequestFilters, WaitingRequestOrder, WaitingRequestView,
+    WaitingRequestsPage, approve_person_request, decode_task_id, list_person_requests,
+    list_waiting_requests, prepare_person_request_withdrawal, read_person_request,
+    read_person_request_after_withdrawal, read_person_request_by_proposal_id,
+    read_person_request_in_namespace, read_space, read_submitted_person_requests, read_task,
+    record_pickup_if_needed, reject_person_request, revise_person_request, submit_person_requests,
+    withdraw_person_request,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
@@ -51,6 +52,12 @@ use crate::{WebApiState, person_requests_actions};
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProposalRequest {
     action: String,
+    #[serde(default, deserialize_with = "present_i64")]
+    #[schema(nullable = false)]
+    version: Option<i64>,
+    #[serde(default, deserialize_with = "present_string")]
+    #[schema(nullable = false)]
+    rationale: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(nullable = false)]
     target_path: Option<String>,
@@ -232,6 +239,8 @@ pub(crate) struct KnowledgeProposalResponse {
     new_content: Option<String>,
     #[schema(required = true)]
     base_version: Option<i64>,
+    #[schema(required = true)]
+    rationale: Option<String>,
     #[schema(required = true)]
     base_name: Option<String>,
     #[schema(required = true)]
@@ -539,6 +548,7 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             new_summary: proposal.new_summary,
             new_content: proposal.new_content,
             base_version: proposal.base_version,
+            rationale: proposal.rationale,
             base_name: proposal.base_name,
             base_path: proposal.base_path,
             decided_by: proposal.decided_by,
@@ -555,22 +565,20 @@ impl TryFrom<ProposalRequest> for PersonRequestContent {
 
     fn try_from(value: ProposalRequest) -> Result<Self, Self::Error> {
         Ok(match value.action.as_str() {
-            "create" => {
-                refuse_fields(&[
-                    ("target_path", &value.target_path),
-                    ("target_key", &value.target_key),
-                ])?;
-                Self::Create(NewKnowledgeEntry::new(
-                    required("path", value.path)?,
-                    value.name.flatten(),
-                    required("summary", value.summary)?,
-                    required("content", value.content)?,
-                )?)
-            }
-            "change" => Self::Change(
-                KnowledgeTarget::new(value.target_path, value.target_key)?,
-                KnowledgeChanges::new(value.path, value.name.into(), value.summary, value.content)?,
-            ),
+            "create" => return create_proposal(value),
+            "change" => Self::Change {
+                target: VersionedKnowledgeTarget::new(
+                    KnowledgeTarget::new(value.target_path, value.target_key)?,
+                    required_version(value.version)?,
+                )?,
+                changes: KnowledgeChanges::new(
+                    value.path,
+                    value.name.into(),
+                    value.summary,
+                    value.content,
+                )?,
+                rationale: value.rationale,
+            },
             "delete" => {
                 if value.name.is_some() {
                     return Err(ApiProblem::invalid(
@@ -584,7 +592,13 @@ impl TryFrom<ProposalRequest> for PersonRequestContent {
                     ("summary", &value.summary),
                     ("content", &value.content),
                 ])?;
-                Self::Delete(KnowledgeTarget::new(value.target_path, value.target_key)?)
+                Self::Delete {
+                    target: VersionedKnowledgeTarget::new(
+                        KnowledgeTarget::new(value.target_path, value.target_key)?,
+                        required_version(value.version)?,
+                    )?,
+                    rationale: value.rationale,
+                }
             }
             _ => {
                 return Err(ApiProblem::invalid(
@@ -595,6 +609,29 @@ impl TryFrom<ProposalRequest> for PersonRequestContent {
             }
         })
     }
+}
+
+fn create_proposal(value: ProposalRequest) -> Result<PersonRequestContent, ApiProblem> {
+    refuse_fields(&[
+        ("target_path", &value.target_path),
+        ("target_key", &value.target_key),
+    ])?;
+    if value.version.is_some() {
+        return Err(ApiProblem::invalid(
+            "version",
+            "invalid",
+            "`version` is not accepted.",
+        ));
+    }
+    Ok(PersonRequestContent::Create {
+        entry: NewKnowledgeEntry::new(
+            required("path", value.path)?,
+            value.name.flatten(),
+            required("summary", value.summary)?,
+            required("content", value.content)?,
+        )?,
+        rationale: value.rationale,
+    })
 }
 
 impl TryFrom<ListQuery> for PersonRequestFilters {
@@ -908,7 +945,7 @@ pub(crate) async fn read<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; task.agent_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.not_holder", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.path_taken; knowledge.version_changed; task.not_holder", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1535,6 +1572,14 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             "/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline",
             post(decline::<S>).fallback(static_method_refusal),
         )
+}
+
+fn present_i64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
+    i64::deserialize(deserializer).map(Some)
+}
+
+fn required_version(value: Option<i64>) -> Result<i64, ApiProblem> {
+    value.ok_or_else(|| ApiProblem::invalid("version", "required", "`version` is required."))
 }
 
 fn present_secret<'de, D: Deserializer<'de>>(

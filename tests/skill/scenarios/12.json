@@ -20,14 +20,15 @@
       }
     },
     {
-      "tool": "create_request",
+      "tool": "propose_knowledge",
       "agent": "other",
       "arguments": {
         "task_id": "{task_id}",
         "action": "create",
         "summary": "Team review policy",
         "content": "Use asynchronous reviews. The response deadline is two days.",
-        "path": "review.md"
+        "path": "review.md",
+        "rationale": "Share the team guide"
       },
       "save": {
         "request": ["key"],

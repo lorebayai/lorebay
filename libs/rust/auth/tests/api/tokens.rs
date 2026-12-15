@@ -3663,12 +3663,15 @@ async fn setup_waiting_request(
                 write,
                 &bob,
                 PersonRequestSource::Space("shared"),
-                PersonRequestContent::Create(NewKnowledgeEntry::new(
-                    "docs/intro".into(),
-                    None,
-                    "Summary".into(),
-                    "Body".into(),
-                )?),
+                PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "docs/intro".into(),
+                        None,
+                        "Summary".into(),
+                        "Body".into(),
+                    )?,
+                    rationale: None,
+                },
             )
             .await
         })

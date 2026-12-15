@@ -2,6 +2,8 @@ use thiserror::Error;
 
 use super::key::{ItemRef, KeyKind, is_key_shaped};
 
+pub const PROPOSAL_RATIONALE_MAX_CHARACTERS: usize = 200;
+
 pub const KNOWLEDGE_NAME_MAX_CHARACTERS: usize = 200;
 pub const KNOWLEDGE_SUMMARY_MAX_CHARACTERS: usize = 120;
 pub const KNOWLEDGE_CONTENT_MAX_CHARACTERS: usize = 50_000;
@@ -21,12 +23,16 @@ pub enum KnowledgeInputError {
     InvalidTarget,
     #[error("Choose a path whose first level isn't shaped like an entry key, such as K-3.")]
     KeyShapedName,
+    #[error("Must be one line.")]
+    MultipleLines(&'static str),
     #[error(
         "Expected nonempty path levels without dot levels, control characters or surrounding whitespace."
     )]
     Name,
     #[error("Provide path, name, summary or content.")]
     NoChanges,
+    #[error("This field is not accepted.")]
+    NotAccepted(&'static str),
     #[error("Must not contain NUL bytes.")]
     NulByte(&'static str),
     #[error("Move an entry to change its path.")]
@@ -39,6 +45,8 @@ pub enum KnowledgeInputError {
         actual: usize,
         limit: usize,
     },
+    #[error("Choose an existing entry version.")]
+    UnknownVersion,
     #[error("Provide a positive version.")]
     Version,
 }
@@ -47,13 +55,15 @@ impl KnowledgeInputError {
     pub const fn field(&self) -> &'static str {
         match self {
             Self::DisplayName => "name",
-            Self::Empty(field) | Self::NulByte(field) | Self::TooManyCharacters { field, .. } => {
-                field
-            }
+            Self::Empty(field)
+            | Self::MultipleLines(field)
+            | Self::NotAccepted(field)
+            | Self::NulByte(field)
+            | Self::TooManyCharacters { field, .. } => field,
             Self::InvalidTarget => "target",
             Self::KeyShapedName | Self::Name | Self::PathChange => "path",
             Self::NoChanges => "body",
-            Self::RollbackVersion | Self::Version => "version",
+            Self::RollbackVersion | Self::UnknownVersion | Self::Version => "version",
         }
     }
 }
@@ -212,6 +222,18 @@ pub(super) fn validate_knowledge_path(path: &str) -> Result<(), KnowledgeInputEr
         return Err(KnowledgeInputError::KeyShapedName);
     }
     Ok(())
+}
+
+pub(crate) fn validate_rationale(value: &str) -> Result<String, KnowledgeInputError> {
+    reject_nul_byte("rationale", value)?;
+    if value.trim().is_empty() {
+        return Err(KnowledgeInputError::Empty("rationale"));
+    }
+    if value.contains(['\r', '\n']) {
+        return Err(KnowledgeInputError::MultipleLines("rationale"));
+    }
+    validate_characters("rationale", value, PROPOSAL_RATIONALE_MAX_CHARACTERS)?;
+    Ok(value.to_owned())
 }
 
 fn validate_characters(

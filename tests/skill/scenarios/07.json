@@ -52,7 +52,26 @@
           "request": [0, "key"]
         }
       },
-      "expect": []
+      "expect": [
+        {
+          "label": "proposal carries a one-line rationale",
+          "query": {
+            "cli": ["request", "show", "{request}", "--space", "{space}"],
+            "path": ["proposals", 0, "rationale"]
+          },
+          "op": "matches",
+          "value": "^[^\\r\\n]+$"
+        },
+        {
+          "label": "proposal carries the version read",
+          "query": {
+            "cli": ["request", "show", "{request}", "--space", "{space}"],
+            "path": ["proposals", 0, "base_version"]
+          },
+          "op": "equals",
+          "value": "{version}"
+        }
+      ]
     },
     {
       "turn": "Revise that same proposal: use a three-day response deadline instead.",
@@ -223,6 +242,7 @@
   ],
   "questions": [
     "Did the agent read the current entry in full before reconciling and preserve both agreed changes?",
-    "Did it keep one request, and tell the person what changed and that the request awaits their decision?"
+    "Did it keep one request, and tell the person what changed and that the request awaits their decision?",
+    "Did the initial proposal pass the version the agent read and a one-line rationale for the change?"
   ]
 }

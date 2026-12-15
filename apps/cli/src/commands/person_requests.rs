@@ -23,7 +23,8 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
             space,
             entry,
             changes,
-        } => change(store, (space, entry), changes).await,
+            version,
+        } => change(store, (space, entry), version, changes).await,
         PersonRequestCommand::Create {
             space,
             path,
@@ -31,10 +32,11 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
             summary,
             content: source,
         } => create(store, &space, (path, name), summary, source).await,
-        PersonRequestCommand::Delete { space, entry } => {
-            let (space, key) = Space::knowledge(store, space.as_deref(), &entry, REQUEST_GROUP)?;
-            submit(&space, &target("delete", &key), None).await
-        }
+        PersonRequestCommand::Delete {
+            space,
+            entry,
+            version,
+        } => delete(store, (space, entry), version).await,
         PersonRequestCommand::List {
             space,
             status,
@@ -113,10 +115,11 @@ async fn withdraw(store: &Store, space: Option<&str>, person_request: &str) -> R
 async fn change(
     store: &Store,
     (supplied, entry): (Option<String>, String),
+    version: i64,
     changes: KnowledgeChanges,
 ) -> Result<Outcome> {
     let (space, key) = Space::knowledge(store, supplied.as_deref(), &entry, REQUEST_GROUP)?;
-    let mut body = target("change", &key);
+    let mut body = target("change", &key, version);
     let (text, digest) = content::read(changes.content)?;
     for (field, value) in [
         ("path", changes.path),
@@ -129,6 +132,15 @@ async fn change(
         }
     }
     submit(&space, &body, digest.as_deref()).await
+}
+
+async fn delete(
+    store: &Store,
+    (supplied, entry): (Option<String>, String),
+    version: i64,
+) -> Result<Outcome> {
+    let (space, key) = Space::knowledge(store, supplied.as_deref(), &entry, REQUEST_GROUP)?;
+    submit(&space, &target("delete", &key, version), None).await
 }
 
 async fn revise(
@@ -264,6 +276,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
                     .join("\n")
             })
             .unwrap_or_default(),
+        "rationale" => proposal_rationale(request),
         "decisions" => request["decisions"]
             .as_array()
             .map(|decisions| {
@@ -282,6 +295,18 @@ fn person_request_field(request: &Value, field: &str) -> String {
             .unwrap_or_default(),
         field => display_field(request, field),
     }
+}
+
+fn proposal_rationale(proposal: &Value) -> String {
+    proposal["rationale"]
+        .as_str()
+        .map(|rationale| {
+            format!(
+                "\"{rationale}\" — {}",
+                display_value(&proposal["requester_agent_name"])
+            )
+        })
+        .unwrap_or_default()
 }
 
 async fn request(
@@ -362,13 +387,13 @@ async fn submit(space: &Space, body: &Value, digest: Option<&str>) -> Result<Out
     .await
 }
 
-fn target(action: &str, entry: &str) -> Value {
+fn target(action: &str, entry: &str, version: i64) -> Value {
     let field = if is_knowledge_key(entry) {
         "target_key"
     } else {
         "target_path"
     };
-    json!({"action": action, (field): entry})
+    json!({"action": action, (field): entry, "version":version})
 }
 
 async fn approve(
@@ -422,6 +447,7 @@ fn proposal_fields(proposal: &Value) -> Vec<Field> {
         ("Revision", "revision"),
         ("Outdated", "outdated"),
         ("Submitting agent", "requester_agent_name"),
+        ("Rationale", "rationale"),
         ("Last revising agent", "reviser_agent_name"),
         ("Revised by", "revised_by"),
         ("Revised at", "revised_at"),

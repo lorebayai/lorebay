@@ -28,9 +28,9 @@ use self::list::{
 };
 use self::support::{
     AuditedWorld, ExpectedEvents, HostSetupIds, WEB_BASE, connect_agent, create_knowledge,
-    create_request, create_space, create_task, delete_knowledge, json_get, personal_namespace_slug,
-    raw_get, resolve_caller_for_token, seed_host_records, start_audited_server, stop_server,
-    upload_task_file, wait_for_events, wait_for_hidden_events, wait_for_items,
+    create_space, create_task, delete_knowledge, json_get, personal_namespace_slug,
+    propose_knowledge, raw_get, resolve_caller_for_token, seed_host_records, start_audited_server,
+    stop_server, upload_task_file, wait_for_events, wait_for_hidden_events, wait_for_items,
 };
 use crate::helpers::users_file_builder;
 
@@ -77,7 +77,7 @@ async fn seed_filtered_world(world: &AuditedWorld) -> ExpectedEvents {
     )
     .await;
     create_task(public, &carol_agent, &visible_slug, "Carol task").await;
-    let created_request = create_request(public, &alice_agent, task_id).await;
+    let created_request = propose_knowledge(public, &alice_agent, task_id).await;
     let host_ids = seed_host_records(
         world,
         HostSetupIds {

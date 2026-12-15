@@ -78,6 +78,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         agent,
         task_id,
         entry.id,
+        entry.version,
         approved,
       );
       expect(await showEntry(session, space, entry.key)).toMatchObject({
@@ -114,6 +115,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
       agent,
       task_id,
       entry.id,
+      (await showEntry(session, space, entry.key)).version,
       "# Release\n\nShip it.",
     );
     const proposal = await readProposal(request);
@@ -172,6 +174,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
       agent,
       task.task_id,
       entry.id,
+      (await showEntry(session, space, entry.key)).version,
       "# Release\n\nConfirm before publishing.",
     );
     expect(await read()).toMatchObject({

@@ -1324,12 +1324,15 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
                 write,
                 &fixture.agent,
                 PersonRequestSource::Task(super::helpers::target(&first)),
-                PersonRequestContent::Create(NewKnowledgeEntry::new(
-                    "history-request".into(),
-                    None,
-                    "Review".into(),
-                    "Body".into(),
-                )?),
+                PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "history-request".into(),
+                        None,
+                        "Review".into(),
+                        "Body".into(),
+                    )?,
+                    rationale: Some("Publish the guide".into()),
+                },
             )
             .await
         })

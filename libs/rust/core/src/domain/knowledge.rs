@@ -592,7 +592,9 @@ pub(super) async fn append_version(
 
 pub(super) fn check_version(entry: &entry::Model, version: i64) -> Result<(), KnowledgeError> {
     if entry.latest_version != Some(version) {
-        return Err(KnowledgeError::VersionChanged);
+        return Err(KnowledgeError::VersionChanged {
+            current_version: entry.latest_version.ok_or(KnowledgeError::NotFound)?,
+        });
     }
     Ok(())
 }

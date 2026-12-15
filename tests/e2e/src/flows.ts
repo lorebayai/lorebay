@@ -294,14 +294,16 @@ export async function proposeEntryChange(
   agent: Agent,
   taskId: string,
   entryId: string,
+  version: number,
   content: string,
 ): Promise<RequestRecord> {
-  // TODO(#660): Supply the entry version and an agent rationale when the proposal tool takes them.
   return toolRecord<RequestRecord>(
-    await toolWrite(agent, "create_request", {
+    await toolWrite(agent, "propose_knowledge", {
       task_id: taskId,
       action: "change",
       target_entry_id: entryId,
+      version,
+      rationale: "Update the shared team guide",
       content,
     }),
   );

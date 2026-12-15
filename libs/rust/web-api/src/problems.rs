@@ -384,7 +384,7 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::RulesLimitReached { .. } => {
                 Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, error.to_string())
             }
-            KnowledgeError::VersionChanged => {
+            KnowledgeError::VersionChanged { .. } => {
                 Self::new(KNOWLEDGE_VERSION_CHANGED, error.to_string())
             }
             error => Self::internal(&error),

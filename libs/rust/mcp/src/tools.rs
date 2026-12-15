@@ -56,7 +56,7 @@ pub(super) async fn call(
         }
         ToolName::ListKnowledge => knowledge::list(state, caller, &arguments).await,
         ToolName::GetKnowledge => knowledge::read(state, caller, &arguments).await,
-        ToolName::CreatePersonRequest => {
+        ToolName::ProposeKnowledge => {
             return knowledge::propose(state, caller, &arguments).await;
         }
         ToolName::ListPersonRequests => knowledge::person_requests(state, caller, &arguments).await,

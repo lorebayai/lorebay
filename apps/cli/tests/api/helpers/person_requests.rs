@@ -130,7 +130,7 @@ pub async fn submit_agent_person_request(
             Method::POST,
             &format!("{}/knowledge/propose", space_path(space)),
             json!({
-                "task_id":task_id, "proposals":[{"action": "create", "path": "agent.md", "summary": "Agent guide",
+                "task_id":task_id, "proposals":[{"rationale":"Publish the agent guide", "action": "create", "path": "agent.md", "summary": "Agent guide",
                 "content": "# Shared\n\tcontent"}],
             }),
             agent["access_token"].as_str(),
@@ -298,7 +298,14 @@ pub async fn assert_person_request_usage(server: &mut Server, space: &str) {
     server.stop();
     for mut command in [
         vec!["list", "--space", space, "--status", "decided"],
-        vec!["change", &knowledge_key(1), "--space", space],
+        vec![
+            "change",
+            &knowledge_key(1),
+            "--version",
+            "1",
+            "--space",
+            space,
+        ],
         vec![
             "create",
             "missing.md",
@@ -322,6 +329,8 @@ pub async fn assert_person_request_usage(server: &mut Server, space: &str) {
         vec![
             "change",
             &knowledge_key(1),
+            "--version",
+            "1",
             "--space",
             space,
             "--content",
@@ -346,6 +355,8 @@ pub async fn assert_person_request_sources(server: &Server, space: &str, path: &
         &[
             "change",
             target,
+            "--version",
+            "1",
             "--space",
             space,
             "--content-file",
@@ -410,6 +421,8 @@ pub async fn propose_rollback(server: &Server, space: &str, target: &str) -> (Va
                 "request",
                 "change",
                 target,
+                "--version",
+                "1",
                 "--space",
                 space,
                 "--summary",
@@ -675,7 +688,7 @@ const REQUEST_FIELDS: [(&str, &str); 9] = [
     ("Decisions", "decisions"),
 ];
 
-const PROPOSAL_FIELDS: [(&str, &str); 22] = [
+const PROPOSAL_FIELDS: [(&str, &str); 23] = [
     ("Proposal", "id"),
     ("Action", "action"),
     ("Status", "status"),
@@ -691,6 +704,7 @@ const PROPOSAL_FIELDS: [(&str, &str); 22] = [
     ("Revision", "revision"),
     ("Outdated", "outdated"),
     ("Submitting agent", "requester_agent_name"),
+    ("Rationale", "rationale"),
     ("Last revising agent", "reviser_agent_name"),
     ("Revised by", "revised_by"),
     ("Revised at", "revised_at"),
@@ -710,6 +724,10 @@ fn expected_field(record: &Value, field: &str) -> String {
             record["to"]["name"].as_str().unwrap_or("Unassigned"),
             record["cause"].as_str().unwrap(),
             record["at"].as_str().unwrap()
+        ),
+        ("rationale", Value::String(value)) => format!(
+            "\"{value}\" — {}",
+            record["requester_agent_name"].as_str().unwrap()
         ),
         ("target", _) => format!(
             "{} {}",
@@ -795,6 +813,8 @@ async fn assert_request_stdin_sources(server: &Server, space: &str) {
             "request",
             "change",
             "guide.md",
+            "--version",
+            "1",
             "--space",
             space,
             "--content-file",
@@ -825,7 +845,7 @@ async fn assert_person_request_file_limits(
         fs::write(path, &bytes).unwrap();
         for mut arguments in [
             vec!["create", "limit.md", "--space", space, "--summary", "Limit"],
-            vec!["change", target, "--space", space],
+            vec!["change", target, "--version", "1", "--space", space],
         ] {
             arguments.insert(0, "request");
             arguments.extend(["--content-file", path.to_str().unwrap(), "--json"]);
@@ -911,7 +931,14 @@ async fn assert_invalid_person_request_files(server: &Server, space: &str, path:
                 "--summary",
                 "Summary",
             ],
-            vec!["change", &knowledge_key(1), "--space", space],
+            vec![
+                "change",
+                &knowledge_key(1),
+                "--version",
+                "1",
+                "--space",
+                space,
+            ],
         ] {
             arguments.insert(0, "request");
             arguments.extend(["--content-file", source.to_str().unwrap(), "--json"]);

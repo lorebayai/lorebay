@@ -1916,6 +1916,7 @@ async fn submit_agent_request(
         json!({
             "task_id": task["task_id"],
             "proposals": [{
+                "rationale": "Improve the guide",
                 "action": "create",
                 "path": path,
                 "summary": "Summary",

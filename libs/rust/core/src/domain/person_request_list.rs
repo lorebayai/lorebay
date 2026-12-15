@@ -200,6 +200,7 @@ pub struct KnowledgeProposal {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new_content: Option<String>,
     pub base_version: Option<i64>,
+    pub rationale: Option<String>,
     pub base_path: Option<String>,
     pub base_name: Option<String>,
     pub decided_by: Option<String>,
@@ -778,6 +779,7 @@ impl RequestProjection<'_> {
                 .then(|| child.new_content.clone())
                 .flatten(),
             base_version: child.base_version,
+            rationale: child.rationale.clone(),
             base_path: child.base_path.clone(),
             base_name: child.base_path.as_ref().map(|path| {
                 super::knowledge::display_name_or_derived(path, child.base_display_name.as_deref())

@@ -10,41 +10,32 @@ use crate::helpers::{
 use crate::tasks::helpers::{create as create_task, space_member};
 
 use super::helpers::*;
+use crate::idempotency;
 
 #[tokio::test]
-async fn revise_request_keeps_key_and_records_person_and_each_agent() {
+async fn revise_request_keeps_key_and_allows_only_the_proposing_agent() {
     let (server, person) = setup().await;
     let author = authorize_for(&server, &person, "Submitting agent").await;
     let peer = authorize_for(&server, &person, "Revising agent").await;
     let task = create_task(&server, &author, "team", "Review guide").await;
-    let first = call(&server, &author, "create_request", json!({
+    let first = call(&server, &author, "propose_knowledge", json!({"rationale":"Improve the guide",
         "task_id":task["task_id"],"action":"create","path":"Guide","name":"Custom guide","summary":"Summary","content":format!("sk-{}", "1234567890abcdefghijkl")
     })).await;
     assert_eq!(first["proposals"][0]["revision"], 1);
     assert!(first.get("was_outdated").is_none());
     assert_eq!(first["proposals"][0]["reviser_agent_name"], Value::Null);
+    refuse_non_proposers(&server, &person, &peer, &first).await;
     let second = revise(
         &server,
-        &person,
+        &author,
         &request_key(1),
         json!({"summary":"password=secret12"}),
     )
     .await;
-    assert_eq!(second["proposals"][0]["revision"], 2);
-    assert_eq!(second["proposals"][0]["target"]["title"], "Custom guide");
-    assert_eq!(second["was_outdated"], false);
-    assert_eq!(second["proposals"][0]["outdated"], false);
-    assert_eq!(second["proposals"][0]["revised_by"], "alice");
-    assert_eq!(second["proposals"][0]["reviser_agent_name"], Value::Null);
-    assert!(
-        millis(&second["proposals"][0]["revised_at"])
-            .as_i64()
-            .unwrap()
-            > 0
-    );
+    assert_own_revision(&second);
     let mut third = call(
         &server,
-        &peer,
+        &author,
         "revise_request",
         json!({
             "request_id":first["id"],"proposal_id":first["proposals"][0]["id"],"path":"Revised guide","name":null,"content":format!("Bearer {}\u{200B}\u{2060}", "abcdefghijklmnop")
@@ -62,6 +53,10 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
             "Hidden text removed from R-1's proposal: 2 zero-width characters."
         ]))
     );
+    assert_eq!(
+        third["proposals"][0]["rationale"],
+        first["proposals"][0]["rationale"]
+    );
     assert_eq!(third["key"], first["key"]);
     assert_eq!(third["proposals"][0]["target"]["title"], "Revised guide");
     assert_eq!(third["proposals"][0]["new_name"], Value::Null);
@@ -69,7 +64,7 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
     assert_eq!(third["requester_agent_name"], "Submitting agent");
     assert_eq!(
         third["proposals"][0]["reviser_agent_name"],
-        "Revising agent"
+        "Submitting agent"
     );
     assert_final_revision(&server, &person, &peer, &first, &third).await;
     server.stop().await;
@@ -126,7 +121,7 @@ async fn assert_clear_and_keep_name_preview(server: &Server, person: &Value) {
     let keep = submit(
         server,
         person,
-        json!({"action":"change","target_key":key,"summary":"Keep summary"}),
+        json!({"action":"change","version":1,"target_key":key,"summary":"Keep summary"}),
     )
     .await;
     let keep_read = read(server, person, keep["key"].as_str().unwrap()).await;
@@ -138,7 +133,7 @@ async fn assert_clear_and_keep_name_preview(server: &Server, person: &Value) {
     let clear = submit(
         server,
         person,
-        json!({"action":"change","target_key":key,"name":null,"summary":"Clear summary"}),
+        json!({"action":"change","version":2,"target_key":key,"name":null,"summary":"Clear summary"}),
     )
     .await;
     let clear_read = read(server, person, clear["key"].as_str().unwrap()).await;
@@ -178,7 +173,7 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
         let initial = submit(
             &server,
             &person,
-            json!({"action":"change","target_key":knowledge_key(1),"content":"Proposed"}),
+            json!({"action":"change","version":1,"target_key":knowledge_key(1),"content":"Proposed"}),
         )
         .await;
         let current = change_entry(&server, &person, &knowledge_key(1), changes).await;
@@ -195,13 +190,8 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
         refuse_outdated(&server, &person, &key).await;
         assert_eq!(entry(&server, &person, &knowledge_key(1)).await, current);
         assert_eq!(read(&server, &person, &key).await, outdated);
-        let revised = call(
-            &server,
-            &agent,
-            "revise_request",
-            json!({"request_id":initial["id"],"proposal_id":initial["proposals"][0]["id"],"content":"Reconciled"}),
-        )
-        .await;
+        assert_eq!(call_error(&server, &agent, "revise_request", json!({"request_id":initial["id"],"proposal_id":initial["proposals"][0]["id"],"content":"Forbidden"})).await["code"], "access.role_not_allowed");
+        let revised = revise(&server, &person, &key, json!({"content":"Reconciled"})).await;
         assert_eq!(revised["proposals"][0]["revision"], 2);
         assert_eq!(revised["proposals"][0]["base_version"], current["version"]);
         assert_eq!(revised["proposals"][0]["base_path"], current["path"]);
@@ -222,7 +212,8 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
 
 async fn refuse_marked_proposals(server: &Server, person: &Value) {
     for action in ["change", "delete"] {
-        let mut input = json!({"action":action,"target_key":knowledge_key(1)});
+        let version = entry(server, person, &knowledge_key(1)).await["version"].clone();
+        let mut input = json!({"action":action,"target_key":knowledge_key(1),"version":version});
         if action == "change" {
             input["content"] = json!("Forbidden");
         }
@@ -289,7 +280,7 @@ async fn approve_create_refuses_taken_name_and_revise_delete_refreshes_snapshot(
     submit(
         &server,
         &person,
-        json!({"action":"delete","target_key":knowledge_key(1)}),
+        json!({"action":"delete","version":1,"target_key":knowledge_key(1)}),
     )
     .await;
     change_entry(&server, &person, &key, json!({"summary":"Changed"})).await;
@@ -321,7 +312,7 @@ async fn revise_request_reports_outdated_change_through_web_api() {
     submit(
         &server,
         &person,
-        json!({"action":"change","target_key":knowledge_key(1),"content":"Proposal"}),
+        json!({"action":"change","version":1,"target_key":knowledge_key(1),"content":"Proposal"}),
     )
     .await;
     let current = change_entry(
@@ -364,7 +355,10 @@ async fn revise_request_reports_outdated_change_through_web_api() {
 async fn revise_request_reports_taken_create_name_through_mcp() {
     let (server, person) = setup().await;
     let agent = authorize_for(&server, &person, "Reconciler").await;
-    let submitted = submit(&server, &person, creation("Guide")).await;
+    let mut content = creation("Guide");
+    content["rationale"] = json!("Improve the guide");
+    let submitted = submit(&server, &agent, content).await;
+    let submitted = read(&server, &person, submitted["key"].as_str().unwrap()).await;
     let original = seed(&server, &person, "Taken").await;
     let error = call_error(&server, &agent, "revise_request",
         json!({"request_id":submitted["id"],"proposal_id":submitted["proposals"][0]["id"],"path":"TAKEN"})).await;
@@ -541,7 +535,13 @@ async fn assert_list_attribution(server: &Server, peer: &Value, third: &Value) {
         json!({"space_id":server.space_id()}),
     )
     .await;
-    assert!(listed["items"][0].get("was_outdated").is_none());
+    let item = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == third["id"])
+        .unwrap();
+    assert!(item.get("was_outdated").is_none());
     for field in [
         "revision",
         "outdated",
@@ -550,10 +550,7 @@ async fn assert_list_attribution(server: &Server, peer: &Value, third: &Value) {
         "revised_by",
         "revised_at",
     ] {
-        assert_eq!(
-            listed["items"][0]["proposals"][0][field],
-            third["proposals"][0][field]
-        );
+        assert_eq!(item["proposals"][0][field], third["proposals"][0][field]);
     }
 }
 
@@ -571,4 +568,70 @@ async fn refuse_outdated(server: &Server, person: &Value, key: &str) {
         "knowledge.proposal_out_of_date",
     )
     .await;
+}
+
+async fn refuse_non_proposers(server: &Server, person: &Value, peer: &Value, first: &Value) {
+    let unchanged = read(server, person, first["key"].as_str().unwrap()).await;
+    let changes = json!({"proposal_id":first["proposals"][0]["id"],"content":"Forbidden"});
+    let path = format!("{}/revisions", by_key(first["key"].as_str().unwrap()));
+    for (caller, rationale) in [(person, None), (peer, Some("Improve the guide"))] {
+        let key = uuid::Uuid::now_v7().to_string();
+        for keyed in [false, true] {
+            let response = if keyed {
+                idempotency::send(server, caller, (Method::POST, &path, &key), changes.clone())
+                    .await
+            } else {
+                request(server, caller, Method::POST, &path, changes.clone()).await
+            };
+            assert_problem(response, StatusCode::FORBIDDEN, "access.role_not_allowed").await;
+            assert_eq!(
+                read(server, person, first["key"].as_str().unwrap()).await["proposals"],
+                unchanged["proposals"]
+            );
+        }
+        assert_refused_revision_key_reusable(server, caller, &key, rationale).await;
+    }
+    assert_eq!(call_error(server, peer, "revise_request", json!({"request_id":first["id"],"proposal_id":first["proposals"][0]["id"],"content":"Forbidden"})).await["code"], "access.role_not_allowed");
+}
+
+fn assert_own_revision(second: &Value) {
+    assert_eq!(second["proposals"][0]["revision"], 2);
+    assert_eq!(second["proposals"][0]["target"]["title"], "Custom guide");
+    assert_eq!(second["was_outdated"], false);
+    assert_eq!(second["proposals"][0]["outdated"], false);
+    assert_eq!(second["proposals"][0]["revised_by"], "alice");
+    assert_eq!(
+        second["proposals"][0]["reviser_agent_name"],
+        "Submitting agent"
+    );
+    assert!(
+        millis(&second["proposals"][0]["revised_at"])
+            .as_i64()
+            .unwrap()
+            > 0
+    );
+}
+
+async fn assert_refused_revision_key_reusable(
+    server: &Server,
+    caller: &Value,
+    key: &str,
+    rationale: Option<&str>,
+) {
+    let mut proposal = creation(&format!("Own {key}"));
+    if let Some(rationale) = rationale {
+        proposal["rationale"] = json!(rationale);
+    }
+    let own = submit(server, caller, proposal).await;
+    let path = format!("{}/revisions", by_key(own["key"].as_str().unwrap()));
+    let response = idempotency::send(
+        server,
+        caller,
+        (Method::POST, &path, key),
+        json!({"proposal_id":own["proposals"][0]["id"],"content":"Own revision"}),
+    )
+    .await;
+    let revised = body(response, StatusCode::CREATED).await;
+    assert_eq!(revised["proposals"][0]["revision"], 2);
+    assert_eq!(revised["proposals"][0]["new_content"], "Own revision");
 }

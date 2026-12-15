@@ -32,8 +32,8 @@ pub enum KnowledgeError {
     RuleApprovalRequired { path: String },
     #[error("This Rule needs {needed}% of the Rules limit; {left}% is left.")]
     RulesLimitReached { needed: u64, left: u64 },
-    #[error("Knowledge version changed; read the latest entry before writing again")]
-    VersionChanged,
+    #[error("Knowledge entry changed since you opened it; version {current_version} is in force.")]
+    VersionChanged { current_version: i64 },
     #[error("Knowledge version not found")]
     VersionNotFound,
 }
@@ -52,7 +52,7 @@ impl KnowledgeError {
             Self::NotFound => "knowledge.not_found",
             Self::RuleApprovalRequired { .. } => "knowledge.rule_approval_required",
             Self::RulesLimitReached { .. } => "knowledge.rules_limit_reached",
-            Self::VersionChanged => "knowledge.version_changed",
+            Self::VersionChanged { .. } => "knowledge.version_changed",
             Self::VersionNotFound => "knowledge.version_not_found",
         }
     }

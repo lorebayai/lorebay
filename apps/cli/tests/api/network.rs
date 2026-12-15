@@ -604,12 +604,12 @@ const KNOWLEDGE_WRITES: &[(&str, &str, &str)] = &[
         "knowledge/$K-1/restore",
     ),
     (
-        "request change K-1 --space retry-team --content Proposed",
+        "request change K-1 --space retry-team --version 1 --content Proposed",
         "POST",
         "knowledge/propose",
     ),
     (
-        "request delete K-1 --space retry-team",
+        "request delete K-1 --space retry-team --version 1",
         "POST",
         "knowledge/propose",
     ),

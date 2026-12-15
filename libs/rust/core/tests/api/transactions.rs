@@ -111,12 +111,15 @@ async fn departure_rollback(fixture: &Fixture) {
                 write,
                 &fixture.agent,
                 PersonRequestSource::Task(target(&task)),
-                PersonRequestContent::Create(NewKnowledgeEntry::new(
-                    "rollback-guide".into(),
-                    None,
-                    "Review".into(),
-                    "Body".into(),
-                )?),
+                PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "rollback-guide".into(),
+                        None,
+                        "Review".into(),
+                        "Body".into(),
+                    )?,
+                    rationale: Some("Publish the guide".into()),
+                },
             )
             .await
         })

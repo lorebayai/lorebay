@@ -105,7 +105,9 @@ async fn revise_in_space(
     } = revision;
     let (parent, proposal, identity, _) =
         lock_parent_child(write, caller, space, item, &proposal_id).await?;
-    if Some(proposal.requested_by) != stored_id(&caller.person_id) {
+    if Some(proposal.requested_by) != stored_id(&caller.person_id)
+        || proposal.requester_agent_id != caller.agent_id()
+    {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
     if proposal.action == "delete" && changes.is_some() {

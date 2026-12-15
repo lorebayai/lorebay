@@ -199,12 +199,7 @@ fn knowledge_proposal() -> TableCreateStatement {
             SpaceKnowledgeProposal::RevisedAt,
         ))
         .col(text_null(SpaceKnowledgeProposal::NewPath))
-        .check((
-            "space_knowledge_proposal_new_path_check",
-            Expr::col(SpaceKnowledgeProposal::NewPath)
-                .is_null()
-                .or(length(SpaceKnowledgeProposal::NewPath).between(1, 200)),
-        ))
+        .col(text_null(SpaceKnowledgeProposal::Rationale))
         .col(text_null(SpaceKnowledgeProposal::NewDisplayName))
         .check((
             "space_knowledge_proposal_new_display_name_check",
@@ -213,6 +208,12 @@ fn knowledge_proposal() -> TableCreateStatement {
                 .or(length(SpaceKnowledgeProposal::NewDisplayName).between(1, 200)),
         ))
         .col(text_null(SpaceKnowledgeProposal::NewSummary))
+        .check((
+            "space_knowledge_proposal_new_summary_check",
+            Expr::col(SpaceKnowledgeProposal::NewSummary)
+                .is_null()
+                .or(length(SpaceKnowledgeProposal::NewSummary).between(1, 120)),
+        ))
         .col(text_null(SpaceKnowledgeProposal::NewContent))
         .check((
             "space_knowledge_proposal_new_content_check",
@@ -245,10 +246,16 @@ fn knowledge_proposal() -> TableCreateStatement {
 fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
     table
         .check((
-            "space_knowledge_proposal_new_summary_check",
-            Expr::col(SpaceKnowledgeProposal::NewSummary)
+            "space_knowledge_proposal_new_path_check",
+            Expr::col(SpaceKnowledgeProposal::NewPath)
                 .is_null()
-                .or(length(SpaceKnowledgeProposal::NewSummary).between(1, 120)),
+                .or(length(SpaceKnowledgeProposal::NewPath).between(1, 200)),
+        ))
+        .check((
+            "space_knowledge_proposal_rationale_check",
+            Expr::col(SpaceKnowledgeProposal::Rationale)
+                .is_null()
+                .or(length(SpaceKnowledgeProposal::Rationale).between(1, 200)),
         ))
         .check((
             "space_knowledge_proposal_base_path_check",

@@ -48,8 +48,8 @@ cargo run -p lorebay-cli -- knowledge restore K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- request list --space acme/team --status pending --keyword staging
 cargo run -p lorebay-cli -- request show 'acme/team#R-1'
 cargo run -p lorebay-cli -- request create deploy/staging.md --space acme/team --summary 'Staging steps' --content-file guide.md
-cargo run -p lorebay-cli -- request change K-1 --space acme/team --content '# Test'
-cargo run -p lorebay-cli -- request delete K-1 --space acme/team
+cargo run -p lorebay-cli -- request change K-1 --space acme/team --version 1 --content '# Test'
+cargo run -p lorebay-cli -- request delete K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- request revise R-1 --space acme/team --proposal-id <proposal-uuid> --summary 'Revised'
 cargo run -p lorebay-cli -- request approve <proposal-uuid> --space acme/team --revision 1
 cargo run -p lorebay-cli -- request reject <proposal-uuid> --space acme/team --reason 'Superseded' --revision 1

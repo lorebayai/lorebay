@@ -4,9 +4,13 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use super::{
-    CallerError, KnowledgeChanges, KnowledgeError, KnowledgeInputError, KnowledgeTarget,
-    NewKnowledgeEntry, PageSizeError, SpaceAccessError, TaskAccessError, TaskKeyword, TaskTarget,
+    CallerError, KnowledgeChanges, KnowledgeError, KnowledgeInputError, NewKnowledgeEntry,
+    PageSizeError, SpaceAccessError, TaskAccessError, TaskKeyword, TaskTarget,
+    VersionedKnowledgeTarget,
 };
+
+use super::knowledge_input::validate_rationale;
+use crate::{Caller, TextSanitizer};
 
 pub const PERSON_REQUEST_REASON_MAX_CHARACTERS: usize = 2000;
 
@@ -60,9 +64,19 @@ impl TryFrom<&str> for PersonRequestStatus {
 
 #[derive(Clone, Debug)]
 pub enum PersonRequestContent {
-    Change(KnowledgeTarget, KnowledgeChanges),
-    Create(NewKnowledgeEntry),
-    Delete(KnowledgeTarget),
+    Change {
+        target: VersionedKnowledgeTarget,
+        changes: KnowledgeChanges,
+        rationale: Option<String>,
+    },
+    Create {
+        entry: NewKnowledgeEntry,
+        rationale: Option<String>,
+    },
+    Delete {
+        target: VersionedKnowledgeTarget,
+        rationale: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -237,6 +251,23 @@ impl From<KnowledgeError> for PersonRequestError {
         match error {
             KnowledgeError::NameTaken { .. } => Self::NameTaken,
             error => Self::Knowledge(error),
+        }
+    }
+}
+
+pub(super) fn clean_rationale(
+    caller: &Caller,
+    rationale: Option<String>,
+    sanitizer: &mut TextSanitizer,
+    location: &str,
+) -> Result<Option<String>, KnowledgeInputError> {
+    match (caller.is_agent(), rationale) {
+        (false, Some(_)) => Err(KnowledgeInputError::NotAccepted("rationale")),
+        (false, None) => Ok(None),
+        (true, None) => Err(KnowledgeInputError::Empty("rationale")),
+        (true, Some(mut value)) => {
+            sanitizer.clean(&mut value, location);
+            validate_rationale(&value).map(Some)
         }
     }
 }

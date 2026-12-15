@@ -125,6 +125,8 @@ async fn request_approve_guides_reconciliation_and_revise_reports_prior_state() 
         &[
             "change",
             &knowledge_key(1),
+            "--version",
+            "1",
             "--space",
             &space,
             "--content",

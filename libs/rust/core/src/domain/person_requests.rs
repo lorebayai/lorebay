@@ -12,6 +12,7 @@ use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{clean_changes, clean_new_entry, ensure_path_available, insert_entry};
 use super::person_request_events::request_event_metadata;
+use super::person_request_input::clean_rationale;
 use super::person_request_list::{PersonRequestListItem, RequestProjectionMode, project_requests};
 use super::request_routing::{lock_request_space, next_leads};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
@@ -357,6 +358,33 @@ pub async fn submit_person_requests(
     Ok(results)
 }
 
+fn clean_proposal(
+    content: PersonRequestContent,
+    caller: &Caller,
+    sanitizer: &mut TextSanitizer,
+    location: &str,
+) -> Result<PersonRequestContent, PersonRequestError> {
+    Ok(match content {
+        PersonRequestContent::Create { entry, rationale } => PersonRequestContent::Create {
+            entry: clean_new_entry(entry, sanitizer, location)?,
+            rationale: clean_rationale(caller, rationale, sanitizer, location)?,
+        },
+        PersonRequestContent::Change {
+            target,
+            changes,
+            rationale,
+        } => PersonRequestContent::Change {
+            target,
+            changes: clean_changes(changes, sanitizer, location)?,
+            rationale: clean_rationale(caller, rationale, sanitizer, location)?,
+        },
+        PersonRequestContent::Delete { target, rationale } => PersonRequestContent::Delete {
+            target,
+            rationale: clean_rationale(caller, rationale, sanitizer, location)?,
+        },
+    })
+}
+
 async fn prepare_batches(
     write: &Write<'_>,
     caller: &Caller,
@@ -505,18 +533,12 @@ async fn prepare_batch(
     let mut models = Vec::new();
     let mut sanitizer = TextSanitizer::new();
     let location = format!("{}'s proposal", format_key(KeyKind::Request, parent.number));
-    // Creates use insert_entry to reserve their K-key and expose each reserved path to the next item.
+    let contents = contents
+        .into_iter()
+        .map(|content| clean_proposal(content, caller, &mut sanitizer, &location))
+        .collect::<Result<Vec<_>, PersonRequestError>>()?;
+    // Creates reserve their K-key and expose each reserved path to the next item.
     for content in contents {
-        let content = match content {
-            PersonRequestContent::Create(input) => {
-                PersonRequestContent::Create(clean_new_entry(input, &mut sanitizer, &location)?)
-            }
-            PersonRequestContent::Change(target, changes) => PersonRequestContent::Change(
-                target,
-                clean_changes(changes, &mut sanitizer, &location)?,
-            ),
-            content => content,
-        };
         let proposal =
             proposed_model(write.transaction(), caller, &parent, content, entries).await?;
         models.push(proposal);
@@ -663,10 +685,9 @@ async fn lock_targets(
     let targets: Vec<_> = contents
         .iter()
         .filter_map(|content| match content {
-            PersonRequestContent::Change(target, _) | PersonRequestContent::Delete(target) => {
-                Some(target)
-            }
-            PersonRequestContent::Create(_) => None,
+            PersonRequestContent::Change { target, .. }
+            | PersonRequestContent::Delete { target, .. } => Some(&target.target),
+            PersonRequestContent::Create { .. } => None,
         })
         .collect();
     if targets.is_empty() {
@@ -679,6 +700,34 @@ async fn lock_targets(
         .await?)
 }
 
+fn proposal_basis(
+    caller: &Caller,
+    content: &PersonRequestContent,
+    entries: &[entry::Model],
+) -> Result<(Option<i64>, Option<String>), PersonRequestError> {
+    let basis = match content {
+        PersonRequestContent::Create { rationale, .. } => (None, rationale.clone()),
+        PersonRequestContent::Change {
+            target, rationale, ..
+        }
+        | PersonRequestContent::Delete { target, rationale } => {
+            let entry = target_entry(&target.target, entries)?;
+            let current = entry.latest_version.ok_or(KnowledgeError::NotFound)?;
+            if caller.is_agent() && target.version != current {
+                return Err(KnowledgeError::VersionChanged {
+                    current_version: current,
+                }
+                .into());
+            }
+            if !caller.is_agent() && target.version > current {
+                return Err(super::KnowledgeInputError::UnknownVersion.into());
+            }
+            (Some(target.version), rationale.clone())
+        }
+    };
+    Ok(basis)
+}
+
 async fn proposed_model(
     transaction: &DatabaseTransaction,
     caller: &Caller,
@@ -686,6 +735,7 @@ async fn proposed_model(
     content: PersonRequestContent,
     entries: &[entry::Model],
 ) -> Result<proposal::Model, PersonRequestError> {
+    let (version, rationale) = proposal_basis(caller, &content, entries)?;
     let (action, entry, changes) = proposal_content(transaction, parent, content, entries).await?;
     let (new_display_name, clear_display_name) = match changes.display_name {
         super::DisplayNameChange::Keep => (None, false),
@@ -698,11 +748,8 @@ async fn proposed_model(
         request_id: parent.id,
         action: action.to_owned(),
         knowledge_id: entry.id,
-        base_version: if action == "create" {
-            None
-        } else {
-            entry.latest_version
-        },
+        base_version: version,
+        rationale,
         base_path: (action != "create").then_some(entry.path),
         base_display_name: (action != "create").then_some(entry.display_name).flatten(),
         new_display_name,
@@ -812,7 +859,7 @@ async fn proposal_content(
     entries: &[entry::Model],
 ) -> Result<(&'static str, entry::Model, super::KnowledgeChanges), PersonRequestError> {
     match content {
-        PersonRequestContent::Create(input) => {
+        PersonRequestContent::Create { entry: input, .. } => {
             ensure_path_available(transaction, &parent.space_id.to_string(), &input.path, None)
                 .await?;
             let entry = insert_entry(
@@ -834,12 +881,12 @@ async fn proposal_content(
             )?;
             Ok(("create", entry, changes))
         }
-        PersonRequestContent::Change(target, changes) => {
-            Ok(("change", target_entry(&target, entries)?, changes))
-        }
-        PersonRequestContent::Delete(target) => Ok((
+        PersonRequestContent::Change {
+            target, changes, ..
+        } => Ok(("change", target_entry(&target.target, entries)?, changes)),
+        PersonRequestContent::Delete { target, .. } => Ok((
             "delete",
-            target_entry(&target, entries)?,
+            target_entry(&target.target, entries)?,
             super::KnowledgeChanges {
                 path: None,
                 display_name: super::DisplayNameChange::Keep,

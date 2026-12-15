@@ -159,6 +159,7 @@ pub(super) enum SpaceKnowledgeProposal {
     NewDisplayName,
     NewPath,
     NewSummary,
+    Rationale,
     RejectReason,
     RequestId,
     RequestedBy,

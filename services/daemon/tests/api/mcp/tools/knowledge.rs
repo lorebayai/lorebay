@@ -191,7 +191,8 @@ async fn call_get_knowledge_returns_approved_content_to_another_agent() {
     .await;
     let mut arguments = person_requests::creation("Team/Convention");
     arguments["task_id"] = task["task_id"].clone();
-    let person_request = call(&server, &writer, "create_request", arguments).await;
+    arguments["rationale"] = json!("Improve the guide");
+    let person_request = call(&server, &writer, "propose_knowledge", arguments).await;
     assert_eq!(person_request["status"], "pending");
     assert_eq!(
         call_error(

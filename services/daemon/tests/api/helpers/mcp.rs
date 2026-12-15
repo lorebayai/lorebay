@@ -149,7 +149,7 @@ pub async fn invoke_at(
         .unwrap();
     let structured_record = result["structuredContent"].clone();
     if result["isError"] == false
-        && matches!(name, "create_request" | "get_request" | "revise_request")
+        && matches!(name, "propose_knowledge" | "get_request" | "revise_request")
     {
         assert!(structured_record["space"].is_object());
     }

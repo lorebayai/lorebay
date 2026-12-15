@@ -77,9 +77,9 @@ async fn waiting_requests_count_batches_and_keep_namespace_counts_when_filtered(
 }
 
 async fn assert_agent_waiting(server: &Server, alice: &Value, alice_agent: &Value) -> Value {
-    let own_first = submit(server, alice_agent, creation("Agent-own-first")).await;
+    let own_first = submit(server, alice_agent, json!({"action":"create","path":"Agent-own-first","summary":"Summary","content":"Content","rationale":"Improve the guide"})).await;
     assert_eq!(own_first["waits_on"]["name"], "alice");
-    let own_party = submit(server, alice_agent, creation("Agent-own-party")).await;
+    let own_party = submit(server, alice_agent, json!({"action":"create","path":"Agent-own-party","summary":"Summary","content":"Content","rationale":"Improve the guide"})).await;
     assert_eq!(own_party["waits_on"]["name"], "bob");
     assert_eq!(
         own_party["say"],
@@ -96,7 +96,7 @@ async fn assert_agent_waiting(server: &Server, alice: &Value, alice_agent: &Valu
             &tern,
             Method::POST,
             &format!("{}/knowledge/propose", namespace_space_path("third")),
-            json!({"proposals":[creation("Third-request")]}),
+            json!({"proposals":[json!({"action":"create","path":"Third-request","summary":"Summary","content":"Content","rationale":"Improve the guide"})]}),
         )
         .await,
         StatusCode::CREATED,
@@ -663,7 +663,7 @@ async fn assert_agent_counts(server: &Server, alice: &Value, bob: &Value) -> (Va
     let bob_agent = authorize_for(server, bob, "Harbor").await;
     for (caller, prefix) in [(&alice_agent, "Alice"), (&bob_agent, "Bob")] {
         for number in 1..=3 {
-            submit(server, caller, creation(&format!("{prefix}-{number}"))).await;
+            submit(server, caller, json!({"action":"create","path":&format!("{prefix}-{number}"),"summary":"Summary","content":"Content","rationale":"Improve the guide"})).await;
         }
     }
     let path = namespace_path("/requests");
@@ -673,13 +673,13 @@ async fn assert_agent_counts(server: &Server, alice: &Value, bob: &Value) -> (Va
         assert_eq!(item.get("agent_open_count"), Some(&Value::Null));
     }
     for number in 4..=5 {
-        submit(server, &alice_agent, creation(&format!("Alice-{number}"))).await;
+        submit(server, &alice_agent, json!({"action":"create","path":&format!("Alice-{number}"),"summary":"Summary","content":"Content","rationale":"Improve the guide"})).await;
     }
     let page = list_page(server, alice, &path, &[]).await;
     for item in page["items"].as_array().unwrap() {
         assert_eq!(item.get("agent_open_count"), Some(&Value::Null));
     }
-    submit(server, &alice_agent, creation("Alice-6")).await;
+    submit(server, &alice_agent, json!({"action":"create","path":"Alice-6","summary":"Summary","content":"Content","rationale":"Improve the guide"})).await;
     let page = list_page(server, alice, &path, &[]).await;
     assert_eq!(page["head"]["total"], 9);
     let mut alice_request_id = None;
@@ -720,7 +720,7 @@ async fn assert_waiting_page(
         bob_agent,
         Method::POST,
         &submit_path(),
-        json!({"proposals":[creation("Batch-one"),creation("Batch-two")]}),
+        json!({"proposals":[json!({"action":"create","path":"Batch-one","summary":"Summary","content":"Content","rationale":"Improve the guide"}),json!({"action":"create","path":"Batch-two","summary":"Summary","content":"Content","rationale":"Improve the guide"})]}),
     )
     .await
     .json::<Value>()
@@ -737,7 +737,7 @@ async fn assert_waiting_page(
             alice_agent,
             Method::POST,
             &format!("{}/knowledge/propose", namespace_space_path("other")),
-            json!({"proposals":[creation("Other-request")]}),
+            json!({"proposals":[json!({"action":"create","path":"Other-request","summary":"Summary","content":"Content","rationale":"Improve the guide"})]}),
         )
         .await,
         StatusCode::CREATED,

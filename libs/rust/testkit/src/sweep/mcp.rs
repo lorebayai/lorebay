@@ -12,7 +12,7 @@ pub const TOOLS: &[&str] = &[
     "ask_approval",
     "ask_question",
     "claim_task",
-    "create_request",
+    "propose_knowledge",
     "create_space",
     "create_task",
     "get_file_url",
@@ -170,8 +170,10 @@ fn arguments(name: &str, target: &Target) -> Value {
         }
         "get_knowledge" => json!({"entry_id":target.entry["id"]}),
         "get_file_url" => json!({"file_id":target.file["id"]}),
-        "create_request" => json!({"task_id":target.task["task_id"], "action":"create",
-            "path":"foreign.md", "summary":"foreign proposal", "content":"foreign proposal"}),
+        "propose_knowledge" => {
+            json!({"rationale":"Improve the guide","task_id":target.task["task_id"], "action":"create",
+            "path":"foreign.md", "summary":"foreign proposal", "content":"foreign proposal"})
+        }
         "withdraw_request" | "get_request" => json!({"request_id":target.request["id"]}),
         "get_session_start" => json!({"agent_id":target.agent_id}),
         "join_space" => json!({"name":"foreign-agent", "code":target.join_code}),

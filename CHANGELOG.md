@@ -439,6 +439,23 @@ that depends on a crate under `libs/rust/` can observe.
 - CLI writes exit 5 for `waiting` and 6 for `partly_done`. Waiting receipts
   show who must act and the destination; partial receipts print each item's
   outcome and result or refusal in order on standard output.
+- **Breaking, Schema:** Knowledge proposals add a nullable `rationale` column
+  with a length constraint. Recreate pre-freeze development databases.
+- **Breaking:** MCP renames `create_request` to `propose_knowledge`. Proposals
+  for an existing entry require `version` across MCP, the Web API and CLI
+  (`request change --version` and `request delete --version`). An agent's
+  proposal against a version no longer in force answers
+  `knowledge.version_changed`
+  (409), naming the current version; direct Knowledge writes name it too.
+  A person's proposal binds its given version. Agent proposals require a
+  one-line `rationale` of at most 200 characters, cleaned for secrets and hidden
+  text and returned on reads. CLI human output quotes and attributes it.
+  A person's proposal refuses `rationale` with `validation.failed` (422).
+- **Breaking:** Only a proposal's exact proposer can revise it. The proposing
+  agent's sponsor and sibling agents receive `access.role_not_allowed` (403).
+  Revisions preserve the original rationale.
+
+
 - **Breaking:** Space task lists use `own` in the Web API and MCP
   `list_tasks`, and `--own` in `lorebay task list`. HTTP returns `422
   validation.failed` on field `own_open` whenever that key is present. MCP
@@ -1183,6 +1200,12 @@ that depends on a crate under `libs/rust/` can observe.
   and `space_task::Model.waiting_request_id`, adds `TaskAccessError::Waiting`
   naming holding requests, and exposes `TaskRead.waiting_requests` with
   `TaskWaitingRequest` and `TaskWaitingPerson`.
+- **Breaking:** `lorebay-core` proposal inputs carry `VersionedKnowledgeTarget`
+  for changes and deletions and optional rationale. `KnowledgeProposal` exposes
+  rationale, `KnowledgeError::VersionChanged` carries `current_version`, and
+  `KnowledgeInputError` adds `MultipleLines`, `NotAccepted` and
+  `UnknownVersion`.
+  `PROPOSAL_RATIONALE_MAX_CHARACTERS` exports the 200-character limit.
 - **Breaking:** `lorebay-core` adds `AgentFileError::SecretFound` and
   `AgentFileError::ScanUnfinished`, serializes `AgentFile.scanned`, and scans
   text and PDF uploads before publishing their versions. Its file migration

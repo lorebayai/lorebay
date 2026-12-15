@@ -21,7 +21,7 @@ carries `Retry-After: 1`.
 Each router serves `/{namespace}`. `verify_call` is the check every call
 passes first: it takes an agent's token only at its own namespace's address.
 The request card uses `Lorebay` as its display name. Request tools and the
-card distinguish the parent request from its children. `create_request`
+card distinguish the parent request from its children. `propose_knowledge`
 returns the child IDs submitted by that call; task calls append to their
 open parent. `revise_request` requires both `request_id` and `proposal_id`.
 `withdraw_request` takes `request_id` and optional `proposal_id`; only the

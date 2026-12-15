@@ -204,12 +204,15 @@ async fn submit(
                 write,
                 caller,
                 PersonRequestSource::Space(SPACE),
-                PersonRequestContent::Create(NewKnowledgeEntry::new(
-                    name.to_owned(),
-                    None,
-                    "Summary".to_owned(),
-                    "Proposed".to_owned(),
-                )?),
+                PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        name.to_owned(),
+                        None,
+                        "Summary".to_owned(),
+                        "Proposed".to_owned(),
+                    )?,
+                    rationale: caller.is_agent().then(|| "Improve the guide".to_owned()),
+                },
             )
             .await
         })
@@ -241,15 +244,16 @@ async fn prepare_change(
     state
         .run_write(async |write| create_knowledge_entry(write, caller, SPACE, input).await)
         .await?;
-    let content = PersonRequestContent::Change(
-        target()?,
-        KnowledgeChanges::new(
+    let content = PersonRequestContent::Change {
+        target: VersionedKnowledgeTarget::new(target()?, 1)?,
+        changes: KnowledgeChanges::new(
             None,
             lorebay_core::DisplayNameChange::Keep,
             None,
             Some("Proposed".to_owned()),
         )?,
-    );
+        rationale: caller.is_agent().then(|| "Improve the guide".to_owned()),
+    };
     let submitted = state
         .run_write(async |write| {
             submit_person_request(write, caller, PersonRequestSource::Space(SPACE), content).await
@@ -285,12 +289,15 @@ async fn submit_agent(
     caller: &Caller,
     task_id: &str,
 ) -> Result<SubmittedPersonRequest, PersonRequestError> {
-    let content = PersonRequestContent::Create(NewKnowledgeEntry::new(
-        "Second".to_owned(),
-        None,
-        "Summary".to_owned(),
-        "Proposed".to_owned(),
-    )?);
+    let content = PersonRequestContent::Create {
+        entry: NewKnowledgeEntry::new(
+            "Second".to_owned(),
+            None,
+            "Summary".to_owned(),
+            "Proposed".to_owned(),
+        )?,
+        rationale: caller.is_agent().then(|| "Improve the guide".to_owned()),
+    };
     state
         .run_write(async |write| {
             submit_person_request(
@@ -479,7 +486,10 @@ async fn delete_request(
                 write,
                 caller,
                 source,
-                PersonRequestContent::Delete(target()?),
+                PersonRequestContent::Delete {
+                    target: VersionedKnowledgeTarget::new(target()?, 1)?,
+                    rationale: caller.is_agent().then(|| "Improve the guide".to_owned()),
+                },
             )
             .await
         })
@@ -797,12 +807,15 @@ async fn assert_other_space_policy(fixture: &Fixture, proposal: &str) -> anyhow:
                 write,
                 &fixture.person,
                 PersonRequestSource::Space(&other.slug),
-                PersonRequestContent::Create(NewKnowledgeEntry::new(
-                    "Other entry".into(),
-                    None,
-                    "Summary".into(),
-                    "Content".into(),
-                )?),
+                PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "Other entry".into(),
+                        None,
+                        "Summary".into(),
+                        "Content".into(),
+                    )?,
+                    rationale: None,
+                },
             )
             .await
         })
