@@ -19,6 +19,15 @@ pub struct Model {
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-pub enum Relation {}
+pub enum Relation {
+    #[sea_orm(has_many = "super::moment_fact_scope::Entity")]
+    MomentFactScope,
+}
+
+impl Related<super::moment_fact_scope::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::MomentFactScope.def()
+    }
+}
 
 impl ActiveModelBehavior for ActiveModel {}

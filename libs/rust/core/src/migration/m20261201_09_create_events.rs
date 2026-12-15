@@ -16,6 +16,9 @@ impl MigrationTrait for Migration {
         let backend = manager.get_database_backend();
         manager.create_table(event_table(backend)).await?;
         manager.create_table(moment_fact_table()).await?;
+        manager
+            .create_table(moment_fact_scope_table(backend))
+            .await?;
         manager.create_table(consumer_position_table()).await?;
         manager.create_table(parked_event_table(backend)).await?;
         for index in [
@@ -39,6 +42,13 @@ impl MigrationTrait for Migration {
                 .name("moment_fact_held_until_idx")
                 .table(MomentFact::Table)
                 .col(MomentFact::HeldUntil)
+                .to_owned(),
+            Index::create()
+                .name("moment_fact_scope_scope_kind_scope_id_event_id_idx")
+                .table(MomentFactScope::Table)
+                .col(MomentFactScope::ScopeKind)
+                .col(MomentFactScope::ScopeId)
+                .col(MomentFactScope::EventId)
                 .to_owned(),
             Index::create()
                 .name("parked_event_consumer_applied_at_idx")
@@ -135,6 +145,42 @@ fn moment_fact_table() -> TableCreateStatement {
                     .and(Expr::col(MomentFact::AccountId).is_not_null())),
         ))
         .to_owned()
+}
+
+fn moment_fact_scope_table(backend: DbBackend) -> TableCreateStatement {
+    let mut table = Table::create();
+    let mut event_id = uuid(MomentFactScope::EventId);
+    if backend == DbBackend::Sqlite {
+        // SeaQuery omits names when rendering SQLite table-level foreign keys.
+        event_id.extra("CONSTRAINT moment_fact_scope_event_id_fkey REFERENCES moment_fact(event_id) ON DELETE NO ACTION");
+    } else {
+        table.foreign_key(
+            ForeignKey::create()
+                .name("moment_fact_scope_event_id_fkey")
+                .from(MomentFactScope::Table, MomentFactScope::EventId)
+                .to(MomentFact::Table, MomentFact::EventId)
+                .on_delete(ForeignKeyAction::NoAction),
+        );
+    }
+    table
+        .table(MomentFactScope::Table)
+        .col(event_id)
+        .col(text(MomentFactScope::ScopeKind))
+        .col(uuid(MomentFactScope::ScopeId))
+        .col(json_binary(MomentFactScope::NameIds))
+        .col(timestamp_with_time_zone(MomentFactScope::CreatedAt))
+        .primary_key(
+            Index::create()
+                .name("moment_fact_scope_pkey")
+                .col(MomentFactScope::EventId)
+                .col(MomentFactScope::ScopeKind)
+                .col(MomentFactScope::ScopeId),
+        )
+        .check((
+            "moment_fact_scope_scope_kind_check",
+            Expr::col(MomentFactScope::ScopeKind).is_in(["file", "record", "space"]),
+        ));
+    table
 }
 
 fn consumer_position_table() -> TableCreateStatement {
@@ -321,4 +367,14 @@ enum ParkedEvent {
     Table,
     UpdatedAt,
     Xid,
+}
+
+#[derive(DeriveIden)]
+enum MomentFactScope {
+    CreatedAt,
+    EventId,
+    NameIds,
+    ScopeId,
+    ScopeKind,
+    Table,
 }

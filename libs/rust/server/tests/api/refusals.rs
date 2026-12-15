@@ -8,6 +8,7 @@ use axum::http::{Request, StatusCode};
 use axum::routing::get;
 use lorebay_auth::{AuthState, NoAccounts};
 use lorebay_config::SectionsError;
+use lorebay_core::moment_fact_purge_functions;
 use lorebay_jobs::{Job, ProcessRole};
 use lorebay_notifications::core_types;
 use lorebay_problem::ErrorCode;
@@ -423,21 +424,25 @@ async fn duplicate_notification_type_or_problem_code_fails_startup_with_its_key(
 #[tokio::test]
 async fn duplicate_purge_function_fails_startup_with_its_scope_kind_and_cause() {
     let fixture = Fixture::new().await;
-    let function = purge_functions().remove(0);
-    let scope = format!("{:?}", function.scope_kind());
-    let cause = format!("{:?}", function.cause());
-    let name = function.name();
-    let error = Server::builder(fixture.config.clone())
-        .purge_functions(vec![function])
-        .build()
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        error.downcast_ref::<ServerError>(),
-        Some(ServerError::DuplicatePurgeFunction { .. })
-    ));
-    for item in [&scope, &cause, name] {
-        assert!(error.to_string().contains(item));
+    for function in [
+        purge_functions().remove(0),
+        moment_fact_purge_functions().remove(0),
+    ] {
+        let scope = format!("{:?}", function.scope_kind());
+        let cause = format!("{:?}", function.cause());
+        let name = function.name();
+        let error = Server::builder(fixture.config.clone())
+            .purge_functions(vec![function])
+            .build()
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<ServerError>(),
+            Some(ServerError::DuplicatePurgeFunction { .. })
+        ));
+        for item in [&scope, &cause, name] {
+            assert!(error.to_string().contains(item));
+        }
     }
     fixture.close().await;
 }

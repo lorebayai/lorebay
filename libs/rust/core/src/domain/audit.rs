@@ -19,7 +19,7 @@ use crate::entity::{
     member, space, space_agent_file, space_knowledge, space_person_request, space_slug, space_task,
     space_tenant,
 };
-use crate::events::{FactsReader, moment_facts, push_fact_key_scopes, target_scope_kind};
+use crate::events::{FactsReader, moment_facts, target_scope_kind};
 use crate::{
     CallContext, CallTarget, Caller, CallerError, LibraryState, Tenant, TenantError, TenantKind,
     person_by_id, person_by_username, resolve_tenant_slug,
@@ -195,8 +195,8 @@ pub async fn read_audit_names(
     let mut spaces = read_space_names(connection, request.tenant_id, request.space_ids).await?;
     let (mut targets, parents) = read_target_names(connection, request).await?;
     let mut tenants = read_tenant_names(connection, request.tenant_id, request.tenant_ids).await?;
-    let mut facts = read_facts(connection, request.tenant_id, request.event_ids).await?;
-    let erased = read_erased_ids(connection, request, &parents, &facts).await?;
+    let facts = read_facts(connection, request.tenant_id, request.event_ids).await?;
+    let erased = read_erased_ids(connection, request, &parents).await?;
     if erased.contains(&request.tenant_id) {
         return Ok(AuditNames {
             erased: HashSet::from([request.tenant_id]),
@@ -212,10 +212,6 @@ pub async fn read_audit_names(
             target.name = None;
         }
     }
-    for names in facts.values_mut() {
-        names.retain(|id, _| !erased.contains(id));
-    }
-    facts.retain(|_, names| !names.is_empty());
     Ok(AuditNames {
         people,
         spaces,
@@ -326,7 +322,6 @@ async fn read_erased_ids(
     connection: &impl ConnectionTrait,
     request: &AuditNamesRequest<'_>,
     parents: &TargetParents,
-    facts: &HashMap<Uuid, BTreeMap<Uuid, String>>,
 ) -> Result<HashSet<Uuid>, DbErr> {
     let mut scopes = request_scopes(request);
     for &(space_id, task_id) in parents.values() {
@@ -339,11 +334,6 @@ async fn read_erased_ids(
                 kind: ScopeKind::Record,
                 id: task_id,
             });
-        }
-    }
-    for names in facts.values() {
-        for &id in names.keys() {
-            push_fact_key_scopes(id, &mut scopes);
         }
     }
     let tombstones = covering_tombstones(connection, &scopes)

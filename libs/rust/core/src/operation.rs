@@ -22,6 +22,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::FactName;
 use crate::ServerWords;
 use crate::domain::agent_departure_notice::take_departure;
 use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
@@ -932,7 +933,7 @@ impl Write<'_> {
     pub async fn append_event(
         &self,
         event: &crate::Event,
-        names: &BTreeMap<Uuid, String>,
+        names: &BTreeMap<Uuid, FactName>,
     ) -> InterfaceResult<()> {
         crate::keep_moment_facts(self.transaction, event, names).await?;
         self.state
@@ -1002,7 +1003,7 @@ impl Write<'_> {
         operation: WriteOperation,
         tenant: &str,
         refs: Vec<Refs>,
-        fact_names: BTreeMap<Uuid, String>,
+        fact_names: BTreeMap<Uuid, FactName>,
     ) {
         self.record(operation, tenant, refs);
         if let Some(record) = self.records.last_mut() {

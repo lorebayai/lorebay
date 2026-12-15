@@ -19,7 +19,7 @@ use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventWake, EventWakeJob,
     FileStreams, LibraryState, default_entitlements, file_location_owners, file_purge_functions,
-    log_jobs, register_positions,
+    log_jobs, moment_fact_purge_functions, register_positions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -399,6 +399,7 @@ impl ServerBuilder {
             [
                 purge_functions(),
                 file_purge_functions(),
+                moment_fact_purge_functions(),
                 take(&mut self.purge_functions),
             ]
             .concat(),

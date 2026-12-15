@@ -20,9 +20,9 @@ use lorebay_auth::{
     default_sign_up_policy, hash_password,
 };
 use lorebay_core::{
-    Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Event, EventLog, EventWake, Hint,
-    LibraryInterfaces, LibrarySettings, LibraryState, LiveMessage, NewSpace, NewTenant,
-    TenantDetails, TenantKind, TenantSlug, WriteRecord, create_space, create_tenant,
+    Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Event, EventLog, EventWake,
+    FactName, Hint, LibraryInterfaces, LibrarySettings, LibraryState, LiveMessage, NewSpace,
+    NewTenant, TenantDetails, TenantKind, TenantSlug, WriteRecord, create_space, create_tenant,
     keep_moment_facts, people_in_tenant, register_positions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
@@ -36,7 +36,8 @@ use lorebay_notifications::{
     RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys, inbox_routes,
 };
 use lorebay_storage::{
-    Config as StorageConfig, ErasureRegistry, KeyProvider, LocalKeyFile, default_blob_store,
+    Config as StorageConfig, ErasureRegistry, KeyProvider, LocalKeyFile, Scope, ScopeKind,
+    default_blob_store,
 };
 use lorebay_testkit::database::{PostgresDatabase, postgres, sqlite};
 use lorebay_types::{Bases, Clock, Parts, Secret, Surface, SystemClock};
@@ -343,11 +344,53 @@ pub(super) async fn append_with_facts(
     event: &Event,
     names: &BTreeMap<Uuid, String>,
 ) -> Result<Vec<Event>> {
+    let names = names
+        .iter()
+        .map(|(id, name)| {
+            let mut scopes = Vec::new();
+            if Some(*id) != event.tenant_id && Some(*id) != event.account_id {
+                if Some(*id) == event.refs.space_id {
+                    scopes.push(Scope {
+                        kind: ScopeKind::Space,
+                        id: *id,
+                    });
+                } else {
+                    if let Some(space_id) = event.refs.space_id
+                        && !event
+                            .refs
+                            .record
+                            .as_ref()
+                            .is_some_and(|record| record.kind == "person" && record.id == *id)
+                        && !event
+                            .actor
+                            .as_ref()
+                            .is_some_and(|actor| actor.person_id == *id)
+                    {
+                        scopes.push(Scope {
+                            kind: ScopeKind::Space,
+                            id: space_id,
+                        });
+                    }
+                    scopes.push(Scope {
+                        kind: ScopeKind::Record,
+                        id: *id,
+                    });
+                }
+            }
+            (
+                *id,
+                FactName {
+                    name: name.clone(),
+                    scopes,
+                },
+            )
+        })
+        .collect();
     let capture = Arc::new(AppendedEvents::default());
     let log = EventLog::new(vec![capture.clone()], EventWake::default());
     database
         .write(async |tx| {
-            keep_moment_facts(tx, event, names).await?;
+            keep_moment_facts(tx, event, &names).await?;
             log.append(tx, from_ref(event)).await
         })
         .await?;

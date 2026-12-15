@@ -872,6 +872,21 @@ that depends on a crate under `libs/rust/` can observe.
   `HostRoute.method_surfaces` (`MethodSurface`) for independent gates on
   methods of individual paths. Signed callbacks keep their declared listener
   and signature-first ordering; the existing route-wide gate remains.
+- `lorebay_storage::ScopeKind::as_str` is public.
+- **Breaking:** `lorebay_core::keep_moment_facts`, `Write::append_event` and
+  `OperationWriteRecord.fact_names` take `FactName` with explicit owning
+  space, record and file scopes. The Core create migration adds indexed
+  `moment_fact_scope` children with named `ON DELETE NO ACTION` foreign
+  keys; Core deletes children with their fact in one transaction.
+- **Breaking:** `lorebay_core::moment_facts` filters removed and erased
+  names from kept facts and their owning scopes, including after event
+  retention or live-object deletion. Tenant-level person targets survive
+  space erasure; deletion tombstones keep facts until retention releases
+  them. Every caller's fact write checks removal and erasure tombstones.
+- `lorebay_core::moment_fact_purge_functions()` supplies bounded space,
+  record and file purges for removals and erasures. `ServerBuilder` includes
+  them automatically; Hosts assembling an `ErasureRegistry` must include
+  them alongside Storage and file purges.
 - **Breaking:** Removed `lorebay_core::delete_checkpoint` and
   `WriteOperation::DeleteCheckpoint`; checkpoints are append-only. Replaced
   `CheckpointContent` with `NewCheckpoint`, `CheckpointHeadline`,

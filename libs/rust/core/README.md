@@ -80,8 +80,8 @@ scoped resyncs under the current lease; a new holder recovers inherited log and
 parked publication first. Backlog skips call `event_scopes`, resyncing every
 live stream on `TooMany`. `jobs()` includes `EventRetentionJob` (key 8), keeping
 90+ days behind the applied, published and pending parked floors. Keep moment
-names with `keep_moment_facts` before append (`moment_facts` serves recipients
-and audit readers) until the event is purged and unreferenced by audit.
+names with `FactName` scopes before append via `keep_moment_facts`.
+Register `moment_fact_purge_functions()`; read with `moment_facts`.
 
 Core exports `VENDORS` and `derive_vendor_mark` for client vendor marks.
 `Caller` carries stable `AgentIdentity` independently of its connection.

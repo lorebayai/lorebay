@@ -458,7 +458,7 @@ pub async fn assert_deleted_task_and_file_names(world: &AuditedWorld, expected: 
         "id",
     );
 
-    delete_task_in_host(world, &expected.visible_slug, task_id).await;
+    let task_scope = delete_task_in_host(world, &expected.visible_slug, task_id).await;
     let direct_del_ev = delete_direct_file_and_check_facts(world, expected).await;
     let after = json_get(
         world.internal,
@@ -476,7 +476,7 @@ pub async fn assert_deleted_task_and_file_names(world: &AuditedWorld, expected: 
     );
 
     assert_csv_deleted_task(world, &started_ev_id, &file_ev_id, expected).await;
-    assert_post_projection_erasure_and_removal(world, expected, &direct_del_ev).await;
+    assert_post_projection_erasure_and_removal(world, expected, &direct_del_ev, task_scope).await;
 }
 
 async fn delete_direct_file_and_check_facts(
@@ -535,7 +535,15 @@ async fn assert_post_projection_erasure_and_removal(
     world: &AuditedWorld,
     expected: &ExpectedEvents,
     direct_del_ev: &str,
+    task_scope: Uuid,
 ) {
+    erase_scope_in_host(
+        world,
+        ScopeKind::Record,
+        &task_scope.to_string(),
+        ErasureCause::Removal,
+    )
+    .await;
     let direct_file_id = expected.direct_file["id"].as_str().unwrap();
     erase_scope_in_host(
         world,
@@ -570,13 +578,35 @@ async fn assert_post_projection_erasure_and_removal(
 
     let csv_res = raw_get(
         world.internal,
-        "/v1/namespaces/team/audit-events?kind=file.version_deleted&kind=space.changed",
+        "/v1/namespaces/team/audit-events?kind=file.version_deleted&kind=space.changed&kind=file.uploaded&kind=task.started",
         &world.alice,
         "Accept: text/csv\r\n",
     )
     .await;
     assert!(!csv_res.contains("direct-file.txt"));
     assert!(!csv_res.contains("Facts Only Goal"));
+    assert_removed_task_file_names(items, &csv_res, expected);
+}
+
+fn assert_removed_task_file_names(items: &[Value], csv: &str, expected: &ExpectedEvents) {
+    let (_, body) = decode_http_body(csv);
+    let rows = parse_csv_rows(&body);
+    for (kind, id) in [
+        (
+            "task.started",
+            expected.alice_task["task_id"].as_str().unwrap(),
+        ),
+        (
+            "file.uploaded",
+            expected.uploaded_file["id"].as_str().unwrap(),
+        ),
+    ] {
+        let event_id = find_target_event(items, kind, id, "id");
+        assert_eq!(find_event(items, &event_id)["target"]["name"], Value::Null);
+        let row = rows.iter().skip(1).find(|row| row[0] == event_id).unwrap();
+        assert_eq!(row[11], id);
+        assert!(row[13].is_empty());
+    }
 }
 
 pub async fn assert_removed_person_history(world: &mut AuditedWorld, expected: &ExpectedEvents) {

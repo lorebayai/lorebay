@@ -9,8 +9,9 @@ use axum::http::{Extensions, HeaderMap};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use lorebay_auth::{AuthState, WEB_API_SURFACE, caller_resolver, state as auth_state};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Caller, CallerResolver, Event, EventLog, EventWake, OrgRole,
-    RecordRef, Refs, TaskTarget, TenantKind, delete_agent_file, delete_task, keep_moment_facts,
+    Actor, ActorChannel, ActorKind, Caller, CallerResolver, Event, EventLog, EventWake, FactName,
+    OrgRole, Position as EventPosition, RecordRef, Refs, TARGET_PUBLIC_ID, TaskTarget, TenantKind,
+    delete_agent_file, delete_task, keep_moment_facts, read_events,
 };
 use lorebay_database::{Database, DatabaseOptions};
 use lorebay_http::ListenerKind;
@@ -820,7 +821,8 @@ async fn append_with_library(
         }
         for ev in events {
             if let Some(names) = facts.get(&ev.id) {
-                keep_moment_facts(tx, ev, names)
+                let names = host_fact_names(ev, names);
+                keep_moment_facts(tx, ev, &names)
                     .await
                     .map_err(IoError::other)?;
             }
@@ -833,11 +835,61 @@ async fn append_with_library(
     let _ = db.connection().clone().close().await;
 }
 
-pub async fn delete_task_in_host(world: &AuditedWorld, space_slug: &str, task_id: &str) {
+fn host_fact_names(event: &Event, names: &BTreeMap<Uuid, String>) -> BTreeMap<Uuid, FactName> {
+    names
+        .iter()
+        .map(|(id, name)| {
+            let kind = match event
+                .refs
+                .record
+                .as_ref()
+                .filter(|r| r.id == *id)
+                .map(|r| r.kind.as_str())
+            {
+                Some("file") => ScopeKind::File,
+                Some("space") => ScopeKind::Space,
+                _ => ScopeKind::Record,
+            };
+            let scopes = if Some(*id) == event.tenant_id {
+                Vec::new()
+            } else if kind == ScopeKind::Space {
+                vec![Scope { kind, id: *id }]
+            } else {
+                event
+                    .refs
+                    .space_id
+                    .map(|id| Scope {
+                        kind: ScopeKind::Space,
+                        id,
+                    })
+                    .into_iter()
+                    .chain([Scope { kind, id: *id }])
+                    .collect()
+            };
+            (
+                *id,
+                FactName {
+                    name: name.clone(),
+                    scopes,
+                },
+            )
+        })
+        .collect()
+}
+
+pub async fn delete_task_in_host(world: &AuditedWorld, space_slug: &str, task_id: &str) -> Uuid {
     let options =
         DatabaseOptions::from_url(world.fixture.config.database_url.clone().unwrap()).unwrap();
     let db = Database::connect(&options).await.unwrap();
     let library = seed_library(&world.fixture, &db).await.unwrap();
+    let task_scope = read_events(db.connection(), EventPosition::START, 1_000)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|event| event.metadata.get(TARGET_PUBLIC_ID).and_then(Value::as_str) == Some(task_id))
+        .and_then(|event| event.refs.record)
+        .unwrap()
+        .id;
     let caller = Caller::builder()
         .tenant_id(world.tenant_id.clone())
         .person_id(world.alice_id.clone())
@@ -861,6 +913,7 @@ pub async fn delete_task_in_host(world: &AuditedWorld, space_slug: &str, task_id
         .await
         .unwrap();
     let _ = db.connection().clone().close().await;
+    task_scope
 }
 
 pub async fn delete_agent_file_in_host(

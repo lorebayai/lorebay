@@ -3,8 +3,10 @@ use std::slice::from_ref;
 
 use chrono::DateTime;
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Event, RecordRef, Refs, Write, person_by_id, tenants_by_id,
+    Actor, ActorChannel, ActorKind, Event, FactName, RecordRef, Refs, Write, person_by_id,
+    tenants_by_id,
 };
+use lorebay_storage::{Scope, ScopeKind};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -83,7 +85,9 @@ pub(super) async fn new_connection(
         (connection.tenant_id, tenant.name),
         (connection.id, connection.tool_name),
     ]);
-    write.append_event(&event, &names).await?;
+    write
+        .append_event(&event, &notice_names(Some(connection.tenant_id), names))
+        .await?;
     Ok(())
 }
 
@@ -210,7 +214,7 @@ async fn ending_names(
     transaction: &sea_orm::DatabaseTransaction,
     agents: &[agent::Model],
     ending: &super::agent_ending::AgentEnding,
-) -> Result<BTreeMap<Uuid, String>, NamedAgentError> {
+) -> Result<BTreeMap<Uuid, FactName>, NamedAgentError> {
     let Some(first) = agents.first() else {
         return Ok(BTreeMap::new());
     };
@@ -227,7 +231,7 @@ async fn ending_names(
         .map(|(id, name)| Ok((require_stored_id(&id)?, name)))
         .collect::<Result<BTreeMap<_, _>, NamedAgentError>>()?;
     names.extend(agents.iter().map(|agent| (agent.id, agent.name.clone())));
-    Ok(names)
+    Ok(notice_names(None, names))
 }
 
 fn connection_refs(connection: Uuid, agent: Option<Uuid>) -> Refs {
@@ -247,7 +251,7 @@ async fn connection_moment(
     connection: &agent_sign_in::Model,
     agents: &[agent::Model],
     ending: &super::agent_ending::AgentEnding,
-) -> Result<(Event, BTreeMap<Uuid, String>), NamedAgentError> {
+) -> Result<(Event, BTreeMap<Uuid, FactName>), NamedAgentError> {
     let kind = match ending.reason.as_str() {
         "unused_marked" => "agent_sign_in.unused",
         "refresh_reused" | "code_replayed" => "agent_sign_in.credential_reused",
@@ -293,7 +297,7 @@ async fn connection_names(
     connection: &agent_sign_in::Model,
     agents: &[agent::Model],
     actor: Option<Uuid>,
-) -> Result<BTreeMap<Uuid, String>, NamedAgentError> {
+) -> Result<BTreeMap<Uuid, FactName>, NamedAgentError> {
     let mut names = agents
         .iter()
         .map(|agent| (agent.id, agent.name.clone()))
@@ -321,5 +325,25 @@ async fn connection_names(
     {
         names.insert(connection.tenant_id, tenant.name);
     }
-    Ok(names)
+    Ok(notice_names(Some(connection.tenant_id), names))
+}
+
+fn notice_names(
+    tenant_id: Option<Uuid>,
+    names: BTreeMap<Uuid, String>,
+) -> BTreeMap<Uuid, FactName> {
+    names
+        .into_iter()
+        .map(|(id, name)| {
+            let scopes = if Some(id) == tenant_id {
+                Vec::new()
+            } else {
+                vec![Scope {
+                    kind: ScopeKind::Record,
+                    id,
+                }]
+            };
+            (id, FactName { name, scopes })
+        })
+        .collect()
 }

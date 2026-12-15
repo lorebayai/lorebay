@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
-use lorebay_storage::{PurgeClass, StorageError, record_bytes};
+use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError, record_bytes};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::agent_file_stores::version_location;
 use super::agent_names::{agent_name, agent_names};
@@ -15,7 +16,6 @@ use super::stored::require_stored_id;
 use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::time::now_millis;
 use super::{AgentFileSummary, AgentFileTextError, CallerError, NewAgentFile, TaskTarget};
-use crate::Refs;
 use crate::domain::stored::{stored_time, wire_time};
 use crate::entity::{space, space_agent_file as agent_file, space_task as task};
 use crate::operation::OperationAccess;
@@ -24,6 +24,7 @@ use crate::repository::{AgentFileRepository, SpaceRepository, TaskRepository};
 use crate::{
     AgentFileRole, Caller, OperationHandle, TenantError, TextSanitizer, Write, WriteOperation,
 };
+use crate::{FactName, Refs};
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -216,7 +217,7 @@ pub async fn delete_agent_file(
         )
         .await?;
     }
-    let fact_names = BTreeMap::from([(file.id, file.file_name.clone()), (task.id, task.title)]);
+    let fact_names = deleted_file_names(&file, &task);
     write.record_with_names(
         WriteOperation::DeleteAgentFile,
         &caller.tenant_id,
@@ -355,4 +356,38 @@ fn clean_file_summary(
             field: "description",
             error,
         })
+}
+
+fn deleted_file_names(file: &agent_file::Model, task: &task::Model) -> BTreeMap<Uuid, FactName> {
+    let task_scopes = vec![
+        Scope {
+            kind: ScopeKind::Space,
+            id: file.space_id,
+        },
+        Scope {
+            kind: ScopeKind::Record,
+            id: task.id,
+        },
+    ];
+    let mut file_scopes = task_scopes.clone();
+    file_scopes.push(Scope {
+        kind: ScopeKind::File,
+        id: file.id,
+    });
+    BTreeMap::from([
+        (
+            file.id,
+            FactName {
+                name: file.file_name.clone(),
+                scopes: file_scopes,
+            },
+        ),
+        (
+            task.id,
+            FactName {
+                name: task.title.clone(),
+                scopes: task_scopes,
+            },
+        ),
+    ])
 }
