@@ -26,6 +26,28 @@ export const host: Host = {
     },
   ],
   slots: {
+    settingsNavItems: (ctx) => {
+      if (getFixtureConfig().WEB__FIXTURE__VARIANT !== "settings") return [];
+      if (!ctx.namespace)
+        return [
+          {
+            id: "personal-entry",
+            label: "Host personal",
+            href: getConfig().bases.web + "/settings/fixture",
+          },
+        ];
+      return ctx.namespace.permissions.has("fixture_settings")
+        ? [
+            {
+              id: "namespace-entry",
+              label: "Host namespace",
+              href:
+                getConfig().bases.web +
+                `/${ctx.namespace.slug}/settings/fixture`,
+            },
+          ]
+        : [];
+    },
     navItems: (ctx) => [
       {
         id: "fixture_context",
@@ -52,6 +74,25 @@ export const host: Host = {
   },
   get routes(): readonly HostRoute[] {
     const variant = getFixtureConfig().WEB__FIXTURE__VARIANT;
+    if (variant === "settings")
+      return [
+        {
+          id: "fixture_person_settings",
+          path: "/settings/[section]",
+          surface: "fixture_surface",
+          audience: "signed_in",
+          frame: "shell",
+          hints: [],
+        },
+        {
+          id: "fixture_namespace_settings",
+          path: "/[namespace]/settings/fixture",
+          surface: "fixture_surface",
+          audience: { permission: "fixture_access" },
+          frame: "shell",
+          hints: [],
+        },
+      ];
     const page: HostPageRoute = {
       id: "fixture_page",
       path:

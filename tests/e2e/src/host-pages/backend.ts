@@ -14,13 +14,16 @@ export type Variant =
   | "permission"
   | "mode"
   | "static"
-  | "space_mode";
+  | "space_mode"
+  | "settings";
 const initial = () => ({
   page: true,
   extra: false,
   live: false,
   redirect: false,
   unknown: false,
+  settingsPermission: true,
+  settingsAccess: true,
 });
 async function answerSignIn(
   request: IncomingMessage,
@@ -80,6 +83,7 @@ export async function startBackend(variant: Variant, login: string) {
             "web_api",
             "sign_in",
             "search_by_name",
+            ...(variant === "settings" ? ["me_tab", "namespace_settings"] : []),
             ...(variant === "space_mode" ? ["space_pages"] : []),
             ...(state.page ? ["fixture_surface"] : []),
             ...(state.extra ? ["fixture_extra"] : []),
@@ -125,6 +129,12 @@ export async function startBackend(variant: Variant, login: string) {
         ...namespace,
         permissions: [
           "read_tenant",
+          ...(variant === "settings" && state.settingsPermission
+            ? ["fixture_settings"]
+            : []),
+          ...(variant === "settings" && state.settingsAccess
+            ? ["fixture_access"]
+            : []),
           ...(variant === "space_mode" ? ["read_content"] : []),
           ...(state.redirect ? ["fixture_redirect"] : []),
           ...(state.unknown ? ["fixture_unknown"] : []),

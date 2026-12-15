@@ -266,3 +266,85 @@ spaceModeTest.describe("space nav mode", () => {
     },
   );
 });
+
+const settingsTest = test.extend({ variant: "settings" });
+settingsTest.describe("Settings sections", () => {
+  for (const scope of ["personal", "namespace"] as const) {
+    settingsTest(
+      `web/host-settings/navigation: Open a ${scope} section inside one Settings frame`,
+      async ({ target, discovery, hostRun, signIn }) => {
+        const org = await target.makeOrg(1);
+        const { page } = await signIn(org, personAt(org, 0));
+        const path =
+          scope === "personal"
+            ? "/settings/fixture"
+            : `/${org.slug}/settings/fixture`;
+        const label = scope === "personal" ? "Host personal" : "Host namespace";
+        const shell = new Shell(page, discovery.bases.web);
+        await page.goto(discovery.bases.web + path);
+        await expect(page.getByRole("main")).toHaveCount(1);
+        await expect(shell.settingsItem(label)).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        await expect(
+          page.getByRole("heading", { name: label, exact: true }),
+        ).toBeVisible();
+        if (scope === "personal") {
+          await page.goto(discovery.bases.web + "/settings/other");
+          await expect(
+            page.getByRole("heading", {
+              name: "Unlisted section",
+              exact: true,
+            }),
+          ).toBeVisible();
+          await expect(shell.currentSettingsItem()).toHaveCount(0);
+          await shell.settingsItem(label).click();
+          await expect(page).toHaveURL(discovery.bases.web + path);
+          await expect(shell.settingsItem(label)).toHaveAttribute(
+            "aria-current",
+            "page",
+          );
+          await expect(
+            page.getByRole("heading", { name: label, exact: true }),
+          ).toBeVisible();
+        }
+        await shell.usePhone();
+        await expect(
+          page.getByText("Compact section", { exact: true }),
+        ).toBeVisible();
+        await shell.openSettingsIndex();
+        await expect(shell.settingsIndexEntry(label)).toBeVisible();
+        await expect(shell.settingsIndexEntry(label)).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        await shell.settingsIndexEntry(label).click();
+        if (scope === "namespace") {
+          hostRun.backend.set({ settingsPermission: false });
+          await page.setViewportSize({ width: 1280, height: 800 });
+          await page.reload();
+          await expect(
+            page.getByRole("heading", {
+              name: "Unlisted section",
+              exact: true,
+            }),
+          ).toBeVisible();
+          await expect(shell.settingsItem(label)).toHaveCount(0);
+          await expect(shell.currentSettingsItem()).toHaveCount(0);
+          hostRun.backend.set({ settingsAccess: false });
+          await page.reload();
+          await expectGenericPage(page);
+          await expect(page.getByRole("main")).toHaveCount(1);
+        } else {
+          const before = hostRun.backend.counts.payload;
+          hostRun.backend.set({ page: false });
+          await page.reload();
+          await expectLinkNotice(page);
+          await expect(page.getByRole("main")).toHaveCount(1);
+          expect(hostRun.backend.counts.payload).toBe(before);
+        }
+      },
+    );
+  }
+});

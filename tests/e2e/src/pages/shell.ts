@@ -35,6 +35,27 @@ export class Shell {
       .getByRole("link", { name, exact: true });
   }
 
+  settingsItem(name: string): Locator {
+    return this.page
+      .getByRole("navigation", { name: /settings$/iu })
+      .getByRole("button", { name, exact: true });
+  }
+
+  currentSettingsItem(): Locator {
+    return this.page
+      .getByRole("navigation", { name: /settings$/iu })
+      .getByRole("button")
+      .and(this.page.locator('[aria-current="page"]'));
+  }
+
+  async openSettingsIndex(): Promise<void> {
+    await this.page.getByRole("button", { name: "Back", exact: true }).click();
+  }
+
+  settingsIndexEntry(name: string): Locator {
+    return this.page.getByRole("link", { name, exact: true });
+  }
+
   async usePhone(): Promise<void> {
     await this.page.setViewportSize({ width: 400, height: 800 });
   }

@@ -1,7 +1,7 @@
 # @lorebay/host-pages
 
 A minimal Next.js host for browser checks of `@lorebay/web` page and surface
-contracts. One registered page and one handler reuse the shared layouts,
+contracts. Registered pages and one handler reuse the shared layouts,
 session adapter, navigation, role picker and live stream.
 
 ## Usage
@@ -25,7 +25,7 @@ account, namespace, endpoint and live-stream answers.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `WEB__FIXTURE__VARIANT` | `rail` | `rail`, `any`, `signed_out`, `permission`, `mode`, `space_mode` or `static`; selected by the journey worker |
+| `WEB__FIXTURE__VARIANT` | `rail` | `rail`, `any`, `signed_out`, `permission`, `mode`, `space_mode`, `settings` or `static`; selected by the journey worker |
 
 The harness supplies the shared [web configuration](../../libs/ts/web/README.md#configuration)
 with owned loopback addresses and a fresh Server Action key. Builds read no

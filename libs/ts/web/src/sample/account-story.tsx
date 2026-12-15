@@ -1,4 +1,5 @@
 "use client";
+import { SettingsStorySection } from "./settings";
 
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { settingsCompactViewport } from "../shell/settings-frame";
@@ -256,8 +257,9 @@ export function AppearanceStory({ state }: Args) {
       className={styles.appearance}
       data-underline={(!shared && preferences.underlineLinks) || undefined}
     >
-      <AppearanceView
-        frame={{
+      <SettingsStorySection
+        guarded
+        {...{
           ...mountedFrame,
           appearance: {
             value: preferences.theme,
@@ -267,25 +269,45 @@ export function AppearanceStory({ state }: Args) {
           },
         }}
         state={sideState}
-        preferences={preferences}
-        previews={previews}
-        saveState={refused ? "refused" : previous ? "saved" : undefined}
+        screen="appearance"
+        title="Appearance"
         onRetry={restore}
-        onBack={restore}
-        onChange={update}
-        onRetrySave={() => {
-          setRefused(false);
-          if (pending) {
-            apply(pending);
-            setPending(undefined);
-          }
-        }}
-        onUndo={() => {
-          if (!previous) return;
-          setPreferences(previous);
-          setPrevious(undefined);
-        }}
-      />
+      >
+        {(compact, guard) => (
+          <AppearanceView
+            compact={compact}
+            guardChange={guard}
+            frame={{
+              ...mountedFrame,
+              appearance: {
+                value: preferences.theme,
+                onValueChange: (theme) => {
+                  update({ ...preferences, theme }, true);
+                },
+              },
+            }}
+            state={sideState}
+            preferences={preferences}
+            previews={previews}
+            saveState={refused ? "refused" : previous ? "saved" : undefined}
+            onRetry={restore}
+            onBack={restore}
+            onChange={update}
+            onRetrySave={() => {
+              setRefused(false);
+              if (pending) {
+                apply(pending);
+                setPending(undefined);
+              }
+            }}
+            onUndo={() => {
+              if (!previous) return;
+              setPreferences(previous);
+              setPrevious(undefined);
+            }}
+          />
+        )}
+      </SettingsStorySection>
     </div>
   );
 }
@@ -926,53 +948,71 @@ export function SecurityStory({
     );
   }
   return (
-    <SecurityView
-      frame={
-        confirmedEmail
-          ? {
-              ...mountedFrame,
-              viewer: { ...mountedFrame.viewer, email: confirmedEmail },
-            }
-          : mountedFrame
-      }
+    <SettingsStorySection
+      guarded
+      {...(confirmedEmail
+        ? {
+            ...mountedFrame,
+            viewer: { ...mountedFrame.viewer, email: confirmedEmail },
+          }
+        : mountedFrame)}
       state={receiptOffline ? "offline" : sideState}
-      section={state.startsWith("sessions") ? "sessions" : undefined}
+      screen="sign-in-and-security"
+      title="Sign-in & security"
       onRetry={restore}
-      onBack={restore}
-      methods={methods}
-      browsers={browsers}
-      supportsSecondStep
-      authenticator={authenticator}
-      requiredBy={state === "required" ? world.org.name : undefined}
-      affectedOrganizations={
-        state === "remove-required"
-          ? [world.org.name, "Northstar Studio"]
-          : undefined
-      }
-      tokenCount={
-        reader && session
-          ? storyCredentials(session, reader).filter(
-              ({ record }) =>
-                record.kind === "token" &&
-                (record.state === "active" || record.state === "expiring"),
-            ).length
-          : tokenCount
-      }
-      dialog={dialog}
-      feedback={feedback}
-      onOpen={open}
-      onClose={() => {
-        setDialog(undefined);
-      }}
-      onSubmit={submit}
-      onQrOpenChange={(qrOpen) => {
-        setDialog((value) =>
-          value?.kind === "setup"
-            ? { ...value, setup: { ...value.setup, qrOpen } }
-            : value,
-        );
-      }}
-    />
+    >
+      {(compact, guard) => (
+        <SecurityView
+          compact={compact}
+          guardChange={guard}
+          frame={
+            confirmedEmail
+              ? {
+                  ...mountedFrame,
+                  viewer: { ...mountedFrame.viewer, email: confirmedEmail },
+                }
+              : mountedFrame
+          }
+          state={receiptOffline ? "offline" : sideState}
+          section={state.startsWith("sessions") ? "sessions" : undefined}
+          onRetry={restore}
+          onBack={restore}
+          methods={methods}
+          browsers={browsers}
+          supportsSecondStep
+          authenticator={authenticator}
+          requiredBy={state === "required" ? world.org.name : undefined}
+          affectedOrganizations={
+            state === "remove-required"
+              ? [world.org.name, "Northstar Studio"]
+              : undefined
+          }
+          tokenCount={
+            reader && session
+              ? storyCredentials(session, reader).filter(
+                  ({ record }) =>
+                    record.kind === "token" &&
+                    (record.state === "active" || record.state === "expiring"),
+                ).length
+              : tokenCount
+          }
+          dialog={dialog}
+          feedback={feedback}
+          onOpen={open}
+          onClose={() => {
+            setDialog(undefined);
+          }}
+          onSubmit={submit}
+          onQrOpenChange={(qrOpen) => {
+            setDialog((value) =>
+              value?.kind === "setup"
+                ? { ...value, setup: { ...value.setup, qrOpen } }
+                : value,
+            );
+          }}
+        />
+      )}
+    </SettingsStorySection>
   );
 }
 
@@ -1210,113 +1250,138 @@ export function TokensStory({ state }: Args) {
       <SettingsStoryDestination href={destination} onBack={clearDestination} />
     );
   return (
-    <TokensView
-      frame={mountedFrame}
+    <SettingsStorySection
+      guarded
+      {...mountedFrame}
       state={sideState}
+      screen="tokens"
+      title="Tokens"
       onRetry={restore}
-      onBack={restore}
-      tokens={tokens}
-      terminals={terminals}
-      namespaces={namespaces}
-      selectedId={selectedId}
-      dialog={activeDialog}
-      reference={{
-        href: accountLinks.tokenReference,
-        actorExample: `${frame.viewer.name} via token weekly-report`,
-      }}
-      search={
-        state === "worst-case" || state === "no-match"
-          ? { query, onChange: setQuery }
-          : undefined
-      }
-      feedback={feedback}
-      onSelect={setSelectedId}
-      onOpen={(kind) => {
-        setDialog(
-          kind === "create"
-            ? {
-                kind,
-                draft: {
-                  ...tokenDraftFor(state),
-                  ...(signedIn && {
-                    namespace:
-                      namespaces.find(
-                        ({ id }) => id === frame.settingsNamespace?.slug,
-                      )?.id ??
-                      namespaces[0]?.id ??
-                      signedIn.personal,
-                  }),
-                  name: "",
-                },
-                needsFreshSignIn: !fresh,
-              }
-            : { kind },
-        );
-      }}
-      onClose={() => {
-        setDialog(
-          dialog?.kind === "fresh" || dialog?.kind === "verify"
-            ? { kind: "create", draft: dialog.draft, needsFreshSignIn: !fresh }
-            : undefined,
-        );
-      }}
-      onSubmit={(draft) => {
-        if (fresh) create(draft);
-        else
-          setDialog({
-            kind: "fresh",
-            draft,
-            needsSecondStep:
-              committedSecondStep ?? state !== "fresh-sign-in-no-code",
-          });
-      }}
-      onFreshSignIn={(draft, code) => {
-        if (activeDialog?.kind !== "fresh" && activeDialog?.kind !== "verify")
-          return;
-        if (!tokenDraftPolicy(draft, namespaces).allowed) {
-          setDialog({ kind: "create", draft, needsFreshSignIn: !fresh });
-          return;
-        }
-        if (
-          activeDialog.kind === "fresh" &&
-          "needsSecondStep" in activeDialog &&
-          activeDialog.needsSecondStep
-        ) {
-          setDialog({ kind: "verify", draft, codeRule: authenticatorCodeRule });
-          return;
-        }
-        if (activeDialog.kind === "verify" && code !== previewCode) {
-          setDialog({ ...activeDialog, error: wrongAuthenticator });
-          return;
-        }
-        setFresh(true);
-        create(draft);
-      }}
-      onEnd={(id, kind) => {
-        if (kind === "token") {
-          const token = tokens.find((item) => item.id === id);
-          if (session && signedIn)
-            session.account.updateCredentials(signedIn, (list) =>
-              list.filter(({ record }) => record.id !== id),
+    >
+      {(compact, guard) => (
+        <TokensView
+          compact={compact}
+          guardChange={guard}
+          frame={mountedFrame}
+          state={sideState}
+          onRetry={restore}
+          onBack={restore}
+          tokens={tokens}
+          terminals={terminals}
+          namespaces={namespaces}
+          selectedId={selectedId}
+          dialog={activeDialog}
+          reference={{
+            href: accountLinks.tokenReference,
+            actorExample: `${frame.viewer.name} via token weekly-report`,
+          }}
+          search={
+            state === "worst-case" || state === "no-match"
+              ? { query, onChange: setQuery }
+              : undefined
+          }
+          feedback={feedback}
+          onSelect={setSelectedId}
+          onOpen={(kind) => {
+            setDialog(
+              kind === "create"
+                ? {
+                    kind,
+                    draft: {
+                      ...tokenDraftFor(state),
+                      ...(signedIn && {
+                        namespace:
+                          namespaces.find(
+                            ({ id }) => id === frame.settingsNamespace?.slug,
+                          )?.id ??
+                          namespaces[0]?.id ??
+                          signedIn.personal,
+                      }),
+                      name: "",
+                    },
+                    needsFreshSignIn: !fresh,
+                  }
+                : { kind },
             );
-          else setTokens((list) => list.filter((item) => item.id !== id));
-          setFeedback(`${token?.name ?? id} revoked.`);
-        } else {
-          const terminal = terminals.find((item) => item.id === id);
-          if (session && signedIn)
-            session.account.updateCredentials(signedIn, (list) =>
-              list.filter(({ record }) => record.id !== id),
+          }}
+          onClose={() => {
+            setDialog(
+              dialog?.kind === "fresh" || dialog?.kind === "verify"
+                ? {
+                    kind: "create",
+                    draft: dialog.draft,
+                    needsFreshSignIn: !fresh,
+                  }
+                : undefined,
             );
-          else setTerminals((list) => list.filter((item) => item.id !== id));
-          setFeedback(`${terminal?.name ?? id} signed out.`);
-        }
-        setSelectedId(undefined);
-        setDialog(undefined);
-      }}
-      onDismissSecret={(id) => {
-        if (dialog?.kind === "receipt" && dialog.secret.id === id)
-          setDialog(undefined);
-      }}
-    />
+          }}
+          onSubmit={(draft) => {
+            if (fresh) create(draft);
+            else
+              setDialog({
+                kind: "fresh",
+                draft,
+                needsSecondStep:
+                  committedSecondStep ?? state !== "fresh-sign-in-no-code",
+              });
+          }}
+          onFreshSignIn={(draft, code) => {
+            if (
+              activeDialog?.kind !== "fresh" &&
+              activeDialog?.kind !== "verify"
+            )
+              return;
+            if (!tokenDraftPolicy(draft, namespaces).allowed) {
+              setDialog({ kind: "create", draft, needsFreshSignIn: !fresh });
+              return;
+            }
+            if (
+              activeDialog.kind === "fresh" &&
+              "needsSecondStep" in activeDialog &&
+              activeDialog.needsSecondStep
+            ) {
+              setDialog({
+                kind: "verify",
+                draft,
+                codeRule: authenticatorCodeRule,
+              });
+              return;
+            }
+            if (activeDialog.kind === "verify" && code !== previewCode) {
+              setDialog({ ...activeDialog, error: wrongAuthenticator });
+              return;
+            }
+            setFresh(true);
+            create(draft);
+          }}
+          onEnd={(id, kind) => {
+            if (kind === "token") {
+              const token = tokens.find((item) => item.id === id);
+              if (session && signedIn)
+                session.account.updateCredentials(signedIn, (list) =>
+                  list.filter(({ record }) => record.id !== id),
+                );
+              else setTokens((list) => list.filter((item) => item.id !== id));
+              setFeedback(`${token?.name ?? id} revoked.`);
+            } else {
+              const terminal = terminals.find((item) => item.id === id);
+              if (session && signedIn)
+                session.account.updateCredentials(signedIn, (list) =>
+                  list.filter(({ record }) => record.id !== id),
+                );
+              else
+                setTerminals((list) => list.filter((item) => item.id !== id));
+              setFeedback(`${terminal?.name ?? id} signed out.`);
+            }
+            setSelectedId(undefined);
+            setDialog(undefined);
+          }}
+          onDismissSecret={(id) => {
+            if (dialog?.kind === "receipt" && dialog.secret.id === id)
+              setDialog(undefined);
+          }}
+        />
+      )}
+    </SettingsStorySection>
   );
 }

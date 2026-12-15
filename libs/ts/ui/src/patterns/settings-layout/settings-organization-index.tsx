@@ -14,6 +14,7 @@ export type SettingsIndexSection = {
 
 export type SettingsOrganizationIndexProps = {
   label: string;
+  current?: string;
   /** Readable sections in the computer's order, server entries included. */
   sections: readonly SettingsIndexSection[];
   /** "Requests waiting on you", where the Inbox is released. */
@@ -27,6 +28,7 @@ const computerOnlyFormat = new Intl.ListFormat("en", { type: "conjunction" });
 
 export function SettingsOrganizationIndex({
   label,
+  current,
   sections,
   requests,
   computerOnly,
@@ -44,6 +46,7 @@ export function SettingsOrganizationIndex({
                 <Link
                   className={styles.indexRow}
                   href={href}
+                  aria-current={id === current ? "page" : undefined}
                   onClick={(event) => onFollow?.(event, href)}
                 >
                   <Icon icon={icon} />

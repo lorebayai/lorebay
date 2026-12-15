@@ -7,7 +7,10 @@ object, whose type `@lorebay/web` exports. OSS hosts pass `ossSession` and
 `ossAuth` from `@lorebay/web/server`.
 
 Host pages call `gate(id)` before reading data and render `LinkNoticeView` for a
-notice answer. After a successful shell read, render `DrawnNamespace` from
+notice answer. Settings hosts re-export the `settings` and `namespace-settings`
+layouts and wrap each section, including notices, in `SettingsSection` from
+`@lorebay/web/shell`; section views receive its `compact` flag. Pass each
+route’s own ID to `gate`. After a successful shell read, render `DrawnNamespace` from
 `@lorebay/web/server` with the resolved namespace ID and request address.
 Page metadata joins shared matching, navigation, named search and refresh hints;
 handlers stay outside the page table. `HostContext.surfaces` retains every

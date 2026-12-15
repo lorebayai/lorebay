@@ -1,3 +1,8 @@
+import { useMedia } from "@lorebay/ui/goal-live-road";
+import { settingsCompactViewport } from "../shell/settings-frame";
+import { profileInitial } from "../views/account/accounts/profile/model";
+import { digestTime } from "../views/catch-up/notifications/notification-settings/model";
+import { SettingsStorySection } from "./settings";
 import { world } from "@lorebay/ui/story-data";
 import { requestAddress } from "@lorebay/ui/widget-content";
 import type { NavEntry } from "../slots";
@@ -239,6 +244,8 @@ export function ProfileStory({
   reviewPhoneDeletion?: boolean;
   reviewPhoneSignIn?: boolean;
 }) {
+  const storyCompact = useMedia(settingsCompactViewport);
+
   const { navigate, destination, onBack, scope, openRecord, recordPage } =
     useSettingsStoryNavigation(released);
   const freshRequired =
@@ -477,6 +484,7 @@ export function ProfileStory({
   if (scenario === "deleted")
     return (
       <ProfileView
+        compact={storyCompact}
         state="deleted"
         frame={mountedFrame}
         webBase={sampleBases.web}
@@ -490,6 +498,7 @@ export function ProfileStory({
   if (pendingAction)
     return (
       <ProfileView
+        compact={storyCompact}
         state="fresh-sign-in"
         account={account}
         deletion={pendingAction}
@@ -522,29 +531,67 @@ export function ProfileStory({
     );
   if (scenario === "loading")
     return (
-      <ProfileView
-        state="loading"
-        frame={mountedFrame}
-        webBase={sampleBases.web}
-      />
+      <SettingsStorySection
+        {...mountedFrame}
+        state={"loading"}
+        screen="profile"
+        title="Profile"
+        hideHeading={
+          !["ready", "offline-cached", "loading"].includes("loading")
+        }
+      >
+        {(compact) => (
+          <ProfileView
+            compact={compact}
+            state="loading"
+            frame={mountedFrame}
+            webBase={sampleBases.web}
+          />
+        )}
+      </SettingsStorySection>
     );
   if (scenario === "unknown" || scenario === "no-access")
     return (
-      <ProfileView
+      <SettingsStorySection
+        {...mountedFrame}
         state={scenario}
-        frame={mountedFrame}
-        webBase={sampleBases.web}
-        onBack={retry}
-      />
+        screen="profile"
+        title="Profile"
+        hideHeading={!["ready", "offline-cached", "loading"].includes(scenario)}
+      >
+        {(compact) => (
+          <ProfileView
+            compact={compact}
+            state={scenario}
+            frame={mountedFrame}
+            webBase={sampleBases.web}
+            onBack={retry}
+          />
+        )}
+      </SettingsStorySection>
     );
   if (scenario === "offline")
     return (
-      <ProfileView
-        state="offline"
-        frame={mountedFrame}
-        webBase={sampleBases.web}
+      <SettingsStorySection
+        {...mountedFrame}
+        state={"offline"}
+        screen="profile"
+        title="Profile"
         onRetry={retry}
-      />
+        hideHeading={
+          !["ready", "offline-cached", "loading"].includes("offline")
+        }
+      >
+        {(compact) => (
+          <ProfileView
+            compact={compact}
+            state="offline"
+            frame={mountedFrame}
+            webBase={sampleBases.web}
+            onRetry={retry}
+          />
+        )}
+      </SettingsStorySection>
     );
 
   if (scenario === "email-link" || scenario === "email-other-link") {
@@ -567,39 +614,62 @@ export function ProfileStory({
   }
 
   return (
-    <ProfileView
-      frame={{ ...mountedFrame, settingsNavItems }}
-      webBase={sampleBases.web}
+    <SettingsStorySection
+      {...{ ...mountedFrame, settingsNavItems }}
       state={scenario === "offline-cached" ? "offline-cached" : "ready"}
+      screen="profile"
+      title="Profile"
       initialIndex={scenario === "me-index" ? "me" : undefined}
-      account={account}
-      emailChange={emailChange}
-      panel={panel}
-      initialDraft={initialDraft}
-      save={save}
-      timeZones={profileZones}
-      deviceZoneOffer={
-        scenario === "time-zone-offer" && !offered.has(offeredZone)
-          ? offeredZone
-          : undefined
-      }
-      onDismissZoneOffer={dismissZone}
-      onPanelChange={closeOrOpen}
-      onSaveField={commitField}
-      onSavePhoto={savePhoto}
-      exportHref={profileExportHref()}
-      deletionRefusal={
-        scenario === "only-owner"
-          ? "The server’s rule holds back account deletion."
-          : undefined
-      }
-      deletion={deletion}
-      deleting={deleting}
-      deleteError={deleteError}
-      onDelete={startDeletion}
-      reviewPhoneDeletion={reviewPhoneDeletion}
       onRetry={retry}
-    />
+      hideHeading={
+        !["ready", "offline-cached", "loading"].includes(
+          scenario === "offline-cached" ? "offline-cached" : "ready",
+        )
+      }
+      viewer={{
+        ...{ ...mountedFrame, settingsNavItems }.viewer,
+        name: account.name,
+        email: account.email,
+        initial: profileInitial(account.name),
+      }}
+    >
+      {(compact) => (
+        <ProfileView
+          compact={compact}
+          frame={{ ...mountedFrame, settingsNavItems }}
+          webBase={sampleBases.web}
+          state={scenario === "offline-cached" ? "offline-cached" : "ready"}
+
+          account={account}
+          emailChange={emailChange}
+          panel={panel}
+          initialDraft={initialDraft}
+          save={save}
+          timeZones={profileZones}
+          deviceZoneOffer={
+            scenario === "time-zone-offer" && !offered.has(offeredZone)
+              ? offeredZone
+              : undefined
+          }
+          onDismissZoneOffer={dismissZone}
+          onPanelChange={closeOrOpen}
+          onSaveField={commitField}
+          onSavePhoto={savePhoto}
+          exportHref={profileExportHref()}
+          deletionRefusal={
+            scenario === "only-owner"
+              ? "The server’s rule holds back account deletion."
+              : undefined
+          }
+          deletion={deletion}
+          deleting={deleting}
+          deleteError={deleteError}
+          onDelete={startDeletion}
+          reviewPhoneDeletion={reviewPhoneDeletion}
+          onRetry={retry}
+        />
+      )}
+    </SettingsStorySection>
   );
 }
 
@@ -698,22 +768,65 @@ export function NotificationSettingsStory({
     );
 
   if (state === "loading")
-    return <NotificationSettingsView frame={mountedFrame} state="loading" />;
+    return (
+      <SettingsStorySection
+        {...mountedFrame}
+        state={"loading"}
+        screen="notifications"
+        title="Notifications"
+        hideHeading={
+          !["ready", "offline-cached", "loading"].includes("loading")
+        }
+      >
+        {(compact) => (
+          <NotificationSettingsView
+            compact={compact}
+            frame={mountedFrame}
+            state="loading"
+          />
+        )}
+      </SettingsStorySection>
+    );
   if (state === "offline")
     return (
-      <NotificationSettingsView
-        frame={mountedFrame}
-        state="offline"
+      <SettingsStorySection
+        {...mountedFrame}
+        state={"offline"}
+        screen="notifications"
+        title="Notifications"
         onRetry={retry}
-      />
+        hideHeading={
+          !["ready", "offline-cached", "loading"].includes("offline")
+        }
+      >
+        {(compact) => (
+          <NotificationSettingsView
+            compact={compact}
+            frame={mountedFrame}
+            state="offline"
+            onRetry={retry}
+          />
+        )}
+      </SettingsStorySection>
     );
   if (state === "unknown" || state === "no-access")
     return (
-      <NotificationSettingsView
-        frame={mountedFrame}
+      <SettingsStorySection
+        {...mountedFrame}
         state={state}
-        onBack={retry}
-      />
+        screen="notifications"
+        title="Notifications"
+        hideHeading={!["ready", "offline-cached", "loading"].includes(state)}
+      >
+        {(compact) => (
+          <NotificationSettingsView
+            compact={compact}
+            frame={mountedFrame}
+            state={state}
+            onBack={retry}
+          />
+        )}
+      </SettingsStorySection>
     );
 
   const reader = scope?.signedIn;
@@ -753,30 +866,54 @@ export function NotificationSettingsStory({
         }
       : undefined;
   return (
-    <NotificationSettingsView
-      frame={mountedFrame}
+    <SettingsStorySection
+      {...mountedFrame}
       state={state === "offline-cached" ? "offline-cached" : "ready"}
-      accountId={scope?.readerId ?? world.me.person}
-      capabilities={{ notifier_channels: ["email"] }}
-      preferences={preferences}
-      example={currentPreview}
-      mutedItems={mutedItems}
-      canEdit={state !== "read-only"}
-      onPreferencesChange={(next, nextPreview) => {
-        setPreferences(next);
-        if (nextPreview) setPreview(nextPreview);
-      }}
-      onUnmute={(id) => {
-        setMutedItems((muted) => muted.filter((item) => item.id !== id));
-      }}
-      onRetry={retry}
-      preview={preview}
-      previewOpen={previewOpen}
-      onPreviewOpenChange={setPreviewOpen}
-      initialDisclosure={
-        state === "muted" || state === "always-sent" ? state : undefined
-      }
+      screen="notifications"
+      title="Notifications"
       initialIndex={state === "me-index" ? "me" : undefined}
-    />
+      onRetry={retry}
+      hideHeading={
+        !["ready", "offline-cached", "loading"].includes(
+          state === "offline-cached" ? "offline-cached" : "ready",
+        )
+      }
+      phoneNotificationsSummary={[
+        preferences.requestEmails ? "Waiting on you" : "Request emails off",
+        preferences.digest.enabled
+          ? (preferences.digest.frequency === "weekly" ? "weekly" : "daily") +
+            " digest at " +
+            digestTime(preferences.digest.time)
+          : "Digest off",
+      ].join(" · ")}
+    >
+      {(compact) => (
+        <NotificationSettingsView
+          compact={compact}
+          frame={mountedFrame}
+          state={state === "offline-cached" ? "offline-cached" : "ready"}
+          accountId={scope?.readerId ?? world.me.person}
+          capabilities={{ notifier_channels: ["email"] }}
+          preferences={preferences}
+          example={currentPreview}
+          mutedItems={mutedItems}
+          canEdit={state !== "read-only"}
+          onPreferencesChange={(next, nextPreview) => {
+            setPreferences(next);
+            if (nextPreview) setPreview(nextPreview);
+          }}
+          onUnmute={(id) => {
+            setMutedItems((muted) => muted.filter((item) => item.id !== id));
+          }}
+          onRetry={retry}
+          preview={preview}
+          previewOpen={previewOpen}
+          onPreviewOpenChange={setPreviewOpen}
+          initialDisclosure={
+            state === "muted" || state === "always-sent" ? state : undefined
+          }
+        />
+      )}
+    </SettingsStorySection>
   );
 }

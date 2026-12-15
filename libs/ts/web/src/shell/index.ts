@@ -26,3 +26,5 @@ export * from "./settings-frame";
 export * from "./settings-sheet";
 export * from "./shortcuts";
 export * from "./state-view";
+
+export { SettingsSection, type SettingsSectionProps } from "./settings-section";

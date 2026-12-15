@@ -1162,6 +1162,10 @@ that depends on a crate under `libs/rust/` can observe.
   whether the person is added or already in. A retry after a rollback calls
   it again; a replay does not. Its error fails the acceptance, and a Host
   that supplied the transaction must roll it back.
+- **Breaking:** Hosts re-export the personal and namespace Settings layouts
+  and compose sections with `SettingsSection`. Shared Settings views draw
+  section content only and require compact layout props; host navigation
+  supplies current section labels in the shared frame.
 - **Breaking:** `@lorebay/web` gates, matches and navigates host pages alongside
   shared pages, including named search, nav modes and declared live hints.
   Host context and endpoints retain host surface names; role choices honor

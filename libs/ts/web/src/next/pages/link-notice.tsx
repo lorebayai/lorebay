@@ -1,3 +1,6 @@
+import type { ReactNode } from "react";
+import { SettingsSection } from "../../shell/settings-section";
+import { settingsRouteScope } from "../../routes/settings";
 import { host } from "@host";
 import { readPageRoutes } from "../../server/page-routes";
 import { notFound, redirect } from "next/navigation";
@@ -379,6 +382,14 @@ export default async function LinkNoticePage() {
   const entry = pageRoute(match.id, readPageRoutes());
   if (!entry) notFound();
   const { frame, audience } = entry;
+  const wrap = (children: ReactNode) =>
+    settingsRouteScope(entry) ? (
+      <SettingsSection title={entry.searchName ?? "Settings"} unavailable>
+        {children}
+      </SettingsSection>
+    ) : (
+      children
+    );
   const full = new URL(
     parsed.pathname + parsed.search,
     new URL(host.bases.web).origin,
@@ -398,16 +409,16 @@ export default async function LinkNoticePage() {
     return { namespace, notice };
   });
   if (page.kind === "failed")
-    return (
+    return wrap(
       <AddressStateView
         state="error"
         outside={frame === "standalone" ? "standalone" : undefined}
         detail={page.detail}
         retryHref={full.href}
-      />
+      />,
     );
   const { namespace, notice } = page.value;
-  return (
+  return wrap(
     <>
       {namespace && <DrawnNamespace id={namespace.id} address={address} />}
       <LinkNoticeView
@@ -415,6 +426,6 @@ export default async function LinkNoticePage() {
         address={notice.address ?? full.href}
         {...(frame === "shell" ? { frame } : { frame, back: noticeWayBack() })}
       />
-    </>
+    </>,
   );
 }

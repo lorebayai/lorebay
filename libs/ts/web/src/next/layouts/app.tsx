@@ -2,7 +2,8 @@ import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
 
-import { isRouteId, matchRoute } from "../../routes";
+import { isRouteId, matchRoute, pageRoute } from "../../routes";
+import { settingsRouteScope } from "../../routes/settings";
 import { readPageRoutes } from "../../server/page-routes";
 import {
   readInboxDocumentRestriction,
@@ -18,6 +19,7 @@ import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
   requireViewer,
+  getViewer,
 } from "../../server/session";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { saveSingleKeyShortcutsAction, signOutAction } from "../actions/shell";
@@ -95,7 +97,11 @@ async function readAppFrame(
   restriction: InboxDocumentRestriction | undefined,
   hostPage?: string,
 ) {
-  if (hostPage) {
+  if (
+    hostPage &&
+    (!settingsRouteScope(pageRoute(hostPage, readPageRoutes())) ||
+      !(await getViewer()))
+  ) {
     const access = await gate(hostPage);
     if (access.kind === "open" && !access.viewer) return { outside: true };
   }

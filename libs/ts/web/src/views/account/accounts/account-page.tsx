@@ -7,18 +7,11 @@ import {
   basedRouteHref,
 } from "../../../shell/route-navigation";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
-import {
-  CachedAccountContext,
-  CachedAccountNotice,
-} from "../../../shell/cached-account";
-import {
-  SettingsFrame,
-  type SettingsFrameData,
-} from "../../../shell/settings-frame";
+import { CachedAccountNotice } from "../../../shell/cached-account";
+import { type SettingsFrameData } from "../../../shell/settings-frame";
 import { Card } from "@lorebay/ui/card";
 import { Skeleton } from "@lorebay/ui/skeleton";
-import { KeyRound } from "lucide-react";
-import { useContext, useRef, type ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import styles from "./account-page.module.css";
 
 const titles = {
@@ -28,12 +21,14 @@ const titles = {
 };
 
 type AccountScreen = keyof typeof titles;
-type GuardChange = <Args extends unknown[]>(
+export type GuardChange = <Args extends unknown[]>(
   change: (...args: Args) => void,
 ) => (...args: Args) => void;
 
 export type AccountPageProps = {
   frame: SettingsFrameData;
+  compact: boolean;
+  guardChange: GuardChange;
   state?:
     "ready" | "loading" | "offline" | "offline-empty" | "unknown" | "no-access";
   onRetry: () => void;
@@ -95,7 +90,8 @@ function AccountSkeleton({
 }
 
 export function AccountPage({
-  frame,
+  compact,
+  guardChange,
   screen,
   state = "ready",
   onRetry,
@@ -109,68 +105,27 @@ export function AccountPage({
     guardChange: GuardChange,
   ) => ReactNode;
 }) {
-  const unavailable = state === "unknown" || state === "no-access";
   const offline = state === "offline";
-  const notice = useRef<HTMLDivElement>(null);
-  const { appearance } = frame;
-  const guardChange: GuardChange =
-    (change) =>
-    (...args) => {
-      if (offline) notice.current?.focus();
-      else change(...args);
-    };
+
+  if (state === "unknown" || state === "no-access")
+    return (
+      <AddressStateView
+        state={state}
+        phone={compact}
+        onBack={onBack}
+        backLabel={`Back to ${titles[screen]}`}
+      />
+    );
+  if (state === "offline-empty")
+    return (
+      <AddressStateView state="offline" phone={compact} onRetry={onRetry} />
+    );
+  if (state === "loading")
+    return <AccountSkeleton screen={screen} compact={compact} />;
   return (
-    <CachedAccountContext value={{ offline, notice }}>
-      <SettingsFrame
-        {...frame}
-        appearance={
-          appearance && {
-            ...appearance,
-            onValueChange: guardChange(appearance.onValueChange),
-          }
-        }
-        screen={screen}
-        title={titles[screen]}
-        unavailable={unavailable}
-        hideHeading={state === "offline-empty"}
-        handoff={
-          screen === "tokens" && (state === "ready" || offline)
-            ? {
-                icon: KeyRound,
-                message: "Open Tokens in Settings on a computer.",
-                offline: offline ? { onRetry } : undefined,
-              }
-            : undefined
-        }
-      >
-        {({ compact }) => {
-          if (state === "unknown" || state === "no-access")
-            return (
-              <AddressStateView
-                state={state}
-                phone={compact}
-                onBack={onBack}
-                backLabel={`Back to ${titles[screen]}`}
-              />
-            );
-          if (state === "offline-empty")
-            return (
-              <AddressStateView
-                state="offline"
-                phone={compact}
-                onRetry={onRetry}
-              />
-            );
-          if (state === "loading")
-            return <AccountSkeleton screen={screen} compact={compact} />;
-          return (
-            <div className={styles.content}>
-              {offline && <CachedAccountNotice onRetry={onRetry} />}
-              {children(compact, offline, guardChange)}
-            </div>
-          );
-        }}
-      </SettingsFrame>
-    </CachedAccountContext>
+    <div className={styles.content}>
+      {offline && <CachedAccountNotice onRetry={onRetry} />}
+      {children(compact, offline, guardChange)}
+    </div>
   );
 }

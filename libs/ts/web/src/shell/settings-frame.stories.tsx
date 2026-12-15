@@ -2,6 +2,7 @@ import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ProfileStory } from "../sample/me-page";
 import { settingsStoryFrame } from "../sample/settings";
+import { AddressStateView } from "./not-found/address-state-view";
 import { SettingsFrame } from "./settings-frame";
 
 const meta = {
@@ -43,11 +44,15 @@ function SectionsStory({
   identity,
   entries,
   index,
+  current = false,
+  empty = false,
 }: {
   kind: "person" | "org" | "personal";
   identity: { name: string; initial: string };
   entries: readonly string[];
   index?: boolean;
+  current?: boolean;
+  empty?: boolean;
 }) {
   const frame = settingsStoryFrame(undefined, {
     singleKeyShortcuts: true,
@@ -85,10 +90,25 @@ function SectionsStory({
         label,
         href: "#settingsNavItems",
       }))}
-      screen={person ? "profile" : "members"}
+      released={
+        empty
+          ? new Set(["web", "web_api", "namespace_settings"])
+          : frame.released
+      }
+      screen={
+        current
+          ? `host:${entries[0] ?? ""}`
+          : empty
+            ? undefined
+            : person
+              ? "profile"
+              : "members"
+      }
       composition={person ? "shell" : "organization"}
-      title={title}
-      initialIndex={index ? "namespace" : undefined}
+      title={
+        current ? (entries[0] ?? title) : empty ? "Unlisted section" : title
+      }
+      initialIndex={index ? (person ? "me" : "namespace") : undefined}
     >
       <p>The section's own page.</p>
     </SettingsFrame>
@@ -136,4 +156,67 @@ export const LongPersonName: Story = {
       entries={manyEntries}
     />
   ),
+};
+
+const hostSection = {
+  kind: "person",
+  identity: world.me,
+  entries: ["Host section"],
+  current: true,
+} as const;
+export const HostSection: Story = {
+  render: () => <SectionsStory {...hostSection} />,
+};
+export const HostSectionPhone: Story = {
+  name: "Host section on a phone",
+  render: () => <SectionsStory {...hostSection} index />,
+  globals: phone,
+};
+export const NamespaceHostSection: Story = {
+  render: () => (
+    <SectionsStory {...hostSection} kind="org" identity={world.org} />
+  ),
+};
+export const NamespaceHostSectionPhone: Story = {
+  name: "Namespace host section on a phone",
+  render: () => (
+    <SectionsStory {...hostSection} kind="org" identity={world.org} index />
+  ),
+  globals: phone,
+};
+export const EmptyFill: Story = {
+  render: () => (
+    <SectionsStory kind="org" identity={world.org} entries={[]} empty />
+  ),
+};
+export const EmptyFillPhone: Story = {
+  name: "Empty fill on a phone",
+  render: () => (
+    <SectionsStory kind="org" identity={world.org} entries={[]} empty />
+  ),
+  globals: phone,
+};
+function FailureStory() {
+  const frame = settingsStoryFrame(undefined, {
+    singleKeyShortcuts: false,
+    onSingleKeyShortcutsChange: () => undefined,
+    onNavigate: () => undefined,
+  });
+  return (
+    <SettingsFrame {...frame} title="Settings" unavailable>
+      {({ compact }) => (
+        <AddressStateView
+          state="error"
+          phone={compact}
+          retryHref="/settings/profile"
+        />
+      )}
+    </SettingsFrame>
+  );
+}
+export const ReadFailure: Story = { render: () => <FailureStory /> };
+export const ReadFailurePhone: Story = {
+  name: "Read failure on a phone",
+  render: () => <FailureStory />,
+  globals: phone,
 };

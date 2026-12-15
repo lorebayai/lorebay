@@ -145,6 +145,7 @@ export type UserMenuMeProps = UserMenuMePropsBase &
     | {
         appearance?: never;
         settingsIndex: {
+          current?: string;
           profileLabel: string;
           profileHref: string;
           appearanceHref?: string;
@@ -628,6 +629,7 @@ export function UserMenuMe({
           ({ id, label, icon, href, summary, disabled }) =>
             href && (
               <SidebarItem
+                current={id !== undefined && id === settingsIndex.current}
                 key={id ?? href}
                 icon={icon}
                 href={disabled ? undefined : href}

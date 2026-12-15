@@ -20,6 +20,9 @@ import {
   pageNavigation,
   pageSearchTargets,
 } from "../../routes/page-navigation";
+import { FrameContext } from "../../shell/frame-context";
+import { settingsRouteScope } from "../../routes/settings";
+import type { AppFrameProps } from "../../shell/app-frame";
 import { PageRoutesContext } from "../../shell/page-routes";
 import { useLiveStream } from "../../live/live-stream";
 import {
@@ -155,12 +158,10 @@ export default function FrameRoute({
   const remainingBasePath = hasBasePath(basePath)
     ? removeBasePath(basePath).replace(/\/+$/u, "")
     : basePath;
-  const match = matchRoute(
-    withinBasePath(pathname, remainingBasePath)
-      ? pathname.slice(remainingBasePath.length) || "/"
-      : pathname,
-    pages,
-  );
+  const path = withinBasePath(pathname, remainingBasePath)
+    ? pathname.slice(remainingBasePath.length) || "/"
+    : pathname;
+  const match = matchRoute(path, pages);
   const entry = match ? pageRoute(match.id, pages) : undefined;
   const spaceAddress =
     match?.params.space &&
@@ -451,80 +452,72 @@ export default function FrameRoute({
     frame.hostPages.length && isReleased("search_by_name", frame.released)
       ? pageSearchTargets(base, pages, navigation, params)
       : undefined;
+  const frameProps: Omit<AppFrameProps, "children"> = {
+    ...frame,
+    area: pageArea(match?.id, match?.params.namespace !== undefined, entry),
+    spaceId,
+    section: match && isRouteId(match.id) ? spaceSections[match.id] : undefined,
+    pageNav,
+    spacePageHrefs,
+    pageRoutes: pages,
+    filteredPageSearch: targets !== undefined && targets.length > 0,
+    searchGroups: targets
+      ? [{ id: "pages", label: "Pages", items: targets }]
+      : undefined,
+    onSearchSelect: targets
+      ? (item) => {
+          const target = targets.find((target) => target.id === item.id);
+          if (target) follow(target.href);
+        }
+      : undefined,
+    counts,
+    spaces: frame.spaces.map((space) => ({
+      ...space,
+      waiting: counts.spaces[space.id] ?? 0,
+      changed: space.changed || currentChanges?.spaces.has(space.id) === true,
+    })),
+    rail,
+    singleKeyShortcuts,
+    singleKeyShortcutsRefused,
+    onSingleKeyShortcutsChange: (on) => {
+      setSingleKeyShortcutsRefused(false);
+      startTransition(async () => {
+        showSingleKeyShortcuts(on);
+        const result = await saveShortcuts(on).catch((): ActionResult => ({
+          ok: false,
+          code: "unavailable",
+        }));
+        if (!result.ok) setSingleKeyShortcutsRefused(true);
+      });
+    },
+    hideDesktopHeader: true,
+    onNavigate: follow,
+    onSignOut: () => {
+      if (signingOut.current) return;
+      signingOut.current = true;
+      startTransition(async () => {
+        await pendingPost.current;
+        await signOut();
+      });
+    },
+  };
+  const scope = settingsRouteScope(entry);
+  const content = (
+    <>
+      <FrameSpaceScope.Provider value={currentSpace}>
+        {children}
+      </FrameSpaceScope.Provider>
+      <noscript>
+        <SignOutForm action={signOut} />
+      </noscript>
+    </>
+  );
   const shell = (
     <CurrentNamespace.Provider value={draw}>
       <FrameWebBase.Provider value={base}>
-        <AppFrame
-          {...frame}
-          area={pageArea(
-            match?.id,
-            match?.params.namespace !== undefined,
-            entry,
-          )}
-          spaceId={spaceId}
-          section={
-            match && isRouteId(match.id) ? spaceSections[match.id] : undefined
-          }
-          pageNav={pageNav}
-          spacePageHrefs={spacePageHrefs}
-          pageRoutes={pages}
-          filteredPageSearch={targets !== undefined && targets.length > 0}
-          searchGroups={
-            targets
-              ? [{ id: "pages", label: "Pages", items: targets }]
-              : undefined
-          }
-          onSearchSelect={
-            targets
-              ? (item) => {
-                  const target = targets.find(
-                    (target) => target.id === item.id,
-                  );
-                  if (target) follow(target.href);
-                }
-              : undefined
-          }
-          counts={counts}
-          spaces={frame.spaces.map((space: FrameData["spaces"][number]) => ({
-            ...space,
-            waiting: counts.spaces[space.id] ?? 0,
-            changed:
-              space.changed || currentChanges?.spaces.has(space.id) === true,
-          }))}
-          rail={rail}
-          singleKeyShortcuts={singleKeyShortcuts}
-          singleKeyShortcutsRefused={singleKeyShortcutsRefused}
-          onSingleKeyShortcutsChange={(on: boolean) => {
-            setSingleKeyShortcutsRefused(false);
-            startTransition(async () => {
-              showSingleKeyShortcuts(on);
-              const result = await saveShortcuts(on).catch(
-                (): ActionResult => ({
-                  ok: false,
-                  code: "unavailable",
-                }),
-              );
-              if (!result.ok) setSingleKeyShortcutsRefused(true);
-            });
-          }}
-          hideDesktopHeader
-          onNavigate={follow}
-          onSignOut={() => {
-            if (signingOut.current) return;
-            signingOut.current = true;
-            startTransition(async () => {
-              await pendingPost.current;
-              await signOut();
-            });
-          }}
-        >
-          <FrameSpaceScope.Provider value={currentSpace}>
-            {children}
-          </FrameSpaceScope.Provider>
-          <noscript>
-            <SignOutForm action={signOut} />
-          </noscript>
-        </AppFrame>
+        <FrameContext value={{ frame: frameProps, path, scope }}>
+          {scope ? content : <AppFrame {...frameProps}>{content}</AppFrame>}
+        </FrameContext>
       </FrameWebBase.Provider>
     </CurrentNamespace.Provider>
   );

@@ -648,6 +648,11 @@
   text-decoration: none;
 }
 
+.indexRow.indexRow[aria-current="page"] {
+  background: var(--nav-item-current-background-color);
+  color: var(--nav-item-current-text-color);
+}
+
 .indexRow.indexRow:hover {
   background: var(--color-surface-hover);
 }

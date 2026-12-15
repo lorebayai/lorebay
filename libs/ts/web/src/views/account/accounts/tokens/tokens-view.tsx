@@ -117,6 +117,8 @@ function RecordList({
 }
 
 export function TokensView({
+  compact,
+  guardChange,
   frame,
   state,
   onRetry,
@@ -125,6 +127,8 @@ export function TokensView({
 }: TokensViewProps) {
   return (
     <AccountPage
+      compact={compact}
+      guardChange={guardChange}
       frame={frame}
       state={state}
       onRetry={onRetry}
@@ -167,7 +171,10 @@ function DesktopTokens({
   onFreshSignIn,
   onEnd,
   onDismissSecret,
-}: Omit<TokensViewProps, "state" | "onRetry" | "onBack"> & {
+}: Omit<
+  TokensViewProps,
+  "state" | "onRetry" | "onBack" | "compact" | "guardChange"
+> & {
   offline: boolean;
 }) {
   const paneTitle = useId();

@@ -112,7 +112,7 @@ type ProfileState =
 export type ProfileViewProps = ProfileState & {
   frame: SettingsFrameData;
   webBase: string;
-  initialIndex?: "me";
+  compact: boolean;
 };
 
 export const profileFields = {

@@ -75,13 +75,13 @@ export function currentSettingsNamespace({
 }
 
 type SettingsIndex = "me" | "namespace";
-type SettingsScreen = SettingsNavSection;
+type SettingsScreen = SettingsNavSection | `host:${string}`;
 
 export const settingsCompactViewport =
   "(width <= 640px), (width < 1024px) and (height <= 500px), (width <= 1024px) and (height <= 480px)";
 
 export type SettingsFrameProps = SettingsFrameData & {
-  screen: SettingsScreen;
+  screen?: SettingsScreen;
   composition?: "shell" | "organization";
   title: string;
   headerAction?: ReactNode | ((viewport: { compact: boolean }) => ReactNode);
@@ -269,6 +269,11 @@ export function SettingsFrame({
     );
   }
 
+  const hasSidebar =
+    (inNamespace ? visibleNamespace : visiblePersonal).length > 0 ||
+    (settingsNavItems?.length ?? 0) > 0 ||
+    externals.length > 0;
+
   function settingsNav() {
     return (
       <SettingsNav
@@ -366,7 +371,7 @@ export function SettingsFrame({
         scrollDesktopNavigation
         accountLinks={{ personal }}
         settingsNavigation={{
-          sidebar: unavailable ? undefined : settingsNav(),
+          sidebar: unavailable || !hasSidebar ? undefined : settingsNav(),
           current: unavailable ? false : "me",
           onOpenMe: (invoker) => {
             openIndex("me", invoker);
@@ -413,6 +418,7 @@ export function SettingsFrame({
                   {inlineIndex ? (
                     <SettingsOrganizationIndex
                       label={namespaceSettingsLabel}
+                      current={screen}
                       sections={indexSections}
                       requests={
                         personal.inbox
@@ -472,6 +478,7 @@ export function SettingsFrame({
                     email={viewer.email}
                     labels={meLabels}
                     settingsIndex={{
+                      current: screen,
                       profileLabel: "Profile",
                       profileHref: personal.profile ?? "",
                       appearanceHref: personal.appearance,
