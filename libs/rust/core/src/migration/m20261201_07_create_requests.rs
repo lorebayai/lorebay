@@ -373,6 +373,7 @@ fn knowledge_version() -> TableCreateStatement {
         .col(text(SpaceKnowledgeVersion::Kind))
         .col(text_null(SpaceKnowledgeVersion::Content))
         .col(text_null(SpaceKnowledgeVersion::Summary))
+        .col(boolean(SpaceKnowledgeVersion::Rule).default(false))
         .col(uuid(SpaceKnowledgeVersion::AppliedBy))
         .col(uuid_null(SpaceKnowledgeVersion::PersonRequestId))
         .col(timestamp_with_time_zone(SpaceKnowledgeVersion::CreatedAt))

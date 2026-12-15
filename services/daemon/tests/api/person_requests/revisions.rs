@@ -1,3 +1,5 @@
+use crate::knowledge::helpers::mark;
+
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -213,7 +215,43 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
             "Reconciled"
         );
     }
+
+    refuse_marked_proposals(&server, &person).await;
     server.stop().await;
+}
+
+async fn refuse_marked_proposals(server: &Server, person: &Value) {
+    for action in ["change", "delete"] {
+        let mut input = json!({"action":action,"target_key":knowledge_key(1)});
+        if action == "change" {
+            input["content"] = json!("Forbidden");
+        }
+        let proposed = submit(server, person, input).await;
+        let path = format!("{}/{}", knowledge_path(), knowledge_key(1));
+        let marked = mark(server, person, &path, true).await;
+        let before = entry(server, person, &knowledge_key(1)).await;
+        let proposal_id = proposed["proposals"][0]["id"].as_str().unwrap();
+        assert_problem(
+            request(
+                server,
+                person,
+                Method::POST,
+                &format!("{}/proposals/{proposal_id}/approve", knowledge_path()),
+                json!({"revision":1}),
+            )
+            .await,
+            StatusCode::CONFLICT,
+            "knowledge.rule_approval_required",
+        )
+        .await;
+        assert_eq!(entry(server, person, &knowledge_key(1)).await, before);
+        assert_eq!(
+            read(server, person, proposed["key"].as_str().unwrap()).await["proposals"][0]["status"],
+            "pending"
+        );
+        assert_eq!(before["version"], marked["version"]);
+        mark(server, person, &path, false).await;
+    }
 }
 
 #[tokio::test]
@@ -372,6 +410,7 @@ async fn direct_knowledge_writes_refuse_prior_version_and_apply_nothing() {
         ),
         (Method::DELETE, "?version=1", Value::Null),
         (Method::POST, "/restore", json!({"from":1,"version":1})),
+        (Method::POST, "/rule", json!({"version":1,"rule":true})),
     ] {
         assert_problem(
             request(&server, &person, method, &format!("{path}{suffix}"), body).await,

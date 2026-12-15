@@ -22,6 +22,9 @@ use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
+pub(crate) use rules::{__path_rule, rule};
+mod rules;
+
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::keyed_write;
@@ -133,6 +136,9 @@ pub(crate) struct KnowledgeListItemResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeEntryResponse {
+    rule: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule_notice: Option<String>,
     id: String,
     key: String,
     path: String,
@@ -155,6 +161,7 @@ pub(crate) struct KnowledgeEntryResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeVersionResponse {
+    rule: bool,
     version: i64,
     kind: ApiKnowledgeVersionKind,
     applied_by: String,
@@ -211,6 +218,8 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
 
     fn try_from(entry: KnowledgeEntry) -> Result<Self, Self::Error> {
         Ok(Self::builder()
+            .rule(entry.rule)
+            .rule_notice(entry.rule_notice)
             .id(entry.id)
             .key(entry.key)
             .path(entry.path)
@@ -234,6 +243,7 @@ impl TryFrom<KnowledgeVersion> for KnowledgeVersionResponse {
 
     fn try_from(version: KnowledgeVersion) -> Result<Self, Self::Error> {
         Ok(Self::builder()
+            .rule(version.rule)
             .version(version.version)
             .kind(version.kind)
             .applied_by(version.applied_by)
@@ -439,7 +449,7 @@ pub(crate) async fn read<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.rules_limit_reached; knowledge.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -651,7 +661,7 @@ pub(crate) async fn history<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.rules_limit_reached; knowledge.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -847,6 +857,7 @@ enum EntryOperation {
     History,
     Move,
     Restore,
+    Rule,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -857,6 +868,7 @@ enum EntryAction {
     Read,
     Remove,
     Restore,
+    Rule,
 }
 
 impl EntryOperation {
@@ -864,7 +876,7 @@ impl EntryOperation {
         match self {
             Self::Entry => "GET, HEAD, PATCH, DELETE",
             Self::History => "GET, HEAD",
-            Self::Move | Self::Restore => "POST",
+            Self::Move | Self::Restore | Self::Rule => "POST",
         }
     }
 }
@@ -883,6 +895,7 @@ impl EntryAction {
             (EntryOperation::History, Method::GET) => Some(Self::History),
             (EntryOperation::Move, Method::POST) => Some(Self::Move),
             (EntryOperation::Restore, Method::POST) => Some(Self::Restore),
+            (EntryOperation::Rule, Method::POST) => Some(Self::Rule),
             _ => None,
         }
     }
@@ -898,6 +911,7 @@ enum PreparedInput {
     Read(ApiQuery<ReadQuery>),
     Remove(ApiQuery<RemoveQuery>),
     Restore(ApiJson<RestoreRequest>),
+    Rule(ApiJson<rules::RuleRequest>),
 }
 
 fn suffix_pair(entry: &str) -> Option<(&str, EntryOperation)> {
@@ -907,6 +921,7 @@ fn suffix_pair(entry: &str) -> Option<(&str, EntryOperation)> {
             "history" => Some((prefix, EntryOperation::History)),
             "restore" => Some((prefix, EntryOperation::Restore)),
             "move" => Some((prefix, EntryOperation::Move)),
+            "rule" => Some((prefix, EntryOperation::Rule)),
             _ => None,
         })
 }
@@ -921,6 +936,7 @@ fn call_operation(action: EntryAction, has_version: bool) -> CallOperation {
         }
         EntryAction::Remove => CallOperation::Write(WriteOperation::DeleteKnowledgeEntry),
         EntryAction::Restore => CallOperation::Write(WriteOperation::RollBackKnowledgeEntry),
+        EntryAction::Rule => CallOperation::Write(WriteOperation::RuleKnowledge),
     }
 }
 
@@ -970,6 +986,10 @@ async fn prepare_input<S: WebApiState>(
         )),
         EntryAction::Restore => Ok((
             PreparedInput::Restore(ApiJson::from_request(request, state).await?),
+            false,
+        )),
+        EntryAction::Rule => Ok((
+            PreparedInput::Rule(ApiJson::from_request(request, state).await?),
             false,
         )),
         EntryAction::History => Err(ApiProblem::not_found()),
@@ -1059,6 +1079,11 @@ async fn execute_operation<S: WebApiState>(
         }
         (EntryAction::Restore, PreparedInput::Restore(body)) => {
             Ok(restore(state_extract, caller, path, key, body)
+                .await?
+                .into_response())
+        }
+        (EntryAction::Rule, PreparedInput::Rule(body)) => {
+            Ok(rule(state_extract, caller, path, body)
                 .await?
                 .into_response())
         }

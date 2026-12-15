@@ -1198,6 +1198,7 @@ pub enum WriteOperation {
     RevisePersonRequest,
     RollBackKnowledgeEntry,
     RotateJoinCode,
+    RuleKnowledge,
     StartTask,
     SubmitPersonRequest,
     WithdrawPersonRequest,

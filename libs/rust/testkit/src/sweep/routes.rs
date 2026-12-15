@@ -147,6 +147,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/rule",
+    ),
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/members"),
     (
         "POST",
@@ -319,6 +323,8 @@ pub async fn namespace_routes(
                 && (template.ends_with("/ok") || template.ends_with("/decline"))
             {
                 request.json(&json!({"space":target.space["id"]}))
+            } else if template.ends_with("/rule") {
+                request.json(&json!({"version":1,"rule":true}))
             } else if matches!(method, Method::POST | Method::PATCH | Method::PUT) {
                 request.json(&json!({}))
             } else {

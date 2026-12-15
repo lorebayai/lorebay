@@ -216,6 +216,7 @@ macro_rules! isolation_sweep {
             RevisePersonRequest => $crate::IsolationWriteDriver::Tool("revise_request"),
             RollBackKnowledgeEntry => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore"),
             RotateJoinCode => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
+            RuleKnowledge => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/rule"),
             StartTask => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/tasks"),
             SubmitPersonRequest => $crate::IsolationWriteDriver::Tool("create_request"),
             WithdrawRequest => $crate::IsolationWriteDriver::Tool("withdraw_request"),

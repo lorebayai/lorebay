@@ -28,6 +28,10 @@ pub enum KnowledgeError {
     NameTaken { deleted: bool },
     #[error("Knowledge entry not found")]
     NotFound,
+    #[error("The change to {path} isn't approved. A Rule change needs proven approval.")]
+    RuleApprovalRequired { path: String },
+    #[error("This Rule needs {needed}% of the Rules limit; {left}% is left.")]
+    RulesLimitReached { needed: u64, left: u64 },
     #[error("Knowledge version changed; read the latest entry before writing again")]
     VersionChanged,
     #[error("Knowledge version not found")]
@@ -46,6 +50,8 @@ impl KnowledgeError {
             }
             Self::NameTaken { .. } => "knowledge.name_taken",
             Self::NotFound => "knowledge.not_found",
+            Self::RuleApprovalRequired { .. } => "knowledge.rule_approval_required",
+            Self::RulesLimitReached { .. } => "knowledge.rules_limit_reached",
             Self::VersionChanged => "knowledge.version_changed",
             Self::VersionNotFound => "knowledge.version_not_found",
         }

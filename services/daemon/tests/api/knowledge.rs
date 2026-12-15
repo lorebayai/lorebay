@@ -3,10 +3,12 @@ use crate::idempotency;
 use crate::tasks::helpers as task_helpers;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use tokio::time::{Duration, sleep, timeout};
 
 use api_helpers::{
-    Server, assert_problem, authorize_for, create_space, knowledge_key, list, list_page,
-    list_response, login, namespace_path, namespace_space_path, request, two_people, walk,
+    Server, TEST_TIMEOUT, assert_problem, authorize_for, create_space, grant_org_admin,
+    knowledge_key, list, list_page, list_response, login, namespace_path, namespace_space_path,
+    request, two_people, walk,
 };
 use task_helpers::space_member;
 
@@ -14,6 +16,123 @@ use helpers::*;
 
 pub(crate) mod helpers;
 mod identification;
+
+#[tokio::test]
+async fn rule_knowledge_keeps_marked_versions_and_releases_capacity() {
+    let server = Server::configured(|config| config["audit"] = json!(true)).await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let first = create(&server, &owner, "guides/rule", "First", &"界".repeat(8000)).await;
+    let path = resource(&knowledge_path(), "guides/rule");
+    change(&server, &owner, &path, json!({"content":"界".repeat(7000)})).await;
+    let marked = mark(&server, &owner, &path, true).await;
+    assert_eq!(marked["outcome"], "done");
+    assert_eq!(marked["version"], 3);
+    assert_eq!(marked["rules_before"]["share"], 0);
+    assert_eq!(
+        marked["rules_after"],
+        json!({"count":1,"share":70,"line":"1 Rule · 70% of the Rules limit · set by Lorebay"})
+    );
+    assert_eq!(
+        marked["rule_notice"],
+        "Agents read this in full at the start of every session in Team."
+    );
+    assert_eq!(
+        marked["effect"],
+        "every agent reads this at session start · Rules limit 0% → 70%"
+    );
+    assert_eq!(read(&server, &owner, &format!("{path}?r=1")).await, first);
+    let second = create(&server, &owner, "Second", "Second", &"x".repeat(3000)).await;
+    let second_path = by_key(second["key"].as_str().unwrap());
+    assert_eq!(
+        mark(&server, &owner, &second_path, true).await["rules_after"]["share"],
+        100
+    );
+    assert_eq!(
+        mark(&server, &owner, &second_path, true).await["version"],
+        2
+    );
+    assert_rules_limit(&server, &owner, &path).await;
+    let unmarked = mark(&server, &owner, &second_path, false).await;
+    assert_eq!(unmarked["rules_after"]["share"], 70);
+    assert_eq!(unmarked["content"], second["content"]);
+    assert_eq!(
+        read(&server, &owner, &format!("{second_path}?r=2")).await["rule"],
+        true
+    );
+    assert_eq!(read(&server, &owner, &second_path).await["rule"], false);
+    assert_rule_audit(&server, &owner).await;
+    server.stop().await;
+}
+
+async fn assert_rule_audit(server: &Server, owner: &Value) {
+    grant_org_admin(server, owner, "alice").await;
+    let audit = timeout(TEST_TIMEOUT, async {
+        loop {
+            let page = list_page(
+                server,
+                owner,
+                "/v1/namespaces/team/audit-events",
+                &[("kind", "knowledge.rule_changed")],
+            )
+            .await;
+            if page["items"].as_array().unwrap().len() >= 3 {
+                break page;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(audit["items"].as_array().unwrap().len(), 3);
+    let mut keys = audit["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["kind"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    keys.dedup();
+    assert_eq!(keys, ["knowledge.rule_changed"]);
+}
+
+async fn assert_rules_limit(server: &Server, owner: &Value, path: &str) {
+    let extra = create(server, owner, "Extra", "Extra", &"x".repeat(10_001)).await;
+    let extra_path = by_key(extra["key"].as_str().unwrap());
+    for (target, method, input, needed) in [
+        (
+            resource(&extra_path, "rule"),
+            Method::POST,
+            json!({"version":1,"rule":true}),
+            101,
+        ),
+        (
+            path.to_owned(),
+            Method::PATCH,
+            json!({"version":3,"content":"界".repeat(8000)}),
+            80,
+        ),
+        (
+            resource(path, "restore"),
+            Method::POST,
+            json!({"version":3,"from":1}),
+            80,
+        ),
+    ] {
+        let problem = assert_problem(
+            request(server, owner, method, &target, input).await,
+            StatusCode::CONFLICT,
+            "knowledge.rules_limit_reached",
+        )
+        .await;
+        assert_eq!(problem["exit_code"], 1);
+        let left = if needed == 101 { 0 } else { 70 };
+        assert_eq!(
+            problem["detail"],
+            format!("This Rule needs {needed}% of the Rules limit; {left}% is left.")
+        );
+        assert_eq!(read(server, owner, path).await["version"], 3);
+    }
+}
 
 #[tokio::test]
 async fn list_knowledge_versions_returns_every_version_with_who_applied_it() {
@@ -274,15 +393,21 @@ async fn roll_back_knowledge_entry_adds_version_copying_prior_content() {
         roll_back(&server, &owner, &by_key(&key), 4).await["version"],
         5
     );
+    mark(&server, &owner, &by_key(&key), true).await;
+    let restored = roll_back(&server, &owner, &by_key(&key), 1).await;
+    assert_eq!(restored["rule"], true);
+    assert_eq!(restored["content"], first["content"]);
 }
 
 #[tokio::test]
 async fn roll_back_knowledge_entry_restores_deleted_entry_as_new_version() {
     let (server, owner) = setup().await;
     let first = seed(&server, &owner, "K-99.txt").await;
+    let marked = mark(&server, &owner, &by_key(&knowledge_key(1)), true).await;
     let deleted = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
     let rolled = roll_back(&server, &owner, &by_key(&knowledge_key(1)), 1).await;
-    assert_eq!(rolled["version"], 3);
+    assert_eq!(rolled["version"], 4);
+    assert_eq!(rolled["rule"], true);
     assert_eq!(rolled["kind"], "content");
     assert_eq!(rolled["path"], "K-99.txt");
     assert_eq!(rolled["content"], first["content"]);
@@ -306,6 +431,7 @@ async fn roll_back_knowledge_entry_restores_deleted_entry_as_new_version() {
         json!([
             version_metadata(&rolled),
             version_metadata(&deleted),
+            version_metadata(&marked),
             version_metadata(&first)
         ])
     );
@@ -551,6 +677,25 @@ async fn create_knowledge_entry_fails_when_caller_is_contributor() {
     assert_eq!(list(&server, &owner, &knowledge_path()).await, json!([]));
     space_member(&server, &owner, Method::PATCH, "admin").await;
     assert_eq!(seed(&server, &bob, "Guide").await["applied_by"], "bob");
+    let path = by_key(&knowledge_key(1));
+    assert_eq!(mark(&server, &bob, &path, true).await["rule"], true);
+    for role in ["contributor", "viewer"] {
+        space_member(&server, &owner, Method::PATCH, role).await;
+        assert_problem(
+            request(
+                &server,
+                &bob,
+                Method::POST,
+                &resource(&path, "rule"),
+                json!({"version":2,"rule":false}),
+            )
+            .await,
+            StatusCode::FORBIDDEN,
+            "access.role_not_allowed",
+        )
+        .await;
+    }
+    assert_eq!(read(&server, &owner, &path).await["rule"], true);
 }
 
 #[tokio::test]
@@ -571,6 +716,19 @@ async fn create_knowledge_entry_fails_when_caller_is_agent() {
     )
     .await;
     seed(&server, &owner, "Guide").await;
+    assert_problem(
+        request(
+            &server,
+            &agent,
+            Method::POST,
+            &resource(&by_key(&knowledge_key(1)), "rule"),
+            json!({"version":1,"rule":true}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "caller.person_only",
+    )
+    .await;
     for method in [Method::PATCH, Method::DELETE] {
         let target = if method == Method::DELETE {
             format!("{}?version=1", by_key(&knowledge_key(1)))
@@ -878,6 +1036,17 @@ async fn change_knowledge_entry_adds_version_that_readers_see() {
         read(&server, &agent, &by_key(&knowledge_key(1))).await,
         changed
     );
+    mark(&server, &owner, &by_key(&knowledge_key(1)), true).await;
+    let changed = change(
+        &server,
+        &owner,
+        &by_key(&knowledge_key(1)),
+        json!({"summary":"Rule summary","content":"Rule body","name":"Rule title"}),
+    )
+    .await;
+    assert_eq!(changed["rule"], true);
+    assert_eq!(changed["content"], "Rule body");
+    assert_eq!(changed["name"], "Rule title");
 }
 
 #[tokio::test]
@@ -973,6 +1142,20 @@ async fn move_knowledge_entry_keeps_key_and_adds_content_version() {
         read(&server, &owner, &by_key(&knowledge_key(1))).await,
         changed
     );
+    mark(&server, &owner, &by_key(&knowledge_key(1)), true).await;
+    let moved = change(
+        &server,
+        &owner,
+        &by_key(&knowledge_key(1)),
+        json!({"path":"docs/rule"}),
+    )
+    .await;
+    assert_eq!(moved["rule"], true);
+    assert_eq!(moved["key"], first["key"]);
+    assert_eq!(
+        read(&server, &owner, &format!("{}/docs/rule", knowledge_path())).await["rule"],
+        true
+    );
 }
 
 #[tokio::test]
@@ -1036,9 +1219,11 @@ async fn delete_knowledge_entry_hides_entry_from_agents() {
         read(&server, &agent, &by_key(&knowledge_key(1))).await["content"],
         "Content"
     );
+    mark(&server, &owner, &by_key(&knowledge_key(1)), true).await;
     let deleted = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
     assert_eq!(deleted["kind"], "deletion");
-    assert_eq!(deleted["version"], 2);
+    assert_eq!(deleted["version"], 3);
+    assert_eq!(deleted["rule"], true);
     assert_problem(
         request(
             &server,
@@ -1074,6 +1259,16 @@ async fn delete_knowledge_entry_hides_entry_from_agents() {
     }
     assert_eq!(list(&server, &agent, &knowledge_path()).await, json!([]));
     assert_eq!(list(&server, &owner, &knowledge_path()).await, json!([]));
+    let replacement = create(&server, &owner, "Replacement", "Rule", &"x".repeat(10_000)).await;
+    let marked = mark(
+        &server,
+        &owner,
+        &by_key(replacement["key"].as_str().unwrap()),
+        true,
+    )
+    .await;
+    assert_eq!(marked["rules_before"]["share"], 0);
+    assert_eq!(marked["rules_after"]["share"], 100);
 }
 
 #[tokio::test]

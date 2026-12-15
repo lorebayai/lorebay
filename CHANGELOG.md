@@ -23,7 +23,12 @@ that depends on a crate under `libs/rust/` can observe.
   `withdraw_request`, or the request's Web API `withdraw` action. MCP and
   the Web API also withdraw a single open proposal without changing its
   neighbors. Canceling a pending join also ends its pending membership.
-
+- Space Owners and Admins mark Knowledge entries as Rules, with a shared
+  limit, versioned marks and `knowledge.rule_changed` events. Direct edits
+  and restores enforce the limit; Rule proposal approvals require proof.
+- `lorebay knowledge rule` marks or unmarks an entry at its current version.
+- **Breaking:** Core's unfrozen Knowledge create schema and public entry
+  and version records add Rule marks; recreate existing development data.
 - Text write responses carry `removed` sentences when secrets were removed,
   omitted when empty. OpenAPI describes these write-only fields. Human CLI
   output prints the sentences to stderr; JSON output keeps them in the body.

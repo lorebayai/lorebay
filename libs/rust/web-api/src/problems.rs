@@ -367,6 +367,16 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::InvalidPageSize(_) => invalid_limit().into(),
             KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, error.to_string()),
             KnowledgeError::NotFound | KnowledgeError::VersionNotFound => Self::not_found(),
+            error @ (KnowledgeError::RuleApprovalRequired { .. }
+            | KnowledgeError::RulesLimitReached { .. }) => Self::new(
+                lorebay_problem::ErrorCode {
+                    code: error.code(),
+                    status: 409,
+                    title: "Rule change refused",
+                    exit_code: 1,
+                },
+                error.to_string(),
+            ),
             KnowledgeError::VersionChanged => {
                 Self::new(KNOWLEDGE_VERSION_CHANGED, error.to_string())
             }

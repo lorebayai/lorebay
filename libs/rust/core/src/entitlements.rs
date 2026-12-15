@@ -364,6 +364,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::OkAgent
         | WriteOperation::RemoveAgent
         | WriteOperation::RotateJoinCode
+        | WriteOperation::RuleKnowledge
         | WriteOperation::WithdrawPersonRequest
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddMember

@@ -255,6 +255,16 @@ pub(crate) enum KnowledgeCommand {
         )]
         version: i64,
     },
+    /// Mark or unmark a Knowledge entry as a Rule.
+    Rule {
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        entry: String,
+        #[arg(long, help = "Current version being marked")]
+        version: i64,
+        #[arg(long, action = clap::ArgAction::Set, required = true, help = "Whether the entry is a Rule")]
+        rule: bool,
+    },
     /// Show an entry's latest or chosen version by key, ID or text reference.
     Show {
         #[arg(long, help = "Space containing the entry")]

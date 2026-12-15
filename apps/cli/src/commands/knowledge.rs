@@ -63,6 +63,12 @@ pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outc
         KnowledgeCommand::Move { space, entry, to } => {
             versioned_request(store, space.as_deref(), &entry, ("move", json!({"to":to}))).await
         }
+        KnowledgeCommand::Rule {
+            space,
+            entry,
+            version,
+            rule,
+        } => mark_rule(store, space.as_deref(), &entry, version, rule).await,
         KnowledgeCommand::Show {
             space,
             entry,
@@ -213,6 +219,23 @@ async fn versioned_request(
     result.map(entry_outcome)
 }
 
+async fn mark_rule(
+    store: &Store,
+    supplied: Option<&str>,
+    entry: &str,
+    version: i64,
+    rule: bool,
+) -> Result<Outcome> {
+    let (space, entry) = Space::knowledge(store, supplied, entry, KNOWLEDGE_GROUP)?;
+    request(
+        &space,
+        (Method::POST, space.knowledge_path(&entry, Some("rule"))?),
+        Some(&json!({"version":version,"rule":rule})),
+        None,
+    )
+    .await
+}
+
 async fn show(
     store: &Store,
     supplied: Option<&str>,
@@ -295,6 +318,7 @@ fn entry_outcome(body: Value) -> Outcome {
         ("Name", "name"),
         ("Key", "key"),
         ("State", "state"),
+        ("Rule", "rule"),
         ("Version", "version"),
         ("Kind", "kind"),
         ("Summary", "summary"),
@@ -312,5 +336,11 @@ fn entry_outcome(body: Value) -> Outcome {
         }
     })
     .collect();
-    Outcome::new(body, Fields::builder().values(values).build())
+    let mut outcome = Outcome::new(body.clone(), Fields::builder().values(values).build());
+    for field in ["effect", "rule_notice"] {
+        if let Some(line) = body[field].as_str() {
+            outcome = outcome.with_human_footer(line.to_owned());
+        }
+    }
+    outcome
 }

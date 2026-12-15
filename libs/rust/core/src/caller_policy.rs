@@ -184,6 +184,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::OkAgent
             | WriteOperation::RemoveAgent
             | WriteOperation::RotateJoinCode
+            | WriteOperation::RuleKnowledge
             | WriteOperation::WithdrawPersonRequest
             | WriteOperation::AddCheckpoint
             | WriteOperation::AddMember

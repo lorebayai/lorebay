@@ -11,6 +11,93 @@ use super::helpers::{
 };
 
 #[tokio::test]
+async fn rule_knowledge_keeps_combined_limit_when_marks_race() {
+    with_postgres(async |fixture| {
+        fixture.space().await;
+        for path in ["First", "Second"] {
+            create(
+                &fixture.state,
+                &fixture.person,
+                path,
+                "Rule",
+                &"界".repeat(6000),
+            )
+            .await
+            .unwrap();
+        }
+        let held = Pause::default();
+        let records = Records::default();
+        let first = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            records: Some(records.clone()),
+            ..Gates::default()
+        });
+        let person = fixture.person.clone();
+        let marking = tokio::spawn(async move { mark_rule(&first, &person, "K-1").await });
+        held.reached().await;
+        let (report_pid, mut pid) = mpsc::unbounded_channel();
+        let second = fixture.state_with(Gates {
+            report_pid: Some(report_pid),
+            ..Gates::default()
+        });
+        let person = fixture.person.clone();
+        let concurrent = tokio::spawn(async move { mark_rule(&second, &person, "K-2").await });
+        fixture.wait_for_lock(next_pid(&mut pid).await).await;
+        held.release();
+        assert_eq!(marking.await.unwrap().unwrap().rules_after.share, 60);
+        assert_eq!(
+            concurrent.await.unwrap().unwrap_err().code(),
+            "knowledge.rules_limit_reached"
+        );
+        for (key, rule) in [("K-1", true), ("K-2", false)] {
+            let entry = read_knowledge_entry(
+                &fixture.state,
+                &fixture.person,
+                SPACE,
+                KnowledgeTarget::from_reference(key.to_owned()).unwrap(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(entry.rule, rule);
+        }
+        assert_rule_change_record(&records).unwrap();
+    })
+    .await;
+}
+
+fn assert_rule_change_record(records: &Records) -> anyhow::Result<()> {
+    let records = records.lock().map_err(|error| anyhow::anyhow!("{error}"))?;
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].len(), 1);
+    let record = &records[0][0];
+    assert_eq!(record.operation, WriteOperation::RuleKnowledge);
+    assert_eq!(
+        serde_json::json!(record.metadata),
+        serde_json::json!({"before":{"rule":false},"after":{"rule":true}})
+    );
+    Ok(())
+}
+
+async fn mark_rule(
+    state: &LibraryState,
+    caller: &Caller,
+    key: &str,
+) -> Result<lorebay_core::KnowledgeRuleChange, KnowledgeError> {
+    state
+        .run_write(async |write| {
+            lorebay_core::rule_knowledge(
+                write,
+                caller,
+                SPACE,
+                VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(key.to_owned())?, 1)?,
+                true,
+            )
+            .await
+        })
+        .await
+}
+
+#[tokio::test]
 async fn create_knowledge_entry_keeps_one_entry_when_one_name_is_created_concurrently() {
     with_postgres(async |fixture| {
         fixture.space().await;

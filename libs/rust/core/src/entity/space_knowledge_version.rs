@@ -17,6 +17,7 @@ pub struct Model {
     pub content: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub summary: Option<String>,
+    pub rule: bool,
     pub applied_by: Uuid,
     pub person_request_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
