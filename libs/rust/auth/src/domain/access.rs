@@ -2,9 +2,9 @@ use std::cmp::Ordering;
 
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
-    AgentIdentity, Caller, OrgRole, Person, RequestAudience, ServerWords, Tenant, TenantError,
-    TenantKind, lock_tenant_for_write, person_by_id, person_matches_identity, require_live_tenant,
-    tenants_by_id,
+    AgentIdentity, Caller, CallerError, OrgRole, Person, RequestAudience, ServerWords, Tenant,
+    TenantError, TenantKind, lock_tenant_for_write, person_by_id, person_matches_identity,
+    require_live_tenant, tenants_by_id,
 };
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{DatabaseTransaction, DbErr};
@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use super::account_deletion::refuse_deleted_account;
 use super::agent_ending::sign_in_ended_sentence;
+use super::named_agents::{NamedAgentError, live_agent_in_connection};
 use super::token::{Claims, TokenKind};
 use crate::AgentSignInTimers;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
@@ -317,14 +318,14 @@ pub(super) async fn lock_sponsored_control_links(
     })
 }
 
-/// Reads the caller's active account link and org role inside a transaction without locking.
+/// Reads trusted sign-in audience after validating the current named-agent link.
 pub(crate) async fn request_audience_in_transaction(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     clock: &dyn Clock,
     timers: &AgentSignInTimers,
     words: &ServerWords,
-) -> Result<RequestAudience, AccessError> {
+) -> anyhow::Result<RequestAudience> {
     if !caller.is_agent() {
         return Ok(RequestAudience::Direct);
     }
@@ -345,10 +346,27 @@ pub(crate) async fn request_audience_in_transaction(
         })
         .ok_or(AccessError::Unauthorized)?;
     if row.ended_at.is_some() || row.end_reason.is_some() {
-        return Err(ended_sign_in_error(transaction, &row, timers, words, clock).await?);
+        return Err(ended_sign_in_error(transaction, &row, timers, words, clock)
+            .await?
+            .into());
     }
     if wire_time(row.refresh_expires_at) <= unix_millis(clock.now()).map_err(anyhow::Error::from)? {
-        return Err(AccessError::Unauthorized);
+        return Err(AccessError::Unauthorized.into());
+    }
+    let agent = live_agent_in_connection(
+        transaction,
+        row.tenant_id,
+        row.id,
+        require_stored_id(caller.agent()?)?,
+    )
+    .await
+    .map_err(|error| match error {
+        NamedAgentError::Caller(error) => anyhow::Error::from(error),
+        NamedAgentError::NotFound => CallerError::AgentNotFound.into(),
+        error => error.into(),
+    })?;
+    if agent.account_id != row.account_id || agent.sponsor_person_id != row.sponsor_person_id {
+        return Err(CallerError::AgentNotFound.into());
     }
     Ok(if row.posts {
         RequestAudience::SharedChannel
@@ -357,6 +375,7 @@ pub(crate) async fn request_audience_in_transaction(
     })
 }
 
+/// Reads the caller's active account link and org role inside a transaction without locking.
 pub(crate) async fn read_caller_in_transaction(
     transaction: &DatabaseTransaction,
     caller: &lorebay_core::Caller,

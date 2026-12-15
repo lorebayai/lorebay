@@ -1531,6 +1531,16 @@ pub(super) async fn register_and_authorize_with(
         .as_str()
         .context("missing client_id")?
         .to_owned();
+    let code = authorize_registered_client(state, bearer, &client_id, &agent_name).await?;
+    Ok((client_id, code))
+}
+
+pub(super) async fn authorize_registered_client(
+    state: &AuthState,
+    bearer: &str,
+    client_id: &str,
+    agent_name: &Value,
+) -> Result<String> {
     let input = json!({
         "client_id": client_id, "redirect_uri": OAUTH_REDIRECT,
         "response_type": "code", "code_challenge": PKCE_CHALLENGE,
@@ -1539,7 +1549,7 @@ pub(super) async fn register_and_authorize_with(
     });
     let details = read_sign_in_request(state, bearer, &input).await?;
     assert_eq!(details["kind"], "first_sign_in");
-    assert_eq!(details["tool"]["name"], agent_name);
+    assert_eq!(&details["tool"]["name"], agent_name);
     assert_eq!(details["posts"], false);
     assert_eq!(details["posts_set_by"], Value::Null);
     let namespace = details["tenant"]["slug"]
@@ -1566,7 +1576,7 @@ pub(super) async fn register_and_authorize_with(
         .context("missing code")?
         .1
         .into_owned();
-    Ok((client_id, code))
+    Ok(code)
 }
 
 pub(super) async fn agent_sign_in(

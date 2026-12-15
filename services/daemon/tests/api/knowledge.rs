@@ -1,6 +1,7 @@
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
+use crate::person_requests::helpers as request_helpers;
 use crate::tasks::helpers as task_helpers;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -315,8 +316,53 @@ async fn list_knowledge_versions_allows_agent_but_keeps_past_versions_person_onl
     let server = Server::restart(directory).await;
     assert_eq!(read(&server, &agent, &target).await, second);
     assert_eq!(walk(&server, &agent, &history, "1", 2).await, expected);
+    assert_request_history_audiences(&server, &owner, &agent).await;
     assert_agent_history_refusals(&server, &owner, &agent, &target).await;
     server.stop().await;
+}
+
+async fn assert_request_history_audiences(server: &Server, person: &Value, agent: &Value) {
+    let response = request(
+        server,
+        agent,
+        Method::POST,
+        &format!("{}/propose", knowledge_path()),
+        json!({"proposals": [
+            request_helpers::creation("From request"), request_helpers::creation("Still waiting")
+        ]}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let submitted = response.json::<Value>().await.unwrap();
+    let parent = &submitted["requests"][0];
+    let key = parent["key"].as_str().unwrap();
+    request_helpers::approve(server, person, key).await;
+    assert_eq!(
+        request_helpers::read(server, person, key).await["status"],
+        "pending"
+    );
+    let path = resource(
+        &by_key(parent["proposals"][0]["target"]["key"].as_str().unwrap()),
+        "history",
+    );
+    let client = server.register_client("Shared reader").await;
+    let bot = api_helpers::authorize_for_client_with(
+        server,
+        &client,
+        person,
+        api_helpers::REDIRECT_URI,
+        Some(true),
+    )
+    .await;
+    for (caller, expected) in [
+        (person, json!(key)),
+        (agent, json!(key)),
+        (&bot.tokens, Value::Null),
+    ] {
+        let history = list(server, caller, &path).await;
+        assert_eq!(history.as_array().unwrap().len(), 1);
+        assert_eq!(history[0]["request_key"], expected);
+    }
 }
 
 async fn assert_agent_history_refusals(

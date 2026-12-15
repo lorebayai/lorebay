@@ -154,7 +154,14 @@ async fn named_agents_join_through_confirmed_connections_and_keep_history() -> R
         assert_multiple_agents(&auth, (&person, &browser), (&first, &prompt), alpha)
             .await
             .context("multiple agents")?;
-        reconnect_shared_agent(&auth, (&person, &browser), (&first, &prompt))
+        let mut resolved = auth.clone();
+        resolved.library = harness
+            .state_with_policy_and_resolver(
+                Arc::new(AllowAll),
+                lorebay_auth::caller_resolver(&parts, lorebay_auth::WEB_API_SURFACE)?,
+            )?
+            .library;
+        reconnect_shared_agent(&resolved, (&person, &browser), (&first, &prompt))
             .await
             .context("reconnect shared")?;
         let renamed_record =
@@ -1446,6 +1453,8 @@ async fn reconnect_shared_agent(
     let sponsor = started["sponsor"]["name"]
         .as_str()
         .context("sponsor name")?;
+    let base = verified(auth, first).await?.library_caller();
+    let retained = auth.library.select_agent(&base, Some(beta), None).await?;
     let path = format!("/namespaces/{org}/agents/{beta}");
     let disconnect_path = format!("{path}/disconnect");
     let body = json!({"confirm":true});
@@ -1476,17 +1485,77 @@ async fn reconnect_shared_agent(
              To come back, {sponsor} pastes a join prompt into this chat."
         )
     );
-    let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
-    join(auth, first, target, name, StatusCode::CONFLICT).await?;
-    let waiting = join(auth, first, target, name, StatusCode::ACCEPTED).await?;
-    let answer = confirm(auth, token(browser)?, &waiting, "connect").await?;
-    assert_eq!(answer["join"]["agent"]["id"], beta);
+    assert_waiting_after_rejoin(auth, &retained, (person, token(browser)?), (first, prompt))
+        .await?;
     let restored = response_json(
         auth_request(auth, Method::GET, &path, Value::Null, Some(person)).await?,
         StatusCode::OK,
     )
     .await?;
     assert_eq!(restored.get("disconnected"), Some(&Value::Null));
+    Ok(())
+}
+
+async fn assert_waiting_after_rejoin(
+    auth: &lorebay_auth::AuthState,
+    retained: &Caller,
+    (person, browser): (&str, &str),
+    (first, prompt): (&str, &SpaceJoinPrompt),
+) -> Result<()> {
+    let target = (prompt.space.id.as_str(), prompt.join_code.as_str());
+    let name = &retained.agent.as_ref().context("named caller")?.name;
+    let sid = retained
+        .agent_sign_in_id
+        .as_deref()
+        .context("original sign-in")?;
+    let detail = auth_json(
+        auth,
+        (Method::GET, &format!("/namespaces/org-a/sign-ins/{sid}")),
+        Value::Null,
+        Some(person),
+        StatusCode::OK,
+    )
+    .await?;
+    let client = detail["client_id"].as_str().context("original client")?;
+    let code =
+        super::helpers::authorize_registered_client(auth, person, client, &detail["tool"]["name"])
+            .await?;
+    let fresh = response_json(
+        exchange_code_response(auth, client, &code).await?,
+        StatusCode::OK,
+    )
+    .await?;
+    join(auth, token(&fresh)?, target, name, StatusCode::CONFLICT).await?;
+    let waiting = join(auth, token(&fresh)?, target, name, StatusCode::ACCEPTED).await?;
+    let answer = confirm(auth, browser, &waiting, "connect").await?;
+    assert_eq!(answer["join"]["agent"]["id"], retained.agent()?);
+    verified(auth, first).await?;
+    let refused = list_agent_waiting_requests(
+        &auth.library,
+        retained,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters::default(),
+    )
+    .await
+    .err()
+    .context("old sign-in cannot recover a rejoined agent")?;
+    assert_eq!(refused.code(), "agent.disconnected");
+    let base = verified(auth, token(&fresh)?).await?.library_caller();
+    let live = auth
+        .library
+        .select_agent(&base, Some(retained.agent()?), None)
+        .await?;
+    list_agent_waiting_requests(
+        &auth.library,
+        &live,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters::default(),
+    )
+    .await?;
+    join(auth, first, target, name, StatusCode::CONFLICT).await?;
+    let waiting = join(auth, first, target, name, StatusCode::ACCEPTED).await?;
+    confirm(auth, browser, &waiting, "connect").await?;
+    disconnect_sign_in_ok(auth, person, &token_sid(&fresh)?.to_string()).await?;
     Ok(())
 }
 

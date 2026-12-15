@@ -8,7 +8,7 @@ use crate::domain::stored::wire_time;
 use crate::entity::space_knowledge;
 use crate::operation::OperationAccess;
 use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, KnowledgeVersionRow};
-use crate::{CallTarget, Caller, LibraryState, OperationHandle};
+use crate::{CallTarget, Caller, CallerError, LibraryState, OperationHandle, RequestAudience};
 
 use super::key::{KeyKind, format_key};
 use super::knowledge::{entry_visible_to, named_entry};
@@ -52,6 +52,7 @@ pub async fn list_knowledge_versions(
                     1,
                     caller,
                 );
+                let audience = history_audience(state, handle, caller).await?;
                 let before = cursor_number(&options, &binding)?;
                 let mut rows = KnowledgeVersionRepository::builder()
                     .connection(handle.transaction())
@@ -73,7 +74,7 @@ pub async fn list_knowledge_versions(
                 Ok(Page {
                     items: rows
                         .into_iter()
-                        .map(|row| named_version(row, &names))
+                        .map(|row| named_version(row, &names, audience))
                         .collect::<Result<_, _>>()?,
                     next_cursor,
                 })
@@ -109,6 +110,23 @@ pub async fn read_knowledge_version(
             },
         )
         .await
+}
+
+async fn history_audience(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+) -> Result<RequestAudience, KnowledgeError> {
+    if !caller.is_agent() {
+        return Ok(RequestAudience::Direct);
+    }
+    state
+        .request_audience(handle.transaction(), caller)
+        .await
+        .map_err(|error| match error.downcast::<CallerError>() {
+            Ok(error) => error.into(),
+            Err(error) => error.into(),
+        })
 }
 
 async fn history_space(
@@ -167,6 +185,7 @@ fn cursor_number(
 fn named_version(
     row: KnowledgeVersionRow,
     names: &HashMap<String, String>,
+    audience: RequestAudience,
 ) -> Result<KnowledgeVersion, KnowledgeError> {
     Ok(KnowledgeVersion {
         rule: row.rule,
@@ -176,6 +195,7 @@ fn named_version(
         applied_at: wire_time(row.created_at),
         request_key: row
             .person_request_number
+            .filter(|_| audience == RequestAudience::Direct)
             .map(|number| format_key(KeyKind::Request, number)),
     })
 }

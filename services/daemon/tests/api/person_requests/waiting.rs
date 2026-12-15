@@ -1,3 +1,4 @@
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use jiff::{Timestamp, tz::TimeZone};
 use sea_orm::{
@@ -171,6 +172,7 @@ async fn assert_waiting_pages(
         assert_eq!(current["elsewhere"], 1);
     }
     let all = list_page(server, agent, &path, &[]).await;
+    assert_sponsor_choices(server, person, &all).await;
     assert_eq!(
         identities,
         all["items"]
@@ -196,6 +198,25 @@ async fn assert_waiting_pages(
         .await;
     }
     all
+}
+
+async fn assert_sponsor_choices(server: &Server, person: &Value, all: &Value) {
+    let path = namespace_path("/requests");
+    let human = list_page(server, person, &path, &[]).await;
+    for item in all["items"].as_array().unwrap() {
+        assert_eq!(
+            Some(&item["request"]),
+            human["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == item["request_id"])
+        );
+    }
+    assert_eq!(
+        all["items"][0]["request"]["proposals"][0]["decisions"],
+        json!(["approve", "decline"])
+    );
 }
 
 async fn assert_waiting_privacy(
@@ -235,28 +256,44 @@ async fn assert_waiting_privacy(
     ] {
         assert!(!all.to_string().contains(private));
     }
+    assert_shared_waiting_pages(server, person).await;
+}
+
+async fn assert_shared_waiting_pages(server: &Server, person: &Value) {
+    let path = namespace_path("/requests");
     let client = server.register_client("Shared helper").await;
     let bot = authorize_for_client_with(server, &client, person, REDIRECT_URI, Some(true)).await;
-    let generic = list_page(server, &bot.tokens, &path, &[]).await;
-    assert!(
-        generic["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|item| item.get("request").is_none())
-    );
-    assert!(
-        generic["text"]
+    let generic = list_page(server, &bot.tokens, &path, &[("limit", "1")]).await;
+    let cursor = generic["next_cursor"].as_str().unwrap();
+    let decoded = URL_SAFE_NO_PAD.decode(cursor).unwrap();
+    let parts: Vec<_> = decoded.split(|byte| *byte == b'\n').collect();
+    assert_eq!(parts.len(), 4);
+    assert_eq!(
+        parts[2],
+        generic["items"][0]["request_id"]
             .as_str()
             .unwrap()
-            .contains("A request is waiting · open in Lorebay:")
+            .as_bytes()
     );
-    assert!(
-        !generic["text"]
-            .as_str()
-            .unwrap()
-            .contains("Agent-own-first")
+    assert_eq!(parts[3], b"i0");
+    let next = list_page(
+        server,
+        &bot.tokens,
+        &path,
+        &[("limit", "1"), ("cursor", cursor)],
+    )
+    .await;
+    assert_ne!(
+        next["items"][0]["request_id"],
+        generic["items"][0]["request_id"]
     );
+    for generic in [&generic, &next] {
+        assert_eq!(generic["items"].as_array().unwrap().len(), 1);
+        assert!(generic["items"][0].get("request").is_none());
+        let text = generic["text"].as_str().unwrap();
+        assert!(text.contains("A request is waiting · open in Lorebay:"));
+        assert!(!text.contains("Agent-own-first"));
+    }
 }
 
 async fn assert_waiting_kind_order(server: &Server, person: &Value, agent: &Value) {
@@ -301,6 +338,10 @@ async fn assert_waiting_kind_order(server: &Server, person: &Value, agent: &Valu
     let path = namespace_path("/requests");
     let page = list_page(server, agent, &path, &[("limit", "1")]).await;
     assert_eq!(page["items"][0]["request"]["kind"], "agent_join");
+    assert_eq!(
+        page["items"][0]["request"]["decisions"],
+        json!(["ok_agent", "decline_agent"])
+    );
     let cursor = page["next_cursor"].as_str().unwrap();
     let next = list_page(server, agent, &path, &[("limit", "1"), ("cursor", cursor)]).await;
     assert_ne!(

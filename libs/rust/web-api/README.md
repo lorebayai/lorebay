@@ -36,13 +36,16 @@ unfiltered space counts. Agents receive `{server_time, text, items,
 next_cursor, elsewhere}`: details require the sponsor's active non-Viewer
 membership, the agent's active membership and space policy permission.
 Outside requests appear only as an unfiltered count. Shared-channel sign-ins
-receive generic text and links without request summaries. The text separately
+receive generic text and links without request summaries; continuations carry
+no request kind or time. Direct summaries describe the sponsor's allowed choices.
+The text separately
 counts requests the sponsor can also decide; `view=also_decide` remains person-only.
 `requests/{request}` reads by UUID or unambiguous R-key.
 
 Knowledge history lists live, decided entries for agents. Proposed and deleted
-entries return `knowledge.not_found` before cursor validation; people retain
-access to deleted history. Historical content through `?r=` remains person-only.
+entries return `404 not_found.generic` to agents before cursor validation; people retain
+access to deleted history. Shared-channel history omits request keys.
+Historical content through `?r=` remains person-only.
 Knowledge returns separate `path` and display `name` with multi-level paths.
 `PATCH` edits display name, summary and content;
 `POST .../knowledge/{entry}/move` takes `{version, to}` and keeps entry

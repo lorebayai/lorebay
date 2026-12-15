@@ -346,8 +346,11 @@ impl CallerResolver for SignInResolver {
             .await
             {
                 Ok(audience) => Ok(audience),
-                Err(error) => map_verification_refusal::<RequestAudience>(error)?
-                    .ok_or_else(|| CallerError::AgentNotFound.into()),
+                Err(error) => match error.downcast::<AccessError>() {
+                    Ok(error) => map_verification_refusal::<RequestAudience>(error)?
+                        .ok_or_else(|| CallerError::AgentNotFound.into()),
+                    Err(error) => Err(error),
+                },
             }
         })
     }

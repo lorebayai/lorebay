@@ -38,11 +38,13 @@ that depends on a crate under `libs/rust/` can observe.
   space policy permission; outside requests appear only as an unfiltered
   count. Shared-channel sign-ins receive generic request text and links.
   Historical content and the separate also-decide view remain person-only.
-- **Breaking (Library):** `get_knowledge_history` accepts agents for live,
+- **Breaking (Library):** `list_knowledge_versions` accepts agents for live,
   decided entries. `list_agent_waiting_requests` returns the agent waiting
   view, and `CallerResolver::request_audience_in_transaction` lets Hosts read
-  trusted shared-channel state; its default is direct answers.
-
+  trusted shared-channel state; its default is direct answers. History omits
+  request keys for shared-channel sign-ins. `read_agent_waiting` also excludes
+  requests and outside counts when the sponsor lacks active non-Viewer
+  membership, including Host approvals.
 - People list a space's Knowledge Rules through Core, the Web API and
   `lorebay knowledge rules`, with each Rule's share and whole-space usage.
   The list pages in path order and refuses agents.

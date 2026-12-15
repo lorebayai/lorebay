@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 
 use std::collections::{BTreeMap, HashMap};
 
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, Query, SimpleExpr};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait, QueryFilter,
@@ -12,7 +13,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::request_hold::{effective_request_status, expired_holds};
-use crate::domain::stored::{stored_id, stored_time};
+use crate::domain::stored::{stored_id, stored_time, wire_time};
 use crate::entity::space_person_request::{Column, Entity, Model, Relation};
 use crate::entity::{
     member, space, space_agent_approval as approval, space_request_assignment as assignment,
@@ -254,6 +255,31 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         self.pending(selection, WaitingRequestView::AlsoDecide)
             .count(self.connection)
             .await
+    }
+
+    pub async fn position(
+        &self,
+        selection: &WaitingSelection<'_>,
+        id: Uuid,
+    ) -> Result<Option<WaitingAfter>, DbErr> {
+        self.selected(selection)
+            .filter(Column::Id.eq(id))
+            .select_only()
+            .column(Column::Kind)
+            .column(space_slug::Column::Slug)
+            .column(Column::CreatedAt)
+            .column(Column::Id)
+            .into_tuple::<(String, String, DateTimeWithTimeZone, Uuid)>()
+            .one(self.connection)
+            .await
+            .map(|row| {
+                row.map(|(kind, space, created_at, id)| WaitingAfter {
+                    kind: Some(kind),
+                    space,
+                    created_at: wire_time(created_at),
+                    id,
+                })
+            })
     }
 
     pub async fn page(

@@ -1,6 +1,8 @@
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use super::agent_waiting::{
     closing_lines, readable_waiting_spaces, waiting_words_input, worded_request,
@@ -8,8 +10,6 @@ use super::agent_waiting::{
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::person_request_list::{RequestProjectionMode, project_requests};
 use super::space_access::check_active_person;
-use super::stored::{valid_wire_time, wire_time};
-use crate::entity::space_person_request;
 use crate::repository::{
     SpaceReach, WaitingAccess, WaitingAfter, WaitingRequestRepository, WaitingSelection,
 };
@@ -42,7 +42,7 @@ pub async fn list_agent_waiting_requests(
         serde_json::to_string(&(&caller.tenant_id, &filters)).map_err(anyhow::Error::from)?;
     let binding = cursor_binding(
         format!("agent-waiting-requests:{}", sha256_hex(&scope)),
-        1,
+        2,
         caller,
     );
     state
@@ -103,7 +103,6 @@ async fn agent_page(
     caller: &Caller,
     read: AgentWaitingRead<'_>,
 ) -> Result<AgentWaitingRequestsPage, PersonRequestError> {
-    let after = position(read.options, read.binding)?;
     let repository = WaitingRequestRepository::builder()
         .connection(handle.transaction())
         .tenant(caller.tenant_id.as_str())
@@ -125,6 +124,7 @@ async fn agent_page(
         kind: read.filters.kind.as_deref(),
         reach: Some(SpaceReach::Inside(&allowed)),
     };
+    let after = position(&repository, &selection, read.options, read.binding).await?;
     let mut rows = repository
         .page(
             &selection,
@@ -135,32 +135,50 @@ async fn agent_page(
         .await?;
     let more = rows.len() as u64 > read.options.page_size;
     rows.truncate(read.options.page_size as usize);
-    let summaries = project_requests(handle, caller, &rows, RequestProjectionMode::Summary).await?;
-    let next_cursor = waiting_cursor(read.binding, &summaries, &rows, more)?;
-    let (total, _) = repository.head(&selection).await?;
-    let also = repository.also_count(&selection).await?;
-    let (elsewhere, _) = repository
-        .head(&WaitingSelection {
-            reach: Some(SpaceReach::Outside(&allowed)),
-            ..Default::default()
-        })
-        .await?;
+    let sponsor = Caller {
+        agent: None,
+        agent_sign_in_id: None,
+        ..caller.clone()
+    };
+    let summaries =
+        project_requests(handle, &sponsor, &rows, RequestProjectionMode::Summary).await?;
+    let next_cursor = rows
+        .last()
+        .filter(|_| more)
+        .map(|row| encode_keyset(read.binding, SortKey::Integer(0), row.id));
+    let counts = waiting_counts(&repository, &selection, &allowed).await?;
     agent_answer(
         state,
         handle,
         caller,
         WaitingSummary {
             items: summaries,
-            counts: WaitingCounts {
-                total,
-                also,
-                elsewhere,
-            },
+            counts,
             next_cursor,
         },
         read.audience,
     )
     .await
+}
+
+async fn waiting_counts(
+    repository: &WaitingRequestRepository<'_, DatabaseTransaction>,
+    selection: &WaitingSelection<'_>,
+    allowed: &[Uuid],
+) -> Result<WaitingCounts, PersonRequestError> {
+    let (total, _) = repository.head(selection).await?;
+    let also = repository.also_count(selection).await?;
+    let (elsewhere, _) = repository
+        .head(&WaitingSelection {
+            reach: Some(SpaceReach::Outside(allowed)),
+            ..Default::default()
+        })
+        .await?;
+    Ok(WaitingCounts {
+        total,
+        also,
+        elsewhere,
+    })
 }
 
 async fn agent_answer(
@@ -231,30 +249,9 @@ fn audience_refusal(error: anyhow::Error) -> PersonRequestError {
     }
 }
 
-fn waiting_cursor(
-    binding: &CursorBinding,
-    items: &[PersonRequestListItem],
-    rows: &[space_person_request::Model],
-    more: bool,
-) -> Result<Option<String>, PersonRequestError> {
-    items
-        .last()
-        .zip(rows.last())
-        .filter(|_| more)
-        .map(|(item, row)| {
-            let value = serde_json::to_string(&WaitingAfter {
-                kind: Some(row.kind.clone()),
-                space: item.space.slug.clone(),
-                created_at: wire_time(row.created_at),
-                id: row.id,
-            })
-            .map_err(anyhow::Error::from)?;
-            Ok(encode_keyset(binding, SortKey::Text(value), row.id))
-        })
-        .transpose()
-}
-
-fn position(
+async fn position(
+    repository: &WaitingRequestRepository<'_, DatabaseTransaction>,
+    selection: &WaitingSelection<'_>,
     options: &PageOptions,
     binding: &CursorBinding,
 ) -> Result<Option<WaitingAfter>, PersonRequestError> {
@@ -266,21 +263,12 @@ fn position(
     else {
         return Ok(None);
     };
-    let id = position.id;
-    let SortKey::Text(value) = position.sort_key else {
+    if position.sort_key != SortKey::Integer(0) {
         return Err(PersonRequestError::InvalidCursor);
-    };
-    serde_json::from_str::<WaitingAfter>(&value)
-        .ok()
-        .filter(|position| {
-            valid_wire_time(position.created_at)
-                && !position.space.is_empty()
-                && position
-                    .kind
-                    .as_deref()
-                    .is_some_and(|kind| matches!(kind, "agent_join" | "knowledge"))
-                && position.id == id
-        })
+    }
+    repository
+        .position(selection, position.id)
+        .await?
         .map(Some)
         .ok_or(PersonRequestError::InvalidCursor)
 }
