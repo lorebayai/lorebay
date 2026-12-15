@@ -54,7 +54,18 @@ tasks:
       runFromWorkspaceRoot: true
   build:
     outputs: ["/target/debug/lorebayd"]
+  lint:
+    inputs:
+      - project: "lorebay-core"
+        filter: ["tests/fixtures/**/*"]
+      - project: "lorebay-renderer"
+        filter: ["tests/fixtures/locked.pdf"]
   integration:
+    inputs:
+      - project: "lorebay-core"
+        filter: ["tests/fixtures/**/*"]
+      - project: "lorebay-renderer"
+        filter: ["tests/fixtures/locked.pdf"]
     env:
       LOREBAY_TEST_DATABASE: sqlite
       RUST_TEST_THREADS: "4"
@@ -70,5 +81,9 @@ tasks:
       - "@group(rust-tests)"
       - project: "^"
         filter: ["src/**/*", "Cargo.toml"]
+      - project: "lorebay-core"
+        filter: ["tests/fixtures/**/*"]
+      - project: "lorebay-renderer"
+        filter: ["tests/fixtures/locked.pdf"]
     options:
       cache: false

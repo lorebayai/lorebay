@@ -26,9 +26,10 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
         AgentFileError::InvalidFilter(field) => {
             return ApiProblem::invalid(field, "invalid", error.to_string());
         }
-        AgentFileError::FileTooLarge | AgentFileError::PartMisaligned => {
-            (422, 2, error.to_string())
-        }
+        AgentFileError::FileTooLarge
+        | AgentFileError::PartMisaligned
+        | AgentFileError::SecretFound { .. }
+        | AgentFileError::ScanUnfinished { .. } => (422, 2, error.to_string()),
         AgentFileError::LargerThanDeclared => (413, 2, error.to_string()),
         AgentFileError::PartChanged { received } | AgentFileError::StoreIncomplete { received } => {
             (
@@ -68,7 +69,11 @@ fn file_problem(error: AgentFileError) -> ApiProblem {
         ErrorCode {
             code: error.code(),
             status,
-            title: "File refused",
+            title: match &error {
+                AgentFileError::SecretFound { .. } => "Secret found",
+                AgentFileError::ScanUnfinished { .. } => "Scan unfinished",
+                _ => "File refused",
+            },
             exit_code,
         },
         detail,

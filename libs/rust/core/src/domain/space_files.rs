@@ -6,6 +6,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_names::{agent_name, agent_names};
+use super::file_scan::classify_file_kind;
 use super::id::{decode_task_id, encode_task_id};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
@@ -186,34 +187,6 @@ fn file_summary(
         kind: classify_file_kind(&file.file_name).to_owned(),
         file: (file.clone(), agent_name(names, file.agent_id)?).try_into()?,
     })
-}
-
-fn classify_file_kind(file_name: &str) -> &'static str {
-    let extension = file_name
-        .rsplit_once('.')
-        .map(|(_, ext)| ext.to_ascii_lowercase())
-        .unwrap_or_default();
-    match extension.as_str() {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff" | "avif"
-        | "heic" => "image",
-        "svg" => "svg",
-        "pdf" => "pdf",
-        "md" | "markdown" | "mdx" => "markdown",
-        "txt" | "log" => "plain_text",
-        "csv" => "csv",
-        "json" => "json",
-        "doc" | "docx" | "odt" | "rtf" => "document",
-        "ppt" | "pptx" | "odp" | "key" => "slides",
-        "xls" | "xlsx" | "ods" | "tsv" => "spreadsheet",
-        "mp4" | "mov" | "webm" | "mkv" | "avi" => "video",
-        "mp3" | "wav" | "ogg" | "m4a" | "flac" | "aac" => "audio",
-        "html" | "htm" => "page",
-        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" => "archive",
-        "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "go" | "java" | "kt" | "c" | "cpp" | "h"
-        | "hpp" | "cs" | "rb" | "php" | "sh" | "bash" | "zsh" | "sql" | "yaml" | "yml" | "toml"
-        | "xml" | "css" | "scss" => "code",
-        _ => "other",
-    }
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

@@ -18,12 +18,15 @@ use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_files::{SCAN_UNFINISHED_CODE, SECRET_FOUND_CODE};
 use super::agent_files::{
     agent_file_refs, completed, completed_file, insert_registration, record_file_work,
 };
+use super::file_scan::{self, ScanPath};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space, tenant_space};
@@ -90,6 +93,7 @@ pub struct StoreReport<'a> {
 pub struct PreparedReport<'a> {
     report: StoreReport<'a>,
     reported_at: i64,
+    scanned: bool,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -298,6 +302,9 @@ pub async fn read_started_agent_file(
                         completed(handle.transaction(), row, task.title).await?,
                     ));
                 }
+                if row.refused_at.is_some() {
+                    return Err(ended_store_error(&row, caller));
+                }
                 part_open(&row, row.received as u64)?;
                 let store = store_answer(
                     handle,
@@ -387,13 +394,44 @@ pub async fn prepare_agent_file_report<'a>(
 ) -> Result<PreparedReport<'a>, AgentFileError> {
     let reported_at = now_millis()?;
     let (_, row) = read_store(state, caller, report.at.clone(), report.store).await?;
-    report_ready(&row, report.sent)?;
+    report_ready(&row, caller, report.sent)?;
+    let mut scanned = row.scanned;
     if row.completed_at.is_none() {
         finish_object(streams, caller, &row).await?;
+        if matches!(file_scan::scan_path(&row.file_name), ScanPath::Inline) {
+            let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
+            let key = streams.keys.for_read(&scope_chain(caller, &row)?).await?;
+            let bytes = content_bytes(
+                streams,
+                &key,
+                &location,
+                sealed_len(row.received as u64),
+                None,
+            )
+            .await?
+            .try_fold(
+                Vec::with_capacity(row.received as usize),
+                |mut all, chunk| async move {
+                    all.extend_from_slice(&chunk);
+                    Ok(all)
+                },
+            )
+            .await?;
+            let file_name = row.file_name.clone();
+            let verdict = spawn_blocking(move || file_scan::scan(&file_name, &bytes))
+                .await
+                .map_err(anyhow::Error::from)?;
+            if let Some(error) = verdict.refusal(&row.file_name) {
+                scanned = end_scan_refusal(state, streams, caller, &report, error).await?;
+            } else {
+                scanned = true;
+            }
+        }
     }
     Ok(PreparedReport {
         report,
         reported_at,
+        scanned,
     })
 }
 
@@ -406,6 +444,7 @@ pub async fn complete_agent_file(
     let PreparedReport {
         report,
         reported_at,
+        scanned,
     } = prepared;
     write
         .begin_operation(
@@ -416,7 +455,7 @@ pub async fn complete_agent_file(
         .await??;
     let (task, row) =
         checked_store(write.access(), caller, report.at.as_ref(), report.store).await?;
-    report_ready(&row, report.sent)?;
+    report_ready(&row, caller, report.sent)?;
     check_scopes(write.transaction(), caller, &row).await?;
     if row.completed_at.is_some() {
         write.finish_without_record();
@@ -433,6 +472,7 @@ pub async fn complete_agent_file(
     let time = reported_at.max(wire_time(task.last_activity_at));
     let mut row = row.into_active_model();
     row.size = Set(Some(size));
+    row.scanned = Set(scanned);
     row.completed_at = Set(Some(stored_time(time)?));
     row.multipart = Set(None);
     let row = AgentFileRepository::builder()
@@ -944,15 +984,23 @@ fn part_open(row: &file::Model, offset: u64) -> Result<bool, AgentFileError> {
     Ok(offset == row.received as u64)
 }
 
-fn report_ready(row: &file::Model, sent: u64) -> Result<(), AgentFileError> {
+fn ended_store_error(row: &file::Model, caller: &Caller) -> AgentFileError {
+    if caller.agent_id() != Some(row.agent_id) {
+        return AgentFileError::StoreEnded;
+    }
+    match (row.end_code.as_deref(), row.end_detail.clone()) {
+        (Some(SECRET_FOUND_CODE), Some(detail)) => AgentFileError::SecretFound { detail },
+        (Some(SCAN_UNFINISHED_CODE), Some(detail)) => AgentFileError::ScanUnfinished { detail },
+        (Some(code), _) if code == AgentFileError::LargerThanDeclared.code() => {
+            AgentFileError::LargerThanDeclared
+        }
+        _ => AgentFileError::StoreEnded,
+    }
+}
+
+fn report_ready(row: &file::Model, caller: &Caller, sent: u64) -> Result<(), AgentFileError> {
     if row.refused_at.is_some() {
-        return Err(
-            if row.end_code.as_deref() == Some(AgentFileError::LargerThanDeclared.code()) {
-                AgentFileError::LargerThanDeclared
-            } else {
-                AgentFileError::StoreEnded
-            },
-        );
+        return Err(ended_store_error(row, caller));
     }
     if row.completed_at.is_some() {
         return Ok(());
@@ -1155,6 +1203,53 @@ async fn claim_part(
     Ok((Claim::Upload(upload, number), adopted))
 }
 
+async fn end_scan_refusal(
+    state: &LibraryState,
+    streams: &FileStreams,
+    caller: &Caller,
+    report: &StoreReport<'_>,
+    error: AgentFileError,
+) -> Result<bool, AgentFileError> {
+    let row = state
+        .run_write(async |write| {
+            write
+                .begin_operation(
+                    caller,
+                    WriteOperation::RefuseAgentFile,
+                    store_target(report.at.as_ref(), report.store),
+                )
+                .await??;
+            let (_, row) =
+                checked_store(write.access(), caller, report.at.as_ref(), report.store).await?;
+            check_scopes(write.transaction(), caller, &row).await?;
+            if row.completed_at.is_some() || row.refused_at.is_some() {
+                write.finish_without_record();
+                return Ok::<_, AgentFileError>(row);
+            }
+            end_store(
+                write,
+                &row,
+                &caller.tenant_id,
+                (error.code(), Some(error.to_string())),
+                WriteOperation::RefuseAgentFile,
+            )
+            .await?;
+            Ok(row)
+        })
+        .await?;
+    if row.completed_at.is_some() {
+        return Ok(row.scanned);
+    }
+    if let Err(error) = streams.blobs.delete(&row.storage_key).await {
+        tracing::warn!(%error, "ended store deletion failed");
+    }
+    Err(if row.refused_at.is_some() {
+        ended_store_error(&row, caller)
+    } else {
+        error
+    })
+}
+
 async fn end_oversized(
     state: &LibraryState,
     streams: &FileStreams,
@@ -1181,7 +1276,7 @@ async fn end_oversized(
                 write,
                 &row,
                 &caller.tenant_id,
-                AgentFileError::LargerThanDeclared.code(),
+                (AgentFileError::LargerThanDeclared.code(), None),
                 WriteOperation::RefuseAgentFile,
             )
             .await?;
@@ -1262,12 +1357,13 @@ async fn end_store(
     write: &mut Write<'_>,
     row: &file::Model,
     tenant: &str,
-    code: &str,
+    refusal: (&str, Option<String>),
     operation: WriteOperation,
 ) -> Result<(), AgentFileError> {
     let mut model = row.clone().into_active_model();
     model.refused_at = Set(Some(stored_time(now_millis()?)?));
-    model.end_code = Set(Some(code.to_owned()));
+    model.end_code = Set(Some(refusal.0.to_owned()));
+    model.end_detail = Set(refusal.1);
     AgentFileRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1303,7 +1399,7 @@ async fn end_abandoned_store(
         write,
         &row,
         &space.tenant_id.to_string(),
-        AgentFileError::StoreEnded.code(),
+        (AgentFileError::StoreEnded.code(), None),
         WriteOperation::EndAbandonedStores,
     )
     .await?;

@@ -167,6 +167,7 @@ mod agent_files;
 mod agent_list;
 mod agent_prompts;
 mod audit;
+pub(crate) mod file_scan;
 pub(crate) mod id;
 pub(crate) mod key;
 mod knowledge;

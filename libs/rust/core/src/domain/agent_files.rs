@@ -26,6 +26,9 @@ use crate::{
 };
 use crate::{FactName, Refs};
 
+pub(super) const SCAN_UNFINISHED_CODE: &str = "file.scan_unfinished";
+pub(super) const SECRET_FOUND_CODE: &str = "file.secret_found";
+
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum AgentFileError {
@@ -60,6 +63,10 @@ pub enum AgentFileError {
     PartMisaligned,
     #[error("The part exceeds the size limit")]
     PartTooLarge,
+    #[error("{detail}")]
+    ScanUnfinished { detail: String },
+    #[error("{detail}")]
+    SecretFound { detail: String },
     #[error("The reported size is below the received bytes")]
     SentBelowReceived { received: u64 },
     #[error(transparent)]
@@ -91,7 +98,6 @@ pub struct AgentFile {
     pub role: AgentFileRole,
     pub text: Option<String>,
     pub size: i64,
-    #[serde(skip_serializing)]
     pub scanned: bool,
     pub created_at: i64,
     pub completed_at: i64,
@@ -171,6 +177,8 @@ impl AgentFileError {
             Self::PartChanged { .. } => "file.part_changed",
             Self::PartMisaligned => "file.part_misaligned",
             Self::PartTooLarge => "validation.payload_too_large",
+            Self::ScanUnfinished { .. } => SCAN_UNFINISHED_CODE,
+            Self::SecretFound { .. } => SECRET_FOUND_CODE,
             Self::SentBelowReceived { .. } => "validation.failed",
             Self::Storage(StorageError::KeysUnavailable { .. }) => "storage.keys_unavailable",
             Self::Storage(_) => "server.internal",

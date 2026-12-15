@@ -12,6 +12,9 @@ dependsOn:
   - "lorebay-types"
 
 tasks:
+  test:
+    inputs:
+      - "tests/fixtures/**/*"
   integration:
     env:
       LOREBAY_TEST_DATABASE: sqlite

@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use api_helpers::{
-    Server, assert_problem, held_upload, namespace_space_path, raw_upload, read_headers, request,
-    upload,
+    Server, assert_problem, authorize_for, held_upload, list_page, namespace_space_path,
+    raw_upload, read_headers, request, upload,
 };
 use task_helpers::{SPACE, create, read, setup};
 
@@ -62,6 +62,7 @@ async fn upload_file_stores_inline_content() {
     assert_eq!(observed, expected);
     assert_inline_files(&server, &agent, &task).await;
     assert_inline_refusals(&server, &agent, &task).await;
+    assert_text_scan_refusals(&server, &agent, &task).await;
     let problem = assert_problem(
         registration(
             &server,
@@ -284,6 +285,7 @@ async fn upload_file_refuses_bad_parts_and_reports() {
     assert!(problem["detail"].as_str().unwrap().contains("0 bytes"));
     assert!(problem.get("received").is_none());
     assert_wrong_store(&server, &agent, &task, &store).await;
+    assert_pdf_scan(&server, &agent, &task).await;
     server.stop().await;
 }
 
@@ -511,14 +513,15 @@ async fn part(
 
 async fn assert_inline_files(server: &Server, agent: &Value, task: &Value) {
     let bearer = format!("Bearer {}", "abcdefghijklmnop");
+    let mut files = Vec::new();
     for (name, bytes, encoding, text) in [
-        (
-            "report.txt",
-            format!("sk-{}\0", "1234567890abcdefghijkl").into_bytes(),
-            "utf-8",
-            "",
-        ),
+        ("report.txt", b"Clean bytes\0".to_vec(), "utf-8", ""),
         ("image.png", vec![7; MIB], "base64", bearer.as_str()),
+        ("deck.pptx", b"password=secret12".to_vec(), "utf-8", ""),
+        ("notes.fodt", b"password=secret12".to_vec(), "utf-8", ""),
+        ("launch.env", b"clean".to_vec(), "utf-8", ""),
+        ("data.tsv", b"a\tb".to_vec(), "utf-8", ""),
+        ("deck.key", b"password=secret12".to_vec(), "utf-8", ""),
     ] {
         let encoded = if encoding == "utf-8" {
             String::from_utf8(bytes.clone()).unwrap()
@@ -529,6 +532,8 @@ async fn assert_inline_files(server: &Server, agent: &Value, task: &Value) {
             json!({"name":name,"size":bytes.len(),"description":"password=secret12","role":"supporting","text":text,"content":encoded,"encoding":encoding})).await;
         assert_eq!(response.status(), StatusCode::CREATED);
         let file = response.json::<Value>().await.unwrap();
+        let scanned = matches!(name, "report.txt" | "launch.env" | "data.tsv");
+        assert_eq!(file["scanned"], scanned);
         assert_eq!(file["role"], "supporting");
         assert_eq!(file["description"], "password=[secret removed by Lorebay]");
         assert_eq!(
@@ -562,7 +567,9 @@ async fn assert_inline_files(server: &Server, agent: &Value, task: &Value) {
         )
         .await;
         assert_eq!(response.bytes().await.unwrap(), bytes);
+        files.push((file, scanned));
     }
+    assert_scan_reads(server, agent, task, &files).await;
 }
 
 async fn assert_inline_refusals(server: &Server, agent: &Value, task: &Value) {
@@ -690,4 +697,188 @@ async fn assert_part_limit(server: &Server, agent: &Value, store: &Value) {
     stream.read_to_end(&mut body).await.unwrap();
     let problem: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(problem["code"], "validation.payload_too_large");
+}
+
+async fn assert_scan_reads(server: &Server, agent: &Value, task: &Value, files: &[(Value, bool)]) {
+    let path = format!("{}/files", namespace_space_path(SPACE));
+    let groups = request(server, agent, Method::GET, &path, Value::Null)
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+    let task = read(server, agent, task["key"].as_str().unwrap()).await;
+    for (file, scanned) in files {
+        let detail = request(
+            server,
+            agent,
+            Method::GET,
+            &format!("{path}/{}", file["id"].as_str().unwrap()),
+            Value::Null,
+        )
+        .await
+        .json::<Value>()
+        .await
+        .unwrap();
+        assert_eq!(detail["scanned"], *scanned);
+        let kind = match file["name"].as_str().unwrap() {
+            "launch.env" => "code",
+            "data.tsv" => "csv",
+            "deck.key" => "other",
+            "notes.fodt" => "document",
+            "deck.pptx" => "slides",
+            "image.png" => "image",
+            _ => "plain_text",
+        };
+        assert_eq!(detail["kind"], kind);
+        for listed in [
+            groups["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|group| group["files"].as_array().unwrap())
+                .find(|f| f["id"] == file["id"])
+                .unwrap(),
+            task["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["id"] == file["id"])
+                .unwrap(),
+        ] {
+            assert_eq!(listed["scanned"], *scanned);
+        }
+    }
+}
+
+async fn assert_text_scan_refusals(server: &Server, agent: &Value, task: &Value) {
+    let before = read(server, agent, task["key"].as_str().unwrap()).await["files"].clone();
+    let bytes = b"one\ntwo\nthree\npassword=secret12";
+    let body = json!({"name":"launch.env","size":bytes.len(),"description":"Config"});
+    for inline in [true, false] {
+        let mut body = body.clone();
+        if inline {
+            body["content"] = json!(BASE64_STANDARD.encode(bytes));
+            body["encoding"] = json!("base64");
+        }
+        let response = registration(
+            server,
+            agent,
+            SPACE,
+            task["task_id"].as_str().unwrap(),
+            body,
+        )
+        .await;
+        let (response, store) = if inline {
+            (response, None)
+        } else {
+            let store = response.json::<Value>().await.unwrap();
+            let response = part(server, agent, &store, 0, bytes.to_vec()).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            (complete(server, agent, &store).await, Some(store))
+        };
+        let problem = assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "file.secret_found",
+        )
+        .await;
+        assert_eq!(problem["exit_code"], 2);
+        assert_eq!(problem["title"], "Secret found");
+        assert_eq!(
+            problem["detail"],
+            "launch.env holds a secret on line 4; remove it and store again."
+        );
+        if let Some(store) = &store {
+            assert_scan_report_repeats(server, agent, store).await;
+        }
+    }
+    let problem = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(), json!({"name":"bad.txt","size":1,"description":"Text","content":"/w==","encoding":"base64"})).await;
+    let problem = assert_problem(
+        problem,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "file.scan_unfinished",
+    )
+    .await;
+    assert_eq!(problem["title"], "Scan unfinished");
+    assert_eq!(problem["exit_code"], 2);
+    assert_eq!(
+        problem["detail"],
+        "bad.txt isn't valid UTF-8, so Lorebay can't check it for secrets; store it as UTF-8 or record a link."
+    );
+    let task = read(server, agent, task["key"].as_str().unwrap()).await;
+    assert_eq!(task["files"], before);
+}
+
+async fn assert_pdf_scan(server: &Server, agent: &Value, task: &Value) {
+    for (bytes, code, place) in [
+        (
+            include_bytes!("../../../../libs/rust/renderer/tests/fixtures/locked.pdf").as_slice(),
+            "file.scan_unfinished",
+            "encrypted",
+        ),
+        (
+            include_bytes!("../../../../libs/rust/core/tests/fixtures/secret.pdf").as_slice(),
+            "file.secret_found",
+            "page 2",
+        ),
+        (
+            include_bytes!("../../../../libs/rust/core/tests/fixtures/empty.pdf").as_slice(),
+            "",
+            "",
+        ),
+    ] {
+        let response = registration(server, agent, SPACE, task["task_id"].as_str().unwrap(), json!({"name":"launch.pdf","size":bytes.len(),"description":"PDF","content":BASE64_STANDARD.encode(bytes),"encoding":"base64"})).await;
+        if code.is_empty() {
+            assert_eq!(response.status(), StatusCode::CREATED);
+            assert_eq!(response.json::<Value>().await.unwrap()["scanned"], true);
+        } else {
+            let problem = assert_problem(response, StatusCode::UNPROCESSABLE_ENTITY, code).await;
+            assert_eq!(problem["exit_code"], 2);
+            assert_eq!(
+                problem["title"],
+                if code == "file.secret_found" {
+                    "Secret found"
+                } else {
+                    "Scan unfinished"
+                }
+            );
+            assert!(problem["detail"].as_str().unwrap().contains(place));
+            assert!(!problem.to_string().contains("secret12"));
+        }
+    }
+}
+
+async fn assert_scan_report_repeats(server: &Server, agent: &Value, store: &Value) {
+    assert_problem(
+        complete(server, agent, store).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "file.secret_found",
+    )
+    .await;
+    let peer = authorize_for(server, &server.tokens().await, "Other uploader").await;
+    assert_problem(
+        complete(server, &peer, store).await,
+        StatusCode::CONFLICT,
+        "file.store_ended",
+    )
+    .await;
+    assert_eq!(
+        content(server, agent, store).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let groups = list_page(
+        server,
+        agent,
+        &format!("{}/files", namespace_space_path(SPACE)),
+        &[],
+    )
+    .await;
+    assert!(
+        groups["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|group| group["files"].as_array().unwrap())
+            .all(|file| file["id"] != store["id"])
+    );
 }

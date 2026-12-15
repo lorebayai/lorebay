@@ -1,6 +1,7 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -31,7 +32,7 @@ async fn upload_agent_file_completes_with_private_directories_under_any_umask() 
         upload_ok(&server, &agent, &store, "The file").await;
         let file = complete(&server, &agent, &store).await;
         assert_eq!(file["size"], 8);
-        assert_completed(&server, &person, &agent, &task, &file).await;
+        assert_completed(&server, &person, &agent, &task, (&file, true)).await;
         let download = call(
             &server,
             &agent,
@@ -98,8 +99,8 @@ async fn call_upload_agent_file_starts_then_completes_and_lists_agent_file() {
         assert_eq!(file["summary"], "password=[secret removed by Lorebay]");
         assert_eq!(file["size"], 8);
         assert!(file["completed_at"].as_i64().unwrap() >= file["created_at"].as_i64().unwrap());
-        assert_completed(&server, &person, &agent, &task, &file).await;
-        let inline = call_version(&server, &agent, "upload_file", json!({"task_id":task["task_id"],"name":"inline.txt","description":"password=secret12","text":format!("Bearer {}", "abcdefghijklmnop"),"content":format!("sk-{}", "1234567890abcdefghijkl"),"encoding":"utf-8","size":25}), version).await;
+        assert_completed(&server, &person, &agent, &task, (&file, true)).await;
+        let inline = call_version(&server, &agent, "upload_file", json!({"task_id":task["task_id"],"name":"inline.txt","description":"password=secret12","text":format!("Bearer {}", "abcdefghijklmnop"),"content":"Clean inline file content","encoding":"utf-8","size":25}), version).await;
         let inline_key = inline["key"].as_str().unwrap();
         assert_eq!(
             inline["removed"],
@@ -108,9 +109,11 @@ async fn call_upload_agent_file_starts_then_completes_and_lists_agent_file() {
                 format!("1 secret removed from {inline_key}'s image text; rotate it.")
             ])
         );
+        assert_eq!(inline["scanned"], true);
         assert_eq!(inline["summary"], "password=[secret removed by Lorebay]");
         assert_eq!(inline["text"], "Bearer [secret removed by Lorebay]");
     }
+    assert_mcp_scan_refusals(&server, &agent).await;
     server.stop().await;
 }
 
@@ -160,7 +163,7 @@ async fn call_upload_agent_file_fails_with_error_result_when_name_is_empty() {
     assert_eq!(store["key"], file_key(1));
     let file = complete(&server, &agent, &store).await;
     assert_eq!(file["size"], 0);
-    assert_completed(&server, &person, &agent, &task, &file).await;
+    assert_completed(&server, &person, &agent, &task, (&file, false)).await;
     server.stop().await;
 }
 
@@ -173,7 +176,7 @@ async fn call_upload_agent_file_succeeds_when_part_is_resent() {
     upload_ok(&server, &agent, &store, "Original").await;
     let file = complete(&server, &agent, &store).await;
     assert_eq!(file["size"], 8);
-    assert_completed(&server, &person, &agent, &task, &file).await;
+    assert_completed(&server, &person, &agent, &task, (&file, true)).await;
     let before = read_task(&server, &agent, &task).await;
     assert_eq!(complete(&server, &agent, &store).await, file);
     assert_eq!(read_task(&server, &agent, &task).await, before);
@@ -219,7 +222,7 @@ async fn call_upload_agent_file_refuses_incomplete_store() {
     upload_ok(&server, &agent, &store, "Recovered").await;
     let file = complete(&server, &agent, &store).await;
     assert_eq!(file["size"], 9);
-    assert_completed(&server, &person, &agent, &task, &file).await;
+    assert_completed(&server, &person, &agent, &task, (&file, true)).await;
     server.stop().await;
 }
 
@@ -310,7 +313,7 @@ async fn call_upload_agent_file_fails_with_reopen_hint_when_task_is_done() {
     upload_ok(&server, &agent, &store, "Pending").await;
     let file = complete(&server, &agent, &store).await;
     assert_eq!(file["task_title"], "Paused upload");
-    assert_completed(&server, &person, &agent, &task, &file).await;
+    assert_completed(&server, &person, &agent, &task, (&file, true)).await;
     let after = read_task(&server, &agent, &task).await;
     assert_eq!(after["state"], "done");
     assert_eq!(after["ended_at"], ended["ended_at"]);
@@ -412,7 +415,7 @@ async fn call_get_agent_file_url_fails_when_agent_file_is_not_readable() {
         assert_eq!(error["code"], "validation.failed");
         assert!(!error["errors"].as_array().unwrap().is_empty());
     }
-    assert_completed(&server, &person, &agent, &task, &file).await;
+    assert_completed(&server, &person, &agent, &task, (&file, true)).await;
     server.stop().await;
 }
 
@@ -445,12 +448,13 @@ async fn assert_completed(
     person: &Value,
     agent: &Value,
     task: &Value,
-    file: &Value,
+    (file, scanned): (&Value, bool),
 ) {
+    assert_eq!(file["scanned"], scanned);
     let fetched = tasks::read(server, person, task["key"].as_str().unwrap()).await;
     let mut expected = file.clone();
     expected.as_object_mut().unwrap().remove("task_title");
-    expected.as_object_mut().unwrap().remove("scanned");
+
     assert_eq!(with_millis(fetched)["files"][0], expected);
     assert_eq!(read_task(server, agent, task).await["files"][0], expected);
 }
@@ -466,4 +470,40 @@ async fn assert_refused_start(server: &Server, agent: &Value, task: &str, code: 
         .await["code"],
         code
     );
+}
+
+async fn assert_mcp_scan_refusals(server: &Server, agent: &Value) {
+    let task = &tasks::create(server, agent, SPACE, "Scanned uploads").await;
+    let text = "one\ntwo\nthree\npassword=secret12";
+    let arguments = json!({"task_id":task["task_id"],"name":"launch.env","description":"Config","content":text,"encoding":"utf-8","size":text.len(),"idempotency_key":uuid::Uuid::now_v7()});
+    for _ in 0..2 {
+        let error = call_error(server, agent, "upload_file", arguments.clone()).await;
+        assert_eq!(error["code"], "file.secret_found");
+        assert_eq!(
+            error["detail"],
+            "launch.env holds a secret on line 4; remove it and store again."
+        );
+        assert!(!error.to_string().contains("secret12"));
+    }
+    let store = call(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"launch.env","description":"Config","size":text.len()})).await;
+    upload_ok(server, agent, &store, text).await;
+    for _ in 0..2 {
+        let error = call_error(
+            server,
+            agent,
+            "upload_file",
+            json!({"store_id":store["id"],"sent":text.len()}),
+        )
+        .await;
+        assert_eq!(error["code"], "file.secret_found");
+        assert!(error["detail"].as_str().unwrap().contains("line 4"));
+    }
+    let bytes = include_bytes!("../../../../../../libs/rust/renderer/tests/fixtures/locked.pdf");
+    let error = call_error(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"locked.pdf","description":"PDF","content":BASE64_STANDARD.encode(bytes),"encoding":"base64","size":bytes.len()})).await;
+    assert_eq!(error["code"], "file.scan_unfinished");
+    let binary = call(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"data.bin","description":"Binary","content":text,"encoding":"utf-8","size":text.len()})).await;
+    assert_eq!(binary["scanned"], false);
+    let read = read_task(server, agent, task).await;
+    assert_eq!(read["files"].as_array().unwrap().len(), 1);
+    assert_eq!(read["files"][0]["scanned"], false);
 }

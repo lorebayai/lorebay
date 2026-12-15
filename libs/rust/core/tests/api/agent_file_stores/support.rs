@@ -264,6 +264,17 @@ pub async fn start(
     task: &CreatedTask,
     size: u64,
 ) -> Result<AgentFileStore, AgentFileError> {
+    start_named(store, state, task, "report.bin", size).await
+}
+pub async fn start_named(
+    store: &StoreFixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    name: &str,
+    size: u64,
+) -> Result<AgentFileStore, AgentFileError> {
+    let mut file = agent_file_input();
+    file.file_name = name.to_owned().try_into().unwrap();
     state
         .run_write(async |write| {
             start_agent_file_store(
@@ -271,10 +282,7 @@ pub async fn start(
                 &store.streams,
                 &store.fixture.agent,
                 target(task),
-                NewAgentFileStore {
-                    file: agent_file_input(),
-                    size,
-                },
+                NewAgentFileStore { file, size },
             )
             .await
         })
