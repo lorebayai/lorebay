@@ -19,6 +19,7 @@ pub(crate) struct KnowledgeVersionRepository<'a, C> {
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct KnowledgeVersionRow {
+    pub rule: bool,
     pub version: i64,
     pub kind: String,
     pub applied_by: Uuid,
@@ -66,6 +67,7 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
             .columns([
                 Column::Version,
                 Column::Kind,
+                Column::Rule,
                 Column::AppliedBy,
                 Column::CreatedAt,
             ])

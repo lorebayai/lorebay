@@ -64,6 +64,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::RemovePerson
         | WriteOperation::RollBackKnowledgeEntry
         | WriteOperation::RotateJoinCode
+        | WriteOperation::RuleKnowledge
         | WriteOperation::WithdrawPersonRequest => false,
     }
 }

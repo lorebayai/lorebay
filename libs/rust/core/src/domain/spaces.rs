@@ -1051,7 +1051,7 @@ fn repeat_roles(
         AddCheckpoint, AddMember, ApprovePersonRequest, ChangeKnowledgeEntry, ChangeMember,
         ChangeSpace, ClaimTask, CompleteAgentFile, CreateKnowledgeEntry, CreateSpace, DeclineAgent,
         DeleteKnowledgeEntry, OkAgent, RegisterAgentFile, RejectPersonRequest, ReleaseTask,
-        RemoveMember, RollBackKnowledgeEntry, RotateJoinCode, StartTask,
+        RemoveMember, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, StartTask,
     };
     match operation {
         AddMember
@@ -1062,7 +1062,8 @@ fn repeat_roles(
         | DeleteKnowledgeEntry
         | RemoveMember
         | RollBackKnowledgeEntry
-        | RotateJoinCode => {
+        | RotateJoinCode
+        | RuleKnowledge => {
             caller.person()?;
             Ok(CHANGE_ROLES)
         }

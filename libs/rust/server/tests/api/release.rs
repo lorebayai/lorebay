@@ -1565,6 +1565,7 @@ patch /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry} web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/move web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/restore web_api public
+post /v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/rule web_api public
 get /v1/namespaces/{namespace}/spaces/{space}/members web_api public
 post /v1/namespaces/{namespace}/spaces/{space}/members web_api public
 delete /v1/namespaces/{namespace}/spaces/{space}/members/{member} web_api public

@@ -101,6 +101,11 @@ pub const KNOWLEDGE_RESTORED: EventKind = EventKind {
     name: "knowledge.restored",
     version: 1,
 };
+/// An entry marked or unmarked as a Rule.
+pub const KNOWLEDGE_RULE_CHANGED: EventKind = EventKind {
+    name: "knowledge.rule_changed",
+    version: 1,
+};
 /// `CreateKnowledgeEntry`.
 pub const KNOWLEDGE_WRITTEN: EventKind = EventKind {
     name: "knowledge.written",
@@ -251,6 +256,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_PROPOSED,
     KNOWLEDGE_REMOVED,
     KNOWLEDGE_RESTORED,
+    KNOWLEDGE_RULE_CHANGED,
     KNOWLEDGE_WRITTEN,
     MEMBER_ADDED,
     MEMBER_CHANGED,
@@ -340,6 +346,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RevisePersonRequest => "RevisePersonRequest",
         WriteOperation::RollBackKnowledgeEntry => "RollBackKnowledgeEntry",
         WriteOperation::RotateJoinCode => "RotateJoinCode",
+        WriteOperation::RuleKnowledge => "RuleKnowledge",
         WriteOperation::StartTask => "StartTask",
         WriteOperation::SubmitPersonRequest => "SubmitPersonRequest",
     }
@@ -366,8 +373,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::CreateAgentSignIn => None,
         WriteOperation::CreateCliSignIn => None,
         WriteOperation::CreateKnowledgeEntry => Some(KNOWLEDGE_WRITTEN),
-        WriteOperation::CreateSession => None,
-        WriteOperation::CreateSetupLink => None,
+        WriteOperation::CreateSession | WriteOperation::CreateSetupLink => None,
         WriteOperation::CreateSpace => Some(SPACE_CREATED),
         WriteOperation::CreateTask => Some(TASK_PLANNED),
         WriteOperation::CreateTenant => Some(TENANT_CREATED),
@@ -403,6 +409,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RevisePersonRequest => Some(REQUEST_REVISED),
         WriteOperation::RollBackKnowledgeEntry => Some(KNOWLEDGE_RESTORED),
         WriteOperation::RotateJoinCode => Some(SPACE_JOIN_CODE_ROTATED),
+        WriteOperation::RuleKnowledge => Some(KNOWLEDGE_RULE_CHANGED),
         WriteOperation::StartTask => Some(TASK_STARTED),
         WriteOperation::SubmitPersonRequest => Some(REQUEST_CREATED),
     }

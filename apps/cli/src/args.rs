@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use typed_builder::TypedBuilder;
 
 pub(crate) const JOIN_PROMPT_TOOLS: [&str; 8] = [
@@ -254,6 +254,17 @@ pub(crate) enum KnowledgeCommand {
             help = "Historical version to restore"
         )]
         version: i64,
+    },
+    /// Mark or unmark a Knowledge entry as a Rule.
+    Rule {
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry key, ID or text reference")]
+        entry: String,
+        #[arg(long, help = "Current version being marked")]
+        version: i64,
+        #[arg(long, action = ArgAction::Set, required = true, help = "Whether the entry is a Rule")]
+        rule: bool,
     },
     /// Show an entry's latest or chosen version by key, ID or text reference.
     Show {

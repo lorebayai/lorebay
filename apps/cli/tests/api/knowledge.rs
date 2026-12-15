@@ -121,7 +121,40 @@ async fn knowledge_edit_adds_version_shown_in_history() {
         assert_eq!(latest["content"], content);
         versions.push(latest);
     }
+    assert_rule_marks(&server, &space, &key, &mut versions).await;
     assert_changed_history(&server, &space, versions).await;
+}
+
+async fn assert_rule_marks(server: &Server, space: &str, key: &str, versions: &mut Vec<Value>) {
+    let reference = format!("team/{space}#{key}");
+    let marked = knowledge_json(
+        server,
+        &["rule", &reference, "--version", "3", "--rule", "true"],
+    )
+    .await;
+    assert_eq!(marked["outcome"], "done");
+    assert_eq!(marked["rule"], true);
+    assert_eq!(
+        marked["effect"],
+        "every agent reads this at session start · Rules limit 0% → 1%"
+    );
+    versions.push(show_entry(server, space, key).await);
+    let output = server
+        .run(&[
+            "knowledge",
+            "rule",
+            &reference,
+            "--version",
+            "4",
+            "--rule",
+            "false",
+        ])
+        .await;
+    assert_success(&output);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Rules limit 1% → 0%"));
+    let latest = show_entry(server, space, key).await;
+    assert_eq!(latest["rule"], false);
+    versions.push(latest);
 }
 
 #[tokio::test]

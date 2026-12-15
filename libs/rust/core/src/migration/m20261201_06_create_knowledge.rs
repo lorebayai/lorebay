@@ -1,6 +1,6 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, text, text_null, timestamp_with_time_zone,
+    big_integer, big_integer_null, boolean, text, text_null, timestamp_with_time_zone,
     timestamp_with_time_zone_null, uuid,
 };
 use sea_orm_migration::sea_orm::DbBackend;
@@ -35,6 +35,7 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
         .col(text_null(SpaceKnowledge::DisplayName))
         .col(path_key)
         .col(big_integer_null(SpaceKnowledge::LatestVersion))
+        .col(boolean(SpaceKnowledge::Rule).default(false))
         .col(timestamp_with_time_zone_null(SpaceKnowledge::DeletedAt))
         .col(timestamp_with_time_zone(SpaceKnowledge::CreatedAt))
         .col(timestamp_with_time_zone(SpaceKnowledge::UpdatedAt))

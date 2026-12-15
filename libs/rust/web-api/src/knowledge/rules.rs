@@ -1,0 +1,150 @@
+use axum::{Json, extract::State};
+use lorebay_core::{
+    CallTarget, KnowledgeRuleChange, KnowledgeTarget, RulesUsage, VersionedKnowledgeTarget,
+    WriteCall, WriteOperation, Written, authorize_repeat, read_knowledge_rule_change, read_space,
+    rule_knowledge, write_once,
+};
+use lorebay_http::{IdempotencyKey, RecordedOutcome};
+use lorebay_problem::ProblemDocument;
+use serde::{Deserialize, Serialize};
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::{EntryPath, KnowledgeEntryResponse};
+use crate::WebApiState;
+use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
+use crate::idempotency::keyed_write;
+use crate::problems::ApiProblem;
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RuleRequest {
+    #[schema(minimum = 1)]
+    version: i64,
+    rule: bool,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RuleAnswer {
+    outcome: &'static str,
+    #[serde(flatten)]
+    entry: KnowledgeEntryResponse,
+    rules_before: UsageResponse,
+    rules_after: UsageResponse,
+    effect: String,
+}
+
+impl TryFrom<KnowledgeRuleChange> for RuleAnswer {
+    type Error = ApiProblem;
+
+    fn try_from(change: KnowledgeRuleChange) -> Result<Self, Self::Error> {
+        Ok(Self {
+            outcome: "done",
+            entry: change.entry.try_into()?,
+            rules_before: change.rules_before.into(),
+            rules_after: change.rules_after.into(),
+            effect: change.effect,
+        })
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/rule",
+    operation_id = "rule_knowledge",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+        ("entry" = String, Path, description = "The entry's path, key, or ID"),
+    ),
+    request_body = RuleRequest,
+    responses(
+        (status = 200, body = RuleAnswer),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.rules_limit_reached; knowledge.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn rule<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<EntryPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<RuleRequest>,
+) -> Result<Json<RuleAnswer>, ApiProblem> {
+    let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
+    let space = if key.is_some() {
+        read_space(state.library(), &caller, &path.space).await?.id
+    } else {
+        path.space.clone()
+    };
+    let ids = if key.is_some() {
+        vec![
+            Uuid::parse_str(&space).map_err(anyhow::Error::from)?,
+            Uuid::parse_str(&path.entry).map_err(anyhow::Error::from)?,
+        ]
+    } else {
+        Vec::new()
+    };
+    let keyed = keyed_write(&caller, key, ("POST", RULE_ROUTE, ids), Some(&request))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::RuleKnowledge,
+        target: CallTarget::Space(&space),
+    };
+    if key.is_some() {
+        authorize_repeat(state.library(), &caller, call.operation, call.target).await?;
+    }
+    let change = match write_once(state.library(), call, async |write| {
+        let change = rule_knowledge(write, &caller, &space, target, request.rule).await?;
+        let outcome = RecordedOutcome {
+            status: 200,
+            result_ids: vec![Uuid::parse_str(&change.entry.id).map_err(anyhow::Error::from)?],
+        };
+        Ok::<_, ApiProblem>((change, outcome))
+    })
+    .await?
+    {
+        Written::First(change) => change,
+        Written::Repeated(outcome) => {
+            let target = KnowledgeTarget::new(None, Some(outcome.result_ids[0].to_string()))?;
+            read_knowledge_rule_change(state.library(), &caller, &space, target).await?
+        }
+    };
+    Ok(Json(change.try_into()?))
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct UsageResponse {
+    count: u64,
+    share: u64,
+    line: String,
+}
+
+impl From<RulesUsage> for UsageResponse {
+    fn from(usage: RulesUsage) -> Self {
+        Self {
+            count: usage.count,
+            share: usage.share,
+            line: usage.line,
+        }
+    }
+}
+
+const RULE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/rule";

@@ -22,6 +22,7 @@ use super::{
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeVersion {
+    pub rule: bool,
     pub version: i64,
     pub kind: KnowledgeVersionKind,
     pub applied_by: String,
@@ -165,6 +166,7 @@ fn named_version(
     names: &HashMap<String, String>,
 ) -> Result<KnowledgeVersion, KnowledgeError> {
     Ok(KnowledgeVersion {
+        rule: row.rule,
         version: row.version,
         kind: KnowledgeVersionKind::try_from(row.kind.as_str())?,
         applied_by: person_name(names, &row.applied_by.to_string())?,

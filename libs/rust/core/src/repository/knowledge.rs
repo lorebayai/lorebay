@@ -46,6 +46,31 @@ pub(crate) struct KnowledgeListRequest<'a> {
 }
 
 impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
+    pub async fn rules_usage(&self, space: &str) -> Result<(u64, u64), DbErr> {
+        let characters = Func::cust(Alias::new("length"))
+            .arg(Expr::col((VersionEntity, VersionColumn::Content)));
+        let row = Entity::find()
+            .select_only()
+            .expr_as(Func::count(Expr::col((Entity, Column::Id))), "count")
+            .expr_as(Func::sum(characters), "characters")
+            .join(JoinType::InnerJoin, Relation::SpaceKnowledgeVersion.def())
+            .filter(
+                Expr::col((Entity, Column::LatestVersion))
+                    .eq(Expr::col((VersionEntity, VersionColumn::Version))),
+            )
+            .filter(Column::SpaceId.eq(stored_id(space)))
+            .filter(Column::DeletedAt.is_null())
+            .filter(Column::Rule.eq(true))
+            .into_tuple::<(i64, Option<i64>)>()
+            .one(self.connection)
+            .await?
+            .ok_or_else(|| DbErr::Type("Rules aggregate is missing".into()))?;
+        Ok((
+            u64::try_from(row.0).map_err(|error| DbErr::Type(error.to_string()))?,
+            u64::try_from(row.1.unwrap_or(0)).map_err(|error| DbErr::Type(error.to_string()))?,
+        ))
+    }
+
     pub async fn release_unpublished(&self, ids: &[Uuid], at: i64) -> Result<(), DbErr> {
         if ids.is_empty() {
             return Ok(());

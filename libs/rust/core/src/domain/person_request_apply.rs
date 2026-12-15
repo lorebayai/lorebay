@@ -310,13 +310,13 @@ async fn apply_person_request(
     if person_request.action == "create" {
         return apply_create(transaction, caller, person_request).await;
     }
-    let id = person_request.knowledge_id;
     let entry = KnowledgeRepository::builder()
         .connection(transaction)
         .build()
-        .lock_by_id(&id.to_string())
+        .lock_by_id(&person_request.knowledge_id.to_string())
         .await?
         .ok_or(PersonRequestError::Outdated)?;
+    super::knowledge_rules::refuse_unproven_change(&entry)?;
     if entry.latest_version != person_request.base_version
         || Some(&entry.path) != person_request.base_path.as_ref()
         || entry.display_name != person_request.base_display_name

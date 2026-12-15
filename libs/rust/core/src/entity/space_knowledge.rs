@@ -22,6 +22,7 @@ pub struct Model {
     )]
     pub path_key: Option<String>,
     pub latest_version: Option<i64>,
+    pub rule: bool,
     pub deleted_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,

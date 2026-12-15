@@ -61,10 +61,26 @@ pub fn resource(path: &str, suffix: &str) -> String {
 
 pub fn version_metadata(entry: &Value) -> Value {
     json!({
-        "version": entry["version"], "kind": entry["kind"],
+        "version": entry["version"], "kind": entry["kind"], "rule": entry["rule"],
         "applied_by": entry["applied_by"], "applied_at": entry["applied_at"],
         "request_key": null,
     })
+}
+
+pub async fn mark(server: &Server, caller: &Value, path: &str, rule: bool) -> Value {
+    let version = read(server, caller, path).await["version"].clone();
+    body(
+        request(
+            server,
+            caller,
+            Method::POST,
+            &resource(path, "rule"),
+            json!({"version":version,"rule":rule}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await
 }
 
 pub async fn roll_back(server: &Server, caller: &Value, path: &str, version: i64) -> Value {

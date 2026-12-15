@@ -40,6 +40,18 @@ pub(crate) const KNOWLEDGE_PROPOSAL_OUT_OF_DATE: ErrorCode = ErrorCode {
     title: "Proposal out of date",
     exit_code: 1,
 };
+pub(crate) const KNOWLEDGE_RULE_APPROVAL_REQUIRED: ErrorCode = ErrorCode {
+    code: "knowledge.rule_approval_required",
+    status: 409,
+    title: "Rule approval required",
+    exit_code: 1,
+};
+pub(crate) const KNOWLEDGE_RULES_LIMIT_REACHED: ErrorCode = ErrorCode {
+    code: "knowledge.rules_limit_reached",
+    status: 409,
+    title: "Rules limit reached",
+    exit_code: 1,
+};
 pub(crate) const KNOWLEDGE_VERSION_CHANGED: ErrorCode = ErrorCode {
     code: "knowledge.version_changed",
     status: 409,
@@ -367,6 +379,12 @@ impl From<KnowledgeError> for ApiProblem {
             KnowledgeError::InvalidPageSize(_) => invalid_limit().into(),
             KnowledgeError::NameTaken { .. } => Self::new(KNOWLEDGE_PATH_TAKEN, error.to_string()),
             KnowledgeError::NotFound | KnowledgeError::VersionNotFound => Self::not_found(),
+            KnowledgeError::RuleApprovalRequired { .. } => {
+                Self::new(KNOWLEDGE_RULE_APPROVAL_REQUIRED, error.to_string())
+            }
+            KnowledgeError::RulesLimitReached { .. } => {
+                Self::new(KNOWLEDGE_RULES_LIMIT_REACHED, error.to_string())
+            }
             KnowledgeError::VersionChanged => {
                 Self::new(KNOWLEDGE_VERSION_CHANGED, error.to_string())
             }

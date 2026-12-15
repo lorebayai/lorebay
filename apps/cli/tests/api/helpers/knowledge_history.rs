@@ -46,7 +46,7 @@ pub async fn read_entry_version(server: &Server, space: &str, entry: &str, versi
 
 pub async fn assert_history_pages(server: &Server, space: &str, entry: &str, versions: &[Value]) {
     let expected: Vec<_> = versions.iter().rev().map(|version| json!({
-        "version":version["version"],"kind":version["kind"],"applied_by":version["applied_by"],
+        "version":version["version"],"kind":version["kind"],"rule":version["rule"],"applied_by":version["applied_by"],
         "applied_at":version["applied_at"],"request_key":null,
     })).collect();
     for mode in ["human", "json"] {
@@ -279,6 +279,7 @@ pub fn assert_rollback_content(restored: &Value, original: &Value, name: &str, v
 }
 
 pub async fn assert_changed_history(server: &Server, space: &str, mut versions: Vec<Value>) {
+    let version = versions.last().unwrap()["version"].as_i64().unwrap();
     let changed = server
         .run(&[
             "knowledge",
@@ -291,7 +292,7 @@ pub async fn assert_changed_history(server: &Server, space: &str, mut versions: 
             "--content",
             "# Human\n\tcontent",
             "--version",
-            "3",
+            &version.to_string(),
         ])
         .await;
     assert_success(&changed);
@@ -301,9 +302,9 @@ pub async fn assert_changed_history(server: &Server, space: &str, mut versions: 
             .contains("Content: # Human\n\tcontent\n")
     );
     let latest = show_entry(server, space, &knowledge_key(1)).await;
-    assert_eq!(latest["version"], 4);
+    assert_eq!(latest["version"], version + 1);
     versions.push(latest);
-    for version in 4..26 {
+    for version in version + 1..26 {
         let next = knowledge_json(
             server,
             &[

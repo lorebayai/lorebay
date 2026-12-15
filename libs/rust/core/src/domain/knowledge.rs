@@ -18,7 +18,9 @@ use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{space, space_knowledge as entry, space_knowledge_version as version};
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
-use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, SpaceRepository};
+use crate::repository::{
+    KnowledgeRepository, KnowledgeVersionRepository, SpaceRepository, TenantRepository,
+};
 use crate::{
     CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TextSanitizer,
     Write, WriteOperation,
@@ -34,6 +36,9 @@ pub enum KnowledgeVersionKind {
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KnowledgeEntry {
+    pub rule: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule_notice: Option<String>,
     pub id: String,
     pub key: String,
     pub path: String,
@@ -397,7 +402,28 @@ pub(super) async fn named_entry(
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?;
     let kind = KnowledgeVersionKind::try_from(version.kind.as_str())?;
+    let rule_notice = if version.rule
+        && matches!(kind, KnowledgeVersionKind::Content)
+        && entry.rule
+        && entry.deleted_at.is_none()
+        && entry.latest_version == Some(version.version)
+    {
+        let space = SpaceRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .by_id(&entry.space_id.to_string())
+            .await?
+            .ok_or(KnowledgeError::NotFound)?;
+        Some(format!(
+            "Agents read this in full at the start of every session in {}.",
+            space.name
+        ))
+    } else {
+        None
+    };
     Ok(KnowledgeEntry {
+        rule: version.rule,
+        rule_notice,
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
         name: resolved_display_name(&entry),
@@ -461,6 +487,7 @@ pub(super) async fn insert_entry(
         display_name,
         path_key: Some(path.to_lowercase()),
         latest_version,
+        rule: false,
         deleted_at: None,
         created_at: stored_time(now)?,
         updated_at: stored_time(now)?,
@@ -485,6 +512,9 @@ pub(super) async fn apply_changes(
     person_request_id: Option<&str>,
 ) -> Result<entry::Model, KnowledgeError> {
     let content = changed_content(transaction, &entry, &mut changes).await?;
+    if let Some((_, body)) = &content {
+        super::knowledge_rules::check_rules_limit(transaction, &entry, body).await?;
+    }
     let mut model = entry.into_active_model();
     if let Some(path) = changes.path {
         model.path_key = Set(Some(path.to_lowercase()));
@@ -546,6 +576,7 @@ pub(super) async fn append_version(
                 .latest_version
                 .ok_or_else(|| anyhow::anyhow!("Knowledge has no effective version"))?),
             kind: Set(kind.to_owned()),
+            rule: Set(entry.rule),
             content: Set(content),
             summary: Set(summary),
             applied_by: Set(require_stored_id(&caller.person_id)?),
@@ -559,7 +590,7 @@ pub(super) async fn append_version(
         .await?)
 }
 
-fn check_version(entry: &entry::Model, version: i64) -> Result<(), KnowledgeError> {
+pub(super) fn check_version(entry: &entry::Model, version: i64) -> Result<(), KnowledgeError> {
     if entry.latest_version != Some(version) {
         return Err(KnowledgeError::VersionChanged);
     }
@@ -573,20 +604,37 @@ pub(super) fn next_version(version: Option<i64>) -> Result<i64, KnowledgeError> 
         .ok_or_else(|| anyhow::anyhow!("Knowledge version exhausted").into())
 }
 
-async fn direct_space(
+pub(super) async fn direct_space(
     write: &Write<'_>,
     caller: &Caller,
     space: &str,
 ) -> Result<String, KnowledgeError> {
-    let authorized = check_space(write.access(), caller, space, READ_ROLES).await?;
+    write.check_tenant(&caller.tenant_id)?;
+    let transaction = write.transaction();
+    TenantRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_for_person_change(&caller.tenant_id)
+        .await?
+        .ok_or(super::TenantError::NotFound)
+        .map_err(SpaceAccessError::from)?;
+    super::tenants::refuse_erased_tenant(transaction, &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    let (space, _) = super::space_access::tenant_space(transaction, caller, space).await?;
+    let id = space.id.to_string();
+    write.access().check_space(&id)?;
+    let role = super::space_access::role_in_space(transaction, caller, &id)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
     caller.person()?;
-    if !matches!(authorized.role, SpaceRole::Owner | SpaceRole::Admin) {
-        return Err(super::SpaceAccessError::PermissionRequired.into());
+    if !matches!(role, SpaceRole::Owner | SpaceRole::Admin) {
+        return Err(SpaceAccessError::PermissionRequired.into());
     }
-    Ok(authorized.space.id.to_string())
+    Ok(id)
 }
 
-async fn locked_entry(
+pub(super) async fn locked_entry(
     transaction: &DatabaseTransaction,
     space: &str,
     target: &KnowledgeTarget,
@@ -600,7 +648,7 @@ async fn locked_entry(
         .ok_or(KnowledgeError::NotFound)
 }
 
-async fn latest(
+pub(super) async fn latest(
     transaction: &DatabaseTransaction,
     entry: &entry::Model,
 ) -> Result<version::Model, KnowledgeError> {
@@ -636,6 +684,8 @@ async fn entry_in_space(
             return Err(KnowledgeError::NotFound);
         }
         return Ok(KnowledgeEntry {
+            rule: false,
+            rule_notice: None,
             id: entry.id.to_string(),
             key: format_key(KeyKind::Knowledge, entry.number),
             name: resolved_display_name(&entry),
