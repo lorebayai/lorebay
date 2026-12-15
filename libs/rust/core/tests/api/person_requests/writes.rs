@@ -1729,6 +1729,7 @@ async fn assert_ownerless_waiting(
 )]
 async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result<()> {
     let sibling = fixture.agent_named(&fixture.person, "Sibling").await;
+    let outsider = person(fixture, "outsider").await?;
     for (index, decide_first) in [false, true].into_iter().enumerate() {
         let task = fixture.task("Withdraw batch").await;
         let mut ids = Vec::new();
@@ -1769,6 +1770,10 @@ async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result
                 "access.role_not_allowed"
             );
         }
+        assert!(matches!(
+            withdraw(&outsider, None).await,
+            Err(PersonRequestError::NotFound)
+        ));
         assert_eq!(
             withdraw(&fixture.agent, Some("wrong"))
                 .await
@@ -1783,6 +1788,7 @@ async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result
             PersonRequestStatus::Pending
         );
         assert_eq!(fixture.read(&task).await.task.state.as_str(), "waiting");
+        assert_withdrawn_proposal(fixture, decider, &parent, &ids[0]).await?;
         assert_eq!(
             withdraw(&fixture.agent, Some(&ids[0]))
                 .await
@@ -1836,21 +1842,7 @@ async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result
                 serde_json::to_value(&closed)?
             );
         }
-        assert_eq!(
-            fixture
-                .state
-                .run_write(
-                    async |write| approve_person_request(write, decider, SPACE, &ids[2], 1).await
-                )
-                .await
-                .unwrap_err()
-                .code(),
-            if decide_first {
-                "person_request.decided"
-            } else {
-                "request.already_withdrawn"
-            }
-        );
+        assert_withdrawn_proposal(fixture, decider, &parent, &ids[2]).await?;
         fixture
             .state
             .run_write(async |write| {
@@ -1868,6 +1860,49 @@ async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result
                 .await
             })
             .await?;
+    }
+    Ok(())
+}
+
+async fn assert_withdrawn_proposal(
+    fixture: &Fixture,
+    caller: &Caller,
+    parent: &str,
+    proposal: &str,
+) -> anyhow::Result<()> {
+    for action in ["approve", "decline", "revise"] {
+        let error = fixture
+            .state
+            .run_write(async |write| match action {
+                "approve" => approve_person_request(write, caller, SPACE, proposal, 1)
+                    .await
+                    .map(|_| ()),
+                "decline" => reject_person_request(
+                    write,
+                    caller,
+                    SPACE,
+                    proposal,
+                    PersonRequestRejection::new("Too late".into(), 1)?,
+                )
+                .await
+                .map(|_| ()),
+                _ => revise_person_request(
+                    write,
+                    caller,
+                    SPACE,
+                    parent,
+                    PersonRequestRevision {
+                        proposal_id: proposal.to_owned(),
+                        changes: None,
+                    },
+                )
+                .await
+                .map(|_| ()),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "request.already_withdrawn");
+        assert!(error.to_string().contains("withdrew"));
     }
     Ok(())
 }

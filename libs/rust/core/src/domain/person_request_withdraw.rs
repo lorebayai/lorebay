@@ -1,3 +1,4 @@
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 
 use super::key::{ItemRef, KeyKind};
@@ -14,7 +15,9 @@ use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, PersonRequestRepository,
     TaskRepository,
 };
-use crate::{CallTarget, Caller, EventKind, LibraryState, TargetKind, Write, WriteOperation};
+use crate::{
+    CallTarget, Caller, EventKind, LibraryState, OperationHandle, TargetKind, Write, WriteOperation,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub enum PersonRequestTarget<'a> {
@@ -104,6 +107,7 @@ pub(super) async fn withdrawn_error(
     write: &Write<'_>,
     caller: &Caller,
     parent: &request::Model,
+    at: Option<DateTimeWithTimeZone>,
 ) -> Result<PersonRequestError, PersonRequestError> {
     let request = person_request_result(
         caller,
@@ -117,9 +121,7 @@ pub(super) async fn withdrawn_error(
         .requester_agent_name
         .as_ref()
         .unwrap_or(&request.details.requested_by);
-    let at = parent
-        .decided_at
-        .ok_or_else(|| anyhow::anyhow!("Withdrawn request has no time"))?;
+    let at = at.ok_or_else(|| anyhow::anyhow!("Withdrawn request has no time"))?;
     let detail = if let Some(cause) = &parent.cause {
         format!(
             "Nothing was recorded. {} was withdrawn: {}.",
@@ -134,6 +136,40 @@ pub(super) async fn withdrawn_error(
         )
     };
     Ok(PersonRequestError::Withdrawn(detail))
+}
+
+pub(super) async fn check_join_sponsor(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    space: &str,
+) -> Result<(), SpaceAccessError> {
+    let sponsor = Caller {
+        agent: None,
+        agent_sign_in_id: None,
+        ..caller.clone()
+    };
+    check_space(access, &sponsor, space, READ_ROLES).await?;
+    Ok(())
+}
+
+pub(super) async fn authorize_withdrawal_repeat(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    id: &str,
+) -> Result<(), SpaceAccessError> {
+    let requests = PersonRequestRepository::builder()
+        .connection(handle.transaction())
+        .build();
+    let space = requests
+        .space_of(&caller.tenant_id, id)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?
+        .to_string();
+    let parent = requests
+        .read(&space, ItemRef::Id(id))
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    check_withdrawal_access(OperationAccess::Read(handle), caller, &parent).await
 }
 
 async fn withdraw_open_proposals(
@@ -249,30 +285,25 @@ async fn check_withdrawal_access(
     access: OperationAccess<'_>,
     caller: &Caller,
     parent: &request::Model,
-) -> Result<(), PersonRequestError> {
+) -> Result<(), SpaceAccessError> {
     let space = parent.space_id.to_string();
     if asking_join(caller, parent) {
-        let sponsor = Caller {
-            agent: None,
-            agent_sign_in_id: None,
-            ..caller.clone()
-        };
-        check_space(access, &sponsor, &space, READ_ROLES).await?;
+        check_join_sponsor(access, caller, &space).await?;
     } else {
         check_space(access, caller, &space, READ_ROLES)
             .await
             .map_err(|error| {
                 if error.code().starts_with("agent.") {
-                    PersonRequestError::NotFound
+                    SpaceAccessError::NotFound
                 } else {
-                    error.into()
+                    error
                 }
             })?;
     }
     if parent.requester_agent_id != caller.agent_id()
         || stored_id(caller.person_id()) != Some(parent.requested_by)
     {
-        return Err(SpaceAccessError::PermissionRequired.into());
+        return Err(SpaceAccessError::PermissionRequired);
     }
     Ok(())
 }

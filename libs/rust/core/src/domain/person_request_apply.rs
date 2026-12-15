@@ -237,8 +237,15 @@ pub(super) async fn lock_parent_child(
         .locked(parent.id, child)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    if parent.status == "withdrawn" {
-        return Err(super::person_request_withdraw::withdrawn_error(write, caller, &parent).await?);
+    if parent.status == "withdrawn" || child.status == "withdrawn" {
+        let at = if parent.status == "withdrawn" {
+            parent.decided_at
+        } else {
+            child.decided_at
+        };
+        return Err(
+            super::person_request_withdraw::withdrawn_error(write, caller, &parent, at).await?,
+        );
     }
     if parent.status != "pending" || child.status != "pending" {
         return Err(PersonRequestError::Decided);

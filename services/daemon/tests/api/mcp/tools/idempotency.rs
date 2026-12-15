@@ -167,7 +167,12 @@ async fn write_tools_answer_repeat_only_to_agent_that_may_still_write() {
         second["task_id"], task["task_id"],
         "another agent's key is its own"
     );
+    let asking_task = tasks::create(&server, &renewed, tasks::SPACE, "Viewer request").await;
+    let mut proposal = person_requests::creation("Viewer withdrawal");
+    proposal["task_id"] = asking_task["task_id"].clone();
+    let request = call(&server, &renewed, "create_request", proposal).await;
     tasks::space_member(&server, &person, Method::PATCH, "viewer").await;
+    assert_withdraw_replay(&server, &renewed, &request).await;
     assert_eq!(
         call_error(&server, &renewed, "create_task", arguments).await["code"],
         "access.role_not_allowed"

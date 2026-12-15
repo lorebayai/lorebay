@@ -1114,6 +1114,7 @@ async fn withdraw_request_withdraws_own_request_once() {
     space_member(&server, &owner, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
     let person = submit(&server, &bob, creation("Person guide")).await;
+    let hidden_id = person["id"].as_str().unwrap().to_owned();
     let agent = authorize_for(&server, &bob, "Writer").await;
     let task = create_task(&server, &agent, "team", "Work").await;
     let asked = submit_from_task(&server, &agent, &task).await;
@@ -1136,6 +1137,20 @@ async fn withdraw_request_withdraws_own_request_once() {
     for (caller, parent) in [(&bob, person), (&agent, asked)] {
         assert_whole_withdrawal(&server, &owner, caller, &parent).await;
     }
+    space_member(&server, &owner, Method::DELETE, "contributor").await;
+    assert_problem(
+        request(
+            &server,
+            &bob,
+            Method::POST,
+            &format!("/v1/namespaces/team/requests/{hidden_id}/withdraw"),
+            json!({}),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
     assert_eq!(
         list_page(&server, &owner, &knowledge_path(), &[]).await["items"],
         json!([])

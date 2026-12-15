@@ -167,6 +167,24 @@ pub async fn read_person_request_after_withdrawal(
             WriteOperation::WithdrawRequest,
             CallTarget::Object(TargetKind::Request, request_id),
             async |handle| {
+                if let Some(row) = PersonRequestRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_id(request_id)
+                    .await?
+                    && row.status == "withdrawn"
+                    && super::person_request_withdraw::asking_join(caller, &row)
+                {
+                    let space = row.space_id.to_string();
+                    super::person_request_withdraw::check_join_sponsor(
+                        OperationAccess::Read(handle),
+                        caller,
+                        &space,
+                    )
+                    .await?;
+                    return person_request_result(caller, handle, &space, ItemRef::Id(request_id))
+                        .await;
+                }
                 read_request_in_tenant(handle, caller, request_id)
                     .await
                     .map(|(request, _)| request)
@@ -764,7 +782,7 @@ async fn request_in_space(
             .await?
             .iter()
             .any(|approval| approval.person_id.to_string() == caller.person_id());
-    if assigned || super::person_request_withdraw::asking_join(caller, &row) {
+    if assigned {
         super::space_access::check_active_person(handle, caller).await?;
         let request = person_request_result(caller, handle, &observed.id.to_string(), item).await?;
         return Ok((

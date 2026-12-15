@@ -513,9 +513,14 @@ async fn check_withdrawn_join(
     parent: &space_person_request::Model,
 ) -> Result<(), AgentMembershipError> {
     if parent.status == "withdrawn" && parent.cause.is_none() {
-        let error = super::person_request_withdraw::withdrawn_error(write, caller, parent)
-            .await
-            .map_err(anyhow::Error::from)?;
+        let error = super::person_request_withdraw::withdrawn_error(
+            write,
+            caller,
+            parent,
+            parent.decided_at,
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
         return Err(AgentMembershipError::Withdrawn(error.to_string()));
     }
     Ok(())
