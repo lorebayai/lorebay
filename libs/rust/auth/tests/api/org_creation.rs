@@ -1,57 +1,212 @@
 use std::slice::from_ref;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context, Result};
-use lorebay_auth::{AuthState, CreatedOrg, NewOrg, create_org_in_write};
+use chrono::{DateTime, Utc};
+use futures_util::future::BoxFuture;
+use lorebay_auth::{NewOrg, create_org, create_org_in_write};
 use lorebay_core::{
-    CREATOR_ACCOUNT_ID, NewSpace, OrgRole, Position, TENANT_KIND, TenantDetails, head_position,
-    read_events, read_space, tenants_by_id,
+    AllowAll, Allowance, CREATOR_ACCOUNT_ID, ChangeConsumer, Entitlements,
+    EntitlementsCapabilities, Event, FreedBytes, Limit, LimitSubject, NewSpace, Position, Preview,
+    StoreAsk, TENANT_KIND, TenantDetails, TenantKind, WriteAsk, WriteOperation, WriteSubject,
+    person_matches_identity, read_space, tenant_slug_availability, tenants_by_id,
 };
 use lorebay_database::begin_read;
 use sea_orm::sea_query::{Alias, Asterisk, ColumnDef, Expr, ExprTrait, Query, Table};
-use sea_orm::{ConnectionTrait, DatabaseTransaction};
+use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction};
 use serde_json::json;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::helpers::{AuthHarness, TestDatabase, with_database};
-use super::named_agents::CreateRoleObserver;
+use super::helpers::{AuthHarness, TestDatabase, wait_for_events, with_database};
 
 const HOST_ROWS: &str = "test_host_rows";
 const HOST_FAILURE: &str = "host write failed";
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct CreationHost {
+    creator: Uuid,
+    result: Result<(), &'static str>,
+    asked: Arc<AtomicBool>,
+    events: Arc<Mutex<Vec<Event>>>,
+}
+
+impl Entitlements for CreationHost {
+    fn allow<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        ask: &'a WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        assert_eq!(ask.operation, WriteOperation::CreateTenant);
+        assert_eq!(ask.subject, Some(WriteSubject::Account(self.creator)));
+        assert_eq!(ask.space_id, None);
+        assert!(
+            ask.caller
+                .is_some_and(|caller| caller.account_id == Some(self.creator.to_string())
+                    && caller.tenant_kind == TenantKind::Org)
+        );
+        self.asked.store(true, Ordering::SeqCst);
+        Box::pin(async { Ok(Allowance::Allowed) })
+    }
+
+    fn capabilities(&self) -> EntitlementsCapabilities {
+        EntitlementsCapabilities {
+            limits_shown: false,
+            operations: &[WriteOperation::CreateTenant],
+        }
+    }
+
+    fn audit_enabled<'a>(
+        &'a self,
+        db: &'a DatabaseExecutor<'a>,
+        tenant: Uuid,
+        at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
+        AllowAll.audit_enabled(db, tenant, at)
+    }
+
+    fn limits<'a>(
+        &'a self,
+        db: &'a DatabaseExecutor<'a>,
+        subject: LimitSubject<'a>,
+    ) -> BoxFuture<'a, Result<Vec<Limit>>> {
+        AllowAll.limits(db, subject)
+    }
+
+    fn preview<'a>(
+        &'a self,
+        db: &'a DatabaseExecutor<'a>,
+        ask: &'a WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<Preview>> {
+        AllowAll.preview(db, ask)
+    }
+
+    fn check_store<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        store: &'a StoreAsk<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        AllowAll.check_store(tx, store)
+    }
+
+    fn settle_store<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        id: Uuid,
+        size: Option<u64>,
+    ) -> BoxFuture<'a, Result<()>> {
+        AllowAll.settle_store(tx, id, size)
+    }
+
+    fn free_bytes<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        freed: &'a [FreedBytes],
+    ) -> BoxFuture<'a, Result<()>> {
+        AllowAll.free_bytes(tx, freed)
+    }
+}
+
+impl ChangeConsumer for CreationHost {
+    fn name(&self) -> &str {
+        "creation_host"
+    }
+
+    fn in_write<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        events: &'a [Event],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            assert!(self.asked.load(Ordering::SeqCst));
+            let event = events
+                .iter()
+                .find(|e| e.kind == "tenant.created")
+                .context("missing creation")?;
+            assert_eq!(event.metadata[CREATOR_ACCOUNT_ID], json!(self.creator));
+            assert_eq!(event.metadata[TENANT_KIND], "org");
+            assert!(events.iter().all(|e| e.position != Position::START));
+            assert_eq!(events.len(), 3);
+            tx.execute(
+                &Query::insert()
+                    .into_table(Alias::new(HOST_ROWS))
+                    .columns([Alias::new("id")])
+                    .values_panic([event.tenant_id.context("missing tenant")?.into()])
+                    .values_panic([event
+                        .actor
+                        .as_ref()
+                        .context("missing actor")?
+                        .person_id
+                        .into()])
+                    .to_owned(),
+            )
+            .await?;
+            *self.events.lock().unwrap_or_else(PoisonError::into_inner) = events.to_vec();
+            self.result.map_err(anyhow::Error::msg)
+        })
+    }
+}
+
 #[tokio::test]
 async fn create_org_rolls_back_first_space_and_host_rows_when_host_write_fails() -> Result<()> {
     with_database(async |db| {
-        let (_harness, auth, creator) = setup(db).await?;
-        create_host_table(&auth).await?;
-        let before = head_position(auth.database.connection()).await?;
+        let (harness, host) = setup(db, Err(HOST_FAILURE)).await?;
+        let auth = &harness.state;
         let tx = auth.database.begin_write().await?;
-        let input = org(creator)?;
         let outcome = auth
             .library
-            .run_write_in_transaction(&tx, async |write| create_org_in_write(write, input).await)
+            .run_write_in_transaction(&tx, async |write| {
+                create_org_in_write(write, org(host.creator)?)
+                    .await
+                    .map_err(anyhow::Error::from)
+            })
             .await?;
-        let created = &outcome.value;
+        let error = auth
+            .library
+            .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
+            .await
+            .unwrap_err();
+        assert_eq!(error.root_cause().to_string(), HOST_FAILURE);
+        let created = outcome.value;
         assert!(created.space.is_some());
-        assert_eq!(
-            fail_host_write(&tx, created).await.unwrap_err().to_string(),
-            HOST_FAILURE
-        );
-        tx.rollback().await?;
         let read = begin_read(auth.database.connection()).await?;
         assert!(
             tenants_by_id(&read, from_ref(&created.tenant.id))
                 .await?
                 .is_empty()
         );
+        assert!(
+            tenant_slug_availability(&read, &"new-org".to_owned().try_into()?)
+                .await?
+                .available
+        );
+        assert!(!person_matches_identity(&read, &created.person.id, None).await?);
         assert_eq!(host_row_count(&read).await?, 0);
         read.commit().await?;
-        let caller = outcome.records[0]
-            .caller
-            .as_ref()
-            .context("missing creator")?;
-        assert!(read_space(&auth.library, caller, "team").await.is_err());
-        assert_eq!(head_position(auth.database.connection()).await?, before);
+        let caller = outcome.records[0].caller.as_ref().unwrap();
+        assert_eq!(
+            read_space(&auth.library, caller, "team")
+                .await
+                .unwrap_err()
+                .code(),
+            "not_found.generic"
+        );
+        let plain = harness.with_entitlements(auth, Arc::new(AllowAll))?;
+        let committed = create_org(&plain, org(host.creator)?).await?;
+        // A later visible creation puts the failed append behind the committed prefix.
+        let events = wait_for_events(auth.database.connection(), 1, |event| {
+            event.tenant_id.is_some_and(|id| {
+                id.to_string() == created.tenant.id || id.to_string() == committed.tenant.id
+            })
+        })
+        .await?;
+        assert!(
+            events
+                .iter()
+                .all(|event| event.tenant_id.unwrap().to_string() == committed.tenant.id)
+        );
         Ok(())
     })
     .await
@@ -60,68 +215,80 @@ async fn create_org_rolls_back_first_space_and_host_rows_when_host_write_fails()
 #[tokio::test]
 async fn create_org_names_creating_account_and_kind_in_write_ask_and_event() -> Result<()> {
     with_database(async |db| {
-        let (harness, state, creator) = setup(db).await?;
-        let role = Arc::new(Mutex::new(None));
-        let observer = CreateRoleObserver::builder()
-            .role(role.clone())
-            .creator(creator)
-            .build();
-        let auth = harness.with_entitlements(&state, Arc::new(observer))?;
-        let input = org(creator)?;
+        let (harness, host) = setup(db, Ok(())).await?;
+        let auth = &harness.state;
         let tx = auth.database.begin_write().await?;
         let outcome = auth
             .library
-            .run_write_in_transaction(&tx, async |write| create_org_in_write(write, input).await)
+            .run_write_in_transaction(&tx, async |write| {
+                create_org_in_write(write, org(host.creator)?)
+                    .await
+                    .map_err(anyhow::Error::from)
+            })
             .await?;
         auth.library
             .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
             .await?;
-        assert_eq!(*role.lock().unwrap(), Some(Some(OrgRole::Admin)));
-        let created = &outcome.value;
+        let created = outcome.value;
         assert_eq!(harness.people_in(&created.tenant.id).await?.len(), 1);
-        let events = read_events(auth.database.connection(), Position::START, 1000).await?;
-        let event = events
+        let events = wait_for_events(auth.database.connection(), 3, |e| {
+            e.kind == "tenant.created"
+        })
+        .await?;
+        let personal = harness.personal_tenant("alice").await?;
+        for event in &events {
+            let id = event.tenant_id.unwrap().to_string();
+            let own = id == created.tenant.id;
+            assert!(event.account_id.is_none());
+            assert_eq!(event.schema_version, 1);
+            let account = if own || id == personal.id {
+                json!(host.creator)
+            } else {
+                json!(null)
+            };
+            assert_eq!(event.metadata[CREATOR_ACCOUNT_ID], account);
+            assert_eq!(
+                event.metadata[TENANT_KIND],
+                if id == personal.id { "personal" } else { "org" }
+            );
+            assert_eq!(
+                event
+                    .actor
+                    .as_ref()
+                    .map(|actor| actor.person_id.to_string()),
+                own.then(|| created.person.id.clone())
+            );
+            let record = event.refs.record.as_ref().unwrap();
+            assert_eq!(record.kind, "tenant");
+            assert_eq!(record.id, event.tenant_id.unwrap());
+        }
+        let observed = host.events.lock().unwrap();
+        let event = observed
             .iter()
-            .find(|event| {
-                event.kind == "tenant.created"
-                    && event.tenant_id.map(|id| id.to_string()) == Some(created.tenant.id.clone())
-            })
-            .context("missing creation event")?;
-        assert_eq!(event.metadata[CREATOR_ACCOUNT_ID], json!(creator));
-        assert_eq!(event.metadata[TENANT_KIND], "org");
-        assert_eq!(event.schema_version, 1);
-        assert_eq!(
-            event.actor.as_ref().unwrap().person_id.to_string(),
-            created.person.id
-        );
+            .find(|e| e.kind == "tenant.created")
+            .unwrap();
+        assert_eq!(events.iter().find(|e| e.id == event.id), Some(event));
         Ok(())
     })
     .await
 }
 
-async fn setup(db: &TestDatabase) -> Result<(AuthHarness, AuthState, Uuid)> {
-    let harness = AuthHarness::new(db).await?;
+async fn setup(
+    db: &TestDatabase,
+    result: Result<(), &'static str>,
+) -> Result<(AuthHarness, Arc<CreationHost>)> {
+    let mut harness = AuthHarness::new(db).await?;
     let seed = Uuid::now_v7();
     harness.create_org(seed, "seed").await?;
-    let (auth, _) = harness.apply_org(seed, "seed", &["alice"]).await?;
+    harness.apply_org(seed, "seed", &["alice"]).await?;
     let personal = harness.personal_tenant("alice").await?;
-    let creator = harness.account_id_from_records(&personal.id)?;
-    Ok((harness, auth, creator))
-}
-
-fn org(creator: Uuid) -> Result<NewOrg> {
-    Ok(NewOrg::builder()
-        .creator(creator)
-        .details(TenantDetails::new(
-            "New org".into(),
-            "new-org".to_owned().try_into()?,
-        )?)
-        .first_space(Some(NewSpace::new("Team".into(), Some("team".into()))?))
-        .build())
-}
-
-async fn create_host_table(auth: &AuthState) -> Result<()> {
-    let tx = auth.database.begin_write().await?;
+    let host = Arc::new(CreationHost {
+        creator: harness.account_id_from_records(&personal.id)?,
+        result,
+        asked: Arc::default(),
+        events: Arc::default(),
+    });
+    let tx = harness.state.database.begin_write().await?;
     tx.execute(
         &Table::create()
             .table(Alias::new(HOST_ROWS))
@@ -129,21 +296,26 @@ async fn create_host_table(auth: &AuthState) -> Result<()> {
             .to_owned(),
     )
     .await?;
-    auth.database.commit_write(tx).await?;
-    Ok(())
+    harness.state.database.commit_write(tx).await?;
+    Arc::get_mut(&mut harness.parts)
+        .context("shared harness")?
+        .insert(host.clone() as Arc<dyn Entitlements>);
+    harness
+        .configure(
+            harness.state.config.clone(),
+            harness.store.clone(),
+            vec![host.clone()],
+        )
+        .await?;
+    Ok((harness, host))
 }
 
-async fn fail_host_write(tx: &DatabaseTransaction, created: &CreatedOrg) -> Result<()> {
-    tx.execute(
-        &Query::insert()
-            .into_table(Alias::new(HOST_ROWS))
-            .columns([Alias::new("id")])
-            .values_panic([Uuid::parse_str(&created.tenant.id)?.into()])
-            .values_panic([Uuid::parse_str(&created.person.id)?.into()])
-            .to_owned(),
-    )
-    .await?;
-    anyhow::bail!(HOST_FAILURE)
+fn org(creator: Uuid) -> Result<NewOrg> {
+    Ok(NewOrg {
+        creator,
+        details: TenantDetails::new("New org".into(), "new-org".to_owned().try_into()?)?,
+        first_space: Some(NewSpace::new("Team".into(), Some("team".into()))?),
+    })
 }
 
 async fn host_row_count(tx: &DatabaseTransaction) -> Result<i64> {
