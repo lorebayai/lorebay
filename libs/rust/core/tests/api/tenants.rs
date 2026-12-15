@@ -15,11 +15,11 @@ use lorebay_core::{
     RoleChange, SpaceChanges, SpaceError, SpaceInputError, SpaceRole, Tenant, TenantDetails,
     TenantError, TenantInputError, TenantKind, TenantSlug, Write, WriteOperation, WriteScope,
     add_person, add_person_from_setup_link, add_space_member, change_person, change_person_as,
-    change_space, change_tenant, create_space_as_owner, create_tenant, default_entitlements,
-    delete_tenant, list_namespace_tasks, list_spaces, lock_tenant_for_rename, people_in_tenant,
-    person_by_id, read_namespace, read_role, read_space, release_tenant_slug_reservations,
-    remove_person, remove_person_as, resolve_space, tenant_slug_availability, tenants_by_id,
-    tenants_by_slug, tenants_without_creator,
+    change_space, change_tenant, create_space_as_owner, create_task, create_tenant,
+    default_entitlements, delete_tenant, list_namespace_tasks, list_spaces, lock_tenant_for_rename,
+    people_in_tenant, person_by_id, plan_task, read_namespace, read_role, read_space,
+    release_tenant_slug_reservations, remove_person, remove_person_as, resolve_space,
+    tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
 };
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::RESERVED_WORDS;
@@ -33,7 +33,7 @@ use uuid::Uuid;
 
 use super::helpers::{
     FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, SECOND_TENANT_ID,
-    SPACE, TENANT_ID, TIMEOUT, new_space, next_pid, now_millis, page, spawn_tenant,
+    SPACE, TENANT_ID, TIMEOUT, new_space, next_pid, now_millis, page, spawn_tenant, title,
     wait_until_after, with_postgres, with_sqlite,
 };
 
@@ -1041,6 +1041,7 @@ async fn assert_refused_and_late_person_asks(
     person: &Person,
 ) {
     policy.armed.store(true, Ordering::SeqCst);
+    assert_task_creation_policy(fixture, state).await;
     let refused = state
         .run_write(async |write| {
             write
@@ -1098,6 +1099,26 @@ async fn assert_refused_and_late_person_asks(
             .name,
         "Changed"
     );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "the Host refuses both task creation modes"
+)]
+async fn assert_task_creation_policy(fixture: &Fixture, state: &LibraryState) {
+    for parent in [None, Some("00000000000000000000000000")] {
+        let error = state
+            .run_write(async |write| {
+                if let Some(parent) = parent {
+                    plan_task(write, &fixture.person, SPACE, parent, title("Refused")).await
+                } else {
+                    create_task(write, &fixture.person, SPACE, title("Refused")).await
+                }
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "test.policy_refused");
+    }
 }
 
 #[expect(

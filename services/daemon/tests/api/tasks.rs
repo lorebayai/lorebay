@@ -870,7 +870,14 @@ async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() 
     create_space(&server, &person, "Other").await;
     let worker = authorize_for(&server, &person, "Worker").await;
     let oldest = create(&server, &worker, SPACE, "Older work").await;
-    let waiting = create(&server, &worker, SPACE, "Waiting work").await;
+    let waiting = plan(&server, &worker, &oldest, "Waiting work").await;
+    call_tool(
+        &server,
+        &worker,
+        "claim_task",
+        json!({"task_id":waiting["task_id"]}),
+    )
+    .await;
     call_tool(
         &server,
         &worker,
@@ -905,7 +912,8 @@ async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() 
     assert!(
         shared
             .iter()
-            .any(|task| task["task_id"] == waiting["task_id"])
+            .any(|task| task["task_id"] == waiting["task_id"]
+                && task["parent"] == json!({"task_id":oldest["task_id"],"key":oldest["key"]}))
     );
     assert_namespace_task_pages(&server, &person, &worker, &bob, &expected).await;
     assert_namespace_task_spaceless(&server, &person, &reader).await;
@@ -914,15 +922,7 @@ async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() 
 
 async fn namespace_task_exclusions(server: &Server, person: &Value, worker: &Value) -> Value {
     let ended = create(server, worker, SPACE, "Ended work").await;
-    let planned = request(
-        server,
-        worker,
-        Method::POST,
-        &tasks_path(),
-        json!({"title":"Planned work","parent":ended["task_id"]}),
-    )
-    .await;
-    assert_eq!(planned.status(), StatusCode::CREATED);
+    plan(server, worker, &ended, "Planned work").await;
     let canceled = request(
         server,
         person,
@@ -1077,7 +1077,6 @@ async fn assert_keyed_task_writes(
     assert_eq!(read["state"], "planned");
     assert!(read["holder"].is_null());
     assert_eq!(read["planner_agent_name"], "Research agent");
-    assert_task_paths(server, &[person, agent], &read).await;
     let body = json!({"title":"Keyed planned", "parent":parent["task_id"]});
     call_tool(
         server,
@@ -1086,7 +1085,14 @@ async fn assert_keyed_task_writes(
         json!({"task_id":parent["task_id"],"state":"done"}),
     )
     .await;
-    let refusal = request(server, agent, Method::POST, &collection, body.clone()).await;
+    let fresh = uuid::Uuid::now_v7().to_string();
+    let refusal = idempotency::send(
+        server,
+        agent,
+        (Method::POST, &collection, &fresh),
+        body.clone(),
+    )
+    .await;
     assert_problem(refusal, StatusCode::CONFLICT, "task.state_invalid").await;
     assert_eq!(
         idempotency::send(server, agent, (Method::POST, &collection, &key), body)

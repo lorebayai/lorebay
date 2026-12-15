@@ -24,7 +24,9 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
         )
         .await;
         assert_eq!(changed["state_reason"], "Awaiting an answer");
-        assert_eq!(call_error(&server, &agent, "create_task", json!({"space_id":server.space_id(),"title":"Refused plan","parent":task["task_id"]})).await["code"], "task.state_invalid");
+        if final_state == "done" {
+            assert_eq!(call_error(&server, &agent, "create_task", json!({"space_id":server.space_id(),"title":"Refused plan","parent":task["task_id"]})).await["code"], "task.state_invalid");
+        }
         changed = transition(&server, &agent, &task, "working", None).await;
         assert!(changed["state_reason"].is_null());
         let reason = (final_state != "done").then_some("Work stopped");

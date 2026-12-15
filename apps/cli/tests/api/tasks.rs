@@ -441,11 +441,6 @@ async fn task_reads_preserve_server_errors_and_encoded_path_segments() {
 #[tokio::test]
 async fn task_reads_planned_child_and_cancel_requires_reason() {
     let (server, space, agent) = task_context().await;
-    assert_usage(
-        &server
-            .run(&["task", "plan", "--title", "Removed", "--json"])
-            .await,
-    );
     let parent = create_task(&server, &space, &agent, "Planning work").await;
     let planned = server
         .json(
@@ -501,6 +496,9 @@ async fn task_reads_planned_child_and_cancel_requires_reason() {
 
 async fn assert_removed_task_names(server: &Server, space: &str, id: &str) {
     for args in [
+        vec![
+            "task", "plan", "--space", space, "--title", "Removed", "--json",
+        ],
         vec!["task", "delete", id, "--space", space, "--yes", "--json"],
         vec!["task", "results", id, "--space", space, "--json"],
         vec!["checkpoint", "delete", space, id, "0", "--yes", "--json"],

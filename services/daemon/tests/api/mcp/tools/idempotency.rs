@@ -248,6 +248,12 @@ async fn resend(server: &Server, agent: &Value, tool: &str, mut arguments: Value
     }
     let mut first = output["structuredContent"].clone();
     if tool == "create_task" {
+        let mut changed_parent = arguments.clone();
+        changed_parent["parent"] = json!("00000000000000000000000000");
+        assert_eq!(
+            call_error(server, agent, tool, changed_parent).await["code"],
+            "idempotency.key_reused"
+        );
         call(
             server,
             agent,
@@ -256,7 +262,7 @@ async fn resend(server: &Server, agent: &Value, tool: &str, mut arguments: Value
         )
         .await;
         let mut fresh = arguments.clone();
-        fresh.as_object_mut().unwrap().remove("idempotency_key");
+        fresh["idempotency_key"] = json!(Uuid::now_v7());
         assert_eq!(
             call_error(server, agent, tool, fresh).await["code"],
             "task.state_invalid"

@@ -1,4 +1,4 @@
-use sea_orm::{DatabaseTransaction, DbErr};
+use sea_orm::{DatabaseTransaction, DbErr, sea_query::LockType};
 use thiserror::Error;
 
 use super::key::{ItemRef, KeyKind, format_key};
@@ -124,11 +124,15 @@ pub(super) async fn check_task(
             .ok_or(TaskAccessError::NotFound)?,
     };
     check_named_party(connection, &task, caller, role, check.action).await?;
+    let lock = match check.action {
+        TaskAction::PlanChild => LockType::NoKeyUpdate,
+        _ => LockType::Update,
+    };
     let task = match (handle, check.action) {
         (OperationHandle::Write(_), TaskAction::DeleteAgentFile)
         | (OperationHandle::Read(_), _) => task,
         (OperationHandle::Write(_), _) => tasks
-            .lock_by_id(&task.id.to_string())
+            .lock_by_id_with(&task.id.to_string(), lock)
             .await?
             .ok_or(TaskAccessError::NotFound)?,
     };

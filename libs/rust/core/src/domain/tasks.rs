@@ -432,10 +432,10 @@ pub async fn create_task(
     space: &str,
     title: TaskTitle,
 ) -> Result<CreatedTask, TaskError> {
-    caller.agent()?;
     write
         .begin_operation(caller, WriteOperation::StartTask, CallTarget::Space(space))
         .await??;
+    caller.agent()?;
     create_new_task(write, caller, space, title, TaskCreation::Started).await
 }
 
@@ -446,10 +446,10 @@ pub async fn plan_task(
     parent: &str,
     title: TaskTitle,
 ) -> Result<CreatedTask, TaskError> {
-    caller.agent()?;
     write
         .begin_operation(caller, WriteOperation::CreateTask, CallTarget::Space(space))
         .await??;
+    caller.agent()?;
     if decode_task_id(parent).is_none() {
         return Err(TaskError::NotFound);
     }

@@ -18,7 +18,7 @@ impl MigrationTrait for Migration {
         manager.create_table(checkpoint()).await?;
         manager
             .create_index(index(
-                "space_task_parent_space",
+                "space_task_parent_id_space_id_idx",
                 SpaceTask::Table,
                 [SpaceTask::ParentId, SpaceTask::SpaceId],
             ))
@@ -106,6 +106,7 @@ fn task() -> TableCreateStatement {
         )
         .foreign_key(
             ForeignKey::create()
+                .name("space_task_parent_id_space_id_fkey")
                 .from(SpaceTask::Table, (SpaceTask::ParentId, SpaceTask::SpaceId))
                 .to(SpaceTask::Table, (SpaceTask::Id, SpaceTask::SpaceId))
                 .on_delete(ForeignKeyAction::NoAction),

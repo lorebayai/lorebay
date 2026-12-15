@@ -14,7 +14,8 @@ that depends on a crate under `libs/rust/` can observe.
   `task plan` command are removed. A person's create returns `task.agent_only`.
 - **Breaking (Library):** `plan_task` requires a parent task ID. Task creation
   and reads expose `parent` as its task ID and key, or null. Deleting a parent
-  detaches its children without changing their states.
+  detaches its children without changing their states. Core asks the Host's
+  caller policy before refusing task creation by a person.
 - **Breaking (schema):** The task create migration adds nullable `parent_id`
   with a scoped self-reference. Recreate existing development databases.
 
