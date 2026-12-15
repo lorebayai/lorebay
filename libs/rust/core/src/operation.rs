@@ -1191,7 +1191,6 @@ pub enum WriteOperation {
     RefuseAgentFile,
     RegisterAgentFile,
     RejectPersonRequest,
-    ReleaseTask,
     RemoveAgent,
     RemoveMember,
     RemovePerson,

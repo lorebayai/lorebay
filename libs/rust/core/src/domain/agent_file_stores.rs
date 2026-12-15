@@ -31,7 +31,7 @@ use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space, tenant_space};
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use super::task_access::{TaskAccessError, TaskAction, check_task};
+use super::task_access::{TaskAccessError, TaskAction, check_file_report, check_task};
 use super::time::now_millis;
 use crate::entity::{space_agent_file as file, space_task};
 use crate::operation::OperationAccess;
@@ -393,7 +393,7 @@ pub async fn prepare_agent_file_report<'a>(
     report: StoreReport<'a>,
 ) -> Result<PreparedReport<'a>, AgentFileError> {
     let reported_at = now_millis()?;
-    let (_, row) = read_store(state, caller, report.at.clone(), report.store).await?;
+    let row = read_report_store(state, caller, &report).await?;
     report_ready(&row, caller, report.sent)?;
     let mut scanned = row.scanned;
     if row.completed_at.is_none() {
@@ -461,6 +461,7 @@ pub async fn complete_agent_file(
         write.finish_without_record();
         return completed(write.transaction(), row, task.title).await;
     }
+    check_file_report(write.transaction(), &task, caller).await?;
     let location = version_location(&row.storage_key)?.ok_or(AgentFileError::NotFound)?;
     lock_scope_for_publish(write.transaction(), &scope_chain(caller, &row)?).await?;
     if !take_bytes(write.transaction(), &location).await? {
@@ -837,6 +838,33 @@ fn store_target<'a>(at: Option<&FileAt<'a>>, store: &'a str) -> CallTarget<'a> {
     at.map_or(CallTarget::Object(TargetKind::File, store), |at| {
         CallTarget::Space(at.space)
     })
+}
+
+async fn read_report_store(
+    state: &LibraryState,
+    caller: &Caller,
+    report: &StoreReport<'_>,
+) -> Result<file::Model, AgentFileError> {
+    state
+        .run_read(
+            caller,
+            WriteOperation::CompleteAgentFile,
+            store_target(report.at.as_ref(), report.store),
+            async |handle| {
+                let (task, row) = checked_store(
+                    OperationAccess::Read(handle),
+                    caller,
+                    report.at.as_ref(),
+                    report.store,
+                )
+                .await?;
+                if row.completed_at.is_none() && row.refused_at.is_none() {
+                    check_file_report(handle.transaction(), &task, caller).await?;
+                }
+                Ok::<_, AgentFileError>(row)
+            },
+        )
+        .await
 }
 
 async fn read_store(

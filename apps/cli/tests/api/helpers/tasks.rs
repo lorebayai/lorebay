@@ -196,7 +196,7 @@ pub async fn task_with_agent_files(
     read
 }
 
-pub async fn task_after_takeover(
+pub async fn task_waiting_for_review(
     server: &Server,
     space: &str,
     agent: &Value,
@@ -204,8 +204,7 @@ pub async fn task_after_takeover(
     result: &str,
 ) -> Value {
     let task = task_with_agent_files(server, space, agent, title, result).await;
-    let peer = server.agent("Continuing agent").await;
-    take_over_task(server, &task, &peer).await;
+    let peer = agent.clone();
     upload_task_agent_file(server, space, &task, &peer, "continued.txt").await;
     update_task(
         server,
@@ -215,10 +214,6 @@ pub async fn task_after_takeover(
     )
     .await;
     read_task(server, space, task["key"].as_str().unwrap()).await
-}
-
-pub async fn take_over_task(server: &Server, task: &Value, agent: &Value) {
-    call_task_tool(server, task, agent, "claim_task", json!({})).await;
 }
 
 pub async fn update_task(server: &Server, task: &Value, agent: &Value, changes: Value) {

@@ -81,7 +81,7 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
     });
 
   await test.step("the person's other agent can't write to it", async () => {
-    // TODO(#656): Check that the other agent cannot take over the task.
+    toolRefusal(await toolWrite(server, "claim_task", { task_id }));
     toolRefusal(
       await toolWrite(server, "add_checkpoint", {
         task_id,

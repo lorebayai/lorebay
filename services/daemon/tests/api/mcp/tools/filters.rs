@@ -126,7 +126,7 @@ async fn call_list_tasks_returns_callers_working_and_waiting_tasks() {
             .all(|row| row["person"] == "alice" && row["state"] == "working")
     );
     assert_party_tasks(&server, &agent).await;
-    recover_own_task(&server, &person, &agent, &second).await;
+    recover_own_task(&server, &person, &peer, &second).await;
     let page = call(
         &server,
         &agent,

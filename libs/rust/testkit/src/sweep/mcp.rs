@@ -23,7 +23,6 @@ pub const TOOLS: &[&str] = &[
     "list_requests",
     "list_spaces",
     "list_tasks",
-    "release_task",
     "revise_request",
     "withdraw_request",
     "update_task",

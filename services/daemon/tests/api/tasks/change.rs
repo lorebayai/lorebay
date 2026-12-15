@@ -6,10 +6,9 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
-use api_helpers::named_agent_id;
 use api_helpers::{
-    Server, TEST_PASSWORD, assert_problem, authorize_for, call as call_tool, create_space,
-    decode_claims, list_page, login, millis, namespace_space_path, request, task_key,
+    Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, decode_claims, list_page,
+    login, millis, namespace_space_path, request, task_key,
 };
 
 use super::helpers::{
@@ -108,18 +107,14 @@ async fn change_task_replaces_result_and_updates_last_activity() {
     let tail = list_page(&server, &person, &tasks_path(), &[("cursor", cursor)]).await;
     assert_eq!(tail["items"][0]["key"], second["key"]);
     assert!(tail["next_cursor"].is_null());
-    change(&server, &agent, &first, json!({"state":"done"})).await;
     sleep(Duration::from_millis(2)).await;
     let replaced = change(
         &server,
         &agent,
         &first,
-        json!({"state":"working", "result":"Replacement Markdown **result**", "result_version":1}),
+        json!({"result":"Replacement Markdown **result**", "result_version":1}),
     )
     .await;
-    expected["state"] = json!("working");
-    expected["holder"] = json!("Research agent");
-    expected["ended_at"] = Value::Null;
     expected["result"] = json!("Replacement Markdown **result**");
     expected["result_version"] = json!(2);
     expected["last_activity_at"] = replaced["last_activity_at"].clone();
@@ -131,9 +126,8 @@ async fn change_task_replaces_result_and_updates_last_activity() {
 }
 
 #[tokio::test]
-async fn add_checkpoint_fails_with_reopen_hint_when_task_is_done() {
+async fn add_checkpoint_refuses_when_task_is_done() {
     let (server, person, agent) = setup().await;
-    let author_id = named_agent_id(&server, &agent).await;
     let task = create(&server, &agent, SPACE, "Paused work").await;
     append(&server, &agent, &task, "Before ending").await;
     let checkpoints = outline(&server, &person, &task_key(1)).await;
@@ -153,21 +147,10 @@ async fn add_checkpoint_fails_with_reopen_hint_when_task_is_done() {
     .await;
     assert_eq!(
         refusal["detail"],
-        "Operation is not allowed while the task is done; reopen it first"
+        "Operation is not allowed while the task is done; create a new task"
     );
     assert_eq!(outline(&server, &person, &task_key(1)).await, checkpoints);
     assert_eq!(read(&server, &person, &task_key(1)).await, ended);
-    change(&server, &agent, &task, json!({"state":"working"})).await;
-    let added = append(&server, &agent, &task, "After reopening").await;
-    assert_eq!(added["checkpoint"]["agent"]["id"], author_id);
-    assert_eq!(added["title"], "Paused work");
-    let checkpoints = outline(&server, &person, &task_key(1)).await;
-    assert_eq!(checkpoints.as_array().unwrap().len(), 2);
-    assert_eq!(checkpoints[1], added["checkpoint"]);
-    let reopened = read(&server, &person, &task_key(1)).await;
-    assert_eq!(reopened["last_activity_at"], added["checkpoint"]["at"]);
-    assert_eq!(reopened["state"], "working");
-    assert!(reopened["ended_at"].is_null());
     server.stop().await;
 }
 
@@ -601,21 +584,8 @@ fn finish(mut changes: Value) -> Value {
     changes
 }
 
-async fn change(server: &Server, tokens: &Value, task: &Value, mut changes: Value) -> Value {
+async fn change(server: &Server, tokens: &Value, task: &Value, changes: Value) -> Value {
     let key = task["key"].as_str().unwrap();
-    if changes["state"] == "working" {
-        call_tool(
-            server,
-            tokens,
-            "update_task",
-            json!({"task_id":task["task_id"], "state":"working"}),
-        )
-        .await;
-        changes.as_object_mut().unwrap().remove("state");
-        if changes == json!({}) {
-            return read(server, tokens, key).await;
-        }
-    }
     let response = change_request(server, tokens, SPACE, key, changes).await;
     assert_eq!(response.status(), StatusCode::OK);
     let changed = response.json::<Value>().await.unwrap();
@@ -627,6 +597,14 @@ async fn change(server: &Server, tokens: &Value, task: &Value, mut changes: Valu
 
 async fn assert_change_denied(server: &Server, tokens: &Value, task: &Value, changes: Value) {
     let original = read(server, tokens, task["key"].as_str().unwrap()).await;
+    let (status, code) = if decode_claims(tokens["access_token"].as_str().unwrap())["kind"]
+        == "agent_sign_in"
+        && matches!(original["state"].as_str(), Some("working" | "waiting"))
+    {
+        (StatusCode::CONFLICT, "task.not_holder")
+    } else {
+        (StatusCode::FORBIDDEN, "access.role_not_allowed")
+    };
     let problem = assert_problem(
         change_request(
             server,
@@ -636,8 +614,8 @@ async fn assert_change_denied(server: &Server, tokens: &Value, task: &Value, cha
             changes,
         )
         .await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
+        status,
+        code,
     )
     .await;
     assert!(problem.get("errors").is_none());
@@ -707,7 +685,7 @@ async fn assert_task_text_limits(server: &Server, agent: &Value, task: &Value) {
             server,
             agent,
             task,
-            json!({"state":"working", "result":"  ", "result_version":1})
+            json!({"result":"  ", "result_version":1})
         )
         .await["result"],
         "  "

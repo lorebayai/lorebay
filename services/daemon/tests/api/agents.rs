@@ -2744,24 +2744,6 @@ async fn assert_prompt_task_flows(server: &Server, cli: &Value, agent_tok: &Valu
     .await;
     assert_live_prompts(server, cli, agent_id, planned_key).await;
 
-    call_version(
-        server,
-        agent_tok,
-        "release_task",
-        json!({"task_id": planned_id}),
-        "2025-11-25",
-    )
-    .await;
-    assert_no_task_prompts(server, cli, agent_id).await;
-
-    call_version(
-        server,
-        agent_tok,
-        "claim_task",
-        json!({"task_id": planned_id}),
-        "2025-11-25",
-    )
-    .await;
     finish_task_state(server, agent_tok, "space-a", &planned, ("done", None)).await;
     let follow_done: Value = prompt_request(server, cli, agent_id, "?kind=follow_up")
         .await

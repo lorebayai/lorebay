@@ -6,8 +6,8 @@ use crate::helpers::{
     SECOND_USERNAME, Server, append_checkpoint, assert_planned_task_output, assert_success,
     assert_task_error, assert_task_opened, assert_unknown_links, assert_usage,
     assert_waiting_task_listed, body, create, create_task, human_files, human_time, list_items,
-    output_args, read_task, take_over_task, task_after_takeover, task_context, task_id_from_show,
-    task_key, task_pages, task_with_agent_files, team,
+    output_args, read_task, task_context, task_id_from_show, task_key, task_pages,
+    task_waiting_for_review, task_with_agent_files, team,
 };
 
 #[tokio::test]
@@ -95,7 +95,7 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     let title = "# Work\nState: canceled\n- source\ttext\u{1b}[0m\r\u{7}\u{200e}";
     let result =
         "# Findings\nTask ID: another-task\n\n- **Done**\tcode\u{1b}[0m\r\u{7}\u{202e}\u{200f}\n";
-    let expected = task_after_takeover(&server, &space, &agent, title, result).await;
+    let expected = task_waiting_for_review(&server, &space, &agent, title, result).await;
     let shown = server
         .run(&["task", "show", &task_key(1), "--space", &space, "--json"])
         .await;
@@ -138,14 +138,14 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     let agent_files = &expected["files"];
     assert_eq!(agent_files[0]["agent_name"], "Task agent");
     assert_eq!(agent_files[1]["agent_name"], "Task agent");
-    assert_eq!(agent_files[2]["agent_name"], "Continuing agent");
+    assert_eq!(agent_files[2]["agent_name"], "Task agent");
     let changed_at = human_time(&expected["state_changed_at"]);
     let agent_files = human_files(agent_files);
     assert_task_opened(&server, &space, &expected, &human.stdout).await;
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
-            "Key: T-1\nTask ID: {id}\nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nPerson: {}\nAgent name: Continuing agent\nHolder: Continuing agent\nReason: Awaiting review\nState changed by: {}\nState changed agent: Continuing agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nResult: # Findings\n  Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nResult version: 1\nFiles: {agent_files}\n",
+            "Key: T-1\nTask ID: {id}\nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nPerson: {}\nAgent name: Task agent\nHolder: Task agent\nReason: Awaiting review\nState changed by: {}\nState changed agent: Task agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nResult: # Findings\n  Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nResult version: 1\nFiles: {agent_files}\n",
             server.username, server.username
         )
     );
@@ -306,23 +306,19 @@ async fn task_cancel_fails_with_server_error_when_task_belongs_to_another_person
 async fn task_outline_prints_checkpoints_in_time_order() {
     let (server, space, agent) = task_context().await;
     let task = create_task(&server, &space, &agent, "Checkpoints").await;
-    let first_id =
+    let author_id =
         read_task(&server, &space, task["key"].as_str().unwrap()).await["holder_id"].clone();
     let mut contents = vec!["**First**\n- detail\tcode\u{1b}[31m\r\u{7}\u{200f}".to_owned()];
     contents.extend((2..=26).map(|number| format!("Checkpoint {number}")));
     let first = json!({"headline":"First","body":contents[0],"steps":{"done":1,"of":26}});
     let mut times = vec![append_checkpoint(&server, &space, &task, &agent, &first).await];
-    let peer = server.agent("Continuing agent").await;
-    take_over_task(&server, &task, &peer).await;
     for content in &contents[1..] {
         let checkpoint = json!({"headline":content,"body":content});
-        times.push(append_checkpoint(&server, &space, &task, &peer, &checkpoint).await);
+        times.push(append_checkpoint(&server, &space, &task, &agent, &checkpoint).await);
     }
     assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
-    let peer_id =
-        read_task(&server, &space, task["key"].as_str().unwrap()).await["holder_id"].clone();
     let expected: Vec<_> = contents.iter().zip(&times).enumerate().map(|(index, (content, time))|
-        json!({"at":time,"agent":{"id":if index == 0 { &first_id } else { &peer_id },"name":if index == 0 { "Task agent" } else { "Continuing agent" }},"headline":if index == 0 { "First" } else { content },"body":content,"steps":if index == 0 {json!({"done":1,"of":26})} else {Value::Null},"chapter":index+2})).collect();
+        json!({"at":time,"agent":{"id":&author_id,"name":"Task agent"},"headline":if index == 0 { "First" } else { content },"body":content,"steps":if index == 0 {json!({"done":1,"of":26})} else {Value::Null},"chapter":index+2})).collect();
     for mode in ["human", "json"] {
         let (first, last) = task_pages(
             &server,
@@ -337,7 +333,7 @@ async fn task_outline_prints_checkpoints_in_time_order() {
             assert!(text.starts_with(&format!("Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n2\t{}\tTask agent\tFirst\t1 of 26\t**First**\n- detail\tcode\\u{{1b}}[31m\\r\\u{{7}}\\u{{200f}}\n", times[0])));
             for index in 1..25 {
                 assert!(text.contains(&format!(
-                    "{}\t{}\tContinuing agent\t{}\t\t{}\n",
+                    "{}\t{}\tTask agent\t{}\t\t{}\n",
                     index + 2,
                     times[index],
                     contents[index],
@@ -351,7 +347,7 @@ async fn task_outline_prints_checkpoints_in_time_order() {
             assert_eq!(
                 String::from_utf8_lossy(&last.stdout),
                 format!(
-                    "Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n27\t{}\tContinuing agent\t{}\t\t{}\n",
+                    "Chapter\tAt\tAgent name\tHeadline\tSteps\tBody\n27\t{}\tTask agent\t{}\t\t{}\n",
                     times[25], contents[25], contents[25]
                 )
             );

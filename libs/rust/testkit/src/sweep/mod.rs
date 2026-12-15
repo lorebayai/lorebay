@@ -209,7 +209,6 @@ macro_rules! isolation_sweep {
             RefuseAgentFile => $crate::IsolationWriteDriver::Case("refuse_foreign_store"),
             RegisterAgentFile => $crate::IsolationWriteDriver::Tool("upload_file"),
             RejectPersonRequest => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline"),
-            ReleaseTask => $crate::IsolationWriteDriver::Tool("release_task"),
             RemoveAgent => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             RemoveMember => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/members/{member}"),
             RemovePerson => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/people/{person}"),

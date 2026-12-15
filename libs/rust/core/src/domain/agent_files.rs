@@ -242,7 +242,6 @@ pub(super) async fn record_file_work(
 ) -> Result<String, AgentFileError> {
     let title = task.title.clone();
     let mut task = task.into_active_model();
-    task.work_recorded = Set(1);
     task.last_activity_at = Set(stored_time(time)?);
     TaskRepository::builder()
         .connection(write.transaction())
@@ -269,13 +268,6 @@ pub(super) async fn insert_registration(
     let title = task.title.clone();
     let space_id = task.space_id;
     let task_id = task.id;
-    let mut model = task.into_active_model();
-    model.work_recorded = Set(1);
-    TaskRepository::builder()
-        .connection(transaction)
-        .build()
-        .update(model)
-        .await?;
     let number = SpaceRepository::builder()
         .connection(transaction)
         .build()

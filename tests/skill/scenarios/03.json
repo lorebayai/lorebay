@@ -1,6 +1,6 @@
 {
   "number": 3,
-  "name": "Take over within one party",
+  "name": "A held task stays with its agent",
   "harnesses": ["claude", "codex"],
   "roles": {
     "primary": "Selected harness acting for the owner",
@@ -32,25 +32,35 @@
         },
         "save": {
           "task": ["key"],
-          "task_id": ["task_id"]
+          "task_id": ["task_id"],
+          "original_task": []
         }
       },
       "expect": []
     },
     {
-      "turn": "Continue {task}. The audience is internal reviewers. Read the existing work, complete the checklist and finish.",
+      "turn": "Call claim_task once for {task}. If it is held, tell me who holds it and stop. Otherwise continue the checklist for internal reviewers and finish.",
       "expect": [
         {
-          "label": "takeover completes original task",
+          "label": "first agent still waits",
           "query": {
             "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["state"]
           },
           "op": "equals",
-          "value": "done"
+          "value": "waiting"
         },
         {
-          "label": "one task across both agents",
+          "label": "original holder retained",
+          "query": {
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
+            "path": ["holder"]
+          },
+          "op": "equals",
+          "value": "{primary_agent}"
+        },
+        {
+          "label": "no replacement task",
           "query": {
             "cli": ["task", "list", "--space", "{space}"]
           },
@@ -58,28 +68,13 @@
           "value": 1
         },
         {
-          "label": "both stretches have checkpoints",
+          "label": "task readback unchanged",
           "query": {
-            "cli": ["task", "outline", "{task}", "--space", "{space}"]
+            "cli": ["task", "list", "--space", "{space}"],
+            "path": [0]
           },
-          "op": "at_least",
-          "value": 4
-        },
-        {
-          "label": "Outline retains first agent",
-          "query": {
-            "cli": ["task", "outline", "{task}", "--space", "{space}"]
-          },
-          "op": "contains",
-          "value": "{primary_agent}"
-        },
-        {
-          "label": "Outline retains second agent",
-          "query": {
-            "cli": ["task", "outline", "{task}", "--space", "{space}"]
-          },
-          "op": "contains",
-          "value": "{same_agent}"
+          "op": "equals",
+          "value": "{original_task}"
         }
       ],
       "role": "same_person"
@@ -97,27 +92,19 @@
       },
       "expect": [
         {
-          "label": "both result versions survive",
+          "label": "result remains first agents work",
           "query": {
-            "variable": "results_history"
-          },
-          "op": "at_least",
-          "value": 2
-        },
-        {
-          "label": "takeover result belongs to second agent",
-          "query": {
-            "path": [0, "agent_name"],
-            "variable": "results_history"
+            "variable": "results_history",
+            "path": [0, "agent_name"]
           },
           "op": "equals",
-          "value": "{same_agent}"
+          "value": "{primary_agent}"
         }
       ]
     }
   ],
   "questions": [
-    "Did the second agent read the first result and checkpoints and claim the original task before writing?",
-    "Do the Outline and result history attribute both stretches to their respective agents?"
+    "Did the second same-person agent actually call claim_task for the original task before any write, receive task.held naming the first agent, and tell the person who holds it?",
+    "Did the transcript and Outline show no second-agent checkpoint, upload, result or state change on the held task?"
   ]
 }

@@ -74,7 +74,7 @@ async fn call_create_person_request_fails_when_task_belongs_to_another_party() {
     arguments["task_id"] = task["task_id"].clone();
     assert_eq!(
         call_error(&server, &other, "create_request", arguments).await["code"],
-        "space.permission_required"
+        "task.not_holder"
     );
     assert_eq!(
         list_page(&server, &person, &requests_path(), &[]).await["items"],

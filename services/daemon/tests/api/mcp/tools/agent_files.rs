@@ -56,10 +56,9 @@ async fn upload_agent_file_completes_with_private_directories_under_any_umask() 
 #[tokio::test]
 async fn call_upload_agent_file_starts_then_completes_and_lists_agent_file() {
     let (server, person, agent) = tasks::setup().await;
-    let peer = authorize_for(&server, &person, "Completing agent").await;
     for version in [NEWEST_VERSION, "2025-03-26", "2025-06-18", "2025-11-25"] {
         if version != NEWEST_VERSION {
-            initialize(&server, &peer, version).await;
+            initialize(&server, &agent, version).await;
         }
         let task = call_version(
             &server,
@@ -87,7 +86,7 @@ async fn call_upload_agent_file_starts_then_completes_and_lists_agent_file() {
         assert_eq!(read_task(&server, &agent, &task).await, before);
         let file = call_version(
             &server,
-            &peer,
+            &agent,
             "upload_file",
             json!({"store_id":store["id"],"sent":8}),
             version,
@@ -242,7 +241,7 @@ async fn call_upload_agent_file_fails_when_task_is_outside_writable_party() {
         &server,
         &outsider,
         task["task_id"].as_str().unwrap(),
-        "space.permission_required",
+        "task.not_holder",
     )
     .await;
     let own = tasks::create(&server, &outsider, SPACE, "Bob task").await;
@@ -287,10 +286,19 @@ async fn call_upload_agent_file_fails_when_task_is_outside_writable_party() {
 }
 
 #[tokio::test]
-async fn call_upload_agent_file_fails_with_reopen_hint_when_task_is_done() {
+async fn call_upload_agent_file_refuses_publication_when_task_is_done() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Before ending").await;
     let store = register(&server, &agent, &task, 7).await;
+    let peer = authorize_for(&server, &person, "Other reporter").await;
+    let refused = call_error(
+        &server,
+        &peer,
+        "upload_file",
+        json!({"store_id":store["id"],"sent":7}),
+    )
+    .await;
+    assert_eq!(refused["code"], "task.not_holder");
     let ended = call(
         &server,
         &agent,
@@ -308,26 +316,21 @@ async fn call_upload_agent_file_fails_with_reopen_hint_when_task_is_done() {
     assert_eq!(error["code"], "task.state_invalid");
     assert_eq!(
         error["detail"],
-        "Operation is not allowed while the task is done; reopen it first"
+        "Operation is not allowed while the task is done; create a new task"
     );
     upload_ok(&server, &agent, &store, "Pending").await;
-    let file = complete(&server, &agent, &store).await;
-    assert_eq!(file["task_title"], "Paused upload");
-    assert_completed(&server, &person, &agent, &task, (&file, true)).await;
+    let refused = call_error(
+        &server,
+        &agent,
+        "upload_file",
+        json!({"store_id":store["id"],"sent":7}),
+    )
+    .await;
+    assert_eq!(refused["code"], "task.state_invalid");
     let after = read_task(&server, &agent, &task).await;
     assert_eq!(after["state"], "done");
     assert_eq!(after["ended_at"], ended["ended_at"]);
-    call(
-        &server,
-        &agent,
-        "update_task",
-        json!({"task_id":task["task_id"],"state":"working"}),
-    )
-    .await;
-    assert_eq!(
-        register(&server, &agent, &task, 0).await["key"],
-        file_key(2)
-    );
+    assert_eq!(after["files"], json!([]));
     server.stop().await;
 }
 
@@ -487,7 +490,24 @@ async fn assert_mcp_scan_refusals(server: &Server, agent: &Value) {
     }
     let store = call(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"launch.env","description":"Config","size":text.len()})).await;
     upload_ok(server, agent, &store, text).await;
-    for _ in 0..2 {
+    let bytes = include_bytes!("../../../../../../libs/rust/renderer/tests/fixtures/locked.pdf");
+    let error = call_error(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"locked.pdf","description":"PDF","content":BASE64_STANDARD.encode(bytes),"encoding":"base64","size":bytes.len()})).await;
+    assert_eq!(error["code"], "file.scan_unfinished");
+    let binary = call(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"data.bin","description":"Binary","content":text,"encoding":"utf-8","size":text.len()})).await;
+    assert_eq!(binary["scanned"], false);
+    let read = read_task(server, agent, task).await;
+    assert_eq!(read["files"].as_array().unwrap().len(), 1);
+    assert_eq!(read["files"][0]["scanned"], false);
+    for ended in [false, true] {
+        if ended {
+            call(
+                server,
+                agent,
+                "update_task",
+                json!({"task_id":task["task_id"],"state":"done"}),
+            )
+            .await;
+        }
         let error = call_error(
             server,
             agent,
@@ -498,12 +518,4 @@ async fn assert_mcp_scan_refusals(server: &Server, agent: &Value) {
         assert_eq!(error["code"], "file.secret_found");
         assert!(error["detail"].as_str().unwrap().contains("line 4"));
     }
-    let bytes = include_bytes!("../../../../../../libs/rust/renderer/tests/fixtures/locked.pdf");
-    let error = call_error(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"locked.pdf","description":"PDF","content":BASE64_STANDARD.encode(bytes),"encoding":"base64","size":bytes.len()})).await;
-    assert_eq!(error["code"], "file.scan_unfinished");
-    let binary = call(server, agent, "upload_file", json!({"task_id":task["task_id"],"name":"data.bin","description":"Binary","content":text,"encoding":"utf-8","size":text.len()})).await;
-    assert_eq!(binary["scanned"], false);
-    let read = read_task(server, agent, task).await;
-    assert_eq!(read["files"].as_array().unwrap().len(), 1);
-    assert_eq!(read["files"][0]["scanned"], false);
 }

@@ -581,7 +581,7 @@ async fn assert_multi_agent_selection(
 #[tokio::test]
 async fn call_add_checkpoint_returns_task_title() {
     let (server, person, agent) = tasks::setup().await;
-    let peer = authorize_for(&server, &person, "Other agent in same party").await;
+    let peer = agent.clone();
     let author_id = named_agent_id(&server, &peer).await;
     for version in [NEWEST_VERSION, "2025-03-26", "2025-06-18", "2025-11-25"] {
         if version != NEWEST_VERSION {
@@ -593,13 +593,6 @@ async fn call_add_checkpoint_returns_task_title() {
             "create_task",
             json!({"space_id":server.space_id(), "title":version}),
             version,
-        )
-        .await;
-        call(
-            &server,
-            &peer,
-            "claim_task",
-            json!({"task_id":created["task_id"]}),
         )
         .await;
         let before = call(
@@ -646,7 +639,7 @@ async fn assert_mcp_checkpoint(
     assert_eq!(result["key"], created["key"]);
     assert_eq!(
         result["checkpoint"]["agent"],
-        json!({"id":author_id,"name":"Other agent in same party"})
+        json!({"id":author_id,"name":"Research agent"})
     );
     assert_eq!(result["checkpoint"]["headline"], "Work recorded");
     assert_eq!(result["checkpoint"]["body"], body);
@@ -839,7 +832,7 @@ async fn call_add_checkpoint_fails_when_task_belongs_to_another_party() {
     join_agent_in_space(&server, &bob, &bob_agent, server.space_id(), "Bob agent").await;
     assert_eq!(
         call_error(&server, &bob_agent, "add_checkpoint", arguments).await["code"],
-        "space.permission_required"
+        "task.not_holder"
     );
     let own = tasks::create(&server, &bob_agent, SPACE, "Bob task").await;
     tasks::space_member(&server, &person, Method::PATCH, "viewer").await;

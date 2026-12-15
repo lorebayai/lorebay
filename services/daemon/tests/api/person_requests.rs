@@ -318,8 +318,8 @@ async fn submit_person_request_fails_when_task_belongs_to_another_party() {
             batch(with_task(creation("Denied"), &task)),
         )
         .await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
+        StatusCode::CONFLICT,
+        "task.not_holder",
     )
     .await;
     space_member(&server, &owner, Method::DELETE, "contributor").await;

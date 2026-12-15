@@ -30,13 +30,6 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
         changed = transition(&server, &agent, &task, final_state, reason).await;
         assert!(changed["holder"].is_null());
         assert!(changed["ended_at"].is_i64());
-        if final_state == "done" {
-            changed = transition(&server, &agent, &task, "working", None).await;
-            assert_eq!(changed["holder"], "Research agent");
-            assert!(changed["ended_at"].is_null());
-            transition(&server, &agent, &task, "waiting", Some("Awaiting review")).await;
-            changed = transition(&server, &agent, &task, "done", None).await;
-        }
         let error = call_error(
             &server,
             &agent,
@@ -50,10 +43,17 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
             changed["state"]
         );
     }
-    for state in ["failed", "canceled"] {
+    for state in ["done", "failed", "canceled"] {
         let task = tasks::create(&server, &agent, SPACE, "Wait then stop").await;
         transition(&server, &agent, &task, "waiting", Some("Pending answer")).await;
-        transition(&server, &agent, &task, state, Some("Cannot continue")).await;
+        transition(
+            &server,
+            &agent,
+            &task,
+            state,
+            (state != "done").then_some("Cannot continue"),
+        )
+        .await;
         let error = call_error(
             &server,
             &agent,
@@ -131,7 +131,7 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
 }
 
 #[tokio::test]
-async fn claim_task_moves_planned_task_and_release_restores_planner() {
+async fn claim_task_moves_planned_task_and_refuses_other_holders() {
     let (server, person, agent) = tasks::setup().await;
     let bob = login(&server, "bob").await;
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
@@ -153,7 +153,6 @@ async fn claim_task_moves_planned_task_and_release_restores_planner() {
     assert_eq!(before["planner"], "alice");
     assert!(before["holder"].is_null());
     assert!(before["started_at"].is_null());
-    assert_planned_release_refused(&server, &person, &agent, &task).await;
     let claimed = hold(&server, &other, &task, "claim_task").await;
     assert_attribution(&claimed, "bob", Some("Bob worker"));
     assert_eq!(claimed["state_changed_at"], claimed["started_at"]);
@@ -163,28 +162,15 @@ async fn claim_task_moves_planned_task_and_release_restores_planner() {
     let refused = refused_hold(&server, &agent, &task, "claim_task").await;
     assert_eq!(refused["code"], "task.held");
     assert!(refused["detail"].as_str().unwrap().contains("Bob worker"));
-    let released = hold(&server, &other, &task, "release_task").await;
-    assert_attribution(&released, "bob", Some("Bob worker"));
-    assert_eq!(released["state"], "planned");
-    assert_eq!(released["person"], "alice");
-    assert!(released["holder"].is_null());
-    hold(&server, &agent, &task, "claim_task").await;
-    call(
-        &server,
-        &agent,
-        "add_checkpoint",
-        json!({"task_id":task["task_id"],"headline":"Started work"}),
-    )
-    .await;
-    assert_eq!(
-        refused_hold(&server, &agent, &task, "release_task").await["code"],
-        "task.has_work"
-    );
+    let after = tasks::read(&server, &person, &task_key(1)).await;
+    assert_eq!(after["holder"], "Bob worker");
+    assert_eq!(after["planner"], "alice");
+    assert_eq!(hold(&server, &other, &task, "claim_task").await, claimed);
     server.stop().await;
 }
 
 #[tokio::test]
-async fn claim_task_takes_over_and_prior_holder_completes_upload() {
+async fn claim_task_refuses_takeover_and_holder_completes_upload() {
     let (server, person, agent) = tasks::setup().await;
     let peer = authorize_for(&server, &person, "Continuing agent").await;
     let task = call(
@@ -197,7 +183,6 @@ async fn claim_task_takes_over_and_prior_holder_completes_upload() {
     let planned = tasks::read(&server, &person, &task_key(1)).await;
     assert_eq!(planned["planner_agent_name"], "Research agent");
     hold(&server, &agent, &task, "claim_task").await;
-    assert_waiting_release_requires_resume(&server, &person, &agent, &task).await;
     assert_non_holder_refusals(&server, &peer, &task).await;
     let file = call(
         &server,
@@ -206,10 +191,6 @@ async fn claim_task_takes_over_and_prior_holder_completes_upload() {
         json!({"task_id":task["task_id"],"name":"report.txt","description":"Report","size":12}),
     )
     .await;
-    assert_eq!(
-        refused_hold(&server, &agent, &task, "release_task").await["code"],
-        "task.has_work"
-    );
     transition(
         &server,
         &agent,
@@ -218,24 +199,27 @@ async fn claim_task_takes_over_and_prior_holder_completes_upload() {
         Some("Awaiting an answer"),
     )
     .await;
-    let held = hold(&server, &peer, &task, "claim_task").await;
-    assert_eq!(held["state"], "waiting");
-    transition(&server, &peer, &task, "working", None).await;
-    assert_eq!(held["holder"], "Continuing agent");
+    let held = refused_hold(&server, &peer, &task, "claim_task").await;
+    assert_eq!(held["code"], "task.held");
+    assert!(
+        held["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Research agent since")
+    );
+    assert_non_holder_refusals(&server, &peer, &task).await;
+    transition(&server, &agent, &task, "working", None).await;
     upload_ok(&server, &agent, &file, "Report bytes").await;
-    let complete = call(
-        &server,
-        &agent,
-        "upload_file",
-        json!({"store_id":file["id"],"sent":12}),
-    )
-    .await;
+    let report = json!({"store_id":file["id"],"sent":12,"idempotency_key":uuid::Uuid::now_v7()});
+    let complete = call(&server, &agent, "upload_file", report.clone()).await;
     assert_eq!(complete["size"], 12);
     assert_eq!(
         tasks::read(&server, &person, &task_key(1)).await["files"][0]["key"],
         file["key"]
     );
-    assert_result_prevents_release(&server, &peer, &task).await;
+
+    transition(&server, &agent, &task, "done", None).await;
+    assert_eq!(call(&server, &agent, "upload_file", report).await, complete);
     server.stop().await;
 }
 
@@ -328,6 +312,12 @@ async fn assert_non_holder_refusals(server: &Server, peer: &Value, task: &Value)
         let error = call_error(server, peer, tool, arguments).await;
         assert_eq!(error["code"], "task.not_holder");
         assert!(error["detail"].as_str().unwrap().contains("Research agent"));
+        assert!(
+            error["detail"]
+                .as_str()
+                .unwrap()
+                .contains("Record your work on your own task.")
+        );
     }
 }
 
@@ -366,20 +356,6 @@ async fn claim_task_refuses_viewer_and_person_cancels_planned_task() {
     server.stop().await;
 }
 
-async fn assert_result_prevents_release(server: &Server, peer: &Value, task: &Value) {
-    call(
-        server,
-        peer,
-        "update_task",
-        json!({"task_id":task["task_id"],"result":""}),
-    )
-    .await;
-    assert_eq!(
-        refused_hold(server, peer, task, "release_task").await["code"],
-        "task.has_work"
-    );
-}
-
 fn assert_attribution(task: &Value, person: &str, agent: Option<&str>) {
     assert_eq!(task["state_changed_by"], person);
     assert_eq!(task["state_changed_agent_name"], json!(agent));
@@ -389,46 +365,6 @@ fn assert_attribution(task: &Value, person: &str, agent: Option<&str>) {
             .unwrap()
             > 0
     );
-}
-
-async fn assert_planned_release_refused(
-    server: &Server,
-    person: &Value,
-    agent: &Value,
-    task: &Value,
-) {
-    let error = refused_hold(server, agent, task, "release_task").await;
-    assert_eq!(error["code"], "task.state_invalid");
-    assert_eq!(
-        error["detail"],
-        "Operation is not allowed while the task is planned; only a working task can be released"
-    );
-    assert_eq!(
-        tasks::read(server, person, task["key"].as_str().unwrap()).await["state"],
-        "planned"
-    );
-}
-
-async fn assert_waiting_release_requires_resume(
-    server: &Server,
-    person: &Value,
-    agent: &Value,
-    task: &Value,
-) {
-    let key = task["key"].as_str().unwrap();
-    transition(server, agent, task, "waiting", Some("Pending answer")).await;
-    let error = refused_hold(server, agent, task, "release_task").await;
-    assert_eq!(error["code"], "task.state_invalid");
-    assert_eq!(
-        error["detail"],
-        "Operation is not allowed while the task is waiting; resume it first"
-    );
-    assert_eq!(tasks::read(server, person, key).await["state"], "waiting");
-    transition(server, agent, task, "working", None).await;
-    let released = hold(server, agent, task, "release_task").await;
-    assert_eq!(released["state"], "planned");
-    assert_eq!(tasks::read(server, person, key).await["state"], "planned");
-    hold(server, agent, task, "claim_task").await;
 }
 
 async fn assert_waiting_request_appends(

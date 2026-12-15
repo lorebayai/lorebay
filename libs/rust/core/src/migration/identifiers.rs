@@ -206,6 +206,7 @@ pub(super) enum SpaceTenantSlug {
 pub(super) enum SpaceTask {
     AgentId,
     CheckpointCount,
+    ClaimedAt,
     CreatedAt,
     EndedAt,
     Holder,
@@ -230,7 +231,6 @@ pub(super) enum SpaceTask {
     Table,
     Title,
     WaitingRequestId,
-    WorkRecorded,
 }
 
 #[derive(DeriveIden)]

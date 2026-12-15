@@ -67,8 +67,6 @@ pub enum TaskError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Filter(#[from] TaskFilterError),
-    #[error("The task has recorded work; finish it instead of releasing it")]
-    HasWork,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("Invalid cursor")]
@@ -326,7 +324,6 @@ impl TaskError {
             Self::NoChanges(_) => "request.invalid_body",
             Self::NotFound => "task.not_found",
             Self::InvalidReason => "task.reason_invalid",
-            Self::HasWork => "task.has_work",
             Self::CheckpointNotFound => "checkpoint.not_found",
             Self::ResultChanged => "task.result_changed",
             Self::CheckpointTooLong { .. } | Self::Text { .. } => "validation.failed",
@@ -474,7 +471,6 @@ pub async fn add_checkpoint(
     refs.outermost = Some(object_ref("task", task.id));
     let mut task = task.into_active_model();
     task.last_activity_at = Set(stored_time(time)?);
-    task.work_recorded = Set(1);
     task.latest_checkpoint_headline = Set(Some(headline));
     task.latest_checkpoint_at = Set(Some(stored_time(time)?));
     task.checkpoint_count = Set(next_count);
@@ -942,6 +938,7 @@ impl TaskCreation {
             person_id: Set(require_stored_id(&caller.person_id)?),
             agent_id: Set(agent),
             holder: Set(agent),
+            claimed_at: Set((!planned).then_some(stored_time(now)?)),
             planner_person_id: Set(planned.then_some(require_stored_id(&caller.person_id)?)),
             planner_agent_id: Set(planned.then(|| caller.agent_id()).flatten()),
             state_reason: Set(None),
@@ -949,7 +946,6 @@ impl TaskCreation {
             state_changed_agent_id: Set(caller.agent_id()),
             state_changed_at: Set(stored_time(now)?),
             waiting_request_id: Set(None),
-            work_recorded: Set(0),
             latest_checkpoint_headline: Set(None),
             latest_checkpoint_at: Set(None),
             checkpoint_count: Set(0),
@@ -1058,7 +1054,6 @@ fn changed_task(
             &mut sanitizer,
         )?;
         task.result = result.into();
-        task.work_recorded = 1;
         task.last_activity_at = stored_time(now_millis()?.max(wire_time(task.last_activity_at)))?;
     }
     if has_reason {

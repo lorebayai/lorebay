@@ -1,7 +1,7 @@
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 
-use super::key::{ItemRef, KeyKind};
+use super::key::{ItemRef, KeyKind, format_key};
 use super::space_access::{
     SpaceAccessError, SpaceRole, role_in_space, share_agent_membership, tenant_space,
 };
@@ -17,15 +17,15 @@ use crate::{Caller, OperationHandle};
 pub enum TaskAccessError {
     #[error(transparent)]
     Database(#[from] DbErr),
-    #[error("Task is already held by {0}")]
+    #[error("{0}")]
     Held(String),
-    #[error("Task is held by {0} in another party")]
+    #[error("{0}")]
     HeldByAnotherParty(String),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("Task not found")]
     NotFound,
-    #[error("Only the holder {0} may write; claim the task to take it over")]
+    #[error("{0}. Record your work on your own task.")]
     NotHolder(String),
     #[error("The space role does not allow this operation")]
     PermissionRequired,
@@ -70,7 +70,6 @@ pub(super) enum TaskAction {
     Delete,
     DeleteAgentFile,
     RegisterAgentFile,
-    Release,
     SubmitPersonRequest,
 }
 
@@ -124,7 +123,6 @@ pub(super) async fn check_task(
             .ok_or(TaskAccessError::NotFound)?,
     };
     check_named_party(connection, &task, caller, role, check.action).await?;
-    let observed_state = task.state.clone();
     let task = match (handle, check.action) {
         (OperationHandle::Write(_), TaskAction::DeleteAgentFile)
         | (OperationHandle::Read(_), _) => task,
@@ -134,9 +132,6 @@ pub(super) async fn check_task(
             .ok_or(TaskAccessError::NotFound)?,
     };
     check_named_party(connection, &task, caller, role, check.action).await?;
-    if check.action == TaskAction::Claim && observed_state == "planned" && task.state != "planned" {
-        return Err(display_error(connection, &task, TaskAccessError::Held(String::new())).await?);
-    }
     if check.action == TaskAction::Change && !caller.is_agent() {
         return Err(TaskAccessError::PermissionRequired);
     }
@@ -178,10 +173,21 @@ async fn display_error(
         .map(|id| super::agent_names::agent_name(&names, id))
         .transpose()?
         .unwrap_or_default();
+    let key = format_key(KeyKind::Task, task.number);
+    let since = task
+        .claimed_at
+        .map(|time| format!(" since {}", time.format("%H:%M UTC")))
+        .unwrap_or_default();
     Ok(match error {
-        TaskAccessError::Held(_) => TaskAccessError::Held(name),
-        TaskAccessError::HeldByAnotherParty(_) => TaskAccessError::HeldByAnotherParty(name),
-        TaskAccessError::NotHolder(_) => TaskAccessError::NotHolder(name),
+        TaskAccessError::Held(_) => {
+            TaskAccessError::Held(format!("{key} is already claimed by {name}{since}."))
+        }
+        TaskAccessError::HeldByAnotherParty(_) => TaskAccessError::HeldByAnotherParty(format!(
+            "{key} is already claimed by {name}{since}."
+        )),
+        TaskAccessError::NotHolder(_) => {
+            TaskAccessError::NotHolder(format!("{key} is claimed by {name}{since}"))
+        }
         error => error,
     })
 }
@@ -236,15 +242,13 @@ fn check_party(
         return Err(TaskAccessError::PermissionRequired);
     }
     if action == TaskAction::Claim {
-        if !matches!(task.state.as_str(), "planned" | "working" | "waiting") {
-            return Err(claim_state_error(task, caller));
-        }
-        if task.state == "planned" || Some(task.person_id) == stored_id(caller.person_id()) {
-            return Ok(());
-        }
-        return Err(TaskAccessError::HeldByAnotherParty(
-            task.holder.map(|id| id.to_string()).unwrap_or_default(),
-        ));
+        return Ok(());
+    }
+    if caller.is_agent()
+        && matches!(task.state.as_str(), "working" | "waiting")
+        && needs_holder(caller, action)
+    {
+        return Ok(());
     }
     let may_manage_others = matches!(
         action,
@@ -264,23 +268,21 @@ fn check_task_state(
     action: TaskAction,
 ) -> Result<(), TaskAccessError> {
     let held = matches!(task.state.as_str(), "working" | "waiting");
-    let needs_holder =
-        matches!(
-            action,
-            TaskAction::AppendCheckpoint
-                | TaskAction::Change
-                | TaskAction::RegisterAgentFile
-                | TaskAction::Release
-        ) || (matches!(action, TaskAction::Cancel | TaskAction::SubmitPersonRequest)
-            && caller.is_agent());
-    if held && needs_holder && task.holder != caller.agent_id() {
+    if action == TaskAction::Claim && held && task.holder != caller.agent_id() {
+        let holder = task.holder.map(|id| id.to_string()).unwrap_or_default();
+        return Err(if Some(task.person_id) == stored_id(caller.person_id()) {
+            TaskAccessError::Held(holder)
+        } else {
+            TaskAccessError::HeldByAnotherParty(holder)
+        });
+    }
+    if held && needs_holder(caller, action) && task.holder != caller.agent_id() {
         return Err(TaskAccessError::NotHolder(
             task.holder.map(|id| id.to_string()).unwrap_or_default(),
         ));
     }
     let valid = match action {
         TaskAction::AppendCheckpoint | TaskAction::RegisterAgentFile => held,
-        TaskAction::Release => task.state == "working",
         TaskAction::Claim => held || task.state == "planned",
         _ => true,
     };
@@ -288,13 +290,27 @@ fn check_task_state(
         Ok(())
     } else if action == TaskAction::Claim {
         Err(claim_state_error(task, caller))
-    } else if action == TaskAction::Release && task.state == "planned" {
-        Err(TaskAccessError::invalid_state(
-            task.state.clone(),
-            "only a working task can be released",
-        ))
     } else {
         Err(TaskAccessError::StateInvalid(task.state.clone()))
+    }
+}
+
+fn needs_holder(caller: &Caller, action: TaskAction) -> bool {
+    matches!(
+        action,
+        TaskAction::AppendCheckpoint | TaskAction::Change | TaskAction::RegisterAgentFile
+    ) || (matches!(action, TaskAction::Cancel | TaskAction::SubmitPersonRequest)
+        && caller.is_agent())
+}
+
+pub(super) async fn check_file_report(
+    connection: &DatabaseTransaction,
+    task: &Model,
+    caller: &Caller,
+) -> Result<(), TaskAccessError> {
+    match check_task_state(task, caller, TaskAction::RegisterAgentFile) {
+        Ok(()) => Ok(()),
+        Err(error) => Err(display_error(connection, task, error).await?),
     }
 }
 
@@ -310,7 +326,7 @@ pub(super) fn claim_state_error(task: &Model, caller: &Caller) -> TaskAccessErro
 pub(super) fn invalid_state_hint(state: &str) -> &'static str {
     match state {
         "planned" => "claim it first",
-        "done" => "reopen it first",
+        "done" => "create a new task",
         "waiting" => "resume it first",
         _ => "create a new task",
     }

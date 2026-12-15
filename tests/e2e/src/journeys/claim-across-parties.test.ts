@@ -103,7 +103,6 @@ test("core/spaces/tasks: Claim planned work without colliding", async ({
     );
   });
 
-  // TODO(#656): Cover claims staying held when agents cannot release tasks.
   await test.step("one holder and its work", async () => {
     expect(
       toolRecord<TaskRecord>(await worker.call("get_task", { task_id })).holder,

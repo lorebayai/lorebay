@@ -82,18 +82,11 @@ pub(super) fn change_state(
                 TaskState::Waiting,
                 TaskState::Working | TaskState::Done | TaskState::Failed | TaskState::Canceled
             )
-            | (TaskState::Done, TaskState::Working)
     );
     if !allowed {
         let hint = match (current, next) {
             (TaskState::Done, TaskState::Canceled) => "a finished task cannot be canceled",
-            (TaskState::Working | TaskState::Waiting, TaskState::Planned)
-                if task.work_recorded != 0 =>
-            {
-                "end the task instead because it already has recorded work"
-            }
-            (TaskState::Working, TaskState::Planned) => "release it instead",
-            (TaskState::Waiting, TaskState::Planned) => "resume it first",
+            (TaskState::Working | TaskState::Waiting, TaskState::Planned) => "end the task instead",
             _ if current == next => "omit state_reason to keep the current state",
             _ => invalid_state_hint(&task.state),
         };
@@ -115,9 +108,6 @@ pub(super) fn change_state(
     } else {
         None
     };
-    if current == TaskState::Done {
-        task.agent_id = task.holder;
-    }
     Ok(())
 }
 

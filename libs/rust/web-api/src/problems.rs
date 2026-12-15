@@ -346,7 +346,6 @@ impl From<TaskError> for ApiProblem {
                 Self::invalid("body", "too_long", error.to_string())
             }
             TaskError::Filter(error) => error.into(),
-            TaskError::HasWork => Self::new(TASK_STATE_INVALID, error.to_string()),
             TaskError::InvalidCursor => invalid_cursor().into(),
             TaskError::InvalidPageSize(_) => invalid_limit().into(),
             TaskError::InvalidReason => Self::invalid("reason", "invalid", error.to_string()),

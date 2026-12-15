@@ -2,7 +2,7 @@ use lorebay_core::{
     CallTarget, Caller, CreatedTask, DEFAULT_PAGE_SIZE, FileStreams, LibraryState, Page, TaskError,
     TaskGroups, TaskRead, TaskTarget, TaskTitle, TaskWrite, Write, WriteOperation, add_checkpoint,
     change_task, claim_task, create_task, decode_task_id, encode_task_id, get_agent_file_download,
-    list_spaces, list_task_groups, plan_task, read_checkpoint, read_task_by_id, release_task,
+    list_spaces, list_task_groups, plan_task, read_checkpoint, read_task_by_id,
 };
 use rmcp::model::CallToolResult;
 use serde::Serialize;
@@ -35,7 +35,7 @@ pub(super) async fn call(
             .await?,
         ),
         ToolName::CreateTask => create(state, caller, &arguments).await,
-        ToolName::ClaimTask | ToolName::ReleaseTask => hold(state, caller, name, &arguments).await,
+        ToolName::ClaimTask => hold(state, caller, &arguments).await,
         ToolName::UpdateTask => update(state, caller, &arguments).await,
         ToolName::ListTasks => {
             let query = arguments.tasks()?;
@@ -214,42 +214,23 @@ fn value(data: impl Serialize) -> Result<Value, ToolError> {
 async fn hold(
     state: &LibraryState,
     caller: &Caller,
-    name: ToolName,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    let read = if name == ToolName::ClaimTask {
-        write_task(
-            state,
-            caller,
-            arguments,
-            WriteOperation::ClaimTask,
-            async |write: &mut Write<'_>, target: TaskTarget<'_>| {
-                claim_task(write, caller, target)
-                    .await
-                    .map(|read| TaskWrite {
-                        read,
-                        removed: Vec::new(),
-                    })
-            },
-        )
-        .await?
-    } else {
-        write_task(
-            state,
-            caller,
-            arguments,
-            WriteOperation::ReleaseTask,
-            async |write: &mut Write<'_>, target: TaskTarget<'_>| {
-                release_task(write, caller, target)
-                    .await
-                    .map(|read| TaskWrite {
-                        read,
-                        removed: Vec::new(),
-                    })
-            },
-        )
-        .await?
-    };
+    let read = write_task(
+        state,
+        caller,
+        arguments,
+        WriteOperation::ClaimTask,
+        async |write: &mut Write<'_>, target: TaskTarget<'_>| {
+            claim_task(write, caller, target)
+                .await
+                .map(|read| TaskWrite {
+                    read,
+                    removed: Vec::new(),
+                })
+        },
+    )
+    .await?;
     task_response(read.read)
 }
 
