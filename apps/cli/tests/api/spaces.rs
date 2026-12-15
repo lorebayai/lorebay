@@ -591,7 +591,7 @@ async fn assert_space_opened(server: &Server, space: &str, expected: &Value) {
 
 async fn assert_member_add_roles_reach_server(server: &Server, space: &str) {
     for role in ["admin", "owner"] {
-        let refused = server
+        let added = server
             .run(&[
                 "member",
                 "add",
@@ -603,6 +603,23 @@ async fn assert_member_add_roles_reach_server(server: &Server, space: &str) {
                 "--json",
             ])
             .await;
-        assert_member_refusal(&refused, "json");
+        assert_space_member(&added, "json", role);
+        let roster = server
+            .run(&["member", "list", "--space", space, "--json"])
+            .await;
+        assert_success(&roster);
+        assert!(list_items(&roster).contains(&body(&added)));
+        let removed = server
+            .run(&[
+                "member",
+                "remove",
+                SECOND_USERNAME,
+                "--space",
+                space,
+                "--json",
+            ])
+            .await;
+        assert_removal(&removed, "json");
+        assert_removed(server, space).await;
     }
 }
