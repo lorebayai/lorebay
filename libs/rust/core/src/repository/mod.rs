@@ -9,7 +9,7 @@ pub(crate) use agent_file::{AgentFileRepository, SpaceFileAfter, SpaceFileListRe
 pub(crate) use checkpoint::CheckpointRepository;
 pub(crate) use knowledge::{KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository};
 pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionRow};
-pub(crate) use member::{MemberRecord, MemberRepository, RosterAfter};
+pub(crate) use member::{MemberRecord, MemberRepository, RosterAfter, RosterQuery};
 pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 pub(crate) use person_request::{
     PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,

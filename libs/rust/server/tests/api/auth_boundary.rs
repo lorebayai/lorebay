@@ -65,7 +65,7 @@ use crate::helpers::{
 };
 
 use crate::helpers::{cli_credentials, network_cli_credentials};
-use crate::sign_in_cleanup::{age_rotated_at, approve_code};
+use crate::sign_in_cleanup::{age_rotated_at, approve_code, sign_in_session};
 
 const COMMIT_REFUSED: &str = "commit refused by host adapter";
 pub(super) const AGENTS: &str = "/namespaces/team/agents";
@@ -1657,7 +1657,11 @@ async fn sync_people_keeps_active_identity_after_direct_person_writer_commits() 
             .await?;
         let syncing = sync_against_writer(actor, users, &observer, &tenant).await?;
         auth.library
-            .finish_write(transaction, &outcome.records)
+            .finish_write(
+                transaction,
+                &outcome.records,
+                outcome.rate_limit_reservation,
+            )
             .await?;
         syncing.await??;
         assert_eq!(outcome.value.tenant_id, original.tenant_id);
@@ -2128,13 +2132,14 @@ async fn race_paused_refresh_with_rotation(
         resume: Mutex::new(resume),
     }));
     let actor = auth.clone();
-    let input = json!({ "refresh_token": refresh });
+    let input =
+        json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":refresh});
     let losing = thread::spawn(move || {
         Builder::new_current_thread()
             .enable_all()
             .build()?
             .block_on(
-                credential_request(&actor, (Method::POST, "/sign-in/refresh", input, None))
+                credential_request(&actor, (Method::POST, "/oauth/token", input, None))
                     .with_subscriber(dispatch),
             )
     });
@@ -2202,7 +2207,10 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
         let (refused, renewed_late) =
             race_paused_refresh_with_rotation(&auth, &refresh_late, RotationTiming::PastWindow)
                 .await?;
-        credential_body(refused, StatusCode::UNAUTHORIZED).await?;
+        assert_eq!(
+            credential_body(refused, StatusCode::BAD_REQUEST).await?["error"],
+            "invalid_grant"
+        );
         credential_body(
             request(
                 &auth,
@@ -2214,18 +2222,15 @@ async fn credentials_replay_revokes_rotation_committed_between_discovery_reads()
             StatusCode::UNAUTHORIZED,
         )
         .await?;
-        credential_body(
-            credential_request(
-                &auth,
-                (
-                    Method::POST,
-                    "/sign-in/refresh",
-                    json!({ "refresh_token": renewed_late["refresh_token"] }),
-                    None,
-                ),
-            )
-            .await?,
-            StatusCode::UNAUTHORIZED,
+        credential_grant_refusal(
+            &auth,
+            json!({
+                "grant_type": "refresh_token",
+                "client_id": "lorebay-cli",
+                "refresh_token": renewed_late["refresh_token"],
+            }),
+            StatusCode::BAD_REQUEST,
+            "invalid_grant",
         )
         .await?;
         Ok(())
@@ -2387,7 +2392,7 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
         assert_eq!(ended_on_missing["code"], "cli_sign_in.ended");
         let rotated_refresh = json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":cli_rotated["refresh_token"]});
         credential_grant_refusal(&cli_missing, rotated_refresh, StatusCode::BAD_REQUEST, "invalid_grant").await?;
-        let direct_refresh_resp = credential_request(&cli_missing, (Method::POST, "/sign-in/refresh", json!({"refresh_token":cli_rotated["refresh_token"]}), None)).await?;
+        let direct_refresh_resp = credential_request(&cli_missing, (Method::POST, "/me/sessions/refresh", json!({"refresh_token":cli_rotated["refresh_token"]}), None)).await?;
         assert_eq!(direct_refresh_resp.headers()["www-authenticate"], "Bearer");
         let direct_refresh = credential_body(direct_refresh_resp, StatusCode::UNAUTHORIZED).await?;
         assert_eq!(direct_refresh["code"], "auth.unauthorized");
@@ -2427,7 +2432,7 @@ async fn credentials_keep_oauth_code_rotation_replay_and_revoke_under_tenant_loc
     fixture.close().await;
 }
 
-async fn credential_grant_refusal(
+pub(super) async fn credential_grant_refusal(
     auth: &AuthState,
     input: Value,
     status: StatusCode,
@@ -2747,7 +2752,7 @@ async fn credential_refusal(
     assert_eq!(body["code"], "auth.unauthorized");
     for (path, input, expected) in [
         (
-            "/sign-in/refresh",
+            "/me/sessions/refresh",
             json!({"refresh_token":"unknown"}),
             StatusCode::UNAUTHORIZED,
         ),
@@ -2904,14 +2909,21 @@ async fn mounted_callers_and_signed_files_refuse_after_org_deletion() {
         let mut revoking = tokio::spawn(async move { credential_request(&revoker, (Method::POST, &disconnect_path, json!({"confirm":true}), Some(&revoke_bearer))).await });
         let actor = auth.clone();
         let refresh = json!({"refresh_token":login["refresh_token"]});
-        let refreshing = tokio::spawn(async move { credential_request(&actor, (Method::POST, "/sign-in/refresh", refresh, None)).await });
-        tokio::select! { waiting = wait_for_database_lock_waiters(auth.database.connection(), 2, |waiting| waiting.iter().all(|query| query.contains("space_tenant") && query.contains("FOR KEY SHARE"))) => waiting?, response = &mut revoking => panic!("revoke finished before deletion committed: {response:?}") };
+        let refreshing = tokio::spawn(async move { credential_request(&actor, (Method::POST, "/me/sessions/refresh", refresh, None)).await });
+        let oauth_actor = auth.clone();
+        let oauth_refresh = json!({"grant_type":"refresh_token", "client_id":"lorebay-cli", "refresh_token":login["refresh_token"]});
+        let oauth_refreshing = tokio::spawn(async move { credential_request(&oauth_actor, (Method::POST, "/oauth/token", oauth_refresh, None)).await });
+        tokio::select! { waiting = wait_for_database_lock_waiters(auth.database.connection(), 3, |waiting| waiting.iter().all(|query| query.contains("space_tenant") && query.contains("FOR KEY SHARE"))) => waiting?, response = &mut revoking => panic!("revoke finished before deletion committed: {response:?}") };
         assert!(!refreshing.is_finished());
+        assert!(!oauth_refreshing.is_finished());
         assert!(!revoking.is_finished());
         tx.commit().await?;
         let response = refreshing.await??;
         assert_eq!(response.headers()["content-type"], "application/problem+json");
-        assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
+        assert_eq!(response.headers()["www-authenticate"], "Bearer");
+        assert_eq!(credential_body(response, StatusCode::UNAUTHORIZED).await?["code"], "auth.unauthorized");
+        let response = oauth_refreshing.await??;
+        assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["error"], "not_found.generic");
         let response = revoking.await??;
         assert_eq!(response.headers()["content-type"], "application/problem+json");
         assert_eq!(credential_body(response, StatusCode::NOT_FOUND).await?["code"], "not_found.generic");
@@ -3169,8 +3181,12 @@ async fn delete_account_refuses_mounted_callers_with_account_deleted() {
             .accounts
             .get("alice")
             .context("missing alice account")?;
+        let session = sign_in_session(auth).await?;
         delete_account(auth, alice_account).await?;
         assert_mounted_account_deleted_calls(mounted.public, &person, agent).await;
+        let response = mounted_request(mounted.internal, ("POST", "/v1/me/sessions/refresh", None, "Content-Type: application/json\r\n", &json!({"refresh_token":session["refresh_token"]}).to_string())).await;
+        assert_mounted_account_deleted(&response, "Bearer");
+        assert!(mounted_body(&response, 401).get("exit_code").is_none());
         Ok(())
     })
     .await

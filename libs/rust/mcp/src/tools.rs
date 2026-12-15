@@ -1,8 +1,8 @@
 use lorebay_core::{
-    CallTarget, Caller, CreatedTask, FileStreams, LibraryState, Page, TaskError, TaskRead,
-    TaskTarget, TaskTitle, Write, WriteOperation, add_checkpoint, change_task, claim_task,
-    create_task, decode_task_id, encode_task_id, get_agent_file_download, list_spaces, list_tasks,
-    plan_task, read_checkpoint, read_task_by_id, release_task,
+    CallTarget, Caller, CreatedTask, DEFAULT_PAGE_SIZE, FileStreams, LibraryState, Page, TaskError,
+    TaskGroups, TaskRead, TaskTarget, TaskTitle, Write, WriteOperation, add_checkpoint,
+    change_task, claim_task, create_task, decode_task_id, encode_task_id, get_agent_file_download,
+    list_spaces, list_task_groups, plan_task, read_checkpoint, read_task_by_id, release_task,
 };
 use rmcp::model::CallToolResult;
 use serde::Serialize;
@@ -38,9 +38,10 @@ pub(super) async fn call(
         ToolName::ClaimTask | ToolName::ReleaseTask => hold(state, caller, name, &arguments).await,
         ToolName::UpdateTask => update(state, caller, &arguments).await,
         ToolName::ListTasks => {
-            let (options, filters) = arguments.tasks()?;
-            page_response(
-                list_tasks(state, caller, &arguments.id("space_id")?, options, filters).await?,
+            let query = arguments.tasks()?;
+            let options = arguments.page_with_default(DEFAULT_PAGE_SIZE)?;
+            groups_response(
+                list_task_groups(state, caller, &arguments.id("space_id")?, options, query).await?,
             )
         }
         ToolName::GetTask => task_response(
@@ -181,6 +182,17 @@ fn page_response<T: Serialize>(page: Page<T>) -> Result<Value, ToolError> {
             .next_cursor(page.next_cursor)
             .build(),
     )
+}
+
+fn groups_response(tasks: TaskGroups) -> Result<Value, ToolError> {
+    let mut page = page_response(Page {
+        items: tasks.items,
+        next_cursor: tasks.next_cursor,
+    })?;
+    if let Some(groups) = tasks.groups {
+        page["groups"] = value(groups)?;
+    }
+    Ok(page)
 }
 
 fn value(data: impl Serialize) -> Result<Value, ToolError> {

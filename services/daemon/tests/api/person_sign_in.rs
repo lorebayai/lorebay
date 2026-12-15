@@ -15,6 +15,9 @@ use crate::helpers::{
     create_password_session_ok, decode_claims, list, login, namespace_path, password_session,
     two_people,
 };
+use crate::oauth_token::assert_oauth_error;
+
+const REMOVED_REFRESH_PATH: &str = "/v1/sign-in/refresh";
 
 #[tokio::test]
 async fn log_in_returns_access_and_refresh_tokens_when_password_matches() {
@@ -143,7 +146,7 @@ async fn refresh_person_sign_in_returns_new_tokens() {
     let mut tokens = server.tokens().await;
     for _ in 0..2 {
         let response = server
-            .refresh(tokens["refresh_token"].as_str().unwrap())
+            .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
             .await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()["cache-control"], "no-store");
@@ -154,7 +157,7 @@ async fn refresh_person_sign_in_returns_new_tokens() {
         tokens = new;
     }
     let response = server
-        .refresh(tokens["refresh_token"].as_str().unwrap())
+        .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     let new: Value = response.json().await.unwrap();
@@ -164,10 +167,10 @@ async fn refresh_person_sign_in_returns_new_tokens() {
     );
     assert_eq!(
         server
-            .refresh(new["refresh_token"].as_str().unwrap())
+            .refresh_oauth("lorebay-cli", new["refresh_token"].as_str().unwrap())
             .await
             .status(),
-        StatusCode::UNAUTHORIZED
+        StatusCode::BAD_REQUEST
     );
     server.stop().await;
 }
@@ -178,12 +181,14 @@ async fn refresh_person_sign_in_ends_person_sign_in_when_refresh_token_was_alrea
     let tokens = server.tokens().await;
     let independent = server.tokens().await;
     let response = server
-        .refresh(tokens["refresh_token"].as_str().unwrap())
+        .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     let refreshed = response.json::<Value>().await.unwrap();
     let prior_refresh = tokens["refresh_token"].as_str().unwrap();
-    let unknown = server.refresh("unknown-refresh-token").await;
+    let unknown = server
+        .refresh_oauth("lorebay-cli", "unknown-refresh-token")
+        .await;
     assert_grace_refresh(
         &server,
         prior_refresh,
@@ -191,8 +196,8 @@ async fn refresh_person_sign_in_ends_person_sign_in_when_refresh_token_was_alrea
     )
     .await;
     server.age_rotated_at(prior_refresh).await;
-    let replay = server.refresh(prior_refresh).await;
-    assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
+    let replay = server.refresh_oauth("lorebay-cli", prior_refresh).await;
+    assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
     assert_eq!(replay.status(), unknown.status());
     assert_eq!(
         replay.headers()["content-type"],
@@ -204,14 +209,14 @@ async fn refresh_person_sign_in_ends_person_sign_in_when_refresh_token_was_alrea
     );
     let directory = server.stop().await;
     let server = Server::restart(directory).await;
-    for response in [
-        server.log_out(refreshed["access_token"].as_str()).await,
+    assert_cli_reused_ended(server.log_out(refreshed["access_token"].as_str()).await).await;
+    assert_oauth_error(
         server
-            .refresh(refreshed["refresh_token"].as_str().unwrap())
+            .refresh_oauth("lorebay-cli", refreshed["refresh_token"].as_str().unwrap())
             .await,
-    ] {
-        assert_cli_reused_ended(response).await;
-    }
+        "invalid_grant",
+    )
+    .await;
     assert_eq!(
         server
             .log_out(independent["access_token"].as_str())
@@ -239,10 +244,10 @@ async fn refresh_person_sign_in_fails_when_person_sign_in_is_expired() {
     server.expire_person_sign_ins().await;
     assert_eq!(
         server
-            .refresh(tokens["refresh_token"].as_str().unwrap())
+            .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
             .await
             .status(),
-        StatusCode::UNAUTHORIZED
+        StatusCode::BAD_REQUEST
     );
     assert_eq!(
         server
@@ -287,12 +292,6 @@ async fn assert_idle_cli_sign_in_s9(server: &Server) {
             .await;
         assert_problem(response, StatusCode::UNAUTHORIZED, "cli_sign_in.ended").await;
     }
-    assert_problem(
-        server.refresh(refresh).await,
-        StatusCode::UNAUTHORIZED,
-        "cli_sign_in.ended",
-    )
-    .await;
     let oauth = server.refresh_oauth("lorebay-cli", refresh).await;
     assert_eq!(oauth.status(), StatusCode::BAD_REQUEST);
     assert_eq!(
@@ -335,19 +334,13 @@ async fn assert_idle_cli_refresh_first_s9(server: &Server) {
             ninety,
         )
         .await;
-    let refresh_ended = assert_problem(
-        server.refresh(refresh_first_token).await,
-        StatusCode::UNAUTHORIZED,
-        "cli_sign_in.ended",
+    assert_oauth_error(
+        server
+            .refresh_oauth("lorebay-cli", refresh_first_token)
+            .await,
+        "invalid_grant",
     )
     .await;
-    assert_eq!(refresh_ended["exit_code"], 3);
-    assert!(
-        refresh_ended["detail"]
-            .as_str()
-            .unwrap()
-            .contains("ended after 90 days unused")
-    );
     server
         .set_timestamp_by_hash(
             ("person_sign_in", "refresh_token_hash", "last_used_at"),
@@ -397,24 +390,16 @@ async fn log_out_ends_person_sign_in() {
             .unwrap()
             .contains("Lorebay CLI was signed out.")
     );
-    let refresh_ended = assert_problem(
+    assert_oauth_error(
         server
-            .refresh(tokens["refresh_token"].as_str().unwrap())
+            .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
             .await,
-        StatusCode::UNAUTHORIZED,
-        "cli_sign_in.ended",
+        "invalid_grant",
     )
     .await;
-    assert_eq!(refresh_ended["exit_code"], 3);
-    assert!(
-        refresh_ended["detail"]
-            .as_str()
-            .unwrap()
-            .contains("Lorebay CLI was signed out.")
-    );
     assert_eq!(
         server
-            .refresh(second["refresh_token"].as_str().unwrap())
+            .refresh_oauth("lorebay-cli", second["refresh_token"].as_str().unwrap())
             .await
             .status(),
         StatusCode::OK
@@ -422,17 +407,16 @@ async fn log_out_ends_person_sign_in() {
     let fresh = server.tokens().await;
     assert_eq!(
         server
-            .refresh(fresh["refresh_token"].as_str().unwrap())
+            .refresh_oauth("lorebay-cli", fresh["refresh_token"].as_str().unwrap())
             .await
             .status(),
         StatusCode::OK
     );
-    assert_problem(
+    assert_oauth_error(
         server
-            .refresh(tokens["refresh_token"].as_str().unwrap())
+            .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
             .await,
-        StatusCode::UNAUTHORIZED,
-        "cli_sign_in.ended",
+        "invalid_grant",
     )
     .await;
     server.stop().await;
@@ -477,10 +461,10 @@ async fn log_in_fails_when_account_was_removed_from_users_file() {
     );
     assert_eq!(
         server
-            .refresh(tokens["refresh_token"].as_str().unwrap())
+            .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
             .await
             .status(),
-        StatusCode::UNAUTHORIZED
+        StatusCode::BAD_REQUEST
     );
     let survivor = login(&server, "survivor").await;
     let people = list(&server, &survivor, &namespace_path("/people")).await;
@@ -524,10 +508,10 @@ async fn log_in_succeeds_when_removed_account_is_added_back() {
     );
     assert_eq!(
         server
-            .refresh(tokens["refresh_token"].as_str().unwrap())
+            .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
             .await
             .status(),
-        StatusCode::UNAUTHORIZED
+        StatusCode::BAD_REQUEST
     );
     server.stop().await;
 }
@@ -583,7 +567,8 @@ async fn assert_password_base_waits(server: &Server) {
     assert_eq!(response.status(), StatusCode::CREATED);
     let tokens = response.json::<Value>().await.unwrap();
     assert_eq!(
-        internal_refresh(server, tokens["refresh_token"].as_str().unwrap())
+        server
+            .refresh(tokens["refresh_token"].as_str().unwrap())
             .await
             .status(),
         StatusCode::OK
@@ -708,7 +693,7 @@ async fn call_web_api_takes_access_token_within_expiry_leeway() {
         StatusCode::OK
     );
     let response = server
-        .refresh(tokens["refresh_token"].as_str().unwrap())
+        .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     let new: Value = response.json().await.unwrap();
@@ -785,7 +770,7 @@ async fn refresh_person_sign_in_ends_person_sign_in_when_older_replaced_refresh_
     let mut first_successor = String::new();
     for step in 0..2 {
         let response = server
-            .refresh(tokens["refresh_token"].as_str().unwrap())
+            .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
             .await;
         assert_eq!(response.status(), StatusCode::OK);
         tokens = response.json::<Value>().await.unwrap();
@@ -796,9 +781,9 @@ async fn refresh_person_sign_in_ends_person_sign_in_when_older_replaced_refresh_
     let prior_refresh = original["refresh_token"].as_str().unwrap();
     assert_grace_refresh(&server, prior_refresh, &first_successor).await;
     server.age_rotated_at(prior_refresh).await;
-    let replay = server.refresh(prior_refresh).await;
-    let unknown = server.refresh("unknown-token").await;
-    assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
+    let replay = server.refresh_oauth("lorebay-cli", prior_refresh).await;
+    let unknown = server.refresh_oauth("lorebay-cli", "unknown-token").await;
+    assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
     assert_eq!(
         replay.json::<Value>().await.unwrap(),
         unknown.json::<Value>().await.unwrap()
@@ -812,10 +797,10 @@ async fn refresh_person_sign_in_ends_person_sign_in_when_older_replaced_refresh_
     );
     assert_eq!(
         server
-            .refresh(tokens["refresh_token"].as_str().unwrap())
+            .refresh_oauth("lorebay-cli", tokens["refresh_token"].as_str().unwrap())
             .await
             .status(),
-        StatusCode::UNAUTHORIZED
+        StatusCode::BAD_REQUEST
     );
     assert_eq!(
         server
@@ -935,6 +920,8 @@ async fn create_session_returns_browser_session() {
     assert_browser_token_refused(&server, &first).await;
     let third = assert_browser_refresh_s2(&server, &first).await;
     assert_browser_sign_out(&server, &third).await;
+    assert_refresh_route_visibility(&server).await;
+    assert_refresh_openapi(&server).await;
     assert_session_input_refusals(&server).await;
     assert_public_refusal_s5(&server).await;
     server.stop().await;
@@ -1059,20 +1046,14 @@ async fn assert_browser_token_refused(server: &Server, session_body: &Value) {
     }
 }
 
-async fn internal_refresh(server: &Server, refresh_token: &str) -> Response {
-    server
-        .internal(Method::POST, "/v1/sign-in/refresh", "127.0.0.1")
-        .json(&json!({"refresh_token": refresh_token}))
-        .send()
-        .await
-        .unwrap()
-}
-
 async fn refresh_session_ok(server: &Server, refresh_token: &str, session_id: &str) -> Value {
-    let response = internal_refresh(server, refresh_token).await;
+    let response = server.refresh(refresh_token).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(response.headers()["pragma"], "no-cache");
     let data = response.json::<Value>().await.unwrap();
+    assert_eq!(data["token_type"], "Bearer");
+    assert_eq!(data["expires_in"], 900);
     let claims = decode_claims(data["access_token"].as_str().unwrap());
     assert_eq!(claims["kind"], "browser_session");
     assert_eq!(claims["sid"], session_id);
@@ -1081,7 +1062,7 @@ async fn refresh_session_ok(server: &Server, refresh_token: &str, session_id: &s
 }
 
 async fn assert_grace_refresh(server: &Server, prior_refresh: &str, expected_successor: &str) {
-    let grace = server.refresh(prior_refresh).await;
+    let grace = server.refresh_oauth("lorebay-cli", prior_refresh).await;
     assert_eq!(grace.status(), StatusCode::OK);
     assert_eq!(
         grace.json::<Value>().await.unwrap()["refresh_token"],
@@ -1089,7 +1070,99 @@ async fn assert_grace_refresh(server: &Server, prior_refresh: &str, expected_suc
     );
 }
 
+async fn assert_browser_refresh_refusals(server: &Server) {
+    let unknown = assert_problem(
+        server.refresh("unknown").await,
+        StatusCode::UNAUTHORIZED,
+        "auth.unauthorized",
+    )
+    .await;
+    assert!(unknown.get("exit_code").is_none());
+    assert_eq!(unknown["detail"], "Sign in to continue.");
+    let cli = server.tokens().await;
+    let agent = server.authorize_agent("Browser refresh refusal").await;
+    for (client, tokens) in [
+        ("lorebay-cli", &cli),
+        (agent.client_id.as_str(), &agent.tokens),
+    ] {
+        let token = tokens["refresh_token"].as_str().unwrap();
+        let response = server.refresh(token).await;
+        assert_eq!(response.headers()["www-authenticate"], "Bearer");
+        let refused = assert_problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized").await;
+        assert_eq!(refused, unknown);
+        assert_eq!(
+            server.refresh_oauth(client, token).await.status(),
+            StatusCode::OK
+        );
+    }
+    for (body, status, code) in [
+        ("{", StatusCode::BAD_REQUEST, "validation.malformed"),
+        (
+            r#"{"refresh_token":""}"#,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+    ] {
+        let response = server
+            .internal(Method::POST, "/v1/me/sessions/refresh", "127.0.0.1")
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        let refused = assert_problem(response, status, code).await;
+        assert!(refused.get("exit_code").is_none());
+    }
+}
+
+async fn assert_refresh_route_visibility(server: &Server) {
+    let cli = server.tokens().await;
+    for (internal, path) in [
+        (false, "/v1/me/sessions/refresh"),
+        (false, REMOVED_REFRESH_PATH),
+        (true, REMOVED_REFRESH_PATH),
+    ] {
+        let request = if internal {
+            server.internal(Method::POST, path, "127.0.0.1")
+        } else {
+            server.client.post(format!("{}{path}", server.api_base()))
+        };
+        assert_problem(
+            request
+                .json(&json!({"refresh_token":cli["refresh_token"]}))
+                .send()
+                .await
+                .unwrap(),
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    }
+}
+
+async fn assert_refresh_openapi(server: &Server) {
+    let internal = server
+        .internal(Method::GET, "/openapi.json", "127.0.0.1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(internal.status(), StatusCode::OK);
+    let internal: Value = internal.json().await.unwrap();
+    assert!(internal["paths"]["/v1/me/sessions/refresh"]["post"].is_object());
+    let public = server.get("/api/v1/openapi.json").await;
+    assert_eq!(public.status(), StatusCode::OK);
+    let public: Value = public.json().await.unwrap();
+    assert!(public["paths"].get("/v1/me/sessions/refresh").is_none());
+    for document in [&internal, &public] {
+        assert!(document["paths"].get(REMOVED_REFRESH_PATH).is_none());
+    }
+    for schema in ["RefreshRequest", "TokenResponse"] {
+        assert!(public["components"]["schemas"].get(schema).is_none());
+    }
+}
+
 async fn assert_browser_refresh_s2(server: &Server, first: &Value) -> Value {
+    assert_browser_refresh_refusals(server).await;
     assert_browser_refresh_grace_and_late(server, first).await;
 
     let second = create_password_session_ok(server, DEVICE_A).await;
@@ -1121,45 +1194,47 @@ async fn assert_browser_refresh_s2(server: &Server, first: &Value) -> Value {
         oauth_current.json::<Value>().await.unwrap()["error"],
         "invalid_grant"
     );
-    refresh_session_ok(server, s3_r1, third_id).await
+    let current = refresh_session_ok(server, s3_r1, third_id).await;
+    server
+        .expire_oauth_credential("refresh_token_history", "expires_at")
+        .await;
+    let expired = assert_problem(
+        server.refresh(s3_r1).await,
+        StatusCode::UNAUTHORIZED,
+        "auth.unauthorized",
+    )
+    .await;
+    assert!(expired.get("exit_code").is_none());
+    refresh_session_ok(server, current["refresh_token"].as_str().unwrap(), third_id).await
 }
 
 async fn assert_browser_refresh_grace_and_late(server: &Server, first: &Value) {
     let first_id = first["session"]["id"].as_str().unwrap();
     let r1 = first["refresh_token"].as_str().unwrap();
-    assert_problem(
-        server
-            .json(
-                Method::POST,
-                "/api/v1/sign-in/refresh",
-                json!({"refresh_token": r1}),
-                None,
-            )
-            .await,
-        StatusCode::UNAUTHORIZED,
-        "auth.unauthorized",
-    )
-    .await;
     let t1 = refresh_session_ok(server, r1, first_id).await;
     let r2 = t1["refresh_token"].as_str().unwrap();
     let t2 = refresh_session_ok(server, r2, first_id).await;
     let r3 = t2["refresh_token"].as_str().unwrap();
-    let grace = internal_refresh(server, r1).await;
+    let grace = server.refresh(r1).await;
     assert_eq!(grace.status(), StatusCode::OK);
-    assert_eq!(grace.json::<Value>().await.unwrap()["refresh_token"], r2);
+    let grace = grace.json::<Value>().await.unwrap();
+    assert_eq!(grace["refresh_token"], r2);
+    assert_ne!(grace["access_token"], t1["access_token"]);
     server.age_rotated_at(r1).await;
-    assert_problem(
-        internal_refresh(server, r1).await,
+    let ended = assert_problem(
+        server.refresh(r1).await,
         StatusCode::UNAUTHORIZED,
         "auth.unauthorized",
     )
     .await;
-    assert_problem(
-        internal_refresh(server, r3).await,
+    assert!(ended.get("exit_code").is_none());
+    let ended = assert_problem(
+        server.refresh(r3).await,
         StatusCode::UNAUTHORIZED,
-        "auth.unauthorized",
+        "session.ended",
     )
     .await;
+    assert!(ended.get("exit_code").is_none());
 }
 
 async fn assert_oauth_replay_ends_session(
@@ -1173,12 +1248,13 @@ async fn assert_oauth_replay_ends_session(
         oauth_replay.json::<Value>().await.unwrap()["error"],
         "invalid_grant"
     );
-    assert_problem(
-        internal_refresh(server, current_refresh).await,
+    let ended = assert_problem(
+        server.refresh(current_refresh).await,
         StatusCode::UNAUTHORIZED,
-        "auth.unauthorized",
+        "session.ended",
     )
     .await;
+    assert!(ended.get("exit_code").is_none());
 }
 
 async fn assert_namespaced_browser_replay_preserves_session(
@@ -1239,12 +1315,13 @@ async fn assert_browser_sign_out(server: &Server, session: &Value) {
         ended_web_api_body["detail"],
         "This browser's sign-in ended. Sign in again."
     );
-    assert_problem(
-        internal_refresh(server, refresh).await,
+    let ended = assert_problem(
+        server.refresh(refresh).await,
         StatusCode::UNAUTHORIZED,
-        "auth.unauthorized",
+        "session.ended",
     )
     .await;
+    assert!(ended.get("exit_code").is_none());
     let cli_response = server
         .json(
             Method::GET,
@@ -1400,6 +1477,22 @@ async fn assert_sign_in_gate_refusal_s5() {
             body["detail"],
             "This Lorebay server doesn't support sign-in."
         );
+    }
+    for content_type in ["application/json", "text/plain"] {
+        let response = gated
+            .internal(Method::POST, "/v1/me/sessions/refresh", "127.0.0.1")
+            .header("content-type", content_type)
+            .body("{")
+            .send()
+            .await
+            .unwrap();
+        let refused = assert_problem(
+            response,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        )
+        .await;
+        assert!(refused.get("exit_code").is_none());
     }
     gated.stop().await;
 }
@@ -1598,12 +1691,13 @@ async fn unused_session_ends_then_goes() {
         )
         .await;
     for _ in 0..2 {
-        assert_problem(
-            internal_refresh(&server, unused_refresh).await,
+        let ended = assert_problem(
+            server.refresh(unused_refresh).await,
             StatusCode::UNAUTHORIZED,
             "session.ended",
         )
         .await;
+        assert!(ended.get("exit_code").is_none());
     }
 
     let (aged_devices, young_device, recent_refresh, recent_id) =

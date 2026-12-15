@@ -81,7 +81,7 @@ pub async fn hand_off(
         &target.namespace,
         &target.agent,
         "join_space",
-        json!({"name":"pending-sweep-agent", "code":target.join_code}),
+        json!({"name":"pending-sweep-agent", "code":target.join_code, "new_agent":true}),
     )
     .await?;
     ensure!(

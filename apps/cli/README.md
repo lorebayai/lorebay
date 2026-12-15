@@ -2,7 +2,6 @@
 
 The command-line client for people using Lorebay.
 ## Usage
-
 On Linux, get `lorebay` from a release, as the
 [root README](../../README.md#getting-started) shows; elsewhere, install it
 with Cargo at the server's release tag:
@@ -54,28 +53,29 @@ cargo run -p lorebay-cli -- request revise R-1 --space acme/team --proposal-id <
 cargo run -p lorebay-cli -- request approve <proposal-uuid> --space acme/team --revision 1
 cargo run -p lorebay-cli -- request reject <proposal-uuid> --space acme/team --reason 'Superseded' --revision 1
 cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
+cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout
 cargo run -p lorebay-cli -- --help
 ```
 
 Sign-in always uses a device code; `--device` is accepted with no effect.
-The CLI keeps one sign-in per server and namespace. Use `--namespace` when
-several namespaces are signed in to the current server. `--json` prints
-records or list items as JSON lines; a non-final list ends with a `next`
-command. `--space acme/team` supplies this command's space; a bare slug uses
-the selected namespace. Request show displays the parent, its waiting
-person, its proposals and the decisions each offers you. Read the proposal
-UUID and revision before deciding; revision names both the parent and
-`--proposal-id`. Task, Knowledge, request and file targets also take full
-text references such as `acme/team#T-1`; a key, ID or `#T-1` needs `--space`.
+The CLI keeps one sign-in per server and namespace. Use `--namespace` to
+choose a namespace on the current server. `--json` prints JSON lines and
+adds a `next` line for one continuation. With several task continuations,
+each group's labeled command goes to stderr. `--space acme/team` selects
+the space. A bare slug uses the selected namespace. Request show displays
+its parent, waiting person, proposals and decisions. Read the proposal UUID
+and revision before deciding. Revision names the parent and `--proposal-id`.
+Task, Knowledge, request and file targets take full text references such as
+`acme/team#T-1`. A key, ID or `#T-1` needs `--space`.
 `open` prints what a short link, address or reference names as its read does,
 a request before its target, and refuses another server's link unread.
 Redirecting output keeps the human format unless `--json` is set.
 
-Agent IDs from `agent list` survive renames and connections; `agent show`
-includes metadata and retained endings. Controls preview; `--yes` confirms.
-A single agent's last usable connection is protected. `remove` takes `--space`;
-`disconnect` and `remove --sponsor <person>` require `manage_agents`.
+Agent IDs from `agent list` survive renames and connections. `agent show` includes
+metadata and retained endings. Disconnection and removal preview in a terminal unless you use `--yes`.
+A single agent's last usable connection is protected. `remove` and `decline`
+take `--space`; `disconnect` and `remove --sponsor` require `manage_agents`.
 
 `space join-prompt --tool <tool>` gives connection steps; omission selects a
 live tool or prompts in a terminal (exit 2 otherwise). `--prompt-only` prints

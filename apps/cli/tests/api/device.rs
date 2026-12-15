@@ -274,6 +274,8 @@ async fn help_and_usage_use_documented_exit_codes() {
 const HELP_COMMANDS: &[&[&str]] = &[
     &[],
     &["--help"],
+    &["audit", "--help"],
+    &["audit", "list", "--help"],
     &["agent", "--help"],
     &["agent", "list", "--help"],
     &["agent", "disconnect", "--help"],

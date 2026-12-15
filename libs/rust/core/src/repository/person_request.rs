@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use sea_orm::sea_query::{
     CaseStatement, Expr, ExprTrait, JoinType, LockType, Query, SelectStatement,
 };
@@ -48,6 +50,17 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             return Ok(None);
         };
         Entity::find_by_id(id).one(self.connection).await
+    }
+
+    pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids = ids.iter().copied().collect::<BTreeSet<_>>();
+        Entity::find()
+            .filter(Column::Id.is_in(ids))
+            .all(self.connection)
+            .await
     }
 
     pub async fn namespace_key(

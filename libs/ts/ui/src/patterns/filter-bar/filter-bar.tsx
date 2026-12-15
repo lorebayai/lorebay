@@ -44,6 +44,8 @@ export type FilterField = {
   triggerLabel?: string;
   /** Holds one value; choosing another replaces it. */
   single?: boolean;
+  /** Other field IDs cleared when an option is selected. */
+  clears?: readonly string[];
   options: readonly FilterOption[];
 };
 
@@ -129,15 +131,23 @@ function selectionCount(value: FilterSelections) {
 
 function select(
   value: FilterSelections,
-  { id, single }: FilterField,
+  { id, single, clears }: FilterField,
   option: string,
   checked: boolean,
 ): FilterSelections {
-  if (single) return { ...value, [id]: checked ? [option] : [] };
+  const remaining =
+    checked && clears
+      ? Object.fromEntries(
+          Object.entries(value).filter(
+            ([fieldId]) => !clears.includes(fieldId),
+          ),
+        )
+      : value;
+  if (single) return { ...remaining, [id]: checked ? [option] : [] };
 
   const selected = value[id] ?? [];
   return {
-    ...value,
+    ...remaining,
     [id]: checked
       ? [...selected, option]
       : selected.filter((entry) => entry !== option),

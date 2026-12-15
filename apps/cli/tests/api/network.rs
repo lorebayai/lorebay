@@ -20,8 +20,35 @@ use url::{Url, form_urlencoded};
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
     agents_path, api, assert_success, assert_usage, body, create, list_items, oauth, output_args,
-    path_commands,
+    path_commands, promote_admin,
 };
+
+#[tokio::test]
+async fn audit_csv_rejects_invalid_counts_and_incomplete_body() {
+    let proxy = Proxy::configured(json!({"audit": true})).await;
+    proxy.login().await;
+    promote_admin(&proxy.server, &proxy.server.username).await;
+    let valid = proxy.server.run(&["audit", "list", "--csv"]).await;
+    assert_success(&valid);
+    for fault in [
+        CSV_MISSING_EVENTS,
+        CSV_MISSING_SPACES,
+        CSV_NEGATIVE,
+        CSV_GROUPED,
+        CSV_QUOTED,
+        CSV_TRUNCATED,
+    ] {
+        proxy.fault.store(fault, Ordering::SeqCst);
+        let output = proxy.server.run(&["audit", "list", "--csv"]).await;
+        assert_eq!(output.status.code(), Some(8), "fault {fault}: {:?}", output);
+        assert!(
+            output.stdout.is_empty(),
+            "fault {fault}: {:?}",
+            output.stdout
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).starts_with("cli.connection (exit 8):"));
+    }
+}
 
 #[tokio::test]
 async fn path_arguments_fail_without_request_when_segment_is_empty_or_dot() {
@@ -490,6 +517,12 @@ const REFRESH_ENDED: u8 = 38;
 const WRITE_IN_PROGRESS_ZERO: u8 = 39;
 const WRITE_UNAUTHORIZED: u8 = 40;
 const WRITE_DELAY_BODY: u8 = 41;
+const CSV_MISSING_EVENTS: u8 = 42;
+const CSV_MISSING_SPACES: u8 = 43;
+const CSV_NEGATIVE: u8 = 44;
+const CSV_GROUPED: u8 = 45;
+const CSV_QUOTED: u8 = 46;
+const CSV_TRUNCATED: u8 = 47;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -712,7 +745,9 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     if headers.starts_with(&format!("POST {} ", oauth("/device"))) {
         *state.last_poll.lock().await = Some(started);
     }
-    if let Some(response) = request_fault_response(&state, &headers, refresh) {
+    if let Some(response) =
+        csv_response(&state, &headers).or_else(|| request_fault_response(&state, &headers, refresh))
+    {
         record_request(&state.requests, &headers, &body, &response).await;
         return socket.write_all(&response).await;
     }
@@ -767,6 +802,34 @@ async fn write_response(
         return socket.write_all(&response[boundary..]).await;
     }
     socket.write_all(response).await
+}
+
+fn csv_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
+    if headers.contains("/audit-events") {
+        let fault = state.fault.load(Ordering::SeqCst);
+        if (CSV_MISSING_EVENTS..=CSV_TRUNCATED).contains(&fault) && take_fault(&state.fault, fault)
+        {
+            let events = match fault {
+                CSV_MISSING_EVENTS => "",
+                CSV_NEGATIVE => "Lorebay-Hidden-Events: -1\r\n",
+                CSV_GROUPED => "Lorebay-Hidden-Events: 1,000\r\n",
+                CSV_QUOTED => "Lorebay-Hidden-Events: \"1\"\r\n",
+                _ => "Lorebay-Hidden-Events: 0\r\n",
+            };
+            let spaces = if fault == CSV_MISSING_SPACES {
+                ""
+            } else {
+                "Lorebay-Hidden-Private-Spaces: 0\r\n"
+            };
+            let body = if fault == CSV_TRUNCATED {
+                "8\r\nevent_id\r\n"
+            } else {
+                "0\r\n\r\n"
+            };
+            return Some(format!("HTTP/1.1 200 OK\r\nContent-Type: text/csv\r\n{events}{spaces}Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n{body}").into_bytes());
+        }
+    }
+    None
 }
 
 fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> Option<Vec<u8>> {

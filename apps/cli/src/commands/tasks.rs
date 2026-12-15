@@ -9,6 +9,7 @@ use crate::error::Result;
 use crate::http::Http;
 use crate::output::{self, Field, Fields, Outcome, Render, Table};
 
+use super::pages::Paging;
 use super::{Listing, display_field, display_value, list_page};
 
 pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> {
@@ -89,7 +90,9 @@ async fn list(space: &Space, page: Page, filters: TaskFilters) -> Result<Outcome
             .path(space.path(&[TASKS])?)
             .command(command)
             .query(query)
+            .paging(Paging::Grouped)
             .columns(vec![
+                "Group",
                 "Key",
                 "Title",
                 "State",
@@ -102,6 +105,7 @@ async fn list(space: &Space, page: Page, filters: TaskFilters) -> Result<Outcome
                 "Last activity at",
             ])
             .fields(vec![
+                "group",
                 "key",
                 "title",
                 "state",

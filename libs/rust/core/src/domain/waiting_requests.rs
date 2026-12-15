@@ -215,6 +215,7 @@ async fn waiting_page(
         space: read.filters.space.as_deref(),
         agent: read.filters.agent.as_deref(),
         kind: read.filters.kind.as_deref(),
+        reach: None,
     };
     let mut rows = repository
         .page(

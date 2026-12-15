@@ -8,6 +8,18 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Internal-only `POST /v1/me/sessions/refresh` behind `sign_in` refreshes
+  browser sessions, with rotating tokens, no-store cache headers and a
+  10-second retry window. Internal `/openapi.json` documents it; Public
+  `/v1/openapi.json` omits it. CLI and agent tokens use `POST /oauth/token`
+  alone.
+- Each named agent has a budget of 60 writes per minute across sign-ins,
+  channels and Postgres replicas. Further writes answer `429
+  agent.too_many_writes` with `Retry-After` and `exit_code: 1` over HTTP (CLI
+  exits 1), or a tool error carrying `agent.too_many_writes` and the retry
+  sentence over MCP, leaving no record or event. Reads, other agents, people
+  and recorded idempotent retries remain available. One file upload counts
+  once.
 - `GET /v1/namespaces/{namespace}/tasks` lists the reader's agents' working
   and waiting tasks across readable spaces, with each task's current space.
 - `GET /v1/namespaces/{namespace}/spaces` and MCP `list_spaces` accept `q`,
@@ -52,9 +64,18 @@ that depends on a crate under `libs/rust/` can observe.
   including historical entries kept while audit recording is turned off, with
   non-member spaces summarized in `hidden` on the first page. Sending
   `Accept: text/csv` streams the filtered view as CSV and records an
-  `audit_log.exported` event before the download starts.
+  `audit_log.exported` event before the download starts. Every CSV response
+  carries `Lorebay-Hidden-Events` and `Lorebay-Hidden-Private-Spaces` counts
+  over the filtered export range, including zero.
   Exported text cells starting with `=`, `+`, `-`, `@`, tab, or carriage return
   get a leading `'`.
+- Space task records include `group`; space task list rows include
+  `state_changed_at`.
+- Space member rows include `name`; the members list takes `kind`.
+- `lorebay audit list` reads the organization's audit log with person, actor,
+  kind and UTC date filters and `--after` pagination. `--json` prints JSON
+  lines with first-page `hidden` counts and a `next` command; `--csv` writes
+  CSV to stdout and nonzero hidden counts alone to stderr.
 - **Breaking:** Agent records include `disconnected`, with who disconnected
   the agent, why and when. An ended link between an agent and a connection
   keeps who ended the link after the agent comes back through another
@@ -64,27 +85,35 @@ that depends on a crate under `libs/rust/` can observe.
   recorded), and the reason.
 - MCP `create_space` creates a space for the named agent's sponsor, makes
   that person Owner and admits the agent at the space's agent role. The
-  response includes session start and a canonical address; `short_link`
-  remains null until general short links are available.
+  response includes session start and the space's canonical address,
+  `<web base>/<namespace>/<slug>`; `short_link` remains null until general
+  short links are available.
 - Space join prompts offer connect steps for Claude app, ChatGPT, Claude
   Code, Codex, Cursor, Copilot CLI, Gemini CLI and other tools. A named live
   tool needs no step; omission selects the most recently used live tool,
   or returns 422 listing the tools. Nothing is stored or remembered.
   CLI `space join-prompt` adds `--tool`, `--prompt-only` and a terminal picker.
 - `agent disconnect` and `agent remove` accept `--sponsor` for callers with
-  `manage_agents`. Hosts can replace or suppress all five agent instruction
-  places through `ServerBuilder::server_words`.
+  `manage_agents`. Hosts can replace or suppress all six agent instruction
+  places, including where a person reads requests their agent can't show,
+  through `ServerBuilder::server_words`.
 - Named agents join spaces through HTTP or MCP using a current space code,
-  with sponsor consent for additional agents or connections and durable
-  lead/Host approvals. Session start selects a carried identity and reads
-  its currently supported work. Session keys allow at most 256 UTF-8 bytes;
-  each connection retains 128 bindings, evicting the oldest updated choice.
+  joining as the tool's one agent when `name` is left out (`agent.not_named`
+  when it carries none or several); a new name on a tool that carries an
+  agent needs `new_agent: true` (`agent.sign_in_has_agent` without it) and
+  sponsor consent. Session start selects a carried identity, reads its
+  currently supported work and gives `waiting`, what waits on its person in
+  the spaces it may read within 2,000 characters, with the rest counted.
+  Session keys allow at most 256 UTF-8 bytes; each connection retains 128
+  bindings, evicting the oldest updated choice.
   Agent departure also withdraws taskless space requests and releases their
   reserved unpublished entries.
 - People can inspect retained connection history, rotate join codes and
-  preview agent, connection or space-only removal. Browser sessions can
-  approve or decline joins. Connection inactivity, security endings and
-  disconnection are audit-only moments.
+  preview agent, connection or space-only removal. Browser sessions approve
+  joins; leads decline them from a browser, a CLI sign-in or a personal
+  token, or with `lorebay agent decline <agent> --space <space>`,
+  naming the agent by ID or by name. Connection inactivity, security endings
+  and disconnection are audit-only moments.
 - `GET /v1/namespaces` lists the caller's active namespaces for people (CLI
   sign-ins on Public and browser sessions on Internal), returning Personal first
   and orgs by `(joined_at, tenant_id)` with roles, join timestamps and
@@ -131,7 +160,7 @@ that depends on a crate under `libs/rust/` can observe.
 - Browser sessions and devices (`session` and `device` tables) with
   Internal-only `POST /v1/me/sessions` behind `release.sign_in`, checking
   `Lorebay-Device`, recording `CreateSession`, rotating refresh tokens on
-  `/v1/sign-in/refresh` with replay revocation across refresh endpoints and
+  `/v1/me/sessions/refresh` with replay revocation across refresh endpoints and
   a 400-day inactivity limit, and enforcing password rate limits with 429
   `sign_in.locked` (`retry_at` and `Retry-After`).
 - `RetentionJob` deletes browser sessions unused for 430 days or ended for 30
@@ -229,14 +258,20 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** remove `POST /v1/sign-in/refresh` from both listeners, where
+  it answers `404 not_found.generic`. Browser sessions refresh through Internal
+  `POST /v1/me/sessions/refresh`; CLI and agent sign-ins refresh through
+  `POST /oauth/token`. Ended browser sessions keep their current
+  refresh-token hash and answer `401 session.ended` until the ended row is
+  erased, with deleted-account refusals taking precedence.
 - **Breaking:** MCP refusals carry `detail` and field errors with `detail`,
   without `message` or `exit_code`. Argument refusals use `validation.failed`;
   missing or inaccessible objects use `not_found.generic` with a detail
-  naming the object. Paged tools take `limit` (1 to 100, default 25) and
-  `cursor`, and return `items` and `next_cursor`, null on the last page,
-  including nested task histories. `get_knowledge` replaces `read_knowledge`
-  in the tool catalog and shipped skill. `list_requests` advertises
-  `_meta.ui.resourceUri` for the request card.
+  naming the object. Paged tools take `limit` (1 to 100, default 25 unless the
+  tool specifies another default) and `cursor`, and return `items` and
+  `next_cursor`, null on the last page, including nested task histories.
+  `get_knowledge` replaces `read_knowledge` in the tool catalog and shipped
+  skill. `list_requests` advertises `_meta.ui.resourceUri` for the request card.
 - **Breaking:** Checkpoint writes over HTTP and MCP replace `content` with a
   required one-line `headline` (up to 200 characters), optional `body`
   (up to 10,000 characters), and optional `steps` (`done` and `of`, with
@@ -271,6 +306,12 @@ that depends on a crate under `libs/rust/` can observe.
   `lorebay space create <name>` takes the name as its argument,
   `lorebay space change --about` replaces `--summary`, and `space show` and
   `space list` print an About field.
+- **Breaking:** `GET …/spaces/<space>/tasks`, MCP `list_tasks` and
+  `lorebay task list` give a space's tasks in their groups, each in its own
+  order, 20 of each by default. The Web API and MCP include each group's
+  count; the CLI adds a Group column and a next-page hint for each group
+  with more tasks. A group's cursor reads its next page. Done holds the
+  last 7 days. Session start lists claimable tasks by planning agent.
 - **Breaking:** Server configuration adds `timers.sign_in_retention` (`30d`,
   `1s..=3650d`), `identity.agent_sign_in_limit` (`25`, `>= 1`), and
   `identity.agent_sign_in_rate_limit` (`20`, `>= 1`), defaulting omitted or
@@ -349,7 +390,7 @@ that depends on a crate under `libs/rust/` can observe.
   (`unused`), late refresh reuse (`refresh_reused`), org removal (`removed`),
   account recovery (`recovered`), sign-out elsewhere (`signed_out_elsewhere`),
   and refresh expiry (`expired`), while account and org deletion still erase
-  them. API calls and `/v1/sign-in/refresh` on retained ended CLI sign-ins
+  them. API calls on retained ended CLI sign-ins
   (`signed_out`, `unused`, `refresh_reused`, `removed`, `recovered`,
   `signed_out_elsewhere`) answer 401 `cli_sign_in.ended` with `exit_code: 3`
   and `WWW-Authenticate: Bearer` (OAuth `/oauth/token` answers `400
@@ -438,7 +479,7 @@ that depends on a crate under `libs/rust/` can observe.
   `lorebayd` serves no device verification page.
 - The server registers Core's saved file locations and tenant file purge
   with its erasure registry.
-- **Breaking:** auth routes (`/v1/sign-in`, `/v1/sign-in/refresh`,
+- **Breaking:** auth routes (`/v1/sign-in`, `/v1/me/sessions/refresh`,
   `/v1/authorization-request`, `/v1/authorization-decision`, `/v1/me/sessions`
   and device request approval) and `VerifiedCaller` answer contract
   `application/problem+json` errors (`validation.malformed`,
@@ -456,9 +497,9 @@ that depends on a crate under `libs/rust/` can observe.
   `retry_at`; `POST /v1/me/sessions` aligns `sign_in.failed` (`exit_code: 3`)
   and body errors (`validation.*`).
 - **Breaking:** an ended browser session whose row still exists answers 401
-  `session.ended` on Internal and `/v1/sign-in/refresh`, and a CLI sign-in
-  unused for 90 days answers 401 `cli_sign_in.ended` with `device` and
-  `host`.
+  `session.ended` on Internal, including `/v1/me/sessions/refresh`; a CLI
+  sign-in unused for 90 days answers 401 `cli_sign_in.ended` with `device`
+  and `host`.
 - **Breaking:** `POST /oauth/token` limits request bodies to 64 KB and 10
   seconds; OAuth protocol timeouts answer 503 `server.timeout` in the
   contract problem shape with `no-store` cache headers.
@@ -787,6 +828,11 @@ that depends on a crate under `libs/rust/` can observe.
   `422 validation.failed` over the Web API. These inputs no longer fail on
   Postgres with `500 server.internal`.
 
+### Removed
+
+- Discovery no longer lists `board`, `goal_map`, `returned_failed` or
+  `target_readings`.
+
 ### Library
 
 - **Breaking:** Removed `lorebay_core::delete_checkpoint` and
@@ -796,6 +842,24 @@ that depends on a crate under `libs/rust/` can observe.
   `id`, `at`, `agent`, `headline`, `body`, `steps` and `chapter`;
   `CheckpointAdded` exposes `task_id`, `key`, `title` and `checkpoint`.
   `Task` and `TaskSummary` add `Option<LatestCheckpoint>`.
+- **Breaking:** `lorebay_auth::routes()` stops exporting the refresh route;
+  Hosts mount `session_routes()` on Internal behind `sign_in` to serve
+  `POST /me/sessions/refresh` for browser sessions.
+- **Breaking:** `lorebay-core` depends on `lorebay-http` and limits named
+  agents to 60 writes per minute through its write entry. It adds
+  `CallerError::AgentTooManyWrites`, `AGENT_WRITE_LIMIT`, `AGENT_WRITE_WINDOW`,
+  `LibraryInterfaces.clock`, `rate_limits` and `hash_key`,
+  `Write::charge_agent_write` and `WriteOutcome.rate_limit_reservation`.
+  `LibraryState::new` returns `anyhow::Result` so random-key failures
+  propagate. An absent `hash_key` defaults to a random key; an absent store
+  defaults to `MemoryRateLimitStore` over `clock`. `LibraryState::finish_write`
+  takes an `Option<AgentWriteReservation>` after its records. This Core
+  guard releases an uncommitted debit on drop; `WriteOutcome` no longer
+  implements `Clone`. `lorebay-types` adds `HashKey` (`from_hex`, `random`,
+  `limiter_key`, `keyed_hash`),
+  `HashKeyError` and `LimiterKey` (`as_str`); `lorebay-auth` adds
+  `Identity::hash_key`. `lorebay-server` forwards its shared store, clock and
+  key.
 - **Breaking:** `lorebay-server` removes unserved surfaces from Core's release
   table: `home`, `feed`, `activity`, `overview`, `live_view`, `goal_page`,
   `goals_timeline`, `goal_check_forms`, `copy_done_condition`,
@@ -886,6 +950,15 @@ that depends on a crate under `libs/rust/` can observe.
   `SPACE_ABOUT_MAX_CHARS` (120) replaces `SPACE_SUMMARY_MAX_BYTES`, and
   `SpaceInputError::TooLong` is removed. The `space` table's `summary`
   column becomes the nullable `about`, at most 120 characters.
+- `PageQuery::limit_or` gives a list its own default limit.
+- `lorebay-core` adds `list_task_groups` and the `TaskGroupQuery`,
+  `TaskGroups`, `TaskGroupPage`, `TaskGroup` and `TaskGroupError` types
+  for grouped paging. It exposes `DONE_WINDOW_MS` for the Done window.
+- `lorebay-core` adds `list_space_members_by_kind` and `SpaceMemberKind`
+  to filter a roster before paging.
+- **Breaking:** `lorebay_core::Task` and `TaskSummary` add `group`.
+  `TaskSummary` also adds `state_changed_at`.
+- **Breaking:** `lorebay_core::SpaceMember` gains the public `name` field.
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`
   and `lorebay_jobs::jobs`. `lorebay-auth` adds `agent_sign_in_limit` and
   `agent_sign_in_rate_limit` to `Config`, adds `retention` (`30d` default) to
@@ -1021,9 +1094,22 @@ that depends on a crate under `libs/rust/` can observe.
   replacing the former `get_namespace` and `list_requests` read names there.
   Client namespace and request reads retain their original names and guards.
 - Core adds `ServerWords`, `ServerWordPlace`, `ServerWordsInput`,
-  `LibrarySettings::server_words` and `personal_spaces_released`,
-  `create_space_for_agent`, `CreatedAgentSpace`,
-  `get_space_join_prompt_for_tool`, `remove_agent_for_sponsor` and its input.
+  `LibrarySettings::server_words`, `personal_spaces_released` and
+  `inbox_released`, `create_space_for_agent`,
+  `CreatedAgentSpace`, `get_space_join_prompt_for_tool`,
+  `remove_agent_for_sponsor` and its input.
+- **Breaking:** Auth's `JoinSpaceInput::name` is optional and it adds
+  `new_agent`. Auth adds `NamedAgentError::NotNamed` and
+  `NamedAgentError::SignInHasAgent`.
+  `get_session_start` and `get_space_session_start` remove `work[].requests`.
+  The no-space `waiting_count` counts requests that wait on the agent's
+  sponsor instead of the agent's own open requests. Core adds
+  `ServerWordsInput::namespace` and `ServerWordsInput::inbox_released`, plus
+  `space_address`, `and_list`, `read_agent_waiting`,
+  `AgentWaiting`, `WaitingRequest`, `resolve_waiting_agent_join`,
+  `PendingAgentJoin`, `ServerWordPlace::InboxTail` and
+  `AgentMembershipError::AmbiguousAgent`, `NotWaiting` and `SeveralWaiting`,
+  and removes `count_agent_waiting_requests`.
 - Core adds a departure-notice table and nullable member departure fields.
   `consume_departure_notice` commits consumption before business work;
   Hosts surface its returned sentence. `read_agent_session_start_spaces`
@@ -1098,7 +1184,11 @@ that depends on a crate under `libs/rust/` can observe.
   or `SignIn(id)` for joins.
 - **Breaking:** Connection inactivity, credential reuse and disconnection
   moments are audit-only and register no Inbox or email notification types.
-- **Breaking:** Agent join OK and decline operations require a web session.
+- **Breaking:** Agent join OK requires a web session. Decline refuses agents
+  with `caller.person_only`, takes the agent's ID or its name among the agents
+  waiting for an OK, takes `space` as a slug or ID that may be left out while
+  one OK waits, answers `outcome` `done` with the agent record, and refuses a
+  join that no longer waits with `agent.not_waiting`.
 - **Breaking:** Auth replaces `consent_routes` with
   `consent_request_routes` and `consent_decision_route`, allowing Hosts to
   gate consent POST separately from connection GET on their shared path.

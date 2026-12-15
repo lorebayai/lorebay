@@ -15,10 +15,10 @@ use crate::authorization::read_request;
 use crate::helpers::{
     AuthorizedAgent, DEVICE_A, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_TIMEOUT,
     TEST_USERNAME, agent_path, agents_path, assert_problem, authorize_for, authorize_for_client,
-    authorize_for_client_with, call_version, create_password_session_ok, create_space,
-    decode_claims, exchange_client_with, grant_org_admin, initialize, join_agent_in_space,
-    list_page, list_response, login, named_agent_id, namespace_path, namespace_space_path, request,
-    two_people, walk,
+    authorize_for_client_with, call, call_error, call_version, create_password_session_ok,
+    create_space, decode_claims, exchange_client_with, grant_org_admin, initialize,
+    join_agent_in_space, list_page, list_response, login, named_agent_id, namespace_path,
+    namespace_space_path, request, two_people, walk,
 };
 use crate::tasks::helpers as tasks;
 
@@ -3042,4 +3042,166 @@ async fn space_id_of(server: &Server, person: &Value, slug: &str) -> String {
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one cross-channel budget, replay and isolation scenario"
+)]
+async fn agent_write_limit_shares_across_sign_ins_and_channels() {
+    let (server, person, first) = tasks::setup().await;
+    let second = authorize_for(&server, &person, "Research agent").await;
+    assert_eq!(
+        named_agent_id(&server, &first).await,
+        named_agent_id(&server, &second).await
+    );
+    let task = tasks::create(&server, &first, "team", "Limited task").await;
+    let id = task["task_id"].as_str().unwrap();
+    let arguments = json!({"task_id":id,"headline":"Recorded once","idempotency_key":"0f3b1c52-7a44-4d19-9d3e-2f6a0c1b8e01"});
+    let recorded = call(&server, &first, "add_checkpoint", arguments.clone()).await;
+    // The initial join and task creation each count once; consent for the second sign-in does not.
+    for index in 0..57 {
+        if index % 2 == 0 {
+            tasks::append(&server, &second, &task, &format!("Checkpoint {index}")).await;
+        } else {
+            call(
+                &server,
+                &first,
+                "add_checkpoint",
+                json!({"task_id":id,"headline":format!("Checkpoint {index}")}),
+            )
+            .await;
+        }
+    }
+    let response = tasks::checkpoint_request(&server, &second, "team", id, "Refused").await;
+    let retry: u64 = response
+        .headers()
+        .get("retry-after")
+        .map(|v| v.to_str().unwrap().parse().unwrap())
+        .unwrap_or(0);
+    let refused = assert_problem(
+        response,
+        StatusCode::TOO_MANY_REQUESTS,
+        "agent.too_many_writes",
+    )
+    .await;
+    assert!((1..=60).contains(&retry));
+    assert_eq!(refused["exit_code"], 1);
+    assert!(refused.get("retry_at").is_none());
+    let detail = refused["detail"].as_str().unwrap();
+    let time = detail
+        .strip_prefix("Research agent made 60 writes this minute; try again at ")
+        .unwrap()
+        .strip_suffix('.')
+        .unwrap();
+    let retry_at = DateTime::parse_from_rfc3339(time).unwrap();
+    assert!(time.ends_with('Z'));
+    assert!(
+        (retry_at.timestamp_millis() - Utc::now().timestamp_millis() - (retry as i64 * 1000)).abs()
+            < 2000
+    );
+    let error = call_error(
+        &server,
+        &first,
+        "add_checkpoint",
+        json!({"task_id":id,"headline":"Refused"}),
+    )
+    .await;
+    assert_eq!(error["code"], "agent.too_many_writes");
+    let mcp_time = error["detail"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("Research agent made 60 writes this minute; try again at ")
+        .unwrap()
+        .strip_suffix('.')
+        .unwrap();
+    let mcp_retry_at = DateTime::parse_from_rfc3339(mcp_time).unwrap();
+    assert!((mcp_retry_at - retry_at).num_milliseconds().abs() < 1000);
+    assert_eq!(
+        call(&server, &second, "add_checkpoint", arguments).await,
+        recorded
+    );
+    let outline = call(
+        &server,
+        &first,
+        "get_task",
+        json!({"task_id":id,"include_outline":true,"limit":100}),
+    )
+    .await;
+    assert_eq!(outline["outline"]["items"].as_array().unwrap().len(), 58);
+    call(
+        &server,
+        &second,
+        "list_tasks",
+        json!({"space_id":server.space_id()}),
+    )
+    .await;
+    call(&server, &first, "get_task", json!({"task_id":id})).await;
+    call(
+        &server,
+        &first,
+        "get_session_start",
+        json!({"agent_id":named_agent_id(&server, &first).await,"session_id":"limited-session"}),
+    )
+    .await;
+    let other = authorize_for(&server, &person, "Other agent").await;
+    tasks::create(&server, &other, "team", "Other task").await;
+    let planned = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{}/tasks", namespace_space_path("team")),
+        json!({"title":"Person task","planned":true}),
+    )
+    .await;
+    assert_eq!(planned.status(), StatusCode::CREATED);
+    let list = list_page(
+        &server,
+        &first,
+        &format!("{}/tasks", namespace_space_path("team")),
+        &[],
+    )
+    .await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 3);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn agent_write_limit_shares_across_postgres_replicas() {
+    let primary = Server::start().await;
+    let Some(peer) = primary.start_shared_postgres(|_| {}).await else {
+        primary.stop().await;
+        return;
+    };
+    let person = primary.tokens().await;
+    create_space(&primary, &person, "Team").await;
+    let agent = authorize_for(&primary, &person, "Harbor").await;
+    let task = tasks::create(&primary, &agent, "team", "Shared limit").await;
+    for index in 0..58 {
+        let server = if index < 28 { &primary } else { &peer };
+        tasks::append(server, &agent, &task, "Progress").await;
+    }
+    for server in [&peer, &primary] {
+        let response = tasks::checkpoint_request(
+            server,
+            &agent,
+            "team",
+            task["task_id"].as_str().unwrap(),
+            "Refused",
+        )
+        .await;
+        assert!(response.headers().contains_key("retry-after"));
+        assert_problem(
+            response,
+            StatusCode::TOO_MANY_REQUESTS,
+            "agent.too_many_writes",
+        )
+        .await;
+        tasks::read(server, &agent, task["key"].as_str().unwrap()).await;
+    }
+    let other = authorize_for(&primary, &person, "Other agent").await;
+    tasks::create(&peer, &other, "team", "Other task").await;
+    peer.stop().await;
+    primary.stop().await;
 }

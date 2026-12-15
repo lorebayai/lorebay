@@ -77,7 +77,8 @@ async fn change_task_replaces_result_and_updates_last_activity() {
     expected["last_activity_at"] = changed["last_activity_at"].clone();
     assert_eq!(changed, expected);
     assert!(changed["last_activity_at"].as_str() > before["items"][0]["last_activity_at"].as_str());
-    let after = list_page(&server, &person, &tasks_path(), &[("limit", "1")]).await;
+    let query = [("group", "working"), ("limit", "1")];
+    let after = list_page(&server, &person, &tasks_path(), &query).await;
     assert_eq!(after["items"][0]["key"], first["key"]);
     assert_eq!(
         after["items"][0]["last_activity_at"],
@@ -372,6 +373,7 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
     let mut expected = alice_original;
     expected["state_reason"] = json!("Stopped by admin");
     expected["state"] = json!("canceled");
+    expected["group"] = json!("canceled");
     expected["holder"] = Value::Null;
     expected["holder_id"] = Value::Null;
     expected["ended_at"] = ended["ended_at"].clone();
@@ -391,6 +393,7 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
     let mut expected = bob_original;
     expected["state_reason"] = json!("Stopped by owner");
     expected["state"] = json!("canceled");
+    expected["group"] = json!("canceled");
     expected["holder"] = Value::Null;
     expected["holder_id"] = Value::Null;
     expected["ended_at"] = ended["ended_at"].clone();

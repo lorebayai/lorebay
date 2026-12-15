@@ -16,6 +16,13 @@ pub(crate) const JOIN_PROMPT_TOOLS: [&str; 8] = [
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentCommand {
+    /// Decline an agent's pending join to one space.
+    Decline {
+        #[arg(help = "Agent ID, or its name among agents waiting for an OK")]
+        agent: String,
+        #[arg(long, help = "Namespace and space, such as team/build")]
+        space: String,
+    },
     /// Disconnect an agent from this namespace and all its spaces.
     Disconnect {
         #[arg(help = "Stable named agent ID")]
@@ -67,6 +74,42 @@ pub(crate) enum AgentFileCommand {
     },
 }
 
+#[derive(Clone, Debug, ValueEnum)]
+pub(crate) enum AuditActorFilter {
+    Agents,
+    People,
+}
+
+impl AuditActorFilter {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Agents => "agents",
+            Self::People => "people",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub(crate) enum AuditCommand {
+    /// List one page of the audit log or export every matching entry.
+    List {
+        #[arg(long, help = "Filter by the actor's or sponsor's username")]
+        person: Option<String>,
+        #[arg(long, value_enum, help = "Filter by people or agents")]
+        actor: Option<AuditActorFilter>,
+        #[arg(long, help = "Filter by event kind; repeat for multiple kinds")]
+        kind: Vec<String>,
+        #[arg(long, help = "Inclusive start date (UTC) or RFC 3339 timestamp")]
+        from: Option<String>,
+        #[arg(long, help = "Inclusive end date (UTC) or RFC 3339 timestamp")]
+        to: Option<String>,
+        #[arg(long, conflicts_with_all = ["after", "json"], help = "Export every matching entry as CSV")]
+        csv: bool,
+        #[command(flatten)]
+        page: Page,
+    },
+}
+
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum Command {
     /// Manage your agents.
@@ -79,6 +122,11 @@ pub(crate) enum Command {
     AgentFile {
         #[command(subcommand)]
         command: AgentFileCommand,
+    },
+    /// Read and export the organization's audit log.
+    Audit {
+        #[command(subcommand)]
+        command: AuditCommand,
     },
     /// Read and change a space's Knowledge.
     Knowledge {
@@ -438,7 +486,7 @@ pub(crate) enum TaskCommand {
         #[arg(long, help = "One-line reason for canceling the task")]
         reason: String,
     },
-    /// List one page of tasks, newest activity first.
+    /// List a space's tasks in their groups, a page of each.
     List {
         #[arg(long, help = "Space to list tasks from")]
         space: String,

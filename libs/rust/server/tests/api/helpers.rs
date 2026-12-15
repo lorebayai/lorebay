@@ -683,7 +683,7 @@ async fn test_interfaces(
 }
 
 fn build_test_library(interfaces: LibraryInterfaces) -> Result<LibraryState> {
-    Ok(LibraryState::new(
+    LibraryState::new(
         LibrarySettings::builder()
             .web_base("http://localhost")
             .public_url("http://127.0.0.1:8080".to_owned())
@@ -693,7 +693,7 @@ fn build_test_library(interfaces: LibraryInterfaces) -> Result<LibraryState> {
             .authorization_server("http://127.0.0.1:8080/api".to_owned())
             .build(),
         interfaces,
-    ))
+    )
 }
 
 pub async fn wait_for_database_lock_waiters(
@@ -947,11 +947,17 @@ async fn approval_namespace(auth: &AuthState, bearer: &str, path: &str) -> Resul
 #[derive(Default)]
 pub struct ReadPause {
     pub armed: AtomicBool,
+    skip: AtomicUsize,
     pub entered: Notify,
     pub release: Notify,
 }
 
 impl ReadPause {
+    pub fn arm_after(&self, calls: usize) {
+        self.skip.store(calls, Ordering::SeqCst);
+        self.arm();
+    }
+
     pub fn arm(&self) {
         self.armed.store(true, Ordering::SeqCst);
     }
@@ -1037,6 +1043,10 @@ impl CallerPolicy for ConfigurableReadPolicy {
         let person_id = call.caller.person_id().to_owned();
         Box::pin(async move {
             if let Some(gate) = pause
+                && gate
+                    .skip
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .is_err()
                 && gate.armed.swap(false, Ordering::SeqCst)
             {
                 // Establish the transaction snapshot on Postgres before notifying the waiter.

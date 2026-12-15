@@ -31,7 +31,7 @@ use crate::repository::account_person::AccountPersonRepository;
 use crate::repository::device::DeviceRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
-use crate::repository::session::{SessionRefreshToken, SessionRepository};
+use crate::repository::session::SessionRepository;
 use crate::{AuthState, OutsideIdentity};
 
 const ACCOUNT_DELETED_REASON: &str = "account_deleted";
@@ -231,12 +231,7 @@ async fn record_deletion_start(
     SessionRepository::builder()
         .connection(transaction)
         .build()
-        .end_open_for_account(
-            account_id,
-            now,
-            ACCOUNT_DELETED_REASON,
-            SessionRefreshToken::Keep,
-        )
+        .end_open_for_account(account_id, now, ACCOUNT_DELETED_REASON)
         .await?;
     Ok(())
 }

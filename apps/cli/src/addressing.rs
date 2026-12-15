@@ -144,6 +144,18 @@ pub(crate) fn resolve_sign_in(store: &Store, group: &str) -> Result<Session> {
     Ok(session)
 }
 
+pub(crate) fn resolve_sign_in_for_surface(
+    store: &Store,
+    group: &str,
+    surface: &str,
+) -> Result<Session> {
+    let session = resolve_sign_in(store, group)?;
+    if !session.sign_in.surfaces.iter().any(|name| name == surface) {
+        return Err(unsupported(&[group.to_owned()]));
+    }
+    Ok(session)
+}
+
 pub(crate) fn qualified_space(input: &str) -> Result<(&str, &str)> {
     let (namespace, slug) = input.split_once('/').ok_or_else(invalid_space)?;
     if slug.contains('/') {

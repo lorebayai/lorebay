@@ -4,6 +4,7 @@ use std::future::Future;
 use std::time::{Duration, SystemTime};
 
 use httpdate::parse_http_date;
+use reqwest::header::ACCEPT;
 use reqwest::header::RETRY_AFTER;
 use tokio::time::{Instant, sleep, timeout_at};
 
@@ -208,6 +209,18 @@ impl Http {
             .await
     }
 
+    pub async fn csv(&self, session: &Session, path: &str) -> Result<Response> {
+        let request = ApiRequest::builder()
+            .method(Method::GET)
+            .path(path)
+            .body(None)
+            .write(None)
+            .accept(Some("text/csv"))
+            .build();
+        self.request(&session.store, session.sign_in.clone(), &request, &mut None)
+            .await
+    }
+
     async fn request(
         &self,
         store: &Store,
@@ -352,6 +365,9 @@ impl Http {
             .client
             .request(request.method.clone(), url)
             .bearer_auth(sign_in.access_token.expose());
+        if let Some(accept) = request.accept {
+            outgoing = outgoing.header(ACCEPT, accept);
+        }
         if let Some(body) = request.body {
             outgoing = outgoing.json(body);
         }
@@ -513,6 +529,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(35);
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct ApiRequest<'a> {
+    #[builder(default = None)]
+    accept: Option<&'a str>,
     method: Method,
     path: &'a str,
     body: Option<&'a Value>,
@@ -604,7 +622,7 @@ fn server_url(text: &str) -> Result<Url> {
     Ok(url)
 }
 
-fn invalid_response() -> Failure {
+pub(crate) fn invalid_response() -> Failure {
     Failure::local(CLI_CONNECTION, "The server returned an invalid response.")
 }
 

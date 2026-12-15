@@ -34,6 +34,8 @@ pub(crate) struct Outcome {
     pub human: Arc<dyn Render>,
     #[builder(default = None)]
     pub next: Option<String>,
+    #[builder(default = Vec::new())]
+    pub grouped_next: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -65,6 +67,7 @@ impl Outcome {
             shape: JsonShape::Record,
             human: Arc::new(human),
             next: None,
+            grouped_next: Vec::new(),
         }
     }
 
@@ -72,6 +75,25 @@ impl Outcome {
         let mut outcome = Self::new(Value::Array(items), human);
         outcome.shape = JsonShape::List;
         outcome
+    }
+
+    pub fn streamed() -> Self {
+        let mut outcome = Self::plain(String::new());
+        outcome.shape = JsonShape::Streamed;
+        outcome
+    }
+
+    pub fn with_human_footer(mut self, line: String) -> Self {
+        self.human = shared(
+            Stack::builder()
+                .parts(vec![
+                    self.human,
+                    shared(Sentence::builder().text(line).build()),
+                ])
+                .separator("\n")
+                .build(),
+        );
+        self
     }
 
     pub fn plain(text: String) -> Self {
@@ -110,6 +132,7 @@ impl Outcome {
             shape: self.shape,
             human: shared(human),
             next: self.next,
+            grouped_next: self.grouped_next,
         }
     }
 
@@ -142,6 +165,9 @@ impl Render for Table {
 }
 
 pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<()> {
+    if matches!(outcome.shape, JsonShape::Streamed) {
+        return Ok(());
+    }
     let mut stdout = io::stdout().lock();
     if matches!(outcome.shape, JsonShape::Plain) {
         writeln!(stdout, "{}", outcome.human.human())?;
@@ -168,6 +194,13 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<()> {
                 writeln!(stdout, "{}", json!({"next": format!("{next} --json")}))?;
             }
         }
+    }
+    let mode_arg = match mode {
+        OutputMode::Human => "",
+        OutputMode::Json => " --json",
+    };
+    for (group, next) in outcome.grouped_next {
+        hint(&format!("Next page ({group}): {next}{mode_arg}"))?;
     }
     Ok(())
 }
@@ -209,16 +242,12 @@ pub(crate) fn confirm(action: &str, target: &str) -> Result<()> {
     }
 }
 
+pub(crate) fn csv(text: &str) -> String {
+    escape(text, &['\r', '\n', '\t'])
+}
+
 pub(crate) fn safe(text: &str) -> String {
-    text.chars()
-        .flat_map(|c| {
-            if is_terminal_control(c) {
-                c.escape_default().collect::<Vec<_>>()
-            } else {
-                vec![c]
-            }
-        })
-        .collect()
+    escape(text, &[])
 }
 
 pub(crate) fn shell_word(text: &str) -> String {
@@ -230,6 +259,7 @@ enum JsonShape {
     List,
     Plain,
     Record,
+    Streamed,
 }
 
 #[derive(Clone, Debug)]
@@ -288,16 +318,20 @@ fn shared(human: impl Render + 'static) -> Arc<dyn Render> {
     Arc::new(human)
 }
 
-fn multiline(text: &str) -> String {
+fn escape(text: &str, keep: &[char]) -> String {
     text.chars()
         .flat_map(|c| {
-            if is_terminal_control(c) && !matches!(c, '\n' | '\t') {
+            if is_terminal_control(c) && !keep.contains(&c) {
                 c.escape_default().collect::<Vec<_>>()
             } else {
                 vec![c]
             }
         })
         .collect()
+}
+
+fn multiline(text: &str) -> String {
+    escape(text, &['\n', '\t'])
 }
 
 fn is_terminal_control(c: char) -> bool {

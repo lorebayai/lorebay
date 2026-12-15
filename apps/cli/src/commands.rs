@@ -9,6 +9,7 @@ use crate::output::Outcome;
 
 mod agent_files;
 mod agents;
+mod audit;
 mod content;
 mod knowledge;
 mod open;
@@ -19,12 +20,19 @@ mod spaces;
 mod tasks;
 mod users;
 
-pub(super) use pages::{Listing, api_path, display_field, display_value, list_page};
+pub(super) use pages::{
+    Listing, api_path, display_field, display_value, list_page, page_outcome, read_page,
+};
 
-pub(crate) async fn run(command: Command, namespace: Option<String>) -> Result<Outcome> {
+pub(crate) async fn run(
+    command: Command,
+    namespace: Option<String>,
+    json: bool,
+) -> Result<Outcome> {
     let mut store = Store::from_environment()?;
     store.namespace = namespace;
     match command {
+        Command::Audit { command } => audit::run(command, &store, json).await,
         Command::AgentFile { command } => agent_files::run(command, &store).await,
         Command::Knowledge { command } => knowledge::run(command, &store).await,
         Command::Login {

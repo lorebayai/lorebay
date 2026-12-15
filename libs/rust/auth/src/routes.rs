@@ -66,7 +66,6 @@ where
             patch(people::change).delete(people::remove),
         )
         .route("/sign-in", delete(person_sign_in::log_out))
-        .route("/sign-in/refresh", post(person_sign_in::refresh))
         .layer(idempotency_layer())
 }
 
@@ -78,6 +77,7 @@ where
 {
     Router::new()
         .route("/me/sessions", post(sessions::create))
+        .route("/me/sessions/refresh", post(sessions::refresh))
         .route("/me/setup-links/by-code", get(setup_links::read))
         .route("/me/username/accept", post(username::accept))
         .layer(idempotency_layer())
