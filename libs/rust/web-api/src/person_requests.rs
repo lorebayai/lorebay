@@ -8,8 +8,9 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    CallTarget, RequestDecision, RequestHold, RequestReceipts, RequestResolution, RequestWords,
-    WriteCall, WriteOperation, Written, write_once,
+    AgentWaitingRequestsPage, CallTarget, RequestDecision, RequestHold, RequestReceipts,
+    RequestResolution, RequestWords, WriteCall, WriteOperation, Written,
+    list_agent_waiting_requests, write_once,
 };
 use lorebay_core::{
     KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, NewKnowledgeEntry, PersonRequest,
@@ -394,6 +395,7 @@ pub(crate) struct ResolvedWaitingResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub(crate) struct WaitingResponse {
     server_time: ApiTime,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -414,6 +416,58 @@ pub(crate) struct WaitingResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     counts: Option<BTreeMap<String, u64>>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentWaitingResponse {
+    server_time: ApiTime,
+    text: String,
+    items: Vec<WaitingItemResponse>,
+    #[schema(required = true)]
+    next_cursor: Option<String>,
+    elsewhere: u64,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct WaitingItemResponse {
+    request_id: String,
+    address: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    request: Option<PersonRequestListItemResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum NamespaceWaitingResponse {
+    Agent(AgentWaitingResponse),
+    Person(WaitingResponse),
+}
+
+impl TryFrom<AgentWaitingRequestsPage> for AgentWaitingResponse {
+    type Error = ApiProblem;
+
+    fn try_from(page: AgentWaitingRequestsPage) -> Result<Self, Self::Error> {
+        Ok(Self {
+            server_time: api_time(page.server_time)?,
+            text: page.text,
+            items: page
+                .items
+                .into_iter()
+                .map(|item| {
+                    Ok(WaitingItemResponse {
+                        request_id: item.request_id,
+                        address: item.address,
+                        request: item.request.map(TryInto::try_into).transpose()?,
+                    })
+                })
+                .collect::<Result<_, ApiProblem>>()?,
+            next_cursor: page.next_cursor,
+            elsewhere: page.elsewhere,
+        })
+    }
 }
 
 impl From<PersonRequestAction> for ApiPersonRequestAction {
@@ -1213,18 +1267,19 @@ pub(crate) async fn decline<S: WebApiState>(
     get,
     path = "/v1/namespaces/{namespace}/requests",
     operation_id = "list_waiting_requests",
+    description = "People read their waiting or also_decide view. Agents read only waiting: admitted, policy-allowed spaces provide request summaries and canonical addresses; other spaces provide one unfiltered aggregate count. Shared-channel sign-ins receive generic request text and addresses without summaries. Text includes a separate also-decide count; cursors page items.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         PageQuery,
         WaitingQuery,
     ),
     responses(
-        (status = 200, body = WaitingResponse),
+        (status = 200, body = NamespaceWaitingResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended; agent_sign_in.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only (agents requesting also_decide); agent.no_space; agent.disconnected; agent.declined; agent.join_waiting; space.sponsor_removed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1237,9 +1292,14 @@ pub(crate) async fn list_namespace<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     page: PageQuery,
     ApiQuery(query): ApiQuery<WaitingQuery>,
-) -> Result<Json<WaitingResponse>, ApiProblem> {
-    caller.person()?;
+) -> Result<Json<NamespaceWaitingResponse>, ApiProblem> {
     let filters: WaitingRequestFilters = query.try_into()?;
+    if caller.is_agent() {
+        let page =
+            list_agent_waiting_requests(state.library(), &caller, page_options(&page), filters)
+                .await?;
+        return Ok(Json(NamespaceWaitingResponse::Agent(page.try_into()?)));
+    }
     let zone = if filters.view == WaitingRequestView::Waiting {
         state
             .caller_time_zone(caller.person_id())
@@ -1256,7 +1316,7 @@ pub(crate) async fn list_namespace<S: WebApiState>(
         zone.as_deref(),
     )
     .await?;
-    Ok(Json(page.try_into()?))
+    Ok(Json(NamespaceWaitingResponse::Person(page.try_into()?)))
 }
 
 #[utoipa::path(

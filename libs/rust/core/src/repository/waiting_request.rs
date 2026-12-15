@@ -27,11 +27,22 @@ pub(crate) struct WaitingRequestRepository<'a, C> {
     pub connection: &'a C,
     pub tenant: &'a str,
     pub person: &'a str,
+    #[builder(default = WaitingAccess::Person)]
+    pub access: WaitingAccess,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum WaitingAccess {
+    EligibleSponsor,
+    #[default]
+    Person,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingAfter {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     pub space: String,
     pub created_at: i64,
     pub id: Uuid,
@@ -89,14 +100,15 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .and_where(member::Column::State.eq("active"))
             .and_where(member::Column::Role.is_in(["owner", "admin", "contributor"]))
             .to_owned();
+        let membership = Column::SpaceId.in_subquery(memberships);
+        let allowed = match self.access {
+            WaitingAccess::EligibleSponsor => Condition::all().add(membership),
+            WaitingAccess::Person => Condition::any().add(membership).add(self.approval(false)),
+        };
         Entity::find()
             .join(JoinType::InnerJoin, Relation::Space.def())
             .filter(space::Column::TenantId.eq(stored_id(self.tenant)))
-            .filter(
-                Condition::any()
-                    .add(Column::SpaceId.in_subquery(memberships))
-                    .add(self.approval(false)),
-            )
+            .filter(allowed)
     }
 
     fn selected(&self, selection: &WaitingSelection<'_>) -> Select<Entity> {
@@ -175,6 +187,16 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .collect())
     }
 
+    pub async fn sponsor_spaces(&self) -> Result<Vec<Uuid>, DbErr> {
+        self.accessible()
+            .select_only()
+            .column(Column::SpaceId)
+            .distinct()
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn agent_counts(&self) -> Result<HashMap<(Uuid, Uuid), i64>, DbErr> {
         Ok(self
             .accessible()
@@ -243,6 +265,11 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     ) -> Result<Vec<Model>, DbErr> {
         let mut query = self.pending(selection, ordering.0);
         let by_space = ordering.1 == WaitingRequestOrder::Space;
+        let by_kind = self.access == WaitingAccess::EligibleSponsor
+            && matches!(
+                ordering.1,
+                WaitingRequestOrder::Due | WaitingRequestOrder::Kind
+            );
         if let Some(after) = after {
             let time = stored_time(after.created_at)?;
             let position = Condition::any().add(Column::CreatedAt.gt(time)).add(
@@ -258,12 +285,22 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                             .add(space_slug::Column::Slug.eq(&after.space))
                             .add(position),
                     )
+            } else if by_kind {
+                let kind = after
+                    .kind
+                    .as_deref()
+                    .ok_or_else(|| DbErr::Type("Missing waiting kind position".into()))?;
+                Condition::any()
+                    .add(Column::Kind.gt(kind))
+                    .add(Condition::all().add(Column::Kind.eq(kind)).add(position))
             } else {
                 position
             });
         }
         if by_space {
             query = query.order_by_asc(space_slug::Column::Slug);
+        } else if by_kind {
+            query = query.order_by_asc(Column::Kind);
         }
         query
             .order_by_asc(Column::CreatedAt)

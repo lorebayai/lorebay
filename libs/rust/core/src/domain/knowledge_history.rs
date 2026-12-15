@@ -11,7 +11,7 @@ use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, Knowled
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
 use super::key::{KeyKind, format_key};
-use super::knowledge::named_entry;
+use super::knowledge::{entry_visible_to, named_entry};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::space_access::{READ_ROLES, check_space};
@@ -30,6 +30,7 @@ pub struct KnowledgeVersion {
     pub request_key: Option<String>,
 }
 
+/// Agents list versions only for live, decided entries.
 pub async fn list_knowledge_versions(
     state: &LibraryState,
     caller: &Caller,
@@ -44,7 +45,8 @@ pub async fn list_knowledge_versions(
             "get_knowledge_history",
             CallTarget::Space(space),
             async |handle| {
-                let entry = history_entry(handle, caller, space, &target).await?;
+                let space = history_space(handle, caller, space).await?;
+                let entry = history_entry(handle, caller, &space, &target).await?;
                 let binding = cursor_binding(
                     format!("knowledge-versions:{}", sha256_hex(&entry.id.to_string())),
                     1,
@@ -80,6 +82,7 @@ pub async fn list_knowledge_versions(
         .await
 }
 
+/// Past-version content is available only to people with read access to the space.
 pub async fn read_knowledge_version(
     state: &LibraryState,
     caller: &Caller,
@@ -93,7 +96,9 @@ pub async fn read_knowledge_version(
             "get_knowledge_history",
             CallTarget::Space(space),
             async |handle| {
-                let entry = history_entry(handle, caller, space, &target).await?;
+                let space = history_space(handle, caller, space).await?;
+                caller.person()?;
+                let entry = history_entry(handle, caller, &space, &target).await?;
                 let version = KnowledgeVersionRepository::builder()
                     .connection(handle.transaction())
                     .build()
@@ -113,7 +118,6 @@ async fn history_space(
 ) -> Result<String, KnowledgeError> {
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
-    caller.person()?;
     Ok(space.space.id.to_string())
 }
 
@@ -123,13 +127,12 @@ async fn history_entry(
     space: &str,
     target: &KnowledgeTarget,
 ) -> Result<space_knowledge::Model, KnowledgeError> {
-    let space = history_space(handle, caller, space).await?;
     KnowledgeRepository::builder()
         .connection(handle.transaction())
         .build()
-        .target(&space, target, false)
+        .target(space, target, false)
         .await?
-        .filter(|entry| entry.latest_version.is_some() || entry.deleted_at.is_none())
+        .filter(|entry| entry_visible_to(entry, caller))
         .ok_or(KnowledgeError::NotFound)
 }
 

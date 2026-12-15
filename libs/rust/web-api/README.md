@@ -31,8 +31,18 @@ content; a historical version retains its own kind and content.
 `GET /namespaces/{namespace}/tasks` lists the caller's agents' working and
 waiting tasks across readable, policy-allowed spaces, each with its space.
 
-`GET /namespaces/{namespace}/requests` returns waiting lists and unfiltered
-space counts, and `requests/{request}` reads by UUID or unambiguous R-key.
+`GET /namespaces/{namespace}/requests` returns people's waiting lists and
+unfiltered space counts. Agents receive `{server_time, text, items,
+next_cursor, elsewhere}`: details require the sponsor's active non-Viewer
+membership, the agent's active membership and space policy permission.
+Outside requests appear only as an unfiltered count. Shared-channel sign-ins
+receive generic text and links without request summaries. The text separately
+counts requests the sponsor can also decide; `view=also_decide` remains person-only.
+`requests/{request}` reads by UUID or unambiguous R-key.
+
+Knowledge history lists live, decided entries for agents. Proposed and deleted
+entries return `knowledge.not_found` before cursor validation; people retain
+access to deleted history. Historical content through `?r=` remains person-only.
 Knowledge returns separate `path` and display `name` with multi-level paths.
 `PATCH` edits display name, summary and content;
 `POST .../knowledge/{entry}/move` takes `{version, to}` and keeps entry

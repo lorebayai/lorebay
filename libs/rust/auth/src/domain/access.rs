@@ -2,8 +2,8 @@ use std::cmp::Ordering;
 
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
-    AgentIdentity, OrgRole, Person, ServerWords, Tenant, TenantError, TenantKind,
-    lock_tenant_for_write, person_by_id, person_matches_identity, require_live_tenant,
+    AgentIdentity, Caller, OrgRole, Person, RequestAudience, ServerWords, Tenant, TenantError,
+    TenantKind, lock_tenant_for_write, person_by_id, person_matches_identity, require_live_tenant,
     tenants_by_id,
 };
 use lorebay_types::{Clock, unix_millis};
@@ -318,6 +318,45 @@ pub(super) async fn lock_sponsored_control_links(
 }
 
 /// Reads the caller's active account link and org role inside a transaction without locking.
+pub(crate) async fn request_audience_in_transaction(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    clock: &dyn Clock,
+    timers: &AgentSignInTimers,
+    words: &ServerWords,
+) -> Result<RequestAudience, AccessError> {
+    if !caller.is_agent() {
+        return Ok(RequestAudience::Direct);
+    }
+    let id = caller
+        .agent_sign_in_id
+        .as_deref()
+        .and_then(stored_id)
+        .ok_or(AccessError::Unauthorized)?;
+    let row = AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .read_by_id(id)
+        .await?
+        .filter(|row| {
+            row.tenant_id.to_string() == caller.tenant_id
+                && row.sponsor_person_id.to_string() == caller.person_id
+                && caller.account_id.as_deref() == Some(row.account_id.to_string().as_str())
+        })
+        .ok_or(AccessError::Unauthorized)?;
+    if row.ended_at.is_some() || row.end_reason.is_some() {
+        return Err(ended_sign_in_error(transaction, &row, timers, words, clock).await?);
+    }
+    if wire_time(row.refresh_expires_at) <= unix_millis(clock.now()).map_err(anyhow::Error::from)? {
+        return Err(AccessError::Unauthorized);
+    }
+    Ok(if row.posts {
+        RequestAudience::SharedChannel
+    } else {
+        RequestAudience::Direct
+    })
+}
+
 pub(crate) async fn read_caller_in_transaction(
     transaction: &DatabaseTransaction,
     caller: &lorebay_core::Caller,

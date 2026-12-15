@@ -18,7 +18,8 @@ use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy,
     ChangeConsumer, Event, NewSpace, PageOptions, PersonDetails, SpaceJoinPrompt, SpaceRole,
     WaitingRequestFilters, WriteOperation, change_person, create_space_as_owner,
-    get_space_join_prompt, list_waiting_requests, read_person_request_by_id, read_space,
+    get_space_join_prompt, list_agent_waiting_requests, list_waiting_requests,
+    read_person_request_by_id, read_space,
     remove_person, rotate_space_join_code,
 };
 use lorebay_jobs::{JobRunner, jobs};
@@ -2792,6 +2793,19 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         .err()
         .context("ordinary no-space work must be refused")?;
         assert_eq!(ordinary.code(), "agent.no_space");
+        assert_eq!(
+            list_agent_waiting_requests(
+                &auth.library,
+                &waiting_caller,
+                PageOptions::new(None, None)?,
+                WaitingRequestFilters::default()
+            )
+            .await
+            .err()
+            .context("pending waiting refusal")?
+            .code(),
+            "agent.no_space"
+        );
 
         let inbox = list_waiting_requests(
             &auth.library,
@@ -2911,7 +2925,7 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
                 alpha
             );
         }
-        non_lead_decisions(&auth, &person, &owner).await?;
+        non_lead_decisions(&auth, (&person, &bob), &owner).await?;
         approval_departures(&harness, &mut auth, (&person, &tool), &prompt)
             .await
             .context("approval departures")?;
@@ -2926,9 +2940,10 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
 )]
 async fn non_lead_decisions(
     auth: &lorebay_auth::AuthState,
-    person: &Value,
+    people: (&Value, &Value),
     owner: &Caller,
 ) -> Result<()> {
+    let (person, bob) = people;
     let space = create_space_as_owner(
         &auth.library,
         owner,
@@ -2961,6 +2976,33 @@ async fn non_lead_decisions(
     let dana = token_caller(auth, token(&dana)?, "org-a").await?;
     let eve = cli_sign_in(auth, "eve").await?;
     let eve = token_caller(auth, token(&eve)?, "org-a").await?;
+    lorebay_core::add_space_member(
+        &auth.library,
+        owner,
+        &space.id,
+        "bob",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    let reader_tool = connection(auth, token(bob)?, "Reader").await?;
+    let reader_join = join(
+        auth,
+        token(&reader_tool)?,
+        (&space.id, &prompt.join_code),
+        "Reader",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let reader_id = reader_join["agent"]["id"].as_str().context("reader id")?;
+    decide(auth, "alice", reader_id, &space.id, "ok").await?;
+    decide(auth, "bob", reader_id, &space.id, "ok").await?;
+    let reader = Caller {
+        agent: Some(lorebay_core::AgentIdentity {
+            id: reader_id.into(),
+            name: "Reader".into(),
+        }),
+        ..verified(auth, token(&reader_tool)?).await?.library_caller()
+    };
     for (role, decision) in [
         ("owner", "ok"),
         ("owner", "decline"),
@@ -2978,6 +3020,48 @@ async fn non_lead_decisions(
         .await?;
         let agent = pending["agent"]["id"].as_str().context("role agent")?;
         if role == "owner" && decision == "ok" {
+            let filters = WaitingRequestFilters {
+                space: Some(space.id.clone()),
+                ..Default::default()
+            };
+            let readable = list_agent_waiting_requests(
+                &auth.library,
+                &reader,
+                PageOptions::new(None, None)?,
+                filters.clone(),
+            )
+            .await?;
+            assert!(
+                readable
+                    .items
+                    .iter()
+                    .any(|item| Some(item.request_id.as_str())
+                        == pending["admission"]["request"].as_str())
+            );
+            lorebay_core::change_space_member_role(
+                &auth.library,
+                owner,
+                &space.id,
+                "bob",
+                SpaceRole::Viewer,
+            )
+            .await?;
+            let hidden = list_agent_waiting_requests(
+                &auth.library,
+                &reader,
+                PageOptions::new(None, None)?,
+                filters,
+            )
+            .await?;
+            assert!(hidden.items.is_empty() && hidden.elsewhere == 0);
+            lorebay_core::change_space_member_role(
+                &auth.library,
+                owner,
+                &space.id,
+                "bob",
+                SpaceRole::Contributor,
+            )
+            .await?;
             refuse_member_decisions(auth, owner, &prompt, agent).await?;
             lorebay_core::change_space_member_role(
                 &auth.library,

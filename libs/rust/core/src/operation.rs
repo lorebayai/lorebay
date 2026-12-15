@@ -39,6 +39,12 @@ use crate::{
     require_live_tenant, space_of_target,
 };
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RequestAudience {
+    Direct,
+    SharedChannel,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Caller {
@@ -115,6 +121,16 @@ pub trait CallerResolver: Send + Sync {
         headers: &'a HeaderMap,
         extensions: &'a Extensions,
     ) -> BoxFuture<'a, InterfaceResult<Option<Caller>>>;
+    /// Reads the current sign-in's audience in the operation's transaction.
+    /// Defaults to direct answers. Hosts supporting shared-channel sign-ins must
+    /// override this using trusted sign-in state to suppress request details.
+    fn request_audience_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+    ) -> BoxFuture<'a, InterfaceResult<RequestAudience>> {
+        Box::pin(async { Ok(RequestAudience::Direct) })
+    }
     fn select_agent<'a>(
         &'a self,
         caller: &'a Caller,
@@ -319,6 +335,16 @@ impl LibraryState {
     ) -> InterfaceResult<Option<Caller>> {
         self.caller
             .read_caller_in_transaction(transaction, caller)
+            .await
+    }
+
+    pub(crate) async fn request_audience(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+    ) -> InterfaceResult<RequestAudience> {
+        self.caller
+            .request_audience_in_transaction(transaction, caller)
             .await
     }
 

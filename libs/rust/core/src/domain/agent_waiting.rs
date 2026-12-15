@@ -7,15 +7,18 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::repository::{PersonRepository, SpaceReach, WaitingRequestRepository, WaitingSelection};
+use crate::repository::{
+    MemberRepository, PersonRepository, SpaceReach, WaitingAccess, WaitingRequestRepository,
+    WaitingSelection,
+};
 use crate::{
     CallContext, CallTarget, Caller, CallerError, LibrarySettings, LibraryState, OperationHandle,
     ServerWordPlace, ServerWordsInput,
 };
 
-use super::agent_space_access::agent_memberships;
 use super::person_request_list::{RequestProjectionMode, project_requests};
 use super::space_access::check_active_person;
+use super::stored::require_stored_id;
 use super::{
     PersonRequestError, PersonRequestListItem, SpaceAccessError, WaitingRequestOrder,
     WaitingRequestView, space_address, tenants_by_id,
@@ -55,7 +58,22 @@ pub async fn read_agent_waiting(
             async |handle| {
                 check_active_person(handle, caller).await?;
                 let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
-                let allowed = readable_spaces(state, handle.transaction(), caller).await?;
+                let eligible = WaitingRequestRepository::builder()
+                    .connection(handle.transaction())
+                    .tenant(caller.tenant_id.as_str())
+                    .person(caller.person_id())
+                    .access(WaitingAccess::EligibleSponsor)
+                    .build()
+                    .sponsor_spaces()
+                    .await?;
+                let allowed = readable_waiting_spaces(
+                    state,
+                    handle.transaction(),
+                    caller,
+                    SESSION_START_OPERATION,
+                    &eligible,
+                )
+                .await?;
                 let (requests, readable, elsewhere) =
                     waiting_requests(handle, caller, &allowed).await?;
                 if readable == 0 && elsewhere == 0 {
@@ -85,20 +103,38 @@ pub async fn read_agent_waiting(
 const WAITING_TEXT_LIMIT: usize = 2000;
 const WAITING_PAGE_LIMIT: u64 = 100;
 
-async fn readable_spaces(
+pub(super) async fn readable_waiting_spaces(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
     caller: &Caller,
+    operation: &'static str,
+    eligible: &[Uuid],
 ) -> Result<Vec<Uuid>, PersonRequestError> {
-    let active: BTreeSet<_> = agent_memberships(transaction, caller)
+    let active: BTreeSet<_> = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .agent_memberships(require_stored_id(caller.agent()?)?, eligible)
         .await?
         .into_iter()
-        .filter(|membership| membership.state == "active")
+        .filter(|membership| {
+            membership.state == "active" && membership.account_id.to_string() == caller.person_id()
+        })
         .map(|membership| membership.space_id)
         .collect();
     let mut allowed = Vec::new();
     for id in active {
-        if session_start_space_allowed(state, transaction, caller, &id.to_string()).await? {
+        if state
+            .allow_caller_policy(
+                transaction,
+                &CallContext {
+                    caller,
+                    operation: operation.into(),
+                    target: CallTarget::Space(&id.to_string()),
+                },
+            )
+            .await?
+            .is_ok()
+        {
             allowed.push(id);
         }
     }
@@ -135,6 +171,7 @@ async fn waiting_requests(
         .connection(handle.transaction())
         .tenant(caller.tenant_id.as_str())
         .person(caller.person_id())
+        .access(WaitingAccess::EligibleSponsor)
         .build();
     let outside = WaitingSelection {
         reach: (!allowed.is_empty()).then_some(SpaceReach::Outside(allowed)),
@@ -162,7 +199,7 @@ async fn waiting_requests(
     Ok((requests, readable, elsewhere))
 }
 
-async fn waiting_words_input(
+pub(super) async fn waiting_words_input(
     settings: &LibrarySettings,
     transaction: &DatabaseTransaction,
     caller: &Caller,
@@ -188,7 +225,7 @@ async fn waiting_words_input(
         .build())
 }
 
-fn worded_request(
+pub(super) fn worded_request(
     item: PersonRequestListItem,
     words: &ServerWordsInput,
     generic: bool,
@@ -286,7 +323,7 @@ fn fill_waiting(
     })
 }
 
-fn closing_lines(more: u64, elsewhere: u64, agent: &str, tail: &str) -> Vec<String> {
+pub(super) fn closing_lines(more: u64, elsewhere: u64, agent: &str, tail: &str) -> Vec<String> {
     let mut lines = Vec::new();
     match more {
         0 => {}

@@ -142,20 +142,7 @@ pub async fn list_waiting_requests(
 ) -> Result<WaitingRequestsPage, PersonRequestError> {
     caller.person()?;
     options.validate()?;
-    for value in [&filters.space, &filters.agent].into_iter().flatten() {
-        super::reject_nul(value, || PersonRequestError::InvalidFilter)?;
-    }
-    if filters
-        .kind
-        .as_deref()
-        .is_some_and(|kind| !matches!(kind, "proposal" | "agent_join" | "question" | "approval"))
-        || filters
-            .agent
-            .as_ref()
-            .is_some_and(|agent| agent.trim().is_empty() || agent.chars().count() > 100)
-    {
-        return Err(PersonRequestError::InvalidFilter);
-    }
+    filters.validate()?;
     let scope =
         serde_json::to_string(&(&caller.tenant_id, &filters)).map_err(anyhow::Error::from)?;
     let binding = cursor_binding(
@@ -278,6 +265,7 @@ fn waiting_cursor(
 ) -> Option<Result<String, PersonRequestError>> {
     items.last().zip(rows.last()).map(|(item, row)| {
         let position = serde_json::to_string(&WaitingAfter {
+            kind: None,
             space: item.space.slug.clone(),
             created_at: wire_time(row.created_at),
             id: row.id,
@@ -452,5 +440,23 @@ impl WaitingRequestsHead {
                 decide: 0,
             },
         }
+    }
+}
+
+impl WaitingRequestFilters {
+    pub(super) fn validate(&self) -> Result<(), PersonRequestError> {
+        for value in [&self.space, &self.agent].into_iter().flatten() {
+            super::reject_nul(value, || PersonRequestError::InvalidFilter)?;
+        }
+        if self.kind.as_deref().is_some_and(|kind| {
+            !matches!(kind, "proposal" | "agent_join" | "question" | "approval")
+        }) || self
+            .agent
+            .as_ref()
+            .is_some_and(|agent| agent.trim().is_empty() || agent.chars().count() > 100)
+        {
+            return Err(PersonRequestError::InvalidFilter);
+        }
+        Ok(())
     }
 }
