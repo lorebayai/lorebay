@@ -109,11 +109,12 @@ async fn update_task_repeats_state_without_clearing_request_wait() {
 #[tokio::test]
 async fn state_invalid_mcp_hints_fit_planned_done_and_final_tasks() {
     let (server, person, agent) = tasks::setup().await;
+    let parent = tasks::create(&server, &agent, SPACE, "Planning work").await;
     let planned = call(
         &server,
         &agent,
         "create_task",
-        json!({"space_id":server.space_id(), "title":"Planned task", "planned":true}),
+        json!({"space_id":server.space_id(), "title":"Planned task", "parent":parent["task_id"]}),
     )
     .await;
     assert_checkpoint_hint(
@@ -231,15 +232,20 @@ async fn assert_checkpoint_hint(
     task: &Value,
     expected_message: &str,
 ) {
-    let error = call_error(
-        server,
-        agent,
-        "add_checkpoint",
-        json!({"task_id":task["task_id"], "headline":"Refused checkpoint"}),
-    )
-    .await;
-    assert_eq!(error["code"], "task.state_invalid");
-    assert_eq!(error["detail"], expected_message);
+    for (tool, arguments) in [
+        (
+            "add_checkpoint",
+            json!({"task_id":task["task_id"],"headline":"Refused"}),
+        ),
+        (
+            "create_task",
+            json!({"space_id":server.space_id(),"title":"Refused plan","parent":task["task_id"]}),
+        ),
+    ] {
+        let error = call_error(server, agent, tool, arguments).await;
+        assert_eq!(error["code"], "task.state_invalid");
+        assert_eq!(error["detail"], expected_message);
+    }
     assert_eq!(
         tasks::outline(server, person, task["key"].as_str().unwrap()).await,
         json!([])
@@ -252,11 +258,12 @@ async fn planned_task_keeps_planner_after_cross_party_claim() {
     let bob = login(&server, "bob").await;
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
     let other = authorize_for(&server, &bob, "Other worker").await;
+    let parent = tasks::create(&server, &agent, SPACE, "Planning work").await;
     let task = call(
         &server,
         &agent,
         "create_task",
-        json!({"space_id":server.space_id(),"title":"Planned work","planned":true}),
+        json!({"space_id":server.space_id(),"title":"Planned work","parent":parent["task_id"]}),
     )
     .await;
     let claimed = hold(&server, &other, &task, "claim_task").await;

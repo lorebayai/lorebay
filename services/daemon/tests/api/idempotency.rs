@@ -157,26 +157,23 @@ async fn cross_tenant_and_cross_account_idempotency_isolation() {
     )
     .await;
     let tasks = format!("{path}/{}/tasks", space["id"].as_str().unwrap());
-    let (_, key) = replay(
-        &server,
-        &alice,
-        (Method::POST, &tasks),
-        (json!({"title":"Private planned", "planned":true}), None),
-        StatusCode::CREATED,
-    )
-    .await;
-    assert_problem(
-        send(
-            &server,
-            &bob,
-            (Method::POST, &tasks, &key),
-            json!({"title":"Private planned", "planned":true}),
+    for (tokens, status, code) in [
+        (&alice, StatusCode::FORBIDDEN, "task.agent_only"),
+        (&bob, StatusCode::NOT_FOUND, "not_found.generic"),
+    ] {
+        assert_problem(
+            send(
+                &server,
+                tokens,
+                (Method::POST, &tasks, &key),
+                json!({"title":"Private task"}),
+            )
+            .await,
+            status,
+            code,
         )
-        .await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
+        .await;
+    }
     let key = Uuid::now_v7().to_string();
     for (tokens, namespace) in [(&alice, "alice"), (&bob, "bob")] {
         let response = send(
@@ -307,11 +304,7 @@ async fn assert_postgres_claim_waits(server: &Server, person: &Value, agent: &Va
             format!("{base}/members"),
             json!({"person":"bob","role":"contributor"}),
         ),
-        (
-            person,
-            format!("{base}/tasks"),
-            json!({"title":"Held task","planned":true}),
-        ),
+        (agent, format!("{base}/tasks"), json!({"title":"Held task"})),
         (
             person,
             format!("{base}/knowledge"),

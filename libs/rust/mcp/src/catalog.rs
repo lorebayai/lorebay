@@ -72,7 +72,7 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
         list_tasks(),
         tool(
             ToolName::GetTask,
-            "Read a task by task_id, including latest_checkpoint, who set its state and when, its result and result_version, and files with each registering agent. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), oldest first, or include_results for result history, newest first with each writer and time. Choose at most one; limit and cursor page that history.",
+            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, its result and result_version, and files with each registering agent. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), oldest first, or include_results for result history, newest first with each writer and time. Choose at most one; limit and cursor page that history.",
             paged(
                 json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
             ),
@@ -206,8 +206,8 @@ fn get_agent_file_url() -> (ToolName, Tool) {
 fn create_task() -> (ToolName, Tool) {
     tool(
         ToolName::CreateTask,
-        "Create a working task and hold it, or pass planned=true to queue it for a later claim. Takes space_id from list_spaces and a nonempty title. Save the returned task_id; every other task tool takes it. Returns the task title too.",
-        json!({"space_id": space_id(), "title": {"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS}, "planned":{"type":"boolean", "default":false}}),
+        "Create a working task and hold it, or pass parent as the ID of a working task you hold to plan a child for a later agent claim. Takes space_id from list_spaces and a nonempty title; the parent must be in that space. Save the returned task_id; every other task tool takes it. Returns the title and parent identity, or null for a root.",
+        json!({"space_id": space_id(), "title": {"type":"string", "minLength":1, "maxLength":TITLE_MAX_CHARACTERS}, "parent":{"type":"string"}}),
         &["space_id", "title"],
         false,
     )
@@ -233,7 +233,7 @@ fn update_task() -> (ToolName, Tool) {
 fn list_tasks() -> (ToolName, Tool) {
     tool(
         ToolName::ListTasks,
-        "List a space's tasks in their groups: waiting_on_people, failed_or_quiet, working, planned, done (the last 7 days), canceled, each in its own order. The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool. To read past a group's first page, pass that group's cursor with the same filters.",
+        "List a space's tasks in their groups: waiting_on_people, failed_or_quiet, working, planned, done (the last 7 days), canceled, each in its own order. The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, state or keyword in titles/results. own selects the calling agent's working and waiting tasks and intersects the other filters. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool and parent (task_id and key, or null). To read past a group's first page, pass that group's cursor with the same filters.",
         task_list_properties(),
         &["space_id"],
         true,

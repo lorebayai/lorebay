@@ -162,8 +162,8 @@ async fn submit_person_request_fails_when_person_is_viewer() {
     let (_, key) = idempotency::replay(
         &server,
         &bob,
-        (Method::POST, &tasks_path()),
-        (json!({"title":"Prior key","planned":true}), None),
+        (Method::POST, "/v1/namespaces/team/spaces"),
+        (json!({"name":"Prior key"}), None),
         StatusCode::CREATED,
     )
     .await;

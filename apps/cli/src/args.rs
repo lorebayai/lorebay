@@ -536,13 +536,6 @@ pub(crate) enum TaskCommand {
         #[command(flatten)]
         page: Page,
     },
-    /// Plan a task for an agent to claim later.
-    Plan {
-        #[arg(long, help = "Space to plan the task in")]
-        space: String,
-        #[arg(long, help = "One sentence naming the work to plan")]
-        title: String,
-    },
     /// Show task fields, result version, state attribution and files with their agents.
     Show {
         #[arg(long, help = "Space containing the task")]

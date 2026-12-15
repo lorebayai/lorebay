@@ -152,7 +152,9 @@ fn arguments(name: &str, target: &Target) -> Value {
         "create_space" => {
             json!({"agent_id":target.agent_id, "name":"foreign space", "slug":"foreign-space"})
         }
-        "create_task" => json!({"space_id":target.space["id"], "title":"foreign write"}),
+        "create_task" => {
+            json!({"space_id":target.space["id"], "parent":target.task["task_id"], "title":"foreign write"})
+        }
         "list_tasks" | "list_knowledge" | "list_requests" => json!({"space_id":target.space["id"]}),
         "update_task" => json!({"task_id":target.task["task_id"], "title":"foreign write"}),
         "add_checkpoint" => {

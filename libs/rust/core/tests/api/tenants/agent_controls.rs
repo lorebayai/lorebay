@@ -64,7 +64,7 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
             .await
         })
         .await?;
-    let planned = held_plan(fixture).await?;
+    let planned = held_plan(fixture, &working).await?;
     let peer = fixture.agent_named(&fixture.person, "Other agent").await;
     let unrelated = new_work(fixture, &peer, SPACE, "Other agent work").await?;
     let other = create_space_as_owner(
@@ -177,7 +177,7 @@ async fn new_work(
         .await?)
 }
 
-async fn held_plan(fixture: &Fixture) -> Result<CreatedTask> {
+async fn held_plan(fixture: &Fixture, parent: &CreatedTask) -> Result<CreatedTask> {
     let planned = fixture
         .state
         .run_write(async |write| {
@@ -185,6 +185,7 @@ async fn held_plan(fixture: &Fixture) -> Result<CreatedTask> {
                 write,
                 &fixture.agent,
                 SPACE,
+                parent.task_id.expose(),
                 title("Held planned assignment"),
             )
             .await

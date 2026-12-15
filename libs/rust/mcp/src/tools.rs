@@ -81,16 +81,16 @@ async fn create(
     let title = TaskTitle::try_from(arguments.string("title")?)
         .map_err(|error| ToolError::task_text("title", error))?;
     let space = arguments.id("space_id")?;
-    let planned = arguments.enabled("planned");
-    let operation = if planned {
+    let parent = arguments.optional_string("parent");
+    let operation = if parent.is_some() {
         WriteOperation::CreateTask
     } else {
         WriteOperation::StartTask
     };
     let call = arguments.write_call(caller, operation, CallTarget::Space(&space));
     let written = write_once(state, call, async |write| {
-        let task = if planned {
-            plan_task(write, caller, &space, title).await?
+        let task = if let Some(parent) = parent.as_deref() {
+            plan_task(write, caller, &space, parent, title).await?
         } else {
             create_task(write, caller, &space, title).await?
         };
@@ -105,6 +105,7 @@ async fn create(
             let read = read_task_by_id(state, caller, &encode_task_id(id), None).await?;
             CreatedTask {
                 removed: Vec::new(),
+                parent: read.task.parent,
                 task_title: read.task.title,
                 key: read.task.key,
                 task_id: read.task.task_id,

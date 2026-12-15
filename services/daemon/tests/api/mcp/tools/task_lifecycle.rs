@@ -24,6 +24,7 @@ async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
         )
         .await;
         assert_eq!(changed["state_reason"], "Awaiting an answer");
+        assert_eq!(call_error(&server, &agent, "create_task", json!({"space_id":server.space_id(),"title":"Refused plan","parent":task["task_id"]})).await["code"], "task.state_invalid");
         changed = transition(&server, &agent, &task, "working", None).await;
         assert!(changed["state_reason"].is_null());
         let reason = (final_state != "done").then_some("Work stopped");
@@ -136,18 +137,10 @@ async fn claim_task_moves_planned_task_and_refuses_other_holders() {
     let bob = login(&server, "bob").await;
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
     let other = authorize_for(&server, &bob, "Bob worker").await;
-    let response = request(
-        &server,
-        &person,
-        Method::POST,
-        &tasks_path(),
-        json!({"title":"Queued by a person","planned":true}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let task = response.json::<Value>().await.unwrap();
-    let before = tasks::read(&server, &person, &task_key(1)).await;
-    assert_attribution(&before, "alice", None);
+    let parent = tasks::create(&server, &agent, SPACE, "Planning work").await;
+    let task = tasks::plan(&server, &agent, &parent, "Queued by an agent").await;
+    let before = tasks::read(&server, &person, &task_key(2)).await;
+    assert_attribution(&before, "alice", Some("Research agent"));
     assert_eq!(before["state_changed_at"], before["created_at"]);
     assert_eq!(before["state"], "planned");
     assert_eq!(before["planner"], "alice");
@@ -162,7 +155,7 @@ async fn claim_task_moves_planned_task_and_refuses_other_holders() {
     let refused = refused_hold(&server, &agent, &task, "claim_task").await;
     assert_eq!(refused["code"], "task.held");
     assert!(refused["detail"].as_str().unwrap().contains("Bob worker"));
-    let after = tasks::read(&server, &person, &task_key(1)).await;
+    let after = tasks::read(&server, &person, &task_key(2)).await;
     assert_eq!(after["holder"], "Bob worker");
     assert_eq!(after["planner"], "alice");
     assert_eq!(hold(&server, &other, &task, "claim_task").await, claimed);
@@ -173,16 +166,7 @@ async fn claim_task_moves_planned_task_and_refuses_other_holders() {
 async fn claim_task_refuses_takeover_and_holder_completes_upload() {
     let (server, person, agent) = tasks::setup().await;
     let peer = authorize_for(&server, &person, "Continuing agent").await;
-    let task = call(
-        &server,
-        &agent,
-        "create_task",
-        json!({"space_id":server.space_id(),"title":"Agent's queue","planned":true}),
-    )
-    .await;
-    let planned = tasks::read(&server, &person, &task_key(1)).await;
-    assert_eq!(planned["planner_agent_name"], "Research agent");
-    hold(&server, &agent, &task, "claim_task").await;
+    let task = tasks::create(&server, &agent, SPACE, "Held work").await;
     assert_non_holder_refusals(&server, &peer, &task).await;
     let file = call(
         &server,
@@ -327,11 +311,12 @@ async fn claim_task_refuses_viewer_and_person_cancels_planned_task() {
     let bob = login(&server, "bob").await;
     tasks::space_member(&server, &person, Method::POST, "viewer").await;
     let viewer = authorize_for(&server, &bob, "Viewer agent").await;
+    let parent = tasks::create(&server, &agent, SPACE, "Planning work").await;
     let task = call(
         &server,
         &agent,
         "create_task",
-        json!({"space_id":server.space_id(),"title":"Planned work","planned":true}),
+        json!({"space_id":server.space_id(),"title":"Planned work","parent":parent["task_id"]}),
     )
     .await;
     assert_eq!(
@@ -348,7 +333,7 @@ async fn claim_task_refuses_viewer_and_person_cancels_planned_task() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let after = tasks::read(&server, &person, &task_key(1)).await;
+    let after = tasks::read(&server, &person, &task_key(2)).await;
     assert_eq!(after["state"], "canceled");
     assert_eq!(after["state_reason"], "No longer needed");
     assert!(after["holder"].is_null());
@@ -517,11 +502,12 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
         json!({"store_id":store["id"],"sent":8}),
     )
     .await;
+    let parent = task;
     let planned = call(
         server,
         agent,
         "create_task",
-        json!({"space_id":server.space_id(),"title":"Claimable session work","planned":true}),
+        json!({"space_id":server.space_id(),"title":"Claimable session work","parent":parent["task_id"]}),
     )
     .await;
     let pending = call(server, agent, "create_request", json!({"task_id":task["task_id"],"action":"create","path":format!("session-{}",task["key"].as_str().unwrap()),"summary":"Session question","content":"Pending session decision"})).await;

@@ -12,10 +12,13 @@ use super::helpers::{Fixture, Gates, Pause, SPACE, next_pid, target, with_postgr
 async fn claim_task_allows_exactly_one_concurrent_claim_of_planned_task() {
     with_postgres(async |fixture| {
         fixture.space().await;
+        let parent = fixture.task("Planning work").await;
         let title = "Queued work".to_owned().try_into().unwrap();
         let planned = fixture
             .state
-            .run_write(async |write| plan_task(write, &fixture.person, SPACE, title).await)
+            .run_write(async |write| {
+                plan_task(write, &fixture.agent, SPACE, parent.task_id.expose(), title).await
+            })
             .await
             .unwrap();
         let other = fixture.agent_named(&fixture.agent, "other worker").await;

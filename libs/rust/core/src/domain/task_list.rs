@@ -9,7 +9,9 @@ use uuid::Uuid;
 
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::stored::{require_stored_id, valid_wire_time, wire_time};
-use super::tasks::{filter_person_id, listing_filter, listing_space, named_task, names_for};
+use super::tasks::{
+    filter_person_id, listing_filter, listing_space, named_task, names_for, parents_for,
+};
 use super::time::now_millis;
 use super::{DONE_WINDOW_MS, Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
 use crate::entity::space_task as task;
@@ -131,10 +133,11 @@ pub(super) async fn summaries(
     records: Vec<task::Model>,
     now: i64,
 ) -> Result<Vec<TaskSummary>, TaskError> {
+    let parents = parents_for(handle, &records).await?;
     let names = names_for(&caller.tenant_id, handle, &records, empty()).await?;
     Ok(records
         .into_iter()
-        .map(|record| named_task(record, &names, Some(now)).map(TaskSummary::from))
+        .map(|record| named_task(record, &names, Some(now), &parents).map(TaskSummary::from))
         .collect::<Result<_, _>>()?)
 }
 

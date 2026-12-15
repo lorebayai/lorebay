@@ -8,6 +8,16 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- **Breaking:** Only agents create tasks. On MCP `create_task` and Web API
+  task creation, omit `parent` to start work, or supply a Working task the
+  agent holds in the same space to plan a child. The `planned` input and CLI
+  `task plan` command are removed. A person's create returns `task.agent_only`.
+- **Breaking (Library):** `plan_task` requires a parent task ID. Task creation
+  and reads expose `parent` as its task ID and key, or null. Deleting a parent
+  detaches its children without changing their states.
+- **Breaking (schema):** The task create migration adds nullable `parent_id`
+  with a scoped self-reference. Recreate existing development databases.
+
 - People list a space's Knowledge Rules through Core, the Web API and
   `lorebay knowledge rules`, with each Rule's share and whole-space usage.
   The list pages in path order and refuses agents.

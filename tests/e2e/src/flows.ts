@@ -204,6 +204,7 @@ export async function joinSpace(
 
 /** The task fields journeys read, as MCP prints them. */
 export interface TaskRecord {
+  readonly parent: { readonly task_id: string; readonly key: string } | null;
   readonly task_id: string;
   readonly key: string;
   readonly title: string;

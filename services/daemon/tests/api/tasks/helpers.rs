@@ -44,6 +44,19 @@ pub async fn create(server: &Server, tokens: &Value, space: &str, title: &str) -
     response.json::<Value>().await.unwrap()
 }
 
+pub async fn plan(server: &Server, tokens: &Value, parent: &Value, title: &str) -> Value {
+    let response = request(
+        server,
+        tokens,
+        Method::POST,
+        &tasks_path(),
+        json!({"title":title,"parent":parent["task_id"]}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json().await.unwrap()
+}
+
 pub async fn checkpoint_request(
     server: &Server,
     tokens: &Value,

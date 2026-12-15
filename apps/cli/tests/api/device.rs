@@ -314,7 +314,6 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["task", "--help"],
     &["task", "cancel", "--help"],
     &["task", "list", "--help"],
-    &["task", "plan", "--help"],
     &["task", "outline", "--help"],
     &["task", "show", "--help"],
     &["person", "--help"],

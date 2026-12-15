@@ -69,6 +69,7 @@ pub(super) enum TaskAction {
     CompleteAgentFile,
     Delete,
     DeleteAgentFile,
+    PlanChild,
     RegisterAgentFile,
     SubmitPersonRequest,
 }
@@ -241,7 +242,7 @@ fn check_party(
     if role == SpaceRole::Viewer {
         return Err(TaskAccessError::PermissionRequired);
     }
-    if action == TaskAction::Claim {
+    if matches!(action, TaskAction::Claim | TaskAction::PlanChild) {
         return Ok(());
     }
     if caller.is_agent()
@@ -268,6 +269,9 @@ fn check_task_state(
     action: TaskAction,
 ) -> Result<(), TaskAccessError> {
     let held = matches!(task.state.as_str(), "working" | "waiting");
+    if action == TaskAction::PlanChild && task.state != "working" {
+        return Err(TaskAccessError::StateInvalid(task.state.clone()));
+    }
     if action == TaskAction::Claim && held && task.holder != caller.agent_id() {
         let holder = task.holder.map(|id| id.to_string()).unwrap_or_default();
         return Err(if Some(task.person_id) == stored_id(caller.person_id()) {
@@ -298,7 +302,10 @@ fn check_task_state(
 fn needs_holder(caller: &Caller, action: TaskAction) -> bool {
     matches!(
         action,
-        TaskAction::AppendCheckpoint | TaskAction::Change | TaskAction::RegisterAgentFile
+        TaskAction::AppendCheckpoint
+            | TaskAction::Change
+            | TaskAction::PlanChild
+            | TaskAction::RegisterAgentFile
     ) || (matches!(action, TaskAction::Cancel | TaskAction::SubmitPersonRequest)
         && caller.is_agent())
 }

@@ -58,9 +58,10 @@ is one sentence naming what the person wants done, not how; change it with
 `update_task` when the scope changes. A subagent is not a separate session: it
 creates no task, and you write its work into checkpoints.
 
-Create the task started, as `working`, so you hold it. Use `planned=true` only
-when the person asks to queue work for later or another agent. A planned task is
-not yours until you claim it.
+Create the task started, as `working`, so you hold it. When the person asks
+to queue work for later or another agent, pass your held Working task's ID as
+`parent` to `create_task`. This plans a child in the same space. Never queue
+work for a person. A planned child is not yours until you claim it.
 
 Every session has a task, even one that only answers questions, except when:
 

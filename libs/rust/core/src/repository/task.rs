@@ -373,6 +373,11 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::ParentId, Expr::value(Option::<Uuid>::None))
+            .filter(Column::ParentId.eq(id))
+            .exec(self.connection)
+            .await?;
         Entity::delete_by_id(id).exec(self.connection).await?;
         Ok(())
     }

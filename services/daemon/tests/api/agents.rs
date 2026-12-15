@@ -2722,29 +2722,12 @@ async fn assert_rename_prompt_and_join(
 }
 
 async fn assert_prompt_task_flows(server: &Server, cli: &Value, agent_tok: &Value, agent_id: &str) {
-    let planned = call_version(
-        server,
-        agent_tok,
-        "create_task",
-        json!({"space_id": space_id_of(server, cli, "space-a").await, "title": "Planned release", "planned": true}),
-        "2025-11-25",
-    )
-    .await;
-    let planned_id = planned["task_id"].as_str().unwrap();
-    let planned_key = planned["key"].as_str().unwrap();
     assert_no_task_prompts(server, cli, agent_id).await;
+    let task = tasks::create(server, agent_tok, "space-a", "Prompt work").await;
+    let key = task["key"].as_str().unwrap();
+    assert_live_prompts(server, cli, agent_id, key).await;
 
-    call_version(
-        server,
-        agent_tok,
-        "claim_task",
-        json!({"task_id": planned_id}),
-        "2025-11-25",
-    )
-    .await;
-    assert_live_prompts(server, cli, agent_id, planned_key).await;
-
-    finish_task_state(server, agent_tok, "space-a", &planned, ("done", None)).await;
+    finish_task_state(server, agent_tok, "space-a", &task, ("done", None)).await;
     let follow_done: Value = prompt_request(server, cli, agent_id, "?kind=follow_up")
         .await
         .json()
@@ -2752,9 +2735,9 @@ async fn assert_prompt_task_flows(server: &Server, cli: &Value, agent_tok: &Valu
         .unwrap();
     assert_eq!(
         follow_done["prompt"],
-        format!("Follow up on {planned_key} in Space A from its recorded result and checkpoints.")
+        format!("Follow up on {key} in Space A from its recorded result and checkpoints.")
     );
-    assert_waiting_vs_ended_prompts(server, cli, agent_tok, agent_id, &planned).await;
+    assert_waiting_vs_ended_prompts(server, cli, agent_tok, agent_id, &task).await;
     assert_retry_and_failed_follow_up(server, cli, agent_tok, agent_id).await;
 }
 
@@ -3302,18 +3285,6 @@ async fn assert_prompt_query_validation(server: &Server, cli: &Value, agent_id: 
     }
 }
 
-async fn space_id_of(server: &Server, person: &Value, slug: &str) -> String {
-    list_page(server, person, &namespace_path("/spaces"), &[]).await["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|space| space["slug"] == slug)
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -3442,15 +3413,15 @@ async fn agent_write_limit_shares_across_sign_ins_and_channels() {
     .await;
     let other = authorize_for(&server, &person, "Other agent").await;
     tasks::create(&server, &other, "team", "Other task").await;
-    let planned = request(
+    let written = request(
         &server,
         &person,
         Method::POST,
-        &format!("{}/tasks", namespace_space_path("team")),
-        json!({"title":"Person task","planned":true}),
+        &format!("{}/knowledge", namespace_space_path("team")),
+        json!({"path":"Person note","summary":"Note","content":"Person work"}),
     )
     .await;
-    assert_eq!(planned.status(), StatusCode::CREATED);
+    assert_eq!(written.status(), StatusCode::CREATED);
     let list = list_page(
         &server,
         &first,
@@ -3458,7 +3429,7 @@ async fn agent_write_limit_shares_across_sign_ins_and_channels() {
         &[],
     )
     .await;
-    assert_eq!(list["items"].as_array().unwrap().len(), 3);
+    assert_eq!(list["items"].as_array().unwrap().len(), 2);
     server
         .expire_oauth_credential("rate_limit", "expires_at")
         .await;

@@ -99,7 +99,16 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
     cliRecord(await members.cli.run("space", "show", space.slug));
     cliRefusal(await propose("proposal.md"));
     cliRefusal(await createEntry("notes.md"));
-    // TODO(#656): Exercise agent-only task creation once people cannot plan tasks.
+    cliRefusal(
+      await members.cli.run(
+        "task",
+        "plan",
+        "--space",
+        space.slug,
+        "--title",
+        "Removed command",
+      ),
+    );
     toolRefusal(
       await toolWrite(reviewer, "create_task", {
         space_id: space.id,

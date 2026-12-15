@@ -27,10 +27,10 @@ async fn create_task_names_invalid_body_fields() {
             "`title` must be a string.",
         ),
         (
-            json!({"title":"Valid", "planned":"private-sentinel"}),
-            "planned",
+            json!({"title":"Valid", "parent":false}),
+            "parent",
             "invalid",
-            "`planned` must be a boolean.",
+            "`parent` must be a string.",
         ),
         (
             json!({"title":"Valid", "unknown":"private-sentinel"}),
@@ -62,8 +62,8 @@ async fn create_task_names_invalid_body_fields() {
     assert_eq!(
         error["errors"],
         json!([
+            {"field":"planned", "code":"invalid", "detail":"Unknown argument `planned`."},
             {"field":"unknown", "code":"invalid", "detail":"Unknown argument `unknown`."},
-            {"field":"planned", "code":"invalid", "detail":"`planned` must be a boolean."},
             {"field":"space_id", "code":"required", "detail":"`space_id` is required."},
             {"field":"title", "code":"required", "detail":"`title` is required."}
         ])

@@ -14,7 +14,8 @@ const KEY: &str = "0f3b1c52-7a44-4d19-9d3e-2f6a0c1b8e01";
 #[tokio::test]
 async fn write_tools_answer_first_outcome_when_call_is_resent() {
     let (server, person, agent) = tasks::setup().await;
-    let arguments = json!({"space_id":server.space_id(), "title":"password=secret12", "planned":true, "idempotency_key":KEY});
+    let parent = tasks::create(&server, &agent, tasks::SPACE, "Planning work").await;
+    let arguments = json!({"space_id":server.space_id(), "title":"password=secret12", "parent":parent["task_id"], "idempotency_key":KEY});
     let mut missing_space = arguments.clone();
     missing_space["space_id"] = json!(Uuid::now_v7());
     assert_eq!(
@@ -62,9 +63,9 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     )
     .await;
     assert_eq!(revised["proposals"][0]["revision"], 2);
-    for tool in ["list_tasks", "list_requests"] {
+    for (tool, count) in [("list_tasks", 2), ("list_requests", 1)] {
         let page = call(&server, &agent, tool, json!({"space_id":server.space_id()})).await;
-        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"].as_array().unwrap().len(), count);
     }
     assert_withdraw_replay(&server, &agent, &request).await;
     let outline = tasks::outline(&server, &person, task["key"].as_str().unwrap()).await;
@@ -92,9 +93,9 @@ async fn write_tools_write_nothing_when_key_is_refused() {
     let mut default_spelled_out = arguments.clone();
     default_spelled_out["planned"] = json!(false);
     assert_eq!(
-        call(&server, &agent, "create_task", default_spelled_out).await,
-        task,
-        "a default spelled out is the same call"
+        call_error(&server, &agent, "create_task", default_spelled_out).await["code"],
+        "validation.failed",
+        "the removed selector is rejected"
     );
     let mut other_title = arguments.clone();
     other_title["title"] = json!("Second");
@@ -247,15 +248,28 @@ async fn resend(server: &Server, agent: &Value, tool: &str, mut arguments: Value
     }
     let mut first = output["structuredContent"].clone();
     if tool == "create_task" {
+        call(
+            server,
+            agent,
+            "update_task",
+            json!({"task_id":arguments["parent"],"state":"done"}),
+        )
+        .await;
+        let mut fresh = arguments.clone();
+        fresh.as_object_mut().unwrap().remove("idempotency_key");
+        assert_eq!(
+            call_error(server, agent, tool, fresh).await["code"],
+            "task.state_invalid"
+        );
         assert_eq!(first["task_title"], "password=[secret removed by Lorebay]");
         assert_eq!(
             first["removed"],
-            json!(["1 secret removed from T-1's title; rotate it."])
+            json!(["1 secret removed from T-2's title; rotate it."])
         );
     } else if tool == "add_checkpoint" {
         assert_eq!(
             first["removed"],
-            json!(["2 secrets removed from T-1's checkpoint; rotate them."])
+            json!(["2 secrets removed from T-2's checkpoint; rotate them."])
         );
         assert_eq!(
             first["checkpoint"]["headline"],

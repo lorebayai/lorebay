@@ -18,16 +18,19 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
     let mut planned = Vec::new();
     let mut owned = Vec::new();
     for party in [&agent, &other] {
+        let mut parent = Value::Null;
         for state in [
-            "planned", "working", "waiting", "done", "failed", "canceled",
+            "working", "planned", "waiting", "done", "failed", "canceled",
         ] {
-            let task = call(
-                &server,
-                party,
-                "create_task",
-                json!({"space_id":server.space_id(),"title":format!("Work as {state}"),"planned":state == "planned"}),
-            )
-            .await;
+            let mut arguments =
+                json!({"space_id":server.space_id(),"title":format!("Work as {state}")});
+            if state == "planned" {
+                arguments["parent"] = parent.clone();
+            }
+            let task = call(&server, party, "create_task", arguments).await;
+            if state == "working" {
+                parent = task["task_id"].clone();
+            }
             let mut changes = json!({"task_id":task["task_id"],"state":state});
             if matches!(state, "waiting" | "failed" | "canceled") {
                 changes["state_reason"] = json!("Work needs an answer or stops");
