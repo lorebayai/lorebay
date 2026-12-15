@@ -3,6 +3,8 @@
 `lorebay-http` exports HTTP serving, readiness probes and Web API contracts.
 Its Web API contract layer provides Hosts with list pages, problem responses,
 route limits, listener layers, and full and public OpenAPI documents.
+`filter_openapi` selects operations by path and method, repairs local references,
+and drops unreachable components; `public_openapi` selects Public operations.
 `without_exit_codes`, or `omit_exit_codes` on one method, leaves `exit_code`
 out of the problems of routes only the web calls. Hosts
 use `idempotency_layer` to read idempotency headers

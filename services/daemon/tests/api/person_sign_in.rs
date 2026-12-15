@@ -1180,9 +1180,20 @@ async fn assert_refresh_openapi(server: &Server) {
     assert_eq!(internal.status(), StatusCode::OK);
     let internal: Value = internal.json().await.unwrap();
     assert!(internal["paths"]["/v1/me/sessions/refresh"]["post"].is_object());
+    let repeated: Value = server
+        .internal(Method::GET, "/v1/openapi.json", "127.0.0.1")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(repeated["paths"].get("/v1/me/sessions/refresh").is_none());
+    assert!(internal["paths"]["/v1/sign-in"]["delete"].is_object());
     let public = server.get("/api/v1/openapi.json").await;
     assert_eq!(public.status(), StatusCode::OK);
     let public: Value = public.json().await.unwrap();
+    assert_eq!(public, repeated);
     assert!(public["paths"].get("/v1/me/sessions/refresh").is_none());
     for document in [&internal, &public] {
         assert!(document["paths"].get(REMOVED_REFRESH_PATH).is_none());

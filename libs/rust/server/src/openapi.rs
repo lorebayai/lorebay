@@ -1,12 +1,62 @@
-use std::sync::LazyLock;
+use std::fmt::{Debug, Formatter, Result as FormatResult};
 
-use lorebay_http::public_openapi;
+use axum::http::Method;
+use axum::routing::MethodRouter;
+use lorebay_http::{INTERNAL_EXTENSION, filter_openapi, openapi_route};
+use lorebay_problem::ProblemDocument;
+use lorebay_types::{Released, Surface};
+use serde_json::Value;
+use typed_builder::TypedBuilder;
+use utoipa::OpenApi as DeriveOpenApi;
+use utoipa::openapi::path::Operation;
 use utoipa::openapi::{InfoBuilder, OpenApi, Server};
 
-static FULL: LazyLock<OpenApi> = LazyLock::new(|| {
+use crate::{HostRoute, Listener, ServerError};
+
+#[derive(Clone, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct Documents {
+    pub full: OpenApi,
+    pub public: OpenApi,
+}
+
+impl Debug for Documents {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FormatResult {
+        formatter.debug_struct("Documents").finish_non_exhaustive()
+    }
+}
+
+#[derive(DeriveOpenApi)]
+#[openapi(paths(crate::discovery::get_discovery, reference))]
+struct ServerDocument;
+
+pub(crate) fn check_openapi(
+    routes: &[HostRoute],
+    document: Option<&OpenApi>,
+) -> Result<(), ServerError> {
+    if let Some(document) = document {
+        for path in document.paths.paths.keys() {
+            if host_route(routes, path).is_none() {
+                return Err(ServerError::UnregisteredOpenApiPath { path: path.clone() });
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn documents(
+    released: &Released,
+    routes: &[HostRoute],
+    host: Option<&OpenApi>,
+) -> Documents {
     let mut document = lorebay_web_api::openapi();
     document.merge(lorebay_auth::openapi());
     document.merge(lorebay_audit::openapi());
+    document.merge(lorebay_notifications::openapi());
+    document.merge(ServerDocument::openapi());
+    if let Some(host) = host {
+        document.merge(host.clone());
+    }
     document.info = InfoBuilder::new()
         .title(env!("CARGO_PKG_NAME"))
         .version(env!("CARGO_PKG_VERSION"))
@@ -15,21 +65,81 @@ static FULL: LazyLock<OpenApi> = LazyLock::new(|| {
              For the operations in this document, 401 responses send `WWW-Authenticate: Bearer` and 503 responses send `Retry-After`. Write requests accept optional `Idempotency-Key` (a UUIDv7) and `Idempotency-Item` (a decimal index from 0 to 2147483647). Every write route with a verified caller claims the key and replays its committed outcome after checking current access. Writes without a verified caller check key format alone.",
         ))
         .build();
-    document
-});
-
-static PUBLIC: LazyLock<OpenApi> = LazyLock::new(|| {
-    let mut document = public_openapi(&FULL);
-    document.servers = Some(vec![Server::new("..")]);
-    document
-});
-
-/// Every route the crates document, named for this server build.
-pub(crate) fn full() -> OpenApi {
-    FULL.clone()
+    let full = filter_openapi(&document, |path, method, _| {
+        path.is_none_or(|path| match host_route(routes, path) {
+            Some(route) => host_released(route, path, method, released),
+            None => core_surfaces(path, method)
+                .iter()
+                .all(|surface| released.contains(Surface(surface))),
+        })
+    });
+    let mut public = filter_openapi(&full, |path, _, operation| {
+        !internal(operation)
+            && path.is_none_or(|path| {
+                path.starts_with("/v1/")
+                    && host_route(routes, path)
+                        .is_none_or(|route| route.listener == Listener::Public)
+            })
+    });
+    public.servers = Some(vec![Server::new("..")]);
+    Documents { full, public }
 }
 
-/// The public routes and the schemas their document references.
-pub(crate) fn public() -> OpenApi {
-    PUBLIC.clone()
+#[utoipa::path(get, path = "/v1/openapi.json", operation_id = "get_openapi", security(()), responses(
+    (status = 200, description = "The Public listener's versioned API reference", body = Object),
+    (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json")
+))]
+pub(crate) fn reference<S: Clone + Send + Sync + 'static>(document: OpenApi) -> MethodRouter<S> {
+    openapi_route(document)
+}
+
+fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
+    match path {
+        "/v1/discovery" => &[],
+        "/v1/openapi.json" => &["api_reference"],
+        "/v1/me/profile" => &["web_api", "profile"],
+        "/v1/me/sessions"
+        | "/v1/me/sessions/refresh"
+        | "/v1/me/setup-links/by-code"
+        | "/v1/me/username/accept" => &["sign_in"],
+        "/v1/me/device-requests/{user_code}" => &["cli_sign_in"],
+        "/v1/me/sign-in-requests/authorize"
+        | "/v1/me/sign-in-requests/{request}"
+        | "/v1/namespaces/{namespace}/links/{token}" => &["oauth"],
+        "/v1/namespaces/{namespace}/sign-ins" if method == "post" => &["oauth"],
+        "/v1/namespaces/{namespace}/audit-events" => &["web_api", "audit_log"],
+        "/v1/namespaces/{namespace}/inbox/counts" => &["web_api", "inbox"],
+        _ => &["web_api"],
+    }
+}
+
+fn host_route<'a>(routes: &'a [HostRoute], path: &str) -> Option<&'a HostRoute> {
+    routes.iter().find(|route| {
+        path == route.path
+            || path
+                .strip_prefix(route.path)
+                .is_some_and(|tail| tail.starts_with('/'))
+    })
+}
+
+fn host_released(route: &HostRoute, path: &str, method: &str, released: &Released) -> bool {
+    route
+        .surface
+        .is_none_or(|surface| released.contains(surface))
+        && route.method_surfaces.iter().all(|gate| {
+            let matches = path
+                .strip_prefix(route.path)
+                .is_some_and(|tail| tail.trim_matches('/') == gate.path.trim_matches('/'))
+                && (gate.method.as_str().eq_ignore_ascii_case(method)
+                    || (gate.method == Method::GET && method == "head"));
+            !matches || released.contains(gate.surface)
+        })
+}
+
+fn internal(operation: &Operation) -> bool {
+    operation
+        .extensions
+        .as_ref()
+        .and_then(|extensions| extensions.get(INTERNAL_EXTENSION))
+        == Some(&Value::Bool(true))
 }

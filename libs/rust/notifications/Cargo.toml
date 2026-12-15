@@ -24,6 +24,7 @@ lorebay-core.workspace = true
 lorebay-database.workspace = true
 lorebay-http.workspace = true
 lorebay-jobs.workspace = true
+lorebay-problem.workspace = true
 lorebay-storage.workspace = true
 lorebay-types.workspace = true
 opentelemetry.workspace = true
@@ -36,6 +37,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing.workspace = true
 typed-builder.workspace = true
+utoipa.workspace = true
 url = { workspace = true, features = ["serde"] }
 uuid = { workspace = true, features = ["serde", "v7"] }
 

@@ -13,9 +13,7 @@ returning the Public router without binding listeners. Both entry points insert 
 `server_setting` defaults: unlimited quotas, everyone as creators and admins as
 ownerless takers; existing values and timestamps survive restarts. It adds
 health, readiness, discovery, OpenAPI and problem fallback routes. With
-`org.bootstrap` on, it creates or renames the org at start, with or
-without a users file. Org changes
-commit through Core's `finish_write` with their full records; an unchanged org
+`org.bootstrap` on, it creates or renames the org at start, with or without a users file. Org changes commit through Core's `finish_write` with their full records; an unchanged org
 forwards an empty batch. A `users_file` requires `users_file_accounts` (and no
 custom `account_store`) to provision and sync. `FileStreams` seal content;
 `jobs` uses configured leases and opened parts. `initialize` binds host adapters
@@ -23,6 +21,9 @@ before serving. `mcp_server_name` sets the MCP name (default `Lorebay`).
 
 `run()` parses `serve` or `allowlist add|remove <address>`; `build()` does not.
 Hosts pass `.command(ServerCommand)`; `try_parse_from` returns clap errors.
+`.openapi(document)` registers full logical Host paths under its route prefixes;
+documents omit disabled operations and unused schemas. Both `/v1/openapi.json`
+URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal routes.
 `.server_words(ServerWords)` overrides or suppresses Core's words at each
 `ServerWordPlace`, such as the Inbox tail; missing entries use Core's words.
 
@@ -84,8 +85,7 @@ segments and overlaps (except root web) before directory or database effects.
 or the environment; other values refuse loading with the full key.
 
 `.release(&[Surface("host_surface")])` adds host surfaces, on by default.
-Core defaults remain fixed; config overrides apply to both tables.
-Routes and jobs read `lorebay_types::Released` from state or `Parts`.
+Core defaults remain fixed; config overrides apply to both tables. Routes and jobs read `lorebay_types::Released` from state or `Parts`.
 
 `HostRoute.listener` selects `Public` or `Internal`; unsigned Public `/v1/` entries also
 answer on Internal. Namespaced paths use `/v1/namespaces/{namespace}/<prefix>` off reserved

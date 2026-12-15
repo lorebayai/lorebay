@@ -927,6 +927,17 @@ that depends on a crate under `libs/rust/` can observe.
   adds `end_detail` and the scan refusal codes. `SpaceFileSummary.kind`
   classifies env files as code, TSV as CSV, and flat ODF files as their
   Office kinds.
+- **Breaking:** `lorebay-http` projects OpenAPI documents with
+  `filter_openapi`, removing unreachable reusable components and schemas.
+  `public_openapi` applies the same reference-preserving projection.
+- **Breaking:** `lorebay-server::ServerError` adds
+  `UnregisteredOpenApiPath { path }` for a Host document outside its registered
+  route prefixes, refused before listeners or storage open.
+- `ServerBuilder::openapi` registers a Host document. Server documents include
+  Inbox counts, discovery and the public-reference endpoint, omit
+  operations behind disabled surfaces and retain schemas used by other operations.
+  Both `/v1/openapi.json` URLs describe the Public versioned API alone.
+
 - **Breaking:** `lorebay-problem` exports `PreviewItem` with `Line(String)`
   and `Record(BTreeMap<String, serde_json::Value>)` variants. `Problem` and
   `ProblemDocument` gain `preview: Option<Vec<PreviewItem>>` for ordered

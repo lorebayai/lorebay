@@ -229,6 +229,27 @@ async fn host_route_outside_reserved_roots_fails_startup_with_its_path() {
         matches!(error.downcast_ref::<ServerError>(), Some(ServerError::HostRouteOutsideReservedRoots { path }) if path == "/team")
     );
     assert!(error.to_string().contains("/team"));
+    for run in [false, true] {
+        let mut config = fixture.config.clone();
+        config.data_directory = fixture.directory.path().join("unregistered-document");
+        let document = serde_json::from_value(
+            json!({"openapi":"3.1.0","info":{"title":"Host","version":"1"},
+            "paths":{"/v1/unknown":{"get":{"responses":{"200":{"description":"unknown"}}}}}}),
+        )
+        .unwrap();
+        let builder = Server::builder(config.clone())
+            .openapi(document)
+            .command(ServerCommand::Serve);
+        let error = if run {
+            builder.run().await.unwrap_err()
+        } else {
+            builder.build().await.unwrap_err()
+        };
+        assert!(
+            matches!(error.downcast_ref::<ServerError>(),Some(ServerError::UnregisteredOpenApiPath{path}) if path == "/v1/unknown")
+        );
+        assert!(!config.data_directory.exists());
+    }
     fixture.close().await;
 }
 

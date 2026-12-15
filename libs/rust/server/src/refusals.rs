@@ -47,6 +47,8 @@ pub enum ServerError {
     NotificationType(#[from] TypeRegistryError),
     #[error("overlapping host routes {first} and {second}")]
     OverlappingRoutes { first: String, second: String },
+    #[error("OpenAPI path {path} has no registered host route")]
+    UnregisteredOpenApiPath { path: String },
 }
 
 pub(crate) fn check_routes(routes: &[HostRoute]) -> Result<(), ServerError> {

@@ -420,7 +420,7 @@ async fn assert_openapi(address: SocketAddr) {
         document["components"]["schemas"]["NamespaceRole"]["enum"],
         json!(["admin", "member"])
     );
-    assert_problem_openapi(&document);
+    assert_server_openapi(&document);
     assert_list_openapi(&document);
     assert_device_openapi(&document);
     assert_join_prompt_openapi(&document);
@@ -904,6 +904,13 @@ fn assert_device_openapi(document: &Value) {
                 .contains(&json!(field))
         );
     }
+}
+
+fn assert_server_openapi(document: &Value) {
+    for path in ["/v1/discovery", "/v1/openapi.json"] {
+        assert!(document["paths"][path]["get"].is_object());
+    }
+    assert_problem_openapi(document);
 }
 
 fn assert_problem_openapi(document: &Value) {

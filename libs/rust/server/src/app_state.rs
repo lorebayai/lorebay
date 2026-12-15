@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use anyhow::{Context, Result};
 use axum::body::Bytes;
 use axum::extract::FromRef;
@@ -8,6 +10,7 @@ use lorebay_notifications::NotificationsState;
 use lorebay_types::{Bases, Parts, Released};
 
 use crate::ServerConfig;
+use crate::openapi::Documents;
 use crate::web_api_state::WebApiParts;
 use crate::web_proxy::WebProxy;
 
@@ -15,6 +18,7 @@ use crate::web_proxy::WebProxy;
 #[derive(Clone, Debug)]
 pub struct AppState {
     pub(crate) bases: Bases,
+    pub(crate) documents: Arc<Documents>,
     pub(crate) web_api: WebApiParts,
     pub(crate) web_proxy: Option<WebProxy>,
     auth: AuthState,
@@ -28,6 +32,9 @@ pub struct AppState {
 impl AppState {
     pub(crate) fn new(parts: &Parts, config: &ServerConfig) -> Result<Self> {
         Ok(Self {
+            documents: parts
+                .get::<Arc<Documents>>()
+                .context("missing OpenAPI documents")?,
             discovery: parts.get::<Bytes>().context("missing discovery")?,
             bases: parts.get::<Bases>().context("missing Bases")?,
             web_api: WebApiParts::new(parts)?,

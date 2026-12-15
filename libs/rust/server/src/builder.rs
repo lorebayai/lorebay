@@ -47,6 +47,7 @@ use tokio::time::{sleep, timeout};
 use tracing::instrument::WithSubscriber;
 use tracing_subscriber::layer::{Layer, SubscriberExt};
 use tracing_subscriber::{EnvFilter, fmt, registry};
+use utoipa::openapi::OpenApi;
 
 use crate::agent_tools;
 use crate::bases::resolve as resolve_bases;
@@ -55,6 +56,7 @@ use crate::data_directory::create_data_directory;
 use crate::jobs::oss_jobs;
 use crate::library::{library_settings, library_state};
 use crate::listeners::Listeners;
+use crate::openapi;
 use crate::refusals::{check_problem_codes, check_public_routes, check_routes, check_server_jobs};
 use crate::release_gates::released;
 use crate::router::Routers;
@@ -85,6 +87,7 @@ pub struct ServerBuilder {
     problem_codes: Vec<ErrorCode>,
     purge_functions: Vec<Arc<dyn PurgeFunction>>,
     routes: Vec<HostRoute>,
+    openapi: Option<OpenApi>,
     surfaces: &'static [Surface],
 }
 
@@ -136,6 +139,7 @@ impl Server {
             problem_codes: Vec::new(),
             purge_functions: Vec::new(),
             routes: Vec::new(),
+            openapi: None,
             surfaces: &[],
         }
     }
@@ -263,6 +267,12 @@ impl ServerBuilder {
         self
     }
 
+    /// Adds the host's document, with full logical paths under its registered route prefixes.
+    pub fn openapi(mut self, document: OpenApi) -> Self {
+        self.openapi = Some(document);
+        self
+    }
+
     /// Adds the host's own routes beside the OSS crates' routes.
     pub fn routes(mut self, routes: Vec<HostRoute>) -> Self {
         self.routes = routes;
@@ -344,6 +354,7 @@ impl ServerBuilder {
     async fn run_server(self) -> Result<()> {
         self.config.validate()?;
         check_routes(&self.routes)?;
+        openapi::check_openapi(&self.routes, self.openapi.as_ref())?;
         check_public_routes(&self.routes, &resolve_bases(&self.config.bases)?)?;
         check_problem_codes(&self.problem_codes)?;
         let listeners = Listeners::bind(&self.config).await?;
@@ -388,6 +399,7 @@ impl ServerBuilder {
     async fn assemble(&mut self) -> Result<(Routers, Arc<AtomicBool>, DatabaseConnection)> {
         self.config.validate()?;
         check_routes(&self.routes)?;
+        openapi::check_openapi(&self.routes, self.openapi.as_ref())?;
         let bases = resolve_bases(&self.config.bases)?;
         check_public_routes(&self.routes, &bases)?;
         check_problem_codes(&self.problem_codes)?;
@@ -410,6 +422,11 @@ impl ServerBuilder {
         self.parts.insert(erasure);
         self.parts.insert(take(&mut self.mcp_tools));
         let (released, surfaces) = released(&self.config, self.surfaces);
+        self.parts.insert(Arc::new(openapi::documents(
+            &released,
+            &self.routes,
+            self.openapi.as_ref(),
+        )));
         self.parts.insert(released);
         if self.config.bases.web.is_none() {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");

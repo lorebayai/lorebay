@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use http::StatusCode;
 use http::header::CONTENT_TYPE;
+use lorebay_http::filter_openapi;
 use percent_encoding::percent_decode_str;
 use serde_json::{Map, Value, json};
 use utoipa::openapi::OpenApi;
@@ -129,6 +130,11 @@ async fn public_document_filters_reusable_path_items() {
 #[tokio::test]
 async fn public_document_preserves_operations_and_metadata_across_local_path_references() {
     let document = local_reference_document();
+    let gated = filter_openapi(&document, |path, method, _| {
+        path != Some("/v1/items/alias") && !(path == Some("/v1/mixed") && method == "get")
+    });
+    assert!(!gated.paths.paths.contains_key("/v1/items/alias"));
+    assert!(gated.paths.paths["/v1/mixed"].get.is_none());
     let original = serde_json::to_value(&document).expect("the fixture renders a full document");
     let router = openapi_router(document);
     let (full_status, full_headers, full) = call(router.clone(), request("/openapi.json")).await;
@@ -181,14 +187,8 @@ fn assert_referenced_schemas(full: &Value, public: &Value) {
     let full_schemas = &full["components"]["schemas"];
     assert_eq!(
         schemas.keys().map(String::as_str).collect::<HashSet<_>>(),
-        HashSet::from([
-            "ComponentField",
-            "Event",
-            "PublicRecord",
-            "RecursiveField",
-            "WebhookBody"
-        ]),
-        "readers need the schemas reached through public paths, repaired references, webhooks and components"
+        HashSet::from(["Event", "PublicRecord", "RecursiveField", "WebhookBody"]),
+        "readers need the schemas reached through public paths, repaired references and webhooks"
     );
     for (name, schema) in schemas {
         assert_eq!(
