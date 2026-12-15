@@ -1,22 +1,26 @@
-use std::fs::{self, ReadDir};
-use std::io::{self, ErrorKind};
+use std::ffi::{OsStr, OsString};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use anyhow::anyhow;
 use futures_util::{TryStreamExt, stream};
+use rustix::fs::{AtFlags, FileType, Stat, statat};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 use tokio_util::io::ReaderStream;
 use typed_builder::TypedBuilder;
 
-use super::{LocalBlobStore, io_error, missing_ok, upload_hash};
+use super::path::{entries, open_child, path_error};
+use super::{LocalBlobStore, io_error};
 use crate::scope::valid_path;
 use crate::{BlobObject, BlobPage, ByteStream, LIST_PAGE_LIMIT, StorageError};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct Listing<'a> {
-    base: &'a Path,
     prefix: &'a str,
     cursor: Option<&'a str>,
     limit: usize,
@@ -26,40 +30,13 @@ struct Listing<'a> {
 
 impl LocalBlobStore {
     pub(super) fn delete_object(&self, location: &str) -> Result<(), StorageError> {
-        let path = self.path_of(location)?;
+        self.unlink_location(location)?;
         let staging = format!("{}.writes/", self.root.prefix());
         if location.starts_with(&staging) {
-            match fs::remove_file(&path) {
-                Err(error) if error.kind() == ErrorKind::NotADirectory => (),
-                result => missing_ok(result)?,
-            }
-            if let Some(parent) = path.parent().filter(|parent| *parent != self.writes) {
-                match fs::remove_dir(parent) {
-                    Ok(()) => (),
-                    Err(error)
-                        if matches!(
-                            error.kind(),
-                            ErrorKind::NotFound
-                                | ErrorKind::NotADirectory
-                                | ErrorKind::DirectoryNotEmpty
-                        ) => {}
-                    Err(error) => return Err(io_error(error)),
-                }
-            }
-            return Ok(());
+            self.remove_staging_parent(location)
+        } else {
+            self.remove_uploads(location)
         }
-        match fs::remove_file(path) {
-            Err(error) if error.kind() == ErrorKind::NotADirectory => (),
-            result => missing_ok(result)?,
-        }
-        let hash = format!("{}.", upload_hash(location));
-        for entry in fs::read_dir(&self.writes).map_err(io_error)? {
-            let entry = entry.map_err(io_error)?;
-            if entry.file_name().to_string_lossy().starts_with(&hash) {
-                missing_ok(fs::remove_dir_all(entry.path()))?;
-            }
-        }
-        Ok(())
     }
 
     pub(super) fn list_objects(
@@ -73,38 +50,30 @@ impl LocalBlobStore {
         let directory = prefix
             .rsplit_once('/')
             .map_or("", |(directory, _)| directory);
-        let mut objects = Vec::new();
+        let empty = BlobPage {
+            objects: Vec::new(),
+            cursor: None,
+        };
         let directory_prefix = format!("{directory}/");
         if !directory.is_empty()
             && cursor.is_some_and(|cursor| {
                 directory_prefix.as_str() <= cursor && !cursor.starts_with(&directory_prefix)
             })
         {
-            return Ok(BlobPage {
-                objects,
-                cursor: None,
-            });
+            return Ok(empty);
         }
-        let entries = match fs::read_dir(self.base.join(directory)) {
-            Err(error)
-                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
-            {
-                return Ok(BlobPage {
-                    objects,
-                    cursor: None,
-                });
-            }
-            result => result.map_err(io_error)?,
+        let descriptor = match self.open_directory(Path::new(directory)) {
+            Err(StorageError::NotFound) => return Ok(empty),
+            result => result?,
         };
         let limit = usize::try_from(LIST_PAGE_LIMIT).map_err(anyhow::Error::from)?;
         let mut listing = Listing::builder()
-            .base(self.base.as_path())
             .prefix(prefix)
             .cursor(cursor)
             .limit(limit + 1)
             .build();
-        listing.walk(entries).map_err(io_error)?;
-        objects = listing.objects;
+        listing.walk(descriptor, directory)?;
+        let mut objects = listing.objects;
         let more = objects.len() > limit;
         objects.truncate(limit);
         let cursor = if more {
@@ -121,18 +90,16 @@ impl LocalBlobStore {
         range: Option<Range<u64>>,
         max_bytes: u64,
     ) -> Result<ByteStream<'static>, StorageError> {
-        let path = self.path_of(location)?;
+        self.path_of(location)?;
         if range.as_ref().is_some_and(Range::is_empty) {
             return Ok(Box::pin(stream::empty()));
         }
-        let mut file = File::open(path).await.map_err(|error| match error.kind() {
-            ErrorKind::NotADirectory => StorageError::NotFound,
-            _ => io_error(error),
-        })?;
+        let location = location.to_owned();
+        let file = self
+            .blocking(move |store| store.open_regular(&location))
+            .await?;
+        let mut file = File::from_std(file);
         let metadata = file.metadata().await.map_err(io_error)?;
-        if !metadata.is_file() {
-            return Err(StorageError::NotFound);
-        }
         let length = range
             .as_ref()
             .map_or(metadata.len(), |range| range.end - range.start);
@@ -152,10 +119,10 @@ impl LocalBlobStore {
 }
 
 impl Listing<'_> {
-    fn walk(&mut self, entries: ReadDir) -> io::Result<()> {
-        for (location, path) in self.ordered_entries(entries)? {
-            match self.visit(location, path) {
-                Err(error) if error.kind() == ErrorKind::NotFound => (),
+    fn walk(&mut self, directory: OwnedFd, prefix: &str) -> Result<(), StorageError> {
+        for (location, name) in self.ordered_entries(&directory, prefix)? {
+            match self.visit(&directory, location, &name) {
+                Err(StorageError::NotFound) => (),
                 result => result?,
             }
             if self.objects.len() == self.limit {
@@ -165,52 +132,82 @@ impl Listing<'_> {
         Ok(())
     }
 
-    fn visit(&mut self, location: String, path: PathBuf) -> io::Result<()> {
+    fn visit(
+        &mut self,
+        directory: &OwnedFd,
+        location: String,
+        name: &OsStr,
+    ) -> Result<(), StorageError> {
         if location.ends_with('/') {
-            return self.walk(fs::read_dir(&path)?);
+            let child = open_child(directory, name)?;
+            return self.walk(child, location.trim_end_matches('/'));
         }
-        self.objects.push(BlobObject {
-            location,
-            modified_at: fs::metadata(path)?.modified()?,
-        });
+        let stat = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW).map_err(path_error)?;
+        if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile {
+            self.objects.push(BlobObject {
+                location,
+                modified_at: modified_at(&stat)?,
+            });
+        }
         Ok(())
     }
 
-    fn ordered_entries(&self, entries: ReadDir) -> io::Result<Vec<(String, PathBuf)>> {
+    fn ordered_entries(
+        &self,
+        directory: &OwnedFd,
+        prefix: &str,
+    ) -> Result<Vec<(String, OsString)>, StorageError> {
         let mut ordered = Vec::new();
-        for entry in entries {
-            let result: io::Result<Option<_>> = (|| {
-                let entry = entry?;
-                let kind = entry.file_type()?;
-                if !kind.is_dir() && !kind.is_file() {
-                    return Ok(None);
-                }
-                let path = entry.path();
-                let mut key = path
-                    .strip_prefix(self.base)
-                    .map_err(io::Error::other)?
-                    .to_string_lossy()
-                    .into_owned();
-                if kind.is_dir() {
-                    key.push('/');
-                }
-                if !(key.starts_with(self.prefix) || kind.is_dir() && self.prefix.starts_with(&key))
-                    || self.cursor.is_some_and(|cursor| {
-                        key.as_str() <= cursor && !(kind.is_dir() && cursor.starts_with(&key))
-                    })
-                {
-                    return Ok(None);
-                }
-                Ok(Some((key, path)))
-            })();
-            let entry = match result {
-                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+        for entry in entries(directory)? {
+            let entry = entry.map_err(path_error)?;
+            let name = OsStr::from_bytes(entry.file_name().to_bytes());
+            if matches!(name.as_bytes(), b"." | b"..") {
+                continue;
+            }
+            let stat = match statat(directory, name, AtFlags::SYMLINK_NOFOLLOW).map_err(path_error)
+            {
+                Err(StorageError::NotFound) => continue,
                 result => result?,
             };
-            let Some(entry) = entry else { continue };
-            ordered.push(entry);
+            let kind = FileType::from_raw_mode(stat.st_mode);
+            if !matches!(kind, FileType::Directory | FileType::RegularFile) {
+                continue;
+            }
+            let mut key = if prefix.is_empty() {
+                name.to_string_lossy().into_owned()
+            } else {
+                format!("{prefix}/{}", name.to_string_lossy())
+            };
+            if kind == FileType::Directory {
+                key.push('/');
+            }
+            if self.includes(&key, kind) {
+                ordered.push((key, name.to_os_string()));
+            }
         }
         ordered.sort_unstable();
         Ok(ordered)
     }
+
+    fn includes(&self, key: &str, kind: FileType) -> bool {
+        let directory = kind == FileType::Directory;
+        (key.starts_with(self.prefix) || directory && self.prefix.starts_with(key))
+            && !self
+                .cursor
+                .is_some_and(|cursor| key <= cursor && !(directory && cursor.starts_with(key)))
+    }
+}
+
+fn modified_at(stat: &Stat) -> Result<SystemTime, StorageError> {
+    let seconds = i128::from(stat.st_mtime);
+    let whole =
+        Duration::from_secs(u64::try_from(seconds.unsigned_abs()).map_err(anyhow::Error::from)?);
+    let nanos = u32::try_from(i128::from(stat.st_mtime_nsec)).map_err(anyhow::Error::from)?;
+    let time = if seconds < 0 {
+        UNIX_EPOCH.checked_sub(whole)
+    } else {
+        UNIX_EPOCH.checked_add(whole)
+    };
+    time.and_then(|time| time.checked_add(Duration::new(0, nanos)))
+        .ok_or_else(|| anyhow!("object modification time is out of range").into())
 }

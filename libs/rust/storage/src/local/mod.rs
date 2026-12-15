@@ -17,6 +17,7 @@ use crate::{
     Upload,
 };
 
+mod path;
 mod read;
 mod write;
 

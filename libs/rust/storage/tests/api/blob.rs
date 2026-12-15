@@ -1,10 +1,12 @@
 use std::env::current_exe;
 use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
+use anyhow::ensure;
 use bytes::Bytes;
 use futures_util::{StreamExt, stream};
 use lorebay_storage::{
@@ -17,7 +19,8 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::helpers::{
-    StallingAborts, Stores, TIMEOUT, bytes_of, chunks, fake_store, poll_until, read_all,
+    StallingAborts, Stores, TIMEOUT, bytes_of, chunks, fake_store, local_store, poll_until,
+    read_all,
 };
 
 const CHUNK_LEN: usize = 1024 * 1024;
@@ -107,6 +110,7 @@ async fn read_over_the_cap_is_refused() {
         ));
     }
 
+    assert_local_read_refusals(&stores).await.unwrap();
     assert_misreported_read_is_capped().await.unwrap();
 }
 
@@ -239,6 +243,7 @@ async fn local_store_keeps_private_modes_under_restrictive_umask() -> anyhow::Re
 async fn assert_local_contract(stores: &Stores) -> anyhow::Result<()> {
     assert_search_only_ancestor().await?;
     assert_failed_open_is_retried().await?;
+    assert_linked_storage_root().await?;
     let store = &stores.local;
     assert!(!store.capabilities().erasure_journal);
     assert!(matches!(
@@ -253,6 +258,132 @@ async fn assert_local_contract(stores: &Stores) -> anyhow::Result<()> {
         store.list_journal("", None).await,
         Err(StorageError::Unsupported("erasure journal"))
     ));
+    Ok(())
+}
+
+async fn assert_local_read_refusals(stores: &Stores) -> anyhow::Result<()> {
+    let outside = tempdir()?;
+    fs::write(outside.path().join("sentinel"), b"outside")?;
+    let base = stores.directory.path().join("objects");
+    symlink(outside.path().join("sentinel"), base.join("linked-file"))?;
+    symlink(outside.path(), base.join("linked-directory"))?;
+    ensure!(
+        Command::new("mkfifo")
+            .arg(base.join("fifo"))
+            .status()?
+            .success()
+    );
+    let _socket = UnixListener::bind(base.join("socket"))?;
+    for location in [
+        "objects/linked-file",
+        "objects/linked-directory/sentinel",
+        "objects/fifo",
+        "objects/socket",
+    ] {
+        for range in [None, Some(0..1)] {
+            let result = timeout(TIMEOUT, stores.local.read(location, range, 16)).await?;
+            assert!(matches!(result, Err(StorageError::NotFound)));
+        }
+    }
+    assert_eq!(fs::read(outside.path().join("sentinel"))?, b"outside");
+    Ok(())
+}
+
+async fn assert_linked_storage_root() -> anyhow::Result<()> {
+    let directory = tempdir()?;
+    let physical = directory.path().join("physical");
+    fs::create_dir(&physical)?;
+    let linked = directory.path().join("linked");
+    symlink(&physical, &linked)?;
+    let store = default_blob_store(&Config::builder().path(linked).build()).await?;
+    let location = "objects/kept";
+    store.create(location, Bytes::from_static(b"kept")).await?;
+    assert_eq!(
+        read_all(store.read(location, None, 4).await?).await?,
+        b"kept"
+    );
+    let page = store.list("objects/", None).await?;
+    assert_eq!(page.objects.len(), 1);
+    assert_eq!(page.objects[0].location, location);
+    store.delete(location).await?;
+    assert!(matches!(
+        store.read(location, None, 4).await,
+        Err(StorageError::NotFound)
+    ));
+    Ok(())
+}
+
+async fn assert_local_delete_links() -> anyhow::Result<()> {
+    let (directory, store) = local_store("lorebay").await;
+    let outside = tempdir()?;
+    fs::write(outside.path().join("sentinel"), b"outside")?;
+    store
+        .create("objects/kept", Bytes::from_static(b"kept"))
+        .await?;
+    let base = directory.path();
+    symlink(outside.path().join("sentinel"), base.join("objects/leaf"))?;
+    symlink(outside.path(), base.join("objects/linked"))?;
+    let upload = store.create_multipart("objects/linked/sentinel").await?;
+    store.delete("objects/leaf").await?;
+    assert!(fs::symlink_metadata(base.join("objects/leaf")).is_err());
+    store.delete("objects/linked/sentinel").await?;
+    assert!(fs::symlink_metadata(base.join("objects/linked"))?.is_symlink());
+    assert!(matches!(
+        store
+            .read(
+                &format!("lorebay/.writes/{}/upload", upload.upload_id),
+                None,
+                1024
+            )
+            .await,
+        Err(StorageError::NotFound)
+    ));
+    assert_staging_delete_links(store.as_ref(), base, outside.path()).await?;
+    assert_linked_upload_directories(store.as_ref(), base, outside.path()).await?;
+    assert_eq!(fs::read(outside.path().join("sentinel"))?, b"outside");
+    assert_eq!(fs::read_dir(outside.path())?.count(), 1);
+    Ok(())
+}
+
+async fn assert_staging_delete_links(
+    store: &dyn BlobStore,
+    base: &Path,
+    outside: &Path,
+) -> anyhow::Result<()> {
+    let upload = store.create_multipart("objects/staged").await?;
+    let staging = format!("lorebay/.writes/{}", upload.upload_id);
+    symlink(outside, base.join(format!("{staging}/linked")))?;
+    symlink(
+        outside.join("sentinel"),
+        base.join(format!("{staging}/leaf")),
+    )?;
+    store.delete(&format!("{staging}/linked/sentinel")).await?;
+    store.delete(&format!("{staging}/leaf")).await?;
+    assert!(fs::symlink_metadata(base.join(format!("{staging}/leaf"))).is_err());
+    store.delete(&upload.location).await?;
+    assert!(!base.join(&staging).exists());
+    assert_eq!(fs::read(outside.join("sentinel"))?, b"outside");
+    Ok(())
+}
+
+async fn assert_linked_upload_directories(
+    store: &dyn BlobStore,
+    base: &Path,
+    outside: &Path,
+) -> anyhow::Result<()> {
+    let upload = store.create_multipart("objects/unfinished").await?;
+    let staging = base.join(format!("lorebay/.writes/{}", upload.upload_id));
+    fs::rename(&staging, base.join("saved-upload"))?;
+    symlink(outside, &staging)?;
+    store.delete(&upload.location).await?;
+    assert!(fs::symlink_metadata(&staging).is_err());
+    let writes = base.join("lorebay/.writes");
+    fs::rename(&writes, base.join("saved-writes"))?;
+    symlink(outside, &writes)?;
+    store.delete("lorebay/.writes/sentinel").await?;
+    store.delete("objects/kept").await?;
+    assert!(fs::symlink_metadata(&writes)?.is_symlink());
+    assert_eq!(fs::read(outside.join("sentinel"))?, b"outside");
     Ok(())
 }
 
@@ -383,6 +514,7 @@ async fn assert_uploads_removed(stores: &Stores, kind: &str, location: &str) -> 
 }
 
 async fn assert_local_multipart_contract(store: &dyn BlobStore) -> anyhow::Result<()> {
+    assert_local_delete_links().await?;
     let abandoned = store.create_multipart("objects/aborted").await?;
     store.abort(&abandoned).await?;
     let malformed = Part {

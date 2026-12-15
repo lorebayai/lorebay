@@ -61,6 +61,7 @@ async fn upload_file_stores_inline_content() {
     }
     assert_eq!(observed, expected);
     assert_inline_files(&server, &agent, &task).await;
+    assert_escaped_inline_file(&server, &agent, &task).await;
     assert_inline_refusals(&server, &agent, &task).await;
     assert_text_scan_refusals(&server, &agent, &task).await;
     let problem = assert_problem(
@@ -572,6 +573,43 @@ async fn assert_inline_files(server: &Server, agent: &Value, task: &Value) {
     assert_scan_reads(server, agent, task, &files).await;
 }
 
+async fn assert_escaped_inline_file(server: &Server, agent: &Value, task: &Value) {
+    let path = format!(
+        "{}/tasks/{}/upload",
+        namespace_space_path(SPACE),
+        task["task_id"].as_str().unwrap()
+    );
+    let body = format!(
+        r#"{{"name":"escaped.txt","size":{MIB},"description":"Escaped text","content":"{}","encoding":"utf-8"}}"#,
+        r"\u0078".repeat(MIB)
+    );
+    let response = server
+        .internal(Method::POST, &path, "127.0.0.1")
+        .bearer_auth(agent["access_token"].as_str().unwrap())
+        .header("content-type", "application/json")
+        .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let file = response.json::<Value>().await.unwrap();
+    let response = request(
+        server,
+        agent,
+        Method::GET,
+        &format!(
+            "{}/files/{}/content",
+            namespace_space_path(SPACE),
+            file["id"].as_str().unwrap()
+        ),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.bytes().await.unwrap(), vec![b'x'; MIB]);
+}
+
 async fn assert_inline_refusals(server: &Server, agent: &Value, task: &Value) {
     for (fields, field) in [
         (json!({"name":"bad\0.txt"}), "name"),
@@ -605,6 +643,9 @@ async fn assert_inline_refusals(server: &Server, agent: &Value, task: &Value) {
         )
         .await;
         assert_eq!(problem["errors"][0]["field"], field);
+        if fields["size"] == json!(MIB + 1) {
+            assert_eq!(problem["errors"][0]["code"], "too_large");
+        }
     }
 }
 

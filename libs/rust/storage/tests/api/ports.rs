@@ -1,9 +1,10 @@
 use std::fs::{self, Permissions};
 #[cfg(target_os = "linux")]
 use std::mem::MaybeUninit;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Result, ensure};
 use bytes::Bytes;
@@ -18,7 +19,7 @@ use rustix::io::Errno;
 use tempfile::{TempDir, tempdir};
 use tokio::join;
 
-use crate::helpers::{Stores, read_all};
+use crate::helpers::{Stores, local_store, read_all};
 
 const LOCAL_PAGE_LENGTH: usize = 1_000;
 const EMPTY_DIRECTORY_COUNT: usize = LOCAL_PAGE_LENGTH + 250;
@@ -95,6 +96,34 @@ async fn list_keeps_order_after_racing_creates() {
                 .unwrap();
         }
     }
+    assert_local_link_listing().await.unwrap();
+}
+
+async fn assert_local_link_listing() -> Result<()> {
+    let (directory, store) = local_store("lorebay").await;
+    let outside = tempdir()?;
+    fs::write(outside.path().join("sentinel"), b"outside")?;
+    store
+        .create("objects/kept", Bytes::from_static(b"kept"))
+        .await?;
+    let modified = UNIX_EPOCH - Duration::from_secs(2) + Duration::from_millis(125);
+    fs::File::open(directory.path().join("objects/kept"))?.set_modified(modified)?;
+    symlink(
+        outside.path().join("sentinel"),
+        directory.path().join("objects/leaf"),
+    )?;
+    symlink(outside.path(), directory.path().join("objects/linked"))?;
+    let page = store.list("", None).await?;
+    assert!(page.cursor.is_none());
+    assert_eq!(page.objects.len(), 1);
+    assert_eq!(page.objects[0].location, "objects/kept");
+    assert_eq!(page.objects[0].modified_at, modified);
+    for prefix in ["objects/linked/", "objects/linked/sentinel"] {
+        let page = store.list(prefix, None).await?;
+        assert!(page.objects.is_empty() && page.cursor.is_none());
+    }
+    assert_eq!(fs::read(outside.path().join("sentinel"))?, b"outside");
+    Ok(())
 }
 
 async fn assert_local_pages(store: &dyn BlobStore, base: &Path) -> Result<()> {

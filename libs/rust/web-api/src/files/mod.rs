@@ -22,8 +22,8 @@ mod slots;
 mod start;
 mod upload;
 
-// Base64 expands each three input bytes into four; metadata has its own allowance.
-const INLINE_START_BODY: usize = 4 * (INLINE_STORE_LIMIT as usize).div_ceil(3) + 64 * 1024;
+// JSON can escape each file byte in six bytes; metadata has its own allowance.
+const INLINE_START_BODY: usize = 6 * INLINE_STORE_LIMIT as usize + 64 * 1024;
 
 /// Authenticated content routes, relative to the API's `/v1` base.
 pub fn routes<S: WebApiState>() -> Router<S> {

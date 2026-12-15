@@ -3,7 +3,10 @@
 `lorebay-storage` holds the blob store and key provider ports, `BlobStore`
 and `KeyProvider`, with their defaults, its jobs and its create migration.
 The local disk store is the default, writes once by hard link and stages
-under `<root>/.writes/`.
+under `<root>/.writes/`. Reads, listings and deletes never follow symbolic
+links below `storage.path`; the configured path itself may be a link.
+Reads return `NotFound` for nonregular files without waiting on them.
+Deleting a linked leaf removes only that link; linked directories are skipped.
 `LocalKeyFile` wraps keys in a private master-key file. `ScopeKeys` stores
 key chains with zeroed-on-drop material and a five-minute root cache.
 `seal`, `seal_part`, `open` and `open_range` stream location-bound AES-256-GCM
