@@ -50,10 +50,12 @@ export default async function FixturePage({
       <h1>Host page</h1>
       <p>Page reads: {answer.counter}</p>
       <p>Extra reads: {additional?.counter ?? "Off"}</p>
-      {query.roles === "1" && (
+      {(query.roles === "1" || query.roles === "filter") && (
         <FixtureRoles
           roles={host.roles}
           released={new Set(discovery.surfaces)}
+          filter={query.roles === "filter"}
+          phone={query.phone === "1"}
         />
       )}
     </section>

@@ -126,6 +126,7 @@ export interface AppFrameProps {
   navItems?: readonly NavEntry[];
   pageNav?: readonly PageNavItem[];
   pageRoutes?: PageRoutes;
+  spacePageHrefs?: Readonly<Record<string, string | undefined>>;
   filteredPageSearch?: boolean;
   /** The end of the namespace menu, where a host puts its switcher. */
   namespaceMenuEnd?: ReactNode;
@@ -348,6 +349,7 @@ export function AppFrame({
   restrictedTo,
   navItems,
   pageNav = [],
+  spacePageHrefs,
   filteredPageSearch = false,
   namespaceMenuEnd,
   rail,
@@ -490,9 +492,14 @@ export function AppFrame({
     const available = sectionsFor(entry, released, restrictedTo);
     const selected = available.find(({ id }) => id === preferred);
     if (selected) return spaceSectionAddress(entry.href, selected.route);
+    const hostPage = spacePageHrefs?.[entry.id];
+    if (hostPage && spaceId && pageNav.some(({ current }) => current))
+      return hostPage;
     if (allowedRoute("space")) return entry.href;
     const [fallback] = available;
-    return fallback && spaceSectionAddress(entry.href, fallback.route);
+    return fallback
+      ? spaceSectionAddress(entry.href, fallback.route)
+      : hostPage;
   }
   const hasSpacePages = isReleased("space_pages", released);
   const switcherSpaces =

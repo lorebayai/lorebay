@@ -420,6 +420,33 @@ export default function FrameRoute({
     ? { namespace: namespace.slug, space: activeSpace }
     : { namespace: namespace.slug };
   const pageNav = pageNavigation(base, pages, navigation, params, match?.id);
+  const spacePageHrefs =
+    frame.restrictedTo == null
+      ? undefined
+      : Object.fromEntries(
+          frame.spaces.map((space) => {
+            const spaceMatch = matchRoute(
+              new URL(space.href).pathname.slice(basePath.length) || "/",
+              pages,
+            );
+            const items =
+              spaceMatch?.id === "space"
+                ? pageNavigation(
+                    base,
+                    pages,
+                    navigation,
+                    spaceMatch.params,
+                    match?.id,
+                  ).filter(({ id }) =>
+                    pageRoute(id, pages)?.path.includes("/[space]"),
+                  )
+                : [];
+            return [
+              space.id,
+              (items.find(({ current }) => current) ?? items[0])?.href,
+            ];
+          }),
+        );
   const targets =
     frame.hostPages.length && isReleased("search_by_name", frame.released)
       ? pageSearchTargets(base, pages, navigation, params)
@@ -439,6 +466,7 @@ export default function FrameRoute({
             match && isRouteId(match.id) ? spaceSections[match.id] : undefined
           }
           pageNav={pageNav}
+          spacePageHrefs={spacePageHrefs}
           pageRoutes={pages}
           filteredPageSearch={targets !== undefined && targets.length > 0}
           searchGroups={

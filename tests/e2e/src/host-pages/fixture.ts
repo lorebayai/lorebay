@@ -10,7 +10,7 @@ import { startBackend, type Variant } from "./backend";
 
 type Run = Awaited<ReturnType<typeof startHost>>;
 async function startHost(variant: Variant, output: string) {
-  const backend = await startBackend();
+  const backend = await startBackend(variant);
   const listener = createServer();
   listener.listen(0, "127.0.0.1");
   await once(listener, "listening");

@@ -37,11 +37,14 @@ export const host: Host = {
     ],
   },
   restrictedTo(ctx): ReturnType<NavMode> {
-    if (getFixtureConfig().WEB__FIXTURE__VARIANT !== "mode") return null;
+    const variant = getFixtureConfig().WEB__FIXTURE__VARIANT;
+    if (variant !== "mode" && variant !== "space_mode") return null;
     return {
       entries: ctx.namespace?.permissions.has("fixture_unknown")
         ? ["unknown_fixture"]
-        : ["fixture_page", "fixture_context"],
+        : variant === "space_mode"
+          ? ["fixture_page"]
+          : ["fixture_page", "fixture_context"],
       redirects: ctx.namespace?.permissions.has("fixture_redirect")
         ? { fixture_page: getConfig().bases.web + "/settings/profile" }
         : {},
@@ -52,11 +55,13 @@ export const host: Host = {
     const page: HostPageRoute = {
       id: "fixture_page",
       path:
-        variant === "mode"
-          ? "/settings/fixture"
-          : variant === "static"
-            ? "/settings/[section]"
-            : "/help",
+        variant === "space_mode"
+          ? "/help/[namespace]/[space]/reports"
+          : variant === "mode"
+            ? "/settings/fixture"
+            : variant === "static"
+              ? "/settings/[section]"
+              : "/help",
       surface: "fixture_surface",
       audience:
         variant === "signed_out" || variant === "static"
@@ -67,7 +72,12 @@ export const host: Host = {
               ? "any"
               : "signed_in",
       frame: "shell",
-      nav: variant === "mode" ? undefined : "rail",
+      nav:
+        variant === "space_mode"
+          ? "spaces"
+          : variant === "mode"
+            ? undefined
+            : "rail",
       hints: ["audit"],
       searchName: "Host page",
     };

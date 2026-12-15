@@ -116,6 +116,28 @@ test("web/host-pages/roles: Offer a host role only while released", async ({
     ).toHaveCount(released ? 1 : 0);
     await page.keyboard.press("Escape");
   }
+  hostRun.backend.set({ extra: false });
+  await page.goto(discovery.bases.web + "/help?roles=filter");
+  const roleFilter = page.getByRole("combobox", {
+    name: "Filter by role, Helper",
+    exact: true,
+  });
+  await expect(roleFilter).toHaveText("Helper");
+  await roleFilter.click();
+  await page.getByRole("option", { name: "All roles", exact: true }).click();
+  await page
+    .getByRole("combobox", { name: "Filter by role, All roles", exact: true })
+    .click();
+  await expect(
+    page.getByRole("option", { name: "Helper", exact: true }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await new Shell(page, discovery.bases.web).usePhone();
+  await page.goto(discovery.bases.web + "/help?roles=filter&phone=1");
+  await page.getByRole("button", { name: "Filters · 1", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Remove Role: Helper", exact: true }),
+  ).toBeVisible();
 });
 
 test("web/host-pages/access: Refuse an unknown gate ID", async ({
@@ -212,6 +234,35 @@ modeTest.describe("nav mode", () => {
       await expect(
         page.getByRole("button", { name: "Search", exact: true }),
       ).toHaveCount(0);
+    },
+  );
+});
+
+const spaceModeTest = test.extend({ variant: "space_mode" });
+spaceModeTest.describe("space nav mode", () => {
+  spaceModeTest(
+    "web/host-pages/navigation: Enter and switch spaces through an allowed host page",
+    async ({ target, discovery, signIn }) => {
+      const org = await target.makeOrg(1);
+      const { page } = await signIn(org, personAt(org, 0));
+      await page.goto(discovery.bases.web + "/settings/profile");
+      const shell = new Shell(page, discovery.bases.web);
+      await shell.areaLink("Spaces").click();
+      await expect(page).toHaveURL(
+        discovery.bases.web + "/help/sample-team/first/reports",
+      );
+      await expect(
+        page.getByRole("heading", { name: "Host page", exact: true }),
+      ).toBeVisible();
+      await page
+        .getByRole("button", { name: "First space", exact: true })
+        .click();
+      await page
+        .getByRole("menuitemradio", { name: "Second space", exact: true })
+        .click();
+      await expect(page).toHaveURL(
+        discovery.bases.web + "/help/sample-team/second/reports",
+      );
     },
   );
 });

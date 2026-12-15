@@ -3,7 +3,13 @@ import { once } from "node:events";
 import { discoverySchema } from "@lorebay/web/api";
 
 export type Variant =
-  "rail" | "any" | "signed_out" | "permission" | "mode" | "static";
+  | "rail"
+  | "any"
+  | "signed_out"
+  | "permission"
+  | "mode"
+  | "static"
+  | "space_mode";
 const initial = () => ({
   page: true,
   extra: false,
@@ -11,7 +17,7 @@ const initial = () => ({
   redirect: false,
   unknown: false,
 });
-export async function startBackend() {
+export async function startBackend(variant: Variant) {
   let web = "";
   const state = initial();
   const counts = { payload: 0, extra: 0 };
@@ -38,6 +44,7 @@ export async function startBackend() {
             "web_api",
             "sign_in",
             "search_by_name",
+            ...(variant === "space_mode" ? ["space_pages"] : []),
             ...(state.page ? ["fixture_surface"] : []),
             ...(state.extra ? ["fixture_extra"] : []),
             ...(state.live ? ["live"] : []),
@@ -94,10 +101,23 @@ export async function startBackend() {
         ...namespace,
         permissions: [
           "read_tenant",
+          ...(variant === "space_mode" ? ["read_content"] : []),
           ...(state.redirect ? ["fixture_redirect"] : []),
           ...(state.unknown ? ["fixture_unknown"] : []),
         ],
       });
+    if (path === "/v1/namespaces/sample-team/spaces")
+      return json({
+        items: ["first", "second"].map((slug) => ({
+          id: slug,
+          slug,
+          name: `${slug === "first" ? "First" : "Second"} space`,
+          role: "contributor",
+        })),
+        next_cursor: null,
+      });
+    if (path === "/v1/namespaces/sample-team/requests")
+      return json({ counts: {} });
     if (path === "/v1/fixture") return json({ counter: ++counts.payload });
     if (path === "/v1/fixture/extra") return json({ counter: ++counts.extra });
     if (path === "/v1/namespaces/sample-team/changes") {
