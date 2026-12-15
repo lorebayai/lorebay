@@ -18,7 +18,7 @@ use crate::helpers::{
 #[tokio::test]
 async fn person_request_create_submits_pending_person_request() {
     let (server, space) = knowledge_context().await;
-    let content = "# Guide\n\t**source**\r\u{1b}[31m\u{202e}";
+    let content = "# Guide\n\t**source**\r\u{1b}[31m\u{9b}";
     let summary = "Summary\n\t\u{1b}[31m";
     let person_request = create_person_request(&server, &space, "guide.md", summary, content).await;
     assert_eq!(person_request["key"], request_key(1));
@@ -61,8 +61,8 @@ async fn person_request_create_submits_pending_person_request() {
     assert_person_request_fields(&shown, &person_request, "guide.md");
     let text = String::from_utf8(shown.stdout).unwrap();
     assert!(text.contains("Proposed summary: Summary\\n\\t\\u{1b}[31m\n"));
-    assert!(text.contains("Content: # Guide\n\t**source**\\r\\u{1b}[31m\\u{202e}\n"));
-    assert!(!text.contains(['\u{1b}', '\r', '\u{202e}']));
+    assert!(text.contains("Content: # Guide\n\t**source**\\r\\u{1b}[31m\\u{9b}\n"));
+    assert!(!text.contains(['\u{1b}', '\r', '\u{9b}']));
     assert_eq!(
         knowledge_json(&server, &["list", "--space", &space]).await,
         json!([])

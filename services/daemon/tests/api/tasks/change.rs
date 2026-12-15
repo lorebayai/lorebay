@@ -20,23 +20,34 @@ async fn change_task_sets_end_time_and_persists_done() {
     let created = create(&server, &agent, SPACE, "Original").await;
     let original = read(&server, &person, &task_key(1)).await;
     for state in ["failed", "canceled"] {
-        let problem = assert_problem(
-            change_request(
-                &server,
-                &agent,
-                SPACE,
-                created["task_id"].as_str().unwrap(),
-                json!({"state":state,"state_reason":"Bad\0reason"}),
+        for (reason, code) in [
+            ("Bad\0reason", "invalid"),
+            ("<!-- hidden -->", "required"),
+            (" \u{200B} ", "required"),
+        ] {
+            let problem = assert_problem(
+                change_request(
+                    &server,
+                    &agent,
+                    SPACE,
+                    created["task_id"].as_str().unwrap(),
+                    json!({"state":state,"state_reason":reason}),
+                )
+                .await,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "validation.failed",
             )
-            .await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-        assert_eq!(problem["errors"][0]["field"], "reason");
-        let detail = problem["errors"][0]["detail"].as_str().unwrap();
-        assert!(detail.contains("NUL bytes") && detail.contains("2000"));
-        assert_eq!(read(&server, &person, &task_key(1)).await, original);
+            .await;
+            assert_eq!(problem["errors"][0]["field"], "reason");
+            let detail = problem["errors"][0]["detail"].as_str().unwrap();
+            assert_eq!(problem["errors"][0]["code"], code);
+            if code == "invalid" {
+                assert!(detail.contains("NUL bytes") && detail.contains("2000"));
+            } else {
+                assert_eq!(detail, "Must not be empty.");
+            }
+            assert_eq!(read(&server, &person, &task_key(1)).await, original);
+        }
     }
     change(&server, &agent, &created, json!({"title":"Revised #K-999"})).await;
     let done = change(&server, &agent, &created, json!({"state":"done"})).await;
@@ -64,17 +75,24 @@ async fn change_task_replaces_result_and_updates_last_activity() {
     assert_eq!(before["items"][0]["key"], second["key"]);
     let original = read(&server, &person, &task_key(1)).await;
     sleep(Duration::from_millis(2)).await;
-    let changed = change(
+    let mut changed = change(
         &server,
         &agent,
         &first,
-        json!({"result":"# Findings\nFirst result with #K-999"}),
+        json!({"result":"# Findings\nFirst \u{202E}result\u{202C}<!-- hidden --> with #K-999 שלום\u{200F} می\u{200C}خواهم 👨‍👩‍👧"}),
     )
     .await;
     let mut expected = original.clone();
-    expected["result"] = json!("# Findings\nFirst result with #K-999");
+    expected["result"] =
+        json!("# Findings\nFirst result with #K-999 שלום\u{200F} می\u{200C}خواهم 👨‍👩‍👧");
     expected["result_version"] = json!(1);
     expected["last_activity_at"] = changed["last_activity_at"].clone();
+    assert_eq!(
+        changed.as_object_mut().unwrap().remove("removed"),
+        Some(json!([
+            "Hidden text removed from T-1's result: 2 bidirectional controls, 1 HTML comment."
+        ]))
+    );
     assert_eq!(changed, expected);
     assert!(changed["last_activity_at"].as_str() > before["items"][0]["last_activity_at"].as_str());
     let query = [("group", "working"), ("limit", "1")];
@@ -702,6 +720,10 @@ async fn assert_result_edits(server: &Server, agent: &Value, task: &Value, mut e
     assert_eq!(
         saved["results"]["items"][0]["result"],
         "[secret removed by Lorebay]"
+    );
+    assert_eq!(
+        saved["results"]["items"][3]["result"],
+        "# Findings\nFirst result with #K-999 שלום\u{200F} می\u{200C}خواهم 👨‍👩‍👧"
     );
     assert!(saved.get("removed").is_none());
     let failed = change(

@@ -276,6 +276,16 @@ that depends on a crate under `libs/rust/` can observe.
   returns no rows, zero counts and no continuation for callers allowed to read
   claimable tasks. `claimable` still conflicts with `person`, `agent` and `state`.
   Restart saved task pages from the first page to get fresh cursors.
+- Text writes through the Web API, MCP and CLI strip hidden text from task
+  titles, checkpoints, results and state reasons; Knowledge names, summaries
+  and content, including proposals and revisions; decline reasons; file
+  descriptions and image text renditions. They remove bidirectional embedding,
+  override and isolate controls, zero-width spaces, word joiners, inner byte
+  order marks, misplaced joiners and non-joiners, and HTML comments. Legitimate
+  direction marks and joiners within words and emoji stay intact. The write
+  reports counts and locations in `removed` and CLI stderr. Required fields
+  left empty, or invalid under their existing whitespace rules, answer
+  `422 validation.failed`.
 - Text writes replace detected provider keys, bearer tokens, private keys and
   password values with `[secret removed by Lorebay]` before storing them.
   This covers task titles, checkpoints, results and state reasons; Knowledge
@@ -882,6 +892,13 @@ that depends on a crate under `libs/rust/` can observe.
   `preheader: None`; builders default it to `None`. Password sign-in events are
   available with the `first_sign_in`, `new_browser`, `browser` and `system`
   metadata fields.
+- `lorebay-types` adds `HiddenTextKind`, `hidden_chars` and
+  `html_comment_length` for shared hidden-text classification in text writes
+  and file extracts.
+- **Breaking:** `lorebay-core` text writes strip hidden text before storing it
+  and report counts and locations in `removed`. Stripping that leaves required
+  fields empty or invalid under their existing whitespace rules returns a
+  validation error.
 - `lorebay-core` adds `find_first_secret`, `SecretMatch`, `TextSanitizer`, and
   write-only `TaskWrite`, `KnowledgeEntryWrite` and `PersonRequestWrite`
   results.

@@ -1068,7 +1068,15 @@ fn changed_task(
         sanitizer.clean_optional(&mut task.state_reason, &format!("{key}'s {reason} reason"));
         validate_reason_characters(task.state_reason.as_deref()).map_err(|_| TaskError::Text {
             field: "reason",
-            error: TaskTextError::TooLong(TASK_REASON_MAX_CHARACTERS),
+            error: if task
+                .state_reason
+                .as_deref()
+                .is_some_and(|value| value.trim().is_empty())
+            {
+                TaskTextError::Empty
+            } else {
+                TaskTextError::TooLong(TASK_REASON_MAX_CHARACTERS)
+            },
         })?;
     }
     Ok((task, sanitizer.into_removals()))

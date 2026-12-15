@@ -274,7 +274,7 @@ async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
     let path = format!("{}/{id}/checkpoints", tasks_path());
     let mut records = Vec::new();
     let cases = json!([
-        {"input":{"headline":"First pass done"},"headline":"First pass done","body":null},
+        {"input":{"headline":"שלום\u{200F}"},"headline":"שלום\u{200F}","body":null},
         {"input":{"headline":format!("Found #K-999 sk-{}", "1234567890abcdefghijkl"),"body":format!("Body starts differently\nBearer {}", "abcdefghijklmnop"),"steps":{"done":2,"of":4}},"headline":"Found #K-999 [secret removed by Lorebay]","body":"Body starts differently\nBearer [secret removed by Lorebay]"}
     ]);
     for (index, case) in cases.as_array().unwrap().iter().enumerate() {
@@ -309,23 +309,21 @@ async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
         );
         records.push(record.clone());
     }
-    assert_eq!(
-        outline(&server, &person, &task_key(1)).await,
-        json!(records)
-    );
     let overflow = format!("{}password=secret12", "a".repeat(178));
-    let refused = assert_problem(
-        checkpoint_request(&server, &agent, SPACE, id, &overflow).await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    assert_eq!(refused["errors"][0]["field"], "headline");
-    assert!(!refused.to_string().contains("secret12"));
-    assert_eq!(
-        outline(&server, &person, &task_key(1)).await,
-        json!(records)
-    );
+    for headline in ["<!-- hidden -->", overflow.as_str()] {
+        let refused = assert_problem(
+            checkpoint_request(&server, &agent, SPACE, id, headline).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(refused["errors"][0]["field"], "headline");
+        assert!(!refused.to_string().contains("secret12"));
+        assert_eq!(
+            outline(&server, &person, &task_key(1)).await,
+            json!(records)
+        );
+    }
     server.stop().await;
 }
 

@@ -177,7 +177,7 @@ pub async fn task_with_agent_files(
     register_task_agent_file(server, space, &task, agent, "pending.txt").await;
     let read = read_task(server, space, task["key"].as_str().unwrap()).await;
     assert_eq!(read["files"], json!([first, second]));
-    assert_eq!(read["result"], result);
+    assert_eq!(read["result"], result.replace('\u{202e}', ""));
     read
 }
 
