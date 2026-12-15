@@ -1,6 +1,7 @@
 use lorebay_core::{
-    AgentIdentity, Caller, CallerError, PageOptions, TaskFilters, list_tasks, person_by_id,
-    read_agent_session_start_spaces, read_agent_waiting, read_space, read_tasks_by_id,
+    AgentIdentity, Caller, CallerError, PageOptions, TaskFilters, TaskGroup, TaskGroupQuery,
+    list_task_groups, list_tasks, person_by_id, read_agent_session_start_spaces,
+    read_agent_waiting, read_space, read_tasks_by_id,
 };
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -240,19 +241,22 @@ async fn supported_work(
     let tasks = read_tasks_by_id(&state.library, caller, space, &ids, page().page_size)
         .await?
         .into_iter().map(|read| json!({"space":read.space,"task":read.task,"checkpoints":read.outline.map(|page|json!({"items":page.items,"next_cursor":page.next_cursor})),"files":read.files})).collect::<Vec<_>>();
-    let available = list_tasks(
+    let available = list_task_groups(
         &state.library,
         caller,
         space,
         page(),
-        TaskFilters::builder()
-            .person(None)
-            .agent(None)
-            .state(None)
-            .own_open(false)
-            .claimable(true)
-            .keyword(None)
-            .build(),
+        TaskGroupQuery {
+            filters: TaskFilters::builder()
+                .person(None)
+                .agent(None)
+                .state(None)
+                .own_open(false)
+                .claimable(true)
+                .keyword(None)
+                .build(),
+            group: Some(TaskGroup::Planned),
+        },
     )
     .await;
     let mut supported = json!({"space":space,"tasks":{"items":tasks,"next_cursor":next_cursor}});

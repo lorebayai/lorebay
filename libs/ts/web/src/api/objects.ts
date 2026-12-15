@@ -6,6 +6,7 @@ import type { Endpoint } from "./endpoint";
 const scope = z.object({ namespace: z.string(), space: z.string() });
 const space = z.object({ id: z.string(), slug: z.string() });
 const namedSpace = space.extend({ name: z.string() });
+const spaceRole = z.enum(["owner", "admin", "contributor", "viewer"]);
 const keyed = z.object({ id: z.string(), key: z.string() });
 const taskRef = z.object({ task_id: z.string(), key: z.string() });
 const version = z.number().int().positive().optional();
@@ -22,7 +23,27 @@ export const getSpace = {
   path: "/v1/namespaces/{namespace}/spaces/{space}",
   input: scope,
   answer: namedSpace.extend({
-    role: z.enum(["owner", "admin", "contributor", "viewer"]).nullish(),
+    role: spaceRole.nullish(),
+    caller_person: z.string(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const listSpaceMembers = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/members",
+  input: scope.extend({ kind: z.literal("person"), limit: z.literal(100) }),
+  answer: z.object({
+    items: z.array(
+      z.object({
+        type: z.literal("human"),
+        username: z.string(),
+        name: z.string(),
+        role: spaceRole,
+      }),
+    ),
+    next_cursor: z.string().nullable(),
   }),
   surface: "web_api",
   caller: "web_session",

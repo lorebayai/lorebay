@@ -33,11 +33,11 @@ async fn list_tasks_returns_only_matching_tasks_when_filtered_by_person_agent_an
     create(&server, &shared, "other-space", "Outside list").await;
     for tokens in [&person, &agent] {
         for (query, expected) in [
-            (vec![("person", "alice")], vec![5, 2, 1]),
-            (vec![("agent", shared_id.as_str())], vec![5, 2]),
+            (vec![("person", "alice")], vec![2, 1, 5]),
+            (vec![("agent", shared_id.as_str())], vec![2, 5]),
             (
                 vec![("person", "alice"), ("agent", shared_id.as_str())],
-                vec![5, 2],
+                vec![2, 5],
             ),
             (
                 vec![
@@ -58,16 +58,16 @@ async fn list_tasks_returns_only_matching_tasks_when_filtered_by_person_agent_an
         &server,
         &person,
         &tasks_path(),
-        &[("agent", shared_id.as_str()), ("limit", "1")],
+        &[("person", "alice"), ("group", "working"), ("limit", "1")],
     )
     .await;
-    assert_eq!(keys(&page), [task_key(5)]);
+    assert_eq!(keys(&page), [task_key(2)]);
     let cursor = page["next_cursor"].as_str().unwrap();
     assert_keys(
         &server,
         &person,
-        &[("agent", shared_id.as_str()), ("cursor", cursor)],
-        &[2],
+        &[("person", "alice"), ("cursor", cursor)],
+        &[1],
     )
     .await;
     server.stop().await;
@@ -138,7 +138,21 @@ async fn list_tasks_returns_own_party_tasks_not_ended_when_asked() {
         read(&server, &person, &task_key(4)).await["state"],
         "canceled"
     );
-    assert_keys(&server, &agent, &[("own_open", "false")], &[4, 2, 3, 1]).await;
+    assert_keys(&server, &agent, &[("own_open", "false")], &[2, 1, 4, 3]).await;
+    let unfiltered = list_page(&server, &person, &tasks_path(), &[]).await;
+    assert_eq!(keys(&unfiltered), [2, 1, 4, 3].map(task_key));
+    assert!(unfiltered["next_cursor"].is_null());
+    assert_eq!(
+        unfiltered["groups"],
+        json!([
+            {"group":"waiting_on_people","count":0,"next_cursor":null},
+            {"group":"failed_or_quiet","count":0,"next_cursor":null},
+            {"group":"working","count":2,"next_cursor":null},
+            {"group":"planned","count":0,"next_cursor":null},
+            {"group":"done","count":0,"next_cursor":null},
+            {"group":"canceled","count":2,"next_cursor":null}
+        ])
+    );
     server.stop().await;
 }
 
@@ -253,7 +267,7 @@ async fn list_tasks_filters_disconnected_agent_tasks_by_stable_identity() {
 }
 
 #[tokio::test]
-async fn list_tasks_fails_when_cursor_came_from_other_filters() {
+async fn list_tasks_fails_when_group_or_cursor_is_invalid() {
     let (server, person, agent) = setup().await;
     let agent_id = named_agent_id(&server, &agent).await;
     for _ in 0..3 {
@@ -268,7 +282,8 @@ async fn list_tasks_fails_when_cursor_came_from_other_filters() {
     let mut query = filters.to_vec();
     query.push(("limit", "1"));
     let page = list_page(&server, &person, &tasks_path(), &query).await;
-    let cursor = page["next_cursor"].as_str().unwrap();
+    let cursor = page["groups"][2]["next_cursor"].as_str().unwrap();
+    assert_query_error(&server, &person, &[("group", "nope")], "group").await;
     for (field, value) in [
         ("person", "bob"),
         ("agent", "Other"),
@@ -304,7 +319,7 @@ async fn assert_own_open_cursors(server: &Server, person: &Value) {
         &[("own_open", "true"), ("limit", "1")],
     )
     .await;
-    let cursor = page["next_cursor"].as_str().unwrap();
+    let cursor = page["groups"][2]["next_cursor"].as_str().unwrap();
     assert_query_error(server, person, &[("cursor", cursor)], "cursor").await;
     assert_keys(
         server,
@@ -314,11 +329,18 @@ async fn assert_own_open_cursors(server: &Server, person: &Value) {
     )
     .await;
     let page = list_page(server, person, &tasks_path(), &[("limit", "1")]).await;
-    let cursor = page["next_cursor"].as_str().unwrap();
+    let cursor = page["groups"][2]["next_cursor"].as_str().unwrap();
     assert_query_error(
         server,
         person,
         &[("own_open", "true"), ("cursor", cursor)],
+        "cursor",
+    )
+    .await;
+    assert_query_error(
+        server,
+        person,
+        &[("group", "done"), ("cursor", cursor)],
         "cursor",
     )
     .await;
@@ -348,8 +370,16 @@ async fn list_tasks_fails_when_status_is_unknown() {
 async fn assert_keys(server: &Server, tokens: &Value, query: &[(&str, &str)], expected: &[u32]) {
     let page = list_page(server, tokens, &tasks_path(), query).await;
     let expected: Vec<String> = expected.iter().map(task_key).collect();
-    assert_eq!(keys(&page), expected, "query: {query:?}");
+    assert_eq!(keys(&page), expected);
     assert!(page["next_cursor"].is_null());
+    if let Some(groups) = page.get("groups") {
+        let groups = groups.as_array().unwrap();
+        assert!(
+            groups
+                .iter()
+                .all(|group| group.get("next_cursor") == Some(&Value::Null))
+        );
+    }
 }
 
 async fn assert_query_error(server: &Server, tokens: &Value, query: &[(&str, &str)], field: &str) {

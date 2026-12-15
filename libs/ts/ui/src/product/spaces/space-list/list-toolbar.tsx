@@ -171,13 +171,24 @@ function PhoneToolbar({
     sort && (onApply || onSortChange) && sortOptions?.length,
   );
 
-  function toggle(field: string, value: string, checked: boolean) {
+  function toggle(field: FilterField, value: string, checked: boolean) {
+    const { clears } = field;
     setDraft((previous) => {
-      const selected = previous[field] ?? [];
+      const selected = previous[field.id] ?? [];
+      const remaining =
+        checked && clears
+          ? Object.fromEntries(
+              Object.entries(previous).filter(
+                ([fieldId]) => !clears.includes(fieldId),
+              ),
+            )
+          : previous;
       return {
-        ...previous,
-        [field]: checked
-          ? [...selected, value]
+        ...remaining,
+        [field.id]: checked
+          ? field.single
+            ? [value]
+            : [...selected, value]
           : selected.filter((entry) => entry !== value),
       };
     });
@@ -275,7 +286,7 @@ function PhoneToolbar({
                               checked={checked}
                               disabled={!checked && count === 0}
                               onCheckedChange={(next) => {
-                                toggle(field.id, value, next === true);
+                                toggle(field, value, next === true);
                               }}
                             >
                               <CheckboxIndicator />

@@ -75,7 +75,8 @@ async fn call_list_tasks_returns_own_party_tasks_not_ended() {
     .await;
     let bob_agent = add_bob_agent(&server, &person).await;
     tasks::create(&server, &bob_agent, SPACE, "Other party").await;
-    let mut arguments = json!({"space_id":server.space_id(), "own_open":true, "limit":1});
+    let mut arguments =
+        json!({"space_id":server.space_id(), "own_open":true, "group":"working", "limit":1});
     let mut rows = Vec::new();
     loop {
         let page = call(&server, &agent, "list_tasks", arguments.clone()).await;
@@ -170,6 +171,7 @@ async fn call_list_tasks_fails_when_filters_are_invalid() {
         (json!({"keyword":"   "}), failed),
         (json!({"keyword":"x".repeat(201)}), failed),
         (json!({"state":"closed"}), failed),
+        (json!({"group":"closed"}), failed),
         (json!({"own_open":true,"person":"alice"}), failed),
         (json!({"own_open":true,"state":"working"}), failed),
         (json!({"own_open":"yes"}), malformed),
@@ -191,8 +193,11 @@ async fn call_list_tasks_fails_when_filters_are_invalid() {
             }
             None => Value::Null,
         };
-        if filters["state"] == "closed" {
-            assert_eq!(error["errors"][0]["field"], "state");
+        if let Some(field) = ["state", "group"]
+            .into_iter()
+            .find(|field| filters[*field] == "closed")
+        {
+            assert_eq!(error["errors"][0]["field"], field);
             assert!(
                 error["errors"][0]["detail"]
                     .as_str()
@@ -244,7 +249,7 @@ async fn assert_bound_cursor(
     initial: Value,
     changed: Value,
 ) {
-    let mut arguments = json!({"space_id":server.space_id(),"limit":1});
+    let mut arguments = json!({"space_id":server.space_id(),"group":"working","limit":1});
     arguments[field] = initial;
     let first = call(server, agent, "list_tasks", arguments.clone()).await;
     assert_api_page(server, agent, &arguments, &first).await;
@@ -260,7 +265,12 @@ async fn assert_bound_cursor(
     assert_eq!(error["errors"][0]["field"], "cursor");
 }
 
-async fn assert_api_page(server: &Server, agent: &Value, arguments: &Value, page: &Value) {
+pub(super) async fn assert_api_page(
+    server: &Server,
+    agent: &Value,
+    arguments: &Value,
+    page: &Value,
+) {
     let query = query(arguments);
     let pairs = query
         .iter()
@@ -272,6 +282,7 @@ async fn assert_api_page(server: &Server, agent: &Value, arguments: &Value, page
         (&page["items"], &page["next_cursor"]),
         (&web["items"], &web["next_cursor"])
     );
+    assert_eq!(page.get("groups"), web.get("groups"));
 }
 
 fn query(arguments: &Value) -> Vec<(String, String)> {
@@ -282,11 +293,7 @@ fn query(arguments: &Value) -> Vec<(String, String)> {
         .filter(|(key, _)| key.as_str() != "space_id")
         .map(|(key, value)| {
             (
-                if key == "limit" {
-                    "limit".to_owned()
-                } else {
-                    key.clone()
-                },
+                key.clone(),
                 value
                     .as_str()
                     .map(str::to_owned)

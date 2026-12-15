@@ -211,7 +211,6 @@
   min-block-size: var(--space-target-touch);
   margin-block: 0;
   margin-inline: calc(-1 * var(--space-3xs));
-  padding-block: var(--space-2xs);
   padding-inline: var(--space-3xs);
   overflow-x: auto;
   scrollbar-width: thin;
@@ -220,6 +219,11 @@
 
 .count {
   flex: none;
+}
+
+.page[data-phone] .count {
+  min-block-size: var(--space-target-touch);
+  align-content: center;
 }
 
 .count strong {

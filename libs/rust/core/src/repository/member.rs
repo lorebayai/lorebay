@@ -37,6 +37,7 @@ struct SpaceMemberCountRow {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct MemberRecord {
     pub username: String,
+    pub name: String,
     pub role: String,
     pub agent_name: Option<String>,
     pub kind: String,
@@ -55,6 +56,16 @@ pub(crate) struct RosterAfter {
     pub username: String,
     pub kind: String,
     pub agent_name: String,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RosterQuery<'a> {
+    pub tenant: &'a str,
+    pub space_id: &'a str,
+    pub kind: Option<&'a str>,
+    pub after: Option<&'a RosterAfter>,
+    pub limit: u64,
 }
 
 impl<C: ConnectionTrait> MemberRepository<'_, C> {
@@ -118,24 +129,22 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
-    pub async fn list(
-        &self,
-        tenant: &str,
-        space_id: &str,
-        after: Option<&RosterAfter>,
-        limit: u64,
-    ) -> Result<Vec<MemberRecord>, DbErr> {
+    pub async fn list(&self, roster: RosterQuery<'_>) -> Result<Vec<MemberRecord>, DbErr> {
         let mut query = Query::select();
         query
             .columns([
                 Roster::Username,
+                Roster::Name,
                 Roster::Role,
                 Roster::AgentName,
                 Roster::AgentId,
                 Roster::Kind,
             ])
-            .from_subquery(roster_query(tenant, space_id), Roster::Table);
-        if let Some(position) = after {
+            .from_subquery(roster_query(roster.tenant, roster.space_id), Roster::Table);
+        if let Some(kind) = roster.kind {
+            query.and_where(Expr::col(Roster::Kind).eq(kind));
+        }
+        if let Some(position) = roster.after {
             query.cond_where(
                 Cond::any()
                     .add(Expr::col(Roster::Username).gt(&position.username))
@@ -156,7 +165,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .order_by(Roster::Username, Order::Asc)
             .order_by(Roster::Kind, Order::Desc)
             .order_by(Roster::AgentName, Order::Asc)
-            .limit(limit);
+            .limit(roster.limit);
         MemberRecord::find_by_statement(self.connection.get_database_backend().build(&query))
             .all(self.connection)
             .await
@@ -560,6 +569,7 @@ enum Roster {
     AgentId,
     AgentName,
     Kind,
+    Name,
     Role,
     Table,
     Total,
@@ -570,6 +580,7 @@ fn roster_query(tenant: &str, space_id: &str) -> SelectStatement {
     let mut query = active_roster_base(tenant);
     query
         .column((SpacePerson::Table, SpacePerson::Username))
+        .column((SpacePerson::Table, SpacePerson::Name))
         .expr_as(
             CaseStatement::new()
                 .case(
@@ -627,6 +638,7 @@ fn active_roster_base(tenant: &str) -> SelectStatement {
 #[derive(DeriveIden)]
 enum SpacePerson {
     Id,
+    Name,
     RemovedAt,
     Table,
     TenantId,

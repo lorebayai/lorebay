@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use lorebay_core::{
     CallTarget, Caller, CheckpointBody, CheckpointHeadline, CheckpointSteps, NewCheckpoint,
-    PageOptions, TaskChanges, TaskFilters, TaskInclude, TaskKeyword, TaskResult, TaskState,
-    TaskStateError, TaskTitle, WriteOperation,
+    PageOptions, TaskChanges, TaskFilters, TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude,
+    TaskKeyword, TaskResult, TaskState, TaskStateError, TaskTitle, WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -86,11 +86,15 @@ impl Arguments {
     }
 
     pub fn page(&self) -> Result<PageOptions, ToolError> {
+        self.page_with_default(u64::from(DEFAULT_PAGE_LIMIT))
+    }
+
+    pub fn page_with_default(&self, default_limit: u64) -> Result<PageOptions, ToolError> {
         let limit = self
             .values
             .get("limit")
             .and_then(Value::as_u64)
-            .unwrap_or(u64::from(DEFAULT_PAGE_LIMIT));
+            .unwrap_or(default_limit);
         PageOptions::new(Some(limit), self.cursor()).map_err(|_| ToolError::invalid_limit())
     }
 
@@ -186,7 +190,7 @@ impl Arguments {
             .map_err(|error| ToolError::task_text("q", error))
     }
 
-    pub fn tasks(&self) -> Result<(PageOptions, TaskFilters), ToolError> {
+    pub fn tasks(&self) -> Result<TaskGroupQuery, ToolError> {
         let state = self.state().map_err(|error| {
             ToolError::validation_field(
                 TaskStateError::FIELD,
@@ -210,7 +214,20 @@ impl Arguments {
         filters.validate().map_err(|error| {
             ToolError::validation_field(error.field(), "invalid", &error.to_string())
         })?;
-        Ok((self.page()?, filters))
+        let group = self
+            .values
+            .get(TaskGroupError::FIELD)
+            .and_then(Value::as_str)
+            .map(TaskGroup::try_from)
+            .transpose()
+            .map_err(|error| {
+                ToolError::validation_field(
+                    TaskGroupError::FIELD,
+                    TaskGroupError::FIELD_CODE,
+                    &error.to_string(),
+                )
+            })?;
+        Ok(TaskGroupQuery { filters, group })
     }
 
     pub(super) fn enabled(&self, name: &str) -> bool {

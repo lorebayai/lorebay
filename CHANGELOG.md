@@ -60,6 +60,9 @@ that depends on a crate under `libs/rust/` can observe.
   `audit_log.exported` event before the download starts.
   Exported text cells starting with `=`, `+`, `-`, `@`, tab, or carriage return
   get a leading `'`.
+- Space task records include `group`; space task list rows include
+  `state_changed_at`.
+- Space member rows include `name`; the members list takes `kind`.
 - **Breaking:** Agent records include `disconnected`, with who disconnected
   the agent, why and when. An ended link between an agent and a connection
   keeps who ended the link after the agent comes back through another
@@ -251,11 +254,11 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** MCP refusals carry `detail` and field errors with `detail`,
   without `message` or `exit_code`. Argument refusals use `validation.failed`;
   missing or inaccessible objects use `not_found.generic` with a detail
-  naming the object. Paged tools take `limit` (1 to 100, default 25) and
-  `cursor`, and return `items` and `next_cursor`, null on the last page,
-  including nested task histories. `get_knowledge` replaces `read_knowledge`
-  in the tool catalog and shipped skill. `list_requests` advertises
-  `_meta.ui.resourceUri` for the request card.
+  naming the object. Paged tools take `limit` (1 to 100, default 25 unless the
+  tool specifies another default) and `cursor`, and return `items` and
+  `next_cursor`, null on the last page, including nested task histories.
+  `get_knowledge` replaces `read_knowledge` in the tool catalog and shipped
+  skill. `list_requests` advertises `_meta.ui.resourceUri` for the request card.
 - **Breaking:** Checkpoint writes over HTTP and MCP replace `content` with a
   required one-line `headline` (up to 200 characters), optional `body`
   (up to 10,000 characters), and optional `steps` (`done` and `of`, with
@@ -290,6 +293,12 @@ that depends on a crate under `libs/rust/` can observe.
   `lorebay space create <name>` takes the name as its argument,
   `lorebay space change --about` replaces `--summary`, and `space show` and
   `space list` print an About field.
+- **Breaking:** `GET …/spaces/<space>/tasks`, MCP `list_tasks` and
+  `lorebay task list` give a space's tasks in their groups, each in its own
+  order, 20 of each by default. The Web API and MCP include each group's
+  count; the CLI adds a Group column and a next-page hint for each group
+  with more tasks. A group's cursor reads its next page. Done holds the
+  last 7 days. Session start lists claimable tasks by planning agent.
 - **Breaking:** Server configuration adds `timers.sign_in_retention` (`30d`,
   `1s..=3650d`), `identity.agent_sign_in_limit` (`25`, `>= 1`), and
   `identity.agent_sign_in_rate_limit` (`20`, `>= 1`), defaulting omitted or
@@ -806,6 +815,11 @@ that depends on a crate under `libs/rust/` can observe.
   `422 validation.failed` over the Web API. These inputs no longer fail on
   Postgres with `500 server.internal`.
 
+### Removed
+
+- Discovery no longer lists `board`, `goal_map`, `returned_failed` or
+  `target_readings`.
+
 ### Library
 
 - **Breaking:** Removed `lorebay_core::delete_checkpoint` and
@@ -908,6 +922,15 @@ that depends on a crate under `libs/rust/` can observe.
   `SPACE_ABOUT_MAX_CHARS` (120) replaces `SPACE_SUMMARY_MAX_BYTES`, and
   `SpaceInputError::TooLong` is removed. The `space` table's `summary`
   column becomes the nullable `about`, at most 120 characters.
+- `PageQuery::limit_or` gives a list its own default limit.
+- `lorebay-core` adds `list_task_groups` and the `TaskGroupQuery`,
+  `TaskGroups`, `TaskGroupPage`, `TaskGroup` and `TaskGroupError` types
+  for grouped paging. It exposes `DONE_WINDOW_MS` for the Done window.
+- `lorebay-core` adds `list_space_members_by_kind` and `SpaceMemberKind`
+  to filter a roster before paging.
+- **Breaking:** `lorebay_core::Task` and `TaskSummary` add `group`.
+  `TaskSummary` also adds `state_changed_at`.
+- **Breaking:** `lorebay_core::SpaceMember` gains the public `name` field.
 - **Breaking:** `lorebay-jobs` adds `Arc<dyn Clock>` to `RetentionJob::new`
   and `lorebay_jobs::jobs`. `lorebay-auth` adds `agent_sign_in_limit` and
   `agent_sign_in_rate_limit` to `Config`, adds `retention` (`30d` default) to

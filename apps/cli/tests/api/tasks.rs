@@ -24,42 +24,26 @@ async fn task_list_returns_tasks_in_activity_order() {
         let (first, last) = task_pages(&server, &["task", "list", "--space", &space], mode).await;
         if mode == "json" {
             let last_items = list_items(&last);
-            assert_eq!(last_items.len(), 1);
-            assert_eq!(last_items[0]["key"], task_key(2));
+            assert_eq!(last_items.len(), 6);
             let items = list_items(&first);
-            let keys: Vec<_> = items.iter().map(|task| task["key"].clone()).collect();
-            let expected: Vec<_> = [1]
-                .into_iter()
-                .chain((3..=26).rev())
-                .map(|number| json!(task_key(number)))
+            let keys: Vec<_> = items
+                .iter()
+                .chain(&last_items)
+                .map(|task| task["key"].clone())
                 .collect();
+            let order = [1].into_iter().chain((2..=26).rev());
+            let expected: Vec<_> = order.map(|number| json!(task_key(number))).collect();
             assert_eq!(keys, expected);
-            assert_eq!(items[0]["title"], title);
-            assert_eq!(items[0]["last_activity_at"], time);
-            let detail = read_task(&server, &space, &task_key(1)).await;
-            for field in [
-                "key",
-                "task_id",
-                "title",
-                "state",
-                "person",
-                "agent_name",
-                "holder",
-                "state_reason",
-                "planner",
-                "planner_agent_name",
-                "last_activity_at",
-            ] {
-                assert_eq!(items[0][field], detail[field]);
-            }
+            assert_task_list_summary(&server, &space, &items[0], title, &time).await;
         } else {
             let text = String::from_utf8(first.stdout).unwrap();
-            assert_eq!(text.lines().count(), 26);
-            assert!(text.contains(&format!("T-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{202e}}\tworking\t{}\tTask agent\tTask agent\t\t\t\t{time}\n", server.username)));
+            assert_eq!(text.lines().count(), 21);
+            assert!(text.starts_with("Group\tKey\t"));
+            assert!(text.contains(&format!("working\tT-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{202e}}\tworking\t{}\tTask agent\tTask agent\t\t\t\t{time}\n", server.username)));
             assert!(!text.contains("T-2\tTask 2\t"));
             let last_text = String::from_utf8_lossy(&last.stdout);
-            assert_eq!(last_text.lines().count(), 2);
-            assert!(last_text.contains("T-2\tTask 2\t"));
+            assert_eq!(last_text.lines().count(), 7);
+            assert!(last_text.contains("working\tT-2\tTask 2\t"));
         }
     }
     let empty = create(&server, "Empty").await;
@@ -69,6 +53,40 @@ async fn task_list_returns_tasks_in_activity_order() {
     assert_success(&list);
     assert!(list.stdout.is_empty());
     assert!(list.stderr.is_empty());
+}
+
+async fn assert_task_list_summary(
+    server: &Server,
+    space: &str,
+    item: &Value,
+    title: &str,
+    time: &str,
+) {
+    assert_eq!(item["title"], title);
+    assert_eq!(item["last_activity_at"], time);
+    assert_eq!(
+        item["latest_checkpoint"],
+        json!({"headline":"Newest activity","at":time})
+    );
+    let detail = read_task(server, space, &task_key(1)).await;
+    for field in [
+        "group",
+        "key",
+        "task_id",
+        "title",
+        "state",
+        "person",
+        "agent_name",
+        "holder",
+        "state_reason",
+        "planner",
+        "planner_agent_name",
+        "last_activity_at",
+        "latest_checkpoint",
+        "state_changed_at",
+    ] {
+        assert_eq!(item[field], detail[field]);
+    }
 }
 
 #[tokio::test]
@@ -167,6 +185,7 @@ async fn task_cancel_cancels_task_named_by_task_id() {
         let ended = after["ended_at"].as_str().unwrap().to_owned();
         assert!(ended.as_str() >= expected["started_at"].as_str().unwrap());
         expected["state"] = json!("canceled");
+        expected["group"] = json!("canceled");
         expected["state_reason"] = json!("Stopped");
         expected["holder"] = serde_json::Value::Null;
         expected["holder_id"] = serde_json::Value::Null;

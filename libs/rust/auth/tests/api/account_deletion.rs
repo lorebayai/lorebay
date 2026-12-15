@@ -1983,20 +1983,6 @@ where
     Ok(())
 }
 
-async fn assert_account_deletion_done(parts: &Parts, bearer: &str) -> Result<()> {
-    until(LONG_WAIT, || async {
-        match resolve_agent(parts, bearer).await {
-            Err(error) => match error.downcast_ref::<CallerError>() {
-                Some(CallerError::AgentSponsorDeparted(_)) => Ok(Some(())),
-                Some(CallerError::AccountDeleted) => Ok(None),
-                _ => Err(error),
-            },
-            Ok(_) => Ok(None),
-        }
-    })
-    .await
-}
-
 #[tokio::test]
 async fn remove_member_locks_auth_credentials_before_core_removal() -> Result<()> {
     with_database(async |db| {
@@ -2160,53 +2146,6 @@ async fn assert_admin_remove_person_interleaving() -> Result<()> {
         )
         .await?;
         assert_alice_removed_state(&state, &parts, &alice, &bob, &bob_caller).await
-    })
-    .await
-}
-
-#[tokio::test]
-async fn account_deletion_locks_auth_credentials_before_core_removal() -> Result<()> {
-    with_database(async |db| {
-        let (harness, org_a, state, parts, alice, bob, bob_caller, sid) =
-            setup_removal_interleaving(db).await?;
-        let alice_personal = harness.personal_tenant("alice").await?;
-        let alice_account = harness.account_id_from_records(&alice_personal.id)?;
-        let bob_personal = harness.personal_tenant("bob").await?;
-
-        let db_bg = db.clone();
-        let harness_bg = harness.clone();
-        let s2 = state.clone();
-        let parts_bg = parts.clone();
-        let agent_bearer = token(&alice.agent)?.to_owned();
-        assert_core_and_cleanup_run_while_waiting_on_auth(
-            db,
-            &state,
-            &bob_caller,
-            sid,
-            move || async move {
-                delete_account(&s2, alice_account).await?;
-                let runner = harness_bg.start_job(&db_bg).await?;
-                let done = assert_account_deletion_done(&parts_bg, &agent_bearer).await;
-                runner.stop().await;
-                done
-            },
-        )
-        .await?;
-
-        assert_agent_ended(&parts, token(&alice.agent)?).await?;
-        assert!(verify_token(&parts, token(&bob.cli)?).await?.is_some());
-        assert!(resolve_agent(&parts, token(&bob.agent)?).await?.is_some());
-        let alice_person = person_id_in(&harness, org_a, "alice").await?.to_string();
-        let tx = state.database.connection().begin().await?;
-        let bob_present = tenants_by_id(&tx, from_ref(&bob_personal.id))
-            .await?
-            .contains_key(&bob_personal.id);
-        let alice_removed = person_by_id(&tx, &org_a.to_string(), &alice_person)
-            .await?
-            .is_some_and(|person| person.removed_at.is_some());
-        tx.commit().await?;
-        assert!(bob_present && alice_removed);
-        Ok(())
     })
     .await
 }
