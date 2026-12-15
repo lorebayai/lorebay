@@ -414,6 +414,14 @@ async fn assert_request_schema(server: &Server) {
     assert_eq!(response.status(), StatusCode::OK);
     let document = response.json::<Value>().await.unwrap();
     for (path, method) in [
+        (
+            "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw",
+            "post",
+        ),
+        (
+            "/v1/namespaces/{namespace}/requests/{request}/withdraw",
+            "post",
+        ),
         ("/v1/namespaces/{namespace}/requests", "get"),
         ("/v1/namespaces/{namespace}/requests/{request}", "get"),
         (
@@ -428,7 +436,15 @@ async fn assert_request_schema(server: &Server) {
     ] {
         let operation = &document["paths"][path][method];
         assert!(operation.is_object(), "{method} {path}");
-        for status in ["401", "403", "404", "500"] {
+        let statuses: &[&str] = if path.ends_with("/withdraw") {
+            &[
+                "400", "401", "402", "403", "404", "409", "413", "415", "422", "429", "500", "501",
+                "503",
+            ]
+        } else {
+            &["401", "403", "404", "500"]
+        };
+        for &status in statuses {
             let content = &operation["responses"][status]["content"];
             assert!(
                 content["application/problem+json"].is_object(),
