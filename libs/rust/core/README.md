@@ -15,9 +15,8 @@ grants; `lorebayd` is the first Host.
 | `lorebay-mcp` | The MCP tools and the router a Host mounts | Your Host also serves agents over MCP |
 | `lorebay-server` | The complete OSS migrator and server builder | Your Host applies the OSS set or builds on the server |
 
-Core brings in `lorebay-types`, `lorebay-http` and `lorebay-storage`. Pin crates
-to the same full commit SHA with `rev`, and enable the database feature you need
-on crates that select a driver. For Postgres, with all five:
+Core uses `lorebay-types`, `lorebay-http` and `lorebay-storage`. Pin all `rev`s
+to one full commit SHA; enable database features on driver crates. For Postgres:
 
 ```toml
 [dependencies]
@@ -46,10 +45,11 @@ resolution until Auth finishes profile propagation. Hosts pass the actual
 on `ServerBuilder::migrations`, or call `lorebay_database::migrate` with both
 before operations. The runner owns locking, commit and rollback.
 
-`run_write` runs one operation and forwards its ordered records. For a handed
-transaction, call `finish_write` with its records and reservation; a host with
-no Core change passes empty records and `None`. File and task deletions record
-durable bytes rows; storage jobs purge them. Records carry the target scope and
+`run_write` runs one operation and forwards ordered records. Handed transactions
+pass records and reservation to `finish_write`; without Core changes, pass empty
+records and `None`. The reservation owns the debit, releasing on drop unless
+committed, including cancellation or rollback. File/task deletions record
+durable bytes rows; storage jobs purge them. Records carry target scope and
 per-object containment; no-ops give none. File rows keep real refs.
 
 People retain historical names after removal; rejoining resets `created_at`.

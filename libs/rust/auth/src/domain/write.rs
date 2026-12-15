@@ -1,13 +1,12 @@
-use lorebay_core::{LibraryState, OperationWriteRecord, WriteOutcome};
-use lorebay_http::RateLimitReservation;
+use lorebay_core::{AgentWriteReservation, LibraryState, OperationWriteRecord, WriteOutcome};
 use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
 
-#[derive(Clone, Debug, TypedBuilder)]
+#[derive(Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PreparedWrite<T> {
     #[builder(default = None)]
-    pub rate_limit_reservation: Option<RateLimitReservation>,
+    pub rate_limit_reservation: Option<AgentWriteReservation>,
     pub value: T,
     #[builder(default = Vec::new())]
     pub records: Vec<OperationWriteRecord>,

@@ -5,6 +5,7 @@ use futures_util::{future::BoxFuture, stream};
 use lorebay_auth::{AgentCaller, JoinSpaceInput, NamedAgentError, VerifiedCaller};
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_types::Parts;
+use std::future::pending;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,15 +15,16 @@ use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, NewSpace,
-    PageOptions, SpaceJoinPrompt, SpaceRole, WaitingRequestFilters, WriteOperation,
-    create_space_as_owner, get_space_join_prompt, list_waiting_requests, read_person_request_by_id,
-    read_space, remove_person, rotate_space_join_code,
+    AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy,
+    ChangeConsumer, Event, NewSpace, PageOptions, SpaceJoinPrompt, SpaceRole,
+    WaitingRequestFilters, WriteOperation, create_space_as_owner, get_space_join_prompt,
+    list_waiting_requests, read_person_request_by_id, read_space, remove_person,
+    rotate_space_join_code,
 };
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_types::Secret;
-use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
@@ -6506,7 +6508,15 @@ async fn verify_refused_policy_connect_leaves_key_free(
 )]
 async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -> Result<()> {
     with_database(async |db| {
-        let harness = AuthHarness::new(db).await?;
+        let mut harness = AuthHarness::new(db).await?;
+        let pause = Arc::new(WriteEventPause::default());
+        harness
+            .configure(
+                harness.state.config.clone(),
+                harness.store.clone(),
+                vec![pause.clone()],
+            )
+            .await?;
         let org = past_org_id(1);
         harness.create_org(org, "org-a").await?;
         let (auth, parts) = harness.apply_org(org, "org-a", &["alice"]).await?;
@@ -6601,6 +6611,23 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
             })
             .await;
         assert_eq!(missing.unwrap_err().code(), "task.not_found");
+        cancel_agent_writes(&auth.library, &caller, &pause).await?;
+        let transaction = auth.database.begin_write().await?;
+        let abandoned = auth
+            .library
+            .run_write_in_transaction(&transaction, async |write| {
+                lorebay_core::create_task(
+                    write,
+                    &caller,
+                    "team",
+                    lorebay_core::TaskTitle::try_from("Rolled back task".to_owned())
+                        .map_err(anyhow::Error::from)?,
+                )
+                .await
+            })
+            .await?;
+        transaction.rollback().await?;
+        drop(abandoned);
         for _ in 0..56 {
             auth.library
                 .run_write(async |write| {
@@ -6783,4 +6810,66 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
         Ok(())
     })
     .await
+}
+
+#[derive(Default)]
+struct WriteEventPause {
+    armed: AtomicBool,
+    entered: Notify,
+}
+
+impl ChangeConsumer for WriteEventPause {
+    fn name(&self) -> &str {
+        "pause-agent-write"
+    }
+
+    fn in_write<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _events: &'a [Event],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if self.armed.swap(false, Ordering::SeqCst) {
+                self.entered.notify_one();
+                pending::<()>().await;
+            }
+            Ok(())
+        })
+    }
+}
+
+async fn cancel_agent_writes(
+    library: &lorebay_core::LibraryState,
+    caller: &Caller,
+    pause: &WriteEventPause,
+) -> Result<()> {
+    for (complete, append) in [(false, false), (true, false), (true, true)] {
+        pause.armed.store(append, Ordering::SeqCst);
+        let cancelled = library.run_write(async |write| {
+            write
+                .charge_agent_write(caller.agent()?, "Harbor")
+                .await??;
+            if complete {
+                lorebay_core::create_task(
+                    write,
+                    caller,
+                    "team",
+                    lorebay_core::TaskTitle::try_from("Cancelled task".to_owned())?,
+                )
+                .await?;
+            }
+            if !append {
+                pause.entered.notify_one();
+                pending::<()>().await;
+            }
+            Ok::<_, anyhow::Error>(())
+        });
+        tokio::pin!(cancelled);
+        tokio::select! {
+            biased;
+            () = pause.entered.notified() => {}
+            result = &mut cancelled => anyhow::bail!("write did not pause: {result:?}"),
+        }
+    }
+    Ok(())
 }

@@ -847,8 +847,10 @@ that depends on a crate under `libs/rust/` can observe.
   `LibraryState::new` returns `anyhow::Result` so random-key failures
   propagate. An absent `hash_key` defaults to a random key; an absent store
   defaults to `MemoryRateLimitStore` over `clock`. `LibraryState::finish_write`
-  takes an `Option<RateLimitReservation>` after its records. `lorebay-types`
-  adds `HashKey` (`from_hex`, `random`, `limiter_key`, `keyed_hash`),
+  takes an `Option<AgentWriteReservation>` after its records. This Core
+  guard releases an uncommitted debit on drop; `WriteOutcome` no longer
+  implements `Clone`. `lorebay-types` adds `HashKey` (`from_hex`, `random`,
+  `limiter_key`, `keyed_hash`),
   `HashKeyError` and `LimiterKey` (`as_str`); `lorebay-auth` adds
   `Identity::hash_key`. `lorebay-server` forwards its shared store, clock and
   key.

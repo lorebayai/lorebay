@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result as InterfaceResult};
 use chrono::{DateTime, Utc};
+use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_http::{
@@ -184,6 +185,45 @@ enum ReadFailure<E> {
     Operation(E),
 }
 
+/// Owns an agent write debit until the transaction commits; dropping it releases the debit.
+pub struct AgentWriteReservation {
+    store: Arc<dyn RateLimitStore>,
+    reservation: Option<RateLimitReservation>,
+}
+
+impl AgentWriteReservation {
+    fn commit(mut self) {
+        self.reservation = None;
+    }
+}
+
+impl fmt::Debug for AgentWriteReservation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AgentWriteReservation")
+            .field("reservation", &self.reservation)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for AgentWriteReservation {
+    fn drop(&mut self) {
+        let Some(reservation) = self.reservation.take() else {
+            return;
+        };
+        let store = self.store.clone();
+        let mut release = Box::pin(async move {
+            if let Err(cause) = store.release_reservation(reservation).await {
+                tracing::error!(%cause, "could not release agent write reservation");
+            }
+        });
+        // Memory stores release immediately; an asynchronous store must outlive the request.
+        if release.as_mut().now_or_never().is_none() {
+            tokio::spawn(release);
+        }
+    }
+}
+
 impl<E> From<anyhow::Error> for ReadFailure<E> {
     fn from(error: anyhow::Error) -> Self {
         Self::Internal(error)
@@ -304,14 +344,11 @@ impl LibraryState {
         &self,
         transaction: DatabaseTransaction,
         records: &[OperationWriteRecord],
-        reservation: Option<RateLimitReservation>,
+        reservation: Option<AgentWriteReservation>,
     ) -> InterfaceResult<()> {
         if let Err(error) = append_write_events(self, &transaction, records).await {
             if let Err(cause) = self.database.abandon_write(transaction).await {
                 tracing::error!(%cause, "could not abandon write");
-            }
-            if let Some(reservation) = reservation {
-                self.rate_limits.release_reservation(reservation).await?;
             }
             return Err(error);
         }
@@ -323,7 +360,6 @@ impl LibraryState {
             return self.database.commit_write(transaction, &records).await;
         };
         let database = self.database.clone();
-        let rate_limits = self.rate_limits.clone();
         let records = records.to_vec();
         // Commit and release stay together if the request future is dropped.
         tokio::spawn(async move {
@@ -332,8 +368,8 @@ impl LibraryState {
                 .map(OperationWriteRecord::as_record)
                 .collect();
             let result = database.commit_write(transaction, &refs).await;
-            if result.is_err() {
-                rate_limits.release_reservation(reservation).await?;
+            if result.is_ok() {
+                reservation.commit();
             }
             result
         })
@@ -361,27 +397,10 @@ impl LibraryState {
             rate_limit_reservation: None,
             write_limit_charged: false,
         };
-        let result = async {
-            let value = write(&mut context).await?;
-            if !matches!(context.progress, WriteProgress::Completed) {
-                return Err(
-                    anyhow::anyhow!("A write must complete every library operation").into(),
-                );
-            }
-            Ok(value)
+        let value = write(&mut context).await?;
+        if !matches!(context.progress, WriteProgress::Completed) {
+            return Err(anyhow::anyhow!("A write must complete every library operation").into());
         }
-        .await;
-        let value = match result {
-            Ok(value) => value,
-            Err(error) => {
-                if let Some(reservation) = context.rate_limit_reservation.take()
-                    && let Err(cause) = self.rate_limits.release_reservation(reservation).await
-                {
-                    tracing::error!(%cause, "could not release agent write reservation");
-                }
-                return Err(error);
-            }
-        };
         Ok(WriteOutcome {
             value,
             records: context.records,
@@ -650,7 +669,7 @@ pub struct MembershipPage<'a> {
 }
 
 pub struct Write<'a> {
-    rate_limit_reservation: Option<RateLimitReservation>,
+    rate_limit_reservation: Option<AgentWriteReservation>,
     write_limit_charged: bool,
     state: &'a LibraryState,
     transaction: &'a DatabaseTransaction,
@@ -798,13 +817,11 @@ impl Write<'_> {
                 )
                 .build(),
         };
+        let reservation = hit.reservation.map(|reservation| AgentWriteReservation {
+            store: self.state.rate_limits.clone(),
+            reservation: Some(reservation),
+        });
         if let Decision::Limited { retry_after } = hit.decision {
-            if let Some(reservation) = hit.reservation {
-                self.state
-                    .rate_limits
-                    .release_reservation(reservation)
-                    .await?;
-            }
             return Ok(Err(CallerError::AgentTooManyWrites {
                 agent: agent_name.to_owned(),
                 retry_after,
@@ -812,7 +829,7 @@ impl Write<'_> {
             }));
         }
         self.write_limit_charged = true;
-        self.rate_limit_reservation = hit.reservation;
+        self.rate_limit_reservation = reservation;
         Ok(Ok(()))
     }
 

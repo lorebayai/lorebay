@@ -1,9 +1,10 @@
-use lorebay_http::RateLimitReservation;
 use std::collections::BTreeMap;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::{Caller, EventKind, Refs, WriteOperation, WriteRecord, WriteScope};
+use crate::{
+    AgentWriteReservation, Caller, EventKind, Refs, WriteOperation, WriteRecord, WriteScope,
+};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -21,11 +22,11 @@ pub struct OperationWriteRecord {
     pub fact_names: BTreeMap<Uuid, String>,
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
+#[derive(Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct WriteOutcome<T> {
     #[builder(default = None)]
-    pub rate_limit_reservation: Option<RateLimitReservation>,
+    pub rate_limit_reservation: Option<AgentWriteReservation>,
     pub value: T,
     pub records: Vec<OperationWriteRecord>,
 }
