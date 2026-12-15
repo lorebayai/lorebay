@@ -64,7 +64,7 @@ server {
     }
 
     location / {
-        # Smallest whole mebibyte at or above MCP_REQUEST_BODY_MAX_BYTES (6,306,358).
+        # Smallest whole mebibyte at or above MCP_REQUEST_BODY_MAX_BYTES (6,356,992).
         client_max_body_size 7m;
         proxy_pass http://@UPSTREAM@;
         proxy_set_header Host $host;

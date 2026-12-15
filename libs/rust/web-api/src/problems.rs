@@ -58,6 +58,12 @@ pub(crate) const REQUEST_ALREADY_DECIDED: ErrorCode = ErrorCode {
     title: "Already decided",
     exit_code: 1,
 };
+pub(crate) const SPACE_LAST_OWNER: ErrorCode = ErrorCode {
+    code: "space.last_owner",
+    status: 409,
+    title: "Last owner",
+    exit_code: 1,
+};
 pub(crate) const SPACE_SLUG_TAKEN: ErrorCode = ErrorCode {
     code: "space.slug_taken",
     status: 409,
@@ -252,6 +258,7 @@ impl From<SpaceMemberError> for ApiProblem {
             SpaceMemberError::Access(error) => error.into(),
             SpaceMemberError::Caller(error) => error.into(),
             SpaceMemberError::InvalidCursor => invalid_cursor().into(),
+            SpaceMemberError::LastOwner => Self::new(SPACE_LAST_OWNER, error.to_string()),
             SpaceMemberError::NotFound => Self::not_found(),
             SpaceMemberError::UserNotFound => Self::new(MEMBER_NOT_IN_TENANT, error.to_string()),
             error => Self::internal(&error),
@@ -317,6 +324,9 @@ impl From<TaskError> for ApiProblem {
             TaskError::Access(error) => error.into(),
             TaskError::Caller(error) => error.into(),
             TaskError::CheckpointNotFound | TaskError::NotFound => Self::not_found(),
+            TaskError::CheckpointTooLong { .. } => {
+                Self::invalid("body", "too_long", error.to_string())
+            }
             TaskError::Filter(error) => error.into(),
             TaskError::HasWork => Self::new(TASK_STATE_INVALID, error.to_string()),
             TaskError::InvalidCursor => invalid_cursor().into(),

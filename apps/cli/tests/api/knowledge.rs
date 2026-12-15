@@ -394,8 +394,8 @@ async fn knowledge_create_fails_with_server_error_when_caller_is_contributor() {
 async fn knowledge_create_reads_content_from_file() {
     let (server, space) = knowledge_context().await;
     let path = server.directory.path().join("content.md");
-    let content = format!("\u{feff}{}", "# Guide\r\n\t\u{00e9} text\n".repeat(16_000));
-    assert!(content.len() > 200 * 1024);
+    let content = format!("\u{feff}{}", "# Guide\r\n\t\u{00e9} text\n".repeat(2_500));
+    assert!(content.chars().count() > 40_000);
     fs::write(&path, content.as_bytes()).unwrap();
     let output = server
         .run(&[
@@ -446,7 +446,7 @@ async fn knowledge_create_reads_content_from_file() {
 async fn knowledge_change_reads_content_from_standard_input() {
     let (server, space) = knowledge_context().await;
     create_entry(&server, &space, "guide.md", "Keep summary", "Old").await;
-    let content = "# Input\r\n\t\u{00e9} unchanged\n".repeat(10_000);
+    let content = "# Input\r\n\t\u{00e9} unchanged\n".repeat(2_000);
     let output = content_input(
         &server,
         &[

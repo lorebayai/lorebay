@@ -304,6 +304,9 @@ impl From<SpaceError> for ToolError {
 impl From<TaskError> for ToolError {
     fn from(error: TaskError) -> Self {
         match error {
+            TaskError::CheckpointTooLong { .. } => {
+                Self::validation_field("body", "too_long", &error.to_string())
+            }
             TaskError::Filter(error) => {
                 Self::validation_field(error.field(), "invalid", &error.to_string())
             }

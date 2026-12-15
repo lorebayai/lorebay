@@ -6,7 +6,7 @@ use crate::helpers::{
     knowledge_key, list_page, login, mcp_path, namespace_space_path, request_body, request_key,
     task_key, with_millis,
 };
-use crate::knowledge::helpers::{CONTENT_LIMIT, padded_body};
+use crate::knowledge::helpers::{CONTENT_LIMIT, padded_body, text_refusals};
 use crate::person_requests::helpers::{self as person_requests, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE};
 
@@ -90,7 +90,7 @@ async fn call_create_person_request_accepts_content_at_size_limit() {
     let target = "\u{1f600}".repeat(200);
     person_requests::seed(&server, &person, &target).await;
     let body = escaped_person_request(&task);
-    assert!(body.len() > 4 * 1024 * 1024);
+    assert!(body.len() > 500_000);
     let response = raw(
         &server,
         &agent,
@@ -105,13 +105,14 @@ async fn call_create_person_request_accepts_content_at_size_limit() {
     let stored = person_requests::read(&server, &person, &request_key(1)).await;
     assert_eq!(
         stored["proposals"][0]["new_content"],
-        "x".repeat(CONTENT_LIMIT)
+        "🚀".repeat(CONTENT_LIMIT)
     );
     assert_eq!(stored["proposals"][0]["new_path"], "\u{1f601}".repeat(200));
     assert_eq!(
         stored["proposals"][0]["new_summary"],
-        "\u{1f600}".repeat(500)
+        "\u{1f600}".repeat(120)
     );
+    assert_mcp_request_text_limits(&server, &agent, &task).await;
     for method in ["tools/call", "tools/list"] {
         let body = if method == "tools/call" {
             escaped_person_request(&task)
@@ -330,16 +331,15 @@ async fn call_get_person_request_returns_rejection_reason() {
     server.stop().await;
 }
 
-const MCP_BODY_LIMIT: usize = 6 * CONTENT_LIMIT + 12 * (200 + 200 + 500 + 200) + 6 + 4096;
+const MCP_BODY_LIMIT: usize = 6 * 1024 * 1024 + 64 * 1024;
 
 async fn assert_invalid_person_requests(server: &Server, agent: &Value, task: &Value) {
+    assert_request_text_limits(server, agent, task).await;
     for body in [
         json!({"action":"invalid"}),
         json!({"action":"create", "path":"Missing content", "summary":"Summary"}),
         json!({"action":"create", "path":"", "summary":"Summary", "content":"Content"}),
         json!({"action":"create", "path":"x".repeat(201), "summary":"Summary", "content":"Content"}),
-        json!({"action":"create", "path":"Guide", "summary":"x".repeat(501), "content":"Content"}),
-        json!({"action":"create", "path":"Guide", "summary":"Summary", "content":""}),
         json!({"action":"create", "path":"Guide", "summary":"Summary", "content":false}),
         json!({"action":"create", "path":"Guide", "summary":"Summary", "content":"Content", "target_entry_id":knowledge_key(1)}),
         json!({"action":"change", "target_entry_id":knowledge_key(1)}),
@@ -421,11 +421,11 @@ fn escaped_person_request(task: &Value) -> String {
         .replace("\"NAME\"", &format!("\"{}\"", "\\ud83d\\ude01".repeat(200)))
         .replace(
             "\"SUMMARY\"",
-            &format!("\"{}\"", "\\ud83d\\ude00".repeat(500)),
+            &format!("\"{}\"", "\\ud83d\\ude00".repeat(120)),
         )
         .replace(
             "\"CONTENT\"",
-            &format!("\"{}\"", "\\u0078".repeat(CONTENT_LIMIT)),
+            &format!("\"{}\"", "\\ud83d\\ude80".repeat(CONTENT_LIMIT)),
         )
 }
 
@@ -442,4 +442,64 @@ async fn raw(server: &Server, agent: &Value, method: &str, body: String) -> Resp
         request = request.header("mcp-name", "create_request");
     }
     request.body(body).send().await.unwrap()
+}
+
+async fn assert_request_text_limits(server: &Server, agent: &Value, task: &Value) {
+    let pending = person_requests::read(server, agent, &request_key(1)).await;
+    for (extra, field, detail) in text_refusals() {
+        for action in ["create", "change", "revise"] {
+            let mut input = if action == "revise" {
+                json!({"request_id":pending["id"],"proposal_id":pending["proposals"][0]["id"]})
+            } else if action == "change" {
+                json!({"action":"change","target_path":"Existing","task_id":task["task_id"]})
+            } else {
+                let mut input = person_requests::creation("Unused");
+                input["task_id"] = task["task_id"].clone();
+                input
+            };
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let tool = if action == "revise" {
+                "revise_request"
+            } else {
+                "create_request"
+            };
+            let error = call_error(server, agent, tool, input).await;
+            assert_eq!(error["code"], "validation.failed");
+            assert_eq!(error["detail"], detail);
+            assert_eq!(
+                error["errors"][0],
+                json!({"field":field,"code":"invalid","detail":detail})
+            );
+        }
+    }
+    assert_eq!(
+        person_requests::read(server, agent, &request_key(1)).await,
+        pending
+    );
+}
+
+async fn assert_mcp_request_text_limits(server: &Server, agent: &Value, task: &Value) {
+    for (ch, replacement) in [("a", "b"), ("🚀", "é")] {
+        let args = json!({"action":"create","path":format!("Guide-{ch}"),"summary":ch,"content":ch.repeat(CONTENT_LIMIT),"task_id":task["task_id"]});
+        let created = call(server, agent, "create_request", args).await;
+        let proposal_id = &created["proposal_ids"][0];
+        let stored = person_requests::read(server, agent, &request_key(1)).await;
+        let rows = stored["proposals"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["id"] == *proposal_id).unwrap();
+        assert_eq!(row["new_summary"], ch);
+        assert_eq!(row["new_content"], ch.repeat(CONTENT_LIMIT));
+        let input = json!({"summary":ch.repeat(120),"content":format!("{replacement}{}", ch.repeat(CONTENT_LIMIT - 1))});
+        let mut args = input.clone();
+        args["request_id"] = created["id"].clone();
+        args["proposal_id"] = created["proposal_ids"][0].clone();
+        call(server, agent, "revise_request", args).await;
+        let stored = person_requests::read(server, agent, &request_key(1)).await;
+        let rows = stored["proposals"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["id"] == *proposal_id).unwrap();
+        assert_eq!(row["new_summary"], input["summary"]);
+        assert_eq!(row["new_content"], input["content"]);
+    }
 }

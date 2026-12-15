@@ -216,6 +216,12 @@ fn knowledge_proposal() -> TableCreateStatement {
         ))
         .col(text_null(SpaceKnowledgeProposal::NewSummary))
         .col(text_null(SpaceKnowledgeProposal::NewContent))
+        .check((
+            "space_knowledge_proposal_new_content_check",
+            Expr::col(SpaceKnowledgeProposal::NewContent)
+                .is_null()
+                .or(length(SpaceKnowledgeProposal::NewContent).between(1, 50000)),
+        ))
         .col(uuid(SpaceKnowledgeProposal::RequestedBy))
         .col(uuid_null(SpaceKnowledgeProposal::RequesterAgentId))
         .col(text(SpaceKnowledgeProposal::Status))
@@ -239,6 +245,12 @@ fn knowledge_proposal() -> TableCreateStatement {
 
 fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
     table
+        .check((
+            "space_knowledge_proposal_new_summary_check",
+            Expr::col(SpaceKnowledgeProposal::NewSummary)
+                .is_null()
+                .or(length(SpaceKnowledgeProposal::NewSummary).between(1, 120)),
+        ))
         .check((
             "space_knowledge_proposal_base_path_check",
             Expr::col(SpaceKnowledgeProposal::BasePath)
@@ -353,7 +365,7 @@ fn knowledge_proposal_action() -> Condition {
 }
 
 fn knowledge_version() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create()
         .table(SpaceKnowledgeVersion::Table)
         .col(uuid(SpaceKnowledgeVersion::Id).primary_key())
         .col(uuid(SpaceKnowledgeVersion::KnowledgeId))
@@ -403,7 +415,25 @@ fn knowledge_version() -> TableCreateStatement {
                 )
                 .to(SpacePersonRequest::Table, SpacePersonRequest::Id),
         )
-        .to_owned()
+        .to_owned();
+    knowledge_version_checks(&mut table);
+    table
+}
+
+fn knowledge_version_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_knowledge_version_content_check",
+            Expr::col(SpaceKnowledgeVersion::Content)
+                .is_null()
+                .or(length(SpaceKnowledgeVersion::Content).between(1, 50000)),
+        ))
+        .check((
+            "space_knowledge_version_summary_check",
+            Expr::col(SpaceKnowledgeVersion::Summary)
+                .is_null()
+                .or(length(SpaceKnowledgeVersion::Summary).between(1, 120)),
+        ));
 }
 
 fn agent_approval() -> TableCreateStatement {

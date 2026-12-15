@@ -5,6 +5,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use crate::knowledge::helpers::text_refusals;
 use api_helpers::{
     Server, TEST_PASSWORD, assert_invalid_cursor_times, assert_problem, authorize_for,
     create_space, knowledge_key, list_page, list_response, login, millis, namespace_space_path,
@@ -252,8 +253,6 @@ async fn submit_person_request_fails_when_change_carries_no_field() {
         json!({"action":"change","target_path":"Guide","target_key":knowledge_key(1),"content":"New"}),
         json!({"action":"delete","target_path":"Guide","content":"Forbidden"}),
         json!({"action":"create","path":"a/../b","summary":"Summary","content":"Body"}),
-        json!({"action":"create","path":"Guide","summary":"s".repeat(501),"content":"Body"}),
-        json!({"action":"create","path":"Guide","summary":"Summary","content":"a".repeat(1024*1024+1)}),
     ] {
         assert_problem(
             request(&server, &owner, Method::POST, &submit_path(), batch(body)).await,
@@ -299,6 +298,7 @@ async fn submit_person_request_fails_when_change_carries_no_field() {
         list_page(&server, &owner, &requests_path(), &[]).await["items"],
         json!([])
     );
+    assert_proposal_text_limits(&server, &owner).await;
 }
 
 #[tokio::test]
@@ -546,8 +546,8 @@ async fn submit_person_request_accepts_content_at_size_limit() {
             let body = format!(
                 "{{\"proposals\":[{{\"action\":\"{action}\",\"path\":\"{}\",\"summary\":\"{}\",\"content\":\"{}\"{target}}}]{source}}}",
                 name.repeat(200),
-                "\\ud83d\\ude80".repeat(500),
-                "\\u0061".repeat(1024 * 1024)
+                "\\ud83d\\ude80".repeat(120),
+                "\\u0061".repeat(50_000)
             );
             let padded = format!("{body}{}", " ".repeat(BODY_LIMIT - body.len()));
             let result = helpers::body(
@@ -557,11 +557,11 @@ async fn submit_person_request_accepts_content_at_size_limit() {
             .await;
             assert_eq!(
                 result["proposals"].as_array().unwrap().last().unwrap()["new_content"],
-                "a".repeat(1024 * 1024)
+                "a".repeat(50_000)
             );
             assert_eq!(
                 read(&server, &owner, result["key"].as_str().unwrap()).await["proposals"][0]["new_summary"],
-                "\u{1f680}".repeat(500)
+                "\u{1f680}".repeat(120)
             );
             assert_problem(
                 raw(
@@ -577,6 +577,7 @@ async fn submit_person_request_accepts_content_at_size_limit() {
             .await;
         }
     }
+    assert_proposal_text_successes(&server, &owner).await;
 }
 
 #[tokio::test]
@@ -1502,4 +1503,71 @@ async fn assert_keyed_request_writes(server: &Server, owner: &Value) {
         "access.role_not_allowed",
     )
     .await;
+}
+
+async fn assert_proposal_text_limits(server: &Server, owner: &Value) {
+    let pending = submit(server, owner, creation("Proposed")).await;
+    let path = format!("{}/revisions", by_key(pending["key"].as_str().unwrap()));
+    for (extra, field, detail) in text_refusals() {
+        for action in ["create", "change", "revise"] {
+            let mut input = if action == "revise" {
+                json!({"proposal_id":pending["proposals"][0]["id"]})
+            } else if action == "change" {
+                json!({"action":"change","target_key":knowledge_key(1)})
+            } else {
+                creation("Unused")
+            };
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let (target, input) = if action == "revise" {
+                (path.clone(), input)
+            } else {
+                (submit_path(), batch(input))
+            };
+            let problem = assert_problem(
+                request(server, owner, Method::POST, &target, input).await,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "validation.failed",
+            )
+            .await;
+            assert_eq!(
+                problem["errors"][0],
+                json!({"field":field,"code":"invalid","detail":detail})
+            );
+        }
+    }
+    assert_eq!(
+        read(server, owner, pending["key"].as_str().unwrap()).await,
+        pending
+    );
+    let requests = list_page(server, owner, &requests_path(), &[]).await;
+    assert_eq!(requests["items"].as_array().unwrap().len(), 1);
+}
+
+async fn assert_proposal_text_successes(server: &Server, owner: &Value) {
+    for (ch, replacement) in [("a", "b"), ("🚀", "é")] {
+        let creation = json!({"action":"create","path":format!("Guide-{ch}"),"summary":ch,"content":ch.repeat(50_000)});
+        let created = submit(server, owner, creation).await;
+        let key = created["key"].as_str().unwrap();
+        let stored = read(server, owner, key).await;
+        assert_eq!(stored["proposals"][0]["new_summary"], ch);
+        assert_eq!(stored["proposals"][0]["new_content"], ch.repeat(50_000));
+        let input = json!({"summary":ch.repeat(120),"content":format!("{replacement}{}", ch.repeat(49_999))});
+        let revised = revise(server, owner, key, input.clone()).await;
+        let stored = read(server, owner, key).await;
+        assert_eq!(stored["proposals"], revised["proposals"]);
+        assert_eq!(stored["proposals"][0]["new_summary"], input["summary"]);
+        assert_eq!(stored["proposals"][0]["new_content"], input["content"]);
+        approve_revision(server, owner, key, 2).await;
+        let applied = entry(
+            server,
+            owner,
+            stored["proposals"][0]["new_path"].as_str().unwrap(),
+        )
+        .await;
+        assert_eq!(applied["summary"], input["summary"]);
+        assert_eq!(applied["content"], input["content"]);
+    }
 }

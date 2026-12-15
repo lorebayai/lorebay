@@ -196,11 +196,7 @@ pub async fn assert_viewer_reads_knowledge(server: &Server, space: &str, entry: 
 }
 
 pub async fn assert_content_file_limits(server: &Server, space: &str, path: &Path) {
-    for bytes in [
-        vec![b'x'; 1024 * 1024],
-        vec![b'x'; 1024 * 1024 + 1],
-        Vec::new(),
-    ] {
+    for bytes in [vec![b'x'; 50_000], vec![b'x'; 50_000 + 1], Vec::new()] {
         fs::write(path, &bytes).unwrap();
         let output = server
             .run(&[
@@ -216,7 +212,7 @@ pub async fn assert_content_file_limits(server: &Server, space: &str, path: &Pat
                 "--json",
             ])
             .await;
-        if bytes.len() == 1024 * 1024 {
+        if bytes.len() == 50_000 {
             assert_success(&output);
             assert_eq!(
                 show_entry(server, space, &knowledge_key(2)).await["content"]

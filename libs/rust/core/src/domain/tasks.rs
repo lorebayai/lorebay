@@ -31,9 +31,9 @@ use super::task_results::{record_result, result_page};
 use super::task_state::{TASK_REASON_MAX_CHARACTERS, change_state, validate_reason_characters};
 use super::time::now_millis;
 use super::{
-    AgentFile, CallerError, CheckpointBody, CheckpointHeadline, CheckpointSteps, NewCheckpoint,
-    TaskFilterError, TaskFilters, TaskGroup, TaskKeyword, TaskResult, TaskResultVersion, TaskState,
-    TaskTextError, TaskTitle,
+    AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody, CheckpointHeadline,
+    CheckpointSteps, NewCheckpoint, TaskFilterError, TaskFilters, TaskGroup, TaskKeyword,
+    TaskResult, TaskResultVersion, TaskState, TaskTextError, TaskTitle,
 };
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{space, space_checkpoint as checkpoint, space_task as task};
@@ -57,6 +57,12 @@ pub enum TaskError {
     Caller(#[from] CallerError),
     #[error("Checkpoint not found")]
     CheckpointNotFound,
+    #[error("{key}'s checkpoint is {} characters; the limit is {}. Store the rest as a file.", super::format_count(*actual), super::format_count(*limit))]
+    CheckpointTooLong {
+        key: String,
+        actual: usize,
+        limit: usize,
+    },
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
@@ -323,7 +329,7 @@ impl TaskError {
             Self::HasWork => "task.has_work",
             Self::CheckpointNotFound => "checkpoint.not_found",
             Self::ResultChanged => "task.result_changed",
-            Self::Text { .. } => "validation.failed",
+            Self::CheckpointTooLong { .. } | Self::Text { .. } => "validation.failed",
         }
     }
 }
@@ -432,11 +438,11 @@ pub async fn add_checkpoint(
         target.check(TaskAction::AppendCheckpoint),
     )
     .await?;
+    let key = format_key(KeyKind::Task, task.number);
+    if let Some(body) = &input.body {
+        check_checkpoint_body_length(&key, body.as_str())?;
+    }
     let transaction = write.transaction();
-    let latest = task
-        .latest_checkpoint_at
-        .unwrap_or(task.last_activity_at)
-        .max(task.last_activity_at);
     let next_count = task
         .checkpoint_count
         .checked_add(1)
@@ -444,13 +450,9 @@ pub async fn add_checkpoint(
     let chapter = next_count
         .checked_add(1)
         .ok_or_else(|| DbErr::Type("Checkpoint chapters exhausted".into()))?;
-    let (input, removed) = clean_checkpoint(input, task.number)?;
+    let (input, removed) = clean_checkpoint(input, &key)?;
     let headline = String::from(input.headline);
-    let time = now_millis()?.max(
-        wire_time(latest)
-            .checked_add(1)
-            .ok_or_else(|| DbErr::Type("Checkpoint times exhausted".into()))?,
-    );
+    let time = checkpoint_time(&task)?;
     let checkpoint = CheckpointRepository::builder()
         .connection(transaction)
         .build()
@@ -1546,10 +1548,10 @@ fn clean_task_text<T: TryFrom<String, Error = TaskTextError>>(
 
 fn clean_checkpoint(
     input: NewCheckpoint,
-    number: i64,
+    key: &str,
 ) -> Result<(NewCheckpoint, Vec<String>), TaskError> {
     let mut sanitizer = TextSanitizer::new();
-    let location = format!("{}'s checkpoint", format_key(KeyKind::Task, number));
+    let location = format!("{key}'s checkpoint");
     let input = NewCheckpoint {
         headline: clean_task_text::<CheckpointHeadline>(
             input.headline.into(),
@@ -1565,7 +1567,34 @@ fn clean_checkpoint(
             .transpose()?,
         steps: input.steps,
     };
+    if let Some(body) = &input.body {
+        check_checkpoint_body_length(key, body.as_str())?;
+    }
     Ok((input, sanitizer.into_removals()))
+}
+
+fn checkpoint_time(task: &task::Model) -> Result<i64, TaskError> {
+    let latest = task
+        .latest_checkpoint_at
+        .unwrap_or(task.last_activity_at)
+        .max(task.last_activity_at);
+    Ok(now_millis()?.max(
+        wire_time(latest)
+            .checked_add(1)
+            .ok_or_else(|| DbErr::Type("Checkpoint times exhausted".into()))?,
+    ))
+}
+
+fn check_checkpoint_body_length(key: &str, body: &str) -> Result<(), TaskError> {
+    let actual = body.chars().count();
+    if actual > CHECKPOINT_MAX_CHARACTERS {
+        return Err(TaskError::CheckpointTooLong {
+            key: key.to_owned(),
+            actual,
+            limit: CHECKPOINT_MAX_CHARACTERS,
+        });
+    }
+    Ok(())
 }
 
 fn check_task_changes(task: &task::Model, changes: &TaskChanges) -> Result<(), TaskError> {

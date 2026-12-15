@@ -319,8 +319,8 @@ async fn person_request_list_filters_by_keyword() {
 async fn person_request_create_reads_content_from_file() {
     let (server, space) = knowledge_context().await;
     let path = server.directory.path().join("request.md");
-    let content = format!("\u{feff}{}", "# Guide\r\n\t\u{00e9} text\n".repeat(16_000));
-    assert!(content.len() > 200 * 1024);
+    let content = format!("\u{feff}{}", "# Guide\r\n\t\u{00e9} text\n".repeat(2_500));
+    assert!(content.chars().count() > 40_000);
     fs::write(&path, &content).unwrap();
     let output = server
         .run(&[

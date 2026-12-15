@@ -1677,7 +1677,7 @@ async fn assert_last_owner_cannot_leave(fixture: &Fixture, bob: &Caller, carol: 
         remove_space_member(&fixture.state, carol, SPACE, "carol")
             .await
             .unwrap_err(),
-        SpaceMemberError::Access(SpaceAccessError::PermissionRequired)
+        SpaceMemberError::LastOwner
     ));
 }
 

@@ -4,7 +4,7 @@ use typed_builder::TypedBuilder;
 
 pub const KEYWORD_MAX_CHARACTERS: usize = 200;
 pub const CHECKPOINT_HEADLINE_MAX_CHARACTERS: usize = 200;
-pub const CHECKPOINT_MAX_CHARACTERS: usize = 10_000;
+pub const CHECKPOINT_MAX_CHARACTERS: usize = 20_000;
 pub const RESULT_MAX_CHARACTERS: usize = 100_000;
 pub const TITLE_MAX_CHARACTERS: usize = 200;
 
@@ -115,14 +115,17 @@ impl From<CheckpointHeadline> for String {
     }
 }
 
+impl CheckpointBody {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.value
+    }
+}
+
 impl TryFrom<String> for CheckpointBody {
     type Error = TaskTextError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
         super::reject_nul(&value, || TaskTextError::NulByte)?;
-        if value.chars().count() > CHECKPOINT_MAX_CHARACTERS {
-            return Err(TaskTextError::TooLong(CHECKPOINT_MAX_CHARACTERS));
-        }
         Ok(Self { value })
     }
 }

@@ -303,6 +303,19 @@ that depends on a crate under `libs/rust/` can observe.
   reports counts and locations in `removed` and CLI stderr. Required fields
   left empty, or invalid under their existing whitespace rules, answer
   `422 validation.failed`.
+- **Breaking, Schema:** the unfrozen create-migrations cap checkpoint bodies
+  at 20,000 characters, proposal summaries at 1..120 and proposal content at
+  1..50,000, and apply the same summary and content CHECKs to Knowledge
+  versions. Local stacks must reset their database volumes.
+- **Breaking, Web API:** Knowledge summaries accept 1..120 characters and
+  bodies accept 1..50,000 characters, replacing the 500-character summary and
+  1 MiB body limits. Over-limit refusals name the field, length and limit in
+  `errors[0].detail`. Last-Owner demotion and removal answer `409
+  space.last_owner`, exit 1, with "Make someone else Owner first."
+- **Breaking, Agents:** MCP `create_request` and `revise_request` schemas cap
+  `summary` at 120 and `content` at 50,000 characters; `add_checkpoint.body`
+  accepts up to 20,000 characters. The MCP request cap is 6,356,992 bytes,
+  allowing escaped inline file uploads independently of Knowledge limits.
 - Text writes replace detected provider keys, bearer tokens, private keys and
   password values with `[secret removed by Lorebay]` before storing them.
   This covers task titles, checkpoints, results and state reasons; Knowledge
@@ -817,6 +830,12 @@ that depends on a crate under `libs/rust/` can observe.
   known-device and new-device sign-ins; failed attempts and session reuse do not
   record events. Notification HTML supports an escaped, optional hidden
   preheader; plain-text messages are unchanged.
+- Space Owners can add any role. Admins can add, change and remove Admins,
+  Contributors and Viewers, including themselves; only Owners can grant or
+  change Owner roles. Removing or demoting the last Owner is refused.
+- Checkpoint bodies accept 20,000 Unicode characters. An over-limit refusal
+  names the task, actual length and limit, and advises storing the rest as
+  a file; length is checked after access and again after secret removal.
 - Confirming a suggested username on the first sign-in page goes on to the
   sign-in's destination instead of reporting a failure: the web reads the
   account inside the answer. Refusals from routes only the web calls, the
@@ -931,6 +950,19 @@ that depends on a crate under `libs/rust/` can observe.
   and report counts and locations in `removed`. Stripping that leaves required
   fields empty or invalid under their existing whitespace rules returns a
   validation error.
+- **Breaking:** `lorebay-core` sets `KNOWLEDGE_SUMMARY_MAX_CHARACTERS` to 120
+  and `CHECKPOINT_MAX_CHARACTERS` to 20,000. It replaces
+  `KNOWLEDGE_CONTENT_MAX_BYTES` with `KNOWLEDGE_CONTENT_MAX_CHARACTERS`
+  (50,000), removes `KnowledgeInputError::TooManyBytes`, and changes
+  `TooManyCharacters` to `{ field, actual, limit }` with field-labeled
+  sentences. `KNOWLEDGE_FIELDS_MAX_JSON_BYTES` becomes 606,246.
+  `CheckpointBody::try_from` checks NUL bytes only; `add_checkpoint` enforces
+  length with `TaskError::CheckpointTooLong { key, actual, limit }`.
+  `check_space_member_add_role` shares the member-add role rule with transports.
+  `add_space_member` accepts Admin and, from an Owner, Owner;
+  `change_space_member_role` and `remove_space_member` return
+  `SpaceMemberError::LastOwner` instead of `Access(PermissionRequired)`
+  when the last Owner would be lost.
 - `lorebay-core` adds `find_first_secret`, `SecretMatch`, `TextSanitizer`, and
   write-only `TaskWrite`, `KnowledgeEntryWrite` and `PersonRequestWrite`
   results.

@@ -1,6 +1,6 @@
 use std::time::SystemTime;
 
-use lorebay_core::Caller;
+use lorebay_core::{Caller, Space};
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall};
 use serde::Serialize;
 use uuid::Uuid;
@@ -58,6 +58,19 @@ pub(crate) async fn resolve_write_space(
     space: &str,
     operation: lorebay_core::WriteOperation,
 ) -> Result<String, ApiProblem> {
+    Ok(
+        resolve_write_space_with_role(state, caller, space, operation)
+            .await?
+            .id,
+    )
+}
+
+pub(crate) async fn resolve_write_space_with_role(
+    state: &lorebay_core::LibraryState,
+    caller: &Caller,
+    space: &str,
+    operation: lorebay_core::WriteOperation,
+) -> Result<Space, ApiProblem> {
     lorebay_core::authorize_repeat(
         state,
         caller,
@@ -65,5 +78,5 @@ pub(crate) async fn resolve_write_space(
         lorebay_core::CallTarget::Space(space),
     )
     .await?;
-    Ok(lorebay_core::read_space(state, caller, space).await?.id)
+    Ok(lorebay_core::read_space(state, caller, space).await?)
 }

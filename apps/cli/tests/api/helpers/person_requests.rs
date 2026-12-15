@@ -801,11 +801,7 @@ async fn assert_person_request_file_limits(
     path: &Path,
     target: &str,
 ) {
-    for bytes in [
-        vec![b'x'; 1024 * 1024],
-        vec![b'x'; 1024 * 1024 + 1],
-        Vec::new(),
-    ] {
+    for bytes in [vec![b'x'; 50_000], vec![b'x'; 50_000 + 1], Vec::new()] {
         fs::write(path, &bytes).unwrap();
         for mut arguments in [
             vec!["create", "limit.md", "--space", space, "--summary", "Limit"],
@@ -814,7 +810,7 @@ async fn assert_person_request_file_limits(
             arguments.insert(0, "request");
             arguments.extend(["--content-file", path.to_str().unwrap(), "--json"]);
             let output = server.run(&arguments).await;
-            if bytes.len() == 1024 * 1024 {
+            if bytes.len() == 50_000 {
                 assert_success(&output);
                 let person_request = parent_submission(body(&output).clone());
                 assert_eq!(
