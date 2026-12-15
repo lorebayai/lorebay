@@ -4,18 +4,17 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     SECOND_USERNAME, Server, assert_cancelled, assert_changed_history, assert_content_file_limits,
-    assert_empty_knowledge_search, assert_foreign_knowledge_id, assert_history_pages,
-    assert_key_deletion, assert_key_history, assert_keyword_conflict, assert_knowledge_error,
-    assert_knowledge_prefix_pages, assert_other_content_sources, assert_prior_knowledge_version,
-    assert_rollback_content, assert_rollback_refusals, assert_single_knowledge_entry,
-    assert_success, assert_usage, assert_version_usage, assert_viewer_reads_history,
-    assert_viewer_reads_knowledge, body, confirm_deletion, content_input, create_entry,
-    knowledge_context, knowledge_json, knowledge_key, output_args, pages, piped_yes,
-    read_entry_version, rollback_second_version, show_entry,
+    assert_foreign_knowledge_id, assert_history_pages, assert_key_deletion, assert_key_history,
+    assert_knowledge_error, assert_knowledge_prefix_pages, assert_other_content_sources,
+    assert_prior_knowledge_version, assert_rollback_content, assert_rollback_refusals,
+    assert_single_knowledge_entry, assert_success, assert_usage, assert_version_usage,
+    assert_viewer_reads_history, assert_viewer_reads_knowledge, body, confirm_deletion,
+    content_input, create_entry, knowledge_context, knowledge_json, knowledge_key, output_args,
+    pages, piped_yes, read_entry_version, rollback_second_version, show_entry,
 };
 
 #[tokio::test]
-async fn knowledge_create_then_show_prints_content() {
+async fn knowledge_write_then_show_prints_content() {
     let (server, space) = knowledge_context().await;
     let content = "# Guide\n\t**source**\r\n\u{1b}[31m\u{7}\u{200f}";
     let summary = "Summary\n\t\u{1b}[31m\u{200f}";
@@ -43,7 +42,7 @@ async fn knowledge_create_then_show_prints_content() {
     let created = server
         .run(&[
             "knowledge",
-            "create",
+            "write",
             "second.md",
             "--space",
             &space,
@@ -63,7 +62,7 @@ async fn knowledge_create_then_show_prints_content() {
 }
 
 #[tokio::test]
-async fn knowledge_change_adds_version_shown_in_history() {
+async fn knowledge_edit_adds_version_shown_in_history() {
     let (server, space) = knowledge_context().await;
     let original = create_entry(&server, &space, "guide.md", "Original", "Old content").await;
     let mut versions = vec![original];
@@ -90,7 +89,7 @@ async fn knowledge_change_adds_version_shown_in_history() {
         let expected_version = (version - 1).to_string();
         let command = [
             "knowledge",
-            "change",
+            "edit",
             &key,
             "--space",
             &space,
@@ -126,7 +125,7 @@ async fn knowledge_change_adds_version_shown_in_history() {
 }
 
 #[tokio::test]
-async fn knowledge_change_renames_entry() {
+async fn knowledge_move_changes_path_and_keeps_field_edits_separate() {
     let (server, space) = knowledge_context().await;
     let entry = create_entry(
         &server,
@@ -138,26 +137,22 @@ async fn knowledge_change_renames_entry() {
     .await;
     let name = "guides/new ?#&%+name-\u{00e9}.md";
     assert_knowledge_move_conflicts(&server, &space, &entry, name).await;
+    let moved = knowledge_json(
+        &server,
+        &["move", &knowledge_key(1), "--space", &space, "--to", name],
+    )
+    .await;
+    assert_eq!(moved["version"], 2);
+    assert_eq!(moved["path"], name);
+    assert_eq!(moved["name"], "New ?#&%+name é.md");
+    for field in ["id", "key", "summary", "content"] {
+        assert_eq!(moved[field], entry[field]);
+    }
+    assert_eq!(show_entry(&server, &space, name).await, moved);
     let renamed = server
         .run(&[
             "knowledge",
-            "change",
-            &knowledge_key(1),
-            "--space",
-            &space,
-            "--path",
-            name,
-            "--version",
-            "1",
-            "--json",
-        ])
-        .await;
-    assert_success(&renamed);
-    assert_eq!(body(&renamed)["version"], 2);
-    let renamed = server
-        .run(&[
-            "knowledge",
-            "change",
+            "edit",
             &knowledge_key(1),
             "--space",
             &space,
@@ -183,30 +178,38 @@ async fn knowledge_change_renames_entry() {
 }
 
 async fn assert_knowledge_move_conflicts(server: &Server, space: &str, entry: &Value, path: &str) {
-    for flag in ["--name", "--summary", "--content", "--content-file"] {
-        let refused = server
-            .run(&[
-                "knowledge",
-                "change",
-                &knowledge_key(1),
-                "--space",
-                space,
-                "--path",
-                path,
-                flag,
-                "separate edit",
-                "--version",
-                "1",
-                "--json",
-            ])
-            .await;
-        assert_usage(&refused);
-        let detail = String::from_utf8_lossy(&refused.stderr);
-        assert!(detail.contains("knowledge change <entry> --path <path>"));
-        assert!(detail.contains("two separate commands"));
-        assert!(detail.contains("moved version"));
-        assert_eq!(show_entry(server, space, &knowledge_key(1)).await, *entry);
-    }
+    let key = knowledge_key(1);
+    let base = [
+        "knowledge",
+        "move",
+        &key,
+        "--space",
+        space,
+        "--to",
+        path,
+        "--json",
+    ];
+    server.login_as(SECOND_USERNAME).await;
+    let member = [
+        "member",
+        "add",
+        SECOND_USERNAME,
+        "--space",
+        space,
+        "--role",
+        "viewer",
+    ];
+    assert_success(&server.run(&member).await);
+    assert_knowledge_error(
+        &server.run_as(SECOND_USERNAME, &base).await,
+        "json",
+        "access.role_not_allowed",
+    );
+    create_entry(server, space, "taken.md", "Taken", "Keep").await;
+    let mut taken = base;
+    taken[6] = "taken.md";
+    assert_knowledge_error(&server.run(&taken).await, "json", "knowledge.path_taken");
+    assert_eq!(show_entry(server, space, &key).await, *entry);
 }
 
 #[tokio::test]
@@ -244,44 +247,7 @@ async fn knowledge_list_prints_entries_and_prefixes() {
 }
 
 #[tokio::test]
-async fn knowledge_list_searches_by_keyword() {
-    let (server, space) = knowledge_context().await;
-    let keyword = "needle 'quoted' %_\\ &?";
-    for (name, summary, content) in [
-        ("a.md", keyword, "Text"),
-        ("nested/b.md", "Summary", keyword),
-        ("c.md", "Summary", "Other"),
-    ] {
-        create_entry(&server, &space, name, summary, content).await;
-    }
-    for number in 0..24 {
-        create_entry(
-            &server,
-            &space,
-            &format!("b{number:02}.md"),
-            keyword,
-            "Text",
-        )
-        .await;
-    }
-    let mut names = vec!["a.md".to_owned()];
-    names.extend((0..24).map(|number| format!("b{number:02}.md")));
-    names.push("nested/b.md".to_owned());
-    let names: Vec<_> = names.iter().map(String::as_str).collect();
-    let items = pages(
-        &server,
-        &["knowledge", "list", "--space", &space, "--keyword", keyword],
-        "path",
-        &names,
-    )
-    .await;
-    assert_eq!(items.len(), 26);
-    assert_keyword_conflict(&server, &space, keyword).await;
-    assert_empty_knowledge_search(&server, &space).await;
-}
-
-#[tokio::test]
-async fn knowledge_delete_cancels_without_yes() {
+async fn knowledge_remove_cancels_without_yes() {
     let (server, space) = knowledge_context().await;
     for mode in ["human", "json"] {
         let entry = create_entry(&server, &space, mode, "Keep until confirmed", "Content").await;
@@ -291,7 +257,7 @@ async fn knowledge_delete_cancels_without_yes() {
                     mode,
                     &[
                         "knowledge",
-                        "delete",
+                        "remove",
                         entry["key"].as_str().unwrap(),
                         "--space",
                         &space,
@@ -306,7 +272,7 @@ async fn knowledge_delete_cancels_without_yes() {
                     mode,
                     &[
                         "knowledge",
-                        "delete",
+                        "remove",
                         entry["key"].as_str().unwrap(),
                         "--space",
                         &space,
@@ -328,7 +294,7 @@ async fn knowledge_delete_cancels_without_yes() {
 }
 
 #[tokio::test]
-async fn knowledge_create_fails_with_server_error_when_caller_is_contributor() {
+async fn knowledge_write_fails_with_server_error_when_caller_is_contributor() {
     let (server, space) = knowledge_context().await;
     let entry = create_entry(&server, &space, "guide.md", "Summary", "Content").await;
     server.login_as(SECOND_USERNAME).await;
@@ -349,7 +315,7 @@ async fn knowledge_create_fails_with_server_error_when_caller_is_contributor() {
         for mut args in [
             vec![
                 "knowledge",
-                "create",
+                "write",
                 "new.md",
                 "--space",
                 &space,
@@ -360,7 +326,7 @@ async fn knowledge_create_fails_with_server_error_when_caller_is_contributor() {
             ],
             vec![
                 "knowledge",
-                "change",
+                "edit",
                 &knowledge_key(1),
                 "--space",
                 &space,
@@ -371,7 +337,7 @@ async fn knowledge_create_fails_with_server_error_when_caller_is_contributor() {
             ],
             vec![
                 "knowledge",
-                "delete",
+                "remove",
                 &knowledge_key(1),
                 "--space",
                 &space,
@@ -391,7 +357,7 @@ async fn knowledge_create_fails_with_server_error_when_caller_is_contributor() {
 }
 
 #[tokio::test]
-async fn knowledge_create_reads_content_from_file() {
+async fn knowledge_write_reads_content_from_file() {
     let (server, space) = knowledge_context().await;
     let path = server.directory.path().join("content.md");
     let content = format!("\u{feff}{}", "# Guide\r\n\t\u{00e9} text\n".repeat(2_500));
@@ -400,7 +366,7 @@ async fn knowledge_create_reads_content_from_file() {
     let output = server
         .run(&[
             "knowledge",
-            "create",
+            "write",
             "guide.md",
             "--space",
             &space,
@@ -427,7 +393,7 @@ async fn knowledge_create_reads_content_from_file() {
         let output = server
             .run(&[
                 "knowledge",
-                "create",
+                "write",
                 "invalid.md",
                 "--space",
                 &space,
@@ -443,7 +409,7 @@ async fn knowledge_create_reads_content_from_file() {
 }
 
 #[tokio::test]
-async fn knowledge_change_reads_content_from_standard_input() {
+async fn knowledge_edit_reads_content_from_standard_input() {
     let (server, space) = knowledge_context().await;
     create_entry(&server, &space, "guide.md", "Keep summary", "Old").await;
     let content = "# Input\r\n\t\u{00e9} unchanged\n".repeat(2_000);
@@ -451,7 +417,7 @@ async fn knowledge_change_reads_content_from_standard_input() {
         &server,
         &[
             "knowledge",
-            "change",
+            "edit",
             &knowledge_key(1),
             "--space",
             &space,
@@ -474,7 +440,7 @@ async fn knowledge_change_reads_content_from_standard_input() {
         &server,
         &[
             "knowledge",
-            "change",
+            "edit",
             &knowledge_key(1),
             "--space",
             &space,
@@ -493,13 +459,13 @@ async fn knowledge_change_reads_content_from_standard_input() {
 }
 
 #[tokio::test]
-async fn knowledge_create_fails_with_usage_error_when_content_and_file_are_both_given() {
+async fn knowledge_write_fails_with_usage_error_when_content_and_file_are_both_given() {
     let (mut server, space) = knowledge_context().await;
     server.stop();
     for mut arguments in [
         vec![
             "knowledge",
-            "create",
+            "write",
             "guide.md",
             "--space",
             &space,
@@ -512,7 +478,7 @@ async fn knowledge_create_fails_with_usage_error_when_content_and_file_are_both_
         ],
         vec![
             "knowledge",
-            "change",
+            "edit",
             &knowledge_key(1),
             "--space",
             &space,
@@ -525,7 +491,7 @@ async fn knowledge_create_fails_with_usage_error_when_content_and_file_are_both_
         ],
         vec![
             "knowledge",
-            "create",
+            "write",
             "guide.md",
             "--space",
             &space,
@@ -534,7 +500,7 @@ async fn knowledge_create_fails_with_usage_error_when_content_and_file_are_both_
         ],
         vec![
             "knowledge",
-            "change",
+            "edit",
             &knowledge_key(1),
             "--space",
             &space,
@@ -578,7 +544,7 @@ async fn knowledge_show_reads_key_form_as_key() {
     let changed = server
         .run(&[
             "knowledge",
-            "change",
+            "edit",
             &key_2,
             "--space",
             &space,
@@ -614,7 +580,7 @@ async fn knowledge_show_prints_prior_version() {
     let changed = knowledge_json(
         &server,
         &[
-            "change",
+            "edit",
             &key,
             "--space",
             &space,
@@ -632,7 +598,7 @@ async fn knowledge_show_prints_prior_version() {
 }
 
 #[tokio::test]
-async fn knowledge_rollback_restores_prior_content() {
+async fn knowledge_restore_restores_prior_content() {
     let (server, space) = knowledge_context().await;
     let content = "# First\n\ttext";
     let original = create_entry(&server, &space, "guide.md", "First summary", content).await;
@@ -640,7 +606,7 @@ async fn knowledge_rollback_restores_prior_content() {
     let changed = knowledge_json(
         &server,
         &[
-            "change",
+            "edit",
             &knowledge_key(1),
             "--space",
             &space,
@@ -655,13 +621,20 @@ async fn knowledge_rollback_restores_prior_content() {
     .await;
     let deleted = knowledge_json(
         &server,
-        &["delete", &knowledge_key(1), "--space", &space, "--yes"],
+        &["remove", &knowledge_key(1), "--space", &space, "--yes"],
     )
     .await;
     assert_rollback_refusals(&server, &space, &deleted).await;
     let restored = knowledge_json(
         &server,
-        &["rollback", &knowledge_key(1), "--space", &space, "1"],
+        &[
+            "restore",
+            &knowledge_key(1),
+            "--space",
+            &space,
+            "--version",
+            "1",
+        ],
     )
     .await;
     assert_rollback_content(&restored, &original, name, 4);
@@ -672,11 +645,7 @@ async fn knowledge_rollback_restores_prior_content() {
     rollback_second_version(&server, &space).await;
     let latest = show_entry(&server, &space, &knowledge_key(1)).await;
     assert_rollback_content(&latest, &changed, name, 5);
-    let found = knowledge_json(
-        &server,
-        &["list", "--space", &space, "--keyword", "Second summary"],
-    )
-    .await;
+    let found = knowledge_json(&server, &["list", "--space", &space]).await;
     assert_eq!(
         found,
         json!([{"id":original["id"],"path":"guide.md", "name": name, "key": knowledge_key(1), "summary": "Second summary"}])
@@ -691,7 +660,7 @@ async fn knowledge_rollback_restores_prior_content() {
 }
 
 #[tokio::test]
-async fn knowledge_rollback_fails_with_server_error_when_caller_is_contributor() {
+async fn knowledge_restore_fails_with_server_error_when_caller_is_contributor() {
     let (mut server, space) = knowledge_context().await;
     let original = create_entry(&server, &space, "guide.md", "Summary", "Keep content").await;
     server.login_as(SECOND_USERNAME).await;
@@ -716,11 +685,10 @@ async fn knowledge_rollback_fails_with_server_error_when_caller_is_contributor()
                     mode,
                     &[
                         "knowledge",
-                        "rollback",
+                        "restore",
                         &knowledge_key(1),
                         "--space",
                         &space,
-                        "1",
                         "--version",
                         "1",
                     ],
@@ -771,7 +739,7 @@ async fn knowledge_reads_preserve_server_errors() {
             (
                 vec![
                     "knowledge",
-                    "create",
+                    "write",
                     "guide.md",
                     "--space",
                     &space,

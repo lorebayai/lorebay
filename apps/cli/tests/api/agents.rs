@@ -168,7 +168,8 @@ async fn agent_disconnect_fails_with_server_error_when_agent_is_unknown() {
             assert_eq!(error["status"], 404);
         } else {
             assert!(
-                String::from_utf8_lossy(&output.stderr).contains("not_found.generic (exit 4):")
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("It doesn't exist or you don't have access.")
             );
         }
         assert!(
@@ -265,9 +266,9 @@ async fn agent_list_preserves_field_errors_when_after_is_invalid() {
             assert_eq!(error["errors"][0]["field"], "cursor");
             assert!(error["errors"][0]["detail"].is_string());
         } else {
-            assert!(
-                String::from_utf8_lossy(&output.stderr).starts_with("validation.failed (exit 2): ")
-            );
+            assert!(String::from_utf8_lossy(&output.stderr).starts_with(
+                "Some values in this call aren't valid.: Send a cursor this list returned."
+            ));
         }
     }
 }

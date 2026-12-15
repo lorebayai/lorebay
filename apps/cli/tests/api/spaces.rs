@@ -16,7 +16,7 @@ async fn member_add_lets_second_person_list_space() {
     let server = team().await;
     let space = create(&server, "Team").await;
     for mode in ["human", "json"] {
-        let users = server.run(&output_args(mode, &["user", "list"])).await;
+        let users = server.run(&output_args(mode, &["person", "list"])).await;
         assert_success(&users);
         if mode == "json" {
             let people = list_items(&users);
@@ -31,6 +31,7 @@ async fn member_add_lets_second_person_list_space() {
             assert!(String::from_utf8_lossy(&users.stdout).contains(SECOND_USERNAME));
         }
     }
+    assert_member_add_roles_reach_server(&server, &space).await;
     let added = server
         .run(&[
             "member",
@@ -126,7 +127,7 @@ async fn space_rename_updates_name_and_about() {
 }
 
 #[tokio::test]
-async fn member_set_role_changes_role_in_member_list() {
+async fn member_change_changes_role_in_member_list() {
     let server = team().await;
     let space = create(&server, "Team").await;
     for mode in ["human", "json"] {
@@ -146,13 +147,13 @@ async fn member_set_role_changes_role_in_member_list() {
                 ))
                 .await,
         );
-        for role in ["contributor", "admin", "viewer"] {
+        for role in ["contributor", "admin", "owner", "viewer"] {
             let changed = server
                 .run(&output_args(
                     mode,
                     &[
                         "member",
-                        "set-role",
+                        "change",
                         SECOND_USERNAME,
                         "--space",
                         &space,
@@ -279,7 +280,7 @@ async fn lists_return_one_page_and_preserve_roster_order() {
     .await;
     let mut usernames = vec![server.username.as_str(), SECOND_USERNAME];
     usernames.extend(people.iter().map(String::as_str));
-    pages(&server, &["user", "list"], "username", &usernames).await;
+    pages(&server, &["person", "list"], "username", &usernames).await;
     let mut roster_names = vec![server.username.as_str(); 27];
     roster_names.push(SECOND_USERNAME);
     let roster = pages(
@@ -333,7 +334,7 @@ async fn commands_reject_invalid_arguments_before_calling_server() {
     let mut server = team().await;
     let space = create(&server, "Team").await;
     server.stop();
-    for role in ["admin", "owner", "vewer"] {
+    for role in ["vewer"] {
         assert_usage(
             &server
                 .run(&[
@@ -349,12 +350,12 @@ async fn commands_reject_invalid_arguments_before_calling_server() {
                 .await,
         );
     }
-    for role in ["owner", "vewer"] {
+    for role in ["vewer"] {
         assert_usage(
             &server
                 .run(&[
                     "member",
-                    "set-role",
+                    "change",
                     SECOND_USERNAME,
                     "--space",
                     &space,
@@ -377,8 +378,8 @@ async fn commands_reject_invalid_arguments_before_calling_server() {
     }
     for arguments in [
         vec!["space", "--help"],
-        vec!["member", "set-role", "--help"],
-        vec!["user", "list", "--help"],
+        vec!["member", "change", "--help"],
+        vec!["person", "list", "--help"],
     ] {
         assert_success(&server.run(&arguments).await);
     }
@@ -392,7 +393,7 @@ async fn commands_preserve_server_validation_and_hidden_space_errors() {
         for arguments in [
             vec!["space", "create", ""],
             vec!["space", "list", "--after", "invalid"],
-            vec!["user", "list", "--after", "invalid"],
+            vec!["person", "list", "--after", "invalid"],
             vec!["member", "list", "--space", &space, "--after", "invalid"],
         ] {
             assert_task_error(
@@ -436,7 +437,7 @@ fn assert_member_refusal(refused: &Output, mode: &str) {
     } else {
         assert!(
             String::from_utf8_lossy(&refused.stderr)
-                .starts_with("access.role_not_allowed (exit 1): ")
+                .starts_with("The space role does not allow this operation")
         );
     }
 }
@@ -586,4 +587,39 @@ async fn assert_space_opened(server: &Server, space: &str, expected: &Value) {
     let opened = server.run(&["open", &address]).await;
     assert_success(&opened);
     assert_eq!(opened.stdout, shown.stdout);
+}
+
+async fn assert_member_add_roles_reach_server(server: &Server, space: &str) {
+    for role in ["admin", "owner"] {
+        let added = server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--space",
+                space,
+                "--role",
+                role,
+                "--json",
+            ])
+            .await;
+        assert_space_member(&added, "json", role);
+        let roster = server
+            .run(&["member", "list", "--space", space, "--json"])
+            .await;
+        assert_success(&roster);
+        assert!(list_items(&roster).contains(&body(&added)));
+        let removed = server
+            .run(&[
+                "member",
+                "remove",
+                SECOND_USERNAME,
+                "--space",
+                space,
+                "--json",
+            ])
+            .await;
+        assert_removal(&removed, "json");
+        assert_removed(server, space).await;
+    }
 }

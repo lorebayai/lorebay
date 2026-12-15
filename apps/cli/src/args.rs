@@ -164,6 +164,11 @@ pub(crate) enum Command {
         #[arg(long, help = "Space of a #key reference, as a slug or namespace/space")]
         space: Option<String>,
     },
+    /// Find people to add to a space.
+    Person {
+        #[command(subcommand)]
+        command: PersonCommand,
+    },
     /// Submit, read and decide Knowledge requests.
     #[command(name = "request")]
     PersonRequest {
@@ -182,19 +187,14 @@ pub(crate) enum Command {
     },
     #[command(external_subcommand)]
     Unsupported(Vec<String>),
-    /// Find people to add to a space.
-    User {
-        #[command(subcommand)]
-        command: UserCommand,
-    },
 }
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum KnowledgeCommand {
     /// Change an entry's name, summary or content.
     #[command(group(ArgGroup::new("changes").required(true).multiple(true)
-        .args(["path", "name", "summary", "content", "content_file"])))]
-    Change {
+        .args(["name", "summary", "content", "content_file"])))]
+    Edit {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
         #[arg(help = "Entry key, ID or text reference")]
@@ -202,33 +202,7 @@ pub(crate) enum KnowledgeCommand {
         #[arg(long, help = "Current version being replaced")]
         version: i64,
         #[command(flatten)]
-        changes: KnowledgeChanges,
-    },
-    /// Create a knowledge entry directly.
-    #[command(group(ArgGroup::new("source").required(true)
-        .args(["content", "content_file"])))]
-    Create {
-        #[arg(long, help = "Space to create the entry in")]
-        space: String,
-        #[arg(help = "Entry path, such as deploy/staging.md")]
-        path: String,
-        #[arg(long, help = "Display name override")]
-        name: Option<String>,
-        #[arg(long, help = "Short summary of the entry")]
-        summary: String,
-        #[command(flatten)]
-        content: ContentOptions,
-    },
-    /// Delete an entry directly.
-    Delete {
-        #[arg(long, help = "Space containing the entry")]
-        space: Option<String>,
-        #[arg(help = "Entry key, ID or text reference")]
-        entry: String,
-        #[arg(long, help = "Current version being deleted")]
-        version: i64,
-        #[arg(long, help = "Confirm deletion without prompting")]
-        yes: bool,
+        changes: KnowledgeEdits,
     },
     /// List one page of an entry's versions, newest first.
     History {
@@ -239,26 +213,46 @@ pub(crate) enum KnowledgeCommand {
         #[command(flatten)]
         page: Page,
     },
-    /// List one page of entries and prefixes, or search by keyword.
+    /// List one page of entries and folders.
     List {
         #[arg(long, help = "Space to list entries from")]
         space: String,
-        #[arg(long, help = "Filter entries by name prefix")]
-        prefix: Option<String>,
-        #[arg(long, help = "Search entries by keyword")]
-        keyword: Option<String>,
+        #[arg(help = "Folder path; omit to list the root")]
+        folder: Option<String>,
         #[command(flatten)]
         page: Page,
     },
-    /// Restore the content and summary of a prior version.
-    Rollback {
+    /// Move an entry to another path using its current version.
+    Move {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
         #[arg(help = "Entry key, ID or text reference")]
         entry: String,
-        #[arg(allow_negative_numbers = true, help = "Version number to restore")]
-        source_version: i64,
-        #[arg(long, help = "Current version being replaced")]
+        #[arg(long, help = "New entry path")]
+        to: String,
+    },
+    /// Remove an entry directly.
+    Remove {
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry key, ID or text reference")]
+        entry: String,
+        #[arg(long, help = "Current version being removed")]
+        version: i64,
+        #[arg(long, help = "Confirm removal without prompting")]
+        yes: bool,
+    },
+    /// Restore the content and summary of a prior version.
+    Restore {
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry key, ID or text reference")]
+        entry: String,
+        #[arg(
+            long,
+            allow_negative_numbers = true,
+            help = "Historical version to restore"
+        )]
         version: i64,
     },
     /// Show an entry's latest or chosen version by key, ID or text reference.
@@ -270,6 +264,21 @@ pub(crate) enum KnowledgeCommand {
         #[arg(long, allow_negative_numbers = true, help = "Version number to show")]
         version: Option<i64>,
     },
+    /// Write a knowledge entry directly.
+    #[command(group(ArgGroup::new("source").required(true)
+        .args(["content", "content_file"])))]
+    Write {
+        #[arg(long, help = "Space to write the entry in")]
+        space: String,
+        #[arg(help = "Entry path, such as deploy/staging.md")]
+        path: String,
+        #[arg(long, help = "Display name override")]
+        name: Option<String>,
+        #[arg(long, help = "Short summary of the entry")]
+        summary: String,
+        #[command(flatten)]
+        content: ContentOptions,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -280,14 +289,23 @@ pub(crate) enum OutputMode {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum MemberCommand {
-    /// Add a person as a contributor or viewer.
+    /// Add a person with a space role.
     Add {
         #[arg(long, help = "Space to add the person to")]
         space: String,
         #[arg(help = "Username of the person to add")]
         username: String,
         #[arg(long, value_enum, help = "Space role for the person")]
-        role: AddedRole,
+        role: Role,
+    },
+    /// Change a person's role.
+    Change {
+        #[arg(long, help = "Space containing the member")]
+        space: String,
+        #[arg(help = "Username of the member")]
+        username: String,
+        #[arg(long, value_enum, help = "New space role for the member")]
+        role: Role,
     },
     /// List one page of people and their agents.
     List {
@@ -302,15 +320,6 @@ pub(crate) enum MemberCommand {
         space: String,
         #[arg(help = "Username of the person to remove")]
         username: String,
-    },
-    /// Change a person's role.
-    SetRole {
-        #[arg(long, help = "Space containing the member")]
-        space: String,
-        #[arg(help = "Username of the member")]
-        username: String,
-        #[arg(long, value_enum, help = "New space role for the member")]
-        role: Role,
     },
 }
 
@@ -419,6 +428,7 @@ pub(crate) enum PersonRequestStatus {
 pub(crate) enum Role {
     Admin,
     Contributor,
+    Owner,
     Viewer,
 }
 
@@ -470,7 +480,7 @@ pub(crate) enum SpaceCommand {
 }
 
 #[derive(Clone, Debug, Subcommand)]
-pub(crate) enum UserCommand {
+pub(crate) enum PersonCommand {
     /// List one page of usernames.
     List(Page),
 }
@@ -571,6 +581,18 @@ pub(crate) struct KnowledgeChanges {
 
 #[derive(Args, Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[group(multiple = true)]
+pub(crate) struct KnowledgeEdits {
+    #[arg(long, help = "New display name")]
+    pub name: Option<String>,
+    #[arg(long, help = "New summary of the entry")]
+    pub summary: Option<String>,
+    #[command(flatten)]
+    pub content: ContentOptions,
+}
+
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct Page {
     #[arg(long, help = "Continue after the cursor from a previous part")]
     pub after: Option<String>,
@@ -623,6 +645,7 @@ impl Role {
         match self {
             Self::Admin => "admin",
             Self::Contributor => "contributor",
+            Self::Owner => "owner",
             Self::Viewer => "viewer",
         }
     }

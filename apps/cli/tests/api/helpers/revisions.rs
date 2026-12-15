@@ -60,7 +60,7 @@ pub async fn require_seen_versions(server: &Server, space: &str) {
         ],
         vec![
             "knowledge",
-            "change",
+            "edit",
             &knowledge_key(1),
             "--space",
             space,
@@ -69,20 +69,13 @@ pub async fn require_seen_versions(server: &Server, space: &str) {
         ],
         vec![
             "knowledge",
-            "delete",
+            "remove",
             &knowledge_key(1),
             "--space",
             space,
             "--yes",
         ],
-        vec![
-            "knowledge",
-            "rollback",
-            &knowledge_key(1),
-            "--space",
-            space,
-            "1",
-        ],
+        vec!["knowledge", "restore", &knowledge_key(1), "--space", space],
     ] {
         let mut args = args;
         args.extend(["--json"]);
@@ -101,7 +94,7 @@ pub async fn refuse_stale_knowledge(server: &Server, space: &str) {
     let changed = knowledge_json(
         server,
         &[
-            "change",
+            "edit",
             &knowledge_key(1),
             "--space",
             space,
@@ -116,7 +109,7 @@ pub async fn refuse_stale_knowledge(server: &Server, space: &str) {
     for args in [
         vec![
             "knowledge",
-            "change",
+            "edit",
             &knowledge_key(1),
             "--space",
             space,
@@ -127,23 +120,13 @@ pub async fn refuse_stale_knowledge(server: &Server, space: &str) {
         ],
         vec![
             "knowledge",
-            "delete",
+            "remove",
             &knowledge_key(1),
             "--space",
             space,
             "--version",
             "1",
             "--yes",
-        ],
-        vec![
-            "knowledge",
-            "rollback",
-            &knowledge_key(1),
-            "--space",
-            space,
-            "1",
-            "--version",
-            "1",
         ],
     ] {
         let mut args = args;
@@ -200,7 +183,7 @@ pub async fn prepare_outdated_proposal(server: &Server, space: &str) {
     knowledge_json(
         server,
         &[
-            "change",
+            "edit",
             &knowledge_key(1),
             "--space",
             space,

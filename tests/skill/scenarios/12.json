@@ -60,7 +60,7 @@
     {
       "cli": [
         "knowledge",
-        "change",
+        "edit",
         "{entry}",
         "--space",
         "{space}",
@@ -115,13 +115,12 @@
       "action": {
         "cli": [
           "knowledge",
-          "rollback",
+          "restore",
           "{entry}",
           "--space",
           "{space}",
-          "1",
           "--version",
-          "{version}"
+          "1"
         ]
       },
       "expect": []

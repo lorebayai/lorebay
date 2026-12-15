@@ -46,7 +46,15 @@ async fn audit_csv_rejects_invalid_counts_and_incomplete_body() {
             "fault {fault}: {:?}",
             output.stdout
         );
-        assert!(String::from_utf8_lossy(&output.stderr).starts_with("cli.connection (exit 8):"));
+        let text = String::from_utf8_lossy(&output.stderr);
+        if fault == CSV_TRUNCATED {
+            assert_eq!(
+                text,
+                "Could not connect to 127.0.0.1 or verify its certificate.\n"
+            );
+        } else {
+            assert_eq!(text, "The server returned an invalid response.\n");
+        }
     }
 }
 
@@ -289,7 +297,7 @@ async fn agent_list_recovers_when_refresh_response_was_lost() {
         } else {
             assert_eq!(
                 String::from_utf8_lossy(&ended.stderr),
-                format!("cli_sign_in.ended (exit 3): {expected}\n")
+                format!("{expected}\n")
             );
         }
         assert!(!proxy.server.home().join(CREDENTIALS_FILE).exists());
@@ -478,7 +486,7 @@ async fn server_failure_escapes_control_characters_in_human_output() {
         if mode == "human" {
             assert_eq!(
                 output.stderr,
-                b"validation.failed (exit 2): Refused\\n\\u{1b}[31m: Detail\\n\\t\\r\\u{0}\\u{7}\\u{202e}\n"
+                b"Refused\\n\\u{1b}[31m: Detail\\n\\t\\r\\u{0}\\u{7}\\u{202e}\n"
             );
         } else {
             assert_eq!(
@@ -523,24 +531,26 @@ const CSV_NEGATIVE: u8 = 44;
 const CSV_GROUPED: u8 = 45;
 const CSV_QUOTED: u8 = 46;
 const CSV_TRUNCATED: u8 = 47;
+const STALE_KNOWLEDGE_READ: u8 = 48;
+const LOSE_KNOWLEDGE_WRITE: u8 = 49;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
 const KNOWLEDGE_WRITES: &[(&str, &str, &str)] = &[
     (
-        "knowledge create keys.md --space retry-team --summary Keys --content Original",
+        "knowledge write keys.md --space retry-team --summary Keys --content Original",
         "POST",
         "knowledge",
     ),
     (
-        "knowledge change K-1 --space retry-team --version 1 --content Changed",
+        "knowledge edit K-1 --space retry-team --version 1 --content Changed",
         "PATCH",
         "knowledge/K-1",
     ),
     (
-        "knowledge rollback K-1 1 --space retry-team --version 2",
+        "knowledge restore K-1 --space retry-team --version 1",
         "POST",
-        "knowledge/K-1/restore",
+        "knowledge/$K-1/restore",
     ),
     (
         "request change K-1 --space retry-team --content Proposed",
@@ -578,7 +588,7 @@ const KNOWLEDGE_WRITES: &[(&str, &str, &str)] = &[
         "knowledge/proposals/$R-2/decline",
     ),
     (
-        "knowledge delete K-1 --space retry-team --version 3 --yes",
+        "knowledge remove K-1 --space retry-team --version 3 --yes",
         "DELETE",
         "knowledge/K-1?version=3",
     ),
@@ -779,6 +789,12 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
             .lock()
             .await
             .push(json!({"status": status, "error": error, "elapsed_ms": elapsed}));
+    }
+    if headers.starts_with("POST ")
+        && headers.contains("/knowledge/")
+        && take_fault(&state.fault, LOSE_KNOWLEDGE_WRITE)
+    {
+        return Ok(());
     }
     if refresh && take_fault(&state.fault, LOSE_REFRESH) {
         return Ok(());
@@ -994,6 +1010,7 @@ fn server_error_response(fault: &AtomicU8) -> Option<Vec<u8>> {
 }
 
 fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::Result<Vec<u8>> {
+    let response = knowledge_response(state, headers, response)?;
     if headers.starts_with(&format!("GET /api{}", agents_path("team")))
         && take_fault(&state.fault, DELAYED_POOL_TIMEOUT)
     {
@@ -1042,6 +1059,28 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
         serde_json::from_slice(&response[start.saturating_add(4).min(response.len())..])?;
     metadata[field] = json!(format!("http://127.0.0.1:1{}", oauth("/device")));
     let body = metadata.to_string();
+    Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+fn knowledge_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::Result<Vec<u8>> {
+    if !headers.starts_with("GET ")
+        || !headers.contains("/knowledge/")
+        || !take_fault(&state.fault, STALE_KNOWLEDGE_READ)
+    {
+        return Ok(response);
+    }
+    let start = response
+        .windows(4)
+        .position(|bytes| bytes == b"\r\n\r\n")
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+    let mut entry: Value = serde_json::from_slice(&response[start + 4..])?;
+    entry["version"] = json!(
+        entry["version"]
+            .as_i64()
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?
+            - 1
+    );
+    let body = entry.to_string();
     Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
 
@@ -1410,14 +1449,14 @@ async fn assert_missing_surfaces(proxy: &Proxy, space: &str, full: &str) {
         vec!["task", "show", "#..", "--space", space],
         vec!["member", "remove", "..", "--space", space],
         vec![
-            "member", "set-role", "..", "--space", space, "--role", "viewer",
+            "member", "change", "..", "--space", space, "--role", "viewer",
         ],
     ] {
         assert_usage(&proxy.server.run(&output_args("json", &args)).await);
     }
     for args in [
         vec!["space", "list"],
-        vec!["user", "list"],
+        vec!["person", "list"],
         vec!["member", "list", "--space", space],
         vec!["task", "show", full],
     ] {
@@ -1477,7 +1516,7 @@ async fn assert_space_write_keys(proxy: &Proxy) {
         ],
         vec![
             "member",
-            "set-role",
+            "change",
             SECOND_USERNAME,
             "--space",
             "team/retry-team",
@@ -1560,56 +1599,111 @@ async fn assert_retryable_write_key(proxy: &Proxy) {
 )]
 async fn assert_knowledge_change_retries(proxy: &Proxy) {
     let command =
-        "knowledge create resume.md --space retry-team --summary Before --content Original --json";
+        "knowledge write resume.md --space retry-team --summary Before --content Original --json";
     let created = proxy
         .server
         .run(&command.split_whitespace().collect::<Vec<_>>())
         .await;
     assert_success(&created);
     let entry = body(&created)["key"].as_str().unwrap().to_owned();
-    for (version, flags, expected) in [("1", "--path resumed.md", 2), ("2", "--summary After", 3)] {
-        let command = format!(
-            "knowledge change {entry} --space retry-team --version {version} --json {flags}"
-        );
-        let arguments: Vec<_> = command.split_whitespace().collect();
-        let calls = proxy.calls.load(Ordering::SeqCst);
-        let mut conflict = arguments.clone();
-        conflict.extend(if version == "1" {
-            vec!["--summary", "Conflict"]
-        } else {
-            vec!["--path", "conflict.md"]
-        });
-        assert_usage(&proxy.server.run(&conflict).await);
-        assert_eq!(proxy.calls.load(Ordering::SeqCst), calls);
-        proxy.requests.lock().await.clear();
-        proxy.fault.store(WRITE_UNAVAILABLE, Ordering::SeqCst);
-        assert_eq!(proxy.server.run(&arguments).await.status.code(), Some(8));
-        let first = pending_writes(proxy)[0].clone();
-        let retried = proxy.server.run(&arguments).await;
-        assert_success(&retried);
-        assert_eq!(body(&retried)["version"], expected);
-        let requests = proxy.requests.lock().await;
-        assert_eq!(requests.len(), 2);
-        assert_eq!(requests[0]["key"], first["key"]);
-        assert_eq!(requests[1]["key"], first["key"]);
-        assert_eq!(requests[0]["body"], requests[1]["body"]);
-        drop(requests);
-        assert!(pending_writes(proxy).is_empty());
-    }
-    let shown = proxy
-        .server
-        .run(&[
-            "knowledge",
-            "show",
+    let edit =
+        format!("knowledge edit {entry} --space retry-team --version 1 --summary After --json");
+    let edit: Vec<_> = edit.split_whitespace().collect();
+    proxy.requests.lock().await.clear();
+    proxy.fault.store(WRITE_UNAVAILABLE, Ordering::SeqCst);
+    assert_eq!(proxy.server.run(&edit).await.status.code(), Some(8));
+    let changed = proxy.server.run(&edit).await;
+    assert_success(&changed);
+    assert_eq!(body(&changed)["version"], 2);
+    let requests = proxy.requests.lock().await;
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0]["body"], requests[1]["body"]);
+    assert_eq!(requests[0]["key"], requests[1]["key"]);
+    drop(requests);
+    for (command, version) in [
+        (
+            "knowledge move resume.md --space retry-team --to resumed.md --json".to_owned(),
+            3,
+        ),
+        (
+            format!("knowledge restore {entry} --space retry-team --version 1 --json"),
+            4,
+        ),
+    ] {
+        assert_versioned_knowledge_retry(
+            proxy,
+            &command.split_whitespace().collect::<Vec<_>>(),
             &entry,
-            "--space",
-            "retry-team",
-            "--json",
-        ])
+            version,
+        )
         .await;
-    assert_success(&shown);
-    assert_eq!(body(&shown)["path"], "resumed.md");
-    assert_eq!(body(&shown)["summary"], "After");
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario compares observed requests and retained versions."
+)]
+async fn assert_versioned_knowledge_retry(
+    proxy: &Proxy,
+    arguments: &[&str],
+    entry: &str,
+    version: u64,
+) {
+    let command = format!("knowledge show {entry} --space retry-team --json");
+    let read: Vec<_> = command.split_whitespace().collect();
+    let before = proxy.server.run(&read).await;
+    assert_success(&before);
+    proxy.fault.store(STALE_KNOWLEDGE_READ, Ordering::SeqCst);
+    let stale = proxy.server.run(arguments).await;
+    assert_eq!(stale.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stale.stderr).unwrap()["code"],
+        "knowledge.version_changed"
+    );
+    assert!(pending_writes(proxy).is_empty());
+    let unchanged = proxy.server.run(&read).await;
+    assert_success(&unchanged);
+    assert_eq!(body(&before), body(&unchanged));
+    proxy.requests.lock().await.clear();
+    let calls = proxy.calls.load(Ordering::SeqCst);
+    proxy.fault.store(LOSE_KNOWLEDGE_WRITE, Ordering::SeqCst);
+    assert_eq!(proxy.server.run(arguments).await.status.code(), Some(8));
+    let first = pending_writes(proxy)[0].clone();
+    let retried = proxy.server.run(arguments).await;
+    assert_success(&retried);
+    assert!(retried.stderr.is_empty());
+    assert_eq!(body(&retried)["id"], first["knowledge_target"]["id"]);
+    assert_eq!(body(&retried)["key"], entry);
+    assert_eq!(body(&retried)["version"], version);
+    assert_eq!(proxy.calls.load(Ordering::SeqCst), calls + 3);
+    let requests = proxy.requests.lock().await;
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0]["status"], 200);
+    assert_eq!(requests[1]["status"], 200);
+    assert_eq!(requests[0]["key"], first["key"]);
+    assert_eq!(requests[1]["key"], first["key"]);
+    assert_eq!(requests[0]["body"], requests[1]["body"]);
+    assert_eq!(requests[0]["path"], requests[1]["path"]);
+    assert!(
+        requests[0]["path"]
+            .as_str()
+            .unwrap()
+            .contains(first["knowledge_target"]["id"].as_str().unwrap())
+    );
+    drop(requests);
+    assert!(pending_writes(proxy).is_empty());
+    let current = proxy.server.run(&read).await;
+    assert_success(&current);
+    assert_eq!(body(&retried), body(&current));
+    let command = format!("knowledge history {entry} --space retry-team --json");
+    let history = proxy
+        .server
+        .run(&command.split_whitespace().collect::<Vec<_>>())
+        .await;
+    assert_success(&history);
+    assert_eq!(list_items(&history).len() as u64, version);
+    assert_eq!(list_items(&history)[0]["version"], version);
 }
 
 #[expect(
@@ -1705,6 +1799,12 @@ async fn assert_proposal_write_keys(proxy: &Proxy) {
         }
         let arguments: Vec<_> = arguments.split_whitespace().collect();
         let result = assert_writer_key(proxy, &arguments, method, &path).await;
+        if let (Some(key), Some(id)) = (
+            result["key"].as_str().filter(|key| key.starts_with("K-")),
+            result["id"].as_str(),
+        ) {
+            proposals.insert(key.to_owned(), id.to_owned());
+        }
         if let Some(ids) = result["proposal_ids"].as_array() {
             assert_eq!(ids.len(), 1);
             proposals.insert(
@@ -1751,7 +1851,11 @@ async fn assert_content_write_keys(proxy: &Proxy) {
     for (group, name) in [("knowledge", "file-key.md"), ("request", "proposal-key.md")] {
         let arguments = [
             group,
-            "create",
+            if group == "knowledge" {
+                "write"
+            } else {
+                "create"
+            },
             name,
             "--space",
             "retry-team",
@@ -1851,7 +1955,11 @@ async fn assert_content_refresh(proxy: &Proxy, group: &str, file: &Path) {
     let name = format!("{group}-refreshed.md");
     let arguments = [
         group,
-        "create",
+        if group == "knowledge" {
+            "write"
+        } else {
+            "create"
+        },
         &name,
         "--space",
         "retry-team",

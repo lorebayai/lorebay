@@ -163,7 +163,7 @@ export interface Space {
   readonly slug: string;
 }
 
-/** A Space role a person joins with; `member set-role` raises one to admin. */
+/** A Space role a person joins with; `member change` raises one to admin. */
 export type AddedRole = "contributor" | "viewer";
 
 /** Creates a space as `owner`, then adds each member with their Space role. */
@@ -255,7 +255,7 @@ export async function createEntry(
   return cliRecord<EntryRecord>(
     await session.cli.run(
       "knowledge",
-      "create",
+      "write",
       path,
       "--space",
       space.slug,

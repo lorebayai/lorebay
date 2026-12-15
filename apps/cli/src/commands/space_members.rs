@@ -33,7 +33,7 @@ pub(super) async fn run(command: MemberCommand, store: &Store) -> Result<Outcome
             .await
         }
         MemberCommand::Remove { space, username } => remove(store, &space, &username).await,
-        MemberCommand::SetRole {
+        MemberCommand::Change {
             space,
             username,
             role,

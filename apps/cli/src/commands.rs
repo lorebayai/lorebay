@@ -49,7 +49,7 @@ pub(crate) async fn run(
         Command::Space { command } => spaces::run(command, &store).await,
         Command::Task { command } => tasks::run(command, &store).await,
         Command::Unsupported(arguments) => Err(unsupported(&arguments)),
-        Command::User { command } => users::run(command, &store).await,
+        Command::Person { command } => users::run(command, &store).await,
         Command::Logout => {
             http::logout(&store).await?;
             Ok(Outcome::completion("Signed out."))

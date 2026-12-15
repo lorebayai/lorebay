@@ -148,7 +148,7 @@ test("core/spaces/knowledge: Propose a change to Knowledge", async ({
     const change = cliRecord<EntryRecord>(
       await owners.cli.run(
         "knowledge",
-        "change",
+        "edit",
         entry.key,
         "--space",
         space.slug,

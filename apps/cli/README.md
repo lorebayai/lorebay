@@ -24,10 +24,10 @@ cargo run -p lorebay-cli -- space create Team
 cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
 cargo run -p lorebay-cli -- space show acme/team
 cargo run -p lorebay-cli -- space change acme/team --name 'New team' --about 'New work'
-cargo run -p lorebay-cli -- user list
+cargo run -p lorebay-cli -- person list
 cargo run -p lorebay-cli -- member list --space acme/team
 cargo run -p lorebay-cli -- member add alice --role viewer --space acme/team
-cargo run -p lorebay-cli -- member set-role alice --role contributor --space acme/team
+cargo run -p lorebay-cli -- member change alice --role contributor --space acme/team
 cargo run -p lorebay-cli -- member remove alice --space acme/team
 cargo run -p lorebay-cli -- task list --json --space acme/team
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --state working --keyword review --space acme/team
@@ -37,13 +37,14 @@ cargo run -p lorebay-cli -- task plan --title 'Queued work' --space acme/team
 cargo run -p lorebay-cli -- task cancel '<task-id>' --reason 'No longer needed' --space acme/team
 cargo run -p lorebay-cli -- file download F-1 --space acme/team --to ./downloads
 cargo run -p lorebay-cli -- file download 'acme/team#F-1' --replace
-cargo run -p lorebay-cli -- knowledge list --space acme/team --prefix deploy/
+cargo run -p lorebay-cli -- knowledge list deploy/ --space acme/team
 cargo run -p lorebay-cli -- knowledge show K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- knowledge history 'acme/team#K-1'
-cargo run -p lorebay-cli -- knowledge create deploy/staging.md --space acme/team --summary 'Staging steps' --content '# Staging'
-cargo run -p lorebay-cli -- knowledge change K-1 --space acme/team --content-file - --version 2 < guide.md
-cargo run -p lorebay-cli -- knowledge delete K-1 --space acme/team --yes --version 1
-cargo run -p lorebay-cli -- knowledge rollback K-1 1 --space acme/team --version 2
+cargo run -p lorebay-cli -- knowledge write deploy/staging.md --space acme/team --summary 'Staging steps' --content '# Staging'
+cargo run -p lorebay-cli -- knowledge edit K-1 --space acme/team --content-file - --version 2 < guide.md
+cargo run -p lorebay-cli -- knowledge move K-1 --space acme/team --to deploy/production.md
+cargo run -p lorebay-cli -- knowledge remove K-1 --space acme/team --yes --version 1
+cargo run -p lorebay-cli -- knowledge restore K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- request list --space acme/team --status pending --keyword staging
 cargo run -p lorebay-cli -- request show 'acme/team#R-1'
 cargo run -p lorebay-cli -- request create deploy/staging.md --space acme/team --summary 'Staging steps' --content-file guide.md
@@ -72,10 +73,8 @@ Task, Knowledge, request and file targets take full text references such as
 a request before its target, and refuses another server's link unread.
 Redirecting output keeps the human format unless `--json` is set.
 
-Agent IDs from `agent list` survive renames and connections. `agent show` includes
-metadata and retained endings. Disconnection and removal preview in a terminal unless you use `--yes`.
-A single agent's last usable connection is protected. `remove` and `decline`
-take `--space`; `disconnect` and `remove --sponsor` require `manage_agents`.
+Agent IDs survive renames and connections; `agent show` includes retained endings. Disconnection and removal preview in a terminal unless you use `--yes`.
+A single agent's last usable connection is protected. `remove` and `decline` take `--space`; `disconnect` and `remove --sponsor` require `manage_agents`.
 
 `space join-prompt --tool <tool>` gives connection steps; omission selects a
 live tool or prompts in a terminal (exit 2 otherwise). `--prompt-only` prints
@@ -86,8 +85,9 @@ consent and approvals. `space rotate-join-code` leaves members connected;
 Downloads use the current version and a safe response filename in the existing
 `--to` directory (the current directory by default). Only `--replace` permits
 replacing a file. Knowledge targets take paths, keys, IDs or text references;
-`--name` sets the display name, and `knowledge change --path` moves the path.
-Move and field edits use separate commands, each with its current `--version`.
+`--name` sets the display name; `knowledge move --to` changes the path.
+Edit and remove take the current `--version`; restore selects a historical one.
+Move and restore read the current version before writing.
 File uploads, deletions and deleted Knowledge listings have no CLI commands.
 
 ## Configuration

@@ -9,8 +9,7 @@ use super::{
 pub async fn knowledge_json(server: &Server, arguments: &[&str]) -> Value {
     let mut arguments = [vec!["knowledge"], arguments.to_vec()].concat();
     let version;
-    if matches!(arguments[1], "change" | "delete" | "rollback") && !arguments.contains(&"--version")
-    {
+    if matches!(arguments[1], "edit" | "remove") && !arguments.contains(&"--version") {
         let index = arguments
             .iter()
             .position(|argument| *argument == "--space")
@@ -153,13 +152,12 @@ pub async fn assert_rollback_refusals(server: &Server, space: &str, deleted: &Va
                     mode,
                     &[
                         "knowledge",
-                        "rollback",
+                        "restore",
                         &knowledge_key(1),
                         "--space",
                         space,
-                        version,
                         "--version",
-                        "3",
+                        version,
                     ],
                 ))
                 .await;
@@ -174,7 +172,7 @@ pub async fn assert_viewer_reads_history(server: &Server, space: &str, original:
         &server
             .run(&[
                 "member",
-                "set-role",
+                "change",
                 SECOND_USERNAME,
                 "--space",
                 space,
@@ -217,14 +215,13 @@ pub async fn assert_version_usage(server: &mut Server, space: &str) {
         for args in [
             vec![
                 "knowledge",
-                "rollback",
+                "restore",
                 &knowledge_key(1),
                 "--space",
                 space,
+                "--version",
                 version,
                 "--json",
-                "--version",
-                "1",
             ],
             vec![
                 "knowledge",
@@ -254,7 +251,14 @@ pub async fn assert_key_history(server: &Server, space: &str) {
     }
     let restored = knowledge_json(
         server,
-        &["rollback", &knowledge_key(3), "--space", space, "1"],
+        &[
+            "restore",
+            &knowledge_key(3),
+            "--space",
+            space,
+            "--version",
+            "1",
+        ],
     )
     .await;
     assert_eq!(restored["version"], 2);
@@ -278,7 +282,7 @@ pub async fn assert_changed_history(server: &Server, space: &str, mut versions: 
     let changed = server
         .run(&[
             "knowledge",
-            "change",
+            "edit",
             &knowledge_key(1),
             "--space",
             space,
@@ -303,7 +307,7 @@ pub async fn assert_changed_history(server: &Server, space: &str, mut versions: 
         let next = knowledge_json(
             server,
             &[
-                "change",
+                "edit",
                 &knowledge_key(1),
                 "--space",
                 space,
@@ -324,7 +328,7 @@ pub async fn assert_key_deletion(server: &Server, space: &str) {
         &server
             .run(&[
                 "knowledge",
-                "delete",
+                "remove",
                 &knowledge_key(3),
                 "--space",
                 space,
@@ -364,7 +368,7 @@ pub async fn assert_prior_knowledge_version(
     assert!(text.contains("Summary: Old\\n\\t\\u{1b}[31m\n"));
     assert!(text.contains("Content: # Old\n\t**raw**\\r\\u{1b}[31m\n"));
     assert!(!text.contains('\u{1b}'));
-    let deleted = knowledge_json(server, &["delete", &key, "--space", space, "--yes"]).await;
+    let deleted = knowledge_json(server, &["remove", &key, "--space", space, "--yes"]).await;
     assert_eq!(deleted["version"], 3);
     assert_eq!(read_entry_version(server, space, &key, 3).await, deleted);
     assert_eq!(read_entry_version(server, space, &key, 1).await, original);

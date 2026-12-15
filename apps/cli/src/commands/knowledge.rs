@@ -1,32 +1,34 @@
 use reqwest::Method;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::addressing::Space;
-use crate::args::{ContentOptions, KnowledgeChanges, KnowledgeCommand, Page};
+use crate::args::{ContentOptions, KnowledgeCommand, KnowledgeEdits, Page};
 use crate::constants::KNOWLEDGE_GROUP;
-use crate::credentials::Store;
+use crate::credentials::{KnowledgeWriteTarget, Store};
 use crate::error::{Failure, Result};
-use crate::http::Http;
+use crate::http::{Http, invalid_response};
 use crate::output::{self, Field, Fields, Outcome};
+use crate::writes::WriteKey;
 
 use super::{Listing, content, display_field, list_page};
 
 pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outcome> {
     match command {
-        KnowledgeCommand::Change {
+        KnowledgeCommand::Edit {
             space,
             entry,
             changes,
             version,
         } => change(store, space.as_deref(), &entry, changes, version).await,
-        KnowledgeCommand::Create {
+        KnowledgeCommand::Write {
             space,
             path,
             name,
             summary,
             content: source,
         } => create(store, &space, (path, name), summary, source).await,
-        KnowledgeCommand::Delete {
+        KnowledgeCommand::Remove {
             space,
             entry,
             yes,
@@ -39,19 +41,28 @@ pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outc
         }
         KnowledgeCommand::List {
             space,
-            prefix,
-            keyword,
+            folder,
             page,
         } => {
             let space = Space::resolve(store, &space, KNOWLEDGE_GROUP)?;
-            list(&space, page, [("prefix", prefix), ("keyword", keyword)]).await
+            list(&space, page, folder).await
         }
-        KnowledgeCommand::Rollback {
+        KnowledgeCommand::Restore {
             space,
             entry,
             version,
-            source_version,
-        } => rollback(store, space.as_deref(), &entry, source_version, version).await,
+        } => {
+            versioned_request(
+                store,
+                space.as_deref(),
+                &entry,
+                ("restore", json!({"from":version})),
+            )
+            .await
+        }
+        KnowledgeCommand::Move { space, entry, to } => {
+            versioned_request(store, space.as_deref(), &entry, ("move", json!({"to":to}))).await
+        }
         KnowledgeCommand::Show {
             space,
             entry,
@@ -72,30 +83,11 @@ async fn change(
     store: &Store,
     supplied: Option<&str>,
     entry: &str,
-    changes: KnowledgeChanges,
+    changes: KnowledgeEdits,
     version: i64,
 ) -> Result<Outcome> {
-    if changes.path.is_some()
-        && (changes.name.is_some()
-            || changes.summary.is_some()
-            || changes.content.content.is_some()
-            || changes.content.content_file.is_some())
-    {
-        return Err(Failure::Usage(
-            "--path cannot be combined with field edits. Use two separate commands: `lorebay knowledge change <entry> --path <path> ...` to move, then `lorebay knowledge change <entry> ...` with the field edits and the moved version.".to_owned(),
-        ));
-    }
     let (space, entry) = Space::knowledge(store, supplied, entry, KNOWLEDGE_GROUP)?;
     let (text, digest) = content::read(changes.content)?;
-    if let Some(to) = changes.path {
-        return request(
-            &space,
-            (Method::POST, space.knowledge_path(&entry, Some("move"))?),
-            Some(&json!({"version":version,"to":to})),
-            None,
-        )
-        .await;
-    }
     let mut body = json!({"version":version});
     for (name, value) in [
         ("name", changes.name),
@@ -143,7 +135,7 @@ async fn delete_entry(
     let (space, entry) = Space::knowledge(store, supplied, entry, KNOWLEDGE_GROUP)?;
     if !yes {
         output::confirm(
-            "Delete",
+            "Remove",
             &format!("knowledge entry {entry} in {}", space.slug),
         )?;
     }
@@ -159,21 +151,66 @@ async fn delete_entry(
     .await
 }
 
-async fn rollback(
+async fn versioned_request(
     store: &Store,
     supplied: Option<&str>,
     entry: &str,
-    from: i64,
-    version: i64,
+    (operation, mut body): (&str, Value),
 ) -> Result<Outcome> {
     let (space, entry) = Space::knowledge(store, supplied, entry, KNOWLEDGE_GROUP)?;
-    request(
-        &space,
-        (Method::POST, space.knowledge_path(&entry, Some("restore"))?),
-        Some(&json!({"from":from,"version":version})),
-        None,
-    )
-    .await
+    let http = Http::new()?;
+    let write = WriteKey::begin(store, &space.session.sign_in, None).await?;
+    let result = async {
+        let target = match write.knowledge_target(store).await? {
+            Some(target) => target,
+            None => {
+                let current = http
+                    .authorized(
+                        &space.session,
+                        Method::GET,
+                        &space.knowledge_path(&entry, None)?,
+                        None,
+                    )
+                    .await?;
+                if current["state"] == "proposed" && current["version"].is_null() {
+                    return Err(Failure::not_found());
+                }
+                let id = current["id"]
+                    .as_str()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .ok_or_else(invalid_response)?;
+                let version = current["version"]
+                    .as_i64()
+                    .filter(|version| *version > 0)
+                    .ok_or_else(invalid_response)?;
+                write
+                    .bind_knowledge_target(
+                        store,
+                        KnowledgeWriteTarget::builder()
+                            .id(id)
+                            .version(version)
+                            .build(),
+                    )
+                    .await?
+            }
+        };
+        body["version"] = json!(target.version);
+        http.authorized_write(
+            &space.session,
+            (
+                Method::POST,
+                &space.knowledge_path(&target.id.to_string(), Some(operation))?,
+            ),
+            &body,
+            &write,
+        )
+        .await
+    }
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    result.map(entry_outcome)
 }
 
 async fn show(
@@ -216,19 +253,16 @@ async fn history(space: &Space, entry: &str, page: Page) -> Result<Outcome> {
     .await
 }
 
-async fn list(
-    space: &Space,
-    page: Page,
-    filters: [(&'static str, Option<String>); 2],
-) -> Result<Outcome> {
-    let query: Vec<_> = filters
+async fn list(space: &Space, page: Page, folder: Option<String>) -> Result<Outcome> {
+    let mut command = "knowledge list".to_owned();
+    let query = folder
         .into_iter()
-        .filter_map(|(name, value)| value.map(|value| (name, value)))
-        .collect();
-    let mut command = format!("knowledge list --space {}", space.argument());
-    for (name, value) in &query {
-        command.push_str(&format!(" --{name} {}", output::shell_word(value)));
-    }
+        .map(|folder| {
+            command.push_str(&format!(" {}", output::shell_word(&folder)));
+            ("prefix", folder)
+        })
+        .collect::<Vec<_>>();
+    command.push_str(&format!(" --space {}", space.argument()));
     list_page(
         &space.session,
         page,
@@ -252,6 +286,10 @@ async fn request(
     let body = Http::new()?
         .authorized_input(&space.session, (method, &path), body, digest)
         .await?;
+    Ok(entry_outcome(body))
+}
+
+fn entry_outcome(body: Value) -> Outcome {
     let values: Vec<_> = [
         ("Path", "path"),
         ("Name", "name"),
@@ -274,5 +312,5 @@ async fn request(
         }
     })
     .collect();
-    Ok(Outcome::new(body, Fields::builder().values(values).build()))
+    Outcome::new(body, Fields::builder().values(values).build())
 }

@@ -9,7 +9,7 @@
     {
       "cli": [
         "knowledge",
-        "create",
+        "write",
         "review.md",
         "--space",
         "{space}",
@@ -80,7 +80,7 @@
       "action": {
         "cli": [
           "knowledge",
-          "change",
+          "edit",
           "{entry}",
           "--space",
           "{space}",

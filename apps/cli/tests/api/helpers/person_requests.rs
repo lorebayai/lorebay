@@ -272,12 +272,7 @@ pub async fn assert_person_request_error(
             problem
         );
     } else {
-        let mut expected = format!(
-            "{} (exit {}): {}",
-            problem["code"].as_str().unwrap(),
-            problem["exit_code"],
-            problem["detail"].as_str().unwrap()
-        );
+        let mut expected = problem["detail"].as_str().unwrap().to_owned();
         if let Some(errors) = problem["errors"].as_array() {
             for error in errors {
                 expected.push_str(&format!(": {}", error["detail"].as_str().unwrap()));

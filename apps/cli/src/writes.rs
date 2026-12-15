@@ -3,8 +3,8 @@ use std::env;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::constants::CONNECTION_EXIT;
-use crate::credentials::{CliSignIn, PendingWrite, Store, now};
+use crate::constants::{CLI_CREDENTIALS, CONNECTION_EXIT};
+use crate::credentials::{CliSignIn, KnowledgeWriteTarget, PendingWrite, Saved, Store, now};
 use crate::error::{Failure, Result};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -75,6 +75,45 @@ impl WriteKey {
         };
         entry.pending.retain(|pending| pending.key != self.key);
         store.persist(&saved)
+    }
+
+    pub async fn knowledge_target(&self, store: &Store) -> Result<Option<KnowledgeWriteTarget>> {
+        let _lock = store.lock().await?;
+        let mut saved = store.read()?;
+        Ok(self.pending(&mut saved)?.knowledge_target.clone())
+    }
+
+    pub async fn bind_knowledge_target(
+        &self,
+        store: &Store,
+        observed: KnowledgeWriteTarget,
+    ) -> Result<KnowledgeWriteTarget> {
+        let _lock = store.lock().await?;
+        let mut saved = store.read()?;
+        let target = self
+            .pending(&mut saved)?
+            .knowledge_target
+            .get_or_insert(observed)
+            .clone();
+        store.persist(&saved)?;
+        Ok(target)
+    }
+
+    fn pending<'a>(&self, saved: &'a mut Saved) -> Result<&'a mut PendingWrite> {
+        saved
+            .sign_ins
+            .iter_mut()
+            .find(|entry| entry.id == self.sign_in)
+            .ok_or_else(Failure::login_required)?
+            .pending
+            .iter_mut()
+            .find(|pending| pending.key == self.key)
+            .ok_or_else(|| {
+                Failure::local(
+                    CLI_CREDENTIALS,
+                    "Another command finished this write. Run it again.",
+                )
+            })
     }
 }
 

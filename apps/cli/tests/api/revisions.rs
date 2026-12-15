@@ -135,7 +135,7 @@ async fn request_approve_guides_reconciliation_and_revise_reports_prior_state() 
     knowledge_json(
         &server,
         &[
-            "change",
+            "edit",
             &knowledge_key(1),
             "--space",
             &space,

@@ -73,7 +73,7 @@ async fn seed_audit_world(server: &Server) {
             SECOND_USERNAME,
             &[
                 "knowledge",
-                "create",
+                "write",
                 "Secret.md",
                 "--space",
                 &hidden_space,
@@ -342,7 +342,7 @@ async fn assert_audit_refusals(server: &Server) {
         if csv {
             assert_eq!(
                 String::from_utf8_lossy(&refused.stderr),
-                "access.role_not_allowed (exit 1): Only organization admins can read the audit log.\n"
+                "Only organization admins can read the audit log.\n"
             );
         } else {
             let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
@@ -374,11 +374,14 @@ async fn assert_audit_refusals(server: &Server) {
         .await;
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).starts_with("cli.usage (exit 2):"));
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("error:"));
     let mut command = server.cli(&["audit", "list", "--csv"]);
     command.env("TMPDIR", server.directory.path().join("missing-tmp"));
     let spool_failed = timeout(WAIT, command.output()).await.unwrap().unwrap();
     assert_eq!(spool_failed.status.code(), Some(2));
     assert!(spool_failed.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&spool_failed.stderr).starts_with("cli.usage (exit 2):"));
+    assert!(
+        String::from_utf8_lossy(&spool_failed.stderr)
+            .starts_with("Could not spool the CSV response:")
+    );
 }

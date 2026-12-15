@@ -67,6 +67,7 @@ async fn person_request_create_submits_pending_person_request() {
         knowledge_json(&server, &["list", "--space", &space]).await,
         json!([])
     );
+    assert_proposed_knowledge_refused(&server, &space).await;
     assert_human_request_creation(&server, &space, content).await;
 }
 
@@ -153,20 +154,13 @@ async fn person_request_change_proposes_prior_version_as_rollback() {
         .await;
         knowledge_json(
             &server,
-            &[
-                "change",
-                &knowledge_key(1),
-                "--space",
-                &space,
-                "--path",
-                name,
-            ],
+            &["move", &knowledge_key(1), "--space", &space, "--to", name],
         )
         .await;
         let current = knowledge_json(
             &server,
             &[
-                "change",
+                "edit",
                 &knowledge_key(1),
                 "--space",
                 &space,
@@ -381,7 +375,7 @@ async fn person_request_show_marks_outdated() {
     knowledge_json(
         &server,
         &[
-            "change",
+            "edit",
             &entry_key,
             "--space",
             &space,
@@ -659,4 +653,34 @@ fn assert_proposal_snapshot(person_request: &Value, prior: &Value, current: &Val
         person_request["proposals"][0]["base_version"],
         current["version"]
     );
+}
+
+async fn assert_proposed_knowledge_refused(server: &Server, space: &str) {
+    for (verb, flag, value) in [("move", "--to", "moved.md"), ("restore", "--version", "1")] {
+        let output = server
+            .run(&[
+                "knowledge",
+                verb,
+                &knowledge_key(1),
+                "--space",
+                space,
+                flag,
+                value,
+                "--json",
+            ])
+            .await;
+        assert_eq!(output.status.code(), Some(4));
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stderr).ok(),
+            Some(
+                json!({"code":"not_found.generic","exit_code":4,"detail":"It doesn't exist or you don't have access."})
+            )
+        );
+        assert!(
+            server.credentials()["pending"]
+                .as_array()
+                .is_some_and(Vec::is_empty)
+        );
+    }
 }
