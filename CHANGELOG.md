@@ -848,6 +848,14 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-problem` exports `PreviewItem` with `Line(String)`
+  and `Record(BTreeMap<String, serde_json::Value>)` variants. `Problem` and
+  `ProblemDocument` gain `preview: Option<Vec<PreviewItem>>` for ordered
+  confirmation previews. Add `preview` to struct literals of either type.
+  Both builders default it to `None`, which omits `preview` from JSON.
+  An explicitly empty preview emits `[]`. OpenAPI describes `preview` as an
+  optional, non-nullable array of strings or objects with arbitrary JSON
+  values.
 - `lorebay-core` adds `find_first_secret`, `SecretMatch`, `TextSanitizer`, and
   write-only `TaskWrite`, `KnowledgeEntryWrite` and `PersonRequestWrite`
   results.
