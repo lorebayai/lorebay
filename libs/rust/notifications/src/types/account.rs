@@ -161,6 +161,7 @@ impl TypeHandler for AccountNotice {
         }
         Some(RenderedText {
             subject: subject.into(),
+            preheader: None,
             lines,
             action: Some(account_action(context)),
         })

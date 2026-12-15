@@ -9,6 +9,7 @@ use lorebay_notifications::{
 use serde_json::json;
 use uuid::Uuid;
 
+use super::delivery::HostNotice;
 use super::delivery::{EXPORT, PREVIOUS, account_mail, always, declaration, queue_mail};
 use super::helpers::{
     AT, CapturingNotifier, TestClock, run_worker, until, with_database, worker_settings,
@@ -44,11 +45,10 @@ async fn always_sent_footer_says_lorebay_always_sends_it() -> Result<()> {
             );
         }
         let mut types = core_types();
-        types.push(declaration(
-            EXPORT,
-            NotificationClass::Transactional,
-            always(),
-        ));
+        let mut notice = declaration(EXPORT, NotificationClass::Transactional, always());
+        let preheader = Some(r#"Preview <tag> & "quoted" 'single'"#.into());
+        notice.handler = Arc::new(HostNotice { preheader });
+        types.push(notice);
         queue_mail(
             db,
             types.clone(),
@@ -119,5 +119,22 @@ fn assert_footers(emails: &[RenderedEmail]) -> Result<()> {
     assert!(security.text.contains("10:02 Berlin time"));
     assert_eq!(security.html.matches("<a").count(), 1);
     assert!(emails.iter().any(|email| email.to == PREVIOUS));
+    let plain = "Your update\n\n\n\n\n\nLorebay always sends emails about your exports. You can't turn them off.\n\
+                 You're receiving this email because it's about your Lorebay account.";
+    assert_eq!(export.text, plain);
+    let preview = "Preview &#60;tag&#62; &#38; &#34;quoted&#34; &#39;single&#39;";
+    assert_eq!(export.html.matches(preview).count(), 1);
+    let (before_table, _) = export.html.split_once("<table").context("missing table")?;
+    let (_, body) = before_table.split_once("<body").context("missing body")?;
+    let (_, div) = body.split_once("<div").context("missing preview")?;
+    let (attrs, text) = div.split_once('>').context("unclosed opening tag")?;
+    let hidden = r#"aria-hidden="true""#;
+    let (_, css) = attrs.split_once("style=\"").context("missing style")?;
+    let (css, _) = css.split_once('"').context("unclosed style")?;
+    let style = "display: none; max-height: 0; overflow: hidden; opacity: 0; mso-hide: all";
+    let rules = css.trim().trim_end_matches(';').split(';').map(str::trim);
+    assert!(attrs.contains(hidden) && rules.eq(style.split("; ")));
+    assert_eq!(text.trim().strip_suffix("</div>"), Some(preview));
+    assert!(!export.html.contains("<tag>") && !security.html.contains(hidden));
     Ok(())
 }

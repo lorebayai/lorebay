@@ -334,6 +334,7 @@ fn digest_content(
         request_why: None,
         text: RenderedText {
             subject: cadence.title(tenant, &date),
+            preheader: None,
             lines: Vec::new(),
             action: Some(action),
         },

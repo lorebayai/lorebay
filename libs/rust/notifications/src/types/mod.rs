@@ -194,6 +194,9 @@ pub struct RenderContext {
 #[builder(field_defaults(setter(into)))]
 pub struct RenderedText {
     pub subject: String,
+    /// Preview text for HTML email, omitted from the plain-text part.
+    #[builder(default = None)]
+    pub preheader: Option<String>,
     pub lines: Vec<String>,
     #[builder(default = None)]
     pub action: Option<Action>,
@@ -281,6 +284,7 @@ impl RenderedText {
     pub(crate) fn sentence(words: String, action: Option<Action>) -> Self {
         Self {
             subject: words.clone(),
+            preheader: None,
             lines: vec![words],
             action,
         }

@@ -10,6 +10,7 @@ use lorebay_http::ApiTime;
 use lorebay_types::{Clock, Secret, sha256_hex, unix_millis};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set};
+use serde_json::{Map, Value};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -26,7 +27,8 @@ use super::stored::{DAY_MILLIS, stored_time, truncate_hour};
 use super::token::{TokenKind, TokenSubject};
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
-use crate::entity::session;
+use crate::entity::{account, session};
+use crate::inbound::{AccountEvent, AccountEventKind, append_account_event};
 use crate::rate_limit::{RateLimitError, reset_rate_limit};
 use crate::repository::account::AccountRepository;
 use crate::repository::device::{DeviceRepository, DeviceUpsert};
@@ -207,7 +209,6 @@ async fn write_session_and_device(
     refuse_deleted_account(transaction, account.id).await?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let signed_in_at = stored_time(now)?;
-    let last_used_at = stored_time(truncate_hour(now))?;
     let session_id = primary_key();
     let device = DeviceSignIn::builder()
         .account_id(account.id)
@@ -217,15 +218,37 @@ async fn write_session_and_device(
         .build();
     let (device_hash, new_device) = record_device(transaction, &device).await?;
     let created = build_session_created(state, session_id, account.id, new_device, now)?;
+    insert_password_session(transaction, account.id, device_hash, &created).await?;
+
+    let event = AccountEvent::builder()
+        .account_id(account.id)
+        .operation("CreateSession")
+        .kind(AccountEventKind::SignedIn)
+        .metadata(sign_in_metadata(&account, new_device, input.client_agent))
+        .occurred_at(created.signed_in_at.0)
+        .build();
+    append_account_event(&state.library, transaction, event).await?;
+    accounts.mark_signed_in(&account).await?;
+    Ok(created)
+}
+
+async fn insert_password_session(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    device_hash: String,
+    created: &SessionCreated,
+) -> Result<(), DbErr> {
+    let signed_in_at = created.signed_in_at.0.fixed_offset();
+    let last_used_at = stored_time(truncate_hour(signed_in_at.timestamp_millis()))?;
     SessionRepository::builder()
         .connection(transaction)
         .build()
         .insert(session::ActiveModel {
-            id: Set(session_id),
-            account_id: Set(account.id),
+            id: Set(created.session_id),
+            account_id: Set(account_id),
             method: Set("password".to_owned()),
             device_hash: Set(device_hash),
-            new_device: Set(new_device),
+            new_device: Set(created.new_device),
             signed_in_at: Set(signed_in_at),
             last_used_at: Set(last_used_at),
             ended_at: Set(None),
@@ -237,8 +260,25 @@ async fn write_session_and_device(
             refresh_token_hash: Set(Some(sha256_hex(created.refresh_token.expose()))),
         })
         .await?;
-    accounts.mark_signed_in(&account).await?;
-    Ok(created)
+    Ok(())
+}
+
+fn sign_in_metadata(
+    account: &account::Model,
+    new_device: bool,
+    client_agent: Option<&str>,
+) -> Map<String, Value> {
+    let first_sign_in = !account.signed_in_before;
+    let (browser, system) = parse_client_agent(client_agent);
+    Map::from_iter([
+        ("first_sign_in".into(), Value::from(first_sign_in)),
+        (
+            "new_browser".into(),
+            Value::from(new_device && !first_sign_in),
+        ),
+        ("browser".into(), Value::from(browser)),
+        ("system".into(), Value::from(system)),
+    ])
 }
 
 fn build_session_created(

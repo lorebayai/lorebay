@@ -400,6 +400,7 @@ fn tenancy_moment(
 fn text(words: &str) -> RenderedText {
     RenderedText {
         subject: words.into(),
+        preheader: None,
         lines: vec![words.into()],
         action: None,
     }

@@ -160,6 +160,7 @@ fn assert_saved_notice(
             rendered,
             Some(RenderedText {
                 subject: subject.into(),
+                preheader: None,
                 lines: lines.clone(),
                 action: Some(expected_action(sentence, link)?),
             }),
@@ -484,6 +485,7 @@ fn sign_in_link_notice_omits_unrecognized_details() -> Result<()> {
             registry.render(key, &candidate, &context),
             Some(RenderedText {
                 subject: "A way to sign in was linked to your Lorebay account".into(),
+                preheader: None,
                 lines: vec![
                     "A way to sign in was linked to your Lorebay account".into(),
                     "10:02 Berlin time on December 4, 2026.".into(),

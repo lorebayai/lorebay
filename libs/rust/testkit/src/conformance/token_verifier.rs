@@ -279,6 +279,25 @@ macro_rules! __token_shared_scenarios {
                     check_hosted_refusals(driver, session.account, &session.bearer).await?;
                 }
                 if !HOSTED {
+                    use identity_support::{CLIENT_AGENT, TEST_PASSWORD, response_json};
+
+                    driver.assert_account_event("account.signed_in", "CreateSession", session.account,
+                        json!({"first_sign_in": true, "new_browser": false, "browser": null, "system": null}));
+                    assert_eq!(driver.profile(&session.bearer).await?["id"], session.account.to_string());
+                    assert!(driver.take_events().is_empty());
+
+                    let wrong = driver.password_session_request("alice", "wrong-password", SECOND_DEVICE, None).await?;
+                    driver.assert_problem(wrong, StatusCode::UNAUTHORIZED, "sign_in.failed").await?;
+                    assert!(driver.take_events().is_empty());
+                    for (device, agent, new_device, browser, system) in [
+                        (driver.device(), CLIENT_AGENT, false, Some("chrome"), Some("linux")),
+                        (SECOND_DEVICE, "UnknownAgent/1.0", true, None, None),
+                    ] {
+                        let response = driver.password_session_request("alice", TEST_PASSWORD, device, Some(agent)).await?;
+                        assert_eq!(response_json(response, StatusCode::CREATED).await?["session"]["new_device"], new_device);
+                        driver.assert_account_event("account.signed_in", "CreateSession", session.account,
+                            json!({"first_sign_in": false, "new_browser": new_device, "browser": browser, "system": system}));
+                    }
                     driver.end(&session).await?;
                 }
                 let profile = driver

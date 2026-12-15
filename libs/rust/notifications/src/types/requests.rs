@@ -341,6 +341,7 @@ impl<'a> View<'a> {
         let sentence = format!("Open the {} in Lorebay.", self.kind_word);
         RenderedText {
             subject: one_line(&subject),
+            preheader: None,
             lines,
             action: Some(Action {
                 sentence,

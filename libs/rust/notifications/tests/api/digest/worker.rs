@@ -497,6 +497,7 @@ impl DigestSections for Sections {
             let section = |subject: &str, target: &str| {
                 Ok::<_, anyhow::Error>(RenderedText {
                     subject: subject.into(),
+                    preheader: None,
                     lines: Vec::new(),
                     action: Some(fixture_action(target)?),
                 })

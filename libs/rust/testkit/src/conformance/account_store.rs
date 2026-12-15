@@ -939,6 +939,22 @@ macro_rules! __identity_scenario_support {
                     .await
                 }
 
+                pub async fn password_session_request(
+                    &self,
+                    username: &str,
+                    password: &str,
+                    device: &str,
+                    agent: Option<&str>,
+                ) -> Result<Response> {
+                    self.send(
+                        Method::POST,
+                        "/me/sessions",
+                        json!({"method":"password", "login":username,"password":password}),
+                        RequestHeaders { device: Some(device), agent, ..Default::default() },
+                    )
+                    .await
+                }
+
                 pub async fn claims(&self, username: &str, method: &str) -> Result<Value> {
                     let hosted = self.issuer()?;
                     let identity = self
@@ -1135,7 +1151,7 @@ macro_rules! __identity_scenario_support {
 
             const HOSTED: bool = $hosted;
             const DEVICE: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
-            const CLIENT_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0";
+            pub(super) const CLIENT_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0";
             const AUDIENCE: &str = "identity-conformance";
             const MAX_RESPONSE_BODY_BYTES: usize = 65_536;
             const EXIT_AUTHENTICATION: u8 = 3;
@@ -1151,7 +1167,7 @@ macro_rules! __identity_scenario_support {
                 namespace: Option<&'a str>,
             }
 
-            async fn response_json(response: Response, expected: StatusCode) -> Result<Value> {
+            pub(super) async fn response_json(response: Response, expected: StatusCode) -> Result<Value> {
                 let status = response.status();
                 let body: Value =
                     from_slice(&to_bytes(response.into_body(), MAX_RESPONSE_BODY_BYTES).await?)?;

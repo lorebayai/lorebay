@@ -111,6 +111,7 @@ impl TypeHandler for TenancyNotice {
         };
         Some(RenderedText {
             subject: words.clone(),
+            preheader: None,
             lines: vec![words],
             action: None,
         })
