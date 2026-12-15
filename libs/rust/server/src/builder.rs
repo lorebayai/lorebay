@@ -32,6 +32,7 @@ use lorebay_jobs::{
 use lorebay_live::default_live_bus;
 use lorebay_mcp::McpTool;
 use lorebay_notifications::{NotificationType, TypeRegistry, core_types, default_notifier};
+use lorebay_problem::ErrorCode;
 use lorebay_renderer::default_preview_renderer;
 use lorebay_storage::{
     BlobStore, ErasureRegistry, KeyProvider, PurgeFunction, Root, ScopeKeys, StorageError,
@@ -54,7 +55,7 @@ use crate::data_directory::create_data_directory;
 use crate::jobs::oss_jobs;
 use crate::library::{library_settings, library_state};
 use crate::listeners::Listeners;
-use crate::refusals::{check_public_routes, check_routes, check_server_jobs};
+use crate::refusals::{check_problem_codes, check_public_routes, check_routes, check_server_jobs};
 use crate::release_gates::released;
 use crate::router::Routers;
 use crate::{
@@ -74,12 +75,14 @@ pub struct ServerBuilder {
     custom_account_store: bool,
     users_file_accounts: Option<Arc<dyn UsersFileAccountMap>>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
+    edition: String,
     jobs: Vec<Arc<dyn Job>>,
     initialize: Option<Initializer>,
     mcp_tools: Vec<McpTool>,
     mcp_server_name: String,
     migrations: HostMigrations,
     notification_types: Vec<NotificationType>,
+    problem_codes: Vec<ErrorCode>,
     purge_functions: Vec<Arc<dyn PurgeFunction>>,
     routes: Vec<HostRoute>,
     surfaces: &'static [Surface],
@@ -123,12 +126,14 @@ impl Server {
             custom_account_store: false,
             users_file_accounts: None,
             consumers: Vec::new(),
+            edition: DEFAULT_EDITION.to_owned(),
             jobs: Vec::new(),
             initialize: None,
             mcp_tools: Vec::new(),
             mcp_server_name: DEFAULT_MCP_SERVER_NAME.to_owned(),
             migrations: HostMigrations::default(),
             notification_types: Vec::new(),
+            problem_codes: Vec::new(),
             purge_functions: Vec::new(),
             routes: Vec::new(),
             surfaces: &[],
@@ -187,6 +192,12 @@ impl ServerBuilder {
         self
     }
 
+    /// Sets the display label discovery answers as `edition`; `self-hosted` unless set.
+    pub fn edition(mut self, edition: impl Into<String>) -> Self {
+        self.edition = edition.into();
+        self
+    }
+
     pub fn entitlements(mut self, entitlements: Arc<dyn Entitlements>) -> Self {
         self.parts.insert(entitlements);
         self
@@ -233,6 +244,13 @@ impl ServerBuilder {
         self
     }
 
+    /// Declares the problem codes the host's own operations answer, each once and outside
+    /// Core's categories; a breach refuses startup, naming the code.
+    pub fn problem_codes(mut self, codes: Vec<ErrorCode>) -> Self {
+        self.problem_codes = codes;
+        self
+    }
+
     /// Adds the host's purge functions; duplicate names within a scope kind and cause refuse startup.
     pub fn purge_functions(mut self, functions: Vec<Arc<dyn PurgeFunction>>) -> Self {
         self.purge_functions = functions;
@@ -248,6 +266,13 @@ impl ServerBuilder {
     /// Adds the host's own routes beside the OSS crates' routes.
     pub fn routes(mut self, routes: Vec<HostRoute>) -> Self {
         self.routes = routes;
+        self
+    }
+
+    /// Replaces the sign-in methods discovery lists, which are `default_sign_in_methods`
+    /// with a users file and none otherwise; a host adds its own `SignInMethod` for others.
+    pub fn sign_in_methods(mut self, methods: Vec<Arc<dyn SignInMethod>>) -> Self {
+        self.parts.insert(methods);
         self
     }
 
@@ -320,6 +345,7 @@ impl ServerBuilder {
         self.config.validate()?;
         check_routes(&self.routes)?;
         check_public_routes(&self.routes, &resolve_bases(&self.config.bases)?)?;
+        check_problem_codes(&self.problem_codes)?;
         let listeners = Listeners::bind(&self.config).await?;
         let mut interrupt = signal(SignalKind::interrupt()).context("cannot watch SIGINT")?;
         let mut terminate = signal(SignalKind::terminate()).context("cannot watch SIGTERM")?;
@@ -364,6 +390,7 @@ impl ServerBuilder {
         check_routes(&self.routes)?;
         let bases = resolve_bases(&self.config.bases)?;
         check_public_routes(&self.routes, &bases)?;
+        check_problem_codes(&self.problem_codes)?;
         let consumer_jobs = self.register_consumers()?;
         self.jobs.extend(consumer_jobs);
         let types = TypeRegistry::new([core_types(), take(&mut self.notification_types)].concat())
@@ -398,8 +425,8 @@ impl ServerBuilder {
         })?;
         let options = self.migrate().await?;
         self.load_users_file_accounts().await?;
-        self.parts
-            .insert(discovery::build(&self.parts, &self.routes, &surfaces)?);
+        let answer = discovery::build(&self.parts, &self.routes, &surfaces, &self.edition)?;
+        self.parts.insert(answer);
         let (state, database) = self.open_parts(options, root).await?;
         let ready = Arc::new(AtomicBool::new(false));
         let routers = Routers::new(
@@ -691,6 +718,7 @@ fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
     parts.insert(config.storage.clone());
 }
 
+const DEFAULT_EDITION: &str = "self-hosted";
 const DEFAULT_MCP_SERVER_NAME: &str = "Lorebay";
 
 async fn serve_until_shutdown(

@@ -858,6 +858,14 @@ that depends on a crate under `libs/rust/` can observe.
   `CheckpointAdded`, `SubmittedPersonRequest`, `RevisedPersonRequest` and
   `AgentFileStore` add `removed: Vec<String>`. `TaskError` and `AgentFileError`
   add `Text { field, error }` variants for replacement length validation.
+- **Breaking:** `lorebay-server`'s `ServerBuilder` adds `sign_in_methods`,
+  which replaces the sign-in methods discovery lists (by default
+  `default_sign_in_methods` with a users file, none otherwise); `edition`, the
+  display label discovery answers (`self-hosted` unless set); and
+  `problem_codes`, which declares a Host's own problem codes. Startup refuses
+  a declared code in one of Core's categories with
+  `ServerError::HostProblemCodeInCoreCategory`, and a code declared twice with
+  `ServerError::DuplicateProblemCode`, each naming the code.
 - **Breaking:** Removed `lorebay_core::delete_checkpoint` and
   `WriteOperation::DeleteCheckpoint`; checkpoints are append-only. Replaced
   `CheckpointContent` with `NewCheckpoint`, `CheckpointHeadline`,

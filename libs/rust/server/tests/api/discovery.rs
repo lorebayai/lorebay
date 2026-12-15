@@ -7,7 +7,7 @@ use axum::http::Request;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities, FlowMode, NewAccount,
-    NoAccounts, OutsideIdentity, SecondStep,
+    NoAccounts, OutsideIdentity, SecondStep, default_sign_in_methods,
 };
 use lorebay_core::{
     AllowAll, Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject,
@@ -53,6 +53,8 @@ async fn get_discovery_publishes_the_wired_adapters_capabilities() {
             .build();
         let router = Server::builder(fixture.config.clone())
             .account_store(Arc::new(Accounts))
+            .sign_in_methods(default_sign_in_methods(&fixture.config.identity))
+            .edition("example")
             .entitlements(Arc::new(ShownLimits))
             .release(&[Surface("host_orgs")])
             .routes(vec![route])
@@ -69,16 +71,17 @@ async fn get_discovery_publishes_the_wired_adapters_capabilities() {
             .unwrap();
         assert_eq!(response.status(), 200);
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let answer = serde_json::from_slice::<Value>(&body).unwrap();
         assert_eq!(
-            serde_json::from_slice::<Value>(&body).unwrap()["capabilities"],
-            json!({
+            json!([answer["edition"], answer["capabilities"]]),
+            json!(["example", {
                 "sign_up":"invite_only", "account":["password","recovery","email_change","email_verified","second_step","username_change"],
                 "flow_modes":{"sign_up":"run","recovery":"hosted","email_change":"run","social_sign_in":null,"session_token":"run"},
-                "sign_in_methods":{"password":false,"oidc":[],"email_link":false,"device_code":false},
+                "sign_in_methods":{"password":true,"oidc":[],"email_link":false,"device_code":true},
                 "bot_check":null, "notifier_channels":[], "many_orgs":many_orgs,
                 "create_org":create_org, "org_join_prompt":false, "limits_shown":true,
                 "preview_kinds":[], "search_ranking":false
-            })
+            }])
         );
         fixture.close().await;
     }

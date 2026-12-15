@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use lorebay_jobs::{Job, RunnerError, check_jobs};
 use lorebay_notifications::TypeRegistryError;
+use lorebay_problem::ErrorCode;
 use lorebay_storage::{ErasureCause, ScopeKind};
 use lorebay_types::{Bases, is_reserved};
 use thiserror::Error;
@@ -20,6 +21,8 @@ pub enum ServerError {
     DuplicateJob { key: String },
     #[error("duplicate lease key {key} in class {class}")]
     DuplicateLeaseKey { class: i32, key: i32 },
+    #[error("duplicate problem code {code}")]
+    DuplicateProblemCode { code: String },
     #[error("duplicate purge function {name} for {scope_kind:?} and {cause:?}")]
     DuplicatePurgeFunction {
         scope_kind: ScopeKind,
@@ -32,6 +35,8 @@ pub enum ServerError {
     HostForeignKeyIntoOssTable { table: String, oss_table: String },
     #[error("host migration changes OSS table {table}")]
     HostMigrationChangesOssTable { table: String },
+    #[error("host problem code {code} is in one of Core's categories")]
+    HostProblemCodeInCoreCategory { code: String },
     #[error("host route {path} collides with OSS route {oss_route}")]
     HostRouteCollidesWithOssRoute { path: String, oss_route: String },
     #[error("host route {path} is outside the reserved roots")]
@@ -129,6 +134,52 @@ pub(crate) fn check_server_jobs(jobs: &[Arc<dyn Job>]) -> anyhow::Result<()> {
         error => error.into(),
     })
 }
+
+pub(crate) fn check_problem_codes(codes: &[ErrorCode]) -> Result<(), ServerError> {
+    for (index, declared) in codes.iter().enumerate() {
+        let code = declared.code;
+        let category = code.split_once('.').map_or(code, |(category, _)| category);
+        if CORE_PROBLEM_CATEGORIES.contains(&category) {
+            return Err(ServerError::HostProblemCodeInCoreCategory { code: code.into() });
+        }
+        if codes[..index].iter().any(|earlier| earlier.code == code) {
+            return Err(ServerError::DuplicateProblemCode { code: code.into() });
+        }
+    }
+    Ok(())
+}
+
+// Core answers every code under these categories, so a Host's codes carry its own prefix.
+const CORE_PROBLEM_CATEGORIES: &[&str] = &[
+    "access",
+    "agent",
+    "agent_file",
+    "agent_sign_in",
+    "auth",
+    "caller",
+    "checkpoint",
+    "cli_sign_in",
+    "file",
+    "idempotency",
+    "knowledge",
+    "member",
+    "not_found",
+    "person",
+    "person_request",
+    "profile",
+    "render",
+    "request",
+    "server",
+    "session",
+    "setup_link",
+    "sign_in",
+    "sign_up",
+    "space",
+    "storage",
+    "task",
+    "tenant",
+    "validation",
+];
 
 fn public_families(bases: &Bases) -> Vec<(&Url, String)> {
     let mut families: Vec<_> = OSS_ROUTES

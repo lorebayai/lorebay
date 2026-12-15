@@ -13,11 +13,16 @@ use crate::{AppState, HostRoute};
 
 pub(crate) const DISCOVERY_PATH: &str = "/v1/discovery";
 
-pub(crate) fn build(parts: &Parts, routes: &[HostRoute], surfaces: &[Surface]) -> Result<Bytes> {
+pub(crate) fn build(
+    parts: &Parts,
+    routes: &[HostRoute],
+    surfaces: &[Surface],
+    edition: &str,
+) -> Result<Bytes> {
     let bases = parts.get::<Bases>().context("missing Bases")?;
     let released = parts.get::<Released>().context("missing Released")?;
     let answer = json!({
-        "edition":EDITION,
+        "edition":edition,
         "bases":{
             "web":bases.web.as_str().trim_end_matches('/'),
             "api":bases.api.as_str().trim_end_matches('/'),
@@ -37,8 +42,6 @@ pub(crate) fn build(parts: &Parts, routes: &[HostRoute], surfaces: &[Surface]) -
 pub(crate) fn routes() -> Router<AppState> {
     Router::new().route("/discovery", get(get_discovery))
 }
-
-const EDITION: &str = "self-hosted";
 
 async fn get_discovery(State(answer): State<Bytes>) -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "application/json")], answer)

@@ -1,3 +1,5 @@
+import type { ComponentType } from "react";
+
 import type { Capabilities, Surface } from "./api/discovery";
 import { isRouteId, routes, type HintKind } from "./routes";
 import { isReservedRoot } from "./routes/reserved";
@@ -155,7 +157,8 @@ export interface Host {
   readonly slots: Slots;
   readonly routes: readonly HostRoute[];
   readonly restrictedTo?: NavMode;
-  readonly signedOutHome?: string;
+  /** The page `/` shows signed-out visitors, or an address it redirects them to; unset, sign-in. */
+  readonly signedOutHome?: string | ComponentType;
 }
 
 /** Reports all host configuration problems, one per line. */
