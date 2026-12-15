@@ -4,9 +4,10 @@ use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     Caller, CliSignInEndReason, LibraryState, NewTenant, OperationWriteRecord, Person,
-    PersonDetails, PersonError, RecordRef, Refs, TenantDetails, TenantKind, TenantSlug, Write,
-    WriteOperation, WriteScope, add_person, add_person_as, add_person_for, create_tenant,
-    lock_tenant_for_person_change, people_in_tenant, person_by_id, remove_person,
+    PersonAddOffer, PersonDetails, PersonError, RecordRef, Refs, TenantDetails, TenantKind,
+    TenantSlug, Write, WriteOperation, WriteScope, add_person, add_person_as, add_person_for,
+    add_person_from_setup_link, create_tenant, lock_tenant_for_person_change, people_in_tenant,
+    person_by_id, remove_person,
 };
 use lorebay_database::Database;
 use lorebay_types::{Clock, unix_millis};
@@ -116,6 +117,8 @@ pub(crate) struct OrgJoin<'a> {
     /// Authorizes the add as this actor in the join's org; the enclosing operation checks their permission.
     #[builder(default = None)]
     pub(crate) caller: Option<&'a Caller>,
+    #[builder(default = None)]
+    pub(crate) setup_offer: Option<PersonAddOffer>,
     pub(crate) has_link: bool,
 }
 
@@ -180,7 +183,9 @@ pub(crate) async fn add_linked_person(
             )));
         }
         let target_id = join.person_id.to_string();
-        if caller.person_id() == target_id {
+        if let Some(offer) = join.setup_offer {
+            add_person_from_setup_link(write, caller, details, offer).await?
+        } else if caller.person_id() == target_id {
             add_person_as(write, caller, details).await?
         } else {
             add_person_for(write, caller, &target_id, details).await?

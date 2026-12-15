@@ -228,6 +228,10 @@ macro_rules! __account_read_only_scenario {
                 assert!(
                     matches!(offered, Err(SetupLinkError::NotOffered { org }) if org == TEST_ORG)
                 );
+                let tx = driver.state().database.begin_write().await?;
+                assert!(matches!(::lorebay_auth::read_setup_link_in(&tx, driver.state(), org, Uuid::now_v7(), Some(session.account)).await,
+                    Err(SetupLinkError::NotOffered { org }) if org == TEST_ORG));
+                tx.rollback().await?;
                 let read = driver
                     .request(
                         Method::GET,
@@ -651,36 +655,51 @@ macro_rules! __account_hosted_scenarios {
                 assert_eq!(link.revision, 1);
                 assert_eq!(link.expires_at, driver.now() + Duration::from_secs(72 * 3600));
                 let code = link.code.as_ref().context("new link has a code")?;
-                let renewed = create_setup_link(
-                    driver.state(),
-                    NewSetupLink::builder()
-                        .tenant_id(org)
-                        .email(Some("alice@example.com".to_owned()))
-                        .role(OrgRole::Admin)
-                        .offer_changed(true)
-                        .lifetime(Duration::from_secs(3600))
-                        .build(),
-                ).await?;
-                assert_eq!(renewed.id, link.id);
-                assert_eq!(renewed.revision, 2);
+                let renewed = check_setup_renewal(driver, org, link.id).await?;
+                assert_eq!(renewed.revision, 5);
                 assert!(renewed.code.is_none());
                 assert_eq!(renewed.expires_at, driver.now() + Duration::from_secs(3600));
                 let view = driver.read_link(code).await?;
-                assert_eq!(view, json!({"id": link.id, "revision": 2, "expires_at": driver.time_json(driver.now().timestamp() + 3600)?,
+                assert_eq!(view, json!({"id": link.id, "revision": 5, "expires_at": driver.time_json(driver.now().timestamp() + 3600)?,
                     "names_address": true, "tenant": {"id": org, "name": OFFERED_ORG, "slug": OFFERED_ORG}, "role": "admin"}));
-                let prior = driver.accept_link(
-                    &session, OFFERED_ORG, json!({"setup_link": link.id, "revision": 1}),
-                ).await?;
-                driver.assert_problem(prior, StatusCode::CONFLICT, "person.setup_link_changed").await?;
+                for (revision, status, code) in [(1, StatusCode::CONFLICT, "person.setup_link_changed"), (6, StatusCode::NOT_FOUND, "not_found.generic")] {
+                    let refused = driver.accept_link(&session, OFFERED_ORG, json!({"setup_link":link.id,"revision":revision})).await?;
+                    driver.assert_problem(refused, status, code).await?;
+                }
                 assert!(driver.people_in(&org.to_string()).await?.is_empty());
                 let accepted = driver.accept_link(
-                    &session, OFFERED_ORG, json!({"setup_link": link.id, "revision": 2}),
+                    &session, OFFERED_ORG, json!({"setup_link": link.id, "revision": 5}),
                 ).await?;
                 driver.assert_join(accepted, &session, (org, "admin")).await?;
+                let events: Vec<_> = driver.take_events().into_iter()
+                    .filter(|event| event.kind == "person.added" && event.tenant_id == Some(org)).collect();
+                assert_eq!(events.len(), 1);
+                assert_eq!(events[0].actor.as_ref().context("actor")?.channel, ::lorebay_core::ActorChannel::Web);
                 driver.assert_link_ended(code).await?;
                 check_code_join(driver, org).await?;
                 check_setup_link_refusals(driver, &session, org).await
             }).await
+        }
+
+        async fn check_setup_renewal(driver: &Scenario<'_>, org: Uuid, id: Uuid) -> Result<::lorebay_auth::SetupLinkGiven> {
+            let mut last = None;
+            for (role, extra, revision, changed) in [
+                (OrgRole::Member, false, 1, false), (OrgRole::Admin, false, 2, true),
+                (OrgRole::Admin, true, 3, true), (OrgRole::Member, true, 4, true),
+                (OrgRole::Admin, false, 5, true),
+            ] {
+                let tx = driver.state().database.begin_write().await?;
+                let outcome = ::lorebay_auth::create_setup_link_in_transaction(driver.state(), &tx,
+                    NewSetupLink::builder().tenant_id(org).role(role).email(Some(" Alice@EXAMPLE.com ".to_owned()))
+                        .offer_changed(extra).lifetime(Duration::from_secs(3600)).build()).await?;
+                assert_eq!(outcome.value.id, id);
+                assert_eq!(outcome.value.revision, revision);
+                assert_eq!(outcome.value.offer_changed, changed);
+                let value = outcome.value;
+                driver.state().library.finish_write(tx, &outcome.records, outcome.rate_limit_reservation).await?;
+                last = Some(value);
+            }
+            last.context("renewed link")
         }
 
         async fn check_code_join(driver: &Scenario<'_>, org: Uuid) -> Result<()> {
@@ -773,6 +792,9 @@ macro_rules! __account_hosted_scenarios {
             driver.create_org(other, "other-sweep-org").await?;
             let link = driver.create_link(org, Some("alice@example.com")).await?;
             let code = link.code.as_ref().context("live link code")?;
+            let bob = driver.sign_in("bob").await?;
+            let wrong = driver.accept_link(&bob, OFFERED_ORG, json!({"setup_link":link.id,"revision":link.revision,"code":code.expose()})).await?;
+            driver.assert_problem(wrong, StatusCode::NOT_FOUND, "not_found.generic").await?;
             let before = driver.read_link(code).await?;
             let refused = driver.accept_link(session, "other-sweep-org",
                 json!({"setup_link":link.id, "revision":link.revision, "code":code.expose()})).await?;

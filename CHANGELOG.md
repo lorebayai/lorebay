@@ -966,6 +966,16 @@ that depends on a crate under `libs/rust/` can observe.
   shared pages, including named search, nav modes and declared live hints.
   Host context and endpoints retain host surface names; role choices honor
   their optional surface while preserving a holder's label.
+- **Breaking:** `lorebay-auth` adds `offer_changed` to `SetupLinkGiven`.
+  A role-only renewal raises the revision even when the Host's extra-change
+  flag is false. Addressed links require an account store offering verified
+  addresses. Browser acceptance and replay identify their channel as `web`.
+- **Breaking:** Core's caller-policy context names an AddPerson origin, and
+  its entitlement subject carries the verified account, role and setup-link
+  offer. Auth exposes issuance, caller reads and acceptance inside a Host's
+  transaction, with canonical address normalization and configured keyed
+  hashes. A new join's `person.added` metadata names its setup link;
+  `already_in` consumes the link without another person event or role change.
 - **Breaking:** `lorebay-storage` bounds journal lock checks, page requests and
   entry reads, including response bodies, at five seconds each.
   `lorebay-server` refuses duplicate job or lease keys among known jobs before

@@ -542,6 +542,29 @@ impl AuthHarness {
         Ok(updated)
     }
 
+    pub fn with_host<T: CallerPolicy + ChangeConsumer + 'static>(
+        &self,
+        state: &AuthState,
+        host: Arc<T>,
+        entitlements: Arc<dyn Entitlements>,
+    ) -> Result<AuthState> {
+        let mut updated = state.clone();
+        updated.library = build_library_state_with(
+            state.database.clone(),
+            self.records.clone(),
+            self.hold.clone(),
+            vec![host.clone()],
+            LibraryOverrides {
+                policy: Some(host.clone()),
+                entitlements: Some(entitlements),
+                clock: Some(state.clock.clone()),
+                hash_key: Some(state.identity.hash_key()),
+                ..Default::default()
+            },
+        )?;
+        Ok(updated)
+    }
+
     pub fn with_entitlements(
         &self,
         state: &AuthState,

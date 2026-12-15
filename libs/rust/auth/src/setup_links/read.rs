@@ -7,18 +7,23 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::SetupLinkError;
+use crate::entity::{account, setup_link};
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
 use crate::{AccountFeature, AuthState, OrgRole};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct SetupLinkView {
-    pub(crate) id: Uuid,
-    pub(crate) revision: i32,
-    pub(crate) expires_at: DateTime<Utc>,
-    pub(crate) names_address: bool,
-    pub(crate) tenant: Tenant,
-    pub(crate) role: OrgRole,
+pub struct SetupLinkView {
+    pub id: Uuid,
+    pub revision: i32,
+    pub expires_at: DateTime<Utc>,
+    pub names_address: bool,
+    pub tenant: Tenant,
+    pub role: OrgRole,
+    #[builder(default = false)]
+    pub ended: bool,
+    #[builder(default = false)]
+    pub can_accept_without_code: bool,
 }
 
 pub(crate) async fn read_by_code(
@@ -75,7 +80,7 @@ pub(crate) async fn read_by_code(
         .build())
 }
 
-async fn live_tenant(
+pub(super) async fn live_tenant(
     transaction: &DatabaseTransaction,
     id: &str,
 ) -> Result<Tenant, SetupLinkError> {
@@ -84,4 +89,66 @@ async fn live_tenant(
         .map_err(anyhow::Error::from)?
         .remove(id)
         .ok_or(SetupLinkError::NotFound)
+}
+
+/// Reads only this tenant's link in the supplied snapshot; a Host authorizes disclosure.
+pub async fn read_setup_link_in(
+    transaction: &DatabaseTransaction,
+    state: &AuthState,
+    tenant: Uuid,
+    id: Uuid,
+    account: Option<Uuid>,
+) -> Result<SetupLinkView, SetupLinkError> {
+    let org = live_tenant(transaction, &tenant.to_string()).await?;
+    if !state
+        .identity
+        .account_store
+        .capabilities()
+        .features
+        .contains(&AccountFeature::SetupLinks)
+    {
+        return Err(SetupLinkError::NotOffered { org: org.name });
+    }
+    let (link, eligible) = SetupLinkRepository {
+        connection: transaction,
+    }
+    .by_id_for_account(tenant, id, account)
+    .await?
+    .ok_or(SetupLinkError::NotFound)?;
+    let ended =
+        link.used_at.is_some() || link.expires_at <= DateTime::<Utc>::from(state.clock.now());
+    let can_accept_without_code = !ended
+        && eligible
+        && state
+            .identity
+            .account_store
+            .capabilities()
+            .features
+            .contains(&AccountFeature::EmailVerified);
+    Ok(SetupLinkView::builder()
+        .id(link.id)
+        .revision(link.revision)
+        .expires_at(link.expires_at.to_utc())
+        .names_address(link.email.is_some())
+        .tenant(org)
+        .role(OrgRole::parse(&link.role).ok_or_else(|| anyhow::anyhow!("invalid setup-link role"))?)
+        .ended(ended)
+        .can_accept_without_code(can_accept_without_code)
+        .build())
+}
+
+pub(super) fn matches_address(
+    state: &AuthState,
+    link: &setup_link::Model,
+    account: &account::Model,
+) -> bool {
+    state
+        .identity
+        .account_store
+        .capabilities()
+        .features
+        .contains(&AccountFeature::EmailVerified)
+        && account.email_verified_at.is_some()
+        && link.email_key.is_some()
+        && link.email_key == account.email_key
 }

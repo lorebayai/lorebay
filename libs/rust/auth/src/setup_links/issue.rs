@@ -4,9 +4,7 @@ use aws_lc_rs::rand::fill;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
-use lorebay_core::{
-    TenantError, TenantKind, WriteOperation, WriteScope, lock_tenant_for_person_change,
-};
+use lorebay_core::{TenantError, TenantKind, WriteOutcome, lock_tenant_for_person_change};
 use lorebay_types::{Bases, Secret};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use url::form_urlencoded::Serializer;
@@ -14,7 +12,6 @@ use uuid::Uuid;
 
 use super::{NewSetupLink, SetupLinkError, SetupLinkGiven};
 use crate::domain::access::tenant_kind;
-use crate::domain::account::scoped_record;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::setup_link::{ActiveModel, Model};
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
@@ -25,8 +22,26 @@ use crate::{AccountFeature, AuthState};
 /// Commits a `CreateSetupLink` record through the host's transaction adapter.
 pub async fn create_setup_link(
     state: &AuthState,
-    mut link: NewSetupLink,
+    link: NewSetupLink,
 ) -> Result<SetupLinkGiven, SetupLinkError> {
+    let transaction = state
+        .database
+        .begin_write()
+        .await
+        .map_err(anyhow::Error::from)?;
+    let result = create_setup_link_in_transaction(state, &transaction, link)
+        .await
+        .map(PreparedWrite::from);
+    finish_write(&state.library, transaction, result, "setup link issuance").await
+}
+
+/// Call directly on a bounded Host transaction; commit the outcome once with finish_write, or roll back.
+/// Runs the sole Core entry internally; do not wrap this call in another entry.
+pub async fn create_setup_link_in_transaction(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    mut link: NewSetupLink,
+) -> Result<WriteOutcome<SetupLinkGiven>, SetupLinkError> {
     if link.lifetime.is_zero() || link.lifetime > SETUP_LINK_MAX_LIFETIME {
         return Err(SetupLinkError::InvalidLifetime);
     }
@@ -40,25 +55,16 @@ pub async fn create_setup_link(
         .as_deref()
         .map(|email| address_key(&state.identity.hash_key, email));
 
-    let tenant_id = link.tenant_id;
-    let transaction = state
-        .database
-        .begin_write()
+    state
+        .library
+        .run_write_in_transaction(transaction, async |write| {
+            lock_offering_org(state, write.transaction(), link.tenant_id).await?;
+            let tenant = link.tenant_id.to_string();
+            let given = give_link_in(state, write.transaction(), link, email_key).await?;
+            write.record_setup_link(&tenant, given.id)?;
+            Ok(given)
+        })
         .await
-        .map_err(anyhow::Error::from)?;
-    let result = async {
-        lock_offering_org(state, &transaction, tenant_id).await?;
-        let given = give_link_in(state, &transaction, link, email_key).await?;
-        let record = scoped_record(
-            WriteOperation::CreateSetupLink,
-            WriteScope::Tenant(tenant_id.to_string()),
-            "setup_link",
-            given.id,
-        );
-        Ok(PreparedWrite::records(given, vec![record]))
-    }
-    .await;
-    finish_write(&state.library, transaction, result, "setup link issuance").await
 }
 
 /// Builds the web address for accepting the link by its code.
@@ -75,7 +81,7 @@ const SETUP_LINK_MAX_LIFETIME: Duration = Duration::from_secs(30 * 24 * 3600);
 async fn give_link_in(
     state: &AuthState,
     transaction: &DatabaseTransaction,
-    link: NewSetupLink,
+    mut link: NewSetupLink,
     email_key: Option<String>,
 ) -> Result<SetupLinkGiven, SetupLinkError> {
     let links = SetupLinkRepository::builder()
@@ -91,12 +97,15 @@ async fn give_link_in(
 
     let now = DateTime::<Utc>::from(state.clock.now());
     let expires_at = now + link.lifetime;
-    let (row, code) = match existing {
+    let (row, code, offer_changed) = match existing {
         Some(row) if row.used_at.is_none() && row.expires_at > now => {
+            link.offer_changed |= row.role != link.role.as_str();
+            let changed = link.offer_changed;
             let renewed = renew_link(row, &link, now, expires_at)?;
             (
                 links.update(renewed).await.map_err(anyhow::Error::from)?,
                 None,
+                changed,
             )
         }
         ended => {
@@ -120,11 +129,13 @@ async fn give_link_in(
             (
                 links.insert(new).await.map_err(anyhow::Error::from)?,
                 Some(Secret::from(code)),
+                false,
             )
         }
     };
     Ok(SetupLinkGiven::builder()
         .id(row.id)
+        .offer_changed(offer_changed)
         .code(code)
         .revision(row.revision)
         .expires_at(row.expires_at.to_utc())

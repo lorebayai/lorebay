@@ -15,8 +15,8 @@ use crate::members::depart_memberships;
 use crate::operation::object_refs;
 use crate::repository::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 use crate::{
-    CallTarget, Caller, CallerError, LibraryState, OrgRole, TenantKind, Write, WriteOperation,
-    WriteSubject,
+    CallTarget, Caller, CallerError, LibraryState, OrgRole, PersonAddOffer, PersonAddVia,
+    TenantKind, Write, WriteOperation, WriteSubject,
 };
 
 use super::pagination::{PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset};
@@ -259,17 +259,27 @@ pub async fn add_person_for(
     id: &str,
     input: PersonDetails,
 ) -> Result<Person, PersonError> {
-    write
-        .begin_operation(caller, WriteOperation::AddPerson, CallTarget::None)
-        .await??;
-    caller.person()?;
-    write.check_tenant(&caller.tenant_id)?;
-    let target = PersonAddTarget::builder()
-        .tenant(caller.tenant_id.as_str())
-        .kind(caller.tenant_kind)
-        .id(id)
-        .build();
-    add_person_in_tenant(write, target, input).await
+    add_person_with_subject(write, caller, id, input, None).await
+}
+
+/// Adds the joiner under the verified setup-link offer supplied by the server layer.
+pub async fn add_person_from_setup_link(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    input: PersonDetails,
+    offer: PersonAddOffer,
+) -> Result<Person, PersonError> {
+    if !matches!(offer.via, PersonAddVia::SetupLink { .. }) {
+        return Err(anyhow::anyhow!("A setup-link join requires its verified offer").into());
+    }
+    add_person_with_subject(
+        write,
+        caller,
+        caller.person_id(),
+        input,
+        Some(WriteSubject::AddPerson(offer)),
+    )
+    .await
 }
 
 /// Products authorize this feed operation and commit their own effects in the handed transaction.
@@ -612,11 +622,46 @@ struct PersonAddTarget<'a> {
     tenant: &'a str,
     kind: TenantKind,
     id: &'a str,
+    #[builder(default = None)]
+    setup_link: Option<Uuid>,
+}
+
+async fn add_person_with_subject(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    id: &str,
+    input: PersonDetails,
+    subject: Option<WriteSubject<'_>>,
+) -> Result<Person, PersonError> {
+    write
+        .begin_operation_on(caller, WriteOperation::AddPerson, CallTarget::None, subject)
+        .await??;
+    caller.person()?;
+    write.check_tenant(&caller.tenant_id)?;
+    let setup_link = match subject {
+        Some(WriteSubject::AddPerson(PersonAddOffer {
+            via: PersonAddVia::SetupLink { id, .. },
+            ..
+        })) => Some(id),
+        _ => None,
+    };
+    let target = PersonAddTarget::builder()
+        .tenant(caller.tenant_id.as_str())
+        .kind(caller.tenant_kind)
+        .id(id)
+        .setup_link(setup_link)
+        .build();
+    add_person_in_tenant(write, target, input).await
 }
 
 async fn add_person_in_tenant(
     write: &mut Write<'_>,
-    PersonAddTarget { tenant, kind, id }: PersonAddTarget<'_>,
+    PersonAddTarget {
+        tenant,
+        kind,
+        id,
+        setup_link,
+    }: PersonAddTarget<'_>,
     input: PersonDetails,
 ) -> Result<Person, PersonError> {
     let target = lock_tenant_for_person_change(write.transaction(), tenant).await?;
@@ -633,7 +678,7 @@ async fn add_person_in_tenant(
         return Err(TenantError::PersonalNamespace { name: target.name }.into());
     }
     if let Some(existing) = repository.lock_by_id(tenant, id).await? {
-        return add_existing_person(write, existing, input).await;
+        return add_existing_person(write, existing, input, setup_link).await;
     }
     if repository
         .active_by_username(tenant, &input.username)
@@ -666,7 +711,7 @@ async fn add_person_in_tenant(
             },
         );
     }
-    record_person(write, WriteOperation::AddPerson, &model);
+    record_person_add(write, &model, setup_link);
     Ok(model.into())
 }
 
@@ -674,6 +719,7 @@ async fn add_existing_person(
     write: &mut Write<'_>,
     existing: space_person::Model,
     input: PersonDetails,
+    setup_link: Option<Uuid>,
 ) -> Result<Person, PersonError> {
     let active = existing.removed_at.is_none();
     // Renames skip removed people, so a returning person may come back under a newer username.
@@ -688,7 +734,7 @@ async fn add_existing_person(
         .connection(write.transaction())
         .build();
     let model = restore_person(&repository, existing, input.username).await?;
-    record_person(write, WriteOperation::AddPerson, &model);
+    record_person_add(write, &model, setup_link);
     Ok(model.into())
 }
 
@@ -831,5 +877,17 @@ fn record_person(write: &mut Write<'_>, operation: WriteOperation, model: &space
         operation,
         &model.tenant_id.to_string(),
         vec![object_refs("person", model.id, None)],
+    );
+}
+
+fn record_person_add(write: &mut Write<'_>, model: &space_person::Model, setup_link: Option<Uuid>) {
+    write.record_metadata(
+        WriteOperation::AddPerson,
+        &model.tenant_id.to_string(),
+        vec![object_refs("person", model.id, None)],
+        setup_link
+            .into_iter()
+            .map(|id| ("setup_link".to_owned(), serde_json::json!(id)))
+            .collect(),
     );
 }

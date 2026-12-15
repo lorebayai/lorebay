@@ -768,6 +768,7 @@ pub async fn read_tasks_by_id(
                                     caller,
                                     operation: CallOperation::Read("get_task"),
                                     target: CallTarget::Object(TargetKind::Task, id),
+                                    person_add: None,
                                 },
                             )
                             .await??;

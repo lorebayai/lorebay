@@ -10,9 +10,10 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use self::address::{address_key, normalized_address};
+use self::address::address_key;
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
 use crate::{AuthState, Config};
+pub use address::{keyed_hash, normalized_address};
 
 pub(crate) mod address;
 mod allowlist;

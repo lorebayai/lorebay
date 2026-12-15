@@ -8,9 +8,10 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::{AuthState, NewOrg, create_org, create_org_in_write};
 use lorebay_core::{
     AllowAll, Allowance, CREATOR_ACCOUNT_ID, ChangeConsumer, Entitlements,
-    EntitlementsCapabilities, Event, FreedBytes, Limit, LimitSubject, NewSpace, Position, Preview,
-    StoreAsk, TENANT_CREATED, TENANT_KIND, TenantDetails, TenantKind, WriteAsk, WriteOperation,
-    WriteSubject, person_matches_identity, read_space, tenant_slug_availability, tenants_by_id,
+    EntitlementsCapabilities, Event, FreedBytes, Limit, LimitSubject, NewSpace, PersonAddOffer,
+    Position, Preview, StoreAsk, TENANT_CREATED, TENANT_KIND, TenantDetails, TenantKind, WriteAsk,
+    WriteOperation, WriteSubject, person_by_id, person_matches_identity, read_space,
+    tenant_slug_availability, tenants_by_id,
 };
 use lorebay_database::begin_read;
 use sea_orm::sea_query::{Asterisk, ColumnDef, Expr, ExprTrait, Query, Table};
@@ -32,17 +33,42 @@ const HOST_FAILURE: &str = "host write failed";
 #[builder(field_defaults(setter(into)))]
 struct CreationHost {
     creator: Uuid,
+    #[builder(default = None)]
+    setup_offer: Option<PersonAddOffer>,
     result: Result<(), &'static str>,
     asked: Arc<AtomicBool>,
     events: Arc<Mutex<Vec<Event>>>,
 }
 
+pub(super) fn setup_link_rule(offer: PersonAddOffer) -> Arc<dyn Entitlements> {
+    Arc::new(CreationHost {
+        creator: offer.account,
+        result: Ok(()),
+        asked: Arc::default(),
+        events: Arc::default(),
+        setup_offer: Some(offer),
+    })
+}
+
 impl Entitlements for CreationHost {
     fn allow<'a>(
         &'a self,
-        _tx: &'a DatabaseTransaction,
+        transaction: &'a DatabaseTransaction,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Allowance>> {
+        if let Some(offer) = self.setup_offer {
+            return Box::pin(async move {
+                assert_eq!(ask.operation, WriteOperation::AddPerson);
+                assert_eq!(ask.subject, Some(WriteSubject::AddPerson(offer)));
+                let caller = ask.caller.context("joiner")?;
+                assert!(
+                    person_by_id(transaction, &caller.tenant_id, caller.person_id())
+                        .await?
+                        .is_none()
+                );
+                Ok(Allowance::Allowed)
+            });
+        }
         assert_eq!(ask.operation, WriteOperation::CreateTenant);
         assert_eq!(ask.subject, Some(WriteSubject::Account(self.creator)));
         assert_eq!(ask.space_id, None);
@@ -58,7 +84,11 @@ impl Entitlements for CreationHost {
     fn capabilities(&self) -> EntitlementsCapabilities {
         EntitlementsCapabilities {
             limits_shown: false,
-            operations: &[WriteOperation::CreateTenant],
+            operations: if self.setup_offer.is_some() {
+                &[WriteOperation::AddPerson]
+            } else {
+                &[WriteOperation::CreateTenant]
+            },
         }
     }
 
@@ -283,6 +313,7 @@ async fn setup(
     let personal = harness.personal_tenant("alice").await?;
     let host = Arc::new(CreationHost {
         creator: harness.account_id_from_records(&personal.id)?,
+        setup_offer: None,
         result,
         asked: Arc::default(),
         events: Arc::default(),

@@ -1,14 +1,18 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    ActiveEnum as _, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait,
+    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, QueryTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::setup_link::{ActiveModel, Column, Entity, Model};
+use crate::entity::{account, account_change};
+use crate::repository::account_change::AccountChangeKind;
 
 pub(crate) const CODE_LABEL: &str = "setup-link";
+const ELIGIBLE_ACCOUNT: &str = "eligible_account";
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -17,6 +21,48 @@ pub(crate) struct SetupLinkRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> SetupLinkRepository<'_, C> {
+    pub async fn by_id_for_account(
+        &self,
+        tenant: Uuid,
+        id: Uuid,
+        account: Option<Uuid>,
+    ) -> Result<Option<(Model, bool)>, DbErr> {
+        let deleting = Query::select()
+            .expr(Expr::val(1))
+            .from(account_change::Entity)
+            .and_where(
+                Expr::col(account_change::Column::AccountId)
+                    .equals((account::Entity, account::Column::Id)),
+            )
+            .and_where(account_change::Column::Kind.eq(AccountChangeKind::Deletion.to_value()))
+            .to_owned();
+        let eligible = Query::select()
+            .expr(Expr::val(1))
+            .from(account::Entity)
+            .and_where(account::Column::Id.eq(account))
+            .and_where(account::Column::EmailVerifiedAt.is_not_null())
+            .and_where(
+                Expr::col((account::Entity, account::Column::EmailKey))
+                    .equals((Entity, Column::EmailKey)),
+            )
+            .and_where(Expr::not_exists(deleting))
+            .to_owned();
+        let query = Entity::find_by_id(id)
+            .filter(Column::TenantId.eq(tenant))
+            .column_as(Expr::exists(eligible), ELIGIBLE_ACCOUNT)
+            .into_query();
+        self.connection
+            .query_one(&query)
+            .await?
+            .map(|row| {
+                Ok((
+                    Model::from_query_result(&row, "")?,
+                    row.try_get("", ELIGIBLE_ACCOUNT)?,
+                ))
+            })
+            .transpose()
+    }
+
     pub async fn by_code_hash(&self, code_hash: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::CodeHash.eq(code_hash))

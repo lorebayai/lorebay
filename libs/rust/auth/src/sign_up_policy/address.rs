@@ -1,7 +1,9 @@
 use lorebay_types::HashKey;
 
+use crate::AuthState;
+
 /// Trims and lowercases an address, returning `None` for invalid email form.
-pub(crate) fn normalized_address(address: &str) -> Option<String> {
+pub fn normalized_address(address: &str) -> Option<String> {
     let normalized = address.trim().to_lowercase();
     if normalized.len() > ADDRESS_MAX_BYTES
         || normalized
@@ -19,6 +21,11 @@ pub(crate) fn normalized_address(address: &str) -> Option<String> {
     }
 
     Some(normalized)
+}
+
+/// Hashes a purpose-separated value with the server's configured identity key.
+pub fn keyed_hash(state: &AuthState, label: &str, value: &str) -> String {
+    state.identity.hash_key.keyed_hash(label, value)
 }
 
 pub(crate) fn address_key(hash_key: &HashKey, normalized: &str) -> String {

@@ -13,7 +13,9 @@ use jsonwebtoken::{EncodingKey, decode_header, encode};
 use lorebay_auth::{
     AccountInbound, AccountStore, AuthState, ClaimsConfig, Config, NewAccount, SignUpMode,
 };
-use lorebay_core::{ChangeConsumer, Event, OperationWriteRecord, Person, Tenant};
+use lorebay_core::{
+    CallerPolicy, ChangeConsumer, Entitlements, Event, OperationWriteRecord, Person, Tenant,
+};
 use lorebay_storage::{KeyProvider, LocalKeyFile};
 use lorebay_types::Secret;
 use sea_orm::DatabaseTransaction;
@@ -199,6 +201,14 @@ impl IdentityDriver {
 
     pub fn state(&self) -> &AuthState {
         &self.harness.state
+    }
+
+    pub fn host_state<T: CallerPolicy + ChangeConsumer + 'static>(
+        &self,
+        host: Arc<T>,
+        entitlements: Arc<dyn Entitlements>,
+    ) -> Result<AuthState> {
+        self.harness.with_host(self.state(), host, entitlements)
     }
 
     pub fn account_store(&self) -> Arc<dyn AccountStore> {

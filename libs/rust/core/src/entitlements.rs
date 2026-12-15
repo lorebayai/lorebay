@@ -17,7 +17,7 @@ use uuid::Uuid;
 use crate::domain::stored::require_stored_id;
 use crate::entity::space;
 use crate::repository::TenantRepository;
-use crate::{Caller, RoleChange, WriteOperation};
+use crate::{Caller, OrgRole, RoleChange, WriteOperation};
 
 /// Allows or refuses each write in its transaction, after the caller policy and before Core's first lock.
 pub trait Entitlements: Send + Sync {
@@ -204,6 +204,7 @@ pub struct WriteAsk<'a> {
 pub enum WriteSubject<'a> {
     /// The creating account for `CreateTenant`, or the subject of an account write.
     Account(Uuid),
+    AddPerson(PersonAddOffer),
     /// The person `RemovePerson` removes, by their person ID.
     Person(&'a str),
     /// The person `ChangePerson` changes and its proposed role delta, before any mutation.
@@ -213,6 +214,23 @@ pub enum WriteSubject<'a> {
     },
     /// The tenant `DeleteTenant` deletes, by its ID.
     Tenant(&'a str),
+}
+
+/// How an account is being added, available before the caller policy runs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PersonAddVia {
+    Caller,
+    Server,
+    SetupLink { id: Uuid, revision: i32 },
+}
+
+/// The verified offer presented to AddPerson entitlements before person mutation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PersonAddOffer {
+    pub account: Uuid,
+    pub role: OrgRole,
+    pub via: PersonAddVia,
 }
 
 impl From<bool> for AuditLog {
