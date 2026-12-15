@@ -2,8 +2,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, agent_path, assert_problem, authorize_for, call as call_tool, create_space, list_page,
-    list_response, login, millis, request, task_key,
+    Server, agent_path, assert_problem, authorize_for, call as call_tool, create_space,
+    done_result, list_page, list_response, login, millis, request, task_key,
 };
 use crate::helpers::{join_agent_in_space, named_agent_id};
 
@@ -438,7 +438,7 @@ async fn change(server: &Server, tokens: &Value, task: &Value, changes: Value) -
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let changed = response.json::<Value>().await.unwrap();
+    let changed = done_result(response.json::<Value>().await.unwrap());
     assert_eq!(
         read(server, tokens, task["key"].as_str().unwrap()).await,
         changed
@@ -461,7 +461,7 @@ async fn end_task(server: &Server, tokens: &Value, number: i64) {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let ended = response.json::<Value>().await.unwrap();
+    let ended = done_result(response.json::<Value>().await.unwrap());
     assert_eq!(read(server, tokens, &task_key(number)).await, ended);
     assert_eq!(ended["state"], "canceled");
     assert!(millis(&ended["ended_at"]).as_i64().unwrap() > 0);

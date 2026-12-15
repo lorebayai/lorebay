@@ -1,3 +1,4 @@
+use crate::helpers::done_result;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -98,7 +99,7 @@ async fn update_task_serializes_result_writes_at_same_version() {
         (right, left)
     };
     assert_eq!(success.status(), StatusCode::OK);
-    let winner = success.json::<Value>().await.unwrap();
+    let winner = done_result(success.json::<Value>().await.unwrap());
     assert_eq!(winner["result_version"], 2);
     assert_problem(conflict, StatusCode::CONFLICT, "task.result_changed").await;
     assert_eq!(read(&server, &person, &task_key(1)).await, winner);
@@ -183,7 +184,7 @@ async fn replace(server: &Server, agent: &Value, task: &Value, changes: Value) -
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let changed = response.json::<Value>().await.unwrap();
+    let changed = done_result(response.json::<Value>().await.unwrap());
     assert_task_space(server, agent, &changed).await;
     assert_eq!(changed["task_id"], task["task_id"]);
     changed

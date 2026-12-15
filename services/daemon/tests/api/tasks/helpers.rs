@@ -115,7 +115,7 @@ pub async fn space_member(server: &Server, owner: &Value, method: Method, role: 
         Method::DELETE => (
             format!("{members}/bob"),
             json!({"role":role}),
-            StatusCode::NO_CONTENT,
+            StatusCode::OK,
         ),
         _ => (
             format!("{members}/bob"),

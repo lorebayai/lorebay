@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::helpers::{
     NEWEST_VERSION, Server, assert_problem, authorize_for, call, call_error, invoke, knowledge_key,
-    request,
+    list_page, request,
 };
 use crate::idempotency;
 use crate::tasks::helpers::{create as create_task, space_member};
@@ -59,11 +59,7 @@ async fn proposal_batches_expose_parent_children_and_proposed_entry_identity() {
     assert_eq!(partial["proposals"][0]["status"], "approved");
     assert_eq!(partial["proposals"][1]["status"], "pending");
     assert_eq!(partial["proposals"][0]["target"]["id"], target["id"]);
-    let effective = body(
-        request(&server, &owner, Method::GET, &path, Value::Null).await,
-        StatusCode::OK,
-    )
-    .await;
+    let effective = list_page(&server, &owner, &path, &[]).await;
     assert_eq!(effective["key"], target["key"]);
     assert_eq!(effective["version"], 1);
     assert_partial_withdrawal(&server, &agent, parent, &partial).await;
@@ -147,11 +143,7 @@ async fn assert_proposed_visibility(server: &Server, owner: &Value, agent: &Valu
         "not_found.generic",
     )
     .await;
-    let proposed = body(
-        request(server, owner, Method::GET, path, Value::Null).await,
-        StatusCode::OK,
-    )
-    .await;
+    let proposed = list_page(server, owner, path, &[]).await;
     assert_eq!(proposed["state"], "proposed");
     assert_eq!(proposed["version"], Value::Null);
     assert_eq!(proposed["content"], Value::Null);

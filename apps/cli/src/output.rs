@@ -1,3 +1,7 @@
+use crate::constants::{
+    DESTINATION, ITEMS, OUTCOME, OUTCOME_PARTLY_DONE, OUTCOME_WAITING, PARTLY_DONE_EXIT,
+    REQUEST_ID, WAITING_EXIT, WAITING_ON,
+};
 use std::fmt::Debug;
 use std::io::{self, IsTerminal, Write};
 use std::sync::Arc;
@@ -149,6 +153,10 @@ impl Outcome {
         }
     }
 
+    pub fn completion_with_body(body: Value, message: &'static str) -> Self {
+        Self::new(body, Completion::builder().message(message).build())
+    }
+
     pub fn completion(message: &'static str) -> Self {
         Self::new(
             json!({(DETAIL): message}),
@@ -177,19 +185,27 @@ impl Render for Table {
     }
 }
 
-pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<()> {
+pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<u8> {
     if matches!(outcome.shape, JsonShape::Streamed) {
-        return Ok(());
+        return Ok(0);
     }
     let mut stdout = io::stdout().lock();
     if matches!(outcome.shape, JsonShape::Plain) {
         writeln!(stdout, "{}", outcome.human.human())?;
-        return Ok(());
+        return Ok(0);
+    }
+    if let Some(code) = write_receipt(&mut stdout, mode, &outcome.body)? {
+        return Ok(code);
     }
     match mode {
         OutputMode::Human => {
             writeln!(stdout, "{}", outcome.human.human())?;
-            if let Some(removed) = outcome.body.get("removed").and_then(Value::as_array) {
+            if let Some(removed) = outcome
+                .body
+                .get("removed")
+                .or_else(|| outcome.body.pointer("/requests/0/removed"))
+                .and_then(Value::as_array)
+            {
                 for line in removed.iter().filter_map(Value::as_str) {
                     hint(line)?;
                 }
@@ -220,7 +236,7 @@ pub(crate) fn success(mode: OutputMode, outcome: Outcome) -> Result<()> {
     for (group, next) in outcome.grouped_next {
         hint(&format!("Next page ({group}): {next}{mode_arg}"))?;
     }
-    Ok(())
+    Ok(0)
 }
 
 pub(crate) fn failure(mode: OutputMode, error: &Failure) {
@@ -355,4 +371,68 @@ fn multiline(text: &str) -> String {
 fn is_terminal_control(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{206f}')
+}
+
+fn write_receipt(stdout: &mut impl Write, mode: OutputMode, body: &Value) -> Result<Option<u8>> {
+    let (code, receipt) = match body.get(OUTCOME).and_then(Value::as_str) {
+        Some(OUTCOME_WAITING) => (WAITING_EXIT, waiting_receipt(body)),
+        Some(OUTCOME_PARTLY_DONE) => (PARTLY_DONE_EXIT, partly_done_receipt(body)),
+        _ => return Ok(None),
+    };
+    match mode {
+        OutputMode::Human => writeln!(stdout, "{receipt}")?,
+        OutputMode::Json => writeln!(stdout, "{body}")?,
+    }
+    Ok(Some(code))
+}
+
+fn waiting_receipt(body: &Value) -> String {
+    [
+        (WAITING_ON, "Waiting on"),
+        (DESTINATION, "Destination"),
+        (REQUEST_ID, "Request ID"),
+    ]
+    .into_iter()
+    .filter_map(|(field, label)| {
+        body.get(field)
+            .filter(|value| !value.is_null())
+            .map(|value| format!("{label}: {}", receipt_value(value)))
+    })
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+fn partly_done_receipt(body: &Value) -> String {
+    body.get(ITEMS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            let outcome = item
+                .get(OUTCOME)
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let result = if outcome == "refused" {
+                item.get(DETAIL).filter(|value| !value.is_null())
+            } else {
+                item.get("result")
+                    .filter(|value| !value.is_null())
+                    .or_else(|| item.get("id").filter(|value| !value.is_null()))
+            };
+            format!(
+                "{}: {}",
+                safe(outcome),
+                receipt_value(result.unwrap_or(item))
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn receipt_value(value: &Value) -> String {
+    safe(
+        &value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned),
+    )
 }

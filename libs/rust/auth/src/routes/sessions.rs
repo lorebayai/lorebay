@@ -1,3 +1,4 @@
+use lorebay_http::WriteOutcome;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 
@@ -56,7 +57,7 @@ pub(crate) struct CreateSessionResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     expires_at: Option<ApiTime>,
-    outcome: &'static str,
+    outcome: WriteOutcome,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, nullable = false)]
@@ -75,6 +76,7 @@ pub(crate) struct RefreshRequest {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TokenResponse {
+    outcome: WriteOutcome,
     #[schema(value_type = String)]
     access_token: Secret<String>,
     #[schema(value_type = String)]
@@ -95,6 +97,7 @@ pub(crate) struct SessionSummary {
 impl From<Tokens> for TokenResponse {
     fn from(tokens: Tokens) -> Self {
         Self::builder()
+            .outcome(WriteOutcome::Done)
             .access_token(tokens.access_token)
             .refresh_token(tokens.refresh_token)
             .token_type("Bearer")
@@ -106,7 +109,7 @@ impl From<Tokens> for TokenResponse {
 impl From<SessionCreated> for CreateSessionResponse {
     fn from(created: SessionCreated) -> Self {
         Self::builder()
-            .outcome("done")
+            .outcome(WriteOutcome::Done)
             .session(
                 SessionSummary::builder()
                     .id(created.session_id.to_string())
@@ -288,7 +291,7 @@ async fn create_hosted(
         StatusCode::OK
     };
     let response = CreateSessionResponse::builder()
-        .outcome("done")
+        .outcome(WriteOutcome::Done)
         .session(
             SessionSummary::builder()
                 .id(hosted.session_id.to_string())

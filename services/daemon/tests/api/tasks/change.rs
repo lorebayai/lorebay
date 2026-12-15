@@ -1,4 +1,5 @@
 use crate::helpers as api_helpers;
+use crate::helpers::done_result;
 use crate::idempotency;
 use std::time::Duration;
 
@@ -580,7 +581,7 @@ async fn change(server: &Server, tokens: &Value, task: &Value, changes: Value) -
     let key = task["key"].as_str().unwrap();
     let response = change_request(server, tokens, SPACE, key, changes).await;
     assert_eq!(response.status(), StatusCode::OK);
-    let changed = response.json::<Value>().await.unwrap();
+    let changed = done_result(response.json::<Value>().await.unwrap());
     let mut stored = changed.clone();
     stored.as_object_mut().unwrap().remove("removed");
     assert_eq!(read(server, tokens, key).await, stored);

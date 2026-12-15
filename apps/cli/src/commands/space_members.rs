@@ -61,7 +61,7 @@ async fn add(store: &Store, space: &str, username: &str, role: &str) -> Result<O
 async fn remove(store: &Store, space: &str, username: &str) -> Result<Outcome> {
     api_path(&[username])?;
     let space = Space::resolve(store, space, MEMBER_GROUP)?;
-    Http::new()?
+    let body = Http::new()?
         .authorized(
             &space.session,
             Method::DELETE,
@@ -69,7 +69,7 @@ async fn remove(store: &Store, space: &str, username: &str) -> Result<Outcome> {
             None,
         )
         .await?;
-    Ok(Outcome::completion("Member removed."))
+    Ok(Outcome::completion_with_body(body, "Member removed."))
 }
 
 async fn set_role(store: &Store, space: &str, username: &str, role: &str) -> Result<Outcome> {

@@ -345,6 +345,19 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking, Schema:** The unfrozen request migration adds Question, Approval,
   stale, resolution and pickup fields and held picks. Recreate v0 databases
   from the migration set before using this version.
+- **Breaking:**
+  `DELETE /v1/namespaces/{namespace}/spaces/{space}/members/{member}`
+  answers 200 with `outcome` instead of 204; retries with the same
+  `Idempotency-Key` answer the same. `lorebay member remove --json` prints
+  `{"outcome":"done"}` instead of `{"detail":"Member removed."}`.
+- **Breaking:** `lorebay request create`, `change` and `delete` with `--json`
+  print the server's `requests` envelope and `outcome` instead of unwrapping
+  the first request record. Human receipts keep their existing fields.
+- Web API writes answer `outcome`, and both OpenAPI documents require it on
+  every write answer.
+- CLI writes exit 5 for `waiting` and 6 for `partly_done`. Waiting receipts
+  show who must act and the destination; partial receipts print each item's
+  outcome and result or refusal in order on standard output.
 - **Breaking:** Space task lists use `own` in the Web API and MCP
   `list_tasks`, and `--own` in `lorebay task list`. HTTP returns `422
   validation.failed` on field `own_open` whenever that key is present. MCP
@@ -1073,6 +1086,7 @@ that depends on a crate under `libs/rust/` can observe.
   enums must handle the additions. `withdraw_person_request` accepts a
   `PersonRequestTarget` and optional proposal ID. A later proposal decision
   or revision refuses withdrawn requests with `request.already_withdrawn`.
+- `lorebay-http` exports `WriteOutcome`, `OutcomeResponse` and `WriteResult<T>`.
 - **Breaking:** `lorebay-problem` exports `PreviewItem` with `Line(String)`
   and `Record(BTreeMap<String, serde_json::Value>)` variants. `Problem` and
   `ProblemDocument` gain `preview: Option<Vec<PreviewItem>>` for ordered

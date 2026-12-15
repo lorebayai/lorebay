@@ -39,10 +39,10 @@ async fn main() -> ExitCode {
                 Err(help_error) => help_error,
                 Ok(_) => error,
             };
-            return finish(fallback, output::help(&error.to_string()));
+            return finish(fallback, output::help(&error.to_string()).map(|()| 0));
         }
         Err(error) if error.kind() == ErrorKind::DisplayVersion => {
-            return finish(fallback, output::help(&error.to_string()));
+            return finish(fallback, output::help(&error.to_string()).map(|()| 0));
         }
         Err(error) => {
             return finish(fallback, Err(Failure::Usage(error.to_string())));
@@ -60,7 +60,7 @@ async fn main() -> ExitCode {
         Some(command) => commands::run(command, cli.namespace, cli.json)
             .await
             .and_then(|outcome| output::success(mode, outcome)),
-        None => output::help(&help_command().render_help().to_string()),
+        None => output::help(&help_command().render_help().to_string()).map(|()| 0),
     };
     finish(mode, result)
 }
@@ -99,9 +99,9 @@ fn help_command() -> clap::Command {
     }
 }
 
-fn finish(mode: OutputMode, result: Result<()>) -> ExitCode {
+fn finish(mode: OutputMode, result: Result<u8>) -> ExitCode {
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => ExitCode::from(code),
         Err(error) => {
             output::failure(mode, &error);
             ExitCode::from(error.exit_code())

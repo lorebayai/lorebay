@@ -12,6 +12,7 @@ use lorebay_core::{
     report_agent_file, start_agent_file_store,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
+use lorebay_http::WriteOutcome;
 use lorebay_http::{ApiTime, feature_unsupported};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
@@ -57,7 +58,7 @@ struct FileRef {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct StoreAnswer {
-    outcome: &'static str,
+    outcome: WriteOutcome,
     id: String,
     file: FileRef,
     version: u64,
@@ -73,7 +74,7 @@ struct StoreAnswer {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct FileAnswer {
-    outcome: &'static str,
+    outcome: WriteOutcome,
     id: String,
     key: String,
     name: String,
@@ -103,7 +104,7 @@ impl TryFrom<AgentFileStore> for StoreAnswer {
     fn try_from(store: AgentFileStore) -> Result<Self, Self::Error> {
         Ok(Self {
             removed: store.removed,
-            outcome: "done",
+            outcome: WriteOutcome::Done,
             file: FileRef {
                 id: store.id.clone(),
                 key: store.key,
@@ -125,7 +126,7 @@ impl TryFrom<AgentFileCompleted> for FileAnswer {
     fn try_from(completed: AgentFileCompleted) -> Result<Self, Self::Error> {
         let file = completed.agent_file;
         Ok(Self {
-            outcome: "done",
+            outcome: WriteOutcome::Done,
             id: file.id,
             key: file.key,
             name: file.file_name,

@@ -192,13 +192,20 @@ async fn internal_record(
     } else {
         StatusCode::OK
     };
+    let is_read = method == Method::GET;
     let mut request = server
         .internal(method, path, "127.0.0.1")
         .bearer_auth(browser["access_token"].as_str().unwrap());
     if !input.is_null() {
         request = request.json(&input);
     }
-    body(request.send().await.unwrap(), status).await
+    let response = request.send().await.unwrap();
+    if is_read {
+        assert_eq!(response.status(), status);
+        response.json().await.unwrap()
+    } else {
+        body(response, status).await
+    }
 }
 
 async fn move_with_display_override(server: &Server, alice: &Value, first: &Value) -> Value {

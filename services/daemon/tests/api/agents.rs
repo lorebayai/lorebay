@@ -2164,7 +2164,7 @@ async fn remove_join_sponsor(server: &Server, (sponsor, other): (&Value, &Value)
         )
         .await
         .status(),
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
 }
 
@@ -3594,6 +3594,7 @@ async fn assert_keyed_agent_writes(server: &Server, person: &Value) {
             idempotency::send(server, &bob, (Method::POST, &path, &key), body.clone()).await;
         assert_eq!(response.status(), StatusCode::OK);
         let first = response.json::<Value>().await.unwrap();
+        assert_eq!(first["outcome"], "done");
         let repeated =
             idempotency::send(server, &bob, (Method::POST, &path, &key), body.clone()).await;
         assert_eq!(repeated.status(), StatusCode::OK);

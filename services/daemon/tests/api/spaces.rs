@@ -1,4 +1,5 @@
 use crate::helpers as api_helpers;
+use crate::helpers::done_result;
 use crate::idempotency;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -168,7 +169,7 @@ async fn create_space_fails_when_name_is_empty() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
-    let original = response.json::<Value>().await.unwrap();
+    let original = done_result(response.json::<Value>().await.unwrap());
     assert_eq!(original["slug"], "a".repeat(63));
     let space = namespace_space_path("a".repeat(63));
     assert_nul_space_fields(&server, &person, Method::PATCH, &space, &["name", "about"]).await;
@@ -460,7 +461,10 @@ async fn change_space_updates_name_and_about_when_caller_is_owner() {
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(response.json::<Value>().await.unwrap(), expected);
+        assert_eq!(
+            done_result(response.json::<Value>().await.unwrap()),
+            expected
+        );
         assert_eq!(read(&server, &person, "research").await, expected);
     }
     assert_eq!(

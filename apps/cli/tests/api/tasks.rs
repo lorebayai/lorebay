@@ -1,3 +1,4 @@
+use crate::helpers::done_body;
 use std::process::Output;
 
 use reqwest::Method;
@@ -207,7 +208,7 @@ async fn task_cancel_cancels_task_named_by_task_id() {
         assert_eq!(after, expected);
         if mode == "json" {
             expected["removed"] = json!([removed]);
-            assert_eq!(body(&closed), expected);
+            assert_eq!(done_body(&closed), expected);
         } else {
             let shown = server.run(&["task", "show", &key, "--space", &space]).await;
             assert_success(&shown);
@@ -450,6 +451,7 @@ async fn task_reads_planned_child_and_cancel_requires_reason() {
             agent["access_token"].as_str(),
         )
         .await;
+    assert_eq!(planned["outcome"], "done");
     update_task(&server, &parent, &agent, json!({"state":"done"})).await;
     let id = planned["task_id"].as_str().unwrap().to_owned();
     let shown = read_task(&server, &space, &task_key(2)).await;

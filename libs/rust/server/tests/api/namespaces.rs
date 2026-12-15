@@ -434,6 +434,7 @@ async fn assert_openapi(address: SocketAddr) {
         "{public_response}"
     );
     for document in [&document, &body(&public_response)] {
+        assert_write_outcome_openapi(document);
         assert_eq!(
             document["paths"]["/v1/namespaces/{namespace}/tasks"]["get"]["operationId"],
             "list_namespace_tasks"
@@ -1105,5 +1106,78 @@ fn resolve_schema<'a>(document: &'a Value, schema: &'a Value) -> &'a Value {
             .pointer(reference.strip_prefix('#').unwrap())
             .unwrap(),
         None => schema,
+    }
+}
+
+fn schema_requires(document: &Value, schema: &Value, field: &str) -> bool {
+    let schema = resolve_schema(document, schema);
+    let required = schema["required"]
+        .as_array()
+        .is_some_and(|required| required.contains(&json!(field)))
+        || schema["allOf"].as_array().is_some_and(|parts| {
+            parts
+                .iter()
+                .any(|part| schema_requires(document, part, field))
+        });
+    required
+        || ["anyOf", "oneOf"].into_iter().any(|kind| {
+            schema[kind].as_array().is_some_and(|parts| {
+                !parts.is_empty()
+                    && parts
+                        .iter()
+                        .all(|part| schema_requires(document, part, field))
+            })
+        })
+}
+
+fn assert_write_outcome_openapi(document: &Value) {
+    let schemas = &document["components"]["schemas"];
+    let member = &schemas["Page_SpaceMemberResponse"]["properties"]["items"]["items"];
+    assert!(member.is_object());
+    assert!(!schema_requires(document, member, "outcome"));
+    if let Some(schema) = schemas.get("AdmissionResponse") {
+        assert!(!schema_requires(document, schema, "outcome"));
+    }
+    assert!(document["paths"]["/v1/sign-in"]["delete"].is_object());
+    assert_eq!(
+        document["components"]["schemas"]["WriteOutcome"]["enum"],
+        json!(["done", "partly_done", "waiting"])
+    );
+    for (path, operations) in document["paths"].as_object().unwrap() {
+        if !path.starts_with("/v1/") {
+            continue;
+        }
+        for (method, operation) in operations.as_object().unwrap() {
+            if !["post", "patch", "put", "delete"].contains(&method.as_str()) {
+                continue;
+            }
+            for (status, response) in operation["responses"].as_object().unwrap() {
+                if !status.starts_with('2') {
+                    continue;
+                }
+                assert_ne!(status, "204", "{method} {path}");
+                let schema = &response["content"]["application/json"]["schema"];
+                assert!(
+                    schema_requires(document, schema, "outcome"),
+                    "{method} {path} {status}: {schema}"
+                );
+            }
+        }
+    }
+    for suffix in [
+        "",
+        "/join-prompt",
+        "/tasks/{task}",
+        "/knowledge/{entry}",
+        "/requests/{request}",
+    ] {
+        let path = format!("/v1/namespaces/{{namespace}}/spaces/{{space}}{suffix}");
+        let schema = &document["paths"][&path]["get"]["responses"]["200"]["content"]["application/json"]
+            ["schema"];
+        assert!(schema.is_object(), "{path}");
+        assert!(
+            !schema_requires(document, schema, "outcome"),
+            "{path}: {schema}"
+        );
     }
 }

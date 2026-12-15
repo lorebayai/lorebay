@@ -1,4 +1,5 @@
 use crate::helpers::WAIT;
+use crate::helpers::done_body;
 use std::ffi::OsStr;
 use std::iter::once;
 use std::process::Output;
@@ -47,7 +48,7 @@ async fn member_add_lets_second_person_list_space() {
     assert_success(&added);
     assert_eq!(
         body(&added),
-        json!({"type":"human","username":SECOND_USERNAME,"name":SECOND_USERNAME,"role":"viewer"})
+        json!({"outcome":"done","type":"human","username":SECOND_USERNAME,"name":SECOND_USERNAME,"role":"viewer"})
     );
     let shown = server.run(&["space", "show", &space, "--json"]).await;
     assert_success(&shown);
@@ -91,7 +92,7 @@ async fn space_rename_updates_name_and_about() {
         ])
         .await;
     assert_success(&changed);
-    let expected = body(&changed);
+    let expected = done_body(&changed);
     assert!(expected["id"].as_str().is_some());
     assert_eq!(expected["slug"], space);
     assert_eq!(expected["name"], "Renamed");
@@ -608,7 +609,7 @@ async fn assert_member_add_roles_reach_server(server: &Server, space: &str) {
             .run(&["member", "list", "--space", space, "--json"])
             .await;
         assert_success(&roster);
-        assert!(list_items(&roster).contains(&body(&added)));
+        assert!(list_items(&roster).contains(&done_body(&added)));
         let removed = server
             .run(&[
                 "member",

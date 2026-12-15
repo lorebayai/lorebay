@@ -1083,6 +1083,7 @@ async fn refresh_session_ok(server: &Server, refresh_token: &str, session_id: &s
     assert_eq!(response.headers()["cache-control"], "no-store");
     assert_eq!(response.headers()["pragma"], "no-cache");
     let data = response.json::<Value>().await.unwrap();
+    assert_eq!(data["outcome"], "done");
     assert_eq!(data["token_type"], "Bearer");
     assert_eq!(data["expires_in"], 900);
     let claims = decode_claims(data["access_token"].as_str().unwrap());

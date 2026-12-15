@@ -4,6 +4,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::Tenant;
+use lorebay_http::WriteOutcome;
 use lorebay_http::{
     ApiTime, CALLER_ACCOUNT_DELETED, IdempotencyError, IdempotencyKey, ProblemResponse,
 };
@@ -89,7 +90,7 @@ pub(super) async fn accept(
     };
     let message = format!("{} {description} {}.", person.name, accepted.org);
     let body = AcceptResponse::builder()
-        .outcome("done")
+        .outcome(WriteOutcome::Done)
         .person(person_response(person, accepted.role).map_err(IntoResponse::into_response)?)
         .message(message)
         .build();
@@ -146,7 +147,7 @@ struct AcceptRequest {
 #[builder(field_defaults(setter(into)))]
 struct AcceptResponse {
     /// Always `done`.
-    outcome: &'static str,
+    outcome: WriteOutcome,
     person: PersonResponse,
     message: String,
 }

@@ -536,6 +536,14 @@ pub async fn two_people() -> Server {
     .await
 }
 
+pub fn done_result(mut body: Value) -> Value {
+    assert_eq!(
+        body.as_object_mut().unwrap().remove("outcome"),
+        Some(json!("done"))
+    );
+    body
+}
+
 pub async fn create_space(server: &Server, tokens: &Value, name: &str) -> Value {
     let space = create_space_body(server, tokens, json!({"name": name})).await;
     server
@@ -759,7 +767,7 @@ async fn create_space_body(server: &Server, tokens: &Value, body: Value) -> Valu
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
-    response.json().await.unwrap()
+    done_result(response.json().await.unwrap())
 }
 
 async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Value {

@@ -405,7 +405,9 @@ async fn round_trip(server: &Server, person: &Value, agent: &Value) {
         let end = (offset + 5 * MIB).min(bytes.len());
         let response = part(server, agent, &store, offset, bytes[offset..end].to_vec()).await;
         assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(response.json::<Value>().await.unwrap()["received"], end);
+        let progress = response.json::<Value>().await.unwrap();
+        assert_eq!(progress["outcome"], "done");
+        assert_eq!(progress["received"], end);
     }
     let report_path = format!("{}&sent={}", store["upload"].as_str().unwrap(), bytes.len());
     assert_problem(

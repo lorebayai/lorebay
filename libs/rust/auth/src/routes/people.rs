@@ -4,6 +4,8 @@ use axum::extract::{Path, Request, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Datelike};
 use lorebay_core::{CallerError, Person, TenantKind, read_namespace};
+use lorebay_http::OutcomeResponse;
+use lorebay_http::WriteOutcome;
 use lorebay_http::{
     ApiTime, IdempotencyError, IdempotencyKey, ProblemResponse, server_internal, validation_failed,
 };
@@ -40,14 +42,8 @@ pub(crate) struct PersonPath {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct OutcomeResponse {
-    outcome: &'static str,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
 pub(crate) struct ChangePersonResponse {
-    outcome: &'static str,
+    outcome: WriteOutcome,
     person: PersonResponse,
 }
 
@@ -124,7 +120,7 @@ pub(crate) async fn change(
         changed.status,
         Json(
             ChangePersonResponse::builder()
-                .outcome("done")
+                .outcome(WriteOutcome::Done)
                 .person(person)
                 .build(),
         ),
@@ -173,10 +169,7 @@ pub(crate) async fn remove(
     let status = people_admin::remove_person(&state, caller, target)
         .await
         .map_err(people_problem)?;
-    Ok((
-        status,
-        Json(OutcomeResponse::builder().outcome("done").build()),
-    ))
+    Ok((status, Json(OutcomeResponse::done())))
 }
 
 const ACCESS_ROLE_NOT_ALLOWED: ErrorCode = ErrorCode {

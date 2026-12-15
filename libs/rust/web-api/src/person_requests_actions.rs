@@ -5,7 +5,7 @@ use lorebay_core::{
     WriteOperation, Written, answer_request, approve_request, ask_question, decline_request,
     read_person_request, read_person_request_by_id, write_once,
 };
-use lorebay_http::{IdempotencyKey, RecordedOutcome};
+use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -32,7 +32,6 @@ pub(crate) struct ActionPath {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ActionResponse {
-    outcome: String,
     #[serde(flatten)]
     request: PersonRequestResponse,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -92,7 +91,7 @@ struct DeclineBody {
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask", operation_id = "ask_question",
     params(("namespace" = String, Path), ("space" = String, Path)), request_body = QuestionBody, responses(
-        (status = 201, body = ActionResponse),
+        (status = 201, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -107,7 +106,7 @@ pub(crate) async fn ask<S: WebApiState>(
     ApiPath(path): ApiPath<ActionPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<Value>,
-) -> Result<(StatusCode, Json<ActionResponse>), ApiProblem> {
+) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
     perform(
         &state,
         &caller,
@@ -123,7 +122,7 @@ pub(crate) async fn ask<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval", operation_id = "ask_approval",
     params(("namespace" = String, Path), ("space" = String, Path)), request_body = ApprovalBody, responses(
-        (status = 201, body = ActionResponse),
+        (status = 201, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "task.agent_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
@@ -138,7 +137,7 @@ pub(crate) async fn ask_approval<S: WebApiState>(
     ApiPath(path): ApiPath<ActionPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<Value>,
-) -> Result<(StatusCode, Json<ActionResponse>), ApiProblem> {
+) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
     perform(
         &state,
         &caller,
@@ -154,7 +153,7 @@ pub(crate) async fn ask_approval<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/answer", operation_id = "answer_request",
     params(("namespace" = String, Path), ("space" = String, Path), ("request" = String, Path)), request_body = AnswerBody, responses(
-        (status = 200, body = ActionResponse),
+        (status = 200, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; caller.browser_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
@@ -169,7 +168,7 @@ pub(crate) async fn answer<S: WebApiState>(
     ApiPath(path): ApiPath<ActionPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<Value>,
-) -> Result<(StatusCode, Json<ActionResponse>), ApiProblem> {
+) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
     perform(
         &state,
         &caller,
@@ -185,7 +184,7 @@ pub(crate) async fn answer<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve", operation_id = "approve_request",
     params(("namespace" = String, Path), ("space" = String, Path), ("request" = String, Path)), request_body = ApproveBody, responses(
-        (status = 200, body = ActionResponse),
+        (status = 200, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
@@ -200,7 +199,7 @@ pub(crate) async fn approve<S: WebApiState>(
     ApiPath(path): ApiPath<ActionPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<Value>,
-) -> Result<(StatusCode, Json<ActionResponse>), ApiProblem> {
+) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
     perform(
         &state,
         &caller,
@@ -216,7 +215,7 @@ pub(crate) async fn approve<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline", operation_id = "decline_request",
     params(("namespace" = String, Path), ("space" = String, Path), ("request" = String, Path)), request_body = DeclineBody, responses(
-        (status = 200, body = ActionResponse),
+        (status = 200, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
@@ -231,7 +230,7 @@ pub(crate) async fn decline<S: WebApiState>(
     ApiPath(path): ApiPath<ActionPath>,
     key: Option<IdempotencyKey>,
     ApiJson(body): ApiJson<Value>,
-) -> Result<(StatusCode, Json<ActionResponse>), ApiProblem> {
+) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
     perform(
         &state,
         &caller,
@@ -357,7 +356,7 @@ async fn perform<S: WebApiState>(
     (path, key): (ActionPath, Option<IdempotencyKey>),
     (operation, route): (WriteOperation, &str),
     body: Value,
-) -> Result<(StatusCode, Json<ActionResponse>), ApiProblem> {
+) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
     let (space, request, action) = prepare_action(state, caller, &path, operation, &body).await?;
     let asking = request.is_empty();
     let mut ids = vec![Uuid::parse_str(&space).map_err(anyhow::Error::from)?];
@@ -399,12 +398,11 @@ async fn perform<S: WebApiState>(
     };
     Ok((
         status,
-        Json(ActionResponse {
-            outcome: "done".into(),
+        Json(WriteResult::done(ActionResponse {
             request: request.try_into()?,
             say,
             removed,
-        }),
+        })),
     ))
 }
 

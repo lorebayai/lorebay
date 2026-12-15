@@ -1,3 +1,4 @@
+use crate::helpers::done_body;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -180,7 +181,7 @@ async fn space_create_repeats_json_body_when_sign_in_refreshes_after_unauthorize
         .run(&["space", "create", "Retry team", "--json"])
         .await;
     assert_success(&output);
-    let expected = body(&output);
+    let expected = done_body(&output);
     assert!(expected["id"].as_str().is_some());
     assert_eq!(expected["slug"], "retry-team");
     assert_eq!(expected["name"], "Retry team");
@@ -580,6 +581,9 @@ const CSV_TRUNCATED: u8 = 47;
 const STALE_KNOWLEDGE_READ: u8 = 48;
 const LOSE_KNOWLEDGE_WRITE: u8 = 49;
 const RULE_PAGE_ONE: u8 = 50;
+const WRITE_WAITING: u8 = 51;
+const WRITE_PARTLY_DONE: u8 = 52;
+const WRITE_REFUSED: u8 = 53;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -803,8 +807,9 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     if headers.starts_with(&format!("POST {} ", oauth("/device"))) {
         *state.last_poll.lock().await = Some(started);
     }
-    if let Some(response) =
-        csv_response(&state, &headers).or_else(|| request_fault_response(&state, &headers, refresh))
+    if let Some(response) = csv_response(&state, &headers)
+        .or_else(|| write_outcome_response(&state, &headers))
+        .or_else(|| request_fault_response(&state, &headers, refresh))
     {
         record_request(&state.requests, &headers, &body, &response).await;
         return socket.write_all(&response).await;
@@ -1744,7 +1749,7 @@ async fn assert_versioned_knowledge_retry(
     assert!(pending_writes(proxy).is_empty());
     let current = proxy.server.run(&read).await;
     assert_success(&current);
-    assert_eq!(body(&retried), body(&current));
+    assert_eq!(done_body(&retried), body(&current));
     let command = format!("knowledge history {entry} --space retry-team --json");
     let history = proxy
         .server
@@ -1848,6 +1853,7 @@ async fn assert_proposal_write_keys(proxy: &Proxy) {
         }
         let arguments: Vec<_> = arguments.split_whitespace().collect();
         let result = assert_writer_key(proxy, &arguments, method, &path).await;
+        let result = result.pointer("/requests/0").unwrap_or(&result);
         if let (Some(key), Some(id)) = (
             result["key"].as_str().filter(|key| key.starts_with("K-")),
             result["id"].as_str(),
@@ -2026,4 +2032,89 @@ async fn assert_content_refresh(proxy: &Proxy, group: &str, file: &Path) {
     assert_eq!(requests[before]["key"], requests[before + 1]["key"]);
     assert_eq!(requests[before]["body"], requests[before + 1]["body"]);
     assert!(pending_writes(proxy).is_empty());
+}
+
+#[tokio::test]
+async fn write_takes_exit_code_from_outcome() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    for (fault, exit, expected) in [
+        (
+            WRITE_PARTLY_DONE,
+            6,
+            "done: first\nrefused: Cannot\\nwrite\n",
+        ),
+        (
+            WRITE_WAITING,
+            5,
+            "Waiting on: Team\\nlead\nDestination: /team/team/requests/R-1\nRequest ID: request-1\n",
+        ),
+        (WRITE_REFUSED, 1, ""),
+    ] {
+        for mode in ["human", "json"] {
+            proxy.fault.store(fault, Ordering::SeqCst);
+            let output = proxy
+                .server
+                .run(&output_args(mode, &["space", "create", "Receipt"]))
+                .await;
+            assert_eq!(
+                output.status.code(),
+                Some(exit),
+                "{fault} {mode}: {output:?}"
+            );
+            assert!(pending_writes(&proxy).is_empty());
+            if fault == WRITE_REFUSED {
+                assert!(output.stdout.is_empty());
+            } else {
+                assert!(output.stderr.is_empty());
+            }
+            match (fault, mode) {
+                (WRITE_REFUSED, "json") => {
+                    let problem: Value = serde_json::from_slice(&output.stderr).unwrap();
+                    assert_eq!(problem, write_outcome_body(fault));
+                }
+                (WRITE_REFUSED, _) => {
+                    assert!(String::from_utf8_lossy(&output.stderr).contains("Cannot\\nwrite"));
+                }
+                (_, "json") => {
+                    assert_eq!(body(&output), write_outcome_body(fault));
+                    assert_eq!(String::from_utf8_lossy(&output.stdout).lines().count(), 1);
+                }
+                _ => assert_eq!(String::from_utf8_lossy(&output.stdout), expected),
+            }
+        }
+    }
+}
+
+fn write_outcome_body(fault: u8) -> Value {
+    match fault {
+        WRITE_WAITING => {
+            json!({"outcome":"waiting", "waiting_on":"Team\nlead", "destination":"/team/team/requests/R-1", "request_id":"request-1"})
+        }
+        WRITE_PARTLY_DONE => {
+            json!({"outcome":"partly_done", "items":[{"outcome":"done", "result":null, "id":"first"}, {"outcome":"refused", "code":"access.role_not_allowed", "detail":"Cannot\nwrite"}]})
+        }
+        _ => {
+            json!({"status":409, "code":"conflict.generic", "detail":"Cannot\nwrite", "exit_code":1, "errors":[{"id":"first", "code":"conflict.generic", "detail":"Cannot\nwrite"}]})
+        }
+    }
+}
+
+fn write_outcome_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
+    if !headers.starts_with(&format!("POST /api{} ", api("/namespaces/team/spaces"))) {
+        return None;
+    }
+    let fault = state.fault.load(Ordering::SeqCst);
+    if ![WRITE_WAITING, WRITE_PARTLY_DONE, WRITE_REFUSED].contains(&fault)
+        || !take_fault(&state.fault, fault)
+    {
+        return None;
+    }
+    let (status, content_type) = match fault {
+        WRITE_WAITING => ("202 Accepted", "application/json"),
+        WRITE_PARTLY_DONE => ("200 OK", "application/json"),
+        _ => ("409 Conflict", "application/problem+json"),
+    };
+    let body = write_outcome_body(fault).to_string();
+    Some(format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
