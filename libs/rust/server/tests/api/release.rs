@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::State;
-use axum::http::{Request, StatusCode};
+use axum::http::{Method, Request, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -19,7 +19,7 @@ use futures_util::{StreamExt, stream};
 use lorebay_config::{SectionSources, SectionsError};
 use lorebay_http::RouteLimits;
 use lorebay_problem::{ErrorCode, Problem};
-use lorebay_server::{HostRoute, Listener, Server, ServerConfig, SignatureCheck};
+use lorebay_server::{HostRoute, Listener, MethodSurface, Server, ServerConfig, SignatureCheck};
 use lorebay_types::{Released, Surface};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -131,11 +131,49 @@ async fn host_surface_from_release_is_on_and_can_be_turned_off() {
         &fixture,
         json!({"host_surface": false, "personal_spaces": true}),
     );
-    let actual = reported(ServerConfig::load(&sources).unwrap(), host).await;
+    let config = ServerConfig::load(&sources).unwrap();
+    let actual = reported(config.clone(), host).await;
     assert!(!actual["host_surface"]);
     assert!(actual["another_host_surface"]);
     assert!(actual["personal_spaces"]);
     assert!(actual["web_api"]);
+
+    let route = HostRoute::builder()
+        .listener(Listener::Public)
+        .path("/v1/ref")
+        .router(Router::new().route("/split", get(|| async { "get" }).post(|| async { "post" })))
+        .method_surfaces(vec![
+            MethodSurface::builder()
+                .method(Method::GET)
+                .path("split/")
+                .surface(Surface("host_surface"))
+                .build(),
+            MethodSurface::builder()
+                .method(Method::POST)
+                .path("/split")
+                .surface(Surface("another_host_surface"))
+                .build(),
+            MethodSurface::builder()
+                .method(Method::DELETE)
+                .path("/split")
+                .surface(Surface("host_surface"))
+                .build(),
+        ])
+        .build();
+    let router = Server::builder(config)
+        .release(host)
+        .routes(vec![route])
+        .build()
+        .await
+        .unwrap();
+    let path = "/api/v1/ref/split";
+    assert_unsupported(call(&router, "GET", path, None).await, "host_surface").await;
+    assert_eq!(
+        call(&router, "POST", path, None).await.status(),
+        StatusCode::OK,
+        "the closed GET must leave POST on its own released surface"
+    );
+    assert_unsupported(call(&router, "DELETE", path, None).await, "host_surface").await;
     fixture.close().await;
 }
 

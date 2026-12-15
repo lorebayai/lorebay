@@ -866,6 +866,12 @@ that depends on a crate under `libs/rust/` can observe.
   a declared code in one of Core's categories with
   `ServerError::HostProblemCodeInCoreCategory`, and a code declared twice with
   `ServerError::DuplicateProblemCode`, each naming the code.
+- **Breaking:** `lorebay-server` accepts host routes under
+  `/v1/namespaces/{namespace}/<prefix>` outside reserved Core areas,
+  mirrors unsigned Public `/v1/` host routes to Internal, and adds
+  `HostRoute.method_surfaces` (`MethodSurface`) for independent gates on
+  methods of individual paths. Signed callbacks keep their declared listener
+  and signature-first ordering; the existing route-wide gate remains.
 - **Breaking:** Removed `lorebay_core::delete_checkpoint` and
   `WriteOperation::DeleteCheckpoint`; checkpoints are append-only. Replaced
   `CheckpointContent` with `NewCheckpoint`, `CheckpointHeadline`,

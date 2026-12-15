@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
 use axum::Router;
-use axum::extract::{FromRef, Request, State};
+use axum::extract::{FromRef, MatchedPath, Request, State};
 use axum::http::header::AUTHORIZATION;
-use axum::http::{Extensions, HeaderMap};
+use axum::http::{Extensions, HeaderMap, Method};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::MethodRouter;
@@ -12,8 +14,9 @@ use lorebay_http::{ProblemResponse, feature_unsupported};
 use lorebay_mcp::McpState;
 use lorebay_types::{Released, Surface};
 use lorebay_web_api::WebApiError;
+use typed_builder::TypedBuilder;
 
-use crate::{AppState, fallback};
+use crate::{AppState, MethodSurface, fallback};
 
 pub(crate) fn gate(
     router: Router<AppState>,
@@ -43,6 +46,74 @@ pub(crate) fn gate_method(
         (state.clone(), surface, verifier),
         check,
     ))
+}
+
+pub(crate) fn gate_methods(
+    router: Router<AppState>,
+    state: &AppState,
+    mounted: &str,
+    surfaces: Vec<MethodSurface>,
+    verifier: Option<Surface>,
+) -> Router<AppState> {
+    let released = Released::from_ref(state);
+    let closed: Arc<[ClosedMethod]> = surfaces
+        .into_iter()
+        .filter(|gated| !released.contains(gated.surface))
+        .map(|gated| {
+            let path = gated.path.trim_matches('/');
+            let matched = if path.is_empty() {
+                mounted.into()
+            } else {
+                format!("{mounted}/{path}").into()
+            };
+            ClosedMethod {
+                matched,
+                method: gated.method,
+                surface: gated.surface,
+            }
+        })
+        .collect();
+    if closed.is_empty() {
+        return router;
+    }
+    router
+        .method_not_allowed_fallback(fallback::method_not_allowed)
+        .layer(from_fn_with_state(
+            (state.clone(), closed, verifier),
+            check_method,
+        ))
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct ClosedMethod {
+    method: Method,
+    matched: Box<str>,
+    surface: Surface,
+}
+
+async fn check_method(
+    State((state, closed, verifier)): State<(AppState, Arc<[ClosedMethod]>, Option<Surface>)>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let surface = request
+        .extensions()
+        .get::<MatchedPath>()
+        .and_then(|matched| {
+            let matched = matched.as_str().trim_end_matches('/');
+            let method = request.method();
+            closed.iter().find_map(|gated| {
+                (gated.matched.as_ref() == matched
+                    && (gated.method == *method
+                        || (gated.method == Method::GET && *method == Method::HEAD)))
+                    .then_some(gated.surface)
+            })
+        });
+    match surface {
+        Some(surface) => check(State((state, surface, verifier)), request, next).await,
+        None => next.run(request).await,
+    }
 }
 
 async fn check(

@@ -469,6 +469,7 @@ async fn client_address_header_is_trusted_on_the_internal_listener_alone() {
             "Public 192.0.2.2",
         ),
         (internal, "/v1/ref/internal/address", "Internal 192.0.2.1"),
+        (internal, "/v1/ref/public/address", "Internal 192.0.2.1"),
     ] {
         let response = request_headers(address, "GET", path, "", "Cookie: session=ignored\r\nLorebay-Client-Address: 192.0.2.1\r\nX-Forwarded-For: 192.0.2.2\r\n").await;
         assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
@@ -479,7 +480,6 @@ async fn client_address_header_is_trusted_on_the_internal_listener_alone() {
         (internal, "/v1/sign-in"),
         (internal, "/api/v1/sign-in"),
         (public.unwrap(), "/api/v1/ref/internal/address"),
-        (internal, "/v1/ref/public/address"),
     ] {
         let response = request(address, "GET", path, "").await;
         statuses.push(response.lines().next().unwrap().to_owned());
@@ -488,7 +488,6 @@ async fn client_address_header_is_trusted_on_the_internal_listener_alone() {
         statuses,
         [
             "HTTP/1.1 405 Method Not Allowed",
-            "HTTP/1.1 404 Not Found",
             "HTTP/1.1 404 Not Found",
             "HTTP/1.1 404 Not Found",
         ]

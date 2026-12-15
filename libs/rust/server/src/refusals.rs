@@ -11,7 +11,7 @@ use url::Url;
 
 use crate::bases::join;
 use crate::discovery::DISCOVERY_PATH;
-use crate::router::OSS_ROUTES;
+use crate::router::{CORE_NAMESPACE_AREAS, NAMESPACES, OSS_ROUTES};
 use crate::{HostRoute, Listener};
 
 /// The item that prevents a server from starting.
@@ -68,12 +68,9 @@ pub(crate) fn check_routes(routes: &[HostRoute]) -> Result<(), ServerError> {
         }
     }
     for route in routes {
-        if let Some(oss_route) = OSS_ROUTES
-            .iter()
-            .copied()
-            .chain(["/api/v1"])
-            .find(|oss| overlapping(route.path, oss))
-        {
+        if let Some(oss_route) = OSS_ROUTES.iter().copied().chain(["/api/v1"]).find(|oss| {
+            overlapping(route.path, oss) && !(*oss == NAMESPACES && host_namespace_path(route.path))
+        }) {
             return Err(ServerError::HostRouteCollidesWithOssRoute {
                 path: route.path.into(),
                 oss_route: oss_route.into(),
@@ -101,6 +98,7 @@ pub(crate) fn check_public_routes(routes: &[HostRoute], bases: &Bases) -> Result
             &bases.web
         };
         let path = join(base, route.path);
+        let namespaces = join(base, NAMESPACES);
         let native = public_families(bases)
             .into_iter()
             .filter(|(owner, _)| owner.origin() == base.origin())
@@ -115,7 +113,9 @@ pub(crate) fn check_public_routes(routes: &[HostRoute], bases: &Bases) -> Result
                 (bases.previews.is_none() && base.origin() == bases.web.origin())
                     .then(|| join(&bases.web, "/previews")),
             );
-        if let Some(oss_route) = native.chain(exclusive).find(|oss| overlapping(&path, oss)) {
+        if let Some(oss_route) = native.chain(exclusive).find(|oss| {
+            overlapping(&path, oss) && !(host_namespace_path(route.path) && *oss == namespaces)
+        }) {
             return Err(ServerError::HostRouteCollidesWithOssRoute {
                 path: route.path.into(),
                 oss_route,
@@ -241,6 +241,16 @@ pub(crate) fn overlapping(first: &str, second: &str) -> bool {
         .split('/')
         .zip(second.split('/'))
         .all(|(first, second)| first == second || parameter(first) || parameter(second))
+}
+
+fn host_namespace_path(path: &str) -> bool {
+    let mut segments = path.split('/').skip(1);
+    segments.next() == Some("v1")
+        && segments.next() == Some("namespaces")
+        && segments.next() == Some("{namespace}")
+        && segments.next().is_some_and(|prefix| {
+            !prefix.is_empty() && !parameter(prefix) && !CORE_NAMESPACE_AREAS.contains(&prefix)
+        })
 }
 
 fn parameter(segment: &str) -> bool {
