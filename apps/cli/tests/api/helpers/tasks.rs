@@ -455,23 +455,3 @@ pub async fn abandon_task(server: &Server, task: &Value) {
         .unwrap();
     database.close().await.unwrap();
 }
-
-pub async fn terminal_answer(server: &Server, args: &[&str], answer: &[u8]) -> Output {
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-    use std::fs::{File, OpenOptions};
-    use tokio::fs::File as AsyncFile;
-    use tokio::io::AsyncWriteExt;
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-    grantpt(&master).unwrap();
-    unlockpt(&master).unwrap();
-    let name = ptsname(&master, Vec::new()).unwrap();
-    let slave = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(name.to_str().unwrap())
-        .unwrap();
-    let child = server.cli(args).stdin(slave).spawn().unwrap();
-    let mut master = AsyncFile::from_std(File::from(master));
-    master.write_all(answer).await.unwrap();
-    child.wait_with_output().await.unwrap()
-}
