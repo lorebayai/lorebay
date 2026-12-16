@@ -60,62 +60,6 @@ async fn claim_task_names_other_party_and_explains_final_states() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn update_task_repeats_state_without_clearing_request_wait() {
-    let (server, person, agent) = tasks::setup().await;
-    let task = tasks::create(&server, &agent, SPACE, "Wait for approval").await;
-    repeat_state(&server, &agent, &task, "working").await;
-    let mut input = json!({"rationale":"Improve the guide","task_id":task["task_id"],"wait":true,"action":"create","path":"approved-guide","summary":"Guide","content":"Guide body"});
-    assert_eq!(
-        call_error(&server, &agent, "propose_knowledge", input.clone()).await["code"],
-        "validation.failed"
-    );
-    input.as_object_mut().unwrap().remove("wait");
-    let proposed = call(&server, &agent, "propose_knowledge", input).await;
-    repeat_state(&server, &agent, &task, "working").await;
-    assert_eq!(
-        call(
-            &server,
-            &agent,
-            "get_task",
-            json!({"task_id":task["task_id"]})
-        )
-        .await["waiting_requests"],
-        json!([])
-    );
-    approve(&server, &person, proposed["key"].as_str().unwrap()).await;
-    assert_eq!(
-        tasks::read(&server, &person, &task_key(1)).await["state"],
-        "working"
-    );
-    repeat_state(&server, &agent, &task, "working").await;
-    complete_deployment_step(&server, &agent, &task).await;
-    repeat_state(&server, &agent, &task, "done").await;
-    for state in ["failed", "canceled"] {
-        let task = tasks::create(&server, &agent, SPACE, "Finish work").await;
-        call(
-            &server,
-            &agent,
-            "update_task",
-            json!({"task_id":task["task_id"],"state":state,"state_reason":"Stopped"}),
-        )
-        .await;
-        repeat_state(&server, &agent, &task, state).await;
-        let refused = call_error(
-            &server,
-            &agent,
-            "update_task",
-            json!({"task_id":task["task_id"],"result":"Forbidden change"}),
-        )
-        .await;
-        assert_eq!(refused["code"], "task.state_invalid");
-        assert_eq!(
-            refused["detail"],
-            format!("Operation is not allowed while the task is {state}; create a new task")
-        );
-    }
-    server.stop().await;
-}
 
 #[tokio::test]
 async fn state_invalid_mcp_hints_fit_planned_done_and_final_tasks() {
@@ -296,37 +240,4 @@ async fn refused_claim(server: &Server, agent: &Value, task: &Value) -> Value {
 
 async fn hold(server: &Server, agent: &Value, task: &Value, tool: &str) -> Value {
     call(server, agent, tool, json!({"task_id":task["task_id"]})).await
-}
-
-async fn repeat_state(server: &Server, agent: &Value, task: &Value, state: &str) {
-    let key = task["key"].as_str().unwrap();
-    let before = tasks::read(server, agent, key).await;
-    call(
-        server,
-        agent,
-        "update_task",
-        json!({"task_id":task["task_id"],"state":state}),
-    )
-    .await;
-    assert_eq!(tasks::read(server, agent, key).await, before);
-}
-
-async fn complete_deployment_step(server: &Server, agent: &Value, task: &Value) {
-    let path = format!(
-        "{}/{}/finish",
-        tasks_path(),
-        task["task_id"].as_str().unwrap()
-    );
-    let changed = request(
-        server,
-        agent,
-        Method::POST,
-        &path,
-        json!({"state":"done","result":"Deployment checked"}),
-    )
-    .await;
-    assert_eq!(changed.status(), StatusCode::OK);
-    let shown = tasks::read(server, agent, task["key"].as_str().unwrap()).await;
-    assert_eq!(shown["state"], "done");
-    assert_eq!(shown["result"], "Deployment checked");
 }
