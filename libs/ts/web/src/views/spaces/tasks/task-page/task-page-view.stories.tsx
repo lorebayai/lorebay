@@ -8,7 +8,7 @@ import { SpaceStoryDestination } from "../../../../sample/space-story-route";
 import { useSpaceStorySession } from "../../../../sample/story-session";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import { TasksListStory } from "../../../../sample/tasks-list-story";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import {
   refuseClipboard,
   trackClipboardRefusal,
@@ -420,17 +420,16 @@ async function previewCancel(
     timeout: 3_000,
   });
   await expect(sentence).toHaveFocus();
-  return page;
+  const confirm = page.getByRole("button", { name: "Yes, cancel task" });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  return { page, confirm };
 }
 
 export const CancelConfirmation: Story = {
   name: "Cancel confirmation",
   args: { state: "served-cancel-confirm" },
   async play(context) {
-    const page = await previewCancel(context);
-    await expect(
-      page.getByRole("button", { name: "Yes, cancel task" }),
-    ).toBeEnabled();
+    await previewCancel(context);
   },
 };
 
@@ -445,13 +444,14 @@ export const CancelRefused: Story = {
   name: "Cancel refused",
   args: { state: "served-cancel-refused" },
   async play(context) {
-    const page = await previewCancel(context);
-    await context.userEvent.click(
-      page.getByRole("button", { name: "Yes, cancel task" }),
-    );
+    const { page, confirm } = await previewCancel(context);
+    await context.userEvent.click(confirm);
     await expect(
       await page.findByRole("alert", undefined, { timeout: 3_000 }),
     ).toHaveTextContent("T-62 isn’t abandoned, so only its agent ends it.");
+    await expect(
+      page.getByRole("button", { name: "Cancel task" }),
+    ).toBeEnabled();
     await expect(
       page.getByRole("textbox", { name: "Reason (required)" }),
     ).toHaveValue(cancelReason);

@@ -65,6 +65,9 @@ export function AskForReview({
   );
 }
 
+// "Yes, cancel task" takes the place of "Cancel task", so a repeated tap would confirm the sentence unread.
+const confirmDelay = 500;
+
 export function CancelTaskDialog({
   presence,
   focusRoot,
@@ -99,8 +102,17 @@ export function CancelTaskDialog({
     typeof document === "undefined" ? null : document.activeElement,
   );
   const sentence = useRef<HTMLSpanElement>(null);
+  const [confirmReady, setConfirmReady] = useState(false);
   useLayoutEffect(() => {
-    if (preview) sentence.current?.focus();
+    if (!preview) return;
+    sentence.current?.focus();
+    const timer = setTimeout(() => {
+      setConfirmReady(true);
+    }, confirmDelay);
+    return () => {
+      clearTimeout(timer);
+      setConfirmReady(false);
+    };
   }, [preview]);
   const trimmedReason = reason.trim();
   return (
@@ -116,11 +128,7 @@ export function CancelTaskDialog({
           return;
         }
         details.cancel();
-        // A double-click on the first step can end on this button before the sentence is read.
-        const repeated =
-          details.event instanceof MouseEvent && details.event.detail > 1;
-        if (preview && repeated) sentence.current?.focus();
-        else onConfirm(trimmedReason);
+        onConfirm(trimmedReason);
       }}
       finalFocus={() => {
         const root = focusRoot.current;
@@ -175,7 +183,7 @@ export function CancelTaskDialog({
       blockedLabel="Add a reason to cancel"
       cancelLabel="Keep the task"
       confirmLabel={preview ? "Yes, cancel task" : "Cancel task"}
-      confirmDisabled={pending}
+      confirmDisabled={pending || (Boolean(preview) && !confirmReady)}
       confirmLoading={pending || undefined}
     >
       {error && !pending && (
