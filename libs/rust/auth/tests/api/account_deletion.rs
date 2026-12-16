@@ -11,8 +11,8 @@ use chrono::{TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountDeletionError, AccountInbound, AuthState, OrgTenant, OutsideIdentity, PersonCaller,
-    ProfileChange, ProfileError, TenantDeletionError, VerifiedCaller, change_profile,
-    delete_account, delete_org_tenant, org_role_in, previous_account_addresses_in,
+    ProfileChange, ProfileError, TenantDeletionError, VerifiedCaller, account_purge_functions,
+    change_profile, delete_account, delete_org_tenant, org_role_in, previous_account_addresses_in,
     remove_expired_credentials,
 };
 use lorebay_core::{
@@ -786,6 +786,18 @@ async fn delete_account_journals_erasure_before_saving_progress() -> Result<()> 
         harness.apply_users(org_a, "org-a", &["alice"]).await?;
         let alice_p = Uuid::parse_str(&harness.personal_tenant("alice").await?.id)?;
         let alice = harness.account_id_from_records(&alice_p.to_string())?;
+        let retained = retain_previous_email(&harness, alice).await?;
+        let replay = account_purge_functions().remove(0);
+        let tx = db.database.begin_write().await?;
+        for _ in 0..2 {
+            replay.replay(&tx, &json!(alice)).await?;
+            assert!(
+                previous_account_addresses_in(&tx, &[retained])
+                    .await?
+                    .is_empty()
+            );
+        }
+        tx.rollback().await?;
         let person_a = person_id_in(&harness, org_a, "alice").await?;
         delete_account(&harness.state, alice).await?;
         harness.take_records();
@@ -1384,6 +1396,7 @@ async fn assert_s3_journal_entries(
     assert_eq!(first["tombstones"][0]["id"], p_tombstone.to_string());
     assert_eq!(second["tombstones"], json!([]));
     assert_eq!(third["tombstones"][0]["id"], a_tombstone.to_string());
+    assert_eq!(third["parts"], json!({"auth.previous_email":account_id}));
     Ok(())
 }
 

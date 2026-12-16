@@ -6,8 +6,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_auth::remove_applied_previous_account_addresses_in;
-use lorebay_core::LiveBus;
+use lorebay_auth::remove_applied_previous_account_addresses;
+use lorebay_core::{LibraryState, LiveBus};
 use lorebay_database::{RetentionRule, WriteError};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RETENTION_INTERVAL, RunMode, every};
 use lorebay_types::Clock;
@@ -25,7 +25,7 @@ use crate::repository::notification_code_length::NotificationCodeLengthRows;
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::repository::notification_generation::NotificationGenerationRows;
 use crate::repository::notification_read::NotificationReadRows;
-use crate::{Config, INBOX_KIND, NOTIFICATIONS_CONSUMER};
+use crate::{Config, INBOX_KIND};
 
 /// The library lease for notification retention.
 pub const NOTIFICATIONS_RETENTION_LEASE: LeaseKey = LeaseKey::new(9);
@@ -123,16 +123,28 @@ async fn sweep(context: &JobContext, bus: &dyn LiveBus, clock: &dyn Clock) -> Re
 
 async fn sweep_previous_addresses(context: &JobContext) -> Result<()> {
     let database = context.database();
-    let consumer = NotificationGenerationRows::new(database.connection())
-        .first_in(GenerationState::Active)
+    let Some(active) = context
+        .step(
+            NotificationGenerationRows::new(database.connection())
+                .first_in(GenerationState::Active),
+        )
         .await?
-        .map_or_else(|| NOTIFICATIONS_CONSUMER.to_owned(), |row| row.consumer);
+    else {
+        return Ok(());
+    };
+    let library = context
+        .parts()
+        .get::<LibraryState>()
+        .context("missing LibraryState")?;
     let mut after = None;
     while !context.is_stopping() {
         let page = context
-            .step(database.write(async |transaction| {
-                remove_applied_previous_account_addresses_in(transaction, &consumer, after).await
-            }))
+            .step(remove_applied_previous_account_addresses(
+                database,
+                &library,
+                &active.consumer,
+                after,
+            ))
             .await?;
         let Some(next) = page.next else {
             break;

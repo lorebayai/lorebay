@@ -76,7 +76,12 @@ impl MigrationTrait for Migration {
 async fn create_previous_email_table(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     let table = Table::create()
         .table(AccountPreviousEmail::Table)
-        .col(uuid(AccountPreviousEmail::EventId).primary_key())
+        .col(uuid(AccountPreviousEmail::EventId))
+        .primary_key(
+            Index::create()
+                .name("account_previous_email_pkey")
+                .col(AccountPreviousEmail::EventId),
+        )
         .col(uuid(AccountPreviousEmail::AccountId))
         .col(big_integer(AccountPreviousEmail::EventXid))
         .col(big_integer(AccountPreviousEmail::EventSeq))

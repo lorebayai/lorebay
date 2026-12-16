@@ -1,6 +1,7 @@
+use sea_orm::sea_query::{LockBehavior, LockType};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -28,6 +29,25 @@ impl<C: ConnectionTrait> AccountPreviousEmailRepository<'_, C> {
 
     pub async fn page(&self, after: Option<Uuid>, limit: u64) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find().order_by_asc(Column::EventId).limit(limit);
+        if let Some(after) = after {
+            query = query.filter(Column::EventId.gt(after));
+        }
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked);
+        }
+        query.all(self.connection).await
+    }
+
+    pub async fn account_page(
+        &self,
+        account: Uuid,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::AccountId.eq(account))
+            .order_by_asc(Column::EventId)
+            .limit(limit);
         if let Some(after) = after {
             query = query.filter(Column::EventId.gt(after));
         }

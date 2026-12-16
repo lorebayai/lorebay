@@ -1,12 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{DateTime, Utc};
-use lorebay_core::{Position, applied_event_ids_in, event_positions_in};
+use lorebay_core::{LibraryState, Position, applied_event_ids_in, event_positions_in};
+use lorebay_database::Database;
 use lorebay_types::Secret;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::account_previous_email::ActiveModel;
 use crate::repository::account_previous_email::AccountPreviousEmailRepository;
 
@@ -47,7 +49,31 @@ pub async fn previous_account_addresses_in(
     Ok(addresses)
 }
 
-/// Deletes one bounded batch after the supplied active consumer has fully applied each event.
+/// Commits nonempty address cleanup through the Host's transaction adapter.
+pub async fn remove_applied_previous_account_addresses(
+    database: &Database,
+    library: &LibraryState,
+    consumer: &str,
+    after: Option<Uuid>,
+) -> anyhow::Result<PreviousEmailCleanup> {
+    let transaction = database.begin_write().await?;
+    let result = remove_applied_previous_account_addresses_in(&transaction, consumer, after).await;
+    if result.as_ref().is_ok_and(|page| page.removed == 0) {
+        transaction.rollback().await?;
+        return result.map_err(Into::into);
+    }
+    finish_write(
+        library,
+        transaction,
+        result
+            .map(PreparedWrite::empty)
+            .map_err(anyhow::Error::from),
+        "previous-address retention",
+    )
+    .await
+}
+
+/// Claims one bounded batch after the supplied active consumer has fully applied each event.
 pub async fn remove_applied_previous_account_addresses_in(
     transaction: &DatabaseTransaction,
     consumer: &str,

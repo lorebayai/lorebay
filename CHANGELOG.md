@@ -48,6 +48,10 @@ that depends on a crate under `libs/rust/` can observe.
   `had_previous_address` flag. Notification intake reads predecessors once per
   batch through `RecipientDirectory::previous_addresses`, whose default bridges
   the existing singular read.
+- **Breaking (Library):** Hosts register Auth's `account_purge_functions` before
+  erasure journal replay so restored previous addresses are removed again.
+  Deleted accounts no longer block email-change intake. Address retention
+  commits through the Host adapter and skips locked rows on Postgres.
 - **Breaking (Library):** Request-created events name their waiter as a
   recipient and retain their public kind, blocking state and asker identities.
   Request resolutions include a personal asker among their recipients and

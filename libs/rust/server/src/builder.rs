@@ -12,8 +12,8 @@ use axum::extract::FromRef;
 use lorebay_auth::{
     AccountStore, AllowlistChange, AllowlistError, AuthState, Identity, OrgTenant, PeopleSource,
     SetupLinkUsedCallback, SignInMethod, SignUpPolicy, UsersFileAccountMap, UsersFileAccounts,
-    change_allowlist_in, default_account_store, default_bot_check, default_sign_in_methods,
-    default_sign_up_policy, token_verifier,
+    account_purge_functions, change_allowlist_in, default_account_store, default_bot_check,
+    default_sign_in_methods, default_sign_up_policy, token_verifier,
 };
 use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
@@ -422,6 +422,7 @@ impl ServerBuilder {
         let erasure = ErasureRegistry::new(
             [
                 purge_functions(),
+                account_purge_functions(),
                 file_purge_functions(),
                 moment_fact_purge_functions(),
                 take(&mut self.purge_functions),

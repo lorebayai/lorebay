@@ -3,12 +3,15 @@ use std::slice::from_ref;
 use std::str;
 use std::sync::Arc;
 use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
-use lorebay_auth::{AccountInbound, previous_account_addresses_in};
+use lorebay_auth::{
+    AccountInbound, previous_account_addresses_in, remove_applied_previous_account_addresses,
+};
 use lorebay_core::{
     Actor, ActorChannel, ActorKind, Event, HandlerFailure, LiveBus, LogHandler, Position,
     RecordRef, parked_events, read_events,
@@ -23,6 +26,8 @@ use lorebay_notifications::{
     RecipientDirectory, RenderContext, RenderedText, TypeHandler, TypeRegistry, core_types,
     list_deliveries, list_inbox,
 };
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockBehavior, LockType, Query};
+use sea_orm::{ConnectionTrait, DbBackend};
 use serde_json::json;
 use uuid::Uuid;
 use wiremock::matchers::{method, path};
@@ -320,9 +325,17 @@ async fn assert_email_changes_delivered(
     let rows = list_deliveries(database.connection(), account).await?;
     assert_eq!(
         rows.iter()
-            .filter_map(|row| row.address.as_deref())
+            .map(|row| (
+                row.source_key.clone(),
+                row.address.as_deref().unwrap_or_default()
+            ))
             .collect::<BTreeSet<_>>(),
-        [PREVIOUS, "middle@example.test"].into_iter().collect()
+        [
+            (format!("event:{}", ids[1]), PREVIOUS),
+            (format!("event:{}", ids[2]), "middle@example.test")
+        ]
+        .into_iter()
+        .collect()
     );
     assert_eq!(
         rows.len(),
@@ -338,13 +351,46 @@ async fn assert_email_changes_delivered(
         .len(),
         3
     );
+    cleanup_skips_locked_address(db, ids[1]).await?;
+    let commits = db.library_commits.load(Ordering::SeqCst);
     sweep(db, bus, now, None).await?;
+    assert_eq!(db.library_commits.load(Ordering::SeqCst), commits + 1);
     assert!(
         previous_account_addresses_in(database.connection(), ids)
             .await?
             .is_empty()
     );
     assert_eq!(list_deliveries(database.connection(), account).await?, rows);
+    Ok(())
+}
+
+async fn cleanup_skips_locked_address(db: &TestDatabase, id: Uuid) -> Result<()> {
+    if db.database.connection().get_database_backend() != DbBackend::Postgres {
+        return Ok(());
+    }
+    let held = db.database.begin_write().await?;
+    held.query_all(
+        Query::select()
+            .column(Alias::new("event_id"))
+            .from(Alias::new("account_previous_email"))
+            .and_where(Expr::col(Alias::new("event_id")).eq(id))
+            .lock_with_behavior(LockType::Update, LockBehavior::Nowait),
+    )
+    .await?;
+    let page = remove_applied_previous_account_addresses(
+        &db.database,
+        &db.library,
+        NOTIFICATIONS_CONSUMER,
+        None,
+    )
+    .await?;
+    assert_eq!(page.removed, 1);
+    assert!(
+        previous_account_addresses_in(db.database.connection(), &[id])
+            .await?
+            .contains_key(&id)
+    );
+    held.rollback().await?;
     Ok(())
 }
 
