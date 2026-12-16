@@ -211,7 +211,13 @@ export async function joinSpace(
   toolRecord(await toolWrite(agent, "join_space", { name, code: join_code }));
 }
 
-/** The task fields journeys read, as MCP prints them. */
+/** A task result's headline and body. */
+export interface TaskResultRecord {
+  readonly headline: string | null;
+  readonly body: string;
+}
+
+/** The task fields journeys read, as MCP and the CLI print them. */
 export interface TaskRecord {
   readonly parent: { readonly task_id: string; readonly key: string } | null;
   readonly task_id: string;
@@ -227,8 +233,21 @@ export interface TaskRecord {
     readonly kind: string;
   }[];
   readonly state_reason: string | null;
-  readonly result: string;
+  readonly result: TaskResultRecord | null;
   readonly result_version: number;
+  readonly failure: {
+    readonly reason: string;
+    readonly source: "agent" | "rule";
+    readonly tried: string | null;
+    readonly needs: string | null;
+    readonly next: string | null;
+  } | null;
+  readonly cancel_reason: {
+    readonly code: "duplicate" | "not_needed" | "stopped" | "wont_do";
+    readonly words: string;
+    readonly of: { readonly task_id: string; readonly key: string } | null;
+  } | null;
+  readonly side_effects: string | null;
 }
 
 /** One proposal of a Knowledge request. */

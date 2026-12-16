@@ -8,15 +8,17 @@ import {
   signInNeeds,
   spaceWith,
   toolRecord,
+  toolRefusal,
   toolWrite,
   type TaskRecord,
+  type TaskResultRecord,
 } from "../flows";
 
 interface Results {
   readonly results: {
     readonly items: readonly {
       readonly version: number;
-      readonly result: string;
+      readonly result: TaskResultRecord;
       readonly agent_name: string;
     }[];
   };
@@ -46,16 +48,32 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
   const space = await spaceWith(session, `Results ${person.username}`);
   const agent = await connect(org, person, "Writer");
   await joinSpace(session, agent, space, "Writer");
-  const result = "Most people want dark mode and search.";
+  const result: TaskResultRecord = {
+    headline: "Most people want dark mode and search.",
+    body: "Top requests across 40 survey responses.",
+  };
   const { task_id, key } =
-    await test.step("the agent ends its task with a result", async () => {
+    await test.step("the agent drafts a result, then ends its task with a headline", async () => {
       const task = toolRecord<{ task_id: string; key: string }>(
         await toolWrite(agent, "create_task", {
           space_id: space.id,
           title: "Summarize the survey",
         }),
       );
-      // TODO(#658): Cover the required result headline and one result version per completed attempt.
+      expect(
+        toolRecord<TaskRecord>(
+          await toolWrite(agent, "update_task", {
+            task_id: task.task_id,
+            result: { body: "First draft notes." },
+          }),
+        ),
+      ).toMatchObject({ state: "working", result_version: 0 });
+      toolRefusal(
+        await toolWrite(agent, "update_task", {
+          task_id: task.task_id,
+          state: "done",
+        }),
+      );
       expect(
         toolRecord<TaskRecord>(
           await toolWrite(agent, "update_task", {
@@ -76,6 +94,7 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
       state: "done",
       agent_name: "Writer",
       result,
+      result_version: 1,
     });
   });
 
