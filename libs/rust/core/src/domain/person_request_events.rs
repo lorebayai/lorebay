@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::entity::space_person_request::Model;
-use crate::events::{EventKind, REQUEST_CREATED};
+use crate::events::{
+    EventKind, REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_CREATED, REQUEST_WAITS_ON_AFTER,
+};
 
 pub(super) fn request_event_metadata(
     parent: &Model,
@@ -31,7 +33,7 @@ pub(super) fn request_event_metadata(
         ),
         ("blocking".into(), json!(blocking)),
         (
-            "asker".into(),
+            REQUEST_ASKER.into(),
             json!(
                 parent
                     .requester_agent_id
@@ -39,13 +41,13 @@ pub(super) fn request_event_metadata(
                     .then_some(parent.requested_by)
             ),
         ),
-        ("asker_agent".into(), json!(parent.requester_agent_id)),
+        (REQUEST_ASKER_AGENT.into(), json!(parent.requester_agent_id)),
         (
             "asker_sponsor".into(),
             json!(parent.requester_agent_id.map(|_| parent.requested_by)),
         ),
         ("waits_on_before".into(), json!(before)),
-        ("waits_on_after".into(), json!(after)),
+        (REQUEST_WAITS_ON_AFTER.into(), json!(after)),
         ("before".into(), json!(before_state)),
         ("after".into(), json!(after_state)),
     ])

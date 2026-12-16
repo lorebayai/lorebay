@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use chrono::Utc;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
-use serde_json::{Value, json};
+use serde_json::json;
 use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind};
@@ -96,8 +96,7 @@ pub async fn withdraw_person_request(
             "Request is already decided".into(),
         ));
     }
-    let (kind, metadata) = withdraw_open_proposals(write, caller, &parent, proposal_id).await?;
-    let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
+    let (kind, decision) = withdraw_open_proposals(write, caller, &parent, proposal_id).await?;
     if kind != REQUEST_REVISED
         && parent.blocking
         && let Some(task_id) = parent.from_task_id
@@ -111,6 +110,14 @@ pub async fn withdraw_person_request(
         )
         .await?;
     }
+    let metadata = if kind == REQUEST_RESOLVED {
+        let mut metadata = request_event_metadata(&parent, kind, false);
+        metadata.extend(decision.map(|id| ("decision".into(), json!(id))));
+        metadata
+    } else {
+        BTreeMap::new()
+    };
+    let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
     write.record_kind_metadata(
         WriteOperation::WithdrawRequest,
         kind,
@@ -224,7 +231,7 @@ async fn withdraw_open_proposals(
     caller: &Caller,
     parent: &request::Model,
     proposal_id: Option<&str>,
-) -> Result<(EventKind, BTreeMap<String, Value>), PersonRequestError> {
+) -> Result<(EventKind, Option<Uuid>), PersonRequestError> {
     let children = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
@@ -244,7 +251,6 @@ async fn withdraw_open_proposals(
     if proposal_id.is_some() && selected.is_empty() {
         return Err(PersonRequestError::InvalidProposal);
     }
-    let mut metadata = request_event_metadata(parent, REQUEST_RESOLVED, false);
     let now = now_millis()?;
     withdraw_children(write, caller, parent, (&selected, proposal_id), now).await?;
     let open = children.iter().any(|child| {
@@ -262,14 +268,7 @@ async fn withdraw_open_proposals(
         )
         .await?
     };
-    if kind == REQUEST_RESOLVED {
-        if let Some(decision) = decision {
-            metadata.insert("decision".into(), json!(decision));
-        }
-    } else {
-        metadata.clear();
-    }
-    Ok((kind, metadata))
+    Ok((kind, decision))
 }
 
 async fn withdrawal_target<'a>(

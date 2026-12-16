@@ -146,8 +146,15 @@ async fn finish_decision(
     refs: Vec<Refs>,
     (operation, non_final_kind, decision): (WriteOperation, EventKind, Uuid),
 ) -> Result<PersonRequest, PersonRequestError> {
-    let metadata = request_event_metadata(&parent, REQUEST_RESOLVED, false);
-    let is_resolved = close_if_decided(write.transaction(), caller, parent.clone()).await?;
+    let resolved = close_if_decided(write.transaction(), caller, parent.clone()).await?;
+    let (kind, mut metadata) = if resolved {
+        (
+            REQUEST_RESOLVED,
+            request_event_metadata(&parent, REQUEST_RESOLVED, false),
+        )
+    } else {
+        (non_final_kind, BTreeMap::new())
+    };
     let result = person_request_result(
         caller,
         write.handle(),
@@ -155,11 +162,6 @@ async fn finish_decision(
         ItemRef::Id(&parent.id.to_string()),
     )
     .await?;
-    let (kind, mut metadata) = if is_resolved {
-        (REQUEST_RESOLVED, metadata)
-    } else {
-        (non_final_kind, BTreeMap::new())
-    };
     metadata.insert("decision".into(), json!(decision));
     write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
     Ok(result)
