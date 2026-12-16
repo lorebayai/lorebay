@@ -12,7 +12,7 @@ use super::{
     SpaceIdentity,
 };
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
-use crate::entity::{space_knowledge, space_knowledge_proposal};
+use crate::entity::{space_knowledge, space_knowledge_proposal, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository,
@@ -119,14 +119,15 @@ async fn revise_in_space(
     if proposal.action == "delete" && changes.is_some() {
         return Err(super::KnowledgeInputError::NoChanges.into());
     }
+    let (parent_space_id, number) = parent_space_and_number(&parent)?;
     let mut sanitizer = TextSanitizer::new();
-    let location = format!("{}'s proposal", format_key(KeyKind::Request, parent.number));
+    let location = format!("{}'s proposal", format_key(KeyKind::Request, number));
     let changes = changes
         .map(|changes| clean_changes(changes, &mut sanitizer, &location))
         .transpose()?;
     let (proposal, was_outdated) =
         refresh_proposal(write, caller, proposal, changes, entry).await?;
-    let mut refs = object_refs("request", parent.id, Some(parent.space_id));
+    let mut refs = object_refs("request", parent.id, Some(parent_space_id));
     refs.version = Some(proposal.revision);
     KnowledgeProposalRepository::builder()
         .connection(write.transaction())
@@ -134,9 +135,10 @@ async fn revise_in_space(
         .update(proposal.into_active_model().reset_all())
         .await?;
     let result = person_request_result(
-        caller,
+        &caller.tenant_id,
+        Some(caller),
         (write.handle(), &write.state().settings().request_kinds),
-        &parent.space_id.to_string(),
+        Some(&parent_space_id.to_string()),
         ItemRef::Id(&parent.id.to_string()),
     )
     .await?;
@@ -154,6 +156,18 @@ async fn revise_in_space(
         },
         identity,
     ))
+}
+
+fn parent_space_and_number(
+    parent: &space_person_request::Model,
+) -> Result<(uuid::Uuid, i64), PersonRequestError> {
+    let space_id = parent
+        .space_id
+        .ok_or_else(|| anyhow::anyhow!("Proposal request has no space"))?;
+    let number = parent
+        .number
+        .ok_or_else(|| anyhow::anyhow!("Proposal request has no key number"))?;
+    Ok((space_id, number))
 }
 
 async fn refresh_proposal(

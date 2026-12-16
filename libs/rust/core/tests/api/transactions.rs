@@ -196,8 +196,8 @@ async fn departure_rollback(fixture: &Fixture) {
         (1, 2)
     );
     assert_eq!(
-        outcome.value.withdrawn_request_keys[0].key,
-        request.person_request.details.key
+        Some(outcome.value.withdrawn_request_keys[0].key.as_str()),
+        request.person_request.details.key.as_deref()
     );
     let error = state
         .finish_write(

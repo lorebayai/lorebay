@@ -87,10 +87,30 @@ async fn departure_spaces(
         .build()
         .pending_agent_approvals(tenant, require_stored_id(person)?)
         .await?;
+    let request_ids: Vec<Uuid> = approvals.iter().map(|request| request.id).collect();
+    let attached_spaces: Vec<Uuid> = if request_ids.is_empty() {
+        Vec::new()
+    } else {
+        let rows = crate::repository::AgentApprovalRepository::builder()
+            .connection(transaction)
+            .build()
+            .for_requests(&request_ids)
+            .await?;
+        let member_ids: Vec<Uuid> = rows.iter().map(|row| row.member_id).collect();
+        MemberRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_ids(&member_ids)
+            .await?
+            .into_iter()
+            .map(|member| member.space_id)
+            .collect()
+    };
     let spaces: Vec<_> = memberships
         .iter()
         .map(|member| member.space_id)
-        .chain(approvals.iter().map(|request| request.space_id))
+        .chain(approvals.iter().filter_map(|request| request.space_id))
+        .chain(attached_spaces)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();

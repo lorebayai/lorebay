@@ -301,14 +301,16 @@ pub(crate) struct PersonRequestListItemResponse {
     hold: Option<RequestHold>,
     kind: String,
     verb: String,
-    space: TaskSpaceResponse,
+    #[schema(required = true)]
+    space: Option<TaskSpaceResponse>,
     blocking: bool,
     #[schema(required = true)]
     agent_open_count: Option<i64>,
     #[schema(required = true)]
     task: Option<RequestTaskResponse>,
     id: String,
-    key: String,
+    #[schema(required = true)]
+    key: Option<String>,
     status: ApiPersonRequestStatus,
     requested_by: String,
     #[schema(required = true)]
@@ -711,7 +713,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             receipts: item.receipts,
             kind: item.kind,
             verb: item.verb,
-            space: item.space.into(),
+            space: item.space.map(Into::into),
             blocking: item.blocking,
             agent_open_count: item.agent_open_count,
             task: item.task.map(|task| RequestTaskResponse {
@@ -1514,13 +1516,12 @@ async fn withdraw_in<S: WebApiState>(
         None
     };
     let (target, ids) = if let Some(request) = &prepared {
-        (
-            PersonRequestTarget::Id(request.details.id.as_str()),
-            vec![
-                Uuid::parse_str(&request.details.space.id).map_err(anyhow::Error::from)?,
-                Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?,
-            ],
-        )
+        let mut ids = Vec::new();
+        if let Some(space) = &request.details.space {
+            ids.push(Uuid::parse_str(&space.id).map_err(anyhow::Error::from)?);
+        }
+        ids.push(Uuid::parse_str(&request.details.id).map_err(anyhow::Error::from)?);
+        (PersonRequestTarget::Id(request.details.id.as_str()), ids)
     } else {
         (target, Vec::new())
     };

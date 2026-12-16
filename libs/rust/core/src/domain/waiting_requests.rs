@@ -160,7 +160,10 @@ pub async fn list_waiting_requests(
                 .ok()
                 .filter(|position| {
                     valid_wire_time(position.created_at.timestamp_millis())
-                        && !position.space.is_empty()
+                        && position
+                            .space
+                            .as_deref()
+                            .is_none_or(|space| !space.is_empty())
                 })
                 .map(Some)
                 .ok_or(PersonRequestError::InvalidCursor)?,
@@ -230,7 +233,8 @@ async fn waiting_page(
     rows.truncate(read.options.page_size as usize);
     let items = project_requests_at(
         (handle, read.kinds),
-        caller,
+        &caller.tenant_id,
+        Some(caller),
         &rows,
         (RequestProjectionMode::Summary, db_now),
     )
@@ -271,7 +275,7 @@ fn waiting_cursor(
             blocking: None,
             due: None,
             kind: None,
-            space: item.space.slug.clone(),
+            space: item.space.as_ref().map(|space| space.slug.clone()),
             created_at: row.created_at.with_timezone(&Utc),
             id: row.id,
         })
@@ -340,7 +344,8 @@ async fn resolved_items(
     let names = people_names(handle.transaction(), &caller.tenant_id, &decider_ids).await?;
     project_requests_at(
         (handle, kinds),
-        caller,
+        &caller.tenant_id,
+        Some(caller),
         rows,
         (RequestProjectionMode::Summary, now),
     )
@@ -411,7 +416,8 @@ async fn waiting_bands(
         .await?;
     let also_decide = project_requests_at(
         (handle, read.kinds),
-        caller,
+        &caller.tenant_id,
+        Some(caller),
         &also_rows,
         (RequestProjectionMode::Summary, repository.now),
     )

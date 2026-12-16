@@ -4,7 +4,9 @@ use std::time::{Duration, Instant};
 use futures_util::future::BoxFuture;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 
-use super::request_decide::{HoldAction, lock_request, settle_or_take_back};
+use super::request_decide::{
+    HoldAction, lock_request, lock_request_in_tenant, settle_or_take_back,
+};
 use crate::repository::{MemberRepository, PersonRequestRepository, RequestHoldRepository};
 use crate::{LibraryState, Write, lock_tenant_for_write};
 
@@ -64,18 +66,27 @@ async fn settle_next(write: &mut Write<'_>) -> anyhow::Result<bool> {
         .is_some_and(|row| row.host_kind.is_some())
     {
         lock_tenant_for_write(write.transaction(), &hold.tenant_id.to_string()).await?;
-        MemberRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .share_space(&hold.space_id.to_string())
-            .await?;
+        if let Some(space_id) = hold.space_id {
+            MemberRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .share_space(&space_id.to_string())
+                .await?;
+        }
     }
-    let mut row = lock_request(
-        write,
-        &hold.space_id.to_string(),
-        &hold.request_id.to_string(),
-    )
-    .await?;
+    let mut row = match hold.space_id {
+        Some(space_id) => {
+            lock_request(write, &space_id.to_string(), &hold.request_id.to_string()).await?
+        }
+        None => {
+            lock_request_in_tenant(
+                write,
+                &hold.tenant_id.to_string(),
+                &hold.request_id.to_string(),
+            )
+            .await?
+        }
+    };
     if row.status != "pending" {
         write.finish_without_record();
         return Ok(false);

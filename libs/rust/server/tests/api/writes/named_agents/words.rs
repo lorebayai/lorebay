@@ -1096,7 +1096,7 @@ async fn seed_bulk_spaces_for_agent(
         library
             .run_write(async |write| {
                 write
-                    .begin_agent_join(agent_caller, &space.id, &agent.name)
+                    .begin_agent_join(agent_caller, &space.id, &agent.name, true)
                     .await?;
                 lorebay_core::admit_named_agent(
                     write,
@@ -1105,7 +1105,7 @@ async fn seed_bulk_spaces_for_agent(
                         graph_changed: false,
                         agent: agent.clone(),
                         code: prompt.join_code,
-                        approvals: Vec::new(),
+                        held: None,
                         now: lorebay_types::now_millis().unwrap(),
                     },
                 )

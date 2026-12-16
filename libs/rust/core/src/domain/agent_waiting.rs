@@ -139,6 +139,7 @@ pub(super) async fn readable_waiting_spaces(
                     operation: operation.into(),
                     target: CallTarget::Space(&id.to_string()),
                     person_add: None,
+                    new_agent: false,
                 },
             )
             .await?
@@ -164,6 +165,7 @@ pub(super) async fn session_start_space_allowed(
                 operation: SESSION_START_OPERATION.into(),
                 target: CallTarget::Space(space_id),
                 person_add: None,
+                new_agent: false,
             },
         )
         .await?
@@ -207,7 +209,8 @@ async fn waiting_requests(
     let (readable, _) = repository.head(&inside).await?;
     let requests = project_requests_at(
         (handle, kinds),
-        caller,
+        &caller.tenant_id,
+        Some(caller),
         &rows,
         (RequestProjectionMode::Summary, now),
     )
@@ -246,11 +249,14 @@ pub(super) fn worded_request(
     words: &ServerWordsInput,
     generic: bool,
 ) -> (WaitingRequest, String) {
-    let address = format!(
-        "{}/requests/{}",
-        space_address(&words.host, &words.namespace, &item.space.slug),
-        item.key
-    );
+    let address = match (&item.space, &item.key) {
+        (Some(space), Some(key)) => format!(
+            "{}/requests/{}",
+            space_address(&words.host, &words.namespace, &space.slug),
+            key
+        ),
+        _ => format!("{}/inbox?namespace={}", words.host, words.namespace),
+    };
     let line = if generic {
         format!("A request is waiting · open in Lorebay: {address}")
     } else {
@@ -259,10 +265,13 @@ pub(super) fn worded_request(
             |agent| format!("{agent} for {}", item.requested_by),
         );
         let blocking = if item.blocking { " · blocking" } else { "" };
-        format!(
-            "{} · {} · asked by {asker}{blocking} · {address} · {}",
-            item.space.name, item.verb, item.key
-        )
+        match (&item.space, &item.key) {
+            (Some(space), Some(key)) => format!(
+                "{} · {} · asked by {asker}{blocking} · {address} · {key}",
+                space.name, item.verb
+            ),
+            _ => format!("{} · asked by {asker}{blocking} · {address}", item.verb),
+        }
     };
     (
         WaitingRequest {

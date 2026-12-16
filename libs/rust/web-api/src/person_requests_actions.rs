@@ -1,9 +1,11 @@
 use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
 use lorebay_core::{
     ApprovalValue, AskApproval, AskQuestion, AskQuestionOption, CallTarget, Caller, DecidedRequest,
-    IfNoAnswer, PersonRequest, RequestAnswer, RequestApproval, RequestDecline, Write, WriteCall,
-    WriteOperation, Written, answer_request, approve_request, ask_question, decline_request,
-    read_person_request, read_person_request_by_id, write_once,
+    IfNoAnswer, PersonRequest, RequestAnswer, RequestApproval, RequestDecline, TargetKind, Write,
+    WriteCall, WriteOperation, Written, answer_request, answer_request_in_namespace,
+    approve_request, approve_request_in_namespace, ask_question, decline_request,
+    decline_request_in_namespace, read_person_request, read_person_request_by_id,
+    read_person_request_in_namespace, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_problem::ProblemDocument;
@@ -27,6 +29,18 @@ pub(crate) struct ActionPath {
     space: String,
     #[serde(default)]
     request: String,
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct NamespaceActionPath {
+    request: String,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ActionTarget<'a> {
+    Namespace { request: &'a str },
+    Space { space: &'a str, request: &'a str },
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -110,7 +124,13 @@ pub(crate) async fn ask<S: WebApiState>(
     perform(
         &state,
         &caller,
-        (path, key),
+        (
+            ActionTarget::Space {
+                space: &path.space,
+                request: "",
+            },
+            key,
+        ),
         (
             WriteOperation::AskQuestion,
             "/v1/namespaces/{namespace}/spaces/{space}/requests/ask",
@@ -141,7 +161,13 @@ pub(crate) async fn ask_approval<S: WebApiState>(
     perform(
         &state,
         &caller,
-        (path, key),
+        (
+            ActionTarget::Space {
+                space: &path.space,
+                request: "",
+            },
+            key,
+        ),
         (
             WriteOperation::AskApproval,
             "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval",
@@ -172,10 +198,52 @@ pub(crate) async fn answer<S: WebApiState>(
     perform(
         &state,
         &caller,
-        (path, key),
+        (
+            ActionTarget::Space {
+                space: &path.space,
+                request: &path.request,
+            },
+            key,
+        ),
         (
             WriteOperation::AnswerRequest,
             "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/answer",
+        ),
+        body,
+    )
+    .await
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/answer", operation_id = "answer_namespace_request",
+    params(("namespace" = String, Path), ("request" = String, Path)), request_body = AnswerBody, responses(
+        (status = 200, body = WriteResult<ActionResponse>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; caller.browser_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    ))]
+pub(crate) async fn answer_namespace<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<NamespaceActionPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<Value>,
+) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
+    perform(
+        &state,
+        &caller,
+        (
+            ActionTarget::Namespace {
+                request: &path.request,
+            },
+            key,
+        ),
+        (
+            WriteOperation::AnswerRequest,
+            "/v1/namespaces/{namespace}/requests/{request}/answer",
         ),
         body,
     )
@@ -203,10 +271,52 @@ pub(crate) async fn approve<S: WebApiState>(
     perform(
         &state,
         &caller,
-        (path, key),
+        (
+            ActionTarget::Space {
+                space: &path.space,
+                request: &path.request,
+            },
+            key,
+        ),
         (
             WriteOperation::ApproveRequest,
             "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve",
+        ),
+        body,
+    )
+    .await
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/approve", operation_id = "approve_namespace_request",
+    params(("namespace" = String, Path), ("request" = String, Path)), request_body = ApproveBody, responses(
+        (status = 200, body = WriteResult<ActionResponse>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    ))]
+pub(crate) async fn approve_namespace<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<NamespaceActionPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<Value>,
+) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
+    perform(
+        &state,
+        &caller,
+        (
+            ActionTarget::Namespace {
+                request: &path.request,
+            },
+            key,
+        ),
+        (
+            WriteOperation::ApproveRequest,
+            "/v1/namespaces/{namespace}/requests/{request}/approve",
         ),
         body,
     )
@@ -234,10 +344,52 @@ pub(crate) async fn decline<S: WebApiState>(
     perform(
         &state,
         &caller,
-        (path, key),
+        (
+            ActionTarget::Space {
+                space: &path.space,
+                request: &path.request,
+            },
+            key,
+        ),
         (
             WriteOperation::DeclineRequest,
             "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline",
+        ),
+        body,
+    )
+    .await
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/decline", operation_id = "decline_namespace_request",
+    params(("namespace" = String, Path), ("request" = String, Path)), request_body = DeclineBody, responses(
+        (status = 200, body = WriteResult<ActionResponse>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    ))]
+pub(crate) async fn decline_namespace<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<NamespaceActionPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<Value>,
+) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
+    perform(
+        &state,
+        &caller,
+        (
+            ActionTarget::Namespace {
+                request: &path.request,
+            },
+            key,
+        ),
+        (
+            WriteOperation::DeclineRequest,
+            "/v1/namespaces/{namespace}/requests/{request}/decline",
         ),
         body,
     )
@@ -259,12 +411,24 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             post(answer::<S>),
         )
         .route(
+            "/namespaces/{namespace}/requests/{request}/answer",
+            post(answer_namespace::<S>),
+        )
+        .route(
             "/namespaces/{namespace}/spaces/{space}/requests/{request}/approve",
             post(approve::<S>),
         )
         .route(
+            "/namespaces/{namespace}/requests/{request}/approve",
+            post(approve_namespace::<S>),
+        )
+        .route(
             "/namespaces/{namespace}/spaces/{space}/requests/{request}/decline",
             post(decline::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/requests/{request}/decline",
+            post(decline_namespace::<S>),
         )
 }
 
@@ -329,21 +493,39 @@ impl Action {
         self,
         write: &mut Write<'_>,
         caller: &Caller,
-        space: &str,
+        space: Option<&str>,
         request: &str,
     ) -> Result<(PersonRequest, Option<String>, Vec<String>), ApiProblem> {
-        let decided = match self {
-            Self::Ask(input) => {
+        let decided = match (self, space) {
+            (Self::Ask(input), Some(space)) => {
                 let result = ask_question(write, caller, space, input).await?;
                 return Ok((result.request, result.say, result.removed));
             }
-            Self::AskApproval(input) => {
+            (Self::AskApproval(input), Some(space)) => {
                 let result = lorebay_core::ask_approval(write, caller, space, input).await?;
                 return Ok((result.request, result.say, result.removed));
             }
-            Self::Answer(input) => answer_request(write, caller, space, request, input).await?,
-            Self::Approve(input) => approve_request(write, caller, space, request, input).await?,
-            Self::Decline(input) => decline_request(write, caller, space, request, input).await?,
+            (Self::Answer(input), Some(space)) => {
+                answer_request(write, caller, space, request, input).await?
+            }
+            (Self::Answer(input), None) => {
+                answer_request_in_namespace(write, caller, request, input).await?
+            }
+            (Self::Approve(input), Some(space)) => {
+                approve_request(write, caller, space, request, input).await?
+            }
+            (Self::Approve(input), None) => {
+                approve_request_in_namespace(write, caller, request, input).await?
+            }
+            (Self::Decline(input), Some(space)) => {
+                decline_request(write, caller, space, request, input).await?
+            }
+            (Self::Decline(input), None) => {
+                decline_request_in_namespace(write, caller, request, input).await?
+            }
+            (Self::Ask(_) | Self::AskApproval(_), None) => {
+                return Err(ApiProblem::not_found());
+            }
         };
         let DecidedRequest { request, removed } = decided;
         Ok((request, None, removed))
@@ -353,22 +535,29 @@ impl Action {
 async fn perform<S: WebApiState>(
     state: &S,
     caller: &Caller,
-    (path, key): (ActionPath, Option<IdempotencyKey>),
+    (path, key): (ActionTarget<'_>, Option<IdempotencyKey>),
     (operation, route): (WriteOperation, &str),
     body: Value,
 ) -> Result<(StatusCode, Json<WriteResult<ActionResponse>>), ApiProblem> {
-    let (space, request, action) = prepare_action(state, caller, &path, operation, &body).await?;
+    let (space, request, action) = prepare_action(state, caller, path, operation, &body).await?;
     let asking = request.is_empty();
-    let mut ids = vec![Uuid::parse_str(&space).map_err(anyhow::Error::from)?];
+    let mut ids = Vec::new();
+    if let Some(space) = &space {
+        ids.push(Uuid::parse_str(space).map_err(anyhow::Error::from)?);
+    }
     if !asking {
         ids.push(Uuid::parse_str(&request).map_err(anyhow::Error::from)?);
     }
     let keyed = keyed_write(caller, key, ("POST", route, ids), Some(&body))?;
+    let call_target = match space.as_deref() {
+        Some(space) => CallTarget::Space(space),
+        None => CallTarget::Object(TargetKind::Request, &request),
+    };
     let call = WriteCall {
         caller,
         keyed: keyed.as_ref(),
         operation,
-        target: CallTarget::Space(&space),
+        target: call_target,
     };
     let status = if asking {
         StatusCode::CREATED
@@ -376,7 +565,9 @@ async fn perform<S: WebApiState>(
         StatusCode::OK
     };
     let (request, say, removed) = match write_once(state.library(), call, async |write| {
-        let result = action.write(write, caller, &space, &request).await?;
+        let result = action
+            .write(write, caller, space.as_deref(), &request)
+            .await?;
         let outcome = RecordedOutcome {
             status: status.as_u16(),
             result_ids: vec![Uuid::parse_str(&result.0.details.id).map_err(anyhow::Error::from)?],
@@ -409,10 +600,10 @@ async fn perform<S: WebApiState>(
 async fn prepare_action<S: WebApiState>(
     state: &S,
     caller: &Caller,
-    path: &ActionPath,
+    target: ActionTarget<'_>,
     operation: WriteOperation,
     body: &Value,
-) -> Result<(String, String, Action), ApiProblem> {
+) -> Result<(Option<String>, String, Action), ApiProblem> {
     match operation {
         WriteOperation::AskApproval => {
             caller.agent()?;
@@ -420,20 +611,30 @@ async fn prepare_action<S: WebApiState>(
         WriteOperation::AskQuestion => {}
         _ => caller.person()?,
     }
-    let space = resolve_write_space(state.library(), caller, &path.space, operation).await?;
     let action = Action::parse(operation, body.clone())?;
     action.validate(caller)?;
     let asking = matches!(
         operation,
         WriteOperation::AskQuestion | WriteOperation::AskApproval
     );
-    let request = if asking {
-        String::new()
-    } else {
-        read_person_request(state.library(), caller, &space, &path.request)
-            .await?
-            .details
-            .id
-    };
-    Ok((space, request, action))
+    match target {
+        ActionTarget::Space { space, request } => {
+            let space = resolve_write_space(state.library(), caller, space, operation).await?;
+            let request = if asking {
+                String::new()
+            } else {
+                read_person_request(state.library(), caller, &space, request)
+                    .await?
+                    .details
+                    .id
+            };
+            Ok((Some(space), request, action))
+        }
+        ActionTarget::Namespace { request } => {
+            let resolved =
+                read_person_request_in_namespace(state.library(), caller, request).await?;
+            let space = resolved.details.space.map(|space| space.id);
+            Ok((space, resolved.details.id, action))
+        }
+    }
 }

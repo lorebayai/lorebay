@@ -183,7 +183,14 @@ async fn agent_summaries(
         ..caller.clone()
     };
     let projection = (RequestProjectionMode::AgentSummary, repository.now);
-    let mut items = project_requests_at((handle, kinds), &sponsor, rows, projection).await?;
+    let mut items = project_requests_at(
+        (handle, kinds),
+        &sponsor.tenant_id,
+        Some(&sponsor),
+        rows,
+        projection,
+    )
+    .await?;
     for (item, row) in items.iter_mut().zip(rows) {
         item.agent_open_count = row
             .requester_agent_id

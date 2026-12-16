@@ -726,7 +726,7 @@ pub async fn admit_agent(
     let code =
         lorebay_core::agent_join_code(write.transaction(), &caller.tenant_id, &target.id).await?;
     write
-        .begin_agent_join(caller, &target.id, &named.name)
+        .begin_agent_join(caller, &target.id, &named.name, true)
         .await?;
     lorebay_core::admit_named_agent(
         write,
@@ -735,7 +735,7 @@ pub async fn admit_agent(
             graph_changed: false,
             agent: named.clone(),
             code,
-            approvals: Vec::new(),
+            held: None,
             now: lorebay_types::now_millis()?,
         },
     )

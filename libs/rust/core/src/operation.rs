@@ -478,6 +478,7 @@ impl LibraryState {
             rate_limit_reservation: None,
             unchanged_person: None,
             write_limit_charged: false,
+            join_new_agent: false,
         };
         // Domain callbacks must not inflate every enclosing transaction future.
         let value = Box::pin(write(&mut context)).await?;
@@ -520,6 +521,7 @@ impl LibraryState {
             operation: operation.into(),
             target,
             person_add: None,
+            new_agent: false,
         };
         let result = self
             .run_server_read(async |handle| {
@@ -623,6 +625,7 @@ impl LibraryState {
             operation: CallOperation::Write(WriteOperation::CreateSpace),
             target: CallTarget::None,
             person_add: None,
+            new_agent: false,
         };
         if allowed(self.caller_policy.allow(transaction, &call).await?).is_err() {
             return Ok(false);
@@ -820,6 +823,13 @@ pub struct Write<'a> {
     task_time: OnceLock<i64>,
     first_authorized_caller: Option<Caller>,
     unchanged_person: Option<(String, String)>,
+    pub(crate) join_new_agent: bool,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum JoinPass {
+    First,
+    Repeat,
 }
 
 impl Write<'_> {
@@ -883,6 +893,7 @@ impl Write<'_> {
             operation: CallOperation::Write(operation),
             target: CallTarget::None,
             person_add,
+            new_agent: false,
         };
         if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
             return Ok(Err(refused));
@@ -937,6 +948,7 @@ impl Write<'_> {
                 operation: CallOperation::Write(operation),
                 target,
                 person_add,
+                new_agent: false,
             };
             if let Err(refused) = self.state.allow_call(self.transaction, &call).await? {
                 return Ok(Err(refused));
@@ -1055,6 +1067,7 @@ impl Write<'_> {
     fn begin(&mut self, caller: Option<&Caller>) -> InterfaceResult<()> {
         self.caller_policy_asked = None;
         self.unchanged_person = None;
+        self.join_new_agent = false;
         let can_begin = !matches!(self.progress, WriteProgress::Pending);
         self.progress = WriteProgress::Pending;
         anyhow::ensure!(can_begin, "A write cannot start another library operation");
@@ -1068,8 +1081,10 @@ impl Write<'_> {
         caller: &Caller,
         space: &str,
         name: &str,
+        new_agent: bool,
     ) -> InterfaceResult<Allowance> {
-        self.begin_named_join(caller, space, name, false).await
+        self.begin_named_join(caller, space, (name, new_agent), JoinPass::First)
+            .await
     }
 
     pub async fn begin_agent_join_repeat(
@@ -1077,8 +1092,10 @@ impl Write<'_> {
         caller: &Caller,
         space: &str,
         name: &str,
+        new_agent: bool,
     ) -> InterfaceResult<Allowance> {
-        self.begin_named_join(caller, space, name, true).await
+        self.begin_named_join(caller, space, (name, new_agent), JoinPass::Repeat)
+            .await
     }
 
     /// Begins a hand-off cancellation with caller attribution and no policy or entitlement check.
@@ -1090,22 +1107,24 @@ impl Write<'_> {
         &mut self,
         caller: &Caller,
         space: &str,
-        name: &str,
-        repeat: bool,
+        (name, new_agent): (&str, bool),
+        pass: JoinPass,
     ) -> InterfaceResult<Allowance> {
         self.begin(Some(caller))?;
+        self.join_new_agent = new_agent;
         let call = CallContext {
             caller,
             operation: CallOperation::Write(WriteOperation::JoinSpace),
             target: CallTarget::AgentJoin { space, name },
             person_add: None,
+            new_agent,
         };
         let allowance = self
             .state
             .caller_policy
             .allow(self.transaction, &call)
             .await?;
-        if !repeat
+        if pass == JoinPass::First
             && !matches!(allowance, Allowance::Refused(_))
             && let Err(error) = self
                 .allow_write(

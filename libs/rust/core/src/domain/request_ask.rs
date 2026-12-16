@@ -15,7 +15,7 @@ use super::key::{KeyKind, format_key};
 use super::person_requests::person_request_result;
 use super::request_decide::{is_task_holding_caller, request_event};
 use super::request_routing::lock_request_space;
-use super::space_access::WRITE_ROLES;
+use super::space_access::{SpaceAccessError, WRITE_ROLES, check_active_person};
 use super::spaces::space_address;
 use super::stored::{require_stored_id, stored_id};
 use super::task_access::resolve_task;
@@ -29,7 +29,7 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, HostTarget, RequestForm, RequestWordClass, ServerWordPlace,
-    ServerWordsInput, TextSanitizer, Write, WriteOperation,
+    ServerWordsInput, TextSanitizer, Write, WriteOperation, lock_tenant_for_write,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
@@ -100,6 +100,9 @@ pub struct AskApproval {
 pub struct AskedRequest {
     pub request: PersonRequest,
     pub say: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inbox: Option<String>,
     pub removed: Vec<String>,
 }
 
@@ -107,7 +110,8 @@ pub struct AskedRequest {
 #[builder(field_defaults(setter(into)))]
 pub struct AskHostRequest {
     pub kind: String,
-    pub space: String,
+    #[builder(default = None)]
+    pub space: Option<String>,
     pub to: String,
     #[builder(default = None)]
     pub target: Option<HostTarget>,
@@ -157,17 +161,32 @@ pub async fn ask_request(
             ));
         }
     };
-    write
-        .begin_operation(caller, operation, CallTarget::Space(&input.space))
-        .await??;
-    let (mut row, task) = opening(
-        write,
-        caller,
-        &input.space,
-        (&input.to, input.task_id.as_ref()),
-        kind.form().as_str(),
-    )
-    .await?;
+    let target = input
+        .space
+        .as_deref()
+        .map_or(CallTarget::None, CallTarget::Space);
+    write.begin_operation(caller, operation, target).await??;
+    let (mut row, task) = match input.space.as_deref() {
+        Some(space) => {
+            opening(
+                write,
+                caller,
+                space,
+                (&input.to, input.task_id.as_ref()),
+                kind.form().as_str(),
+            )
+            .await?
+        }
+        None => {
+            opening_in_tenant(
+                write,
+                caller,
+                (&input.to, input.task_id.as_ref()),
+                kind.form().as_str(),
+            )
+            .await?
+        }
+    };
     let cleaner = prepare_host_words(&mut row, input.words)?;
     let blocking = input.blocking.unwrap_or_else(|| kind.blocking());
     row.blocking = blocking
@@ -293,6 +312,9 @@ pub(super) async fn waiting_words(
     row: &space_person_request::Model,
     class: RequestWordClass,
 ) -> Result<Option<String>, PersonRequestError> {
+    let (Some(space_id), Some(number)) = (row.space_id, row.number) else {
+        return Ok(None);
+    };
     let Some(to) = row
         .waits_on
         .filter(|to| caller.is_agent() && Some(*to) != stored_id(caller.person_id()))
@@ -307,41 +329,21 @@ pub(super) async fn waiting_words(
         .into_iter()
         .next()
         .ok_or(PersonRequestError::NotFound)?;
-    let namespace = super::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
-        .await
-        .map_err(anyhow::Error::from)?
-        .remove(&caller.tenant_id)
-        .ok_or(PersonRequestError::NotFound)?;
-    let space = SpaceRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .current_identities(&[row.space_id])
-        .await?
-        .into_iter()
-        .next()
-        .ok_or(PersonRequestError::NotFound)?;
+    let destination = waiting_destination(write, caller, space_id, number).await?;
     let has_chat = write
         .state()
         .connected_agent_in_space(
             write.transaction(),
             &caller.tenant_id,
             &to.to_string(),
-            &row.space_id.to_string(),
+            &space_id.to_string(),
         )
         .await?;
-    let key = format_key(KeyKind::Request, row.number);
     let input = ServerWordsInput::builder()
         .person(person.name)
-        .key(key.clone())
+        .key(format_key(KeyKind::Request, number))
         .request_id(row.id.to_string())
-        .destination(format!(
-            "{}/requests/{key}",
-            space_address(
-                &write.state().settings().web_base,
-                &namespace.slug,
-                &space.2
-            )
-        ))
+        .destination(destination)
         .request_class(class)
         .has_chat(has_chat)
         .build();
@@ -351,6 +353,36 @@ pub(super) async fn waiting_words(
         .server_words
         .render(ServerWordPlace::RequestWaiting, &input);
     Ok((!say.is_empty()).then_some(say))
+}
+
+async fn waiting_destination(
+    write: &Write<'_>,
+    caller: &Caller,
+    space_id: Uuid,
+    number: i64,
+) -> Result<String, PersonRequestError> {
+    let namespace = super::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
+        .await
+        .map_err(anyhow::Error::from)?
+        .remove(&caller.tenant_id)
+        .ok_or(PersonRequestError::NotFound)?;
+    let space = SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .current_identities(&[space_id])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(PersonRequestError::NotFound)?;
+    let key = format_key(KeyKind::Request, number);
+    Ok(format!(
+        "{}/requests/{key}",
+        space_address(
+            &write.state().settings().web_base,
+            &namespace.slug,
+            &space.2
+        )
+    ))
 }
 
 fn clean_options(
@@ -434,7 +466,7 @@ async fn opening(
         .await?;
     let row = new_request(
         caller,
-        (authorized.space.id, number),
+        (Some(authorized.space.id), Some(number)),
         (kind, task.as_ref()),
         recipient,
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
@@ -442,15 +474,54 @@ async fn opening(
     Ok((row, task))
 }
 
+async fn opening_in_tenant(
+    write: &Write<'_>,
+    caller: &Caller,
+    (to, task): (&str, Option<&Secret<String>>),
+    kind: &str,
+) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
+    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
+    check_active_person(write.handle(), caller).await?;
+    if task.is_some() {
+        return Err(invalid(
+            "task_id",
+            "Requests outside a space cannot hold a task.",
+        ));
+    }
+    let recipient =
+        stored_id(to).ok_or_else(|| invalid("to", "Ask an active person in this workspace."))?;
+    let active = PersonRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(&caller.tenant_id, &[recipient.to_string()])
+        .await?
+        .into_iter()
+        .any(|person| person.removed_at.is_none() && !person.left);
+    if !active {
+        return Err(invalid("to", "Ask an active person in this workspace."));
+    }
+    let row = new_request(
+        caller,
+        (None, None),
+        (kind, None),
+        recipient,
+        stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
+    )?;
+    Ok((row, None))
+}
+
 fn new_request(
     caller: &Caller,
-    (space_id, number): (Uuid, i64),
+    (space_id, number): (Option<Uuid>, Option<i64>),
     (kind, task): (&str, Option<&space_task::Model>),
     recipient: Uuid,
     now: DateTime<Utc>,
 ) -> Result<space_person_request::Model, PersonRequestError> {
     Ok(space_person_request::Model {
         id: Uuid::now_v7(),
+        tenant_id: require_stored_id(&caller.tenant_id)?,
         space_id,
         number,
         requested_by: require_stored_id(caller.person_id())?,
@@ -499,17 +570,39 @@ async fn persist_ask(
         .insert_many(vec![row.clone().into_active_model()])
         .await?;
     request_event(write, caller, &row, operation, None).await?;
-    let say = waiting_words(write, caller, &row, RequestWordClass::Urgent).await?;
+    let (say, inbox) = match row.space_id {
+        Some(_) => (
+            waiting_words(write, caller, &row, RequestWordClass::Urgent).await?,
+            None,
+        ),
+        None => {
+            let namespace = super::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
+                .await
+                .map_err(anyhow::Error::from)?
+                .remove(&caller.tenant_id)
+                .ok_or(PersonRequestError::NotFound)?;
+            (
+                None,
+                Some(format!(
+                    "{}/inbox?namespace={}",
+                    write.state().settings().web_base.trim_end_matches('/'),
+                    namespace.slug
+                )),
+            )
+        }
+    };
     let request = person_request_result(
-        caller,
+        &caller.tenant_id,
+        Some(caller),
         (write.handle(), &write.state().settings().request_kinds),
-        &row.space_id.to_string(),
+        row.space_id.map(|id| id.to_string()).as_deref(),
         super::key::ItemRef::Id(&row.id.to_string()),
     )
     .await?;
     Ok(AskedRequest {
         request,
         say,
+        inbox,
         removed: cleaner.into_removals(),
     })
 }
@@ -522,7 +615,11 @@ fn prepare_question(
         return Err(invalid("wait", "wait requires task_id."));
     }
     let mut cleaner = TextSanitizer::new();
-    let location = format!("{}'s question", format_key(KeyKind::Request, row.number));
+    let label = row.number.map_or_else(
+        || "the request".to_owned(),
+        |number| format_key(KeyKind::Request, number),
+    );
+    let location = format!("{label}'s question");
     clean_text(
         &mut cleaner,
         &mut input.question,
@@ -581,7 +678,11 @@ fn prepare_approval(
     mut input: AskApproval,
 ) -> Result<TextSanitizer, PersonRequestError> {
     let mut cleaner = TextSanitizer::new();
-    let location = format!("{}'s approval", format_key(KeyKind::Request, row.number));
+    let label = row.number.map_or_else(
+        || "the request".to_owned(),
+        |number| format_key(KeyKind::Request, number),
+    );
+    let location = format!("{label}'s approval");
     clean_text(
         &mut cleaner,
         &mut input.action,

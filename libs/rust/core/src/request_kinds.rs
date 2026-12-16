@@ -36,6 +36,20 @@ pub trait HostRequestKind: Send + Sync {
         write: &'a mut Write<'_>,
         decision: &'a KindDecisionAsk<'a>,
     ) -> BoxFuture<'a, anyhow::Result<()>>;
+    fn route<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        ask: &'a RouteAsk,
+    ) -> BoxFuture<'a, anyhow::Result<Uuid>>;
+}
+
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RouteAsk {
+    pub tenant_id: Uuid,
+    pub agent: Uuid,
+    pub sponsor: Uuid,
+    pub space: Uuid,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

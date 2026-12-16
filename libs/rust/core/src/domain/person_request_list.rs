@@ -230,12 +230,12 @@ pub struct PersonRequestListItem {
     pub hold: Option<RequestHold>,
     pub kind: String,
     pub verb: String,
-    pub space: SpaceIdentity,
+    pub space: Option<SpaceIdentity>,
     pub blocking: bool,
     pub agent_open_count: Option<i64>,
     pub task: Option<RequestTaskRef>,
     pub id: String,
-    pub key: String,
+    pub key: Option<String>,
     pub status: PersonRequestStatus,
     pub requested_by: String,
     pub requester_agent_id: Option<String>,
@@ -266,21 +266,7 @@ pub async fn list_person_requests(
     let scope =
         serde_json::to_string(&(space, filters.status, keyword)).map_err(anyhow::Error::from)?;
     let binding = cursor_binding(format!("requests:{}", sha256_hex(&scope)), 2, caller);
-    let after = match decode_keyset(
-        &binding,
-        options.cursor.as_deref(),
-        PersonRequestError::InvalidCursor,
-    )? {
-        Some(position) => match position.sort_key {
-            SortKey::Text(value) => serde_json::from_str::<PersonRequestAfter>(&value)
-                .ok()
-                .filter(|value| value.number > 0 && valid_wire_time(value.created_at))
-                .map(Some)
-                .ok_or(PersonRequestError::InvalidCursor)?,
-            _ => return Err(PersonRequestError::InvalidCursor),
-        },
-        None => None,
-    };
+    let after = decode_request_cursor(&binding, options.cursor.as_deref())?;
     state
         .run_read(
             caller,
@@ -311,11 +297,35 @@ pub async fn list_person_requests(
                     .transpose()?;
                 let projection = (RequestProjectionMode::Summary, now);
                 let context = (handle, &state.settings().request_kinds);
-                let items = project_requests_at(context, caller, &rows, projection).await?;
+                let items = project_requests_at(
+                    context,
+                    &caller.tenant_id,
+                    Some(caller),
+                    &rows,
+                    projection,
+                )
+                .await?;
                 Ok(Page { items, next_cursor })
             },
         )
         .await
+}
+
+fn decode_request_cursor(
+    binding: &CursorBinding,
+    cursor: Option<&str>,
+) -> Result<Option<PersonRequestAfter>, PersonRequestError> {
+    let Some(position) = decode_keyset(binding, cursor, PersonRequestError::InvalidCursor)? else {
+        return Ok(None);
+    };
+    let SortKey::Text(value) = position.sort_key else {
+        return Err(PersonRequestError::InvalidCursor);
+    };
+    serde_json::from_str::<PersonRequestAfter>(&value)
+        .ok()
+        .filter(|value| value.number > 0 && valid_wire_time(value.created_at))
+        .map(Some)
+        .ok_or(PersonRequestError::InvalidCursor)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -327,12 +337,14 @@ pub(super) enum RequestProjectionMode {
 
 pub(super) async fn project_requests(
     (handle, kinds): (OperationHandle<'_>, &RequestKinds),
-    caller: &Caller,
+    tenant: &str,
+    caller: Option<&Caller>,
     rows: &[space_person_request::Model],
     mode: RequestProjectionMode,
 ) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
     project_requests_at(
         (handle, kinds),
+        tenant,
         caller,
         rows,
         (mode, database_now(handle.transaction()).await?),
@@ -342,7 +354,8 @@ pub(super) async fn project_requests(
 
 pub(super) async fn project_requests_at(
     (handle, kinds): (OperationHandle<'_>, &RequestKinds),
-    caller: &Caller,
+    tenant: &str,
+    caller: Option<&Caller>,
     rows: &[space_person_request::Model],
     (mode, now): (RequestProjectionMode, DateTime<Utc>),
 ) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
@@ -366,14 +379,25 @@ pub(super) async fn project_requests_at(
             .chain(holds.iter().filter_map(|hold| hold.beaten_by))
             .map(|id| id.to_string()),
     );
-    let names = people_names(handle.transaction(), &caller.tenant_id, &people).await?;
+    let names = people_names(handle.transaction(), tenant, &people).await?;
     let (spaces, roles, tasks) = projection_context(handle, caller, rows).await?;
     let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
-    let agents = agent_names(
-        handle.transaction(),
-        &rows.iter().map(|row| row.space_id).collect::<Vec<_>>(),
-    )
-    .await?;
+    let agent_spaces: Vec<Uuid> = if rows
+        .iter()
+        .any(|row| row.space_id.is_none() && row.requester_agent_id.is_some())
+    {
+        SpaceRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .in_tenant(tenant)
+            .await?
+            .into_iter()
+            .map(|space| space.id)
+            .collect()
+    } else {
+        rows.iter().filter_map(|row| row.space_id).collect()
+    };
+    let agents = agent_names(handle.transaction(), &agent_spaces).await?;
     let projection = RequestProjection {
         kinds,
         holds: &holds,
@@ -436,7 +460,7 @@ struct RequestProjection<'a> {
     spaces: &'a HashMap<Uuid, SpaceIdentity>,
     tasks: &'a HashMap<Uuid, space_task::Model>,
     agent_counts: &'a HashMap<(Uuid, Uuid), i64>,
-    caller: &'a Caller,
+    caller: Option<&'a Caller>,
     mode: RequestProjectionMode,
 }
 
@@ -450,11 +474,9 @@ impl RequestProjection<'_> {
         let join = row.kind == "agent_join";
         let admission = self.join_admission(row);
         let may_decide = admission.as_ref().is_some_and(|join| {
-            !self.caller.is_agent()
-                && join
-                    .waiting_on
-                    .iter()
-                    .any(|id| id == self.caller.person_id())
+            self.caller.is_some_and(|caller| {
+                !caller.is_agent() && join.waiting_on.iter().any(|id| id == caller.person_id())
+            })
         });
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
@@ -468,30 +490,16 @@ impl RequestProjection<'_> {
                 addressed: None,
             }),
             hold: self.hold(row)?,
-            kind: if join {
-                "agent_join"
-            } else if row.kind == "knowledge" {
-                "proposal"
-            } else {
-                &row.kind
-            }
-            .into(),
-            verb: match row.kind.as_str() {
-                "agent_join" | "approval" => "approve",
-                "question" => "answer",
-                _ => "review",
-            }
-            .into(),
-            space: self
-                .spaces
-                .get(&row.space_id)
-                .cloned()
-                .ok_or(PersonRequestError::NotFound)?,
+            kind: request_wire_kind(row).into(),
+            verb: request_wire_verb(&row.kind).into(),
+            space: self.space_identity(row.space_id)?,
             blocking: (row.blocking || join) && row.status == "pending",
             agent_open_count: self.agent_open_count(row),
             task: self.task(row),
             id: row.id.to_string(),
-            key: format_key(KeyKind::Request, row.number),
+            key: row
+                .number
+                .map(|number| format_key(KeyKind::Request, number)),
             status: PersonRequestStatus::try_from(row.status.as_str())?,
             requested_by: person_name(self.names, row.requested_by)?,
             requester_agent_id: row.requester_agent_id.map(|id| id.to_string()),
@@ -504,6 +512,20 @@ impl RequestProjection<'_> {
             assignments: history,
             created_at: wire_time(row.created_at),
         })
+    }
+
+    fn space_identity(
+        &self,
+        space_id: Option<Uuid>,
+    ) -> Result<Option<SpaceIdentity>, PersonRequestError> {
+        space_id
+            .map(|id| {
+                self.spaces
+                    .get(&id)
+                    .cloned()
+                    .ok_or(PersonRequestError::NotFound)
+            })
+            .transpose()
     }
 
     fn task(&self, row: &space_person_request::Model) -> Option<RequestTaskRef> {
@@ -528,14 +550,16 @@ impl RequestProjection<'_> {
                 agent_join_decision(row, "decline_agent", "Decline"),
             ]
             .to_vec()
-        } else if !self.caller.is_agent()
-            && row.waits_on.map(|id| id.to_string()).as_deref() == Some(self.caller.person_id())
-            && self
-                .roles
-                .get(&row.space_id)
-                .copied()
-                .flatten()
-                .is_some_and(|role| role != SpaceRole::Viewer)
+        } else if let Some(caller) = self.caller
+            && !caller.is_agent()
+            && row.waits_on.map(|id| id.to_string()).as_deref() == Some(caller.person_id())
+            && row.space_id.is_none_or(|space_id| {
+                self.roles
+                    .get(&space_id)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|role| role != SpaceRole::Viewer)
+            })
         {
             if let Some(kind) = row
                 .host_kind
@@ -608,13 +632,13 @@ impl RequestProjection<'_> {
     }
 
     fn agent_open_count(&self, row: &space_person_request::Model) -> Option<i64> {
+        let caller = self.caller?;
         row.requester_agent_id
             .as_ref()
             .filter(|_| {
-                !self.caller.is_agent()
+                !caller.is_agent()
                     && row.status == "pending"
-                    && row.waits_on.map(|id| id.to_string()).as_deref()
-                        == Some(self.caller.person_id())
+                    && row.waits_on.map(|id| id.to_string()).as_deref() == Some(caller.person_id())
             })
             .and_then(|agent| self.agent_counts.get(&(row.requested_by, *agent)).copied())
             .filter(|count| *count > 5)
@@ -656,12 +680,14 @@ impl RequestProjection<'_> {
         &self,
         row: &space_person_request::Model,
     ) -> Result<Option<RequestHold>, PersonRequestError> {
-        if self.caller.is_agent() || self.mode == RequestProjectionMode::AgentSummary {
+        let Some(caller) = self.caller else {
+            return Ok(None);
+        };
+        if caller.is_agent() || self.mode == RequestProjectionMode::AgentSummary {
             return Ok(None);
         }
         let Some(hold) = self.holds.iter().find(|hold| {
-            hold.request_id == row.id
-                && hold.holder_person_id.to_string() == self.caller.person_id()
+            hold.request_id == row.id && hold.holder_person_id.to_string() == caller.person_id()
         }) else {
             return Ok(None);
         };
@@ -732,7 +758,7 @@ impl RequestProjection<'_> {
                 .requester_agent_id
                 .map(|id| id.to_string())
                 .unwrap_or_default(),
-            space_id: row.space_id.to_string(),
+            space_id: row.space_id.map(|id| id.to_string()).unwrap_or_default(),
             state: if row.status == "withdrawn" {
                 "removed"
             } else if row.status == "pending" {
@@ -891,15 +917,18 @@ impl RequestProjection<'_> {
     }
 
     fn decisions(&self, child: &proposal::Model, hash: &str) -> Vec<RequestDecision> {
+        let Some(caller) = self.caller else {
+            return Vec::new();
+        };
         let role = self.roles.get(&child.space_id).copied().flatten();
-        let can_decide = !self.caller.is_agent()
+        let can_decide = !caller.is_agent()
             && matches!(
                 role,
                 Some(SpaceRole::Owner | SpaceRole::Admin | SpaceRole::Contributor)
             );
         let can_approve = can_decide
             && (role != Some(SpaceRole::Contributor)
-                || child.requested_by.to_string() != self.caller.person_id);
+                || child.requested_by.to_string() != caller.person_id);
         let mut decisions = Vec::new();
         if child.status == "pending" && can_approve {
             decisions.push(proposal_decision("approve", "Approve", child, hash));
@@ -939,9 +968,12 @@ fn request_cursor(
     binding: &CursorBinding,
     row: &space_person_request::Model,
 ) -> Result<String, PersonRequestError> {
+    let number = row
+        .number
+        .ok_or_else(|| anyhow::anyhow!("Space request cursor requires a number"))?;
     let position = serde_json::to_string(&PersonRequestAfter {
         created_at: wire_time(row.created_at),
-        number: row.number,
+        number,
     })
     .map_err(anyhow::Error::from)?;
     Ok(encode_keyset(binding, SortKey::Text(position), row.id))
@@ -955,10 +987,13 @@ type ProjectionContext = (
 
 async fn request_agent_counts(
     handle: OperationHandle<'_>,
-    caller: &Caller,
+    caller: Option<&Caller>,
     rows: &[space_person_request::Model],
     (mode, now): (RequestProjectionMode, DateTime<Utc>),
 ) -> Result<HashMap<(Uuid, Uuid), i64>, PersonRequestError> {
+    let Some(caller) = caller else {
+        return Ok(HashMap::new());
+    };
     let needed = mode != RequestProjectionMode::AgentSummary
         && !caller.is_agent()
         && rows.iter().any(|row| {
@@ -981,12 +1016,12 @@ async fn request_agent_counts(
 
 async fn projection_context(
     handle: OperationHandle<'_>,
-    caller: &Caller,
+    caller: Option<&Caller>,
     rows: &[space_person_request::Model],
 ) -> Result<ProjectionContext, PersonRequestError> {
     let space_ids: Vec<Uuid> = rows
         .iter()
-        .map(|row| row.space_id)
+        .filter_map(|row| row.space_id)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -1010,13 +1045,15 @@ async fn projection_context(
     if spaces.len() != space_ids.len() {
         return Err(anyhow::anyhow!("Space has no current identity").into());
     }
-    let roles = if rows
-        .iter()
-        .all(|row| super::person_request_withdraw::asking_join(caller, row))
-    {
-        space_ids.iter().map(|id| (*id, None)).collect()
-    } else {
-        space_roles(handle, caller, &space_ids).await?
+    let roles = match caller {
+        Some(caller)
+            if !rows
+                .iter()
+                .all(|row| super::person_request_withdraw::asking_join(caller, row)) =>
+        {
+            space_roles(handle, caller, &space_ids).await?
+        }
+        _ => space_ids.iter().map(|id| (*id, None)).collect(),
     };
     let tasks = request_tasks(handle, rows).await?;
     Ok((spaces, roles, tasks))
@@ -1070,7 +1107,7 @@ fn agent_join_decision(
                 .requester_agent_id
                 .map(|id| id.to_string())
                 .unwrap_or_default(),
-            space: row.space_id.to_string(),
+            space: row.space_id.map(|id| id.to_string()).unwrap_or_default(),
         },
         channel_limit: if operation == "ok_agent" {
             "step_up_or_web"
@@ -1205,6 +1242,24 @@ async fn projection_history(
         .by_ids(&ids.into_iter().collect::<Vec<_>>())
         .await?;
     Ok((children, assignments, approvals, versions, duplicates))
+}
+
+fn request_wire_kind(row: &space_person_request::Model) -> &str {
+    if row.kind == "agent_join" {
+        "agent_join"
+    } else if row.kind == "knowledge" {
+        "proposal"
+    } else {
+        &row.kind
+    }
+}
+
+fn request_wire_verb(kind: &str) -> &'static str {
+    match kind {
+        "agent_join" | "approval" => "approve",
+        "question" => "answer",
+        _ => "review",
+    }
 }
 
 fn proposal_decision(

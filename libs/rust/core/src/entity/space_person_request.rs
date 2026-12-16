@@ -7,10 +7,11 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
+    pub tenant_id: Uuid,
     #[sea_orm(unique_key = "space_person_request_space_number")]
-    pub space_id: Uuid,
+    pub space_id: Option<Uuid>,
     #[sea_orm(unique_key = "space_person_request_space_number")]
-    pub number: i64,
+    pub number: Option<i64>,
     pub requested_by: Uuid,
     pub requester_agent_id: Option<Uuid>,
     pub from_task_id: Option<Uuid>,
@@ -88,6 +89,14 @@ pub enum Relation {
         on_delete = "SetNull"
     )]
     SpaceTask,
+    #[sea_orm(
+        belongs_to = "super::space_tenant::Entity",
+        from = "Column::TenantId",
+        to = "super::space_tenant::Column::Id",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceTenant,
 }
 
 impl Related<super::space::Entity> for Entity {
@@ -129,6 +138,12 @@ impl Related<super::space_request_hold::Entity> for Entity {
 impl Related<super::space_task::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTask.def()
+    }
+}
+
+impl Related<super::space_tenant::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTenant.def()
     }
 }
 

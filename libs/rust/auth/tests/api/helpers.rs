@@ -33,9 +33,9 @@ use lorebay_auth::{
 use lorebay_core::{
     Caller, CallerError, CallerPolicy, CallerResolver, ChangeConsumer, CliSignInEndReason,
     DatabaseTransactions, Entitlements, EventLog, EventWake, LibraryInterfaces, LibrarySettings,
-    LibraryState, NewTenant, OperationWriteRecord, Person, RecordRef, Refs, Tenant, TenantDetails,
-    TenantKind, TenantSlug, WriteOperation, WriteRecord, WriteScope, create_tenant, delete_tenant,
-    people_in_tenant, resolve_tenant_slug, tenants_by_id,
+    LibraryState, NewTenant, OperationWriteRecord, Person, RecordRef, Refs, RequestKinds, Tenant,
+    TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteRecord, WriteScope, create_tenant,
+    delete_tenant, people_in_tenant, resolve_tenant_slug, tenants_by_id,
 };
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
@@ -776,6 +776,21 @@ impl AuthHarness {
 
     pub fn state_with_policy(&self, policy: Arc<dyn CallerPolicy>) -> Result<AuthState> {
         self.with_policy(&self.state, policy)
+    }
+
+    pub fn state_with_policy_and_kinds(
+        &self,
+        policy: Arc<dyn CallerPolicy>,
+        request_kinds: RequestKinds,
+    ) -> Result<AuthState> {
+        self.with_overrides(
+            &self.state,
+            LibraryOverrides {
+                policy: Some(policy),
+                request_kinds: Some(request_kinds),
+                ..Default::default()
+            },
+        )
     }
 
     pub fn state_with_policy_and_resolver(
@@ -1941,6 +1956,7 @@ struct LibraryOverrides {
     entitlements: Option<Arc<dyn Entitlements>>,
     policy: Option<Arc<dyn CallerPolicy>>,
     caller: Option<Arc<dyn CallerResolver>>,
+    request_kinds: Option<RequestKinds>,
 }
 
 impl Debug for LibraryOverrides {
@@ -1997,6 +2013,7 @@ fn build_library_state_with(
         policy,
         caller,
         read_queries,
+        request_kinds,
     }: LibraryOverrides,
 ) -> Result<LibraryState> {
     let mut interfaces = LibraryInterfaces::builder()
@@ -2030,6 +2047,7 @@ fn build_library_state_with(
             .server_name("test")
             .server_version("0")
             .authorization_server("http://127.0.0.1:8080/api")
+            .request_kinds(request_kinds.unwrap_or_default())
             .build(),
         interfaces,
     )

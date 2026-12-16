@@ -12,7 +12,7 @@ use crate::repository::{
     AgentApprovalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
     RequestAssignmentRepository, RequestRotationRepository, TaskRepository,
 };
-use crate::{Caller, Write, WriteOperation};
+use crate::{Caller, Refs, Write, WriteOperation};
 
 use super::id::primary_key;
 use super::space_access::{
@@ -123,8 +123,11 @@ pub(crate) async fn pass_ineligible_requests(
     let (pending, rosters) = pending_rosters(write.transaction(), tenant, spaces, person).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     for mut row in pending {
+        let Some(space_id) = row.space_id else {
+            continue;
+        };
         let roster = rosters
-            .get(&row.space_id)
+            .get(&space_id)
             .ok_or_else(|| anyhow::anyhow!("Space roster is missing"))?;
         let Some((from, to, waiter)) =
             next_waiter(write.transaction(), &row, roster, (person, removing_lead)).await?
@@ -145,7 +148,7 @@ pub(crate) async fn pass_ineligible_requests(
         assignments.push(assignment_model(row.id, from, to, cause)?);
         changes.push((row.id, waiter));
         handoffs.push((
-            object_refs("request", row.id, Some(row.space_id)),
+            object_refs("request", row.id, Some(space_id)),
             [
                 (
                     "before".to_owned(),
@@ -157,6 +160,17 @@ pub(crate) async fn pass_ineligible_requests(
             .into(),
         ));
     }
+    save_request_handoffs(write, tenant, changes, assignments, handoffs).await?;
+    Ok(())
+}
+
+async fn save_request_handoffs(
+    write: &mut Write<'_>,
+    tenant: &str,
+    changes: Vec<(Uuid, Option<Uuid>)>,
+    assignments: Vec<space_request_assignment::ActiveModel>,
+    handoffs: Vec<(Refs, BTreeMap<String, serde_json::Value>)>,
+) -> anyhow::Result<()> {
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()

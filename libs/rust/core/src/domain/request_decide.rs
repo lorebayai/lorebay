@@ -1,34 +1,39 @@
 use lorebay_http::ApiTime;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::sea_query::{Alias, Expr, Query};
-use sea_orm::{ActiveModelTrait, ConnectionTrait, IntoActiveModel};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind, format_key};
 use super::people::people_names;
-use super::person_requests::person_request_result;
+use super::person_request_withdraw::PersonRequestTarget;
+use super::person_requests::{person_request_result, unknown_request};
 use super::request_ask::{clean_optional, invalid};
 use super::request_routing::lock_request_space;
-use super::space_access::{READ_ROLES, WRITE_ROLES};
+use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
-    PersonRequestError,
+    PersonRequestError, lock_tenant_for_write,
 };
 use crate::entity::{space_person_request, space_request_hold, space_task};
 use crate::events::{
-    REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_STALE, REQUEST_WAITS_ON_AFTER, REQUEST_WITHDRAWN,
+    MEMBER_CHANGED, REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_STALE, REQUEST_WAITS_ON_AFTER,
+    REQUEST_WITHDRAWN,
 };
 use crate::operation::object_refs;
-use crate::repository::{PersonRequestRepository, RequestHoldRepository, TaskRepository};
+use crate::repository::{
+    AgentApprovalRepository, AgentDepartureNoticeRepository, MemberRepository,
+    PersonRequestRepository, RequestHoldRepository, TaskRepository,
+};
 use crate::{
     ActorChannel, CallTarget, Caller, CallerError, HostRequestKind, HostTarget, KindDecider,
-    KindDecisionAsk, KindOperation, LibraryState, Refs, Refusal, TextSanitizer, Write,
+    KindDecisionAsk, KindOperation, LibraryState, Refs, Refusal, TargetKind, TextSanitizer, Write,
     WriteOperation,
 };
 
@@ -95,7 +100,23 @@ pub async fn answer_request(
     decide(
         write,
         caller,
-        (space, request),
+        PersonRequestTarget::Space { space, request },
+        WriteOperation::AnswerRequest,
+        input,
+    )
+    .await
+}
+
+pub async fn answer_request_in_namespace(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    request: &str,
+    input: RequestAnswer,
+) -> Result<DecidedRequest, PersonRequestError> {
+    decide(
+        write,
+        caller,
+        PersonRequestTarget::Id(request),
         WriteOperation::AnswerRequest,
         input,
     )
@@ -112,7 +133,26 @@ pub async fn approve_request(
     decide(
         write,
         caller,
-        (space, request),
+        PersonRequestTarget::Space { space, request },
+        WriteOperation::ApproveRequest,
+        RequestAnswer {
+            version: input.version,
+            ..RequestAnswer::default()
+        },
+    )
+    .await
+}
+
+pub async fn approve_request_in_namespace(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    request: &str,
+    input: RequestApproval,
+) -> Result<DecidedRequest, PersonRequestError> {
+    decide(
+        write,
+        caller,
+        PersonRequestTarget::Id(request),
         WriteOperation::ApproveRequest,
         RequestAnswer {
             version: input.version,
@@ -132,7 +172,27 @@ pub async fn decline_request(
     decide(
         write,
         caller,
-        (space, request),
+        PersonRequestTarget::Space { space, request },
+        WriteOperation::DeclineRequest,
+        RequestAnswer {
+            version: input.version,
+            text: input.reason,
+            ..RequestAnswer::default()
+        },
+    )
+    .await
+}
+
+pub async fn decline_request_in_namespace(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    request: &str,
+    input: RequestDecline,
+) -> Result<DecidedRequest, PersonRequestError> {
+    decide(
+        write,
+        caller,
+        PersonRequestTarget::Id(request),
         WriteOperation::DeclineRequest,
         RequestAnswer {
             version: input.version,
@@ -180,12 +240,23 @@ pub async fn record_request_pickup(
     let discovered = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_id(request)
+        .read_in_tenant(&caller.tenant_id, request)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    let authorized =
-        lock_request_space(write, caller, &discovered.space_id.to_string(), READ_ROLES).await?;
-    let mut row = lock_request(write, &authorized.space.id.to_string(), request).await?;
+    let mut row = match discovered.space_id {
+        Some(space_id) => {
+            let authorized =
+                lock_request_space(write, caller, &space_id.to_string(), READ_ROLES).await?;
+            lock_request(write, &authorized.space.id.to_string(), request).await?
+        }
+        None => {
+            lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+                .await
+                .map_err(SpaceAccessError::from)?;
+            check_active_person(write.handle(), caller).await?;
+            lock_request_in_tenant(write, &caller.tenant_id, request).await?
+        }
+    };
     if row.requester_agent_id != caller.agent_id() || caller.agent_id().is_none() {
         write.finish_without_record();
         return Ok(row.picked_up_at.map(|at| ApiTime(at.with_timezone(&Utc))));
@@ -199,7 +270,7 @@ pub async fn record_request_pickup(
         write.record(
             WriteOperation::RecordRequestPickup,
             &caller.tenant_id,
-            vec![object_refs("request", row.id, Some(row.space_id))],
+            vec![object_refs("request", row.id, row.space_id)],
         );
     } else {
         write.finish_without_record();
@@ -399,20 +470,135 @@ pub(super) async fn lock_request(
     Ok(row)
 }
 
+pub(super) async fn lock_request_in_tenant(
+    write: &Write<'_>,
+    tenant: &str,
+    request: &str,
+) -> Result<space_person_request::Model, PersonRequestError> {
+    let repo = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let discovered = repo
+        .read_in_tenant(tenant, request)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let locked_spaces = lock_attached_join_spaces(write, &discovered, &BTreeSet::new()).await?;
+    if let Some(task) = discovered.from_task_id {
+        TaskRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_by_id(&task.to_string())
+            .await?;
+    }
+    let row = repo
+        .locked_in_tenant(tenant, &discovered.id.to_string())
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    if row.from_task_id != discovered.from_task_id {
+        return Err(PersonRequestError::NotFound);
+    }
+    if row.space_id.is_none() {
+        lock_attached_join_spaces(write, &row, &locked_spaces).await?;
+    }
+    Ok(row)
+}
+
+pub(super) async fn lock_attached_join_spaces(
+    write: &Write<'_>,
+    observed: &space_person_request::Model,
+    already_locked: &BTreeSet<Uuid>,
+) -> Result<BTreeSet<Uuid>, PersonRequestError> {
+    let approvals = AgentApprovalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .in_request(observed.id)
+        .await?;
+    if approvals.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let member_ids: Vec<Uuid> = approvals.iter().map(|row| row.member_id).collect();
+    let members = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(&member_ids)
+        .await?;
+    let mut space_ids: BTreeSet<Uuid> = members.iter().map(|member| member.space_id).collect();
+    if let Some(space_id) = observed.space_id {
+        space_ids.remove(&space_id);
+    }
+    for locked in already_locked {
+        space_ids.remove(locked);
+    }
+    if space_ids.is_empty() {
+        return Ok(space_ids);
+    }
+    let to_lock: Vec<Uuid> = space_ids.iter().copied().collect();
+    MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_spaces(&to_lock)
+        .await?;
+    Ok(space_ids)
+}
+
+async fn lock_decision_target(
+    write: &Write<'_>,
+    caller: &Caller,
+    target: PersonRequestTarget<'_>,
+) -> Result<space_person_request::Model, PersonRequestError> {
+    match target {
+        PersonRequestTarget::Space { space, request } => {
+            let authorized = lock_request_space(write, caller, space, WRITE_ROLES)
+                .await
+                .map_err(unknown_request)?;
+            lock_request(write, &authorized.space.id.to_string(), request).await
+        }
+        PersonRequestTarget::Id(request) => {
+            let discovered = PersonRequestRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .read_in_tenant(&caller.tenant_id, request)
+                .await?
+                .ok_or(PersonRequestError::NotFound)?;
+            match discovered.space_id {
+                Some(space_id) => {
+                    let authorized =
+                        lock_request_space(write, caller, &space_id.to_string(), WRITE_ROLES)
+                            .await
+                            .map_err(unknown_request)?;
+                    lock_request(write, &authorized.space.id.to_string(), request).await
+                }
+                None => {
+                    lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+                        .await
+                        .map_err(|err| unknown_request(SpaceAccessError::from(err).into()))?;
+                    check_active_person(write.handle(), caller)
+                        .await
+                        .map_err(|err| unknown_request(err.into()))?;
+                    lock_request_in_tenant(write, &caller.tenant_id, request).await
+                }
+            }
+        }
+    }
+}
+
 async fn decide(
     write: &mut Write<'_>,
     caller: &Caller,
-    (space, request): (&str, &str),
+    target: PersonRequestTarget<'_>,
     operation: WriteOperation,
     mut input: RequestAnswer,
 ) -> Result<DecidedRequest, PersonRequestError> {
     caller.person()?;
+    let call_target = match target {
+        PersonRequestTarget::Id(id) => CallTarget::Object(TargetKind::Request, id),
+        PersonRequestTarget::Space { space, .. } => CallTarget::Space(space),
+    };
     write
-        .begin_operation(caller, operation, CallTarget::Space(space))
+        .begin_operation(caller, operation, call_target)
         .await??;
-    let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
     validate_answer_shape(caller, operation, &input)?;
-    let mut row = lock_request(write, &authorized.space.id.to_string(), request).await?;
+    let mut row = lock_decision_target(write, caller, target).await?;
     if row.status == "pending" {
         validate_decider(write, caller, &row).await?;
     }
@@ -435,9 +621,10 @@ async fn decide(
         write.finish_without_record();
     }
     let request = person_request_result(
-        caller,
+        &caller.tenant_id,
+        Some(caller),
         (write.handle(), &write.state().settings().request_kinds),
-        &row.space_id.to_string(),
+        row.space_id.map(|id| id.to_string()).as_deref(),
         ItemRef::Id(&row.id.to_string()),
     )
     .await?;
@@ -537,7 +724,7 @@ fn clean_decision(
             },
         ));
     }
-    let key = format_key(KeyKind::Request, row.number);
+    let key = request_label(row);
     let (location, field, limit) = if answer {
         (format!("{key}'s answer"), "text", CHECKPOINT_MAX_CHARACTERS)
     } else {
@@ -567,7 +754,7 @@ async fn check_version(
     if sent < row.target_version {
         let task = request_task(write, row).await?;
         let target = task.map_or_else(
-            || format_key(KeyKind::Request, row.number),
+            || request_label(row),
             |task| format!("{}'s result", format_key(KeyKind::Task, task.number)),
         );
         return Err(PersonRequestError::VersionChanged(format!(
@@ -588,7 +775,7 @@ async fn check_state(
     operation: WriteOperation,
     input: &RequestAnswer,
 ) -> Result<bool, PersonRequestError> {
-    let key = format_key(KeyKind::Request, row.number);
+    let key = request_label(row);
     if row.status == "stale" {
         return Err(stale_receipt(write, row, &key).await?);
     }
@@ -761,6 +948,258 @@ async fn resolve_immediate(
     save_request(write, row).await?;
     host_effect(write, row, &decider, (operation, &input)).await?;
     request_event(write, caller, row, operation, Some("pending")).await?;
+    settle_attached_joins(write, caller, row, operation, now).await?;
+    Ok(())
+}
+
+async fn settle_attached_joins(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    operation: WriteOperation,
+    now: DateTime<Utc>,
+) -> Result<(), PersonRequestError> {
+    if operation == WriteOperation::AnswerRequest {
+        return Ok(());
+    }
+    let approvals = AgentApprovalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .in_request(row.id)
+        .await?;
+    if approvals.is_empty() {
+        return Ok(());
+    }
+    let decider = require_stored_id(caller.person_id())?;
+    let fixed_now = now.fixed_offset();
+    let approved = operation == WriteOperation::ApproveRequest;
+    let new_state = if approved { "approved" } else { "declined" };
+    let approval_repo = AgentApprovalRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let mut pending_member_ids = Vec::new();
+    for approval in approvals {
+        if approval.state == "pending" {
+            let member_id = approval.member_id;
+            let mut active = approval.clone().into_active_model();
+            active.state = Set(new_state.into());
+            active.decided_by = Set(Some(decider));
+            active.decided_at = Set(Some(fixed_now));
+            active.updated_at = Set(fixed_now);
+            approval_repo.update(active).await?;
+            if !pending_member_ids.contains(&member_id) {
+                pending_member_ids.push(member_id);
+            }
+        }
+    }
+    if approved {
+        admit_unblocked_members(write, &caller.tenant_id, &pending_member_ids).await?;
+    } else {
+        decline_attached_members(
+            write,
+            &caller.tenant_id,
+            &pending_member_ids,
+            (decider, row.id, now),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn admit_unblocked_members(
+    write: &mut Write<'_>,
+    tenant: &str,
+    member_ids: &[Uuid],
+) -> Result<(), PersonRequestError> {
+    if member_ids.is_empty() {
+        return Ok(());
+    }
+    let fixed_now = stored_time(super::time::now_millis()?)?;
+    let members = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(member_ids)
+        .await?;
+    for member in members {
+        if member.state != "pending" {
+            continue;
+        }
+        let all_approvals = AgentApprovalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .for_members(&[member.id])
+            .await?;
+        if all_approvals.iter().any(|row| row.state == "pending") {
+            continue;
+        }
+        let mut active = member.clone().into_active_model();
+        active.state = Set("active".into());
+        active.admitted_at = Set(Some(fixed_now));
+        active.updated_at = Set(fixed_now);
+        MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(active)
+            .await?;
+        if let Some(agent) = member.agent_id {
+            AgentDepartureNoticeRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .delete_by_agent(agent)
+                .await?;
+            write.record_kind_metadata(
+                WriteOperation::ChangeMember,
+                MEMBER_CHANGED,
+                tenant,
+                (
+                    vec![object_refs("agent", agent, Some(member.space_id))],
+                    BTreeMap::from([
+                        ("before".into(), serde_json::json!({"state": "pending"})),
+                        ("after".into(), serde_json::json!({"state": "active"})),
+                    ]),
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn decline_attached_members(
+    write: &mut Write<'_>,
+    tenant: &str,
+    member_ids: &[Uuid],
+    (decider, declined_request_id, now): (Uuid, Uuid, DateTime<Utc>),
+) -> Result<(), PersonRequestError> {
+    if member_ids.is_empty() {
+        return Ok(());
+    }
+    let fixed_now = now.fixed_offset();
+    let mut declined_ids = Vec::new();
+    let members = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(member_ids)
+        .await?;
+    for member in members {
+        if member.state != "pending" {
+            continue;
+        }
+        let mut active = member.clone().into_active_model();
+        active.state = Set("declined".into());
+        active.updated_at = Set(fixed_now);
+        MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(active)
+            .await?;
+        declined_ids.push(member.id);
+        if let Some(agent) = member.agent_id {
+            write.record_metadata(
+                WriteOperation::DeclineAgent,
+                tenant,
+                vec![object_refs("agent", agent, Some(member.space_id))],
+                BTreeMap::from([
+                    ("member_state".into(), serde_json::json!("declined")),
+                    ("membership_changed".into(), serde_json::json!(true)),
+                ]),
+            );
+        }
+    }
+    close_sibling_join_requests(
+        write,
+        (tenant, Some(decider), Some("agent_declined")),
+        declined_request_id,
+        &declined_ids,
+        now,
+    )
+    .await
+}
+
+pub(super) async fn close_sibling_join_requests(
+    write: &mut Write<'_>,
+    (tenant, actor, cause): (&str, Option<Uuid>, Option<&str>),
+    parent_request_id: Uuid,
+    member_ids: &[Uuid],
+    now: DateTime<Utc>,
+) -> Result<(), PersonRequestError> {
+    if member_ids.is_empty() {
+        return Ok(());
+    }
+    let all_rows = AgentApprovalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_members(member_ids)
+        .await?;
+    let sibling_ids: Vec<Uuid> = all_rows
+        .iter()
+        .filter(|row| row.request_id != parent_request_id && row.state == "pending")
+        .map(|row| row.request_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if sibling_ids.is_empty() {
+        return Ok(());
+    }
+    let siblings = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .locked_ids(&sibling_ids)
+        .await?;
+    for sibling in siblings {
+        close_single_sibling_join(write, sibling, (tenant, actor, cause), now).await?;
+    }
+    Ok(())
+}
+
+async fn close_single_sibling_join(
+    write: &mut Write<'_>,
+    mut sibling: space_person_request::Model,
+    (tenant, actor, cause): (&str, Option<Uuid>, Option<&str>),
+    now: DateTime<Utc>,
+) -> Result<(), PersonRequestError> {
+    if sibling.status != "pending" || sibling.kind != "agent_join" {
+        return Ok(());
+    }
+    let fixed_now = now.fixed_offset();
+    let rows = AgentApprovalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .in_request(sibling.id)
+        .await?;
+    for row in rows {
+        if row.state == "pending" {
+            let mut active = row.into_active_model();
+            active.state = Set("withdrawn".into());
+            active.decided_by = Set(actor);
+            active.decided_at = Set(Some(fixed_now));
+            active.updated_at = Set(fixed_now);
+            AgentApprovalRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .update(active)
+                .await?;
+        }
+    }
+    let prior_waits_on = sibling.waits_on;
+    sibling.status = "withdrawn".into();
+    sibling.cause = cause.map(str::to_owned);
+    sibling.open_task_id = None;
+    sibling.waits_on = None;
+    sibling.decided_by = actor;
+    sibling.decided_at = Some(fixed_now);
+    save_request(write, &sibling).await?;
+    sibling.waits_on = prior_waits_on;
+    let (refs, mut metadata) = event_parts(&sibling, "pending");
+    if let Some(cause) = cause {
+        metadata.insert("cause".into(), serde_json::json!(cause));
+    }
+    metadata.insert("recipients".into(), serde_json::json!([]));
+    write.record_kind_metadata(
+        WriteOperation::WithdrawRequest,
+        REQUEST_WITHDRAWN,
+        tenant,
+        (refs, metadata),
+    );
     Ok(())
 }
 
@@ -862,6 +1301,13 @@ async fn settle_hold(
     Ok(true)
 }
 
+fn request_label(row: &space_person_request::Model) -> String {
+    row.number.map_or_else(
+        || "the request".to_owned(),
+        |number| format_key(KeyKind::Request, number),
+    )
+}
+
 async fn save_request(
     write: &mut Write<'_>,
     row: &space_person_request::Model,
@@ -874,13 +1320,15 @@ async fn save_request(
     Ok(())
 }
 
-fn event_parts(
+pub(super) fn event_parts(
     row: &space_person_request::Model,
     before: &str,
 ) -> (Vec<Refs>, BTreeMap<String, serde_json::Value>) {
-    let mut refs = object_refs("request", row.id, Some(row.space_id));
+    let mut refs = object_refs("request", row.id, row.space_id);
     if let Some(record) = refs.record.as_mut() {
-        record.key = Some(format_key(KeyKind::Request, row.number));
+        record.key = row
+            .number
+            .map(|number| format_key(KeyKind::Request, number));
     }
     let metadata = serde_json::json!({"kind": row.kind, "blocking": row.blocking, "decision": row.decision_id, "waits_on_before": if before.is_empty() { None } else { row.waits_on }, REQUEST_WAITS_ON_AFTER: if row.status == "pending" { row.waits_on } else { None }, REQUEST_ASKER: if row.requester_agent_id.is_none() { Some(row.requested_by) } else { None }, REQUEST_ASKER_AGENT: row.requester_agent_id, "asker_sponsor": row.requester_agent_id.map(|_| row.requested_by), "before": before, "after": row.status});
     (

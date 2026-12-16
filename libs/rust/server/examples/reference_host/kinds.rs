@@ -1,8 +1,10 @@
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    HostRequestKind, KindDecision, KindDecisionAsk, KindOperation, Refusal, RequestForm, Write,
+    HostRequestKind, KindDecision, KindDecisionAsk, KindOperation, Refusal, RequestForm, RouteAsk,
+    Write,
 };
 use sea_orm::DatabaseTransaction;
+use uuid::Uuid;
 
 pub struct VendorCheck;
 
@@ -40,5 +42,12 @@ impl HostRequestKind for VendorCheck {
         _decision: &'a KindDecisionAsk<'a>,
     ) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async { Ok(()) })
+    }
+    fn route<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        ask: &'a RouteAsk,
+    ) -> BoxFuture<'a, anyhow::Result<Uuid>> {
+        Box::pin(async move { Ok(ask.sponsor) })
     }
 }

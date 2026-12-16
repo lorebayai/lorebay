@@ -17,6 +17,18 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/requests/{request}/answer",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/requests/{request}/approve",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/requests/{request}/decline",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/requests/{request}/withdraw",
     ),
     (

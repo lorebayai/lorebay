@@ -1410,7 +1410,11 @@ fn waiting_request_records(
         .map(|row| {
             Ok(TaskWaitingRequest {
                 id: row.id.to_string(),
-                key: format_key(KeyKind::Request, row.number),
+                key: format_key(
+                    KeyKind::Request,
+                    row.number
+                        .ok_or_else(|| DbErr::Type("Task request is missing its number".into()))?,
+                ),
                 kind: row.kind,
                 waits_on: row
                     .waits_on
@@ -1763,6 +1767,7 @@ async fn namespace_task_spaces(
                     operation: LIST_TASKS.into(),
                     target: CallTarget::Space(&id.to_string()),
                     person_add: None,
+                    new_agent: false,
                 },
             )
             .await?
@@ -1991,6 +1996,7 @@ async fn authorized_task_order(
                         operation: CallOperation::Read("get_task"),
                         target: CallTarget::Object(TargetKind::Task, id),
                         person_add: None,
+                        new_agent: false,
                     },
                 )
                 .await??;

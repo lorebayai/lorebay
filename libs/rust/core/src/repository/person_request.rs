@@ -1,12 +1,10 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
-use sea_orm::sea_query::{
-    CaseStatement, Expr, ExprTrait, JoinType, LockType, Query, SelectStatement,
-};
+use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, LockType, Query, SelectStatement};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, RelationTrait,
+    QueryFilter, QueryOrder, QuerySelect,
 };
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -17,10 +15,10 @@ use super::member::reader_active_spaces;
 use super::request_hold::effective_request_status;
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
-use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model, Relation};
+use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model};
 use crate::entity::{
-    member, space, space_agent_approval, space_knowledge as entry,
-    space_knowledge_proposal as proposal, space_person,
+    member, space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
+    space_person,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -119,8 +117,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             return Ok(Vec::new());
         };
         Entity::find()
-            .join(JoinType::InnerJoin, Relation::Space.def())
-            .filter(space::Column::TenantId.eq(stored_id(tenant)))
+            .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::Number.eq(number))
             .filter(Column::SpaceId.in_subquery(reader_active_spaces(person)))
             .limit(2)
@@ -136,8 +133,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         sponsor: Uuid,
     ) -> Result<Vec<Model>, DbErr> {
         Entity::find()
-            .join(JoinType::InnerJoin, Relation::Space.def())
-            .filter(space::Column::TenantId.eq(tenant))
+            .filter(Column::TenantId.eq(tenant))
             .filter(Column::SpaceId.in_subquery(reader_active_spaces(reader)))
             .filter(Column::Kind.eq("knowledge"))
             .filter(Column::Status.eq("pending"))
@@ -171,6 +167,27 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             query = query.lock_exclusive();
         }
         query.one(self.connection).await
+    }
+
+    pub async fn locked_in_tenant(&self, tenant: &str, id: &str) -> Result<Option<Model>, DbErr> {
+        let (Some(tenant), Some(id)) = (stored_id(tenant), stored_id(id)) else {
+            return Ok(None);
+        };
+        let mut query = Entity::find_by_id(id).filter(Column::TenantId.eq(tenant));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        query.one(self.connection).await
+    }
+
+    pub async fn read_in_tenant(&self, tenant: &str, id: &str) -> Result<Option<Model>, DbErr> {
+        let (Some(tenant), Some(id)) = (stored_id(tenant), stored_id(id)) else {
+            return Ok(None);
+        };
+        Entity::find_by_id(id)
+            .filter(Column::TenantId.eq(tenant))
+            .one(self.connection)
+            .await
     }
     pub async fn pending_for_departure(
         &self,
@@ -293,9 +310,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         person: Uuid,
     ) -> Result<Vec<Model>, DbErr> {
         Entity::find()
-            .join(JoinType::InnerJoin, Relation::Space.def())
-            .filter(space::Column::TenantId.eq(stored_id(tenant)))
-            .filter(Column::Kind.eq("agent_join"))
+            .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::Status.eq("pending"))
             .filter(Column::Id.in_subquery(pending_approvals(person)))
             .order_by_asc(Column::Id)
@@ -414,8 +429,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .and_where(Expr::col(space_person::Column::RemovedAt).is_null())
             .to_owned();
         Entity::find()
-            .join(JoinType::InnerJoin, Relation::Space.def())
-            .filter(space::Column::TenantId.eq(stored_id(tenant)))
+            .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::RequestedBy.eq(stored_id(person)))
             .filter(Column::RequestedBy.in_subquery(active))
             .filter(Column::RequesterAgentId.eq(stored_id(agent)))
@@ -432,8 +446,8 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Entity::find_by_id(id)
             .select_only()
             .column(Column::SpaceId)
-            .join(JoinType::InnerJoin, Relation::Space.def())
-            .filter(space::Column::TenantId.eq(tenant))
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.is_not_null())
             .into_tuple::<Uuid>()
             .one(self.connection)
             .await

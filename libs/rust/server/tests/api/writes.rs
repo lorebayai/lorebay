@@ -15,7 +15,8 @@ use futures_util::future::{BoxFuture, ready};
 use futures_util::{FutureExt, StreamExt, stream};
 use lorebay_core::{
     Allowance, CallContext, CallOperation, Caller, CallerPolicy, CallerResolver, FileStreams,
-    LibraryState, OrgRole, PersonError, Refusal, RefusalKind, TenantKind, WriteOperation,
+    HostRequestKind, KindDecision, KindDecisionAsk, KindOperation, LibraryState, OrgRole,
+    PersonError, Refusal, RefusalKind, RequestForm, RouteAsk, TenantKind, Write, WriteOperation,
     tenants_without_creator,
 };
 use lorebay_database::{Database, DatabaseOptions};
@@ -44,10 +45,67 @@ use crate::helpers::{
 };
 
 mod named_agents;
+mod person_requests;
 mod request_departure;
 
 const POLICY_REFUSED_DETAIL: &str = "Policy refused this write.";
 pub(super) const PRIVATE_SESSION_POLICY_CAUSE: &str = "private session policy cause";
+
+pub(super) struct TestHostJoinKind(pub(super) Mutex<Option<String>>);
+
+impl HostRequestKind for TestHostJoinKind {
+    fn name(&self) -> &'static str {
+        "test.host_join"
+    }
+
+    fn form(&self) -> RequestForm {
+        RequestForm::Approval
+    }
+
+    fn decisions(&self) -> Vec<KindDecision> {
+        vec![
+            KindDecision {
+                operation: KindOperation::Approve,
+                label: "Approve".to_owned(),
+                required_parts: Vec::new(),
+            },
+            KindDecision {
+                operation: KindOperation::Decline,
+                label: "Decline".to_owned(),
+                required_parts: Vec::new(),
+            },
+        ]
+    }
+
+    fn route<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        _ask: &'a RouteAsk,
+    ) -> BoxFuture<'a, anyhow::Result<Uuid>> {
+        let host = self.0.lock().unwrap().clone();
+        async move {
+            let host = host.ok_or_else(|| anyhow::anyhow!("missing test host person"))?;
+            Ok(Uuid::parse_str(&host)?)
+        }
+        .boxed()
+    }
+
+    fn check<'a>(
+        &'a self,
+        _transaction: &'a sea_orm::DatabaseTransaction,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Option<Refusal>>> {
+        ready(Ok(None)).boxed()
+    }
+
+    fn effect<'a>(
+        &'a self,
+        _write: &'a mut Write<'_>,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        ready(Ok(())).boxed()
+    }
+}
 
 #[derive(Default)]
 struct TestCallerPolicy {
@@ -129,7 +187,12 @@ impl CallerPolicy for TestCallerPolicy {
         }
         if matches!(call.target, lorebay_core::CallTarget::AgentJoin { .. }) {
             let join = self.join.lock().unwrap().clone();
-            return ready(Ok(join.unwrap_or(Allowance::Allowed))).boxed();
+            return ready(Ok(match join {
+                Some(Allowance::Hold(_)) if !call.new_agent => Allowance::Allowed,
+                Some(allowance) => allowance,
+                None => Allowance::Allowed,
+            }))
+            .boxed();
         }
         if call.operation == CallOperation::Write(WriteOperation::ChangePerson) {
             self.change_person_asks.fetch_add(1, Ordering::SeqCst);

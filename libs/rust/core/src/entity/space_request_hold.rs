@@ -8,7 +8,7 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
     pub tenant_id: Uuid,
-    pub space_id: Uuid,
+    pub space_id: Option<Uuid>,
     pub request_id: Uuid,
     pub holder_person_id: Uuid,
     pub option_id: Uuid,

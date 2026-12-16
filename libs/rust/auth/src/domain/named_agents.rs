@@ -6,7 +6,7 @@ use aws_lc_rs::rand;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller,
     CallerError, CreatedAgentSpace, NewSpace, SpaceError, TenantError, Write, WriteOperation,
-    admit_named_agent, and_list, create_begun_space_for_agent, read_space,
+    admit_named_agent, and_list, create_begun_space_for_agent, is_host_declined_agent, read_space,
     rename_agent_memberships, space_address, space_for_join,
 };
 use lorebay_http::{
@@ -1199,11 +1199,30 @@ async fn hand_off_allowance(
             .map_err(NamedAgentError::from)?;
         return Ok(Allowance::Allowed);
     }
+    let new_agent = if let Some(agent_id) = discovered.agent_id {
+        let tenant = require_stored_id(&library_caller.tenant_id).map_err(NamedAgentError::from)?;
+        let existing = AgentRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .by_ids(tenant, &[agent_id])
+            .await?
+            .into_iter()
+            .next();
+        agent_counts_as_new(
+            write.transaction(),
+            &library_caller.tenant_id,
+            existing.as_ref(),
+        )
+        .await?
+    } else {
+        join_new_agent(write.transaction(), &library_caller, &join_input.name, None).await?
+    };
     write
         .begin_agent_join(
             &library_caller,
             &discovered.space_id.to_string(),
             &join_input.name,
+            new_agent,
         )
         .await
         .map_err(|error| NamedAgentError::from(error).into())
@@ -1339,8 +1358,15 @@ async fn replay_hand_off_connect(
     let library_caller =
         VerifiedCaller::Agent(hand_off_agent_caller(person, sign_in_id, fresh_role))
             .library_caller();
+    let new_agent =
+        agent_counts_as_new(write.transaction(), &person.tenant_id, Some(&named)).await?;
     let allowance = write
-        .begin_agent_join_repeat(&library_caller, &space_id.to_string(), &named.name)
+        .begin_agent_join_repeat(
+            &library_caller,
+            &space_id.to_string(),
+            &named.name,
+            new_agent,
+        )
         .await
         .map_err(NamedAgentError::from)?;
     write.finish_without_record();
@@ -1512,8 +1538,14 @@ async fn run_join(
         caller.agent = Some(agent.clone());
     }
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
-    let (allowance, run, repeated) =
-        prepare_join(write, &library_caller, space, &input.name, keyed).await?;
+    let (allowance, run, repeated) = prepare_join(
+        write,
+        &library_caller,
+        space,
+        (&input.name, input.rename_of.as_deref()),
+        keyed,
+    )
+    .await?;
     let (rows, _) =
         locked_graph(state, write.transaction(), &caller, AgentTenantLock::Write).await?;
     // Host policy can lock rows before the graph. Retry the write if the agent was renamed.
@@ -1569,16 +1601,50 @@ async fn refreshed_carried_name(
     Ok((named.name != inferred.name).then(|| named.name.clone()))
 }
 
+async fn agent_counts_as_new(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    existing: Option<&agent::Model>,
+) -> Result<bool, NamedAgentError> {
+    let Some(row) = existing else {
+        return Ok(true);
+    };
+    if row.refusal_code.is_some() {
+        return Ok(true);
+    }
+    Ok(is_host_declined_agent(transaction, tenant_id, row.id).await?)
+}
+
+async fn join_new_agent(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    name: &str,
+    rename_of: Option<&str>,
+) -> Result<bool, NamedAgentError> {
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let sponsor = require_stored_id(caller.person_id())?;
+    let repo = AgentRepository::builder().connection(transaction).build();
+    let existing = if let Some(id) = rename_of.and_then(stored_id) {
+        repo.by_ids(tenant, &[id]).await?.into_iter().next()
+    } else {
+        repo.by_name(tenant, sponsor, &name.to_lowercase()).await?
+    };
+    agent_counts_as_new(transaction, &caller.tenant_id, existing.as_ref()).await
+}
+
 async fn prepare_join(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
-    name: &str,
+    (name, rename_of): (&str, Option<&str>),
     keyed: Option<&KeyedWrite>,
 ) -> Result<(Allowance, Option<FreshRun>, Option<RecordedOutcome>), NamedAgentError> {
+    let new_agent = join_new_agent(write.transaction(), caller, name, rename_of).await?;
     let Some(keyed) = keyed else {
         return Ok((
-            write.begin_agent_join(caller, space, name).await?,
+            write
+                .begin_agent_join(caller, space, name, new_agent)
+                .await?,
             None,
             None,
         ));
@@ -1595,13 +1661,17 @@ async fn prepare_join(
         Claim::Recorded(outcome) => {
             attempt.commit().await?;
             Ok((
-                write.begin_agent_join_repeat(caller, space, name).await?,
+                write
+                    .begin_agent_join_repeat(caller, space, name, new_agent)
+                    .await?,
                 None,
                 Some(outcome),
             ))
         }
         Claim::Fresh(run) => {
-            let allowance = write.begin_agent_join(caller, space, name).await?;
+            let allowance = write
+                .begin_agent_join(caller, space, name, new_agent)
+                .await?;
             if matches!(allowance, Allowance::Refused(_)) {
                 attempt.rollback().await?;
                 Ok((allowance, None, None))
@@ -2076,7 +2146,7 @@ async fn rename_join(
             graph_changed: intent.graph_changed,
             agent: identity(&renamed),
             code: intent.input.join_code,
-            approvals: Vec::new(),
+            held: None,
             now: intent.now,
         },
     )
@@ -2240,9 +2310,9 @@ async fn attach_and_admit(
     let (first, link_changed) =
         confirm_connection_link(write.transaction(), caller, &named, now).await?;
     let identity_changed = reactivate_named_agent(write.transaction(), &named, now).await?;
-    let approvals = match allowance {
-        Allowance::Hold(people) => people,
-        _ => Vec::new(),
+    let held = match allowance {
+        Allowance::Hold(held) => Some(held),
+        _ => None,
     };
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     let admission = admit_named_agent(
@@ -2252,7 +2322,7 @@ async fn attach_and_admit(
             graph_changed: graph_changed || link_changed || identity_changed,
             agent: identity(&named),
             code: input.join_code,
-            approvals,
+            held,
             now,
         },
     )

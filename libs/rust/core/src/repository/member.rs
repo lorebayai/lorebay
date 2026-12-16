@@ -105,6 +105,16 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn active_in_space(&self, tenant: &str, space_id: &str) -> Result<Vec<Model>, DbErr> {
         self.active_in_spaces(tenant, &stored_id(space_id).into_iter().collect::<Vec<_>>())
             .await
