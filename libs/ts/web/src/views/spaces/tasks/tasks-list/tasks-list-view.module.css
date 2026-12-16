@@ -137,7 +137,7 @@
 }
 
 .page {
-  --row-status-width: minmax(11.5rem, max-content);
+  --row-status-width: minmax(13rem, max-content);
 
   min-inline-size: 0;
   color: var(--color-on-surface);

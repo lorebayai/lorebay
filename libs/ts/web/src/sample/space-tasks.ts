@@ -588,12 +588,13 @@ function workingTasks(length: number): Task[] {
     const [agent, sponsor] = sponsors[index % sponsors.length] ?? sponsors[0];
     const [title, reason] = workTypes[index % workTypes.length] ?? workTypes[0];
     const round = Math.floor(index / workTypes.length);
-    const audience = workAudiences[round % workAudiences.length] ?? "Crew";
+    const audience =
+      workAudiences[(index + round) % workAudiences.length] ?? "Crew";
     const language =
       workLanguages[
         Math.floor(round / workAudiences.length) % workLanguages.length
       ] ?? "";
-    const minutes = index + 6;
+    const minutes = Math.round(6 + index ** 1.35);
     return {
       id: "T-" + String(760 + index),
       spaceId: "crew",
