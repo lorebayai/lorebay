@@ -3305,7 +3305,7 @@ async fn watch_changes_drops_deleted_tenant_and_ends_on_account_deletion() -> Re
 }
 
 async fn assert_account_deletion_ends_stream(mounted: Mounted) -> Result<()> {
-    let (mut response, _, _) = open_mounted_space_stream(&mounted).await?;
+    let (mut response, _, _, mut buffer) = open_mounted_space_stream(&mounted).await?;
     sleep(Duration::from_millis(1100)).await;
     let alice_account = *mounted
         .accounts
@@ -3313,12 +3313,11 @@ async fn assert_account_deletion_ends_stream(mounted: Mounted) -> Result<()> {
         .context("missing alice account")?;
     delete_account(&mounted.auth, alice_account).await?;
     insert_outbox_hint(&mounted.auth, "all", None, None, &["resync"]).await?;
-    let mut buffer = String::new();
     await_scope_lost(&mut response, &mut buffer).await
 }
 
 async fn assert_tenant_deletion_drops_scopes(mounted: Mounted) -> Result<()> {
-    let (mut response, team_id, space_id) = open_mounted_space_stream(&mounted).await?;
+    let (mut response, team_id, space_id, mut buffer) = open_mounted_space_stream(&mounted).await?;
     sleep(Duration::from_millis(1100)).await;
     delete_org_tenant(&mounted.auth, None, &team_id.to_string()).await?;
     insert_outbox_hint(
@@ -3329,7 +3328,6 @@ async fn assert_tenant_deletion_drops_scopes(mounted: Mounted) -> Result<()> {
         &["tasks"],
     )
     .await?;
-    let mut buffer = String::new();
     let dropped = await_access_drops(&mut response, &mut buffer, 2).await?;
     assert!(dropped.contains("tenant"), "{dropped:?}");
     assert!(dropped.contains("space"), "{dropped:?}");
@@ -3350,7 +3348,9 @@ async fn assert_tenant_deletion_drops_scopes(mounted: Mounted) -> Result<()> {
     await_scope_lost(&mut response, &mut buffer).await
 }
 
-async fn open_mounted_space_stream(mounted: &Mounted) -> Result<(reqwest::Response, Uuid, Uuid)> {
+async fn open_mounted_space_stream(
+    mounted: &Mounted,
+) -> Result<(reqwest::Response, Uuid, Uuid, String)> {
     let cli_token = log_in(&mounted.auth).await?;
     let session = sign_in_session(&mounted.auth).await?;
     let token = session["access_token"].as_str().context("browser token")?;
@@ -3378,12 +3378,12 @@ async fn open_mounted_space_stream(mounted: &Mounted) -> Result<(reqwest::Respon
     );
     let team_id = Uuid::parse_str(team["id"].as_str().context("team id")?)?;
     let space_id = Uuid::parse_str(space["id"].as_str().context("space id")?)?;
+    let slug = space["slug"].as_str().context("space slug")?;
     let path = format!(
-        "http://{}/v1/namespaces/team/spaces/{}/changes",
-        mounted.internal,
-        space["slug"].as_str().context("space slug")?
+        "http://{}/v1/namespaces/team/spaces/{slug}/changes",
+        mounted.internal
     );
-    let response = reqwest::Client::builder()
+    let mut response = reqwest::Client::builder()
         .no_proxy()
         .build()?
         .get(&path)
@@ -3392,7 +3392,40 @@ async fn open_mounted_space_stream(mounted: &Mounted) -> Result<(reqwest::Respon
         .send()
         .await?
         .error_for_status()?;
-    Ok((response, team_id, space_id))
+    mounted_body(
+        &mounted_request(
+            mounted.public,
+            (
+                "PATCH",
+                &format!("/api/v1/namespaces/team/spaces/{slug}"),
+                Some(&cli_token),
+                "Content-Type: application/json\r\n",
+                r#"{"name":"Live ready"}"#,
+            ),
+        )
+        .await,
+        200,
+    );
+    let mut buffer = String::new();
+    await_space_hint(&mut response, &mut buffer).await?;
+    Ok((response, team_id, space_id, buffer))
+}
+
+async fn await_space_hint(response: &mut reqwest::Response, buffer: &mut String) -> Result<()> {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            let (event, body) = read_sse_frame(response, buffer).await?;
+            if event == "hint"
+                && body["scope"] == "space"
+                && body["kinds"]
+                    .as_array()
+                    .is_some_and(|kinds| kinds.contains(&json!("spaces")))
+            {
+                return Ok::<_, anyhow::Error>(());
+            }
+        }
+    })
+    .await?
 }
 
 async fn await_access_drops(

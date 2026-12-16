@@ -18,6 +18,7 @@ use lorebay_live::PostgresLiveBus;
 use lorebay_live::{Frame, InProcessLiveBus, LiveStream, ScopeCheck};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::Secret;
+use sea_orm::DatabaseConnection;
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use thiserror::Error;
 use tokio::time::timeout;
@@ -34,7 +35,6 @@ impl ScopeCheck for AllowAll {
 
 pub struct TestDatabase {
     pub database: Database,
-    #[cfg(feature = "postgres")]
     pub url: Secret<String>,
     leases: Arc<dyn JobLeases>,
     _guard: DatabaseGuard,
@@ -50,6 +50,12 @@ impl TestDatabase {
             ));
         }
         Arc::new(InProcessLiveBus::default())
+    }
+
+    pub async fn connect_observer(&self) -> Result<DatabaseConnection> {
+        Ok(DatabaseOptions::from_url(self.url.clone())?
+            .connect_for_migrations()
+            .await?)
     }
 
     pub fn runner_settings(&self) -> RunnerSettings {
@@ -164,7 +170,6 @@ pub async fn test_database() -> Result<TestDatabase> {
     };
     Ok(TestDatabase {
         database,
-        #[cfg(feature = "postgres")]
         url,
         leases,
         _guard: guard,

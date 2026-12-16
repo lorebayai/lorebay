@@ -90,9 +90,13 @@ impl LogHandler for LiveHintConsumer {
     ) -> BoxFuture<'a, Result<Applied>> {
         Box::pin(async move {
             let kind = hint_kind(event.object());
+            let mut kinds = BTreeSet::from([kind.to_owned()]);
+            if event.kind == "tenant.deleted" {
+                kinds.insert(crate::ACCESS_KIND.to_owned());
+            }
             let hints: Vec<_> = targets(event)
                 .into_iter()
-                .map(|scope| hint(scope, kind))
+                .map(|scope| Hint::builder().scope(scope).kinds(kinds.clone()).build())
                 .collect();
             self.bus.publish(transaction, &hints).await?;
             Ok(Applied::Done)

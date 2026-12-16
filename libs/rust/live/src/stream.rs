@@ -132,4 +132,4 @@ impl Stream for LiveStream {
     }
 }
 
-const ACCESS_KIND: &str = "access";
+pub(crate) const ACCESS_KIND: &str = "access";

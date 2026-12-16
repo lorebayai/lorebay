@@ -3,19 +3,21 @@ use std::slice;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use chrono::{TimeDelta, Utc};
 use lorebay_core::{Hint, LiveBus, LiveMessage, Presence, RESYNC_KIND, Resync, Scope};
 use lorebay_database::{Backend, Database};
 use lorebay_jobs::JobRunner;
 use lorebay_live::{InProcessLiveBus, LiveOutboxJob};
 use sea_orm::sea_query::{Alias, Expr, Query};
-use sea_orm::{ConnectionTrait, DbErr};
+use sea_orm::{
+    ConnectionTrait, DbErr, SqliteTransactionMode, TransactionOptions, TransactionTrait,
+};
 use tokio::sync::oneshot;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::helpers::{WAIT, commit, message, test_database};
+use crate::helpers::{TestDatabase, WAIT, commit, message, test_database};
 #[cfg(feature = "postgres")]
 use crate::postgres::{PostgresCommitGate, hold_trigger};
 
@@ -162,6 +164,47 @@ async fn outbox_job_recovers_aged_hints_when_writer_stops() -> Result<()> {
         LiveMessage::Wake,
         "a drain after recovery carries no already-delivered hint"
     );
+    assert_idle_drain_skips_sqlite_lock(&db, &bus).await?;
+    Ok(())
+}
+
+async fn assert_idle_drain_skips_sqlite_lock(
+    db: &TestDatabase,
+    bus: &Arc<dyn LiveBus>,
+) -> Result<()> {
+    if db.database.backend() != Backend::Sqlite {
+        return Ok(());
+    }
+    let observer = db.connect_observer().await?;
+    let holder = observer
+        .begin_with_options(TransactionOptions {
+            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+            ..Default::default()
+        })
+        .await?;
+    let idle = JobRunner::start(
+        db.runner_settings(),
+        vec![Arc::new(LiveOutboxJob::new(bus.clone()))],
+    )
+    .await?;
+    sleep(Duration::from_millis(50)).await;
+    let idle_drain = timeout(
+        Duration::from_millis(200),
+        db.bus().drain(&db.database, Duration::ZERO),
+    )
+    .await;
+    let query = Query::select().expr(Expr::val(1)).to_owned();
+    let read = timeout(
+        Duration::from_millis(200),
+        db.database.connection().query_one(&query),
+    )
+    .await;
+    holder.rollback().await?;
+    idle.stop().await;
+    observer.close().await?;
+    idle_drain
+        .context("idle InProcessLiveBus::drain blocked SQLite pool while write lock was held")??;
+    read.context("idle LiveOutboxJob blocked SQLite pool while write lock was held")??;
     Ok(())
 }
 

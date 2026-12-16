@@ -8,8 +8,10 @@ use lorebay_core::{
     Event, HandlerFailure, Position, applied_event_ids_in, event_positions_in, parked_events,
     read_events,
 };
+use lorebay_database::Backend;
+use sea_orm::{SqliteTransactionMode, TransactionOptions, TransactionTrait};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use super::harness::{
@@ -193,6 +195,7 @@ async fn live_publication_retries_without_restarting_or_blocking_later_work() {
                 && retained(db, now, &[recent.id]).await,
             "resync reconstructs the lost scope and its durable acknowledgement releases retention"
         );
+        assert_sqlite_lock_recovery(db, now).await;
         let stopped = timeout(Duration::ZERO, finished.notified()).await.is_ok();
         runner.stop().await;
         assert!(
@@ -201,6 +204,32 @@ async fn live_publication_retries_without_restarting_or_blocking_later_work() {
         );
     })
     .await;
+}
+
+async fn assert_sqlite_lock_recovery(db: &EventsDatabase, now: DateTime<Utc>) {
+    if db.database.backend() != Backend::Sqlite {
+        return;
+    }
+    let locker = db.connect().await.unwrap();
+    let lock_target = scoped_event(now);
+    append(&db.database, &empty_log(), from_ref(&lock_target))
+        .await
+        .unwrap();
+    let holder = locker
+        .connection()
+        .begin_with_options(TransactionOptions {
+            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    sleep(Duration::from_millis(1600)).await;
+    holder.rollback().await.unwrap();
+    locker.connection().clone().close().await.unwrap();
+    assert!(
+        wait_effects(db, "recover_live", 4).await,
+        "consumer catches up after SQLite write lock clears"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

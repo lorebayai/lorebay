@@ -57,6 +57,9 @@ impl LiveBus for InProcessLiveBus {
             let cutoff = drain_cutoff(age)?;
             loop {
                 let draining = self.draining.clone().lock_owned().await;
+                if !has_rows(database.connection(), cutoff).await? {
+                    return Ok(());
+                }
                 let database = database.clone();
                 let sender = self.sender.clone();
                 // An in-flight commit and its broadcast retain the lock if the caller is cancelled.
