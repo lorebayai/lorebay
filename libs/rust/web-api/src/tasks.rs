@@ -436,7 +436,6 @@ pub(crate) struct TaskResponse {
     space: TaskSpaceResponse,
     #[serde(flatten)]
     summary: SpaceTaskSummaryResponse,
-    #[schema(required = true)]
     person_id: String,
     /// Every checkpoint of the task, not only the outline page.
     checkpoint_count: u64,

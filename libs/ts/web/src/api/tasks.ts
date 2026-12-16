@@ -106,7 +106,6 @@ const taskFile = z.object({
   file_name: z.string(),
   summary: z.string(),
   role: z.enum(["requested", "supporting"]),
-  text: z.string().nullable(),
   size: z.number().int(),
   scanned: z.boolean(),
   created_at: z.string(),
