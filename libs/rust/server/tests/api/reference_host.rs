@@ -113,8 +113,7 @@ async fn reference_host_closed_sign_up_refuses_new_and_restores_existing_account
         .host
         .mint_token(&owner, &org, AuthKind::CliDevice)
         .await?;
-    let before = provider_accounts(&server, &provider).await?;
-    assert_invitation_refused(&server, &cli, &org, &provider, "refused-new").await?;
+    let before = assert_invitation_refused(&server, &cli, &org, &provider, "refused-new").await?;
     assert_closed_existing_membership(&server, &owner, &existing, &org, &provider).await?;
     assert_eq!(
         provider_accounts(&server, &provider).await?,
@@ -138,7 +137,7 @@ async fn assert_invitation_refused(
     org: &OrgHandle,
     provider: &str,
     username: &str,
-) -> Result<()> {
+) -> Result<Value> {
     let before = provider_accounts(server, provider).await?;
     let response = server
         .client
@@ -152,7 +151,7 @@ async fn assert_invitation_refused(
         .await?;
     problem(response, StatusCode::FORBIDDEN, "sign_up.not_allowed").await?;
     assert_eq!(provider_accounts(server, provider).await?, before);
-    Ok(())
+    Ok(before)
 }
 
 async fn assert_closed_existing_membership(

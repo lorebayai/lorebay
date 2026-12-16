@@ -103,9 +103,8 @@ impl ChangeConsumer for Host {
 }
 
 async fn fixture(db: &TestDatabase) -> Result<(IdentityDriver, Arc<UsedLinks>, Uuid, Uuid)> {
-    let mut driver = IdentityDriver::hosted(db, ClaimsConfig::default()).await?;
     let used = Arc::new(UsedLinks::default());
-    driver.on_setup_link_used(used.clone()).await?;
+    let driver = IdentityDriver::hosted(db, ClaimsConfig::default(), Some(used.clone())).await?;
     let account = driver
         .account_store()
         .check_password(None, "alice", &Secret::from("test-password".to_owned()))
@@ -222,7 +221,7 @@ async fn setup_link_given_in_host_write_rolls_back_when_host_write_fails() -> Re
 #[tokio::test]
 async fn setup_link_accept_in_host_write_commits_person_and_host_effects_together() -> Result<()> {
     with_database(async |db| {
-        let (driver, _, org, account) = fixture(db).await?;
+        let (driver, used, org, account) = fixture(db).await?;
         let link = create_setup_link(driver.state(), offer(org, OrgRole::Member)).await?;
         let host = Arc::new(Host {
             offer: PersonAddOffer {
@@ -248,6 +247,8 @@ async fn setup_link_accept_in_host_write_commits_person_and_host_effects_togethe
                 request(org, account, link.id, link.revision),
             )
             .await?;
+            let seen = used.uses.lock().await.pop();
+            assert_eq!(seen, Some((org, link.id, account, true)));
             let result = state
                 .library
                 .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)

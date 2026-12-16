@@ -1,15 +1,15 @@
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use axum::extract::FromRef;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AccountInbound, AllowlistChange, AuthState, ConfiguredSignUp, NewSetupLink, OrgRole,
-    OutsideAccount, SetupLinkJoined, SetupLinkUsed, SetupLinkUsedCallback, SignUpMode,
-    change_allowlist_in, create_setup_link,
+    AccountInbound, AuthState, NewSetupLink, OrgRole, OutsideAccount, SetupLinkJoined,
+    SetupLinkUsed, SetupLinkUsedCallback, SignUpAsk, SignUpCapabilities, SignUpMode, SignUpPolicy,
+    create_setup_link,
 };
-use lorebay_server::Server;
+use lorebay_server::{AppState, Server};
 use sea_orm::DatabaseTransaction;
 use serde_json::json;
 use uuid::Uuid;
@@ -18,6 +18,27 @@ use crate::auth_boundary::{mounted_body, mounted_request};
 use crate::discovery::Accounts;
 use crate::helpers::{Fixture, browser_session, users_file_builder, write_users_file};
 use crate::listeners::{configure, serve};
+
+const LINKED: &str = "linked@example.com";
+
+struct HostPolicy;
+
+impl SignUpPolicy for HostPolicy {
+    fn capabilities(&self) -> SignUpCapabilities {
+        SignUpCapabilities::builder().mode(SignUpMode::Open).build()
+    }
+
+    fn may_sign_up<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        ask: &'a SignUpAsk,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move {
+            ensure!(ask.address != LINKED, "asked about a linked identity");
+            Ok(ask.address != "refused@example.com")
+        })
+    }
+}
 
 #[tokio::test]
 async fn host_sign_up_policy_decides_every_sign_up_path() -> Result<()> {
@@ -31,22 +52,23 @@ async fn host_sign_up_policy_decides_every_sign_up_path() -> Result<()> {
             .email_verified(true)
             .build()
     };
-    let policy = ConfiguredSignUp::builder().mode(SignUpMode::Allowlist);
     let configured = Server::builder(fixture.config.clone());
-    let host = Server::builder(fixture.config.clone()).sign_up_policy(Arc::new(policy.build()));
-    let mut linked = Vec::new();
-    for (builder, refusal) in [(configured, Ok(())), (host, Err("sign_up.not_allowed"))] {
-        let (send, state) = channel();
-        let builder = builder.initialize(move |app| Ok(send.send(AuthState::from_ref(app))?));
-        let _router = builder.build().await?;
-        let auth = state.recv()?;
-        let [new, listed] =
-            ["new", "listed"].map(|name| format!("{name}-{}@example.com", linked.len()));
-        change_allowlist_in(&auth.database, &auth.config, AllowlistChange::Add, &listed).await?;
-        let inbound = AccountInbound::new(auth);
-        let before = outside("linked@example.com");
-        linked.push(inbound.ensure_account(before).await?);
-        for (address, expected) in [(&new, refusal), (&listed, Ok(()))] {
+    let host = Server::builder(fixture.config.clone()).sign_up_policy(Arc::new(HostPolicy));
+    let (send, inbound) = channel();
+    for builder in [configured, host] {
+        let send = send.clone();
+        let bind =
+            move |app: &AppState| Ok(send.send(AccountInbound::new(AuthState::from_ref(app)))?);
+        drop(builder.initialize(bind).build().await?);
+    }
+    let (configured, host) = (inbound.recv()?, inbound.recv()?);
+    let linked = configured.ensure_account(outside(LINKED)).await?;
+    for (inbound, refusal) in [(host, Err("sign_up.not_allowed")), (configured, Ok(()))] {
+        assert_eq!(inbound.ensure_account(outside(LINKED)).await?, linked);
+        for (address, expected) in [
+            (" Refused@Example.COM ", refusal),
+            ("other@example.com", Ok(())),
+        ] {
             let asked = inbound.get_sign_up_policy(address, None).await;
             let made = inbound.ensure_account(outside(address)).await.map(drop);
             for answer in [asked, made] {
@@ -54,13 +76,12 @@ async fn host_sign_up_policy_decides_every_sign_up_path() -> Result<()> {
             }
         }
     }
-    assert_eq!(linked[0], linked[1]);
     fixture.close().await;
     Ok(())
 }
 
 #[derive(Default)]
-struct UsedLinks(Mutex<Vec<(Uuid, bool)>>);
+struct UsedLinks(Mutex<Vec<(Uuid, Uuid, bool)>>);
 
 impl SetupLinkUsedCallback for UsedLinks {
     fn setup_link_used<'a>(
@@ -68,9 +89,13 @@ impl SetupLinkUsedCallback for UsedLinks {
         _transaction: &'a DatabaseTransaction,
         used: &'a SetupLinkUsed<'a>,
     ) -> BoxFuture<'a, Result<()>> {
-        let already_in = matches!(used.joined, SetupLinkJoined::AlreadyIn(_));
-        self.0.lock().unwrap().push((used.link, already_in));
-        Box::pin(async { Ok(()) })
+        Box::pin(async move {
+            let already_in = matches!(used.joined, SetupLinkJoined::AlreadyIn(_));
+            let mut uses = self.0.lock().unwrap();
+            uses.push((used.tenant_id, used.link, already_in));
+            ensure!(uses.len() > 1, "host refused");
+            Ok(())
+        })
     }
 }
 
@@ -88,7 +113,7 @@ async fn setup_link_used_through_people_route_calls_host_once() -> Result<()> {
     let used = Arc::new(UsedLinks::default());
     let (send, state) = channel();
     let builder = Server::builder(fixture.config.clone())
-        .account_store(Arc::new(Accounts { sign_up: None }))
+        .account_store(Arc::new(Accounts(None)))
         .on_setup_link_used(used.clone())
         .initialize(move |app| Ok(send.send(AuthState::from_ref(app))?));
     let (serving, (_, internal, _)) = serve(builder).await;
@@ -102,10 +127,14 @@ async fn setup_link_used_through_people_route_calls_host_once() -> Result<()> {
     let headers = format!("Content-Type: application/json\r\nIdempotency-Key: {key}\r\n");
     let path = "/v1/namespaces/team/people";
     let call = ("POST", path, Some(&*alice), &*headers, &*body);
-    let first = mounted_body(&mounted_request(internal, call).await, 200);
-    let repeat = mounted_body(&mounted_request(internal, call).await, 200);
-    assert_eq!(repeat, first);
-    assert_eq!(*used.0.lock().unwrap(), [(link.id, true)]);
+    let mut answers = Vec::new();
+    for (status, calls) in [(500, 1), (200, 2), (200, 2)] {
+        answers.push(mounted_body(&mounted_request(internal, call).await, status));
+        assert_eq!(*used.0.lock().unwrap(), vec![(org, link.id, true); calls]);
+    }
+    assert_eq!(answers[0]["code"], "server.internal");
+    assert_eq!(answers[1]["person"]["username"], "alice");
+    assert_eq!(answers[2], answers[1]);
     serving.abort();
     let _ = serving.await;
     fixture.close().await;

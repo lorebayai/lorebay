@@ -33,7 +33,7 @@ async fn get_discovery_publishes_the_wired_adapters_capabilities() {
             vec![Capability::ManyOrgs, Capability::CreateOrg],
             true,
             false,
-            Some(AccountFeature::SignUp),
+            Some("invite_only"),
         ),
         (
             true,
@@ -41,7 +41,7 @@ async fn get_discovery_publishes_the_wired_adapters_capabilities() {
             vec![Capability::ManyOrgs, Capability::CreateOrg],
             true,
             true,
-            Some(AccountFeature::SignUp),
+            Some("allowlist"),
         ),
         (false, None, vec![Capability::CreateOrg], false, true, None),
     ] {
@@ -54,18 +54,18 @@ async fn get_discovery_publishes_the_wired_adapters_capabilities() {
             .provides(provides)
             .router(Router::new())
             .build();
-        let policy = ConfiguredSignUp::builder().mode(SignUpMode::Allowlist);
-        let router = Server::builder(fixture.config.clone())
-            .account_store(Arc::new(Accounts { sign_up }))
-            .sign_up_policy(Arc::new(policy.build()))
+        let mut builder = Server::builder(fixture.config.clone())
+            .account_store(Arc::new(Accounts(sign_up.map(|_| FlowMode::Run))))
             .sign_in_methods(default_sign_in_methods(&fixture.config.identity))
             .edition("example")
             .entitlements(Arc::new(ShownLimits))
             .release(&[Surface("host_orgs")])
-            .routes(vec![route])
-            .build()
-            .await
-            .unwrap();
+            .routes(vec![route]);
+        if sign_up != Some("invite_only") {
+            let policy = ConfiguredSignUp::builder().mode(SignUpMode::Allowlist);
+            builder = builder.sign_up_policy(Arc::new(policy.build()));
+        }
+        let router = builder.build().await.unwrap();
         let request = Request::get("/api/v1/discovery").body(Body::empty());
         let response = router.oneshot(request.unwrap()).await.unwrap();
         assert_eq!(response.status(), 200);
@@ -74,8 +74,8 @@ async fn get_discovery_publishes_the_wired_adapters_capabilities() {
         assert_eq!(
             json!([answer["edition"], answer["capabilities"]]),
             json!(["example", {
-                "sign_up":sign_up.map(|_| "allowlist"), "account":["password","recovery","email_change","email_verified","second_step","username_change"],
-                "flow_modes":{"sign_up":"run","recovery":"hosted","email_change":"run","social_sign_in":null,"session_token":"run"},
+                "sign_up":sign_up, "account":["password","recovery","email_change","email_verified","second_step","username_change"],
+                "flow_modes":{"sign_up":sign_up.map(|_| "run"),"recovery":"hosted","email_change":"run","social_sign_in":null,"session_token":"run"},
                 "sign_in_methods":{"password":true,"oidc":[],"email_link":false,"device_code":true},
                 "bot_check":null, "notifier_channels":[], "many_orgs":many_orgs,
                 "create_org":create_org, "org_join_prompt":false, "limits_shown":true,
@@ -86,9 +86,8 @@ async fn get_discovery_publishes_the_wired_adapters_capabilities() {
     }
 }
 
-pub(super) struct Accounts {
-    pub sign_up: Option<AccountFeature>,
-}
+/// Holds the sign-up flow's mode, or none for a store that doesn't offer it.
+pub(super) struct Accounts(pub Option<FlowMode>);
 
 impl AccountStore for Accounts {
     fn capabilities(&self) -> AccountStoreCapabilities {
@@ -101,7 +100,8 @@ impl AccountStore for Accounts {
                 AccountFeature::Password,
                 AccountFeature::SecondStep,
                 AccountFeature::EmailChange,
-                self.sign_up.unwrap_or(AccountFeature::Recovery),
+                self.0
+                    .map_or(AccountFeature::Recovery, |_| AccountFeature::SignUp),
             ],
         }
     }
@@ -109,6 +109,7 @@ impl AccountStore for Accounts {
     fn flow_mode(&self, flow: AccountFlow) -> Option<FlowMode> {
         match flow {
             AccountFlow::Recovery => Some(FlowMode::Hosted),
+            AccountFlow::SignUp => self.0,
             AccountFlow::SocialSignIn => None,
             _ => Some(FlowMode::Run),
         }
