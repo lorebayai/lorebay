@@ -199,7 +199,7 @@ export async function startBackend(variant: Variant, login: string) {
         items: ["first", "second"].map((slug) => ({
           id: slug,
           slug,
-          name: `${slug === "first" ? "First" : "Second"} space`,
+          name: slug === "first" ? "Customer research" : "Crew launch",
           role: "contributor",
         })),
         next_cursor: null,

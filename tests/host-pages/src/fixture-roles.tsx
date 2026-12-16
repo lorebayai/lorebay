@@ -20,11 +20,11 @@ export function FixtureRoles({
   filter?: boolean;
   phone?: boolean;
 }) {
-  const [filters, setFilters] = useState<MembersFilters>({ role: "helper" });
+  const [filters, setFilters] = useState<MembersFilters>({ role: "reader" });
   if (filter)
     return (
       <MembersView
-        namespace={{ id: "tenant", slug: "sample-team", name: "Sample team" }}
+        namespace={{ id: "tenant", slug: "sample-team", name: "Rowanfield" }}
         viewerId="viewer"
         roles={roles}
         released={released}
@@ -38,17 +38,17 @@ export function FixtureRoles({
     );
   return (
     <PersonRecordView
-      namespace={{ id: "tenant", slug: "sample-team", name: "Sample team" }}
+      namespace={{ id: "tenant", slug: "sample-team", name: "Rowanfield" }}
       viewerId="viewer"
       canManage
       released={released}
       roles={roles}
       member={{
-        id: "person",
-        username: "pat",
-        name: "Pat Example",
+        id: "priya",
+        username: "priya",
+        name: "Priya Nair",
         role: "member",
-        added_at: "2026-01-01T00:00:00Z",
+        added_at: "2026-04-09T00:00:00Z",
         removed_at: null,
         left: null,
         agents: 0,
