@@ -8,7 +8,7 @@ use super::agent_waiting::{
     closing_lines, readable_waiting_spaces, waiting_words_input, worded_request,
 };
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::person_request_list::{RequestProjectionMode, project_requests};
+use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::space_access::check_active_person;
 use crate::repository::{
     SpaceReach, WaitingAccess, WaitingAfter, WaitingRequestRepository, WaitingSelection,
@@ -92,6 +92,7 @@ struct AgentWaitingRead<'a> {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct WaitingSummary {
+    server_time: i64,
     items: Vec<PersonRequestListItem>,
     counts: WaitingCounts,
     next_cursor: Option<String>,
@@ -103,7 +104,9 @@ async fn agent_page(
     caller: &Caller,
     read: AgentWaitingRead<'_>,
 ) -> Result<AgentWaitingRequestsPage, PersonRequestError> {
+    let now = super::request_decide::database_now(handle.transaction()).await?;
     let repository = WaitingRequestRepository::builder()
+        .now(now)
         .connection(handle.transaction())
         .tenant(caller.tenant_id.as_str())
         .person(caller.person_id())
@@ -140,20 +143,20 @@ async fn agent_page(
         agent_sign_in_id: None,
         ..caller.clone()
     };
-    let summaries =
-        project_requests(handle, &sponsor, &rows, RequestProjectionMode::Summary).await?;
+    let projection = (RequestProjectionMode::Summary, now);
+    let summaries = project_requests_at(handle, &sponsor, &rows, projection).await?;
     let next_cursor = rows
         .last()
         .filter(|_| more)
         .map(|row| encode_keyset(read.binding, SortKey::Integer(0), row.id));
-    let counts = waiting_counts(&repository, &selection, &allowed).await?;
     agent_answer(
         state,
         handle,
         caller,
         WaitingSummary {
+            server_time: now.timestamp_millis(),
             items: summaries,
-            counts,
+            counts: waiting_counts(&repository, &selection, &allowed).await?,
             next_cursor,
         },
         read.audience,
@@ -207,7 +210,8 @@ async fn agent_answer(
     let items = summary
         .items
         .into_iter()
-        .map(|item| {
+        .map(|mut item| {
+            item.hold = None;
             let (item, line) =
                 worded_request(item, &words, audience == RequestAudience::SharedChannel);
             lines.push(line);
@@ -234,7 +238,7 @@ async fn agent_answer(
         },
     ));
     Ok(AgentWaitingRequestsPage {
-        server_time: super::time::now_millis()?,
+        server_time: summary.server_time,
         text: lines.join("\n"),
         items,
         next_cursor: summary.next_cursor,

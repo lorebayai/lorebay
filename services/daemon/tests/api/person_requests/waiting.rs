@@ -16,7 +16,7 @@ use crate::helpers::{
     create_space, exchange_client_with, list_page, list_response, login, namespace_path,
     namespace_space_path, request, two_people,
 };
-use crate::tasks::helpers::space_member;
+use crate::tasks::helpers::{create as create_task, space_member};
 
 use super::helpers::*;
 
@@ -57,13 +57,8 @@ async fn waiting_requests_count_batches_and_keep_namespace_counts_when_filtered(
     assert_eq!(viewer["items"], json!([]));
     assert_eq!(viewer["resolved"], json!([]));
     let viewer_agent = list_page(&server, &bob_agent, &path, &[]).await;
-    assert_eq!(
-        (
-            viewer_agent["items"].clone(),
-            viewer_agent["elsewhere"].clone()
-        ),
-        (json!([]), json!(0))
-    );
+    assert_eq!(viewer_agent["items"], json!([]));
+    assert_eq!(viewer_agent["elsewhere"], 0);
     let before = list_page(&server, &alice_agent, &path, &[]).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(
@@ -124,7 +119,8 @@ async fn assert_agent_waiting(server: &Server, alice: &Value, alice_agent: &Valu
     );
     let all =
         assert_waiting_pages(server, alice, alice_agent, &tern, (&own_first, &own_party)).await;
-    assert_waiting_privacy(server, alice, alice_agent, &tern, (&hidden, &all)).await;
+    assert_waiting_privacy(server, alice_agent, &tern, (&hidden, &all)).await;
+    assert_shared_waiting_pages(server, alice).await;
     assert_waiting_kind_order(server, alice, alice_agent).await;
     assert_eq!(waiting["elsewhere"], 1);
     assert!(
@@ -147,24 +143,12 @@ async fn assert_waiting_pages(
     let (own_first, own_party) = requests;
     let page = list_page(server, agent, &path, &[("limit", "1")]).await;
     assert_eq!(page.as_object().unwrap().len(), 5);
-    assert!(
-        page["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|item| item["address"].is_string())
-    );
+    assert!(page["items"][0]["address"].is_string());
     assert_eq!(page["elsewhere"], 1);
     let mut identities = Vec::new();
     let mut current = page.clone();
     loop {
-        identities.extend(
-            current["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|item| item["request_id"].clone()),
-        );
+        identities.push(current["items"][0]["request_id"].clone());
         let Some(cursor) = current["next_cursor"].as_str() else {
             break;
         };
@@ -213,15 +197,16 @@ async fn assert_sponsor_choices(server: &Server, person: &Value, all: &Value) {
                 .find(|row| row["id"] == item["request_id"])
         );
     }
+    let choices = &all["items"][0]["request"]["proposals"][0]["decisions"];
+    assert_eq!(choices.as_array().unwrap().len(), 2);
     assert_eq!(
-        all["items"][0]["request"]["proposals"][0]["decisions"],
-        json!(["approve", "decline"])
+        [&choices[0]["operation"], &choices[1]["operation"]],
+        ["approve", "decline"]
     );
 }
 
 async fn assert_waiting_privacy(
     server: &Server,
-    person: &Value,
     agent: &Value,
     joined: &Value,
     views: (&Value, &Value),
@@ -256,7 +241,6 @@ async fn assert_waiting_privacy(
     ] {
         assert!(!all.to_string().contains(private));
     }
-    assert_shared_waiting_pages(server, person).await;
 }
 
 async fn assert_shared_waiting_pages(server: &Server, person: &Value) {
@@ -268,13 +252,8 @@ async fn assert_shared_waiting_pages(server: &Server, person: &Value) {
     let decoded = URL_SAFE_NO_PAD.decode(cursor).unwrap();
     let parts: Vec<_> = decoded.split(|byte| *byte == b'\n').collect();
     assert_eq!(parts.len(), 4);
-    assert_eq!(
-        parts[2],
-        generic["items"][0]["request_id"]
-            .as_str()
-            .unwrap()
-            .as_bytes()
-    );
+    let id = generic["items"][0]["request_id"].as_str().unwrap();
+    assert_eq!(parts[2], id.as_bytes());
     assert_eq!(parts[3], b"i0");
     let next = list_page(
         server,
@@ -338,19 +317,64 @@ async fn assert_waiting_kind_order(server: &Server, person: &Value, agent: &Valu
     let path = namespace_path("/requests");
     let page = list_page(server, agent, &path, &[("limit", "1")]).await;
     assert_eq!(page["items"][0]["request"]["kind"], "agent_join");
+    let choices = &page["items"][0]["request"]["decisions"];
+    assert_eq!(choices.as_array().unwrap().len(), 2);
     assert_eq!(
-        page["items"][0]["request"]["decisions"],
-        json!(["ok_agent", "decline_agent"])
+        [&choices[0]["operation"], &choices[1]["operation"]],
+        ["ok_agent", "decline_agent"]
     );
     let cursor = page["next_cursor"].as_str().unwrap();
     let next = list_page(server, agent, &path, &[("limit", "1"), ("cursor", cursor)]).await;
-    assert_ne!(
-        next["items"][0]["request_id"],
-        page["items"][0]["request_id"]
-    );
     assert_eq!(next["items"][0]["request"]["kind"], "proposal");
     let oldest = list_page(server, agent, &path, &[("limit", "1"), ("order", "oldest")]).await;
     assert_eq!(oldest["items"][0]["request"]["kind"], "proposal");
+    assert_action_waiting(server, person, agent).await;
+}
+
+async fn assert_action_waiting(server: &Server, person: &Value, agent: &Value) {
+    let to = super::actions::person_id(server, person, "alice").await;
+    let task = create_task(server, agent, "team", "Choose route").await;
+    let path = namespace_path("/requests");
+    for (kind, suffix, operation) in [
+        ("question", "ask", "answer_request"),
+        ("approval", "ask-approval", "approve_request"),
+    ] {
+        let input = if kind == "question" {
+            json!({"to":to,"question":"Private route", "task_id":task["task_id"],"wait":true})
+        } else {
+            json!({"to":to,"action":"Private deploy"})
+        };
+        super::actions::ask_words(server, agent, suffix, input).await;
+        let page = list_page(server, agent, &path, &[("kind", kind)]).await;
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"][0]["request"]["kind"], kind);
+        assert_eq!(
+            page["items"][0]["request"]["decisions"][0]["operation"],
+            operation
+        );
+    }
+    let first = list_page(server, agent, &path, &[("limit", "2")]).await;
+    assert_eq!(first["items"][0]["request"]["blocking"], true);
+    assert_eq!(first["items"][1]["request"]["blocking"], true);
+    let next = list_page(
+        server,
+        agent,
+        &path,
+        &[
+            ("limit", "1"),
+            ("cursor", first["next_cursor"].as_str().unwrap()),
+        ],
+    )
+    .await;
+    assert_eq!(next["items"][0]["request"]["blocking"], false);
+    let kinds = list_page(server, agent, &path, &[("order", "kind")]).await;
+    assert!(
+        kinds["items"]
+            .as_array()
+            .unwrap()
+            .windows(2)
+            .all(|pair| pair[0]["request"]["kind"].as_str() <= pair[1]["request"]["kind"].as_str())
+    );
 }
 
 async fn assert_waiting_filters(server: &Server, alice: &Value, bob: &Value, cursor: &str) {

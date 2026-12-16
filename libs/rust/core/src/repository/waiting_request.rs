@@ -1,7 +1,6 @@
-use chrono::{DateTime, Utc};
-
 use std::collections::{BTreeMap, HashMap};
 
+use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, Query, SimpleExpr};
 use sea_orm::{
@@ -42,6 +41,8 @@ pub(crate) enum WaitingAccess {
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingAfter {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocking: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     pub space: String,
@@ -265,15 +266,17 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         self.selected(selection)
             .filter(Column::Id.eq(id))
             .select_only()
+            .expr_as(blocking_request(), "blocking")
             .column(Column::Kind)
             .column(space_slug::Column::Slug)
             .column(Column::CreatedAt)
             .column(Column::Id)
-            .into_tuple::<(String, String, DateTimeWithTimeZone, Uuid)>()
+            .into_tuple::<(bool, String, String, DateTimeWithTimeZone, Uuid)>()
             .one(self.connection)
             .await
             .map(|row| {
-                row.map(|(kind, space, created_at, id)| WaitingAfter {
+                row.map(|(blocking, kind, space, created_at, id)| WaitingAfter {
+                    blocking: Some(blocking),
                     kind: Some(kind),
                     space,
                     created_at: wire_time(created_at),
@@ -290,50 +293,64 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
         let mut query = self.pending(selection, ordering.0);
-        let by_space = ordering.1 == WaitingRequestOrder::Space;
-        let by_kind = self.access == WaitingAccess::EligibleSponsor
-            && matches!(
-                ordering.1,
-                WaitingRequestOrder::Due | WaitingRequestOrder::Kind
-            );
         if let Some(after) = after {
-            let time = stored_time(after.created_at)?;
-            let position = Condition::any().add(Column::CreatedAt.gt(time)).add(
-                Condition::all()
-                    .add(Column::CreatedAt.eq(time))
-                    .add(Column::Id.gt(after.id)),
-            );
-            query = query.filter(if by_space {
-                Condition::any()
-                    .add(space_slug::Column::Slug.gt(&after.space))
-                    .add(
-                        Condition::all()
-                            .add(space_slug::Column::Slug.eq(&after.space))
-                            .add(position),
-                    )
-            } else if by_kind {
-                let kind = after
-                    .kind
-                    .as_deref()
-                    .ok_or_else(|| DbErr::Type("Missing waiting kind position".into()))?;
-                Condition::any()
-                    .add(Column::Kind.gt(kind))
-                    .add(Condition::all().add(Column::Kind.eq(kind)).add(position))
-            } else {
-                position
-            });
+            query = query.filter(self.after_position(ordering.1, after)?);
         }
-        if by_space {
-            query = query.order_by_asc(space_slug::Column::Slug);
-        } else if by_kind {
-            query = query.order_by_asc(Column::Kind);
-        }
+        query = match ordering.1 {
+            WaitingRequestOrder::Space => query.order_by_asc(space_slug::Column::Slug),
+            WaitingRequestOrder::Due if self.access == WaitingAccess::EligibleSponsor => {
+                query.order_by_desc(blocking_request())
+            }
+            WaitingRequestOrder::Kind if self.access == WaitingAccess::EligibleSponsor => {
+                query.order_by_asc(Column::Kind)
+            }
+            _ => query,
+        };
         query
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
             .limit(limit)
             .all(self.connection)
             .await
+    }
+
+    fn after_position(
+        &self,
+        order: WaitingRequestOrder,
+        after: &WaitingAfter,
+    ) -> Result<Condition, DbErr> {
+        let time = stored_time(after.created_at)?;
+        let position = Condition::any().add(Column::CreatedAt.gt(time)).add(
+            Condition::all()
+                .add(Column::CreatedAt.eq(time))
+                .add(Column::Id.gt(after.id)),
+        );
+        let (later, same) = match order {
+            WaitingRequestOrder::Space => (
+                space_slug::Column::Slug.gt(&after.space),
+                space_slug::Column::Slug.eq(&after.space),
+            ),
+            WaitingRequestOrder::Due if self.access == WaitingAccess::EligibleSponsor => {
+                let blocking = after
+                    .blocking
+                    .ok_or_else(|| DbErr::Type("Missing waiting blocking position".into()))?;
+                (
+                    blocking_request().lt(blocking),
+                    blocking_request().eq(blocking),
+                )
+            }
+            WaitingRequestOrder::Kind if self.access == WaitingAccess::EligibleSponsor => {
+                let kind = after
+                    .kind
+                    .as_deref()
+                    .ok_or_else(|| DbErr::Type("Missing waiting kind position".into()))?;
+                (Column::Kind.gt(kind), Column::Kind.eq(kind))
+            }
+            _ => return Ok(position),
+        };
+        Ok(Condition::any()
+            .add(later)
+            .add(Condition::all().add(same).add(position)))
     }
 
     pub async fn resolved(
@@ -383,4 +400,8 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .all(self.connection)
             .await
     }
+}
+
+fn blocking_request() -> SimpleExpr {
+    Column::Blocking.eq(true).or(Column::Kind.eq("agent_join"))
 }

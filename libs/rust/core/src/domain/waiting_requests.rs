@@ -265,6 +265,7 @@ fn waiting_cursor(
 ) -> Option<Result<String, PersonRequestError>> {
     items.last().zip(rows.last()).map(|(item, row)| {
         let position = serde_json::to_string(&WaitingAfter {
+            blocking: None,
             kind: None,
             space: item.space.slug.clone(),
             created_at: wire_time(row.created_at),

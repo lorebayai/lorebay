@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::iter::once;
 use std::slice::from_ref;
 
+use chrono::{DateTime, Utc};
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -16,7 +17,7 @@ use crate::{
     ServerWordPlace, ServerWordsInput,
 };
 
-use super::person_request_list::{RequestProjectionMode, project_requests};
+use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::space_access::check_active_person;
 use super::stored::require_stored_id;
 use super::{
@@ -58,7 +59,9 @@ pub async fn read_agent_waiting(
             async |handle| {
                 check_active_person(handle, caller).await?;
                 let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
+                let now = super::request_decide::database_now(handle.transaction()).await?;
                 let eligible = WaitingRequestRepository::builder()
+                    .now(now)
                     .connection(handle.transaction())
                     .tenant(caller.tenant_id.as_str())
                     .person(caller.person_id())
@@ -75,7 +78,7 @@ pub async fn read_agent_waiting(
                 )
                 .await?;
                 let (requests, readable, elsewhere) =
-                    waiting_requests(handle, caller, &allowed).await?;
+                    waiting_requests(handle, caller, &allowed, now).await?;
                 if readable == 0 && elsewhere == 0 {
                     return Ok(AgentWaiting {
                         text: String::new(),
@@ -166,9 +169,10 @@ async fn waiting_requests(
     handle: OperationHandle<'_>,
     caller: &Caller,
     allowed: &[Uuid],
+    now: DateTime<Utc>,
 ) -> Result<(Vec<PersonRequestListItem>, u64, u64), PersonRequestError> {
     let repository = WaitingRequestRepository::builder()
-        .now(super::request_decide::database_now(handle.transaction()).await?)
+        .now(now)
         .connection(handle.transaction())
         .tenant(caller.tenant_id.as_str())
         .person(caller.person_id())
@@ -196,7 +200,8 @@ async fn waiting_requests(
         )
         .await?;
     let (readable, _) = repository.head(&inside).await?;
-    let requests = project_requests(handle, caller, &rows, RequestProjectionMode::Summary).await?;
+    let requests =
+        project_requests_at(handle, caller, &rows, (RequestProjectionMode::Summary, now)).await?;
     Ok((requests, readable, elsewhere))
 }
 

@@ -540,7 +540,7 @@ async fn keyed_refusal_order(server: &Server, person: &Value, agent: &Value) {
     }
 }
 
-async fn person_id(server: &Server, tokens: &Value, username: &str) -> String {
+pub(super) async fn person_id(server: &Server, tokens: &Value, username: &str) -> String {
     list_page(server, tokens, &namespace_path("/people"), &[]).await["items"]
         .as_array()
         .unwrap()
@@ -723,7 +723,12 @@ async fn task_result_changes_stale_requests_through_http_reads() {
     server.stop().await;
 }
 
-async fn ask_words(server: &Server, caller: &Value, suffix: &str, input: Value) -> Value {
+pub(super) async fn ask_words(
+    server: &Server,
+    caller: &Value,
+    suffix: &str,
+    input: Value,
+) -> Value {
     body(
         request(
             server,
