@@ -18,6 +18,7 @@ const projectDirectories = globSync(
 
 export default defineConfig([
   globalIgnores([
+    ".agents/skills/",
     ".moon/cache/",
     ".worktrees/",
     "target/",

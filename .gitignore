@@ -67,6 +67,19 @@ test-results/
 playwright-report/
 
 # =============================================================================
+# Agent skills
+# =============================================================================
+
+# Restored from skills-lock.json
+.agents/skills/emil-design-eng
+.agents/skills/impeccable
+.claude/skills/emil-design-eng
+.claude/skills/impeccable
+
+# Reports and state impeccable saves
+.impeccable/
+
+# =============================================================================
 # Local data and secrets
 # =============================================================================
 

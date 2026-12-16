@@ -52,6 +52,8 @@ Fragments:
   types, queries and transactions.
 - [topics/testing.md](topics/testing.md): the integration, E2E and unit test
   levels, and where each one's tests live.
+- [topics/ui-workflow.md](topics/ui-workflow.md): planning UI from frames and
+  references, building it on ui-sdk, and the polish pass before review.
 
 ## Invariants
 

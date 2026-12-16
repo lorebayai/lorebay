@@ -1,6 +1,7 @@
 Follow these playbook fragments:
 
 - @../../../playbook/topics/brand.md
+- @../../../playbook/topics/ui-workflow.md
 - @design/DESIGN.md
 
 ## UI library conventions
