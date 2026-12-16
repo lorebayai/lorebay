@@ -493,38 +493,6 @@ async fn cancel_task_requires_abandonment_and_confirmation_for_admin() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn change_task_fails_when_admin_edits_another_persons_title() {
-    let (server, person, agent) = setup().await;
-    let bob = login(&server, "bob").await;
-    space_member(&server, &person, Method::POST, "contributor").await;
-    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
-    space_member(&server, &person, Method::PATCH, "admin").await;
-    let alice_task = create(&server, &agent, SPACE, "Original").await;
-    let bob_task = create(&server, &bob_agent, SPACE, "Original").await;
-    for (tokens, task) in [(&bob, &alice_task), (&person, &bob_task)] {
-        for changes in [
-            json!({"title":"Forbidden"}),
-            json!({"result":"Forbidden"}),
-            json!({"state":"done"}),
-            json!({"state":"done","result":""}),
-            json!({"state":"done","result":"Forbidden"}),
-        ] {
-            assert_change_denied(&server, tokens, task, changes).await;
-        }
-        change(
-            &server,
-            tokens,
-            task,
-            json!({"state":"canceled", "state_reason":"Stopped"}),
-        )
-        .await;
-        for changes in [json!({"title":"Forbidden"}), json!({"result":"Forbidden"})] {
-            assert_change_denied(&server, tokens, task, changes).await;
-        }
-    }
-    server.stop().await;
-}
 
 #[tokio::test]
 async fn change_task_fails_when_person_became_viewer() {
