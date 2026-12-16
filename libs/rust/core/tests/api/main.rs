@@ -409,7 +409,7 @@ async fn list_tasks_matches_keyword_when_ascii_case_differs() {
         fixture.task("Build AxxB/ \u{00E4}").await;
         let result = fixture.task("Other title").await;
         let result_draft = TaskResult::try_new(
-            Some("HEADLINE_MATCH".to_owned()),
+            Some("HEADLINEMATCH".to_owned()),
             Some("BUILD done".to_owned()),
         )
         .unwrap();
@@ -429,7 +429,7 @@ async fn list_tasks_matches_keyword_when_ascii_case_differs() {
             ("\\", vec![matched.key.as_str()]),
             ("\u{00C4}", vec![matched.key.as_str()]),
             ("\u{00E4}", vec!["T-2"]),
-            ("headline_match", vec![result.key.as_str()]),
+            ("headlinematch", vec![result.key.as_str()]),
         ] {
             let listed = list_tasks(
                 &fixture.state,
