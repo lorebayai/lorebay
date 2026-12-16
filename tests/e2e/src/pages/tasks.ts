@@ -92,6 +92,15 @@ export class TaskPage {
     await expect(row).toContainText(summary);
   }
 
+  /** Expects the Files tab's Links to list a link with its host. */
+  async expectLink(title: string, host: string): Promise<void> {
+    const row = this.page
+      .getByRole("region", { name: "Links", exact: true })
+      .getByRole("listitem")
+      .filter({ hasText: title });
+    await expect(row).toContainText(host);
+  }
+
   private async openMenu(title: string): Promise<void> {
     await this.page
       .getByRole("button", { name: `More for ${title}`, exact: true })

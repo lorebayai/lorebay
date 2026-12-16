@@ -87,6 +87,13 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
           encoding: "utf-8",
         }),
       );
+      toolRecord(
+        await toolWrite(agent, "link_file", {
+          task_id: task.task_id,
+          address: "https://survey.example.com/results/october",
+          title: "October survey results",
+        }),
+      );
       expect(
         toolRecord<TaskRecord>(
           await toolWrite(agent, "update_task", {
@@ -118,13 +125,14 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
       await expectLinkNotice(session.page);
     });
   } else {
-    await test.step("the person reads the result and its file on the task's page", async () => {
+    await test.step("the person reads the result, its file and its link on the task's page", async () => {
       await taskPage.open(org.slug, space.slug, key);
       await taskPage.expectTitle("Summarize the survey");
       await taskPage.expectState("Done");
       await taskPage.expectText(result);
       await taskPage.openFiles();
       await taskPage.expectFile("themes.md", "Survey answers by theme");
+      await taskPage.expectLink("October survey results", "survey.example.com");
     });
   }
 
