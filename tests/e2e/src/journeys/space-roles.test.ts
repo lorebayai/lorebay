@@ -166,9 +166,10 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       }),
     );
     const request = toolRecord<RequestRecord>(
-      await toolWrite(reviewer, "create_request", {
+      await toolWrite(reviewer, "propose_knowledge", {
         task_id: child.task_id,
         action: "create",
+        rationale: `Record the ${label} plan`,
         path: `${label}.md`,
         summary: label,
         content: `# ${label}`,
