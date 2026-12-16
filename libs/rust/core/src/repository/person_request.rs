@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::knowledge::keyword_condition;
 use super::member::reader_active_spaces;
-use super::request_hold::{effective_request_status, expired_holds};
+use super::request_hold::effective_request_status;
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model, Relation};
@@ -57,7 +57,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         now: DateTime<Utc>,
     ) -> Result<Vec<Model>, DbErr> {
         self.holding_query(task_ids)
-            .filter(Column::Id.not_in_subquery(expired_holds(now)))
+            .filter(effective_request_status(now).eq("pending"))
             .all(self.connection)
             .await
     }

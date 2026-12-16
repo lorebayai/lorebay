@@ -9,9 +9,9 @@ use lorebay_core::{
     KindDecision, KindDecisionAsk, KindOperation, LibraryState, PageOptions, PersonRequestError,
     PersonRequestFilters, PersonRequestStatus, Refusal, RefusalKind, RequestAnswer,
     RequestApproval, RequestDecline, RequestForm, RequestKinds, SpaceRole, TaskGroup,
-    TaskGroupQuery, WaitingRequestFilters, Write, answer_request, approve_request, ask_request,
-    change_space_member_role, decline_request, list_person_requests, list_task_groups,
-    list_waiting_requests, read_person_request,
+    TaskGroupQuery, TaskState, WaitingRequestFilters, Write, answer_request, approve_request,
+    ask_request, change_space_member_role, decline_request, list_person_requests, list_task_groups,
+    list_waiting_requests, read_person_request, read_task_by_id,
 };
 use sea_orm::{DatabaseTransaction, DbBackend};
 use serde_json::{Value, json};
@@ -642,6 +642,10 @@ async fn waiting_task_order(
     let task = fixture.task("Wait on the reader's host decision").await;
     let id = hold(state, fixture, caller, Some(&task)).await?;
     backdate(fixture, &id).await?;
+    let read = read_task_by_id(state, caller, task.task_id.expose(), None).await?;
+    assert_eq!(read.task.state, TaskState::Waiting);
+    assert!(read.task.claim.is_none());
+    assert!(read.waiting_requests.iter().any(|request| request.id == id));
     let waiting = list_task_groups(
         state,
         caller,

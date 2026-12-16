@@ -182,7 +182,7 @@ pub async fn ask_request(
         .map(serde_json::to_value)
         .transpose()
         .map_err(anyhow::Error::from)?;
-    persist_ask(write, caller, (row, task), operation, cleaner).await
+    persist_ask(write, caller, row, operation, cleaner).await
 }
 
 pub async fn ask_question(

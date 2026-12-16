@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::request_hold::expired_holds;
+use super::request_hold::effective_request_status;
 use crate::entity::space_task::{Column, Entity};
 use crate::entity::{space_person_request as request, space_request_hold as hold};
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -85,10 +85,7 @@ fn holding(now: DateTimeWithTimeZone) -> SelectStatement {
     let mut query = linked();
     query
         .expr(Expr::val(1))
-        .and_where(request::Column::Status.eq("pending"))
-        .and_where(
-            request::Column::Id.not_in_subquery(expired_holds(now.with_timezone(&chrono::Utc))),
-        )
+        .and_where(effective_request_status(now.with_timezone(&chrono::Utc)).eq("pending"))
         .to_owned()
 }
 
@@ -132,6 +129,7 @@ fn last_end(now: DateTimeWithTimeZone, fact: EndFact) -> SelectStatement {
             hold::Entity,
             Expr::col((hold::Entity, hold::Column::RequestId))
                 .equals((request::Entity, request::Column::Id))
+                .and(request::Column::HostKind.is_null())
                 .and(hold::Column::State.eq("held"))
                 .and(hold::Column::DeadlineAt.lte(now)),
         )
