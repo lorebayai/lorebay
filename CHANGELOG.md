@@ -17,8 +17,9 @@ that depends on a crate under `libs/rust/` can observe.
   `get_file`, `get_task`, and CLI `file show` and `task show`.
 - **Breaking (Web API, OpenAPI, MCP):** `SpaceFileResponse`,
   `AgentFileResponse`, and MCP `get_task` `files[]`, `list_files`, and
-  `get_file` include link records with absent `file_name`, `role`, `size`,
-  `scanned`, `version`, and `download`.
+  `get_file` include link records with absent `file_name`, `summary`, `role`,
+  `size`, `scanned`, `version`, and `download`, and omit `text` when absent on
+  stored files and links.
 - **Breaking (schema):** The files create migration changes `space_agent_file`
   in place (nullable stored-file columns, link columns with CHECK constraints,
   and unique `(task_id, link_address)` index). Recreate development databases.
@@ -28,8 +29,8 @@ that depends on a crate under `libs/rust/` can observe.
   `AgentFile` gains `link`; `SpaceFileSummary.version` and
   `AgentFileRead.download` become optional for link records; `lorebay-core` adds
   `link_agent_file`, `read_linked_agent_file`, `FILE_LINKED`, `LinkAddress`,
-  `LinkRole`, `LinkAudience`, `NewAgentFileLink`, `AgentFileLink`, and
-  `AgentFileLinkOutcome`.
+  `LinkText`, `LinkRole`, `LinkAudience`, `NewAgentFileLink`, `AgentFileLink`,
+  `AgentFileLinkOutcome`, and `parse_link_status_at`.
 - MCP `list_files` and `get_file` let agents list a space's library or one
   task's files (requested first) and read completed text and PDF files up to
   1 MB with hidden runs omitted and counted, or metadata and download addresses

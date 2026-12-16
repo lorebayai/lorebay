@@ -1624,6 +1624,18 @@ async fn link_agent_file_records_updates_reads_and_purges() {
         let stored_err = start(store, &state, &task, 4).await.unwrap_err();
         assert_eq!(stored_err.code(), "store.limit_reached");
         assert_eq!(FILE_LINKED.name, "file.linked");
+        assert_eq!(
+            authorize_repeat(
+                &state,
+                &fixture.person,
+                WriteOperation::LinkFile,
+                CallTarget::Object(TargetKind::Task, task.task_id.expose()),
+            )
+            .await
+            .unwrap_err()
+            .code(),
+            "task.agent_only"
+        );
         assert_link_address_refusals();
         let replaced = assert_link_record_and_replace(&state, fixture, &task).await;
         assert_link_core_reads(store, &state, fixture, &task, &replaced.file).await;

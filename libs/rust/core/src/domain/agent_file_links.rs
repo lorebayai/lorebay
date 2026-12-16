@@ -151,12 +151,6 @@ impl TryFrom<String> for LinkAddress {
     }
 }
 
-impl LinkText {
-    pub fn as_str(&self) -> &str {
-        &self.value
-    }
-}
-
 impl From<LinkText> for String {
     fn from(value: LinkText) -> Self {
         value.value
