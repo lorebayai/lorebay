@@ -36,7 +36,7 @@ export const host: Host = {
         return [
           {
             id: "personal-entry",
-            label: "Host personal",
+            label: "Working hours",
             href:
               getConfig().bases.web +
               (new URL(getConfig().bases.web).pathname === "/"
@@ -50,7 +50,7 @@ export const host: Host = {
               ? [
                   {
                     id: "personal-entry",
-                    label: "Host personal",
+                    label: "Working hours",
                     href:
                       new URL(getConfig().bases.web).pathname +
                       "/settings/fixture",
@@ -59,7 +59,7 @@ export const host: Host = {
               : []),
             {
               id: "namespace-entry",
-              label: "Host namespace",
+              label: "Calendars",
               href:
                 getConfig().bases.web +
                 `/${ctx.namespace.slug}/settings/` +
@@ -73,10 +73,8 @@ export const host: Host = {
     navItems: (ctx) => [
       {
         id: "fixture_context",
-        label: ctx.surfaces.has("fixture_extra")
-          ? "Host surface on"
-          : "Host surface off",
-        href: "#fixture",
+        label: "Reports",
+        href: ctx.surfaces.has("fixture_extra") ? "#fixture-extra" : "#fixture",
       },
     ],
   },
@@ -150,7 +148,7 @@ export const host: Host = {
             ? undefined
             : "rail",
       hints: ["audit"],
-      searchName: "Host page",
+      searchName: "Directory",
     };
     return [
       page,

@@ -30,6 +30,7 @@
 }
 
 .panel {
+  min-inline-size: 0;
   min-block-size: 420px;
   padding: 14px clamp(0px, 100% - 12rem, 10px);
   border-radius: 14px;

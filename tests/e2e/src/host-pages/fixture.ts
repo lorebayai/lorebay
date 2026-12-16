@@ -98,7 +98,7 @@ async function startHost(variant: Variant, output: string, webPrefix: string) {
     });
     const org = {
       slug: "sample-team",
-      name: "Sample team",
+      name: "Rowanfield",
       people: [person],
     };
     const target: Target = {

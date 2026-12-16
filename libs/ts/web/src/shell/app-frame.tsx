@@ -143,6 +143,7 @@ export interface AppFrameProps {
     name: string;
     initial: string;
     email: string;
+    username?: string;
   };
   area: Area | "settings" | "host";
   spaces: readonly FrameSpace[];
@@ -150,6 +151,7 @@ export interface AppFrameProps {
   section?: SpaceSection;
   breadcrumb?: {
     ancestors: readonly { label: string; href: string }[];
+    prefix?: string;
     current: string;
   };
   title?: ReactNode;
@@ -1184,8 +1186,12 @@ export function AppFrame({
           ) : undefined)
         }
         breadcrumb={
-          inSpace && breadcrumb ? (
-            <Breadcrumb label="You are here" {...breadcrumb} />
+          (inSpace || area === "settings") && breadcrumb ? (
+            <Breadcrumb
+              label="You are here"
+              appearance={area === "settings" ? "settings" : undefined}
+              {...breadcrumb}
+            />
           ) : (
             (title ?? breadcrumb?.current)
           )

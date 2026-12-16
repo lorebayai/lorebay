@@ -7,6 +7,9 @@ import type { NavEntry } from "../slots";
 import { FrameWebBase } from "./app-frame";
 import { FrameContext } from "./frame-context";
 import { AddressStateView } from "./not-found/address-state-view";
+import { ErrorState } from "@lorebay/ui/error-state";
+import styles from "./settings-frame.module.css";
+import { Button } from "@lorebay/ui/button";
 import {
   SettingsFrame,
   type SettingsFrameData,
@@ -34,6 +37,7 @@ export function SettingsLayoutProvider({
 export type SettingsSectionProps = Pick<
   SettingsFrameProps,
   | "title"
+  | "description"
   | "hideHeading"
   | "unavailable"
   | "headerAction"
@@ -125,10 +129,30 @@ export function SettingsUnavailable({
 export function SettingsReadFailure({
   detail,
   retryHref,
+  sectionTitle,
 }: {
   detail?: string;
   retryHref: string;
+  sectionTitle?: string;
 }) {
+  if (sectionTitle)
+    return (
+      <SettingsSection title={sectionTitle}>
+        <ErrorState
+          className={styles.sectionFailure}
+          variant="error"
+          headingLevel={2}
+          appearance="shell"
+          title={`${sectionTitle} didn't load`}
+          detail="Try again in a moment."
+          action={
+            <Button variant="primary" render={<a href={retryHref} />}>
+              Try again
+            </Button>
+          }
+        />
+      </SettingsSection>
+    );
   return (
     <SettingsUnavailable>
       {({ compact }) => (

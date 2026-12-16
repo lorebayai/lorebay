@@ -3,6 +3,18 @@
 
   min-block-size: var(--space-target-touch);
   min-inline-size: var(--space-target-touch);
+  color: var(--color-on-surface);
+  scale: var(--inline-direction-sign) 1;
+  transition: opacity var(--duration-settings-row-press);
+}
+
+.sectionFailure {
+  --seal-moment-height: var(--seal-empty-height);
+  --error-state-title-typography: var(--error-state-compact-title-typography);
+}
+
+.back:active {
+  opacity: 0.6;
 }
 
 @media (640px < width < 1024px) and (height <= 500px) {

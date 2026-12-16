@@ -16,7 +16,7 @@ import {
   type SettingsNavSection,
 } from "@lorebay/ui/settings-nav";
 import { UserMenuMe, type UserMenuMeLabels } from "@lorebay/ui/user-menu";
-import { ArrowLeft, Blocks } from "lucide-react";
+import { ArrowLeft, SlidersHorizontal } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -25,6 +25,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { isReleased } from "../capabilities";
 import { routes, type RouteId } from "../routes";
 import type { NavEntry } from "../slots";
@@ -42,6 +43,7 @@ import {
   routeIsVisible,
 } from "./route-navigation";
 import { SettingsSheet } from "./settings-sheet";
+import { FrameContext } from "./frame-context";
 import { OfflineNotice } from "./state-view";
 import styles from "./settings-frame.module.css";
 
@@ -76,6 +78,7 @@ export function currentSettingsNamespace({
 
 type SettingsIndex = "me" | "namespace";
 type SettingsScreen = SettingsNavSection | `host:${string}`;
+let settingsTransition: ViewTransition | undefined;
 
 export const settingsCompactViewport =
   "(width <= 640px), (width < 1024px) and (height <= 500px), (width <= 1024px) and (height <= 480px)";
@@ -84,6 +87,7 @@ export type SettingsFrameProps = SettingsFrameData & {
   screen?: SettingsScreen;
   composition?: "shell" | "organization";
   title: string;
+  description?: ReactNode;
   headerAction?: ReactNode | ((viewport: { compact: boolean }) => ReactNode);
   hideHeading?: boolean;
   unavailable?: boolean;
@@ -150,6 +154,7 @@ export function SettingsFrame({
   screen,
   composition = "shell",
   title,
+  description,
   settingsNamespace,
   personalLinks,
   headerAction,
@@ -163,8 +168,8 @@ export function SettingsFrame({
   children,
   ...frame
 }: SettingsFrameProps) {
-  const addressVisit = useContext(SettingsAddressVisit);
   const webBase = useContext(FrameWebBase);
+  const controller = useContext(FrameContext);
   const cachedAccount = useContext(CachedAccountContext);
   const origin = useRef<HTMLElement | null>(null);
   const {
@@ -252,8 +257,43 @@ export function SettingsFrame({
   function follow(event: MouseEvent, href: string) {
     if (!isPlainLinkClick(event)) return;
     event.preventDefault();
-    setIndex(null);
-    onNavigate(href);
+    changePage(event, "settings-open", async () => {
+      setIndex(null);
+      if (controller?.navigate) await controller.navigate(href);
+      else onNavigate(href);
+    });
+  }
+
+  function changePage(
+    event: MouseEvent,
+    direction: "settings-open" | "settings-close",
+    update: () => void | Promise<void>,
+  ) {
+    settingsTransition?.skipTransition();
+    settingsTransition = undefined;
+    if (
+      event.detail === 0 ||
+      !window.matchMedia(settingsCompactViewport).matches ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      document.documentElement.dataset.motion === "reduce" ||
+      !Reflect.has(document, "startViewTransition")
+    ) {
+      void update();
+      return;
+    }
+    const transition = document.startViewTransition({
+      types: [direction],
+      update: async () => {
+        await flushSync(update);
+      },
+    });
+    settingsTransition = transition;
+    void transition.ready.catch(() => {
+      transition.skipTransition();
+    });
+    void transition.finished.catch(console.error).finally(() => {
+      if (settingsTransition === transition) settingsTransition = undefined;
+    });
   }
 
   function personalHref(link: keyof FramePersonalLinks) {
@@ -285,7 +325,7 @@ export function SettingsFrame({
         entries={(settingsNavItems ?? []).map(({ id, label }) => ({
           id: `host:${id}`,
           label,
-          icon: Blocks,
+          icon: SlidersHorizontal,
         }))}
         externals={externals}
         current={unavailable ? undefined : screen}
@@ -337,7 +377,12 @@ export function SettingsFrame({
   );
   if (inNamespace)
     for (const { id, label, href } of settingsNavItems ?? [])
-      indexSections.push({ id: `host:${id}`, label, icon: Blocks, href });
+      indexSections.push({
+        id: `host:${id}`,
+        label,
+        icon: SlidersHorizontal,
+        href,
+      });
   const canOpenNamespace =
     !unavailable &&
     allowedRoute("namespace_settings") &&
@@ -366,7 +411,16 @@ export function SettingsFrame({
               ? namespaceSettingsLabel
               : "Settings"
         }
-        breadcrumb={unavailable ? undefined : frame.breadcrumb}
+        breadcrumb={
+          unavailable
+            ? undefined
+            : {
+                ancestors: [],
+                prefix: inNamespace ? namespaceSettingsLabel : "Settings",
+                current: title,
+              }
+        }
+        hideDesktopHeader={unavailable}
         scrollPhoneWorkspace
         scrollDesktopNavigation
         accountLinks={{ personal }}
@@ -395,6 +449,7 @@ export function SettingsFrame({
                   composition={inlineIndex ? "shell" : composition}
                   compact={compact}
                   title={inlineIndex ? namespaceSettingsLabel : title}
+                  description={inlineIndex ? undefined : description}
                   headerAction={
                     typeof headerAction === "function"
                       ? headerAction({ compact })
@@ -402,14 +457,16 @@ export function SettingsFrame({
                   }
                   hideHeading={!inlineIndex && hideHeading}
                   back={
-                    !addressVisit && (
+                    !inlineIndex && (
                       <IconButton
                         className={styles.back}
                         label="Back"
                         icon={ArrowLeft}
                         onClick={(event) => {
-                          if (inlineIndex) setIndex(null);
-                          else openIndex(backIndex, event.currentTarget);
+                          const invoker = event.currentTarget;
+                          changePage(event, "settings-close", () => {
+                            openIndex(backIndex, invoker);
+                          });
                         }}
                       />
                     )
@@ -476,6 +533,7 @@ export function SettingsFrame({
                     name={viewer.name}
                     initials={viewer.initial}
                     email={viewer.email}
+                    username={viewer.username}
                     labels={meLabels}
                     settingsIndex={{
                       current: unavailable ? undefined : screen,

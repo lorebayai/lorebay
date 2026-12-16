@@ -278,7 +278,6 @@
 }
 
 .phoneRow {
-  min-block-size: var(--space-target-min);
   border: 0;
   background: none;
   text-align: start;
@@ -442,7 +441,7 @@
 .shell {
   container: settings-page / inline-size;
   inline-size: 100%;
-  max-inline-size: 1280px;
+  max-inline-size: var(--settings-layout-page-width);
   margin-inline: auto;
   padding-block: var(--space-lg) var(--space-2xl);
   overflow-wrap: anywhere;
@@ -450,6 +449,7 @@
 
 .shell[data-compact] {
   padding-block-start: var(--space-xs);
+  view-transition-name: settings-page;
 }
 
 .shell[data-hide-heading] {
@@ -491,9 +491,15 @@
 
 .shellBack {
   flex: none;
-  margin-inline-end: calc(
-    (var(--space-icon-sm) - var(--space-target-touch)) / 2
-  );
+}
+
+.shellAction {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.shell[data-compact] .shellAction {
+  flex-basis: 100%;
 }
 
 @container settings-page (width < 16rem) {
@@ -510,11 +516,78 @@
 }
 
 .shell[data-composition="organization"] {
-  max-inline-size: var(--organization-settings-width);
+  max-inline-size: var(--settings-layout-page-width);
 }
 
-.shell[data-composition="organization"][data-compact] {
-  padding-block-start: var(--space-sm);
+:global(
+  :root:is(
+      :active-view-transition-type(settings-open),
+      :active-view-transition-type(settings-close)
+    )::view-transition-group(root)
+),
+:global(
+  :root:is(
+      :active-view-transition-type(settings-open),
+      :active-view-transition-type(settings-close)
+    )::view-transition-group(settings-page)
+) {
+  animation: none;
+}
+
+:global(
+  :root:is(
+      :active-view-transition-type(settings-open),
+      :active-view-transition-type(settings-close)
+    )::view-transition-old(root)
+),
+:global(
+  :root:is(
+      :active-view-transition-type(settings-open),
+      :active-view-transition-type(settings-close)
+    )::view-transition-new(root)
+) {
+  animation: none;
+}
+
+:global(
+  :root:active-view-transition-type(settings-open)::view-transition-new(
+      settings-page
+    )
+) {
+  animation: settings-enter var(--duration-slow) var(--easing-out);
+}
+
+:global(
+  :root:active-view-transition-type(settings-close)::view-transition-old(
+      settings-page
+    )
+) {
+  animation: settings-exit var(--duration-settings-page-exit) var(--easing-out);
+}
+
+:global(
+  :root:active-view-transition-type(settings-open)::view-transition-old(
+      settings-page
+    )
+),
+:global(
+  :root:active-view-transition-type(settings-close)::view-transition-new(
+      settings-page
+    )
+) {
+  animation: none;
+}
+
+@keyframes settings-enter {
+  from {
+    transform: translateX(calc(100% * var(--inline-direction-sign)));
+  }
+}
+
+@keyframes settings-exit {
+  to {
+    transform: translateX(calc(100% * var(--inline-direction-sign)));
+  }
 }
 
 .shell[data-composition="organization"][data-compact] .shellBody {
@@ -639,22 +712,39 @@
   display: flex;
   align-items: center;
   gap: var(--space-xs);
-  min-block-size: var(--space-target-touch);
+  min-block-size: var(--settings-phone-row-height);
   padding-inline: var(--space-xs);
-  border-radius: var(--radius-md);
+  border-radius: 0;
   color: var(--color-on-surface);
   font: var(--type-label-md);
   overflow-wrap: anywhere;
   text-decoration: none;
+  transition: opacity var(--duration-settings-row-press);
 }
 
 .indexRow.indexRow[aria-current="page"] {
-  background: var(--nav-item-current-background-color);
-  color: var(--nav-item-current-text-color);
+  font-weight: 600;
 }
 
-.indexRow.indexRow:hover {
-  background: var(--color-surface-hover);
+.indexRows > li + li {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+.indexRow.indexRow > span:first-of-type {
+  flex: 1;
+  min-inline-size: 0;
+}
+.indexRow.indexRow > svg {
+  flex: none;
+  color: var(--color-on-surface-muted);
+}
+.indexRow.indexRow:active {
+  opacity: 0.6;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .indexRow.indexRow:hover {
+    background: var(--color-surface-hover);
+  }
 }
 
 @media (height <= 500px) and (orientation: landscape) {

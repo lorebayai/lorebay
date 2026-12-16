@@ -319,12 +319,12 @@
   transform: none;
 }
 .indexRow.indexRow {
-  min-block-size: var(--space-target-touch);
+  min-block-size: 48px;
 }
 
 .indexAction.indexAction {
   inline-size: 100%;
-  min-block-size: var(--space-target-touch);
+  min-block-size: 48px;
   appearance: none;
   border: 0;
   background: transparent;
@@ -364,4 +364,9 @@
     text-align: start;
     overflow-wrap: normal;
   }
+}
+
+.indexRow.indexRow:active,
+.indexAction.indexAction:active {
+  opacity: 0.6;
 }

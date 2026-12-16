@@ -51,6 +51,7 @@ export function SettingsOrganizationIndex({
                 >
                   <Icon icon={icon} />
                   <span>{label}</span>
+                  <Icon icon={ChevronRight} className={styles.indexChevron} />
                 </Link>
               </li>
             ))}

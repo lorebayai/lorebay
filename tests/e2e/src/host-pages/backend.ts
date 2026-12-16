@@ -65,7 +65,7 @@ export async function startBackend(variant: Variant, login: string) {
   const namespace = {
     id: "tenant",
     slug: "sample-team",
-    name: "Sample team",
+    name: "Rowanfield",
     kind: "org",
   };
   const server = createServer((request, response) => {
@@ -91,7 +91,20 @@ export async function startBackend(variant: Variant, login: string) {
             "web_api",
             "sign_in",
             "search_by_name",
-            ...(variant === "settings" ? ["me_tab", "namespace_settings"] : []),
+            ...(variant === "settings"
+              ? [
+                  "me_tab",
+                  "namespace_settings",
+                  "profile",
+                  "sign_in_security",
+                  "notifications",
+                  "appearance",
+                  "tokens",
+                  "members",
+                  "audit_log",
+                  "agent_registry",
+                ]
+              : []),
             ...(variant === "space_mode" ? ["space_pages"] : []),
             ...(state.page ? ["fixture_surface"] : []),
             ...(state.extra ? ["fixture_extra"] : []),
@@ -126,6 +139,28 @@ export async function startBackend(variant: Variant, login: string) {
           commands: [],
         }),
       );
+    if (path === "/v1/me/profile" && request.method === "GET")
+      return json({
+        id: "viewer",
+        name: "Elena Ortiz",
+        username: "elena",
+        username_confirmed: true,
+        email: "elena@rowanfield.example",
+        email_change: null,
+        time_zone: "Europe/Lisbon",
+        photo: null,
+        updated_at: "2026-12-16T00:00:00Z",
+      });
+    if (path === "/v1/me/appearance")
+      return json({
+        theme: "device",
+        motion: "device",
+        text: "standard",
+        underline_links: false,
+        single_key_shortcuts: false,
+        time_zone_offered: null,
+        revision: 1,
+      });
     if (path === "/v1/me/sessions") {
       void answerSignIn(request, response, login);
       return;

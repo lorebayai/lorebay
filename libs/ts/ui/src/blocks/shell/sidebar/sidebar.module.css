@@ -130,5 +130,5 @@
 }
 
 .sidebar[data-appearance="settings-index"] :is(button, a) {
-  min-block-size: var(--space-target-touch);
+  min-block-size: var(--space-2xl);
 }

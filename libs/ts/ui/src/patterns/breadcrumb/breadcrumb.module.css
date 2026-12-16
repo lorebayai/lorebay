@@ -49,6 +49,18 @@
   color: var(--color-on-surface);
 }
 
+.breadcrumb[data-appearance="settings"] .list {
+  font: var(--type-body-md);
+}
+
+.breadcrumb[data-appearance="settings"] .crumb:first-child {
+  flex-shrink: 10;
+}
+
+.breadcrumb[data-appearance="settings"] .current {
+  font-weight: 600;
+}
+
 .separator[data-size] {
   inline-size: var(--breadcrumb-chevron-size);
   block-size: var(--breadcrumb-chevron-size);

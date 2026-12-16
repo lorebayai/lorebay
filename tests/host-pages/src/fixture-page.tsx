@@ -7,7 +7,7 @@ import {
   requestAddress,
   DrawnNamespace,
 } from "@lorebay/web/server";
-import { FixtureSettings } from "./fixture-settings";
+import { FixtureSettings, FixtureDirectory } from "./fixture-settings";
 import { LinkNoticeView, SettingsSection } from "@lorebay/web/shell";
 import { z } from "zod";
 import { FixtureRoles } from "./fixture-roles";
@@ -59,16 +59,30 @@ export async function readFixturePage(
     (entry) => entry.id === id && /\/settings(?:\/|$)/u.test(entry.path),
   );
   if (access.kind === "notice") {
-    const notice = <LinkNoticeView address={access.address} frame="shell" />;
+    const notice = (
+      <LinkNoticeView
+        address={access.address}
+        frame="shell"
+        settings={settings}
+      />
+    );
     return settings ? (
-      <SettingsSection title="Settings" unavailable>
+      <SettingsSection
+        title={
+          id === "fixture_person_settings"
+            ? "Working hours"
+            : id === "fixture_namespace_settings"
+              ? "Calendars"
+              : "Directory"
+        }
+      >
         {notice}
       </SettingsSection>
     ) : (
       notice
     );
   }
-  if (!access.viewer) return <h1>Host page</h1>;
+  if (!access.viewer) return <h1>Directory</h1>;
   const namespace = await pageNamespace();
   const discovery = await readDiscovery();
   const answer = await call(payload, {});
@@ -76,11 +90,14 @@ export async function readFixturePage(
     ? await call(extra, {})
     : null;
   const content = (
-    <section id="fixture">
+    <section
+      id="fixture"
+      data-page-reads={answer.counter}
+      data-extra-reads={additional?.counter ?? "Off"}
+    >
       <DrawnNamespace id={namespace.id} address={await requestAddress()} />
-      {id === "fixture_page" && <h1>Host page</h1>}
-      <p>Page reads: {answer.counter}</p>
-      <p>Extra reads: {additional?.counter ?? "Off"}</p>
+      {additional && <span id="fixture-extra" aria-hidden="true" />}
+      {id === "fixture_page" && !settings && <FixtureDirectory />}
       {(match.params.space ||
         host.routes.some(
           (entry) => entry.id === "fixture_person_settings",
@@ -92,7 +109,7 @@ export async function readFixturePage(
       {id === "fixture_page" &&
         host.routes.some((entry) => entry.id === "fixture_person_settings") && (
           <Link prefetch={false} href={host.bases.web + "/settings/fixture"}>
-            Host personal
+            Working hours
           </Link>
         )}
       {(query.roles === "1" || query.roles === "filter") && (
@@ -107,13 +124,23 @@ export async function readFixturePage(
   );
   return id === "fixture_page" ? (
     settings ? (
-      <SettingsSection title="Host page" hideHeading>
-        {content}
-      </SettingsSection>
+      <FixtureSettings section="directory">{content}</FixtureSettings>
     ) : (
       content
     )
   ) : (
-    <FixtureSettings>{content}</FixtureSettings>
+    <FixtureSettings
+      section={
+        id === "fixture_namespace_settings"
+          ? namespace.permissions.has("fixture_settings")
+            ? "calendars"
+            : "language"
+          : match.params.section === "fixture"
+            ? "working-hours"
+            : "language"
+      }
+    >
+      {content}
+    </FixtureSettings>
   );
 }

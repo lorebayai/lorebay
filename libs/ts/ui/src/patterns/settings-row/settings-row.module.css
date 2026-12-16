@@ -36,6 +36,17 @@
   min-inline-size: 0;
 }
 
+.labelCopy {
+  min-inline-size: 0;
+}
+
+.labelCopy .labelText {
+  display: block;
+}
+.labelCopy .hint {
+  color: var(--color-on-surface-muted);
+}
+
 .leading {
   display: grid;
   flex: none;

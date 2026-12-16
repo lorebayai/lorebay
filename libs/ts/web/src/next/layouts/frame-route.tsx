@@ -217,6 +217,15 @@ export default function FrameRoute({
   const postedNamespace = useRef<string | undefined>(undefined);
   const drawnNamespace = useRef<string | undefined>(undefined);
   const pendingPost = useRef<Promise<void>>(Promise.resolve());
+  const pendingNavigation = useRef<() => void>(undefined);
+  useLayoutEffect(() => {
+    pendingNavigation.current?.();
+    pendingNavigation.current = undefined;
+    return () => {
+      pendingNavigation.current?.();
+      pendingNavigation.current = undefined;
+    };
+  }, [pathname]);
   const signingOut = useRef(false);
   const currentTenantAddress = base + "/web/current-tenant";
   const draw = useCallback(
@@ -269,8 +278,15 @@ export default function FrameRoute({
         destination != null &&
         pageRoute(destination.id, pages)?.frame === "shell" &&
         (slug === null || slug === namespace.slug);
-      void pendingPost.current.then(() => {
+      return pendingPost.current.then(() => {
         if (signingOut.current) return;
+        if (withinNamespace && target.pathname !== window.location.pathname) {
+          return new Promise<void>((finish) => {
+            pendingNavigation.current?.();
+            pendingNavigation.current = finish;
+            router.push(target.href);
+          });
+        }
         if (withinNamespace) router.push(target.href);
         else window.location.assign(target.href);
       });
@@ -279,6 +295,12 @@ export default function FrameRoute({
   );
 
   const countsScope = useRef<{ id: string; latest: number } | null>(null);
+  const navigate = useCallback(
+    (href: string) => {
+      void follow(href);
+    },
+    [follow],
+  );
   useLayoutEffect(() => {
     countsScope.current = { id: namespaceId, latest: 0 };
     return () => {
@@ -478,7 +500,7 @@ export default function FrameRoute({
     onSearchSelect: targets
       ? (item) => {
           const target = targets.find((target) => target.id === item.id);
-          if (target) follow(target.href);
+          if (target) void follow(target.href);
         }
       : undefined,
     counts,
@@ -502,7 +524,7 @@ export default function FrameRoute({
       });
     },
     hideDesktopHeader: true,
-    onNavigate: follow,
+    onNavigate: navigate,
     onSignOut: () => {
       if (signingOut.current) return;
       signingOut.current = true;
@@ -526,7 +548,15 @@ export default function FrameRoute({
   const shell = (
     <CurrentNamespace.Provider value={draw}>
       <FrameWebBase.Provider value={base}>
-        <FrameContext value={{ frame: frameProps, path, scope, lastSpace }}>
+        <FrameContext
+          value={{
+            frame: frameProps,
+            path,
+            scope,
+            lastSpace,
+            navigate: follow,
+          }}
+        >
           {scope ? content : <AppFrame {...frameProps}>{content}</AppFrame>}
         </FrameContext>
       </FrameWebBase.Provider>
@@ -534,7 +564,7 @@ export default function FrameRoute({
   );
   return (
     <PageRoutesContext.Provider value={pages}>
-      <AppNavigateScope.Provider value={follow}>
+      <AppNavigateScope.Provider value={navigate}>
         {shell}
       </AppNavigateScope.Provider>
     </PageRoutesContext.Provider>

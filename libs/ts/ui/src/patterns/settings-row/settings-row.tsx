@@ -67,7 +67,14 @@ export function SettingsRow({
               {leading != null && (
                 <span className={styles.leading}>{leading}</span>
               )}
-              {variant === "membership" ? (
+              {variant === "columns" && hint != null ? (
+                <div className={styles.labelCopy}>
+                  <InlineOverflow as="span" className={styles.labelText}>
+                    {label}
+                  </InlineOverflow>
+                  <div className={styles.hint}>{hint}</div>
+                </div>
+              ) : variant === "membership" ? (
                 <InlineOverflow as="span" className={styles.membershipName}>
                   {label}
                 </InlineOverflow>
@@ -80,7 +87,9 @@ export function SettingsRow({
           )}
           <InlineOverflow as="div" className={styles.value}>
             {value}
-            {hint != null && <div className={styles.hint}>{hint}</div>}
+            {hint != null && (empty || variant !== "columns") && (
+              <div className={styles.hint}>{hint}</div>
+            )}
           </InlineOverflow>
           {reason != null ? (
             <p className={styles.reason}>

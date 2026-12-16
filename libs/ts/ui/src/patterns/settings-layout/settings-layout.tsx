@@ -14,6 +14,7 @@ import styles from "./settings-layout.module.css";
 
 type LayoutProps = Omit<PartProps<"div">, "title" | "children"> & {
   title: string;
+  description?: ReactNode;
   children: ReactNode;
 } & (
     | {
@@ -94,6 +95,7 @@ function ShellSettingsLayout({
   compact,
   title,
   back,
+  description,
   headerAction,
   hideHeading,
   children,
@@ -119,8 +121,13 @@ function ShellSettingsLayout({
                 <InlineOverflow as="h1" className={styles.shellTitle}>
                   {title}
                 </InlineOverflow>
-                {headerAction}
+                {headerAction && (
+                  <div className={styles.shellAction}>{headerAction}</div>
+                )}
               </header>
+            )}
+            {!hideHeading && description != null && (
+              <div className={styles.description}>{description}</div>
             )}
             {children}
           </div>

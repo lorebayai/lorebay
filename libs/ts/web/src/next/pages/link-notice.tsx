@@ -390,7 +390,7 @@ export default async function LinkNoticePage() {
   const { frame, audience } = entry;
   const wrap = (children: ReactNode) =>
     settingsRouteScope(entry) ? (
-      <SettingsSection title={entry.searchName ?? "Settings"} unavailable>
+      <SettingsSection title={entry.searchName ?? "Settings"}>
         {children}
       </SettingsSection>
     ) : (
@@ -415,7 +415,13 @@ export default async function LinkNoticePage() {
     return { namespace, notice };
   });
   if (page.kind === "failed" && settingsRouteScope(entry))
-    return <SettingsReadFailure detail={page.detail} retryHref={full.href} />;
+    return (
+      <SettingsReadFailure
+        detail={page.detail}
+        retryHref={full.href}
+        sectionTitle={entry.searchName ?? "Settings"}
+      />
+    );
   if (page.kind === "failed")
     return wrap(
       <AddressStateView
@@ -433,6 +439,7 @@ export default async function LinkNoticePage() {
         {...notice}
         address={notice.address ?? full.href}
         {...(frame === "shell" ? { frame } : { frame, back: noticeWayBack() })}
+        settings={Boolean(settingsRouteScope(entry))}
       />
     </>,
   );

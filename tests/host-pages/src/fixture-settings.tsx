@@ -1,16 +1,42 @@
 "use client";
 import { SettingsSection } from "@lorebay/web/shell";
+import {
+  SettingsSectionExample,
+  type ExampleSection,
+} from "../../../libs/ts/web/src/sample/settings-sections";
+import { PageHeader } from "@lorebay/ui/page-header";
 import type { ReactNode } from "react";
 
-export function FixtureSettings({ children }: { children: ReactNode }) {
+export function FixtureSettings({
+  section,
+  children,
+}: {
+  section: ExampleSection;
+  children: ReactNode;
+}) {
   return (
-    <SettingsSection title="Unlisted section">
-      {({ compact }) => (
-        <>
-          {children}
-          <p>{compact ? "Compact section" : "Desktop section"}</p>
-        </>
-      )}
+    <SettingsSection
+      title={section === "directory" ? "Directory" : "Language and region"}
+      frameOverrides={{
+        viewer: {
+          name: "Elena Ortiz",
+          initial: "EO",
+          email: "elena@rowanfield.example",
+          username: "elena",
+        },
+      }}
+    >
+      <SettingsSectionExample section={section} />
+      {children}
     </SettingsSection>
+  );
+}
+
+export function FixtureDirectory() {
+  return (
+    <>
+      <PageHeader title="Directory" />
+      <SettingsSectionExample section="directory" />
+    </>
   );
 }

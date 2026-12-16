@@ -44,6 +44,13 @@
   gap: var(--space-xs);
 }
 
+@media (width <= 640px) {
+  .header[data-phone-action] .actions {
+    display: grid;
+    flex-basis: 100%;
+  }
+}
+
 @media (pointer: coarse) {
   .actions {
     position: relative;
