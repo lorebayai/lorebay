@@ -188,6 +188,7 @@ pub(super) async fn read_context_in(
             person_id: person_id.to_string(),
             agent: None,
             agent_sign_in_id: None,
+            agent_session_key: None,
             tenant_id: tenant.id,
             tenant_kind: TenantKind::Org,
             channel: Some(request.channel),

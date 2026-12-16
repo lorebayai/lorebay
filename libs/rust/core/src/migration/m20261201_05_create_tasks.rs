@@ -76,6 +76,8 @@ fn task() -> TableCreateStatement {
         .col(uuid(SpaceTask::PersonId))
         .col(uuid_null(SpaceTask::AgentId))
         .col(uuid_null(SpaceTask::Holder))
+        .col(uuid_null(SpaceTask::HoldingSignInId))
+        .col(text_null(SpaceTask::HoldingSessionKey))
         .col(timestamp_with_time_zone_null(SpaceTask::ClaimedAt))
         .col(timestamp_with_time_zone_null(SpaceTask::ClaimLapsesAt))
         .col(timestamp_with_time_zone_null(SpaceTask::ClaimLapsedAt))
@@ -101,6 +103,15 @@ fn task() -> TableCreateStatement {
         .col(text_null(SpaceTask::LatestCheckpointHeadline))
         .col(timestamp_with_time_zone_null(SpaceTask::LatestCheckpointAt))
         .col(big_integer(SpaceTask::CheckpointCount).default(0))
+        .to_owned();
+    task_keys(&mut table);
+    task_checks(&mut table);
+    task_holding_session_checks(&mut table);
+    table
+}
+
+fn task_keys(table: &mut TableCreateStatement) {
+    table
         .index(
             Index::create()
                 .name("space_task_space_number")
@@ -122,10 +133,29 @@ fn task() -> TableCreateStatement {
                 .to(SpaceTask::Table, (SpaceTask::Id, SpaceTask::SpaceId))
                 .on_delete(ForeignKeyAction::NoAction),
         )
-        .foreign_key(&mut task_space_key())
-        .to_owned();
-    task_checks(&mut table);
+        .foreign_key(&mut task_space_key());
+}
+
+fn task_holding_session_checks(table: &mut TableCreateStatement) {
     table
+        .check((
+            "space_task_holding_session_key_check",
+            Expr::col(SpaceTask::HoldingSessionKey)
+                .is_null()
+                .or(length(SpaceTask::HoldingSessionKey).lte(256)),
+        ))
+        .check((
+            "space_task_holding_session_pair_check",
+            Expr::col(SpaceTask::HoldingSignInId)
+                .is_null()
+                .eq(Expr::col(SpaceTask::HoldingSessionKey).is_null()),
+        ))
+        .check((
+            "space_task_holding_session_holder_check",
+            Expr::col(SpaceTask::HoldingSignInId)
+                .is_null()
+                .or(Expr::col(SpaceTask::Holder).is_not_null()),
+        ));
 }
 
 fn task_checks(table: &mut TableCreateStatement) {

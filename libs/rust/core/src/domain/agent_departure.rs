@@ -1036,6 +1036,8 @@ async fn end_tasks(
     let now = stored_time(input.now)?;
     let mut model = space_task::ActiveModel {
         holder: Set(None),
+        holding_sign_in_id: Set(None),
+        holding_session_key: Set(None),
         claimed_at: Set(None),
         claim_lapses_at: Set(None),
         claim_lapsed_at: Set(None),

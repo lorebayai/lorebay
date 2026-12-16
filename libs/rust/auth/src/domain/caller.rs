@@ -63,6 +63,7 @@ impl VerifiedCaller {
             },
             agent,
             agent_sign_in_id,
+            agent_session_key: None,
             org_role: match self {
                 Self::Agent(caller) => caller.org_role,
                 Self::Person(caller) => caller.org_role,

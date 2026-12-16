@@ -1,10 +1,12 @@
+use std::collections::BTreeSet;
+
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::{
-    NEWEST_VERSION, Server, assert_problem, authorize_for, call, call_error, invoke, knowledge_key,
-    list_page, login, request,
+    NEWEST_VERSION, Server, assert_problem, authorize_for, authorize_for_client, call, call_error,
+    invoke, knowledge_key, list_page, login, named_agent_id, request,
 };
 use crate::idempotency;
 use crate::tasks::helpers::{create as create_task, space_member};
@@ -282,6 +284,145 @@ async fn asking_agent_hears_new_waiter_in_next_unrelated_tool_response() {
     .await;
     assert!(unrelated.get("arrived").is_none());
     server.stop().await;
+}
+
+#[tokio::test]
+async fn two_sessions_of_same_agent_receive_only_held_task_arrivals_and_claim_moves_them() {
+    let (server, owner) = setup().await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    space_member(&server, &owner, Method::PATCH, "admin").await;
+    let initial = super::helpers::submit(&server, &owner, creation("Initial")).await;
+    let client = server.register_client("Session agent").await;
+    let agent = authorize_for_client(&server, &client, &owner).await.tokens;
+    let agent_two = authorize_for_client(&server, &client, &owner).await.tokens;
+    assert_eq!(
+        named_agent_id(&server, &agent).await,
+        named_agent_id(&server, &agent_two).await
+    );
+
+    let task_1 = create_mcp_task(&server, &agent, "Session A task", Some("sess-a")).await;
+    let task_2 = create_mcp_task(&server, &agent, "Session B task", Some("sess-b")).await;
+    let task_3 = create_mcp_task(&server, &agent_two, "Second sign-in task", None).await;
+    let req_2 = call(
+        &server,
+        &agent,
+        "propose_knowledge",
+        json!({"rationale":"Session B guide","task_id":task_2["task_id"],"action":"create","path":"Session B entry","summary":"Review","content":"Body","session_id":"sess-b"}),
+    )
+    .await;
+    let bob_id = req_2["waits_on"]["id"].as_str().unwrap();
+    assert_ne!(bob_id, initial["waits_on"]["id"].as_str().unwrap());
+    let req_1 = call(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"space_id":server.space_id(),"to":bob_id,"task_id":task_1["task_id"],"question":"Session A question?","wait":false,"session_id":"sess-a"}),
+    )
+    .await;
+    let req_3 = call(
+        &server,
+        &agent_two,
+        "ask_question",
+        json!({"space_id":server.space_id(),"to":bob_id,"task_id":task_3["task_id"],"question":"Default session question?","wait":false}),
+    )
+    .await;
+
+    space_member(&server, &owner, Method::PATCH, "viewer").await;
+    assert_mcp_arrivals(&server, &agent, Some("sess-a"), &[&req_1["id"]]).await;
+    assert_mcp_arrivals(&server, &agent, Some("sess-b"), &[&req_2["id"]]).await;
+    assert_mcp_arrivals(&server, &agent_two, None, &[&req_3["id"]]).await;
+
+    assert_claim_moves_mcp_arrivals(
+        &server,
+        (&agent, &agent_two),
+        &task_1,
+        (&req_1, &req_2, &req_3),
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn assert_claim_moves_mcp_arrivals(
+    server: &Server,
+    (agent, agent_two): (&Value, &Value),
+    task_1: &Value,
+    (req_1, req_2, req_3): (&Value, &Value, &Value),
+) {
+    let moved = invoke(
+        server,
+        agent,
+        "claim_task",
+        json!({"task_id":task_1["task_id"],"session_id":"sess-b"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(moved["isError"], false, "{moved}");
+    assert_arrived_ids(&moved, &[&req_1["id"], &req_2["id"]]);
+    assert!(moved["content"].as_array().unwrap().iter().any(|block| {
+        block["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Arrived\n") && text.contains("alice"))
+    }));
+    assert_mcp_arrivals(server, agent, Some("sess-a"), &[]).await;
+    assert_mcp_arrivals(server, agent_two, None, &[&req_3["id"]]).await;
+
+    let default_moved = invoke(
+        server,
+        agent_two,
+        "claim_task",
+        json!({"task_id":task_1["task_id"]}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_arrived_ids(&default_moved, &[&req_1["id"], &req_3["id"]]);
+    assert_mcp_arrivals(server, agent, Some("sess-b"), &[&req_2["id"]]).await;
+}
+
+async fn create_mcp_task(
+    server: &Server,
+    tokens: &Value,
+    title: &str,
+    session_id: Option<&str>,
+) -> Value {
+    let mut args = json!({"space_id":server.space_id(),"title":title});
+    if let Some(session_id) = session_id {
+        args["session_id"] = json!(session_id);
+    }
+    call(server, tokens, "create_task", args).await
+}
+
+async fn assert_mcp_arrivals(
+    server: &Server,
+    tokens: &Value,
+    session_id: Option<&str>,
+    expected: &[&Value],
+) {
+    let mut args = json!({"space_id":server.space_id()});
+    if let Some(session_id) = session_id {
+        args["session_id"] = json!(session_id);
+    }
+    let result = invoke(server, tokens, "list_knowledge", args, NEWEST_VERSION).await;
+    assert_eq!(result["isError"], false, "{result}");
+    assert_arrived_ids(&result, expected);
+}
+
+fn assert_arrived_ids(result: &Value, expected: &[&Value]) {
+    if expected.is_empty() {
+        assert!(
+            result["structuredContent"].get("arrived").is_none(),
+            "{result}"
+        );
+        return;
+    }
+    let items = result["structuredContent"]["arrived"]["items"]
+        .as_array()
+        .unwrap();
+    let actual: BTreeSet<_> = items
+        .iter()
+        .map(|item| item["request_id"].as_str().unwrap())
+        .collect();
+    let wanted: BTreeSet<_> = expected.iter().map(|id| id.as_str().unwrap()).collect();
+    assert_eq!(actual, wanted, "{result}");
 }
 
 async fn assert_no_effective_writes(server: &Server, owner: &Value, target: &Value, parent: &str) {

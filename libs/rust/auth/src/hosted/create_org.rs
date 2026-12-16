@@ -127,6 +127,7 @@ pub async fn create_org_in_write(
         person_id: person_id.to_string(),
         agent: None,
         agent_sign_in_id: None,
+        agent_session_key: None,
         tenant_id: tenant_id.to_string(),
         tenant_kind: TenantKind::Org,
         channel: Some(lorebay_core::ActorChannel::WebApi),

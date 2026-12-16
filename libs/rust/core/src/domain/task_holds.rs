@@ -36,6 +36,7 @@ pub async fn claim_task(
     }
     task.holder = Some(agent);
     task.agent_id = Some(agent);
+    set_holding_session(&mut task, caller);
     let unchanged = task == original;
     if original.state == "planned" {
         task.claim_lapsed_at = None;
@@ -64,6 +65,12 @@ pub async fn claim_task(
         return Ok(result);
     }
     save_hold(write, &caller.tenant_id, task, WriteOperation::ClaimTask).await
+}
+
+pub(super) fn set_holding_session(task: &mut space_task::Model, caller: &Caller) {
+    let held = caller.holding_session();
+    task.holding_sign_in_id = held.map(|(id, _)| id);
+    task.holding_session_key = held.map(|(_, key)| key.to_owned());
 }
 
 async fn save_hold(

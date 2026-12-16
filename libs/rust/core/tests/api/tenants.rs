@@ -1202,6 +1202,7 @@ async fn assert_leaving_person_record(state: &LibraryState, records: &super::hel
         person_id: second_id.clone(),
         agent: None,
         agent_sign_in_id: None,
+        agent_session_key: None,
         channel: None,
         tenant_id: TENANT_ID.to_owned(),
         tenant_kind: TenantKind::Org,

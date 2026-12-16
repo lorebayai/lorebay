@@ -1009,6 +1009,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
         person_id: PERSON_ID.to_owned(),
         agent: None,
         agent_sign_in_id: None,
+        agent_session_key: None,
         channel: None,
         tenant_id: TENANT_ID.to_owned(),
         tenant_kind: TenantKind::Org,

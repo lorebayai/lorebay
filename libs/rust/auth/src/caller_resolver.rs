@@ -455,6 +455,7 @@ impl CallerResolver for SignInResolver {
                 crate::NamedAgentError::Caller(error) => error.into(),
                 error => error.into(),
             })?;
+            selected.agent_session_key = Some(session.unwrap_or(id).to_owned());
             Ok(selected)
         })
     }

@@ -580,7 +580,13 @@ enum RoleRefreshStep {
 
 enum CreateSpaceAttempt {
     Created(Box<(CreatedAgentSpace, Caller)>),
-    Repeated((Uuid, Caller)),
+    Repeated(Box<(Uuid, Caller)>),
+}
+
+impl CreateSpaceAttempt {
+    fn repeated(space_id: Uuid, caller: Caller) -> Self {
+        Self::Repeated(Box::new((space_id, caller)))
+    }
 }
 
 impl From<anyhow::Error> for RoleRefreshStep {
@@ -675,7 +681,8 @@ pub async fn create_space_for_agent(
         .await?
         {
             Ok(CreateSpaceAttempt::Created(created)) => return Ok(*created),
-            Ok(CreateSpaceAttempt::Repeated((space_id, fresh_caller))) => {
+            Ok(CreateSpaceAttempt::Repeated(repeated)) => {
+                let (space_id, fresh_caller) = *repeated;
                 return replay_created_space(state, fresh_caller, space_id).await;
             }
             Err(role) => {
@@ -767,7 +774,7 @@ async fn try_create_space_for_agent(
                     .copied()
                     .ok_or(NamedAgentError::NotFound)?;
                 write.finish_without_record();
-                return Ok(CreateSpaceAttempt::Repeated((space_id, fresh_caller)));
+                return Ok(CreateSpaceAttempt::repeated(space_id, fresh_caller));
             }
             write.begin_space_for_agent(&fresh_caller).await??;
             let space = create_begun_space_for_agent(write, &fresh_caller, input).await?;

@@ -1,11 +1,13 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
+use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::domain::stored::wire_time;
-use crate::entity::{space_person_request, space_request_assignment};
-use crate::repository::{PersonRequestRepository, RequestAssignmentRepository};
+use crate::entity::{space_person_request, space_request_assignment, space_task};
+use crate::repository::{PersonRequestRepository, RequestAssignmentRepository, TaskRepository};
 use crate::{CallTarget, Caller, LibraryState};
 
 use super::key::{KeyKind, format_key};
@@ -41,47 +43,66 @@ pub async fn request_arrivals(
                     .check_live_tenant(&caller.tenant_id)
                     .await
                     .map_err(super::SpaceAccessError::from)?;
-                let requests = PersonRequestRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .asked_by_agent(&caller.tenant_id, &caller.person_id, agent)
-                    .await?;
-                if requests.is_empty() {
-                    return Ok(Vec::new());
-                }
-                let ids: Vec<_> = requests.iter().map(|request| request.id).collect();
-                let assignments = RequestAssignmentRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .for_requests(&ids)
-                    .await?;
-                let mut latest = HashMap::new();
-                for assignment in assignments {
-                    latest.insert(assignment.request_id, assignment);
-                }
-                let names = people_names(
-                    handle.transaction(),
-                    &caller.tenant_id,
-                    &latest
-                        .values()
-                        .flat_map(|assignment| [assignment.from_person_id, assignment.to_person_id])
-                        .flatten()
-                        .map(|id| id.to_string())
-                        .collect::<Vec<_>>(),
-                )
-                .await?;
-                let mut arrivals = Vec::new();
-                for request in requests {
-                    let Some(assignment) = latest.remove(&request.id) else {
-                        continue;
-                    };
-                    arrivals.push(arrival(&request, &assignment, &names)?);
-                }
-                arrivals.sort_by(|left, right| (left.at, &left.id).cmp(&(right.at, &right.id)));
-                Ok(arrivals)
+                load_request_arrivals(handle.transaction(), caller, agent).await
             },
         )
         .await
+}
+
+async fn load_request_arrivals(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    agent: &str,
+) -> Result<Vec<RequestArrival>, PersonRequestError> {
+    let requests = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .asked_by_agent(&caller.tenant_id, &caller.person_id, agent)
+        .await?;
+    if requests.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tasks = request_tasks(transaction, &requests).await?;
+    let requests: Vec<_> = requests
+        .into_iter()
+        .filter(|request| {
+            let task = request.from_task_id.and_then(|id| tasks.get(&id));
+            arrival_reaches_session(task, caller)
+        })
+        .collect();
+    if requests.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<_> = requests.iter().map(|request| request.id).collect();
+    let assignments = RequestAssignmentRepository::builder()
+        .connection(transaction)
+        .build()
+        .for_requests(&ids)
+        .await?;
+    let mut latest = HashMap::new();
+    for assignment in assignments {
+        latest.insert(assignment.request_id, assignment);
+    }
+    let names = people_names(
+        transaction,
+        &caller.tenant_id,
+        &latest
+            .values()
+            .flat_map(|assignment| [assignment.from_person_id, assignment.to_person_id])
+            .flatten()
+            .map(|id| id.to_string())
+            .collect::<Vec<_>>(),
+    )
+    .await?;
+    let mut arrivals = Vec::new();
+    for request in requests {
+        let Some(assignment) = latest.remove(&request.id) else {
+            continue;
+        };
+        arrivals.push(arrival(&request, &assignment, &names)?);
+    }
+    arrivals.sort_by(|left, right| (left.at, &left.id).cmp(&(right.at, &right.id)));
+    Ok(arrivals)
 }
 
 fn arrival(
@@ -140,4 +161,35 @@ fn passing_words(
             "{key} is unassigned after {previous}'s departure: no Owner remains. Its proposals stay open."
         )
     }
+}
+
+async fn request_tasks(
+    transaction: &DatabaseTransaction,
+    requests: &[space_person_request::Model],
+) -> Result<HashMap<Uuid, space_task::Model>, DbErr> {
+    let task_ids: Vec<_> = requests
+        .iter()
+        .filter_map(|request| request.from_task_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let tasks = TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&task_ids)
+        .await?;
+    Ok(tasks.into_iter().map(|task| (task.id, task)).collect())
+}
+
+fn arrival_reaches_session(task: Option<&space_task::Model>, caller: &Caller) -> bool {
+    let Some(task) = task else {
+        return true;
+    };
+    if task.holder.is_some() && task.holder == caller.agent_id() {
+        return task
+            .holding_sign_in_id
+            .zip(task.holding_session_key.as_deref())
+            == caller.holding_session();
+    }
+    task.holder.is_some() || matches!(task.state.as_str(), "done" | "failed" | "canceled")
 }

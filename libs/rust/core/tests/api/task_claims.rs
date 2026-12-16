@@ -199,36 +199,87 @@ async fn claim_records(fixture: &super::helpers::Fixture) {
     lease_lifecycle(fixture, &state, &clock, &task, &other).await;
     quiet_lifecycle(fixture, &state, &clock).await;
     quiet_confirmation(fixture, &clock, &other).await;
-    let committed = records.lock().unwrap();
-    let facts = committed.iter().flatten().collect::<Vec<_>>();
-    assert!(
-        facts
-            .iter()
-            .filter(|fact| fact.event_kind == Some(lorebay_core::TASK_FLAGS_CHANGED))
-            .all(|fact| !serde_json::json!(&fact.metadata)
-                .to_string()
-                .contains("words"))
-    );
+    {
+        let committed = records.lock().unwrap();
+        let facts = committed.iter().flatten().collect::<Vec<_>>();
+        assert!(
+            facts
+                .iter()
+                .filter(|fact| fact.event_kind == Some(lorebay_core::TASK_FLAGS_CHANGED))
+                .all(|fact| !serde_json::json!(&fact.metadata)
+                    .to_string()
+                    .contains("words"))
+        );
 
-    assert_eq!(
-        facts
-            .iter()
-            .filter(
-                |fact| fact.operation == lorebay_core::WriteOperation::ClaimTask
-                    && fact.event_kind.is_none()
+        assert_eq!(
+            facts
+                .iter()
+                .filter(
+                    |fact| fact.operation == lorebay_core::WriteOperation::ClaimTask
+                        && fact.event_kind.is_none()
+                )
+                .count(),
+            2
+        );
+        assert!(facts.iter().any(|fact| {
+            fact.event_kind == Some(lorebay_core::TASK_FLAGS_CHANGED)
+                && fact.operation == lorebay_core::WriteOperation::ClaimTask
+                && !fact.metadata["before"]["flags"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+                && fact.metadata["after"]["flags"] == serde_json::json!([])
+        }));
+    }
+    session_claim_records(fixture, &state, &records).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "assertion failures on recorded claim events fail the scenario"
+)]
+async fn session_claim_records(
+    fixture: &Fixture,
+    state: &lorebay_core::LibraryState,
+    records: &super::helpers::Records,
+) {
+    let sign_in = uuid::Uuid::now_v7().to_string();
+    let sess_a = Caller {
+        agent_sign_in_id: Some(sign_in.clone()),
+        agent_session_key: Some("sess-a".into()),
+        ..fixture.agent.clone()
+    };
+    let sess_b = Caller {
+        agent_sign_in_id: Some(sign_in),
+        agent_session_key: Some("sess-b".into()),
+        ..fixture.agent.clone()
+    };
+    let task = state
+        .run_write(async |write| {
+            lorebay_core::create_task(
+                write,
+                &sess_a,
+                SPACE,
+                "Session claims".to_owned().try_into().unwrap(),
             )
-            .count(),
-        2
-    );
-    assert!(facts.iter().any(|fact| {
-        fact.event_kind == Some(lorebay_core::TASK_FLAGS_CHANGED)
-            && fact.operation == lorebay_core::WriteOperation::ClaimTask
-            && !fact.metadata["before"]["flags"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-            && fact.metadata["after"]["flags"] == serde_json::json!([])
+            .await
+        })
+        .await
+        .unwrap();
+    let before = records.lock().unwrap().len();
+    for caller in [&sess_a, &sess_b, &sess_b] {
+        state
+            .run_write(async |write| claim_task(write, caller, target(&task)).await)
+            .await
+            .unwrap();
+    }
+    let committed = records.lock().unwrap();
+    assert_eq!(committed.len(), before + 3);
+    assert!(committed[before].is_empty());
+    assert!(committed[before + 1].iter().any(|fact| {
+        fact.operation == lorebay_core::WriteOperation::ClaimTask && fact.event_kind.is_none()
     }));
+    assert!(committed[before + 2].is_empty());
 }
 
 pub(crate) struct StepClock(Mutex<SystemTime>);
@@ -241,7 +292,7 @@ impl StepClock {
     pub(crate) fn at(time: SystemTime) -> Self {
         Self(Mutex::new(time))
     }
-    fn advance(&self, seconds: u64) {
+    pub(crate) fn advance(&self, seconds: u64) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) += Duration::from_secs(seconds);
     }
 }

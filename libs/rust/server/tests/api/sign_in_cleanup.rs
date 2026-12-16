@@ -1538,6 +1538,25 @@ async fn seed_agent_retention_case(fixture: &Fixture) -> Result<AgentRetentionSe
     out.context("retention seed missing")
 }
 
+fn team_caller(
+    team_id: &str,
+    person_id: &str,
+    org_role: lorebay_core::OrgRole,
+) -> lorebay_core::Caller {
+    lorebay_core::Caller {
+        sign_in_device: None,
+        account_id: None,
+        person_id: person_id.to_owned(),
+        tenant_id: team_id.to_owned(),
+        agent: None,
+        agent_sign_in_id: None,
+        agent_session_key: None,
+        channel: None,
+        tenant_kind: TenantKind::Org,
+        org_role: Some(org_role),
+    }
+}
+
 async fn create_team_space_prompt(
     auth: &AuthState,
     team_id: &str,
@@ -1545,17 +1564,7 @@ async fn create_team_space_prompt(
     name: &str,
     slug: &str,
 ) -> Result<lorebay_core::SpaceJoinPrompt> {
-    let caller = lorebay_core::Caller {
-        sign_in_device: None,
-        account_id: None,
-        person_id: person_id.to_owned(),
-        tenant_id: team_id.to_owned(),
-        agent: None,
-        agent_sign_in_id: None,
-        channel: None,
-        tenant_kind: TenantKind::Org,
-        org_role: Some(lorebay_core::OrgRole::Member),
-    };
+    let caller = team_caller(team_id, person_id, lorebay_core::OrgRole::Member);
     create_space_as_owner(&auth.library, &caller, NewSpace::new(name.into(), None)?).await?;
     Ok(get_space_join_prompt(&auth.library, &caller, slug).await?)
 }
@@ -2109,17 +2118,7 @@ async fn verify_org_departure_keeps_sign_in_and_audit(
         .clone();
     let prompt =
         create_team_space_prompt(auth, &team_str, &alice_person, "Bob Work", "bob-work").await?;
-    let alice_caller = lorebay_core::Caller {
-        sign_in_device: None,
-        account_id: None,
-        person_id: alice_person.clone(),
-        tenant_id: team_str.clone(),
-        agent: None,
-        agent_sign_in_id: None,
-        channel: None,
-        tenant_kind: TenantKind::Org,
-        org_role: Some(lorebay_core::OrgRole::Admin),
-    };
+    let alice_caller = team_caller(&team_str, &alice_person, lorebay_core::OrgRole::Admin);
     add_space_member(
         &auth.library,
         &alice_caller,

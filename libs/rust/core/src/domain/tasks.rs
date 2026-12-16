@@ -1084,6 +1084,7 @@ impl<'a> TaskCreation<'a> {
         } else {
             Some(require_stored_id(caller.agent()?)?)
         };
+        let held = (!planned).then(|| caller.holding_session()).flatten();
         let task_id = random_task_id().map_err(anyhow::Error::from)?;
         Ok(task::ActiveModel {
             id: Set(primary_key()),
@@ -1093,6 +1094,8 @@ impl<'a> TaskCreation<'a> {
             person_id: Set(require_stored_id(&caller.person_id)?),
             agent_id: Set(agent),
             holder: Set(agent),
+            holding_sign_in_id: Set(held.map(|(id, _)| id)),
+            holding_session_key: Set(held.map(|(_, key)| key.to_owned())),
             claimed_at: Set((!planned).then_some(stored_time(now)?)),
             claim_lapses_at: Set(None),
             claim_lapsed_at: Set(None),
