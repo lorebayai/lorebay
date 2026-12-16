@@ -425,7 +425,8 @@ impl LibraryState {
             rate_limit_reservation: None,
             write_limit_charged: false,
         };
-        let value = write(&mut context).await?;
+        // Domain callbacks must not inflate every enclosing transaction future.
+        let value = Box::pin(write(&mut context)).await?;
         if !matches!(context.progress, WriteProgress::Completed) {
             return Err(anyhow::anyhow!("A write must complete every library operation").into());
         }
@@ -485,7 +486,8 @@ impl LibraryState {
         read: impl AsyncFnOnce(OperationHandle<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
         let transaction = self.database.begin_read().await?;
-        let result = read(OperationHandle::Read(&transaction)).await;
+        // Domain read callbacks must not inflate enclosing transaction futures.
+        let result = Box::pin(read(OperationHandle::Read(&transaction))).await;
         match self.database.end_read(transaction).await {
             Err(cause) if result.is_ok() => Err(cause.into()),
             Err(cause) => {

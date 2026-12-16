@@ -306,6 +306,10 @@ async fn create_task_fails_when_title_is_empty() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one Viewer change checks task cleanup, request withdrawal and write refusals"
+)]
 async fn create_task_fails_when_person_is_viewer() {
     let (server, person, _) = setup().await;
     let bob = login(&server, "bob").await;
@@ -320,6 +324,7 @@ async fn create_task_fails_when_person_is_viewer() {
         StatusCode::CREATED,
     )
     .await;
+    let pending = call_tool(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"create","path":"viewer-work","summary":"Review","content":"Body"})).await;
     space_member(&server, &person, Method::PATCH, "viewer").await;
     assert_problem(
         idempotency::send(
@@ -335,8 +340,26 @@ async fn create_task_fails_when_person_is_viewer() {
     .await;
     let original = read(&server, &person, &task_key(1)).await;
     assert_eq!(original["state"], "canceled");
-    assert_eq!(original["state_reason"], "sponsor_role_changed");
+    assert_eq!(original["state_reason"], "bob became a Viewer of Team");
     assert!(original["holder_id"].is_null());
+    let withdrawn = request(
+        &server,
+        &person,
+        Method::GET,
+        &format!(
+            "{}/requests/{}",
+            namespace_space_path(SPACE),
+            pending["id"].as_str().unwrap()
+        ),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(withdrawn.status(), StatusCode::OK);
+    let withdrawn = withdrawn.json::<Value>().await.unwrap();
+    assert_eq!(withdrawn["status"], "withdrawn");
+    assert_eq!(withdrawn["cause"], "sponsor_role_changed");
+    assert_eq!(withdrawn["reason"], "bob became a Viewer of Team");
+
     for response in [
         request(
             &server,

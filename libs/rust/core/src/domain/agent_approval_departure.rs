@@ -50,7 +50,7 @@ pub(crate) async fn withdraw_host_joins(
         PersonRequestRepository::builder()
             .connection(write.transaction())
             .build()
-            .withdraw(&[parent.id], actor, now, cause)
+            .withdraw(&[parent.id], actor, now, (cause, None))
             .await?;
         MemberRepository::builder()
             .connection(write.transaction())

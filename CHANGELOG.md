@@ -8,6 +8,21 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- **Breaking (Library):** Agent departure effects include scoped canceled-task,
+  returned-task and withdrawn-request keys. Sponsor effects can be previewed
+  and applied inside a Host transaction, with explicit membership handling.
+  Departure input includes the human work reason separately from its cause.
+- **Breaking (schema):** Planned tasks may keep a rule reason; requests add a
+  nullable `reason` alongside their machine cause. Recreate development databases.
+- Disconnects, removals and Viewer changes return held plans with their original
+  planner and last-agent history, cancel started work with a readable reason,
+  and withdraw its requests. Claiming a returned plan clears that reason.
+  Requests attached to another agent's held task and completed membership
+  history stay unchanged. Generated reasons flatten line breaks and shorten
+  names to fit the task limit. Member and person removal events include the
+  keys of actually canceled tasks.
+- Confirmed disconnect replays report no new work effects after an agent rejoins.
+
 - **Breaking:** Only agents create tasks. On MCP `create_task` and Web API
   task creation, omit `parent` to start work, or supply a Working task the
   agent holds in the same space to plan a child. The `planned` input and CLI

@@ -9,14 +9,14 @@ use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{member, space_person};
 use crate::operation::object_refs;
 use crate::repository::{MemberRepository, PersonRepository, PersonRequestRepository};
-use crate::{Write, WriteOperation, depart_sponsored_agents};
+use crate::{Write, WriteOperation, end_sponsored_agent_work};
 
 pub(crate) async fn depart_memberships(
     write: &mut Write<'_>,
     tenant: &str,
     person: &str,
     cause: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<crate::AgentDeparture> {
     let repository = MemberRepository::builder()
         .connection(write.transaction())
         .build();
@@ -51,7 +51,7 @@ pub(crate) async fn depart_memberships(
         );
     }
     assign_owners(write, tenant, &promotions, &roster).await?;
-    depart_sponsored_agents(
+    let effects = end_sponsored_agent_work(
         write,
         tenant,
         person,
@@ -72,7 +72,8 @@ pub(crate) async fn depart_memberships(
         require_stored_id(person)?,
         (cause, None),
     )
-    .await
+    .await?;
+    Ok(effects)
 }
 
 async fn departure_spaces(

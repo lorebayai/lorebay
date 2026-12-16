@@ -60,8 +60,132 @@ async fn run_write_in_transaction_leaves_no_writes_when_product_rolls_back() {
             .is_empty()
         );
         assert_eq!(fixture.task("After rollback").await.key, "T-1");
+        departure_rollback(fixture).await;
     })
     .await;
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        departure_rollback(fixture).await;
+    })
+    .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    clippy::too_many_lines,
+    reason = "one Host rollback checks selected work, membership and events after append"
+)]
+async fn departure_rollback(fixture: &Fixture) {
+    use lorebay_core::{
+        AgentMembershipEffect, CallTarget, NewKnowledgeEntry, PersonRequestContent,
+        PersonRequestSource, end_sponsored_agent_work, preview_sponsored_agent_departure,
+        submit_person_request,
+    };
+    let task = fixture.task("Rollback departure").await;
+    let request = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestSource::WaitingTask(target(&task)),
+                PersonRequestContent::Create(NewKnowledgeEntry::new(
+                    "rollback-guide".into(),
+                    None,
+                    "Review".into(),
+                    "Body".into(),
+                )?),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let id = &request.person_request.details.id;
+    let before = departure_snapshot(fixture, &task, id).await;
+    let state = fixture.state_with(Gates {
+        commit_error: Some("commit refused"),
+        ..Gates::default()
+    });
+    let transaction = fixture.database.begin().await.unwrap();
+    let preview = preview_sponsored_agent_departure(
+        &transaction,
+        &fixture.person.tenant_id,
+        fixture.person.person_id(),
+        (None, AgentMembershipEffect::Remove),
+    )
+    .await
+    .unwrap();
+    let outcome = state
+        .run_write_in_transaction(&transaction, async |write| {
+            write
+                .begin_operation(
+                    &fixture.person,
+                    WriteOperation::RemoveAgent,
+                    CallTarget::Space(SPACE),
+                )
+                .await??;
+            let effects = end_sponsored_agent_work(
+                write,
+                &fixture.person.tenant_id,
+                fixture.person.person_id(),
+                (None, AgentMembershipEffect::Remove),
+                "sponsor_removed",
+            )
+            .await?;
+            write.record(
+                WriteOperation::RemoveAgent,
+                &fixture.person.tenant_id,
+                Vec::new(),
+            );
+            Ok::<_, anyhow::Error>(effects)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&outcome.value).unwrap(),
+        serde_json::to_value(preview).unwrap()
+    );
+    assert_eq!(outcome.records.len(), 1);
+    assert_eq!(
+        outcome.value.withdrawn_request_keys[0].key,
+        request.person_request.details.key
+    );
+    let error = state
+        .finish_write(
+            transaction,
+            &outcome.records,
+            outcome.rate_limit_reservation,
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("commit refused"));
+    assert_eq!(departure_snapshot(fixture, &task, id).await, before);
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "snapshot the observable work and event prefix around a refused commit"
+)]
+async fn departure_snapshot(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    request: &str,
+) -> serde_json::Value {
+    use lorebay_core::{Position, list_space_members, read_events, read_person_request_by_id};
+    let members = list_space_members(&fixture.state, &fixture.person, SPACE, page())
+        .await
+        .unwrap();
+    let roster = members
+        .items
+        .into_iter()
+        .map(|member| (member.username, member.role.as_str(), member.agent_id))
+        .collect::<Vec<_>>();
+    serde_json::json!({
+        "task": fixture.read(task).await.task,
+        "request": read_person_request_by_id(&fixture.state, &fixture.person, request).await.unwrap(),
+        "members": roster,
+        "events": read_events(&fixture.database, Position::START, 1_000).await.unwrap(),
+    })
 }
 
 #[tokio::test]

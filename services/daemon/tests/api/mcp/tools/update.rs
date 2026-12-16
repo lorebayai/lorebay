@@ -143,7 +143,7 @@ async fn call_update_task_fails_when_task_is_outside_writable_party() {
     let stopped = tasks::read(&server, &person, &second).await;
     assert_eq!(stopped["task_id"], bob_original["task_id"]);
     assert_eq!(stopped["state"], "canceled");
-    assert_eq!(stopped["state_reason"], "sponsor_role_changed");
+    assert_eq!(stopped["state_reason"], "bob became a Viewer of Team");
     assert!(stopped["holder_id"].is_null());
     server.stop().await;
 }

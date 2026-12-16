@@ -16,10 +16,10 @@ use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy,
-    ChangeConsumer, Event, NewSpace, PageOptions, SpaceJoinPrompt, SpaceRole,
-    WaitingRequestFilters, WriteOperation, create_space_as_owner, get_space_join_prompt,
-    list_waiting_requests, read_person_request_by_id, read_space, remove_person,
-    rotate_space_join_code,
+    ChangeConsumer, Event, NewSpace, PageOptions, PersonDetails, SpaceJoinPrompt, SpaceRole,
+    WaitingRequestFilters, WriteOperation, change_person, create_space_as_owner,
+    get_space_join_prompt, list_waiting_requests, read_person_request_by_id, read_space,
+    remove_person, rotate_space_join_code,
 };
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_types::Secret;
@@ -1518,6 +1518,15 @@ async fn assert_nested_agent_db_order(
     let (_, _, hand_off) = read_hand_off(auth, token(browser)?, &next).await?;
     assert_eq!(hand_off["agent"]["id"], zulu_id);
     assert_eq!(hand_off["agent"]["name"], "Zulu");
+    let actor = verified(auth, token(person)?).await?;
+    let worker = Caller {
+        agent: Some(lorebay_core::AgentIdentity {
+            id: zulu_id.into(),
+            name: "Zulu".into(),
+        }),
+        ..token_caller(auth, token(&consent)?, "org-a").await?
+    };
+    disconnect_with_long_actor(auth, &actor, &worker, zulu_id).await?;
     Ok(())
 }
 
@@ -2496,6 +2505,45 @@ async fn seed_ordered_ended_and_live_sign_in(
     Ok((sid_a, sid_b, stale_a_selected, agent_a_id))
 }
 
+async fn disconnect_with_long_actor(
+    auth: &lorebay_auth::AuthState,
+    actor: &VerifiedCaller,
+    worker: &Caller,
+    agent: &str,
+) -> Result<()> {
+    let title = "Long-name disconnect".to_owned().try_into()?;
+    let task = auth
+        .library
+        .run_write(async |write| lorebay_core::create_task(write, worker, "team", title).await)
+        .await?;
+    change_actor_name(auth, worker, format!("雪\r\n{}", "é".repeat(1997))).await?;
+    lorebay_auth::disconnect_agent(auth, actor, agent, true).await?;
+    let caller = actor.library_caller();
+    let ended = lorebay_core::read_task_by_id(&auth.library, &caller, task.task_id.expose(), None)
+        .await?
+        .task;
+    assert_eq!(ended.state, lorebay_core::TaskState::Canceled);
+    let reason = ended.state_reason.context("bounded disconnection reason")?;
+    assert_eq!(reason.chars().count(), 2000);
+    assert!(reason.starts_with("disconnected by 雪  é") && reason.ends_with('…'));
+    change_actor_name(auth, worker, "alice".into()).await?;
+    Ok(())
+}
+
+async fn change_actor_name(
+    auth: &lorebay_auth::AuthState,
+    person: &Caller,
+    name: String,
+) -> Result<()> {
+    let details = PersonDetails::new("alice".into(), name)?;
+    auth.library
+        .run_write(async |write| {
+            change_person(write, &person.tenant_id, person.person_id(), details).await
+        })
+        .await?;
+    Ok(())
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one preview, retained ending and sole connection scenario"
@@ -2506,6 +2554,21 @@ async fn assert_connection_controls(
     (first, second): (&Value, &Value),
     alpha: &str,
 ) -> Result<()> {
+    let mut worker = token_caller(auth, token(first)?, "org-a").await?;
+    worker.agent = Some(lorebay_core::AgentIdentity {
+        id: alpha.into(),
+        name: "Alpha".into(),
+    });
+    let title = "Surviving connection work".to_owned().try_into()?;
+    let task = auth
+        .library
+        .run_write(async |write| lorebay_core::create_task(write, &worker, "team", title).await)
+        .await?;
+    let before = serde_json::to_value(
+        lorebay_core::read_task_by_id(&auth.library, &worker, task.task_id.expose(), None)
+            .await?
+            .task,
+    )?;
     let sid = super::helpers::token_sid(first)?;
     let path = format!("/namespaces/org-a/sign-ins/{sid}/disconnect");
     let preview = response_json(
@@ -2619,6 +2682,16 @@ async fn assert_connection_controls(
         .context("retained Beta")?;
     assert_eq!(beta["state"], "needs-sign-in");
     let caller = token_caller(auth, token(second)?, "org-a").await?;
+    let mut survivor = caller.clone();
+    survivor.agent = worker.agent.clone();
+    assert_eq!(
+        serde_json::to_value(
+            lorebay_core::read_task_by_id(&auth.library, &survivor, task.task_id.expose(), None)
+                .await?
+                .task
+        )?,
+        before
+    );
     let isolated = lorebay_auth::get_session_start(auth, &caller, None, Some("window-b")).await?;
     assert_eq!(isolated["agent"]["id"], alpha);
     assert_eq!(
@@ -3420,6 +3493,7 @@ async fn removed_membership_refuses_rename(
                         agent_id: agent.into(),
                         space_id: Some(prompt.space.id.clone()),
                         cause: "agent_removed".into(),
+                        reason: "disconnected by alice".into(),
                         actor_id: Some(owner.person_id.clone()),
                         now: lorebay_types::now_millis()?,
                         membership: lorebay_core::AgentMembershipEffect::Remove,

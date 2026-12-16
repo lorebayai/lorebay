@@ -27,6 +27,7 @@ pub async fn claim_task(
             let time = now_millis()?;
             record_state_change(&mut task, caller, time)?;
             task.state = "working".to_owned();
+            task.state_reason = None;
             task.person_id = require_stored_id(&caller.person_id)?;
             task.started_at = task.started_at.or(Some(stored_time(time)?));
             task.claimed_at = Some(stored_time(time)?);

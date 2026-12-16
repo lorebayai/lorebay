@@ -89,6 +89,7 @@ fn person_request() -> TableCreateStatement {
         .col(text(SpacePersonRequest::Status))
         .col(text(SpacePersonRequest::Kind))
         .col(text_null(SpacePersonRequest::Cause))
+        .col(text_null(SpacePersonRequest::Reason))
         .col(uuid_null(SpacePersonRequest::DecidedBy))
         .col(timestamp_with_time_zone_null(SpacePersonRequest::DecidedAt))
         .col(timestamp_with_time_zone(SpacePersonRequest::CreatedAt))

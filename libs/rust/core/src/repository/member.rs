@@ -197,6 +197,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .col_expr(Column::RemovedAt, Expr::value(stored_time(now)?))
             .filter(Column::Id.is_in(ids.iter().copied()))
             .filter(Column::AgentId.is_not_null())
+            .filter(Column::State.is_in(["active", "pending"]))
             .exec(self.connection)
             .await?;
         Ok(())
@@ -259,6 +260,28 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         Entity::find()
             .filter(Column::AgentId.is_not_null())
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .order_by_asc(Column::SpaceId)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn current_agents_in_spaces(
+        &self,
+        spaces: &[Uuid],
+        agents: Option<&[Uuid]>,
+        sponsor: Option<Uuid>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::AgentId.is_not_null())
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::State.is_in(["active", "pending"]));
+        if let Some(agents) = agents {
+            query = query.filter(Column::AgentId.is_in(agents.iter().copied()));
+        }
+        if let Some(sponsor) = sponsor {
+            query = query.filter(Column::AccountId.eq(sponsor));
+        }
+        query
             .order_by_asc(Column::SpaceId)
             .all(self.connection)
             .await

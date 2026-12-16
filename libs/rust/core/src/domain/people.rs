@@ -834,7 +834,7 @@ async fn remove_person_in_tenant(
     if before_grants.is_some() {
         super::person_grants::record_grants(write, &model, before_grants, None);
     }
-    depart_memberships(
+    let effects = depart_memberships(
         write,
         tenant,
         id,
@@ -845,7 +845,12 @@ async fn remove_person_in_tenant(
         },
     )
     .await?;
-    record_person(write, WriteOperation::RemovePerson, &model);
+    write.record_metadata(
+        WriteOperation::RemovePerson,
+        tenant,
+        vec![object_refs("person", model.id, None)],
+        effects.removal_metadata(),
+    );
     Ok(model.into())
 }
 
@@ -869,14 +874,6 @@ fn record_person_change(write: &mut Write<'_>, model: &space_person::Model, role
         &model.tenant_id.to_string(),
         vec![object_refs("person", model.id, None)],
         metadata,
-    );
-}
-
-fn record_person(write: &mut Write<'_>, operation: WriteOperation, model: &space_person::Model) {
-    write.record(
-        operation,
-        &model.tenant_id.to_string(),
-        vec![object_refs("person", model.id, None)],
     );
 }
 

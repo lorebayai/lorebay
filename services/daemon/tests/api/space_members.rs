@@ -1,6 +1,7 @@
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
+use crate::tasks::helpers as tasks;
 use reqwest::{Method, StatusCode};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -490,8 +491,14 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
         json!([space])
     );
     assert_admin_carol_management(&server, &owner, &bob).await;
+    let task = tasks::create(&server, &agent, "team", "Viewer work").await;
     change(&server, &owner, "bob", "viewer").await;
     assert_role(&server, &agent, "viewer").await;
+    assert_eq!(
+        tasks::read(&server, &owner, task["key"].as_str().unwrap()).await["state"],
+        "canceled"
+    );
+
     assert_problem(
         request(
             &server,
@@ -649,12 +656,18 @@ async fn remove_space_member_blocks_person_and_their_agent() {
             .len(),
         3
     );
+    let task = tasks::create(&server, &agent, "team", "Removed work").await;
     let response = mutation(&server, &owner, Method::DELETE, "bob", "").await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
         json!({"outcome":"done"})
     );
+    assert_eq!(
+        tasks::read(&server, &owner, task["key"].as_str().unwrap()).await["state"],
+        "canceled"
+    );
+
     for tokens in [&bob, &agent] {
         assert_hidden_space(&server, tokens).await;
         if tokens == &agent {

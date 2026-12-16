@@ -213,6 +213,7 @@ pub struct KnowledgeProposal {
 #[builder(field_defaults(setter(into)))]
 pub struct PersonRequestListItem {
     pub cause: Option<String>,
+    pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_join: Option<crate::AgentAdmission>,
     pub decisions: Vec<RequestDecision>,
@@ -441,6 +442,7 @@ impl RequestProjection<'_> {
         });
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
+            reason: row.reason.clone(),
             agent_join: admission,
             decisions: self.parent_decisions(row, may_decide),
             words: request_words(row)?,

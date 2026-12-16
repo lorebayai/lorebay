@@ -117,12 +117,8 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         }
         Entity::find()
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
-            .filter(
-                Condition::any()
-                    .add(Column::AgentId.is_in(agents.iter().copied()))
-                    .add(Column::Holder.is_in(agents.iter().copied())),
-            )
-            .filter(Column::State.is_in(["planned", "working", "waiting"]))
+            .filter(Column::Holder.is_in(agents.iter().copied()))
+            .filter(Column::State.is_in(["working", "waiting"]))
             .order_by_asc(Column::SpaceId)
             .order_by_asc(Column::Id)
             .all(self.connection)
@@ -382,8 +378,24 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn update_ids(&self, ids: &[Uuid], model: ActiveModel) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
         Entity::update_many()
             .set(model)
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn return_to_planners(&self, ids: &[Uuid], model: ActiveModel) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        Entity::update_many()
+            .set(model)
+            .col_expr(Column::PersonId, Expr::col(Column::PlannerPersonId))
             .filter(Column::Id.is_in(ids.iter().copied()))
             .exec(self.connection)
             .await?;
