@@ -137,11 +137,13 @@ pub(crate) struct RejectRequest {
     #[schema(required = true)]
     hash: String,
     #[serde(default, deserialize_with = "present_string")]
-    #[schema(value_type = Option<DeclineReason>)]
+    #[schema(value_type = Option<DeclineReason>, nullable = false)]
     reason: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
+    #[schema(nullable = false)]
     duplicate_of: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
+    #[schema(nullable = false)]
     text: Option<String>,
 }
 

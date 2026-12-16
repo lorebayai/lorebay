@@ -440,7 +440,7 @@ async fn check_hash(
     validate_proposal_hash(hash)?;
     let current = person_request_result(
         caller,
-        write.handle(),
+        (write.handle(), &write.state().settings().request_kinds),
         &parent.space_id.to_string(),
         ItemRef::Id(&parent.id.to_string()),
     )

@@ -277,19 +277,35 @@ async fn approve_create_refuses_taken_name_and_revise_delete_refreshes_snapshot(
         knowledge_key(2)
     );
     approve_revision(&server, &person, &first, 3).await;
-    submit(
-        &server,
-        &person,
-        json!({"action":"delete","version":1,"target_key":knowledge_key(1)}),
+    assert_delete_proposal_hash_and_refresh(&server, &person, &second, &key).await;
+    server.stop().await;
+}
+
+async fn assert_delete_proposal_hash_and_refresh(
+    server: &Server,
+    person: &Value,
+    person_request: &str,
+    entry_key: &str,
+) {
+    let deleted = submit(
+        server,
+        person,
+        json!({"action":"delete","version":1,"target_key":entry_key}),
     )
     .await;
-    change_entry(&server, &person, &key, json!({"summary":"Changed"})).await;
+    assert_eq!(
+        deleted["proposals"][0]["hash"],
+        lorebay_types::sha256_hex(
+            r#"{"action":"delete","base_version":1,"name":"Available","path":"Available"}"#
+        )
+    );
+    change_entry(server, person, entry_key, json!({"summary":"Changed"})).await;
     assert_problem(
         request(
-            &server,
-            &person,
+            server,
+            person,
             Method::POST,
-            &format!("{}/approve", proposal_path(&server, &second).await),
+            &format!("{}/approve", proposal_path(server, person_request).await),
             json!({"hash":"unread"}),
         )
         .await,
@@ -297,12 +313,17 @@ async fn approve_create_refuses_taken_name_and_revise_delete_refreshes_snapshot(
         "knowledge.proposal_out_of_date",
     )
     .await;
-    let refreshed = revise(&server, &person, &second, json!({})).await;
+    let refreshed = revise(server, person, person_request, json!({})).await;
     assert_eq!(refreshed["was_outdated"], true);
     assert_eq!(refreshed["proposals"][0]["outdated"], false);
-    approve_revision(&server, &person, &second, 2).await;
-    assert_eq!(entry(&server, &person, &key).await["kind"], "deletion");
-    server.stop().await;
+    assert_eq!(
+        refreshed["proposals"][0]["hash"],
+        lorebay_types::sha256_hex(
+            r#"{"action":"delete","base_version":2,"name":"Available","path":"Available"}"#
+        )
+    );
+    approve_revision(server, person, person_request, 2).await;
+    assert_eq!(entry(server, person, entry_key).await["kind"], "deletion");
 }
 
 #[tokio::test]
@@ -649,34 +670,38 @@ async fn assert_refused_revision_key_reusable(
     assert_eq!(revised["proposals"][0]["new_content"], "Own revision");
 }
 
+const PASSAGE_MERGE_CASES: [(&str, &str, Option<&str>); 5] = [
+    (
+        "Changed first\nMiddle\nLast\n",
+        "First\nMiddle\nChanged last\n",
+        Some("Changed first\nMiddle\nChanged last\n"),
+    ),
+    (
+        "Changed first\nMiddle\nLast\n",
+        "First\nChanged middle\nLast\n",
+        None,
+    ),
+    (
+        "Changed first\nMiddle\nLast\n",
+        "Other first\nMiddle\nLast\n",
+        None,
+    ),
+    (
+        "Inserted\nFirst\nMiddle\nLast\n",
+        "First\nMiddle\nChanged last",
+        Some("Inserted\nFirst\nMiddle\nChanged last"),
+    ),
+    (
+        "Middle\nLast\n",
+        "First\nMiddle\nChanged last\n",
+        Some("Middle\nChanged last\n"),
+    ),
+];
+
 #[tokio::test]
 async fn body_proposals_merge_separated_passages_and_refuse_overlapping_passages() {
     let (server, person) = setup().await;
-    for (index, (current, proposed, merged)) in [
-        (
-            "Changed first\nMiddle\nLast\n",
-            "First\nMiddle\nChanged last\n",
-            Some("Changed first\nMiddle\nChanged last\n"),
-        ),
-        (
-            "Changed first\nMiddle\nLast\n",
-            "First\nChanged middle\nLast\n",
-            None,
-        ),
-        (
-            "Changed first\nMiddle\nLast\n",
-            "Other first\nMiddle\nLast\n",
-            None,
-        ),
-        (
-            "Inserted\nFirst\nMiddle\nLast\n",
-            "First\nMiddle\nChanged last",
-            Some("Inserted\nFirst\nMiddle\nChanged last"),
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (index, (current, proposed, merged)) in PASSAGE_MERGE_CASES.into_iter().enumerate() {
         let name = format!("Passages {index}");
         let entry = seed(&server, &person, &name).await;
         let key = entry["key"].as_str().unwrap();

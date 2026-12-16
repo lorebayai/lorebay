@@ -18,68 +18,73 @@ use crate::writes::WriteKey;
 use super::{Listing, api_path, content, display_field, display_value, list_page};
 
 pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<Outcome> {
-    let (target, action, input) = match command {
+    match command {
         PersonRequestCommand::Answer {
             space,
             person_request,
             answer: text,
             option,
-        } => return answer(store, (space, person_request), (text, option)).await,
+        } => answer(store, (space, person_request), (text, option)).await,
         PersonRequestCommand::Approve {
             space,
             person_request,
-        } => ((space, person_request), "approve", json!({})),
-        PersonRequestCommand::Change {
-            space,
-            entry,
-            changes,
-            version,
-        } => return change(store, (space, entry), version, changes).await,
-        PersonRequestCommand::Create {
-            space,
-            path,
-            name,
-            summary,
-            content: source,
-        } => return create(store, &space, (path, name), summary, source).await,
-        PersonRequestCommand::Delete {
-            space,
-            entry,
-            version,
-        } => return delete(store, (space, entry), version).await,
-        PersonRequestCommand::List {
-            space,
-            status,
-            keyword,
-            page,
-        } => return list(store, &space, page, (status, keyword)).await,
+        } => decide_request(store, (space, person_request), "approve", json!({}), None).await,
         PersonRequestCommand::Decline {
             space,
             person_request,
             reason,
             duplicate_of,
             text,
-        } => (
-            (space, person_request),
-            "decline",
-            decline_input(reason, duplicate_of, text),
-        ),
+        } => {
+            let input = decline_input(reason, duplicate_of, text);
+            decide_request(store, (space, person_request), "decline", input, None).await
+        }
+        PersonRequestCommand::List {
+            space,
+            status,
+            keyword,
+            page,
+        } => list(store, &space, page, (status, keyword)).await,
+        PersonRequestCommand::Show {
+            space,
+            person_request,
+        } => show_request(store, space.as_deref(), &person_request).await,
+        PersonRequestCommand::Withdraw {
+            space,
+            person_request,
+        } => withdraw(store, space.as_deref(), &person_request).await,
+        other => run_proposal_write(other, store).await,
+    }
+}
+
+async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Result<Outcome> {
+    match command {
+        PersonRequestCommand::Change {
+            space,
+            entry,
+            changes,
+            version,
+        } => change(store, (space, entry), version, changes).await,
+        PersonRequestCommand::Create {
+            space,
+            path,
+            name,
+            summary,
+            content: source,
+        } => create(store, &space, (path, name), summary, source).await,
+        PersonRequestCommand::Delete {
+            space,
+            entry,
+            version,
+        } => delete(store, (space, entry), version).await,
         PersonRequestCommand::Revise {
             space,
             person_request,
             proposal_id,
             changes,
-        } => return revise(store, (space, person_request), &proposal_id, changes).await,
-        PersonRequestCommand::Show {
-            space,
-            person_request,
-        } => return show_request(store, space.as_deref(), &person_request).await,
-        PersonRequestCommand::Withdraw {
-            space,
-            person_request,
-        } => return withdraw(store, space.as_deref(), &person_request).await,
-    };
-    decide_request(store, target, action, input, None).await
+        } => revise(store, (space, person_request), &proposal_id, changes).await,
+        _ => Err(Failure::Usage("Unexpected request subcommand.".into())),
+    }
 }
 
 pub(super) async fn show(space: &Space, person_request: &str) -> Result<Outcome> {
@@ -299,7 +304,12 @@ fn person_request_field(request: &Value, field: &str) -> String {
         return format!("withdrawn: {key} ended");
     }
     match field {
-        "status" if request["status"] == "stale" => "Entry was removed".into(),
+        "status"
+            if request["status"] == "stale"
+                && (request.get("action").is_some() || request["kind"] == "proposal") =>
+        {
+            "Entry was removed".into()
+        }
         "outdated" if request["outdated"] == true => format!(
             "Needs redoing · the entry changed since (written for version {})",
             display_value(&request["base_version"])

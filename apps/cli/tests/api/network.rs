@@ -2211,16 +2211,17 @@ async fn assert_request_decision_retry(proxy: &Proxy, request: &Value, action: &
     } else {
         &request["id"]
     };
+    let (expected_code, lost_fault) = if proposal {
+        ("knowledge.proposal_changed", LOSE_KNOWLEDGE_WRITE)
+    } else {
+        ("request.version_changed", LOSE_REQUEST_WRITE)
+    };
     proxy.fault.store(STALE_REQUEST_READ, Ordering::SeqCst);
     let stale = proxy.server.run(&arguments).await;
     assert_eq!(stale.status.code(), Some(1));
     assert_eq!(
         serde_json::from_slice::<Value>(&stale.stderr).unwrap()["code"],
-        if proposal {
-            "knowledge.proposal_changed"
-        } else {
-            "request.version_changed"
-        }
+        expected_code
     );
     assert!(pending_writes(proxy).is_empty());
     assert_eq!(
@@ -2229,14 +2230,7 @@ async fn assert_request_decision_retry(proxy: &Proxy, request: &Value, action: &
     );
     proxy.requests.lock().await.clear();
     let calls = proxy.calls.load(Ordering::SeqCst);
-    proxy.fault.store(
-        if proposal {
-            LOSE_KNOWLEDGE_WRITE
-        } else {
-            LOSE_REQUEST_WRITE
-        },
-        Ordering::SeqCst,
-    );
+    proxy.fault.store(lost_fault, Ordering::SeqCst);
     assert_eq!(proxy.server.run(&arguments).await.status.code(), Some(8));
     let pending = pending_writes(proxy)[0].clone();
     assert_eq!(pending["write_target"]["id"], *target_id);

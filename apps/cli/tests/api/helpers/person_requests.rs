@@ -737,7 +737,12 @@ const LATER_VERSION: &str = "A later version exists: version 2.";
 
 fn expected_field(record: &Value, field: &str) -> String {
     let value = match (field, &record[field]) {
-        ("status", Value::String(value)) if value == "stale" => "Entry was removed".into(),
+        ("status", Value::String(value))
+            if value == "stale"
+                && (record.get("action").is_some() || record["kind"] == "proposal") =>
+        {
+            "Entry was removed".into()
+        }
         ("outdated", Value::Bool(true)) => format!(
             "Needs redoing · the entry changed since (written for version {})",
             record["base_version"]

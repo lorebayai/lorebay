@@ -896,6 +896,7 @@ async fn request_decide_reports_closed_approval_sentence() {
             }
         );
     }
+    assert_stale_request_show(&server, &space, stale["key"].as_str().unwrap()).await;
 }
 
 #[tokio::test]
@@ -945,6 +946,7 @@ async fn request_decide_decides_single_knowledge_proposal_by_key() {
         shown["proposals"][0]["reject_reason"],
         "Not needed: Not now"
     );
+    assert_duplicate_decline_and_approval_flag_refusal(&server, &space).await;
     assert_json_request_decline(&server, &space).await;
     contributor(&server, &space).await;
     assert_own_request_approval_refused(&server, &space).await;
@@ -1107,4 +1109,101 @@ async fn request_answer_refuses_ambiguous_input_and_wrong_person() {
         show_person_request(&server, &space, key).await["status"],
         "pending"
     );
+}
+
+async fn assert_stale_request_show(server: &Server, space: &str, approval_key: &str) {
+    let stale_human = server
+        .run(&["request", "show", approval_key, "--space", space])
+        .await;
+    assert_success(&stale_human);
+    let stale_text = String::from_utf8_lossy(&stale_human.stdout);
+    assert!(stale_text.contains("Status: stale\n"), "{stale_text}");
+    assert!(!stale_text.contains("Entry was removed"), "{stale_text}");
+    create_entry(server, space, "stale-guide.md", "Stale", "Body").await;
+    let stale_proposal = person_request_json(
+        server,
+        &[
+            "change",
+            "stale-guide.md",
+            "--version",
+            "1",
+            "--space",
+            space,
+            "--content",
+            "Updated",
+        ],
+    )
+    .await;
+    let proposal_key = stale_proposal["key"].as_str().unwrap_or_default();
+    assert_success(
+        &server
+            .run(&[
+                "knowledge",
+                "remove",
+                "stale-guide.md",
+                "--space",
+                space,
+                "--version",
+                "1",
+                "--yes",
+            ])
+            .await,
+    );
+    let shown = show_person_request(server, space, proposal_key).await;
+    let human = server
+        .run(&["request", "show", proposal_key, "--space", space])
+        .await;
+    assert_person_request_fields(&human, &shown, "stale-guide.md");
+    let text = String::from_utf8_lossy(&human.stdout);
+    assert!(text.contains("Status: Entry was removed\n"), "{text}");
+}
+
+async fn assert_duplicate_decline_and_approval_flag_refusal(server: &Server, space: &str) {
+    let duplicate = create_person_request(server, space, "duplicate.md", "Draft", "Draft").await;
+    let duplicate_key = duplicate["key"].as_str().unwrap_or_default();
+    let duplicate_id = duplicate["proposals"][0]["id"].as_str().unwrap_or_default();
+    let duplicate_hash = duplicate["proposals"][0]["hash"]
+        .as_str()
+        .unwrap_or_default();
+    let declined = server
+        .run(&[
+            "knowledge",
+            "decline",
+            duplicate_id,
+            "--space",
+            space,
+            "--reason",
+            "duplicate",
+            "--duplicate-of",
+            &knowledge_key(1),
+            "--hash",
+            duplicate_hash,
+            "--json",
+        ])
+        .await;
+    assert_success(&declined);
+    let shown = show_person_request(server, space, duplicate_key).await;
+    assert_eq!(shown["proposals"][0]["status"], "rejected");
+    assert_eq!(
+        shown["proposals"][0]["reject_reason"],
+        "Duplicate of guide.md"
+    );
+    let agent = server.agent("Release agent").await;
+    let approval = ask_approval_request(server, space, &agent, None).await;
+    let approval_key = approval["key"].as_str().unwrap_or_default();
+    for flag in ["--text", "--duplicate-of"] {
+        let refused = server
+            .run(&[
+                "request",
+                "decline",
+                approval_key,
+                "--space",
+                space,
+                flag,
+                "No",
+                "--json",
+            ])
+            .await;
+        assert_usage(&refused);
+    }
 }

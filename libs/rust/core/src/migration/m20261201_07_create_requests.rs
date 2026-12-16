@@ -687,9 +687,13 @@ fn knowledge_proposal_decline_checks(table: &mut TableCreateStatement) {
         ))
         .check((
             "space_knowledge_proposal_decline_duplicate_of_check",
-            Expr::col(SpaceKnowledgeProposal::DeclineReason)
-                .eq("duplicate")
-                .or(Expr::col(SpaceKnowledgeProposal::DeclineDuplicateOf).is_null()),
+            Cond::any()
+                .add(Expr::col(SpaceKnowledgeProposal::DeclineDuplicateOf).is_null())
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeProposal::DeclineReason).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeProposal::DeclineReason).eq("duplicate")),
+                ),
         ));
 }
 

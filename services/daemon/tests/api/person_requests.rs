@@ -8,8 +8,8 @@ use tempfile::TempDir;
 use crate::knowledge::helpers::text_refusals;
 use api_helpers::{
     Server, TEST_PASSWORD, assert_invalid_cursor_times, assert_problem, authorize_for, call,
-    create_space, knowledge_key, list_page, list_response, login, millis, namespace_space_path,
-    request, request_key, task_key,
+    call_error, create_space, knowledge_key, list_page, list_response, login, millis,
+    namespace_space_path, request, request_key, task_key,
 };
 use task_helpers::{create as create_task, space_member, tasks_path};
 
@@ -1114,32 +1114,31 @@ async fn reject_person_request_records_optional_structured_reasons() {
 }
 
 async fn assert_invalid_decline_requests(server: &Server, owner: &Value, decline_path: &str) {
-    for (body, status, code) in [
-        (
-            json!({}),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        ),
-        (
-            json!({"hash":"unread","text":""}),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        ),
-        (
-            json!({"hash":"unread","text":" "}),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        ),
-        (
-            json!({"hash":"unread","text":"a".repeat(2001)}),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        ),
+    for field in ["reason", "duplicate_of", "text"] {
+        assert_problem(
+            request(
+                server,
+                owner,
+                Method::POST,
+                decline_path,
+                json!({"hash":"unread",(field):Value::Null}),
+            )
+            .await,
+            StatusCode::BAD_REQUEST,
+            "validation.malformed",
+        )
+        .await;
+    }
+    for body in [
+        json!({}),
+        json!({"hash":"unread","text":""}),
+        json!({"hash":"unread","text":" "}),
+        json!({"hash":"unread","text":"a".repeat(2001)}),
     ] {
         assert_problem(
             request(server, owner, Method::POST, decline_path, body).await,
-            status,
-            code,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
         )
         .await;
     }
@@ -1366,17 +1365,40 @@ async fn approve_person_request_refuses_stale_proposal_after_entry_removal() {
     seed(&server, &owner, "Guide").await;
     let initial = submit(&server, &owner,
         json!({"action":"change","version":1,"target_key":knowledge_key(1),"content":"Restored content"})).await;
+    let agent = authorize_for(&server, &owner, "Writer").await;
+    let agent_proposal = submit(&server, &agent,
+        json!({"action":"change","version":1,"target_key":knowledge_key(1),"content":"Agent edit","rationale":"Improve the guide"})).await;
     delete_entry(&server, &owner, &knowledge_key(1)).await;
     let stale = read(&server, &owner, &request_key(1)).await;
     assert_eq!(stale["proposals"][0]["status"], "stale");
     assert_eq!(stale["status"], "stale");
+    assert_stale_proposal_refusals(&server, (&owner, &agent), &initial, &agent_proposal, &stale)
+        .await;
+    let replacement = submit(&server, &owner, json!({"action":"change","version":2,"target_key":knowledge_key(1),"content":"Restored content"})).await;
+    approve(&server, &owner, replacement["key"].as_str().unwrap()).await;
+    assert_eq!(
+        entry(&server, &owner, &knowledge_key(1)).await["content"],
+        "Restored content"
+    );
+    let after_restore = read(&server, &owner, &request_key(1)).await;
+    assert_eq!(after_restore["status"], "stale");
+    assert_eq!(after_restore["proposals"][0]["status"], "stale");
+}
+
+async fn assert_stale_proposal_refusals(
+    server: &Server,
+    (owner, agent): (&Value, &Value),
+    initial: &Value,
+    agent_proposal: &Value,
+    stale: &Value,
+) {
     for action in ["approve", "decline"] {
         assert_problem(
             request(
-                &server,
-                &owner,
+                server,
+                owner,
                 Method::POST,
-                &format!("{}/{action}", proposal_path(&server, &request_key(1)).await),
+                &format!("{}/{action}", proposal_path(server, &request_key(1)).await),
                 json!({"hash":initial["proposals"][0]["hash"]}),
             )
             .await,
@@ -1387,8 +1409,8 @@ async fn approve_person_request_refuses_stale_proposal_after_entry_removal() {
     }
     assert_problem(
         request(
-            &server,
-            &owner,
+            server,
+            owner,
             Method::POST,
             &format!("{}/revisions", by_key(&request_key(1))),
             json!({"proposal_id":initial["proposals"][0]["id"]}),
@@ -1398,16 +1420,21 @@ async fn approve_person_request_refuses_stale_proposal_after_entry_removal() {
         "knowledge.proposal_stale",
     )
     .await;
-    assert_eq!(read(&server, &owner, &request_key(1)).await, stale);
-    let replacement = submit(&server, &owner, json!({"action":"change","version":2,"target_key":knowledge_key(1),"content":"Restored content"})).await;
-    approve(&server, &owner, replacement["key"].as_str().unwrap()).await;
+    assert_eq!(read(server, owner, &request_key(1)).await, *stale);
     assert_eq!(
-        entry(&server, &owner, &knowledge_key(1)).await["content"],
-        "Restored content"
+        call_error(
+            server,
+            agent,
+            "revise_request",
+            json!({
+                "request_id":agent_proposal["id"],
+                "proposal_id":agent_proposal["proposals"][0]["id"],
+                "content":"Revised"
+            }),
+        )
+        .await["code"],
+        "knowledge.proposal_stale"
     );
-    let after_restore = read(&server, &owner, &request_key(1)).await;
-    assert_eq!(after_restore["status"], "stale");
-    assert_eq!(after_restore["proposals"][0]["status"], "stale");
 }
 
 #[tokio::test]

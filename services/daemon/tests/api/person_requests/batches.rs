@@ -483,6 +483,14 @@ fn assert_waiting_schema_fields(schemas: &Value) {
             "WaitingResponse.{field}"
         );
     }
+    let reject = &schemas["RejectRequest"]["properties"];
+    for field in ["reason", "duplicate_of", "text"] {
+        assert!(
+            !reject[field].to_string().contains("null"),
+            "RejectRequest.{field}: {}",
+            reject[field]
+        );
+    }
 }
 
 fn assert_request_schema_fields(schemas: &Value) {
