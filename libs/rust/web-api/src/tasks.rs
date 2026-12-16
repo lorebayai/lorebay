@@ -131,9 +131,6 @@ pub(crate) struct FinishTaskRequest {
     state: String,
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
-    title: Option<String>,
-    #[serde(default, deserialize_with = "present")]
-    #[schema(nullable = false)]
     reason: Option<String>,
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
@@ -715,10 +712,8 @@ fn parse_done_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiPr
     if !errors.is_empty() {
         return Err(validation_failed(errors).into());
     }
-    let title = parse_optional_title(request.title)?;
     let result = request.result.map(TaskResult::try_from).transpose()?;
     Ok(TaskFinishInput::builder()
-        .title(title)
         .result(result)
         .ending(TaskEnding::Done)
         .build())
@@ -732,7 +727,6 @@ fn parse_failure_input(request: FinishTaskRequest) -> Result<TaskFinishInput, Ap
     let tried = parse_optional_note("tried", request.tried)?;
     let needs = parse_optional_note("needs", request.needs)?;
     let next = parse_optional_note("next", request.next)?;
-    let title = parse_optional_title(request.title)?;
     let result = request.result.map(TaskResult::try_from).transpose()?;
     let failure = TaskFailureInput::builder()
         .reason(reason)
@@ -741,7 +735,6 @@ fn parse_failure_input(request: FinishTaskRequest) -> Result<TaskFinishInput, Ap
         .next(next)
         .build();
     Ok(TaskFinishInput::builder()
-        .title(title)
         .result(result)
         .ending(TaskEnding::Failed(failure))
         .build())

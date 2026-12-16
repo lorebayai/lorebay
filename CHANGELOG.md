@@ -49,11 +49,12 @@ that depends on a crate under `libs/rust/` can observe.
   agent cancellations on `POST .../tasks/{task}/cancel` and `state: "canceled"`
   take `reason: {code, words, of?}` (`code` in `duplicate`, `not_needed`,
   `stopped`, `wont_do`, with `of` required and allowed only for `duplicate`) and
-  optional `side_effects`. Finishing `done` takes optional `title` and `result`
-  and requires a one-line `result.headline` (1–200 characters, supplied or
-  already in the draft), repeating bare `done` is a no-op, and `failed` takes a
-  one-line `reason` (1–2,000 characters) with optional `title`, `result`,
-  `tried`, `needs` and `next` notes (1–20,000 characters). Task reads return
+  optional `side_effects`. Finishing `done` takes an optional `result` and
+  requires a one-line `result.headline` (1–200 characters, supplied or already
+  in the draft), repeating bare `done` is a no-op, and `failed` takes a one-line
+  `reason` (1–2,000 characters) with an optional `result` and optional `tried`,
+  `needs` and `next` notes (1–20,000 characters); MCP `update_task` also takes
+  `title` with either ending. Task reads return
   `result_version` as the Done count (0 before Done), `results` only for Done
   versions, `failure` (`{reason, source, tried, needs, next}` or `null`),
   `cancel_reason` (`{code, words, of}` or `null`) and `side_effects`;
