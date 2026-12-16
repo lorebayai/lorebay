@@ -563,6 +563,74 @@ impl Server {
         response.json().await.unwrap()
     }
 
+    pub async fn web_decide_agent(&self, agent: &str, space: &str, decision: &str) -> Value {
+        let person = self
+            .internal_json(
+                Method::POST,
+                "/v1/me/sessions",
+                json!({"method": "password", "login": &self.username, "password": PASSWORD}),
+                None,
+            )
+            .await;
+        self.internal_json(
+            Method::POST,
+            &format!("/v1/namespaces/team/agents/{agent}/{decision}"),
+            json!({"space": space}),
+            person["access_token"].as_str(),
+        )
+        .await
+    }
+
+    pub async fn pending_agent_join(&self, space: &str, name: &str) -> (String, String, String) {
+        self.agent(name).await;
+        let agents = self.run(&["agent", "list", "--json"]).await;
+        assert_success(&agents);
+        let agent = list_items(&agents)
+            .into_iter()
+            .find(|row| row["name"] == name)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let requests = self
+            .run(&["request", "list", "--space", space, "--json"])
+            .await;
+        assert_success(&requests);
+        let request = list_items(&requests)
+            .into_iter()
+            .find(|row| row["kind"] == "agent_join" && row["requester_agent_id"] == agent)
+            .unwrap();
+        let key = request["key"].as_str().unwrap().to_owned();
+        let id = request["id"].as_str().unwrap().to_owned();
+        (agent, key, id)
+    }
+
+    pub fn browser_opener(&self) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let marker = self.directory.path().join("browser-opened");
+        let opener = self.directory.path().join("opener");
+        fs::write(
+            &opener,
+            format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n", marker.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).unwrap();
+        (opener, marker)
+    }
+
+    pub async fn wait_for_browser_url(&self, marker: &Path) -> String {
+        let deadline = Instant::now() + WAIT;
+        while Instant::now() < deadline {
+            if let Ok(url) = fs::read_to_string(marker)
+                && !url.is_empty()
+            {
+                return url;
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+        panic!("browser opener did not capture URL");
+    }
+
     pub fn stop(&mut self) {
         self.process.0.kill().unwrap();
         self.process.0.wait().unwrap();

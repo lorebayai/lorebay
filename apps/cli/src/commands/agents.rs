@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::addressing::{self, Space};
 use crate::args::AgentCommand;
-use crate::constants::{AGENT_GROUP, NAMESPACES};
+use crate::constants::{AGENT_GROUP, NAMESPACES, OUTCOME_WAITING};
 use crate::credentials::{Session, Store};
 use crate::error::Result;
 use crate::http::Http;
@@ -43,6 +43,11 @@ pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome>
             )
             .await
         }
+        AgentCommand::Ok {
+            agent,
+            space,
+            no_wait,
+        } => ok(store, &agent, space.as_deref(), no_wait).await,
         AgentCommand::Remove {
             agent,
             sponsor,
@@ -62,6 +67,47 @@ pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome>
             Ok(agent_output(body))
         }
     }
+}
+
+pub(super) async fn ok_resolved(
+    session: &Session,
+    (agent, label): (&str, Option<&str>),
+    space: Option<&str>,
+    no_wait: bool,
+) -> Result<Outcome> {
+    let path = api_path(&[
+        NAMESPACES,
+        &session.sign_in.namespace,
+        "agents",
+        agent,
+        "ok",
+    ])?;
+    let input = match space {
+        Some(space) => json!({"space": space}),
+        None => json!({}),
+    };
+    let body = Http::new()?
+        .authorized(session, Method::POST, &path, Some(&input))
+        .await?;
+    if body["outcome"].as_str() == Some(OUTCOME_WAITING) {
+        return super::person_requests::hand_off_browser_approval(session, body, no_wait).await;
+    }
+    let name = label.unwrap_or(agent);
+    Ok(Outcome::sentence(
+        body,
+        format!("{name} is already admitted."),
+    ))
+}
+
+async fn ok(store: &Store, agent: &str, space: Option<&str>, no_wait: bool) -> Result<Outcome> {
+    let (session, slug) = match space {
+        Some(space) => {
+            let resolved = Space::resolve(store, space, AGENT_GROUP)?;
+            (resolved.session, Some(resolved.slug))
+        }
+        None => (addressing::resolve_sign_in(store, AGENT_GROUP)?, None),
+    };
+    ok_resolved(&session, (agent, None), slug.as_deref(), no_wait).await
 }
 
 async fn decline(store: &Store, agent: &str, space: &str) -> Result<Outcome> {

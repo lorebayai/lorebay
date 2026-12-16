@@ -1532,7 +1532,7 @@ get /v1/namespaces/{namespace}/agents web_api public
 get /v1/namespaces/{namespace}/agents/{agent} web_api public
 post /v1/namespaces/{namespace}/agents/{agent}/decline web_api public
 post /v1/namespaces/{namespace}/agents/{agent}/disconnect web_api public
-post /v1/namespaces/{namespace}/agents/{agent}/ok web_api internal
+post /v1/namespaces/{namespace}/agents/{agent}/ok web_api public
 get /v1/namespaces/{namespace}/agents/{agent}/prompt web_api public
 get /v1/namespaces/{namespace}/agents/{agent}/session-start web_api public
 get /v1/namespaces/{namespace}/audit-events web_api,audit_log public

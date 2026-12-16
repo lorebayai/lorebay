@@ -547,7 +547,9 @@ fn request_columns(table: &mut TableCreateStatement) {
             Expr::col(SpacePersonRequest::ResolutionDecision).is_in([
                 "answer_request",
                 "approve_request",
+                "decline_agent",
                 "decline_request",
+                "ok_agent",
             ]),
         ))
         .col(text_null(SpacePersonRequest::ResolutionText))

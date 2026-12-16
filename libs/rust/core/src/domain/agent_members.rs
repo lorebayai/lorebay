@@ -93,6 +93,15 @@ pub struct PendingAgentJoin {
     pub agent: AgentIdentity,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PendingJoinHandoff {
+    pub key: String,
+    pub space: String,
+    pub waiting_on: String,
+    pub destination: String,
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceJoinPrompt {
@@ -903,6 +912,108 @@ pub async fn resolve_agent_join_replay_target(
                         })
                     })
                     .transpose()
+            },
+        )
+        .await
+}
+
+/// Returns the canonical web destination for a pending agent join request.
+pub async fn agent_join_destination(
+    transaction: &DatabaseTransaction,
+    web_base: &str,
+    tenant_id: &str,
+    request_id: &str,
+) -> Result<String, AgentMembershipError> {
+    let row = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .read_in_tenant(tenant_id, request_id)
+        .await?
+        .ok_or(AgentMembershipError::NotFound)?;
+    if let (Some(space_id), Some(number)) = (row.space_id, row.number) {
+        return super::request_ask::space_request_destination(
+            transaction,
+            web_base,
+            tenant_id,
+            space_id,
+            number,
+        )
+        .await
+        .map_err(|error| match error {
+            super::PersonRequestError::NotFound => AgentMembershipError::NotFound,
+            super::PersonRequestError::Database(error) => AgentMembershipError::Database(error),
+            other => AgentMembershipError::Internal(other.into()),
+        });
+    }
+    let key = tenant_id.to_owned();
+    let namespace = super::tenants_by_id(transaction, from_ref(&key))
+        .await
+        .map_err(anyhow::Error::from)?
+        .remove(tenant_id)
+        .ok_or(AgentMembershipError::NotFound)?;
+    Ok(super::request_ask::inbox_destination(
+        web_base,
+        &namespace.slug,
+    ))
+}
+
+/// Reads the CLI browser hand-off metadata for a pending lead OK.
+pub async fn read_pending_join_handoff(
+    state: &LibraryState,
+    caller: &Caller,
+    pending: &PendingAgentJoin,
+) -> Result<PendingJoinHandoff, AgentMembershipError> {
+    state
+        .run_read(
+            caller,
+            "get_agent_admissions",
+            CallTarget::None,
+            async |handle| {
+                let transaction = handle.transaction();
+                let row = PersonRequestRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .read_in_tenant(&caller.tenant_id, &pending.request)
+                    .await?
+                    .ok_or(AgentMembershipError::NotFound)?;
+                let number = row.number.ok_or(AgentMembershipError::NotFound)?;
+                let space_id = row.space_id.ok_or(AgentMembershipError::NotFound)?;
+                let space = SpaceRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .by_id(&space_id.to_string())
+                    .await?
+                    .filter(|row| row.tenant_id.to_string() == caller.tenant_id)
+                    .ok_or(AgentMembershipError::NotFound)?;
+                let member = MemberRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .by_agent(space_id, require_stored_id(&pending.agent.id)?)
+                    .await?
+                    .ok_or(AgentMembershipError::NotFound)?;
+                let waiting_on = pending_waiting_line(
+                    transaction,
+                    &caller.tenant_id,
+                    &pending.agent.name,
+                    &space.name,
+                    member.id,
+                )
+                .await?;
+                let namespace = super::tenants_by_id(transaction, from_ref(&caller.tenant_id))
+                    .await
+                    .map_err(anyhow::Error::from)?
+                    .remove(&caller.tenant_id)
+                    .ok_or(AgentMembershipError::NotFound)?;
+                let destination = super::request_ask::inbox_destination(
+                    &state.settings().web_base,
+                    &namespace.slug,
+                );
+                Ok(PendingJoinHandoff {
+                    key: format_key(KeyKind::Request, number),
+                    space: space.name,
+                    waiting_on,
+                    destination,
+                })
             },
         )
         .await
@@ -1733,9 +1844,16 @@ async fn apply_join_decision(
         remaining.first().map(|row| row.person_id)
     });
     if terminal {
+        let (channel, device) = super::request_decide::decided_channel_and_device(caller);
         updated_parent.status = Set("resolved".into());
         updated_parent.decided_by = Set(Some(decider));
         updated_parent.decided_at = Set(Some(now));
+        updated_parent.decision_id = Set(Some(Uuid::now_v7()));
+        updated_parent.resolution_decision = Set(Some(
+            if approve { "ok_agent" } else { "decline_agent" }.into(),
+        ));
+        updated_parent.decided_channel = Set(Some(channel.into()));
+        updated_parent.decided_device = Set(device);
         let all_member_rows = AgentApprovalRepository::builder()
             .connection(write.transaction())
             .build()

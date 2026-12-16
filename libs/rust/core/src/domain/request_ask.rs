@@ -5,7 +5,7 @@ use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
 use lorebay_types::Secret;
-use sea_orm::IntoActiveModel;
+use sea_orm::{DatabaseTransaction, IntoActiveModel};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -261,6 +261,42 @@ pub async fn ask_approval(
     persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
 }
 
+/// Returns the canonical Inbox destination for a namespace.
+pub fn inbox_destination(web_base: &str, namespace_slug: &str) -> String {
+    format!(
+        "{}/inbox?namespace={namespace_slug}",
+        web_base.trim_end_matches('/')
+    )
+}
+
+pub(crate) async fn space_request_destination(
+    transaction: &DatabaseTransaction,
+    web_base: &str,
+    tenant_id: &str,
+    space_id: Uuid,
+    number: i64,
+) -> Result<String, PersonRequestError> {
+    let key = tenant_id.to_owned();
+    let namespace = super::tenants_by_id(transaction, from_ref(&key))
+        .await
+        .map_err(anyhow::Error::from)?
+        .remove(tenant_id)
+        .ok_or(PersonRequestError::NotFound)?;
+    let space = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .current_identities(&[space_id])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(PersonRequestError::NotFound)?;
+    let key = format_key(KeyKind::Request, number);
+    Ok(format!(
+        "{}/requests/{key}",
+        space_address(web_base, &namespace.slug, &space.2)
+    ))
+}
+
 pub(super) fn invalid(field: &'static str, detail: &str) -> PersonRequestError {
     PersonRequestError::Validation {
         field,
@@ -361,28 +397,14 @@ async fn waiting_destination(
     space_id: Uuid,
     number: i64,
 ) -> Result<String, PersonRequestError> {
-    let namespace = super::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
-        .await
-        .map_err(anyhow::Error::from)?
-        .remove(&caller.tenant_id)
-        .ok_or(PersonRequestError::NotFound)?;
-    let space = SpaceRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .current_identities(&[space_id])
-        .await?
-        .into_iter()
-        .next()
-        .ok_or(PersonRequestError::NotFound)?;
-    let key = format_key(KeyKind::Request, number);
-    Ok(format!(
-        "{}/requests/{key}",
-        space_address(
-            &write.state().settings().web_base,
-            &namespace.slug,
-            &space.2
-        )
-    ))
+    space_request_destination(
+        write.transaction(),
+        &write.state().settings().web_base,
+        &caller.tenant_id,
+        space_id,
+        number,
+    )
+    .await
 }
 
 fn clean_options(
@@ -583,10 +605,9 @@ async fn persist_ask(
                 .ok_or(PersonRequestError::NotFound)?;
             (
                 None,
-                Some(format!(
-                    "{}/inbox?namespace={}",
-                    write.state().settings().web_base.trim_end_matches('/'),
-                    namespace.slug
+                Some(inbox_destination(
+                    &write.state().settings().web_base,
+                    &namespace.slug,
                 )),
             )
         }

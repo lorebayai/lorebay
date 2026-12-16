@@ -68,5 +68,7 @@ pub(crate) const OUTCOME_WAITING: &str = "waiting";
 pub(crate) const OUTCOME_PARTLY_DONE: &str = "partly_done";
 pub(crate) const ITEMS: &str = "items";
 pub(crate) const WAITING_ON: &str = "waiting_on";
+pub(crate) const AGENT_NOT_WAITING: &str = "agent.not_waiting";
 pub(crate) const DESTINATION: &str = "destination";
+pub(crate) const REQUEST_ALREADY_WITHDRAWN: &str = "request.already_withdrawn";
 pub(crate) const REQUEST_ID: &str = "request_id";

@@ -5,18 +5,19 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, ask_approval_request, ask_question_request, ask_request,
+    SECOND_USERNAME, Server, WAIT, ask_approval_request, ask_question_request, ask_request,
     assert_current_request_approval, assert_decision_receipt, assert_human_request_creation,
     assert_json_request_decline, assert_keyword_request_pages, assert_no_knowledge,
     assert_own_request_approval_refused, assert_pending_request_listing,
     assert_person_request_error, assert_person_request_fields, assert_person_request_pages,
     assert_person_request_sources, assert_person_request_usage, assert_request_command_failure,
     assert_request_decision_failure, assert_request_opened, assert_success, assert_usage, body,
-    contributor, create_contributor_request, create_entry, create_person_request, create_task,
-    knowledge_context, knowledge_json, knowledge_key, output_args, parent_submission,
+    contributor, create, create_contributor_request, create_entry, create_person_request,
+    create_task, knowledge_context, knowledge_json, knowledge_key, output_args, parent_submission,
     person_request_json, propose_rollback, read_entry_version, request_key, request_proposal_id,
-    show_entry, show_person_request, space_path, submit_agent_person_request, update_task,
+    show_entry, show_person_request, space_path, submit_agent_person_request, team, update_task,
 };
+use tokio::time::timeout;
 
 #[tokio::test]
 async fn person_request_create_submits_pending_person_request() {
@@ -1300,4 +1301,136 @@ async fn assert_duplicate_decline_and_approval_flag_refusal(server: &Server, spa
             .await;
         assert_usage(&refused);
     }
+}
+
+#[tokio::test]
+async fn request_approve_hands_off_agent_join_without_wait_and_refuses_non_lead() {
+    let server = team().await;
+    let space = create(&server, "Approve join").await;
+    contributor(&server, &space).await;
+    let writer = server.agent("Approval writer").await;
+    assert_success(
+        &server
+            .run(&["space", "change", &space, "--agent-ok", "true"])
+            .await,
+    );
+    let (agent_id, key, req_id) = server.pending_agent_join(&space, "Join request").await;
+    let inbox = format!("{}/inbox?namespace=team", server.url);
+    for args in [
+        vec!["request", "approve", &key, "--space", &space, "--no-wait"],
+        vec!["request", "approve", &req_id, "--no-wait", "--json"],
+    ] {
+        let output = server.run(&args).await;
+        assert_eq!(output.status.code(), Some(5));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(&inbox), "{stderr}");
+        if args.contains(&"--json") {
+            assert_eq!(body(&output)["outcome"], "waiting");
+            assert_eq!(body(&output)["destination"], inbox);
+            assert_eq!(body(&output)["request_id"], req_id);
+        } else {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                stdout.contains(&format!("Destination: {inbox}")),
+                "{stdout}"
+            );
+        }
+    }
+    assert_eq!(
+        show_person_request(&server, &space, &key).await["status"],
+        "pending"
+    );
+    let refused = server
+        .run_as(
+            SECOND_USERNAME,
+            &["request", "approve", &key, "--space", &space, "--json"],
+        )
+        .await;
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("access.role_not_allowed"));
+    server.web_decide_agent(&agent_id, &space, "ok").await;
+    let already = server
+        .run(&["request", "approve", &key, "--space", &space, "--json"])
+        .await;
+    assert_success(&already);
+    assert_eq!(body(&already)["outcome"], "done");
+    assert_eq!(body(&already)["state"], "active");
+    let approval = ask_approval_request(&server, &space, &writer, None).await;
+    let approval_key = approval["key"].as_str().unwrap_or_default();
+    let approved = server
+        .run(&["request", "approve", approval_key, "--space", &space])
+        .await;
+    assert_success(&approved);
+    assert_eq!(
+        show_person_request(&server, &space, approval_key).await["status"],
+        "resolved"
+    );
+}
+
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "webbrowser opens the real default browser on macOS and ignores BROWSER"
+)]
+#[tokio::test]
+async fn request_approve_agent_join_opens_inbox_and_polls_until_web_ok() {
+    let server = team().await;
+    let space = create(&server, "Approve poll").await;
+    assert_success(
+        &server
+            .run(&["space", "change", &space, "--agent-ok", "true"])
+            .await,
+    );
+    let (opener, marker) = server.browser_opener();
+    let inbox = format!("{}/inbox?namespace=team", server.url);
+    for (index, name) in ["Approve key", "Approve uuid"].into_iter().enumerate() {
+        let _ = fs::remove_file(&marker);
+        let (agent_id, key, req_id) = server.pending_agent_join(&space, name).await;
+        let args = if index == 0 {
+            vec!["request", "approve", &key, "--space", &space]
+        } else {
+            vec!["request", "approve", &req_id]
+        };
+        let child = server.cli(&args).env("BROWSER", &opener).spawn().unwrap();
+        assert_eq!(server.wait_for_browser_url(&marker).await, inbox);
+        server.web_decide_agent(&agent_id, &space, "ok").await;
+        let output = timeout(WAIT, child.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_success(&output);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains(&format!("{key} approved by ")) && stdout.contains(" · on the web · "),
+            "{stdout}"
+        );
+    }
+}
+
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "webbrowser opens the real default browser on macOS and ignores BROWSER"
+)]
+#[tokio::test]
+async fn request_approve_agent_join_exits_five_when_no_browser_is_available() {
+    let server = team().await;
+    let space = create(&server, "Approve no browser").await;
+    assert_success(
+        &server
+            .run(&["space", "change", &space, "--agent-ok", "true"])
+            .await,
+    );
+    let (_, key, req_id) = server.pending_agent_join(&space, "No browser req").await;
+    let output = server
+        .run(&["request", "approve", &key, "--space", &space])
+        .await;
+    assert_eq!(output.status.code(), Some(5));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(&format!("Request ID: {req_id}")),
+        "{stdout}"
+    );
+    assert_eq!(
+        show_person_request(&server, &space, &key).await["status"],
+        "pending"
+    );
 }

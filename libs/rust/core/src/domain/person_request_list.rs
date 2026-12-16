@@ -670,8 +670,12 @@ impl RequestProjection<'_> {
             decision: decision.clone(),
             outcome: decision_outcome(row),
             version: row.target_version,
-            bound: DecisionBound::Version {
-                version: row.target_version,
+            bound: if row.kind == "agent_join" {
+                agent_bound(row)
+            } else {
+                DecisionBound::Version {
+                    version: row.target_version,
+                }
             },
             relay: None,
             not_me: None,
@@ -1104,19 +1108,23 @@ async fn request_tasks(
     Ok(tasks)
 }
 
+fn agent_bound(row: &space_person_request::Model) -> DecisionBound {
+    DecisionBound::Agent {
+        agent: row
+            .requester_agent_id
+            .map(|id| id.to_string())
+            .unwrap_or_default(),
+        space: row.space_id.map(|id| id.to_string()).unwrap_or_default(),
+    }
+}
+
 fn agent_join_decision(
     row: &space_person_request::Model,
     operation: &str,
     label: &str,
 ) -> RequestDecision {
     RequestDecision {
-        bound: DecisionBound::Agent {
-            agent: row
-                .requester_agent_id
-                .map(|id| id.to_string())
-                .unwrap_or_default(),
-            space: row.space_id.map(|id| id.to_string()).unwrap_or_default(),
-        },
+        bound: agent_bound(row),
         channel_limit: if operation == "ok_agent" {
             "step_up_or_web"
         } else {

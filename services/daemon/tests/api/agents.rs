@@ -3673,7 +3673,7 @@ async fn assert_keyed_agent_writes(server: &Server, person: &Value) {
         let refused =
             idempotency::send(server, &bob, (Method::POST, &path, &key), body.clone()).await;
         // A non-approver cannot resolve a pending decision; no successful outcome is recorded.
-        let (status, code) = if action == "decline" && scoped {
+        let (status, code) = if scoped {
             (StatusCode::FORBIDDEN, "access.role_not_allowed")
         } else {
             (StatusCode::NOT_FOUND, "not_found.generic")
@@ -3753,7 +3753,7 @@ async fn assert_keyed_agent_writes(server: &Server, person: &Value) {
             StatusCode::OK
         );
         let refused = idempotency::send(server, &bob, (Method::POST, &path, &key), body).await;
-        let (status, code) = if action == "decline" && scoped {
+        let (status, code) = if scoped {
             (StatusCode::FORBIDDEN, "access.role_not_allowed")
         } else {
             (StatusCode::NOT_FOUND, "not_found.generic")

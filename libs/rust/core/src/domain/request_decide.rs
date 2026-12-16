@@ -833,7 +833,10 @@ pub(super) fn decision_outcome(row: &space_person_request::Model) -> String {
         .and_then(|id| option_label(row, &id.to_string()))
         .or_else(|| row.resolution_text.clone())
         .unwrap_or_else(|| {
-            if row.resolution_decision.as_deref() == Some("approve_request") {
+            if matches!(
+                row.resolution_decision.as_deref(),
+                Some("approve_request" | "ok_agent")
+            ) {
                 "Approved".into()
             } else {
                 "Declined".into()
@@ -933,13 +936,12 @@ async fn resolve_immediate(
             .update(hold.into_active_model().reset_all())
             .await?;
     }
+    let (decided_channel, decided_device) = decided_channel_and_device(caller);
     row.status = "resolved".into();
     row.decided_by = stored_id(caller.person_id());
     row.decided_at = Some(now.fixed_offset());
-    row.decided_channel = Some(channel(caller).into());
-    row.decided_device = (channel(caller) == "cli")
-        .then(|| caller.sign_in_device.clone())
-        .flatten();
+    row.decided_channel = Some(decided_channel.into());
+    row.decided_device = decided_device;
     row.decision_id = Some(Uuid::now_v7());
     row.resolution_decision = Some(decision_operation(operation).into());
     row.resolution_option_id = input.option.as_deref().and_then(stored_id);
@@ -1201,6 +1203,14 @@ async fn close_single_sibling_join(
         (refs, metadata),
     );
     Ok(())
+}
+
+pub(super) fn decided_channel_and_device(caller: &Caller) -> (&'static str, Option<String>) {
+    let decided = channel(caller);
+    let device = (decided == "cli")
+        .then(|| caller.sign_in_device.clone())
+        .flatten();
+    (decided, device)
 }
 
 fn channel(caller: &Caller) -> &'static str {
