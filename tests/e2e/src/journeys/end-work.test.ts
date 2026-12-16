@@ -300,6 +300,7 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
     await expect(dialog.getByRole("alert")).toContainText(
       `${resumed.key} isn’t abandoned, so only its agent ends it.`,
     );
+    await expect(taskPage.sendReason(dialog)).toBeEnabled();
     await expect(taskPage.cancelReason(dialog)).toHaveValue(reason);
     await taskPage.expectState("Working");
   });

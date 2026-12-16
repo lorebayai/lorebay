@@ -137,11 +137,14 @@ export class TaskPage {
     });
   }
 
+  /** The reason step's action once a reason is given. */
+  sendReason(dialog: Locator): Locator {
+    return dialog.getByRole("button", { name: "Cancel task", exact: true });
+  }
+
   /** Sends the reason, and expects the server's sentence about the task to take the focus. */
   async previewCancel(dialog: Locator, key: string): Promise<void> {
-    await dialog
-      .getByRole("button", { name: "Cancel task", exact: true })
-      .click();
+    await this.sendReason(dialog).click();
     await expect(
       dialog.getByText(
         `Cancel ${key}? This closes its record but cannot stop its agent. The person it acts for is told why.`,
