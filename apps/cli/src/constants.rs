@@ -39,6 +39,7 @@ pub(crate) const RESOURCE: &str = "resource";
 pub(crate) const SIGN_IN_PATH: &str = "/v1/sign-in";
 pub(crate) const UNSUPPORTED_EXIT: u8 = 7;
 pub(crate) const USAGE_EXIT: u8 = 2;
+pub(crate) const VALIDATION_FAILED: &str = "validation.failed";
 pub(crate) const WAITING_EXIT: u8 = 5;
 pub(crate) const WEB_API_SURFACE: &str = "web_api";
 pub(crate) const MEMBER_GROUP: &str = "member";

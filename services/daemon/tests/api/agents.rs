@@ -2241,7 +2241,7 @@ async fn remove_join_sponsor(server: &Server, (sponsor, other): (&Value, &Value)
             other,
             Method::DELETE,
             &format!("{members}/alice"),
-            Value::Null
+            json!({"confirm":true})
         )
         .await
         .status(),

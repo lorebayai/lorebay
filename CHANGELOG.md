@@ -6,19 +6,6 @@ that depends on a crate under `libs/rust/` can observe.
 
 ## Unreleased
 
-- **Breaking:** Removing a space member through the Web API requires a JSON
-  body with `confirm: true`. Otherwise it returns `422 validation.failed`
-  with an access, agent-work and passing-request preview and changes nothing.
-  `lorebay member remove` prints this preview and asks on a terminal unless
-  `--yes` is given; missing confirmation exits 2 (`cli.cancelled`). JSON
-  mode emits preview records on stderr and includes them in cancellation
-  errors.
-- **Breaking (Library):** `remove_space_member` and `remove_space_member_in`
-  take `RemovalConfirmation`; `Preview` returns
-  `SpaceMemberError::ConfirmPreview` with the current effects without applying
-  the removal.
-
-
 ### Added
 
 - Agents can read their space's record through MCP `get_space` and its members
@@ -481,6 +468,17 @@ that depends on a crate under `libs/rust/` can observe.
   `knowledge.proposal_stale`. Declines accept an optional `reason` code
   (`duplicate` with `duplicate_of`, `not_true`, `wrong_place`, `not_needed`)
   and optional `text`. Request decisions bind their preflight proposal hash.
+- **Breaking:** Removing a space member through the Web API requires a JSON
+  body with `confirm: true`. Otherwise it returns `422 validation.failed`
+  with an access, agent-work and passing-request preview and changes nothing.
+  `lorebay member remove` prints this preview and asks on a terminal unless
+  `--yes` is given; missing confirmation exits 2 (`cli.cancelled`). JSON
+  mode emits preview records on stderr and includes them in cancellation
+  errors.
+- **Breaking (Library):** `remove_space_member` and `remove_space_member_in`
+  take `RemovalConfirmation`; `Preview` returns
+  `SpaceMemberError::ConfirmPreview` with the current effects without applying
+  the removal.
 - **Breaking (schema):** `space_task` drops `waiting_request_id` and requires
   a reason only for Failed and Canceled. `space_person_request` allows
   `cause = 'task_ended'` and indexes `(from_task_id, status)` in its create

@@ -1523,11 +1523,7 @@ async fn remove_space_member_previews_effects_and_requires_confirmation() {
 )]
 async fn remove_space_member_previews_distinct_request_recipients() {
     let (server, owner) = setup().await;
-    for (name, role) in [
-        ("bob", "admin"),
-        ("carol", "admin"),
-        ("dave", "contributor"),
-    ] {
+    for (name, role) in [("bob", "admin"), ("dave", "contributor")] {
         add(&server, &owner, name, role).await;
     }
     let carol = login(&server, "carol").await;
@@ -1567,6 +1563,7 @@ async fn remove_space_member_previews_distinct_request_recipients() {
     for name in ["First applicant", "Second applicant"] {
         pending_member_join(&server, &dave, name).await;
     }
+    add(&server, &owner, "carol", "admin").await;
     let pending = list(&server, &owner, &requests::requests_path()).await;
     let path = format!("{}/bob", members_path());
     let problem = assert_problem(

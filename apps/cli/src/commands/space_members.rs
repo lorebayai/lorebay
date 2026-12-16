@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use crate::addressing::Space;
 use crate::args::{MemberCommand, OutputMode};
 use crate::constants::MEMBER_GROUP;
-use crate::constants::{CLI_CONNECTION, NOT_FOUND_GENERIC};
+use crate::constants::{CLI_CONNECTION, NOT_FOUND_GENERIC, VALIDATION_FAILED};
 use crate::credentials::Store;
 use crate::error::Failure;
 use crate::error::Result;
@@ -93,7 +93,7 @@ async fn remove(
         .await;
     let preview = match result {
         Err(Failure::Server { body, .. })
-            if body["code"] == "validation.failed" && body["preview"].is_array() =>
+            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
         {
             Some(body["preview"].clone())
         }
@@ -155,13 +155,15 @@ fn print_preview(preview: &Value, mode: OutputMode, yes: bool) -> Result<()> {
                 item["planned_tasks_returned"],
                 item["requests_withdrawn"]
             )
-        } else {
+        } else if item["kind"] == "requests" {
             format!(
                 "{} open request(s) pass to {} (@{}).",
                 item["count"],
                 item["recipient"]["name"].as_str().unwrap_or_default(),
                 item["recipient"]["username"].as_str().unwrap_or_default()
             )
+        } else {
+            item.to_string()
         };
         output::hint(&line)?;
     }

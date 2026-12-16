@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::addressing::{self, Space};
 use crate::args::{AddedRole, JOIN_PROMPT_TOOLS, SpaceCommand};
-use crate::constants::{NAMESPACES, SPACE_GROUP, SPACES};
+use crate::constants::{NAMESPACES, SPACE_GROUP, SPACES, VALIDATION_FAILED};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
 use crate::http::Http;
@@ -175,9 +175,7 @@ async fn join_prompt(
         .await
     {
         Err(Failure::Server { ref body, .. })
-            if tool.is_none()
-                && body["code"] == "validation.failed"
-                && io::stdin().is_terminal() =>
+            if tool.is_none() && body["code"] == VALIDATION_FAILED && io::stdin().is_terminal() =>
         {
             let tool = choose_tool()?;
             http.authorized(
