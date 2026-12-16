@@ -17,7 +17,6 @@
         --divider: var(--color-border-tertiary, light-dark(#e6e2db, #1e2729));
         --fill: var(--color-background-tertiary, light-dark(#ece8e2, #223033));
         --success: var(--color-text-success, light-dark(#26753e, #76c788));
-        --warning: var(--color-text-warning, light-dark(#895916, #e3b667));
         --accent: light-dark(#c94a24, #e0703f);
         --radius: var(--border-radius-md, 0.5rem);
         --caption-size: var(--font-text-xs-size, 0.75rem);
@@ -100,12 +99,26 @@
       }
 
       .target {
+        display: flex;
         flex: 1 1 6ch;
+        gap: 0.25em;
         min-inline-size: 0;
         margin-inline-start: 0.25em;
+        white-space: nowrap;
+      }
+
+      .entry {
+        min-inline-size: 0;
         overflow: hidden;
         text-overflow: ellipsis;
-        white-space: nowrap;
+      }
+
+      .more {
+        flex: none;
+      }
+
+      .more:empty {
+        display: none;
       }
 
       .buoy {
@@ -167,25 +180,11 @@
         margin-block-start: 0.625rem;
       }
 
-      .rows {
-        display: grid;
-        gap: 0.3125rem;
-      }
-
-      .outdated,
       .receipt {
         display: flex;
         align-items: baseline;
         gap: 0.4375rem;
         text-wrap: pretty;
-      }
-
-      .outdated-mark {
-        flex: none;
-        inline-size: 0.5em;
-        block-size: 0.5em;
-        border-radius: 50%;
-        background: var(--warning);
       }
 
       .receipt-mark {
@@ -259,8 +258,12 @@
 
       @container (max-width: 14rem) {
         .target {
-          overflow: visible;
+          flex-wrap: wrap;
           white-space: normal;
+        }
+
+        .entry {
+          overflow: visible;
         }
       }
     </style>
@@ -285,7 +288,10 @@
           <p class="byline" data-card-part="byline">
             <span class="buoy" id="buoy" aria-hidden="true"></span>
             <span class="space" id="space"></span>
-            <span class="target" id="target"></span>
+            <span class="target">
+              <span class="entry" id="entry"></span>
+              <span class="more" id="more"></span>
+            </span>
           </p>
           <h1 id="headline" data-card-part="headline" dir="auto"></h1>
           <p class="caption" data-card-part="caption">
@@ -296,17 +302,11 @@
                 aria-hidden="true"
               ></span>
               <bdi id="actor-name"></bdi> </span
-            ><span> · Knowledge review</span><span class="wait" id="wait"></span
+            ><span> · Proposal</span><span class="wait" id="wait"></span
             ><span class="request-key" id="request-key"></span>
           </p>
         </header>
-        <ul id="proposals" aria-label="Proposals"></ul>
-        <div class="rows" id="rows" data-card-part="rows" hidden>
-          <p id="pending-action"></p>
-          <p class="outdated" id="outdated" hidden>
-            <span class="outdated-mark" aria-hidden="true"></span>Outdated
-          </p>
-        </div>
+        <p class="rows" id="changes" data-card-part="rows" hidden></p>
         <div class="receipt" id="receipt" data-card-part="receipt" hidden>
           <span class="receipt-mark" aria-hidden="true">✓</span>
           <p>
@@ -329,7 +329,6 @@
         "--color-border-tertiary",
         "--color-background-tertiary",
         "--color-text-success",
-        "--color-text-warning",
         "--border-radius-md",
         "--border-width-regular",
         "--font-sans",
@@ -341,8 +340,18 @@
       ];
       const rpcTimeoutMs = 10000;
       const protocolVersion = "2026-01-26";
+      const actions = new Map([
+        ["create", { verb: "Create", row: "New entry" }],
+        ["change", { verb: "Change", row: "1 change" }],
+        ["delete", { verb: "Remove", row: "Removal" }],
+      ]);
+      const decisions = new Map([
+        ["approved", "approved"],
+        ["rejected", "declined"],
+      ]);
 
       /** @typedef {{ request_id: string }} RequestLookup */
+      /** @typedef {NonNullable<ReturnType<typeof proposalSnapshot>>} ProposalSnapshot */
       /** @typedef {NonNullable<ReturnType<typeof requestSnapshot>>} RequestSnapshot */
       /** @typedef {(message: Record<string, unknown>) => void} Reply */
 
@@ -435,85 +444,111 @@
           : [];
         const requester =
           text(data.requester_agent_name) ?? text(data.requested_by);
-        const waitsOn =
-          data.waits_on === null
-            ? "No Owner available"
-            : text(object(data.waits_on)?.name);
         const { status } = data;
         if (
           !requestId ||
           !spaceName ||
           !key ||
           !requester ||
-          !waitsOn ||
-          !proposals.length ||
           (status !== "pending" && status !== "resolved")
         )
           return;
-        const first = proposals[0];
+        const pending = status === "pending";
+        // A withdrawal records its own person and time, which aren't the decision's.
+        const decided = proposals.filter(({ decision }) => decision);
+        const open = proposals.filter((item) => item.status === "pending");
+        const matching = pending ? open : decided;
+        const subjects = matching.length ? matching : proposals;
+        const [first] = subjects;
         if (!first) return;
+        const entries = new Set(subjects.map(({ entryId }) => entryId)).size;
+        const several = subjects.length > 1;
         return {
           lookup: { request_id: requestId },
           key,
           spaceName,
           requester,
-          proposals,
-          entry:
-            proposals.length === 1
-              ? first.entry
-              : `${String(proposals.length)} entries`,
-          pendingAction: `Waiting on ${waitsOn}`,
-          status,
-          summary:
-            proposals.length === 1
-              ? first.summary
-              : `${String(proposals.length)} Knowledge proposals`,
-          outdated: proposals.some((proposal) => proposal.outdated),
+          pending,
+          entry: first.entry,
+          more: entries > 1 ? `and ${String(entries - 1)} more` : "",
+          summary: several
+            ? `${String(subjects.length)} Knowledge changes`
+            : first.summary,
+          changes: several ? `${String(subjects.length)} changes` : first.row,
           createdAt: timestamp(data.created_at),
-          decidedAt: timestamp(data.decided_at),
-          decidedBy: text(data.decided_by),
-          reason: proposals
-            .map((proposal) => proposal.reason)
-            .filter(Boolean)
-            .join("; "),
+          outcome: outcome(proposals, decided, text(data.decided_by)),
+          decidedAt:
+            timestamp(data.decided_at) ??
+            decided
+              .map(({ decidedAt }) => decidedAt)
+              .filter((at) => at !== undefined)
+              .sort((a, b) => b - a)[0],
+          reason: proposals.length === 1 ? first.reason : undefined,
         };
+      }
+
+      /** @param {ProposalSnapshot[]} proposals @param {ProposalSnapshot[]} decided @param {string} [lastDecider] */
+      function outcome(proposals, decided, lastDecider) {
+        const [first] = decided;
+        if (!first?.decision) return "Decided";
+        if (proposals.length === 1) {
+          const name = first.decidedBy ?? lastDecider;
+          return name
+            ? `${firstWord(name)} ${first.decision}`
+            : first.decision.replace(/^./u, (letter) => letter.toUpperCase());
+        }
+        const names = [...new Set(decided.map(({ decidedBy }) => decidedBy))];
+        const parts = names.flatMap((name) => {
+          const counts = [...decisions.values()]
+            .map((decision) => ({
+              decision,
+              count: decided.filter(
+                (item) => item.decidedBy === name && item.decision === decision,
+              ).length,
+            }))
+            .filter(({ count }) => count);
+          if (!name)
+            return counts.map(
+              ({ decision, count }) => `${String(count)} ${decision}`,
+            );
+          const shared = names.filter(
+            (other) => other && firstWord(other) === firstWord(name),
+          );
+          const acts = counts.map(
+            ({ decision, count }) => `${decision} ${String(count)}`,
+          );
+          return `${shared.length > 1 ? name : firstWord(name)} ${acts.join(" and ")}`;
+        });
+        const withdrawn = proposals.filter(
+          ({ status }) => status === "withdrawn",
+        ).length;
+        if (withdrawn) parts.push(`${String(withdrawn)} withdrawn`);
+        return parts.join(" · ");
+      }
+
+      /** @param {string} name */
+      function firstWord(name) {
+        return name.trim().split(/\s+/u)[0] ?? name;
       }
 
       /** @param {unknown} value */
       function proposalSnapshot(value) {
         const proposal = object(value);
         const target = object(proposal?.target);
-        const id = text(proposal?.id);
-        const path = text(target?.path);
-        const title = text(target?.title);
-        const entry = title && path ? `${title} · ${path}` : path;
-        const key = text(target?.key);
-        const revision = proposal?.revision;
+        const entry = text(target?.title) ?? text(target?.path);
+        const action = actions.get(text(proposal?.action) ?? "");
         const status = text(proposal?.status);
-        if (
-          !proposal ||
-          !id ||
-          !entry ||
-          !key ||
-          typeof revision !== "number" ||
-          !status
-        )
-          return;
+        if (!proposal || !entry || !action || !status) return;
         return {
-          id,
+          entryId: text(target?.id) ?? text(target?.key) ?? entry,
           entry,
-          key,
-          revision,
+          row: action.row,
           status,
-          summary:
-            text(proposal.new_summary) ?? `${String(proposal.action)} ${entry}`,
-          outdated: proposal.outdated === true,
+          decision: decisions.get(status),
+          summary: text(proposal.new_summary) ?? `${action.verb} ${entry}`,
+          decidedBy: text(proposal.decided_by),
+          decidedAt: timestamp(proposal.decided_at),
           reason: text(proposal.reject_reason),
-          decisions: Array.isArray(proposal.decisions)
-            ? proposal.decisions
-                .filter((decision) => typeof decision === "string")
-                .join(", ")
-            : "",
         };
       }
 
@@ -555,12 +590,13 @@
 
       /** @param {RequestSnapshot} data */
       function render(data) {
-        const pending = data.status === "pending";
+        const { pending } = data;
         element("buoy").hidden = !pending;
         element("space").textContent = productName
           ? `${productName} · ${data.spaceName}`
           : data.spaceName;
-        element("target").textContent = `· ${data.entry}`;
+        element("entry").textContent = `· ${data.entry}`;
+        element("more").textContent = data.more;
         const headline = element("headline");
         headline.textContent = data.summary;
         headline.toggleAttribute(
@@ -575,16 +611,9 @@
             ? ` · ${wait(data.createdAt)}`
             : "";
         element("request-key").textContent = ` · ${data.key}`;
-        element("rows").hidden = !pending;
-        if (pending) element("pending-action").textContent = data.pendingAction;
-        element("outdated").hidden = !data.outdated;
-        element("proposals").replaceChildren(
-          ...data.proposals.map((proposal) => {
-            const item = document.createElement("li");
-            item.textContent = `${proposal.key} ${proposal.entry} · ${proposal.id} · revision ${String(proposal.revision)} · ${proposal.status}${proposal.decisions ? ` · ${proposal.decisions}` : ""}`;
-            return item;
-          }),
-        );
+        const changes = element("changes");
+        changes.hidden = !pending;
+        changes.textContent = data.changes;
         const receipt = element("receipt");
         receipt.hidden = pending;
         if (!pending) renderReceipt(data);
@@ -593,10 +622,7 @@
 
       /** @param {RequestSnapshot} data */
       function renderReceipt(data) {
-        const outcome = "Resolved";
-        element("outcome").textContent = data.decidedBy
-          ? `${outcome} by ${data.decidedBy}`
-          : outcome;
+        element("outcome").textContent = data.outcome;
         const when = element("decided-at");
         when.textContent =
           data.decidedAt === undefined

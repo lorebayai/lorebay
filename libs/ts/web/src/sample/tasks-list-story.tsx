@@ -74,6 +74,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { adjustTaskWaiting, sharedFrame, spaceReaderFrame } from "./frame";
 import { FileViewStory } from "./file-view-story";
 import { personalSettingsLinks } from "./settings";
+import { usePagedTasks } from "./paged-tasks";
 import { useFileSession, type FileSession } from "./space-file-session";
 import { fileHref } from "./space-files";
 import { documentPlanSeats, readDocument, recordsFor } from "./task-files";
@@ -206,6 +207,7 @@ function TasksListScenario({
   const space = addressedSpace ?? (state === "ops-working" ? "ops" : "crew");
   const viewerFixture = state === "viewer" || state === "empty-viewer";
   const board = story.includes("board");
+  const paged = story === "worst-case";
   const map =
     state === "map"
       ? goalMapSample("G-1")
@@ -289,7 +291,12 @@ function TasksListScenario({
   const resultReviewers = taskReviewers(space, reader, session.state);
   const [initialTasks] = useState(() => {
     const initial = scopeTasks(
-      roomTasks ?? listTaskFixtures(state, authority, addressedSpace),
+      roomTasks ??
+        listTaskFixtures(
+          paged ? "worst-case-paged" : state,
+          authority,
+          addressedSpace,
+        ),
     );
     return state === "accept"
       ? initial.map((task) =>
@@ -360,7 +367,11 @@ function TasksListScenario({
         sort: "priority",
       };
       const first =
-        !board && !phone && state !== "result-fold" && !state.startsWith("map")
+        !board &&
+        !phone &&
+        !paged &&
+        state !== "result-fold" &&
+        !state.startsWith("map")
           ? orderedTasks(tasks, next, reader).find(
               ({ waiter }) => waiter === reader,
             )
@@ -368,6 +379,7 @@ function TasksListScenario({
       return { ...next, record: opened[state] ?? first?.key };
     },
   );
+  const pagedTasks = usePagedTasks(tasks, address, reader);
   const [folds, setFolds] = useState<FoldPreference>(
     restoredAddress?.folds ?? {},
   );
@@ -945,6 +957,7 @@ function TasksListScenario({
                 ? { "T-19": ["passed", "passed", "unchecked"] }
                 : undefined
             }
+            {...(paged && pagedTasks)}
             onAddress={setAddress}
             onFolds={setFolds}
             onRetry={retry}

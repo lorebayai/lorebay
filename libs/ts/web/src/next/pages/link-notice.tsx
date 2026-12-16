@@ -33,7 +33,7 @@ import {
 import { requestNotice as noticeForRequest } from "../../tables/request-notice";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { readCheckFile, readFilePath } from "./notice-files";
-import { namespaceNotice } from "./notice-namespace";
+import { namespaceNotice, noticeWayBack } from "./notice-namespace";
 import { guardedRead } from "./read-guard";
 
 type Scope = { namespace: string; space: string };
@@ -413,7 +413,7 @@ export default async function LinkNoticePage() {
       <LinkNoticeView
         {...notice}
         address={notice.address ?? full.href}
-        frame={frame}
+        {...(frame === "shell" ? { frame } : { frame, back: noticeWayBack() })}
       />
     </>
   );

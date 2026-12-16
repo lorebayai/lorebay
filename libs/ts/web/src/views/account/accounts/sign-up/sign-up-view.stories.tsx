@@ -468,7 +468,9 @@ export const OpenSetupLinkAfterSignup: Story = {
       await canvas.findByRole("button", { name: "Confirm" }),
     );
     await expect(
-      await canvas.findByRole("heading", { name: "This address" }),
+      await canvas.findByRole("heading", {
+        name: "This page isn’t available here",
+      }),
     ).toBeVisible();
     await expect(
       canvas.getByText("This server's web doesn't show this page."),

@@ -397,9 +397,16 @@ export const ReadOnlyPhone: Story = {
 export const WorstCase: Story = {
   name: "Worst case",
   args: { state: "worst-case" },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole("button", { name: "Next" }));
+    await expect(
+      await canvas.findByText("Couldn’t load more tasks."),
+    ).toBeVisible();
+  },
 };
 
 export const WorstCasePhone: Story = {
+  ...WorstCase,
   name: "Worst case on a phone",
   args: { state: "worst-case", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },

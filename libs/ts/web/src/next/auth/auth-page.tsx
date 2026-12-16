@@ -9,6 +9,7 @@ import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
 } from "../../server/session";
+import { noticeWayBack } from "../pages/notice-namespace";
 import { StripCode } from "./auth-forms";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
@@ -71,7 +72,11 @@ export function AuthLinkNotice({
   return (
     <>
       <StripCode />
-      <LinkNoticeView address={address.href} frame="standalone" />
+      <LinkNoticeView
+        address={address.href}
+        frame="standalone"
+        back={noticeWayBack()}
+      />
     </>
   );
 }

@@ -164,7 +164,13 @@ export function AddressHandoff({
     address.pathname === routePath("setup_link")
   ) {
     address.searchParams.delete("code");
-    return <LinkNoticeView address={address.href} frame="standalone" />;
+    return (
+      <LinkNoticeView
+        address={address.href}
+        frame="standalone"
+        back={{ href: sampleBases.web + routePath("start") }}
+      />
+    );
   }
   if (href === taskLink) return <TaskAddressHandoff identity={identity} />;
   return (
