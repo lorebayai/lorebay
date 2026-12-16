@@ -1,8 +1,13 @@
+use std::collections::BTreeMap;
+
 use chrono::Utc;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
+use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind};
+use super::person_request_events::request_event_metadata;
 use super::person_requests::{person_request_result, unknown_request};
 use super::request_decide::{
     HoldAction, database_now, settle_or_take_back, sync_task_waiting_state,
@@ -91,7 +96,7 @@ pub async fn withdraw_person_request(
             "Request is already decided".into(),
         ));
     }
-    let kind = withdraw_open_proposals(write, caller, &parent, proposal_id).await?;
+    let (kind, metadata) = withdraw_open_proposals(write, caller, &parent, proposal_id).await?;
     let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
     if kind != REQUEST_REVISED
         && parent.blocking
@@ -106,11 +111,11 @@ pub async fn withdraw_person_request(
         )
         .await?;
     }
-    write.record_kind(
+    write.record_kind_metadata(
         WriteOperation::WithdrawRequest,
         kind,
         &caller.tenant_id,
-        refs,
+        (refs, metadata),
     );
     person_request_result(caller, write.handle(), &parent.space_id.to_string(), item).await
 }
@@ -219,7 +224,7 @@ async fn withdraw_open_proposals(
     caller: &Caller,
     parent: &request::Model,
     proposal_id: Option<&str>,
-) -> Result<EventKind, PersonRequestError> {
+) -> Result<(EventKind, BTreeMap<String, Value>), PersonRequestError> {
     let children = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
@@ -239,13 +244,14 @@ async fn withdraw_open_proposals(
     if proposal_id.is_some() && selected.is_empty() {
         return Err(PersonRequestError::InvalidProposal);
     }
+    let mut metadata = request_event_metadata(parent, REQUEST_RESOLVED, false);
     let now = now_millis()?;
     withdraw_children(write, caller, parent, (&selected, proposal_id), now).await?;
     let open = children.iter().any(|child| {
         child.status == "pending" && !selected.iter().any(|selected| selected.id == child.id)
     });
-    let kind = if proposal_id.is_some() && open {
-        REQUEST_REVISED
+    let (kind, decision) = if proposal_id.is_some() && open {
+        (REQUEST_REVISED, None)
     } else {
         close_request(
             write,
@@ -256,7 +262,14 @@ async fn withdraw_open_proposals(
         )
         .await?
     };
-    Ok(kind)
+    if kind == REQUEST_RESOLVED {
+        if let Some(decision) = decision {
+            metadata.insert("decision".into(), json!(decision));
+        }
+    } else {
+        metadata.clear();
+    }
+    Ok((kind, metadata))
 }
 
 async fn withdrawal_target<'a>(
@@ -408,7 +421,7 @@ async fn close_request(
     (parent, children): (request::Model, &[proposal::Model]),
     whole: bool,
     now: i64,
-) -> Result<EventKind, PersonRequestError> {
+) -> Result<(EventKind, Option<Uuid>), PersonRequestError> {
     let decision = children
         .iter()
         .filter(|child| matches!(child.status.as_str(), "approved" | "rejected"))
@@ -436,9 +449,12 @@ async fn close_request(
         .build()
         .update(model)
         .await?;
-    Ok(if decision.is_some() {
-        REQUEST_RESOLVED
-    } else {
-        REQUEST_WITHDRAWN
-    })
+    Ok((
+        if decision.is_some() {
+            REQUEST_RESOLVED
+        } else {
+            REQUEST_WITHDRAWN
+        },
+        decision.and_then(|child| child.decision_id),
+    ))
 }

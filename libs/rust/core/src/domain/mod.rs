@@ -189,6 +189,7 @@ pub(crate) mod pagination;
 mod people;
 mod person_grants;
 mod person_request_apply;
+mod person_request_events;
 mod person_request_input;
 mod person_request_list;
 mod person_request_revise;

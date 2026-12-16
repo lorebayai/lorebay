@@ -1,11 +1,15 @@
+use std::collections::BTreeMap;
+
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
+use serde_json::json;
+use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal,
     space_person_request as person_request,
 };
-use crate::events::{EventKind, KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED};
+use crate::events::{EventKind, KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED, REQUEST_RESOLVED};
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, PersonRequestRepository, TaskRepository,
@@ -14,6 +18,7 @@ use crate::{CallTarget, Caller, Refs, TextSanitizer, Write, WriteOperation};
 
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{append_version, apply_changes, ensure_path_available, next_version};
+use super::person_request_events::request_event_metadata;
 use super::person_requests::person_request_result;
 use super::request_routing::lock_request_space;
 use super::space_access::{READ_ROLES, SpaceRole};
@@ -50,13 +55,17 @@ pub async fn approve_person_request(
         knowledge_ref.version = entry.latest_version;
         refs.push(knowledge_ref);
     }
-    save_decision(write.transaction(), caller, model, "approved", None).await?;
+    let decision = save_decision(write.transaction(), caller, model, "approved", None).await?;
     finish_decision(
         write,
         caller,
         parent,
         refs,
-        (WriteOperation::ApprovePersonRequest, KNOWLEDGE_APPROVED),
+        (
+            WriteOperation::ApprovePersonRequest,
+            KNOWLEDGE_APPROVED,
+            decision,
+        ),
     )
     .await
 }
@@ -84,13 +93,8 @@ pub async fn reject_person_request(
     let (parent, model, _, _) = decision_person_request(write, caller, space, proposal_id).await?;
     check_revision(&model, rejection.revision)?;
     let mut sanitizer = TextSanitizer::new();
-    sanitizer.clean(
-        &mut rejection.reason,
-        &format!(
-            "{}'s decline reason",
-            format_key(KeyKind::Request, parent.number)
-        ),
-    );
+    let key = format_key(KeyKind::Request, parent.number);
+    sanitizer.clean(&mut rejection.reason, &format!("{key}'s decline reason"));
     let rejection = PersonRequestRejection::new(rejection.reason, rejection.revision)?;
     if model.action == "create" {
         let repository = KnowledgeRepository::builder()
@@ -108,7 +112,7 @@ pub async fn reject_person_request(
             repository.update(entry).await?;
         }
     }
-    save_decision(
+    let decision = save_decision(
         write.transaction(),
         caller,
         model,
@@ -122,7 +126,11 @@ pub async fn reject_person_request(
         caller,
         parent,
         refs,
-        (WriteOperation::RejectPersonRequest, KNOWLEDGE_DECLINED),
+        (
+            WriteOperation::RejectPersonRequest,
+            KNOWLEDGE_DECLINED,
+            decision,
+        ),
     )
     .await?;
     Ok(PersonRequestWrite {
@@ -136,8 +144,9 @@ async fn finish_decision(
     caller: &Caller,
     parent: person_request::Model,
     refs: Vec<Refs>,
-    (operation, non_final_kind): (WriteOperation, EventKind),
+    (operation, non_final_kind, decision): (WriteOperation, EventKind, Uuid),
 ) -> Result<PersonRequest, PersonRequestError> {
+    let metadata = request_event_metadata(&parent, REQUEST_RESOLVED, false);
     let is_resolved = close_if_decided(write.transaction(), caller, parent.clone()).await?;
     let result = person_request_result(
         caller,
@@ -146,11 +155,13 @@ async fn finish_decision(
         ItemRef::Id(&parent.id.to_string()),
     )
     .await?;
-    if is_resolved {
-        write.record(operation, &caller.tenant_id, refs);
+    let (kind, mut metadata) = if is_resolved {
+        (REQUEST_RESOLVED, metadata)
     } else {
-        write.record_kind(operation, non_final_kind, &caller.tenant_id, refs);
-    }
+        (non_final_kind, BTreeMap::new())
+    };
+    metadata.insert("decision".into(), json!(decision));
+    write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
     Ok(result)
 }
 
@@ -253,8 +264,10 @@ async fn save_decision(
     model: proposal::Model,
     status: &str,
     reason: Option<String>,
-) -> Result<(), PersonRequestError> {
+) -> Result<Uuid, PersonRequestError> {
+    let decision = Uuid::now_v7();
     let mut model = model.into_active_model();
+    model.decision_id = Set(Some(decision));
     model.status = Set(status.to_owned());
     model.decided_by = Set(Some(require_stored_id(&caller.person_id)?));
     model.decided_at = Set(Some(stored_time(now_millis()?)?));
@@ -264,7 +277,7 @@ async fn save_decision(
         .build()
         .update(model)
         .await?;
-    Ok(())
+    Ok(decision)
 }
 
 async fn close_if_decided(

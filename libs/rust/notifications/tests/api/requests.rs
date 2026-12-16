@@ -272,6 +272,10 @@ async fn requests_waiting_writes_nothing_when_request_is_not_question_approval_o
 -> Result<()> {
     with_database(async |db| {
         let events = [
+            request_event(
+                "request.created",
+                json!({"kind": "proposal", "blocking": false}),
+            )?,
             request_event("request.created", json!({"kind": "result"}))?,
             request_event(
                 "request.created",

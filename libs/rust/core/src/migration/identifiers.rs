@@ -152,6 +152,7 @@ pub(super) enum SpaceKnowledgeProposal {
     CreatedAt,
     DecidedAt,
     DecidedBy,
+    DecisionId,
     Id,
     KnowledgeId,
     NewContent,

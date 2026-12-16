@@ -12,6 +12,7 @@ use lorebay_core::{
     revise_person_request, submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use sea_orm::TransactionTrait;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
@@ -57,7 +58,15 @@ async fn route_and_batch(fixture: &Fixture) -> anyhow::Result<()> {
     cross_space_task_is_hidden(fixture, &bob).await?;
     concurrent_openings(fixture, &bob).await?;
     task_batch(fixture, &bob).await?;
-    withdrawal_paths(fixture, &bob).await
+    withdrawal_paths(fixture, &bob).await?;
+    decide(fixture, &bob, &first.proposal_ids[0]).await?;
+    assert_request_event_kinds(
+        fixture,
+        &first.person_request.details.id,
+        &["request.created", "request.resolved"],
+        (&fixture.person, &fixture.person.person_id, false),
+    )
+    .await
 }
 
 async fn independent_spaces(
@@ -263,6 +272,11 @@ async fn assert_finished_batch(
             "knowledge.approved",
             "request.resolved",
         ],
+        (
+            &fixture.agent,
+            &final_request.details.waits_on.as_ref().unwrap().id,
+            false,
+        ),
     )
     .await
 }
@@ -395,6 +409,11 @@ async fn resolve_batch_and_check_isolation(
         fixture,
         &parent.person_request.details.id,
         &["request.created", "knowledge.declined", "request.resolved"],
+        (
+            &fixture.agent,
+            &parent.person_request.details.waits_on.as_ref().unwrap().id,
+            false,
+        ),
     )
     .await?;
     let other = &approved.details.proposals[1].target;
@@ -1466,6 +1485,7 @@ async fn assert_request_event_kinds(
     fixture: &Fixture,
     request_id: &str,
     expected: &[&str],
+    (asker, waiter, blocking): (&Caller, &str, bool),
 ) -> anyhow::Result<()> {
     let matches_request =
         |event: &Event| {
@@ -1491,7 +1511,69 @@ async fn assert_request_event_kinds(
         .collect();
     let kinds: Vec<_> = events.iter().map(|event| event.kind.as_str()).collect();
     assert_eq!(kinds, expected);
-    assert!(events.iter().all(|event| event.metadata.is_empty()));
+    assert_request_event_facts(&events, asker, waiter, blocking)?;
+    Ok(())
+}
+
+fn assert_request_event_facts(
+    events: &[Event],
+    asker: &Caller,
+    waiter: &str,
+    blocking: bool,
+) -> anyhow::Result<()> {
+    let mut decisions = BTreeSet::new();
+    let mut previous = Value::Null;
+    for event in events {
+        let mut expected = json!({});
+        let mut recipients = Vec::new();
+        if matches!(event.kind.as_str(), "request.created" | "request.resolved") {
+            let created = event.kind == "request.created";
+            expected = json!({
+                "kind": "proposal", "blocking": blocking,
+                "asker": (!asker.is_agent()).then_some(&asker.person_id),
+                "asker_agent": asker.agent_id(),
+                "asker_sponsor": asker.agent_id().map(|_| &asker.person_id),
+                "waits_on_before": if created {None} else {Some(waiter)},
+                "waits_on_after": if created {Some(waiter)} else {None}
+            });
+            let states = event.states.as_ref().unwrap();
+            assert_eq!(states.before.as_deref(), (!created).then_some("pending"));
+            assert_eq!(
+                states.after.as_deref(),
+                Some(if created { "pending" } else { "resolved" })
+            );
+            if created || !asker.is_agent() {
+                recipients.push(Uuid::parse_str(if created {
+                    waiter
+                } else {
+                    &asker.person_id
+                })?);
+            }
+        }
+        if matches!(
+            event.kind.as_str(),
+            "knowledge.approved" | "knowledge.declined" | "request.resolved"
+        ) {
+            let decision = event.metadata.get("decision").unwrap();
+            let id = Uuid::parse_str(decision.as_str().unwrap())?;
+            assert_eq!(id.get_version_num(), 7);
+            assert_ne!(id, event.id);
+            if event.operation == "WithdrawRequest" {
+                assert_eq!(*decision, previous);
+            } else {
+                assert!(decisions.insert(id));
+            }
+            expected["decision"] = decision.clone();
+            previous = decision.clone();
+        }
+        assert_eq!(
+            serde_json::to_value(&event.metadata)?,
+            expected,
+            "{}",
+            event.kind
+        );
+        assert_eq!(event.recipients, recipients, "{}", event.kind);
+    }
     Ok(())
 }
 
@@ -1770,6 +1852,12 @@ async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result
             parent = submitted.person_request.details.id;
             ids.extend(submitted.proposal_ids);
         }
+        let waiter = read_person_request(&fixture.state, &fixture.person, SPACE, &parent)
+            .await?
+            .details
+            .waits_on
+            .unwrap()
+            .id;
         let withdraw = async |caller: &Caller, proposal: Option<&str>| {
             fixture
                 .state
@@ -1851,6 +1939,7 @@ async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result
                 },
                 terminal,
             ],
+            (&fixture.agent, &waiter, false),
         )
         .await?;
         let error = withdraw(&fixture.agent, None).await;

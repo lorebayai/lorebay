@@ -23,6 +23,15 @@ that depends on a crate under `libs/rust/` can observe.
   keys of actually canceled tasks.
 - Confirmed disconnect replays report no new work effects after an agent rejoins.
 
+- **Breaking (Library):** Request-created events name their waiter as a
+  recipient and retain their public kind, blocking state and asker identities.
+  Request resolutions include a personal asker among their recipients and
+  identify the recorded proposal decision. A final proposal withdrawal keeps
+  the earlier decision's identity; agent sponsors gain no personal resolution
+  notice solely by sponsoring the asker.
+- **Breaking (schema):** The requests create migration adds nullable
+  `space_knowledge_proposal.decision_id`. Recreate development databases.
+
 - **Breaking:** Only agents create tasks. On MCP `create_task` and Web API
   task creation, omit `parent` to start work, or supply a Working task the
   agent holds in the same space to plan a child. The `planned` input and CLI
