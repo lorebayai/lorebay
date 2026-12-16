@@ -8,9 +8,15 @@ import { test as shared, type Target } from "../index";
 import { startBackend, type Variant } from "./backend";
 import { serverEntry } from "./build";
 
+const person = {
+  username: "person",
+  login: "person@example.com",
+  password: "fixture-password",
+};
+
 type Run = Awaited<ReturnType<typeof startHost>>;
 async function startHost(variant: Variant, output: string) {
-  const backend = await startBackend(variant);
+  const backend = await startBackend(variant, person.login);
   const listener = createServer();
   listener.listen(0, "127.0.0.1");
   await once(listener, "listening");
@@ -93,7 +99,7 @@ async function startHost(variant: Variant, output: string) {
     const org = {
       slug: "sample-team",
       name: "Sample team",
-      people: [{ username: "person", password: "fixture-password" }],
+      people: [person],
     };
     const target: Target = {
       bases: backend.origin,

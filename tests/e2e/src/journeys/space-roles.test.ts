@@ -17,6 +17,7 @@ import {
   type TaskRecord,
 } from "../flows";
 import { SignInPage } from "../pages/sign-in";
+import { loginOf } from "../target";
 
 test("core/spaces/spaces: Give each person the right Space role", async ({
   target,
@@ -36,7 +37,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
     await test.step("a wrong password is refused on the sign-in page", async () => {
       const signInPage = new SignInPage(page, discovery.bases.web);
       await signInPage.open();
-      await signInPage.submit(owner.username, `${owner.password}-wrong`);
+      await signInPage.submit(loginOf(owner), `${owner.password}-wrong`);
       await signInPage.expectWrongCredentials();
     });
   }

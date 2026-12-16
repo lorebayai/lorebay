@@ -20,6 +20,7 @@ import {
 import { CliCodePage } from "../pages/cli-code";
 import { Shell } from "../pages/shell";
 import { SignInPage } from "../pages/sign-in";
+import { loginOf } from "../target";
 
 test("web/account/accounts: Sign this browser out and keep my other sign-ins", async ({
   target,
@@ -45,7 +46,7 @@ test("web/account/accounts: Sign this browser out and keep my other sign-ins", a
   const agent = needsAll(...agentNeeds)
     ? await connect(org, person, "Sign-out agent")
     : undefined;
-  await new SignInPage(page, web).signIn(person.username, person.password);
+  await new SignInPage(page, web).signIn(loginOf(person), person.password);
   const context = page.context();
   const thisBrowserBefore = await openContext(await context.storageState());
   // The start page can still redirect after sign-in, so open the Inbox in another tab.
@@ -72,7 +73,7 @@ test("web/account/accounts: Sign this browser out and keep my other sign-ins", a
           await codePage.submit(org.name);
           await codeTab.waitForURL((url) => isSignInFor(url, web, codeAddress));
           await new SignInPage(codeTab, web).submit(
-            person.username,
+            loginOf(person),
             person.password,
           );
           await codeTab.waitForURL(

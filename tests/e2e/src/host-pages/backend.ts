@@ -1,5 +1,10 @@
-import { createServer, type ServerResponse } from "node:http";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import { once } from "node:events";
+import { json as readBody } from "node:stream/consumers";
 import { discoverySchema } from "@lorebay/web/api";
 
 export type Variant =
@@ -17,7 +22,38 @@ const initial = () => ({
   redirect: false,
   unknown: false,
 });
-export async function startBackend(variant: Variant) {
+async function answerSignIn(
+  request: IncomingMessage,
+  response: ServerResponse,
+  login: string,
+): Promise<void> {
+  const body = (await readBody(request)) as { login?: string };
+  if (body.login !== login) {
+    response.writeHead(401, { "Content-Type": "application/problem+json" });
+    response.end(JSON.stringify({ code: "sign_in.failed" }));
+    return;
+  }
+  const now = new Date().toISOString();
+  const token = `e30.${Buffer.from(JSON.stringify({ sub: "viewer" })).toString("base64url")}.signature`;
+  response.writeHead(200, { "Content-Type": "application/json" });
+  response.end(
+    JSON.stringify({
+      outcome: "done",
+      session: {
+        id: "session",
+        method: "password",
+        signed_in_at: now,
+        new_device: false,
+      },
+      access_token: token,
+      refresh_token: "refresh",
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+    }),
+  );
+}
+
+/** Serves the fixture's API, which signs in only the person whose login is `login`. */
+export async function startBackend(variant: Variant, login: string) {
   let web = "";
   const state = initial();
   const counts = { payload: 0, extra: 0 };
@@ -79,20 +115,8 @@ export async function startBackend(variant: Variant) {
         }),
       );
     if (path === "/v1/me/sessions") {
-      const now = new Date().toISOString();
-      const token = `e30.${Buffer.from(JSON.stringify({ sub: "viewer" })).toString("base64url")}.signature`;
-      return json({
-        outcome: "done",
-        session: {
-          id: "session",
-          method: "password",
-          signed_in_at: now,
-          new_device: false,
-        },
-        access_token: token,
-        refresh_token: "refresh",
-        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-      });
+      void answerSignIn(request, response, login);
+      return;
     }
     if (path === "/v1/namespaces")
       return json({ items: [{ ...namespace, waiting: 0 }], next_cursor: null });
