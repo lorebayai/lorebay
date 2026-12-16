@@ -127,13 +127,15 @@ async fn generate_shares_one_private_key_file() {
             .await,
         &link,
     );
-    fs::set_permissions(&path, Permissions::from_mode(0o644)).unwrap();
-    assert_key_file(
-        LocalKeyFile::new(Some(path.clone()))
-            .unwrap("tenant:a", wrapped)
-            .await,
-        &path,
-    );
+    for mode in [0o644, 0o4600] {
+        fs::set_permissions(&path, Permissions::from_mode(mode)).unwrap();
+        assert_key_file(
+            LocalKeyFile::new(Some(path.clone()))
+                .unwrap("tenant:a", wrapped)
+                .await,
+            &path,
+        );
+    }
     assert!(matches!(
         default_key_provider(&Config::default())
             .generate("tenant:a")

@@ -170,7 +170,9 @@ fn load_or_create(path: &Path) -> Result<MasterFile, KeyProviderError> {
     };
     let stat = fstat(&descriptor).map_err(|error| file_error(path, error))?;
     if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile
-        || stat.st_mode & 0o7777 & !FILE_MODE != 0
+        || !Mode::from_raw_mode(stat.st_mode & 0o7777)
+            .difference(Mode::RUSR | Mode::WUSR)
+            .is_empty()
     {
         return Err(file_error(
             path,

@@ -6,7 +6,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
-use anyhow::{Result, ensure};
+use anyhow::Result;
+#[cfg(target_os = "linux")]
+use anyhow::ensure;
 use bytes::Bytes;
 use lorebay_storage::{
     BlobPage, BlobStore, KeyProvider, LocalKeyFile, S3BlobStore, S3Config, StorageError,
