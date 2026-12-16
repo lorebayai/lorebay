@@ -437,6 +437,10 @@ pub(crate) struct TaskResponse {
     #[serde(flatten)]
     summary: SpaceTaskSummaryResponse,
     #[schema(required = true)]
+    person_id: String,
+    /// Every checkpoint of the task, not only the outline page.
+    checkpoint_count: u64,
+    #[schema(required = true)]
     state_changed_by: Option<String>,
     #[schema(required = true)]
     state_changed_agent_id: Option<String>,
@@ -918,6 +922,8 @@ impl TryFrom<TaskRead> for TaskResponse {
         let mut summary = TaskSummary::from(task.clone());
         summary.flags = flags;
         Ok(Self::builder()
+            .person_id(task.person_id.clone())
+            .checkpoint_count(task.checkpoint_count)
             .waiting_requests(
                 read.waiting_requests
                     .into_iter()

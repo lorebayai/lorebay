@@ -184,6 +184,7 @@ pub struct Task {
     pub state: TaskState,
     pub group: Option<TaskGroup>,
     pub person: String,
+    pub person_id: String,
     pub agent_id: Option<String>,
     pub holder: Option<String>,
     pub state_reason: Option<String>,
@@ -202,6 +203,8 @@ pub struct Task {
     pub ended_at: Option<i64>,
     pub last_activity_at: i64,
     pub latest_checkpoint: Option<LatestCheckpoint>,
+    /// Every checkpoint of the task, not only the outline page read.
+    pub checkpoint_count: u64,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -331,6 +334,7 @@ impl TryFrom<(task::Model, String, Option<ParentTask>, Option<ParentTask>)> for 
             )
             .group(None)
             .person(person)
+            .person_id(task.person_id.to_string())
             .agent_id(task.agent_id.map(|id| id.to_string()))
             .holder(task.holder.map(|id| id.to_string()))
             .holder_id(task.holder.map(|id| id.to_string()))
@@ -359,6 +363,10 @@ impl TryFrom<(task::Model, String, Option<ParentTask>, Option<ParentTask>)> for 
                         headline,
                         at: wire_time(at),
                     }),
+            )
+            .checkpoint_count(
+                u64::try_from(task.checkpoint_count)
+                    .map_err(|_| DbErr::Type("Negative checkpoint count".into()))?,
             )
             .build())
     }
