@@ -6,13 +6,11 @@ transcripts for the person's verdict.
 
 ## Usage
 
-Use Python 3.12+, Playwright for Python 1.56.0, the compiled CLI and
-installed harnesses. Prepare three
-CLI homes for the owner, another person and an admin; two script-agent homes
-for the owner and other person; and three harness homes: Claude Code and
-Codex for the owner, and Codex for the other person. Authorize each once
-through the external home scripts. Only the person signs in to a model.
-The suite receives no password, reads no credential file and never logs in.
+Use Python 3.12+, Playwright 1.56.0, the compiled CLI and installed harnesses.
+Prepare three CLI homes (owner, other, admin), two script-agent homes (owner,
+other), and three harness homes (owner's Claude Code and Codex, other's Codex).
+Authorize once externally; reuse saved OAuth homes. Only the person signs in
+to a model; the suite receives no password or credential file and never logs in.
 
 Copy `example.json` outside the checkout and replace every placeholder.
 Trust the configured authority in each process; never disable verification. Run
@@ -44,9 +42,11 @@ and interactive harness sessions must use the same locks. Locks live beside
 the profiles, outside reset contents.
 
 Each attempt creates a fresh space and project, adds the other person and
-admin, and records that space in the project's instructions. It assumes no
-clean server. Each role continues by explicit session ID. Homes and remote
-work survive the run; temporary projects are removed on success, failure
+admin, and records that space in the project's instructions. Script agents
+join directly through `join_space`; each needed harness home joins in an
+isolated setup turn before scenario sessions start. Setup verifies membership
+and an empty task list. Each role continues by explicit session ID. Homes and
+remote work survive the run; temporary projects are removed on success, failure
 and interruption. Before a set of real sessions, reset each harness home
 with the checkout's plugin while keeping its authorization and model sign-in.
 After a server wipe, the external authorizer restores all ended sign-ins.
@@ -83,7 +83,7 @@ Each harness home must name its Lorebay MCP server `lorebay`.
 | `cli`, `output`, `timeout` | CLI executable, external evidence directory, seconds per turn (default 600) |
 | `scenarios`, `harnesses` | Scenario numbers 1 to 13; `claude` and/or `codex` |
 | `people.owner`, `people.other`, `people.admin` | `username`, persistent CLI `home`, shared `lock` |
-| `script_agents.owner`, `script_agents.other` | External `command` array, script-agent `home` and shared `lock` |
+| `script_agents.owner`, `script_agents.other` | Lorebay `agent` name, external `command` array, script-agent `home` and shared `lock` |
 | `homes.claude`, `homes.codex`, `homes.other` | `harness`, `person`, agent name, `command`, `environment`, installed `skill`, `lock` |
 | `environment` | Harness `HOME`, its config directory, executable `PATH` and process CA variables |
 

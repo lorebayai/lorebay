@@ -102,7 +102,8 @@ def validate_configuration(config):
     require(len({person["username"] for person in config["people"].values()}) == 3, "CLI people must differ")
     require(set(config["script_agents"]) == {"owner", "other"}, "Configure two script agents")
     for agent in config["script_agents"].values():
-        require(set(agent) == {"command", "home", "lock"} and agent["command"], "Invalid script-agent command")
+        require(set(agent) == {"agent", "command", "home", "lock"} and agent["command"], "Invalid script-agent command")
+        require(isinstance(agent["agent"], str) and agent["agent"].strip(), "Invalid script-agent name")
         agent["home"] = str(outside(agent["home"]))
     require(set(config["homes"]) == {"claude", "codex", "other"}, "Configure three harness homes")
     for name, home in config["homes"].items():

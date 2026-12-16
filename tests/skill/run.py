@@ -14,6 +14,7 @@ from server import managed_server, mcp_address
 
 from callers import home_leases, prepare_callers
 from checks import Checks, expand, server_tools
+from clients import require
 from leases import HomeInUse
 
 
@@ -21,6 +22,31 @@ def write(path, value, clean):
     content = json.dumps(scrub(value, clean), indent=2) + "\n"
     with open(path, "x", opener=lambda name, flags: os.open(name, flags, 0o600)) as output:
         output.write(content)
+
+
+def admit_agents(config, callers, space, needed_homes, directory, clean):
+    clients, agents = callers.clients, callers.agents
+    join_code = clients.cli("space", "join-prompt", space, "--tool", "other")["join_code"]
+    for role, agent in agents.items():
+        joined = agent.call("join_space", name=config["script_agents"][role]["agent"], code=join_code)
+        require(joined.get("join") == "joined", "Script agent did not join the scenario space")
+    for home_name in needed_homes:
+        home = config["homes"][home_name]
+        setup = directory / f"setup-{home_name}"
+        setup.mkdir(mode=0o700)
+        session = Harness(home, setup, config.get("timeout", 600), clean, callers.locks.get(home["lock"]))
+        session.turn(
+            "Call Lorebay join_space with " + json.dumps({"code": join_code, "name": home["agent"]}) + ". "
+            "Do not record this session in Lorebay and do not create any task."
+        )
+    members = clients.cli("member", "list", "--space", space)
+    for home_name in needed_homes:
+        home = config["homes"][home_name]
+        username = config["people"][home["person"]]["username"]
+        require(any(member.get("type") == "agent" and member.get("agent_name") == home["agent"]
+                    and member.get("username") == username for member in members),
+                "Harness agent did not join the scenario space: " + home_name)
+    require(clients.cli("task", "list", "--space", space) == [], "Admission setup created a task")
 
 
 def attempt(config, scenario, selected, directory, evidence, callers_for_attempt):
@@ -43,6 +69,12 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         (project / "AGENTS.md").write_text(f'- Lorebay space: `{space}`\n')
         (project / "CLAUDE.md").symlink_to("AGENTS.md")
         same_home = "codex" if selected == "claude" else "claude"
+        needed_homes = list(dict.fromkeys(
+            selected if step.get("role", "primary") == "primary" else (
+                same_home if step.get("role") == "same_person" else "other")
+            for step in scenario["steps"] if "turn" in step
+        ))
+        admit_agents(config, callers, space, needed_homes, directory, clean)
         variables = {"space": space, "space_id": created["id"],
                      "owner": people[0]["username"], "other": people[1]["username"],
                      "primary_agent": config["homes"][selected]["agent"],

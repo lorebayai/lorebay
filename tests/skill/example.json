@@ -67,11 +67,13 @@
   },
   "script_agents": {
     "owner": {
+      "agent": "<owner-script-agent-name>",
       "command": ["/path/to/script-agent", "script-owner"],
       "home": "/path/to/homes/script-owner",
       "lock": "/path/to/homes/.locks/script-owner.lock"
     },
     "other": {
+      "agent": "<other-script-agent-name>",
       "command": ["/path/to/script-agent", "script-other"],
       "home": "/path/to/homes/script-other",
       "lock": "/path/to/homes/.locks/script-other.lock"
