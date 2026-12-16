@@ -116,12 +116,6 @@ pub(crate) const TASK_NOT_HOLDER: ErrorCode = ErrorCode {
     title: "Not the holder",
     exit_code: 1,
 };
-pub(crate) const TASK_RESULT_CHANGED: ErrorCode = ErrorCode {
-    code: "task.result_changed",
-    status: 409,
-    title: "Result changed",
-    exit_code: 1,
-};
 pub(crate) const TASK_STATE_INVALID: ErrorCode = ErrorCode {
     code: "task.state_invalid",
     status: 409,
@@ -388,10 +382,13 @@ impl From<TaskError> for ApiProblem {
             TaskError::Filter(error) => error.into(),
             TaskError::InvalidCursor => invalid_cursor().into(),
             TaskError::InvalidPageSize(_) => invalid_limit().into(),
-            TaskError::InvalidReason => Self::invalid("reason", "invalid", error.to_string()),
             TaskError::NoChanges(error) => error.into(),
             TaskError::Text { field, error } => text_problem(field, error),
-            TaskError::ResultChanged => Self::new(TASK_RESULT_CHANGED, error.to_string()),
+            TaskError::Validation {
+                field,
+                code,
+                detail,
+            } => Self::invalid(field, code, detail),
             error => Self::internal(&error),
         }
     }
