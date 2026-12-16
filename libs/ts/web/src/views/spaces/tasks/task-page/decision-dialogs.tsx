@@ -149,7 +149,7 @@ export function CancelTaskDialog({
         onConfirm(trimmedReason);
       }}
     >
-      {error && (
+      {error && !pending && (
         <Notice role="alert" tone="danger">
           {error}
         </Notice>

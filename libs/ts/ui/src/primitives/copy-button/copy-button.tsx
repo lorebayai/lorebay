@@ -54,7 +54,7 @@ export type CopyButtonProps = CopyOptions &
         iconOnly?: false;
         hideIcon?: boolean;
       })
-    | (Omit<IconButtonProps, "children" | "icon" | "label"> & {
+    | (Omit<IconButtonProps, "children" | "icon" | "label" | "loading"> & {
         iconOnly: true;
         hideIcon?: never;
       })

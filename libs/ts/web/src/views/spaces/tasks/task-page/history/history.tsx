@@ -318,7 +318,11 @@ function ChapterStrip({
   useLayoutEffect(() => {
     const list = track.current;
     if (!list || !phone) return;
-    list.scrollTo({ left: list.clientWidth * index, behavior: "instant" });
+    const direction = getComputedStyle(list).direction === "rtl" ? -1 : 1;
+    list.scrollTo({
+      left: direction * list.clientWidth * index,
+      behavior: "instant",
+    });
     return () => {
       clearTimeout(timer.current);
     };
@@ -329,7 +333,8 @@ function ChapterStrip({
     if (!list || !scrolls) return;
     const reveal = () => {
       const current = list.children[index];
-      if (current) revealItem(list, current);
+      if (current && !list.contains(document.activeElement))
+        revealItem(list, current);
       showScrollEdges(list);
     };
     reveal();
@@ -348,6 +353,7 @@ function ChapterStrip({
           icon={ChevronLeft}
           label="Previous chapter"
           disabled={!previous}
+          focusableWhenDisabled={Boolean(page)}
           onClick={() => {
             if (previous) onSelect(previous.number);
           }}
@@ -366,7 +372,9 @@ function ChapterStrip({
             clearTimeout(timer.current);
             timer.current = setTimeout(() => {
               if (!list.clientWidth) return;
-              const next = Math.round(list.scrollLeft / list.clientWidth);
+              const next = Math.round(
+                Math.abs(list.scrollLeft) / list.clientWidth,
+              );
               const chapter = chapters[next];
               if (next !== index && chapter) onSelect(chapter.number);
             }, 100);
@@ -377,7 +385,9 @@ function ChapterStrip({
               <button
                 type="button"
                 aria-current={at === index ? "step" : undefined}
-                onClick={() => {
+                onClick={({ currentTarget }) => {
+                  if (scrolls && track.current)
+                    revealItem(track.current, currentTarget);
                   onSelect(number);
                 }}
               >

@@ -226,6 +226,7 @@ function servedChapters(
   return rows.map(([headline, when, body, steps], index) => {
     const [day = "", time = ""] = when.split(", ");
     return {
+      // The server gives a task's first checkpoint chapter number 2.
       number: index + 2,
       headline,
       when,
