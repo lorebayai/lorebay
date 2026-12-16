@@ -6,14 +6,19 @@ use axum::body::{Body, to_bytes};
 use axum::extract::FromRef;
 use axum::http::{Request, StatusCode};
 use axum::routing::get;
+use futures_util::future::BoxFuture;
 use lorebay_auth::{AuthState, NoAccounts};
 use lorebay_config::SectionsError;
-use lorebay_core::moment_fact_purge_functions;
+use lorebay_core::{
+    HostRequestKind, KindDecision, KindDecisionAsk, Refusal, RequestForm, Write,
+    moment_fact_purge_functions,
+};
 use lorebay_jobs::{Job, ProcessRole};
 use lorebay_notifications::core_types;
 use lorebay_problem::ErrorCode;
 use lorebay_server::{HostRoute, Listener, Server, ServerCommand, ServerConfig, ServerError};
 use lorebay_storage::purge_functions;
+use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -451,7 +456,12 @@ async fn duplicate_notification_type_or_problem_code_fails_startup_with_its_key(
     );
     assert!(twice.to_string().contains("ref.taken"));
     assert!(!fixture.directory.path().join("refused").exists());
+    assert_request_kind_registrations(&fixture).await;
     let router = Server::builder(fixture.config.clone())
+        .request_kinds(vec![
+            Arc::new(RequestKind("ref.taken")),
+            Arc::new(RequestKind("ref.other")),
+        ])
         .problem_codes(vec![declared("ref.taken"), declared("ref.other")])
         .build()
         .await
@@ -689,4 +699,54 @@ async fn start_refuses_users_file_without_its_account_map() {
     );
     assert!(!fixture.directory.path().join("refused").exists());
     fixture.close().await;
+}
+
+struct RequestKind(&'static str);
+
+impl HostRequestKind for RequestKind {
+    fn name(&self) -> &'static str {
+        self.0
+    }
+    fn form(&self) -> RequestForm {
+        RequestForm::Approval
+    }
+    fn decisions(&self) -> Vec<KindDecision> {
+        Vec::new()
+    }
+    fn check<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Option<Refusal>>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn effect<'a>(
+        &'a self,
+        _write: &'a mut Write<'_>,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+async fn assert_request_kind_registrations(fixture: &Fixture) {
+    for name in ["ref.taken", "approval"] {
+        let kinds: Vec<Arc<dyn HostRequestKind>> = if name == "approval" {
+            vec![Arc::new(RequestKind(name))]
+        } else {
+            vec![Arc::new(RequestKind(name)), Arc::new(RequestKind(name))]
+        };
+        let mut config = fixture.config.clone();
+        config.data_directory = fixture.directory.path().join("refused");
+        let error = Server::builder(config)
+            .request_kinds(kinds)
+            .build()
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error.downcast_ref::<ServerError>(), Some(ServerError::DuplicateRequestKind { name: actual }) if actual == name)
+        );
+        assert_eq!(error.to_string(), format!("duplicate request kind {name}"));
+        assert!(!fixture.directory.path().join("refused").exists());
+    }
 }

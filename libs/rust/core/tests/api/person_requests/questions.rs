@@ -1426,7 +1426,11 @@ pub(super) async fn answer(
         .await
 }
 
-async fn change_result(fixture: &Fixture, task: &CreatedTask, text: &str) -> anyhow::Result<()> {
+pub(super) async fn change_result(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    text: &str,
+) -> anyhow::Result<()> {
     let current = fixture.read(task).await.task.result_version;
     let changes = TaskChanges {
         title: None,

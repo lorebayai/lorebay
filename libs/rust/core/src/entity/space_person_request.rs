@@ -28,6 +28,10 @@ pub struct Model {
     pub decided_by: Option<Uuid>,
     pub decided_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub host_kind: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub host_target: Option<Json>,
     pub target_version: i64,
     pub blocking: bool,
     pub if_no_answer_at: Option<DateTimeWithTimeZone>,

@@ -488,6 +488,8 @@ fn agent_approval() -> TableCreateStatement {
 
 fn request_columns(table: &mut TableCreateStatement) {
     table
+        .col(text_null(SpacePersonRequest::HostKind))
+        .col(json_binary_null(SpacePersonRequest::HostTarget))
         .col(big_integer(SpacePersonRequest::TargetVersion).default(1))
         .check((
             "space_person_request_target_version_check",

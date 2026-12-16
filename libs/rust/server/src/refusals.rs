@@ -1,6 +1,7 @@
 use std::ptr;
 use std::sync::Arc;
 
+use lorebay_core::{CORE_REQUEST_KINDS, HostRequestKind};
 use lorebay_jobs::{Job, RunnerError, check_jobs};
 use lorebay_notifications::TypeRegistryError;
 use lorebay_problem::ErrorCode;
@@ -29,6 +30,8 @@ pub enum ServerError {
         cause: ErasureCause,
         name: String,
     },
+    #[error("duplicate request kind {name}")]
+    DuplicateRequestKind { name: String },
     #[error("duplicate host route {path}")]
     DuplicateRoute { path: String },
     #[error("host table {table} has a foreign key into OSS table {oss_table}")]
@@ -258,4 +261,16 @@ fn host_namespace_path(path: &str) -> bool {
 
 fn parameter(segment: &str) -> bool {
     segment.starts_with('{') && segment.ends_with('}')
+}
+
+pub(crate) fn check_request_kinds(kinds: &[Arc<dyn HostRequestKind>]) -> Result<(), ServerError> {
+    let mut names = CORE_REQUEST_KINDS.to_vec();
+    for kind in kinds {
+        let name = kind.name();
+        if names.contains(&name) {
+            return Err(ServerError::DuplicateRequestKind { name: name.into() });
+        }
+        names.push(name);
+    }
+    Ok(())
 }

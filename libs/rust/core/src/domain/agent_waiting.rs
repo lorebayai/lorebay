@@ -77,8 +77,13 @@ pub async fn read_agent_waiting(
                     &eligible,
                 )
                 .await?;
-                let (requests, readable, elsewhere) =
-                    waiting_requests(handle, caller, &allowed, now).await?;
+                let (requests, readable, elsewhere) = waiting_requests(
+                    (handle, &state.settings().request_kinds),
+                    caller,
+                    &allowed,
+                    now,
+                )
+                .await?;
                 if readable == 0 && elsewhere == 0 {
                     return Ok(AgentWaiting {
                         text: String::new(),
@@ -166,7 +171,7 @@ pub(super) async fn session_start_space_allowed(
 }
 
 async fn waiting_requests(
-    handle: OperationHandle<'_>,
+    (handle, kinds): (OperationHandle<'_>, &crate::RequestKinds),
     caller: &Caller,
     allowed: &[Uuid],
     now: DateTime<Utc>,
@@ -200,8 +205,13 @@ async fn waiting_requests(
         )
         .await?;
     let (readable, _) = repository.head(&inside).await?;
-    let requests =
-        project_requests_at(handle, caller, &rows, (RequestProjectionMode::Summary, now)).await?;
+    let requests = project_requests_at(
+        (handle, kinds),
+        caller,
+        &rows,
+        (RequestProjectionMode::Summary, now),
+    )
+    .await?;
     Ok((requests, readable, elsewhere))
 }
 

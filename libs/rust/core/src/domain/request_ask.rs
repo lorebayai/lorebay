@@ -29,8 +29,8 @@ use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, RequestWordClass, ServerWordPlace, ServerWordsInput, TextSanitizer, Write,
-    WriteOperation,
+    CallTarget, Caller, HostTarget, RequestForm, RequestWordClass, ServerWordPlace,
+    ServerWordsInput, TextSanitizer, Write, WriteOperation,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
@@ -102,6 +102,88 @@ pub struct AskedRequest {
     pub request: PersonRequest,
     pub say: Option<String>,
     pub removed: Vec<String>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AskHostRequest {
+    pub kind: String,
+    pub space: String,
+    pub to: String,
+    #[builder(default = None)]
+    pub target: Option<HostTarget>,
+    pub words: HostRequestWords,
+    #[builder(default = None)]
+    pub task_id: Option<Secret<String>>,
+    #[builder(default = None)]
+    pub blocking: Option<bool>,
+}
+
+#[derive(Clone, Debug)]
+pub enum HostRequestWords {
+    Approval {
+        action: String,
+        values: Vec<ApprovalValue>,
+        meanwhile: Option<String>,
+    },
+    Question {
+        question: String,
+        options: Vec<AskQuestionOption>,
+        why: Option<String>,
+        meanwhile: Option<String>,
+        if_no_answer: Option<IfNoAnswer>,
+    },
+}
+
+/// Opens a registered host kind inside the host's write transaction.
+pub async fn ask_request(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    input: AskHostRequest,
+) -> Result<AskedRequest, PersonRequestError> {
+    let kind = write
+        .state()
+        .settings()
+        .request_kinds
+        .get(&input.kind)
+        .ok_or_else(|| invalid("kind", "This request kind isn't registered."))?
+        .clone();
+    let operation = match (kind.form(), &input.words) {
+        (RequestForm::Question, HostRequestWords::Question { .. }) => WriteOperation::AskQuestion,
+        (RequestForm::Approval, HostRequestWords::Approval { .. }) => WriteOperation::AskApproval,
+        _ => {
+            return Err(invalid(
+                "kind",
+                "The words must match the request kind's form.",
+            ));
+        }
+    };
+    write
+        .begin_operation(caller, operation, CallTarget::Space(&input.space))
+        .await??;
+    let (mut row, task) = opening(
+        write,
+        caller,
+        &input.space,
+        (&input.to, input.task_id.as_ref()),
+        kind.form().as_str(),
+    )
+    .await?;
+    let cleaner = prepare_host_words(&mut row, input.words)?;
+    let blocking = input.blocking.unwrap_or_else(|| kind.blocking());
+    row.blocking = blocking
+        && task
+            .as_ref()
+            .is_none_or(|task| is_task_holding_caller(caller, task));
+    // Host targets have no Core version and use version 1 even when linked to a task.
+    row.target_version = 1;
+    row.host_kind = Some(input.kind);
+    row.host_target = input
+        .target
+        .map(serde_json::to_value)
+        .transpose()
+        .map_err(anyhow::Error::from)?;
+    persist_ask(write, caller, (row, task), operation, cleaner).await
 }
 
 pub async fn ask_question(
@@ -410,6 +492,8 @@ fn new_request(
         resolution_option_id: None,
         resolution_text: None,
         picked_up_at: None,
+        host_kind: None,
+        host_target: None,
     })
 }
 
@@ -440,7 +524,7 @@ async fn persist_ask(
     let say = waiting_words(write, caller, &row, RequestWordClass::Urgent).await?;
     let request = person_request_result(
         caller,
-        write.handle(),
+        (write.handle(), &write.state().settings().request_kinds),
         &row.space_id.to_string(),
         super::key::ItemRef::Id(&row.id.to_string()),
     )
@@ -554,4 +638,45 @@ fn prepare_approval(
     row.meanwhile = input.meanwhile;
     row.values = Some(serde_json::to_value(input.values).map_err(anyhow::Error::from)?);
     Ok(cleaner)
+}
+
+fn prepare_host_words(
+    row: &mut space_person_request::Model,
+    words: HostRequestWords,
+) -> Result<TextSanitizer, PersonRequestError> {
+    match words {
+        HostRequestWords::Question {
+            question,
+            options,
+            why,
+            meanwhile,
+            if_no_answer,
+        } => prepare_question(
+            row,
+            AskQuestion {
+                to: String::new(),
+                question,
+                options,
+                why,
+                meanwhile,
+                if_no_answer,
+                task_id: None,
+                wait: false,
+            },
+        ),
+        HostRequestWords::Approval {
+            action,
+            values,
+            meanwhile,
+        } => prepare_approval(
+            row,
+            AskApproval {
+                to: String::new(),
+                action,
+                values,
+                meanwhile,
+                task_id: None,
+            },
+        ),
+    }
 }

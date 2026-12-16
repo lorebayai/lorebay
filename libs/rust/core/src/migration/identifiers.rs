@@ -96,6 +96,8 @@ pub(super) enum SpacePersonRequest {
     DecidedDevice,
     DecisionId,
     FromTaskId,
+    HostKind,
+    HostTarget,
     Id,
     IfNoAnswerAt,
     IfNoAnswerText,

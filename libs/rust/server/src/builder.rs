@@ -18,8 +18,9 @@ use lorebay_auth::{
 use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventWake, EventWakeJob,
-    FileStreams, LibraryState, default_entitlements, file_location_owners, file_purge_functions,
-    log_jobs, moment_fact_purge_functions, register_positions,
+    FileStreams, HostRequestKind, LibraryState, RequestKinds, default_entitlements,
+    file_location_owners, file_purge_functions, log_jobs, moment_fact_purge_functions,
+    register_positions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
@@ -57,7 +58,9 @@ use crate::jobs::oss_jobs;
 use crate::library::{library_settings, library_state};
 use crate::listeners::Listeners;
 use crate::openapi;
-use crate::refusals::{check_problem_codes, check_public_routes, check_routes, check_server_jobs};
+use crate::refusals::{
+    check_problem_codes, check_public_routes, check_request_kinds, check_routes, check_server_jobs,
+};
 use crate::release_gates::released;
 use crate::router::Routers;
 use crate::{
@@ -85,6 +88,7 @@ pub struct ServerBuilder {
     migrations: HostMigrations,
     notification_types: Vec<NotificationType>,
     problem_codes: Vec<ErrorCode>,
+    request_kinds: Vec<Arc<dyn HostRequestKind>>,
     purge_functions: Vec<Arc<dyn PurgeFunction>>,
     routes: Vec<HostRoute>,
     openapi: Option<OpenApi>,
@@ -137,6 +141,7 @@ impl Server {
             migrations: HostMigrations::default(),
             notification_types: Vec::new(),
             problem_codes: Vec::new(),
+            request_kinds: Vec::new(),
             purge_functions: Vec::new(),
             routes: Vec::new(),
             openapi: None,
@@ -187,6 +192,12 @@ impl ServerBuilder {
     /// Bypasses process argument parsing in `run` with the host's parsed command.
     pub fn command(mut self, command: ServerCommand) -> Self {
         self.command = Some(command);
+        self
+    }
+
+    /// Registers host kinds; duplicate names refuse startup.
+    pub fn request_kinds(mut self, kinds: Vec<Arc<dyn HostRequestKind>>) -> Self {
+        self.request_kinds = kinds;
         self
     }
 
@@ -370,6 +381,7 @@ impl ServerBuilder {
         openapi::check_openapi(&self.routes, self.openapi.as_ref())?;
         check_public_routes(&self.routes, &resolve_bases(&self.config.bases)?)?;
         check_problem_codes(&self.problem_codes)?;
+        check_request_kinds(&self.request_kinds)?;
         let listeners = Listeners::bind(&self.config).await?;
         let mut interrupt = signal(SignalKind::interrupt()).context("cannot watch SIGINT")?;
         let mut terminate = signal(SignalKind::terminate()).context("cannot watch SIGTERM")?;
@@ -416,21 +428,20 @@ impl ServerBuilder {
         let bases = resolve_bases(&self.config.bases)?;
         check_public_routes(&self.routes, &bases)?;
         check_problem_codes(&self.problem_codes)?;
+        check_request_kinds(&self.request_kinds)?;
         self.build_initial_jobs()?;
         let types = TypeRegistry::new([core_types(), take(&mut self.notification_types)].concat())
             .map_err(ServerError::NotificationType)?;
-        let erasure = ErasureRegistry::new(
-            [
-                purge_functions(),
-                account_purge_functions(),
-                file_purge_functions(),
-                moment_fact_purge_functions(),
-                take(&mut self.purge_functions),
-            ]
-            .concat(),
-            file_location_owners(),
-        )
-        .map_err(purge_failure)?;
+        let purges = [
+            purge_functions(),
+            account_purge_functions(),
+            file_purge_functions(),
+            moment_fact_purge_functions(),
+            take(&mut self.purge_functions),
+        ]
+        .concat();
+        let erasure =
+            ErasureRegistry::new(purges, file_location_owners()).map_err(purge_failure)?;
         self.parts.insert(Arc::new(types));
         self.parts.insert(erasure);
         self.parts.insert(take(&mut self.mcp_tools));
@@ -727,6 +738,7 @@ impl ServerBuilder {
         self.parts.insert(token_verifier(&self.parts)?);
         let bases = self.parts.get::<Bases>().context("missing Bases")?;
         let mut settings = library_settings(&bases, &self.mcp_server_name);
+        settings.request_kinds = RequestKinds::from(self.request_kinds.clone());
         settings.server_words = self
             .parts
             .get::<lorebay_core::ServerWords>()

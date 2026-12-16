@@ -14,7 +14,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::member::{readable_spaces_subquery, reader_active_spaces};
-use super::request_hold::expired_holds;
+use super::request_hold::effective_request_status;
 use crate::domain::id::decode_task_id;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::domain::{GroupPosition, GroupQuery, TaskGroup};
@@ -552,12 +552,13 @@ fn waiting_order(
             Expr::col((request::Entity, request::Column::FromTaskId)).equals((Entity, Column::Id)),
         )
         .and_where(request::Column::Kind.is_in(["question", "approval"]))
-        .and_where(request::Column::Status.eq("pending"))
-        .and_where(request::Column::Blocking.eq(true))
         .and_where(
-            request::Column::Id
-                .not_in_subquery(expired_holds(stored_time(now)?.with_timezone(&chrono::Utc))),
+            Expr::expr(effective_request_status(
+                stored_time(now)?.with_timezone(&chrono::Utc),
+            ))
+            .eq("pending"),
         )
+        .and_where(request::Column::Blocking.eq(true))
         .and_where(request::Column::WaitsOn.eq(reader))
         .take();
     let mine: Expr = CaseStatement::new()

@@ -1,4 +1,5 @@
 use std::env;
+use std::mem::take;
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -482,6 +483,7 @@ async fn initialize_tenant(fixture: &Fixture) {
 
 #[derive(Default)]
 pub struct Gates {
+    pub request_kinds: lorebay_core::RequestKinds,
     pub empty_commit_delay: Option<Duration>,
     pub begin_started: Option<Arc<Notify>>,
     pub begin_finished: Option<Arc<Notify>>,
@@ -1032,6 +1034,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
 }
 
 fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
+    let request_kinds = take(&mut gates.request_kinds);
     let caller_policy = gates
         .caller_policy
         .take()
@@ -1052,6 +1055,7 @@ fn state(database: DatabaseConnection, mut gates: Gates) -> LibraryState {
         .build();
     LibraryState::new(
         LibrarySettings::builder()
+            .request_kinds(request_kinds)
             .web_base("http://localhost")
             .public_url("http://localhost".to_owned())
             .mcp_path("/mcp".to_owned())

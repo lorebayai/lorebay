@@ -117,7 +117,7 @@ const request = z.object({
   target: z
     .object({
       kind: z.string(),
-      key: z.string(),
+      key: z.string().nullable(),
       path: z.string().default(""),
       title: z.string(),
     })

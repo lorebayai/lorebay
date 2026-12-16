@@ -343,7 +343,7 @@ async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(submitted.len(), 1);
     let parent = &submitted[0];
     let entry = &parent.person_request.details.proposals[0].target;
-    assert_eq!(entry.key, "K-1");
+    assert_eq!(entry.key.as_deref(), Some("K-1"));
     assert!(entry.version.is_none());
     let lookup = KnowledgeTarget::new(None, Some(entry.id.clone()))?;
     assert_proposed_visibility(fixture, &lookup).await?;
@@ -426,7 +426,7 @@ async fn resolve_batch_and_check_isolation(
         other.id,
         parent.person_request.details.proposals[1].target.id
     );
-    assert_eq!(other.key, "K-2");
+    assert_eq!(other.key.as_deref(), Some("K-2"));
     assert_eq!(other.version, Some(1));
     let new_parent = proposal(fixture, &fixture.agent, "Third").await?;
     assert_ne!(
@@ -494,8 +494,9 @@ async fn failed_batch_is_atomic(fixture: &Fixture) -> anyhow::Result<()> {
             .details
             .target
             .unwrap()
-            .key,
-        "K-7"
+            .key
+            .as_deref(),
+        Some("K-7")
     );
     Ok(())
 }

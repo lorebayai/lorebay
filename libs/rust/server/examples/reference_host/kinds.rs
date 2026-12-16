@@ -1,0 +1,44 @@
+use futures_util::future::BoxFuture;
+use lorebay_core::{
+    HostRequestKind, KindDecision, KindDecisionAsk, KindOperation, Refusal, RequestForm, Write,
+};
+use sea_orm::DatabaseTransaction;
+
+pub struct VendorCheck;
+
+impl HostRequestKind for VendorCheck {
+    fn name(&self) -> &'static str {
+        "ref.vendor_check"
+    }
+    fn form(&self) -> RequestForm {
+        RequestForm::Approval
+    }
+    fn decisions(&self) -> Vec<KindDecision> {
+        vec![
+            KindDecision {
+                operation: KindOperation::Approve,
+                label: "Approve".into(),
+                required_parts: Vec::new(),
+            },
+            KindDecision {
+                operation: KindOperation::Decline,
+                label: "Decline".into(),
+                required_parts: Vec::new(),
+            },
+        ]
+    }
+    fn check<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Option<Refusal>>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn effect<'a>(
+        &'a self,
+        _write: &'a mut Write<'_>,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}

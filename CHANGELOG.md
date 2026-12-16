@@ -8,6 +8,17 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- **Library:** Hosts register request kinds with `ServerBuilder::request_kinds`
+  and ask them in a space with `ask_request`. Decisions enforce the registered
+  required parts and run the host's check and effect in the decision
+  transaction, including held Question picks at settlement. A refusing check
+  leaves the request open; repeated decisions return the first resolution
+  without repeating effects. Reads use the registered labels and host targets.
+  Startup refuses duplicate kinds.
+- **Breaking (Library, Web API, OpenAPI):** Request target `key` is nullable;
+  host targets have no Core key and use version 1.
+- **Breaking (schema):** Requests add nullable `host_kind` and `host_target`.
+  Recreate development databases.
 - `lorebay request answer <request> "<answer>"` and `--option <id>` answer
   Questions by space key or namespace UUID, bind the version read and print
   human or `--json` receipts.

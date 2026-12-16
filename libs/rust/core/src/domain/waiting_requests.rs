@@ -175,6 +175,7 @@ pub async fn list_waiting_requests(
                 handle,
                 caller,
                 WaitingRead {
+                    kinds: &state.settings().request_kinds,
                     options: &options,
                     filters: &filters,
                     after: after.as_ref(),
@@ -190,6 +191,7 @@ pub async fn list_waiting_requests(
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct WaitingRead<'a> {
+    kinds: &'a crate::RequestKinds,
     options: &'a PageOptions,
     filters: &'a WaitingRequestFilters,
     after: Option<&'a WaitingAfter>,
@@ -227,7 +229,7 @@ async fn waiting_page(
     let more = rows.len() > read.options.page_size as usize;
     rows.truncate(read.options.page_size as usize);
     let items = project_requests_at(
-        handle,
+        (handle, read.kinds),
         caller,
         &rows,
         (RequestProjectionMode::Summary, db_now),
@@ -318,7 +320,7 @@ async fn waiting_summary(
 }
 
 async fn resolved_items(
-    handle: OperationHandle<'_>,
+    (handle, kinds): (OperationHandle<'_>, &crate::RequestKinds),
     caller: &Caller,
     rows: &[space_person_request::Model],
     now: DateTime<Utc>,
@@ -336,31 +338,38 @@ async fn resolved_items(
         })
         .collect::<Result<_, _>>()?;
     let names = people_names(handle.transaction(), &caller.tenant_id, &decider_ids).await?;
-    project_requests_at(handle, caller, rows, (RequestProjectionMode::Summary, now))
-        .await?
-        .into_iter()
-        .zip(rows)
-        .map(|(request, row)| {
-            if let Some(resolution) = &request.resolution {
-                return Ok(ResolvedWaitingRequest {
-                    decided_by: resolution.by.name.clone(),
-                    decided_at: resolution.resolved_at.0.timestamp_millis(),
-                    request,
-                });
-            }
-            let decided_by = row
-                .decided_by
-                .and_then(|id| names.get(&id.to_string()).cloned())
-                .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?;
-            Ok(ResolvedWaitingRequest {
+    project_requests_at(
+        (handle, kinds),
+        caller,
+        rows,
+        (RequestProjectionMode::Summary, now),
+    )
+    .await?
+    .into_iter()
+    .zip(rows)
+    .map(|(request, row)| {
+        if let Some(resolution) = &request.resolution {
+            return Ok(ResolvedWaitingRequest {
+                decided_by: resolution.by.name.clone(),
+                decided_at: resolution.resolved_at.0.timestamp_millis(),
                 request,
-                decided_by,
-                decided_at: wire_time(row.decided_at.ok_or_else(|| {
+            });
+        }
+        let decided_by = row
+            .decided_by
+            .and_then(|id| names.get(&id.to_string()).cloned())
+            .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?;
+        Ok(ResolvedWaitingRequest {
+            request,
+            decided_by,
+            decided_at: wire_time(
+                row.decided_at.ok_or_else(|| {
                     DbErr::Type("Resolved request has no decision time".to_owned())
-                })?),
-            })
+                })?,
+            ),
         })
-        .collect()
+    })
+    .collect()
 }
 
 fn local_day_start_millis(now: i64, time_zone: Option<&str>) -> Result<i64, PersonRequestError> {
@@ -401,7 +410,7 @@ async fn waiting_bands(
         )
         .await?;
     let also_decide = project_requests_at(
-        handle,
+        (handle, read.kinds),
         caller,
         &also_rows,
         (RequestProjectionMode::Summary, repository.now),
@@ -415,7 +424,8 @@ async fn waiting_bands(
     let resolved_rows = repository
         .resolved(selection, cutoff, (total == 0).then_some(5))
         .await?;
-    let resolved = resolved_items(handle, caller, &resolved_rows, repository.now).await?;
+    let resolved =
+        resolved_items((handle, read.kinds), caller, &resolved_rows, repository.now).await?;
     Ok((Some(also_decide), Some(resolved)))
 }
 

@@ -1,5 +1,6 @@
 use lorebay_http::ApiTime;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::sea_query::{Alias, Expr, Query};
@@ -26,7 +27,9 @@ use crate::events::{
 use crate::operation::object_refs;
 use crate::repository::{PersonRequestRepository, RequestHoldRepository, TaskRepository};
 use crate::{
-    ActorChannel, CallTarget, Caller, LibraryState, Refs, TextSanitizer, Write, WriteOperation,
+    ActorChannel, CallTarget, Caller, CallerError, HostRequestKind, HostTarget, KindDecider,
+    KindDecisionAsk, KindOperation, LibraryState, Refs, Refusal, TextSanitizer, Write,
+    WriteOperation,
 };
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -234,8 +237,12 @@ pub(super) async fn settle_or_take_back(
         return Ok(Some(hold));
     }
     if hold.deadline_at <= now {
-        settle_hold(write, row, &hold, now).await?;
-        hold.state = "settled".into();
+        hold.state = if settle_hold(write, row, &hold, now).await? {
+            "settled"
+        } else {
+            "taken_back"
+        }
+        .into();
     } else if matches!(action, HoldAction::TakeBack) {
         hold.state = "taken_back".into();
     }
@@ -316,7 +323,7 @@ pub(super) async fn withdraw_task_requests(
     let mut rows = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .pending_task(task.id, i64::MAX)
+        .pending_task(task.id, i64::MAX, true)
         .await?;
     let now = database_now(write.transaction()).await?;
     for row in &mut rows {
@@ -361,7 +368,7 @@ pub(super) async fn stale_task_requests(
     let rows = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .pending_task(task.id, task.result_version)
+        .pending_task(task.id, task.result_version, false)
         .await?;
     for mut row in rows {
         settle_or_take_back(write, &mut row, now, HoldAction::TakeBack).await?;
@@ -476,6 +483,7 @@ async fn decide(
     let hold = settle_or_take_back(write, &mut row, now, action).await?;
     let repeated = check_state(write, caller, &row, operation, &input).await?;
     if !repeated {
+        validate_host_parts(write, &row, operation, &input)?;
         check_version(write, &row, input.version).await?;
         act(write, caller, &mut row, (operation, now), (input, hold)).await?;
     } else {
@@ -483,7 +491,7 @@ async fn decide(
     }
     let request = person_request_result(
         caller,
-        write.handle(),
+        (write.handle(), &write.state().settings().request_kinds),
         &row.space_id.to_string(),
         ItemRef::Id(&row.id.to_string()),
     )
@@ -761,7 +769,27 @@ async fn act(
     if input.hold == Some(true) {
         return hold_pick(write, caller, row, input.option.as_deref(), now).await;
     }
-    if let Some(mut hold) = hold {
+    resolve_immediate(write, caller, row, (operation, now), (input, hold)).await
+}
+
+async fn resolve_immediate(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &mut space_person_request::Model,
+    (operation, now): (WriteOperation, DateTime<Utc>),
+    (input, hold): (RequestAnswer, Option<space_request_hold::Model>),
+) -> Result<(), PersonRequestError> {
+    let decider = KindDecider {
+        tenant_id: require_stored_id(&caller.tenant_id)?,
+        person_id: require_stored_id(caller.person_id())?,
+        channel: caller.channel.unwrap_or(ActorChannel::Cli),
+    };
+    if let Some(refusal) = host_check(write, row, &decider, (operation, &input)).await? {
+        return Err(CallerError::Refused(refusal).into());
+    }
+    if let Some(mut hold) = hold
+        && hold.state == "held"
+    {
         hold.state = "beaten".into();
         hold.beaten_by = stored_id(caller.person_id());
         hold.beaten_channel = Some(channel(caller).into());
@@ -783,9 +811,10 @@ async fn act(
     row.decision_id = Some(Uuid::now_v7());
     row.resolution_decision = Some(decision_operation(operation).into());
     row.resolution_option_id = input.option.as_deref().and_then(stored_id);
-    row.resolution_text = input.text;
+    row.resolution_text = input.text.clone();
     row.open_task_id = None;
     save_request(write.transaction(), row).await?;
+    host_effect(write, row, &decider, (operation, &input)).await?;
     if row.blocking
         && let Some(task_id) = row.from_task_id
     {
@@ -852,7 +881,23 @@ async fn settle_hold(
     row: &mut space_person_request::Model,
     hold: &space_request_hold::Model,
     _now: DateTime<Utc>,
-) -> Result<(), PersonRequestError> {
+) -> Result<bool, PersonRequestError> {
+    let decider = KindDecider {
+        tenant_id: hold.tenant_id,
+        person_id: hold.holder_person_id,
+        channel: ActorChannel::Web,
+    };
+    let input = RequestAnswer {
+        option: Some(hold.option_id.to_string()),
+        ..RequestAnswer::default()
+    };
+    let decision = (WriteOperation::AnswerRequest, &input);
+    if row.host_kind.is_some()
+        && (host_kind(write, row).is_err()
+            || host_check(write, row, &decider, decision).await?.is_some())
+    {
+        return Ok(false);
+    }
     row.status = "resolved".into();
     row.decided_by = Some(hold.holder_person_id);
     row.decided_at = Some(hold.deadline_at);
@@ -862,6 +907,7 @@ async fn settle_hold(
     row.resolution_option_id = Some(hold.option_id);
     row.open_task_id = None;
     save_request(write.transaction(), row).await?;
+    host_effect(write, row, &decider, decision).await?;
     if row.blocking
         && let Some(task_id) = row.from_task_id
     {
@@ -892,7 +938,7 @@ async fn settle_hold(
         hold.deadline_at.with_timezone(&Utc),
         (refs, metadata),
     );
-    Ok(())
+    Ok(true)
 }
 
 async fn save_request(
@@ -960,4 +1006,130 @@ async fn request_task(
     } else {
         None
     })
+}
+
+fn kind_operation(operation: WriteOperation) -> KindOperation {
+    match operation {
+        WriteOperation::AnswerRequest => KindOperation::Answer,
+        WriteOperation::ApproveRequest => KindOperation::Approve,
+        _ => KindOperation::Decline,
+    }
+}
+
+fn host_kind(
+    write: &Write<'_>,
+    row: &space_person_request::Model,
+) -> Result<Option<Arc<dyn HostRequestKind>>, PersonRequestError> {
+    row.host_kind
+        .as_deref()
+        .map(|name| {
+            write
+                .state()
+                .settings()
+                .request_kinds
+                .get(name)
+                .cloned()
+                .ok_or_else(|| invalid("kind", "This request's kind isn't served by this server."))
+        })
+        .transpose()
+}
+
+fn validate_host_parts(
+    write: &Write<'_>,
+    row: &space_person_request::Model,
+    operation: WriteOperation,
+    input: &RequestAnswer,
+) -> Result<(), PersonRequestError> {
+    if input.undo == Some(true) {
+        return Ok(());
+    }
+    let Some(kind) = host_kind(write, row)? else {
+        return Ok(());
+    };
+    let decision = kind
+        .decisions()
+        .into_iter()
+        .find(|decision| decision.operation == kind_operation(operation))
+        .ok_or_else(|| invalid("request", "This kind doesn't declare that decision."))?;
+    for group in decision.required_parts {
+        if !group.one_of.iter().any(|part| match part.as_str() {
+            "option" => input.option.is_some(),
+            "text" | "reason" => input.text.is_some(),
+            "version" => input.version.is_some(),
+            _ => false,
+        }) {
+            let field = match group.one_of.first().map(String::as_str) {
+                Some("option") => "option",
+                Some("text") => "text",
+                Some("reason") => "reason",
+                Some("version") => "version",
+                _ => "request",
+            };
+            return Err(invalid(
+                field,
+                &format!("Provide {}.", group.one_of.join(" or ")),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn host_ask<'a>(
+    row: &space_person_request::Model,
+    decider: &'a KindDecider,
+    (operation, input): (WriteOperation, &'a RequestAnswer),
+    target: Option<&'a HostTarget>,
+) -> KindDecisionAsk<'a> {
+    KindDecisionAsk {
+        request_id: row.id,
+        operation: kind_operation(operation),
+        decider,
+        target,
+        option: input.option.as_deref(),
+        text: input.text.as_deref(),
+    }
+}
+
+async fn host_check(
+    write: &Write<'_>,
+    row: &space_person_request::Model,
+    decider: &KindDecider,
+    decision: (WriteOperation, &RequestAnswer),
+) -> Result<Option<Refusal>, PersonRequestError> {
+    let Some(kind) = host_kind(write, row)? else {
+        return Ok(None);
+    };
+    let target = host_target(row)?;
+    Ok(kind
+        .check(
+            write.transaction(),
+            &host_ask(row, decider, decision, target.as_ref()),
+        )
+        .await?)
+}
+
+async fn host_effect(
+    write: &mut Write<'_>,
+    row: &space_person_request::Model,
+    decider: &KindDecider,
+    decision: (WriteOperation, &RequestAnswer),
+) -> Result<(), PersonRequestError> {
+    let Some(kind) = host_kind(write, row)? else {
+        return Ok(());
+    };
+    let target = host_target(row)?;
+    Ok(kind
+        .effect(write, &host_ask(row, decider, decision, target.as_ref()))
+        .await?)
+}
+
+fn host_target(
+    row: &space_person_request::Model,
+) -> Result<Option<HostTarget>, PersonRequestError> {
+    Ok(row
+        .host_target
+        .clone()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(anyhow::Error::from)?)
 }

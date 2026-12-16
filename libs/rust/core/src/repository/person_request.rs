@@ -63,13 +63,21 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
-    pub async fn pending_task(&self, task: Uuid, version: i64) -> Result<Vec<Model>, DbErr> {
+    pub async fn pending_task(
+        &self,
+        task: Uuid,
+        version: i64,
+        include_host_kinds: bool,
+    ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::FromTaskId.eq(task))
             .filter(Column::Kind.is_in(["question", "approval"]))
             .filter(Column::Status.eq("pending"))
             .filter(Column::TargetVersion.lt(version))
             .order_by_asc(Column::Id);
+        if !include_host_kinds {
+            query = query.filter(Column::HostKind.is_null());
+        }
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock(LockType::NoKeyUpdate);
         }

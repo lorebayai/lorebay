@@ -161,8 +161,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     ) -> Select<Entity> {
         let query = self
             .selected(selection)
-            .filter(Column::Status.eq("pending"))
-            .filter(Column::Id.not_in_subquery(expired_holds(self.now)));
+            .filter(Expr::expr(effective_request_status(self.now)).eq("pending"));
         match view {
             WaitingRequestView::AlsoDecide => query
                 .filter(Column::Kind.eq("knowledge"))
@@ -179,8 +178,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     pub async fn counts(&self) -> Result<BTreeMap<Uuid, u64>, DbErr> {
         Ok(self
             .accessible()
-            .filter(Column::Status.eq("pending"))
-            .filter(Column::Id.not_in_subquery(expired_holds(self.now)))
+            .filter(Expr::expr(effective_request_status(self.now)).eq("pending"))
             .filter(self.waiting())
             .select_only()
             .column(Column::SpaceId)

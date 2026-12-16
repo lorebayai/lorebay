@@ -32,8 +32,8 @@ use crate::repository::{
     PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TextSanitizer, Write,
-    WriteOperation,
+    CallTarget, Caller, LibraryState, OperationHandle, RequestKinds, TargetKind, TextSanitizer,
+    Write, WriteOperation,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -137,7 +137,13 @@ pub async fn read_person_request(
             CallTarget::Space(space),
             async |handle| {
                 let item = ItemRef::parse(KeyKind::Request, key);
-                let (request, _) = request_in_space(handle, caller, space, item).await?;
+                let (request, _) = request_in_space(
+                    (handle, &state.settings().request_kinds),
+                    caller,
+                    space,
+                    item,
+                )
+                .await?;
                 Ok(request)
             },
         )
@@ -155,7 +161,14 @@ pub async fn read_person_request_by_id(
             caller,
             "get_request",
             CallTarget::Object(TargetKind::Request, request_id),
-            async |handle| read_request_in_tenant(handle, caller, request_id).await,
+            async |handle| {
+                read_request_in_tenant(
+                    (handle, &state.settings().request_kinds),
+                    caller,
+                    request_id,
+                )
+                .await
+            },
         )
         .await
 }
@@ -187,12 +200,21 @@ pub async fn read_person_request_after_withdrawal(
                         &row,
                     )
                     .await?;
-                    return person_request_result(caller, handle, &space, ItemRef::Id(request_id))
-                        .await;
+                    return person_request_result(
+                        caller,
+                        (handle, &state.settings().request_kinds),
+                        &space,
+                        ItemRef::Id(request_id),
+                    )
+                    .await;
                 }
-                read_request_in_tenant(handle, caller, request_id)
-                    .await
-                    .map(|(request, _)| request)
+                read_request_in_tenant(
+                    (handle, &state.settings().request_kinds),
+                    caller,
+                    request_id,
+                )
+                .await
+                .map(|(request, _)| request)
             },
         )
         .await
@@ -217,7 +239,12 @@ pub async fn read_person_request_by_proposal_id(
                     .by_id(proposal_id)
                     .await?
                     .ok_or(PersonRequestError::NotFound)?;
-                read_request_in_tenant(handle, caller, &child.request_id.to_string()).await
+                read_request_in_tenant(
+                    (handle, &state.settings().request_kinds),
+                    caller,
+                    &child.request_id.to_string(),
+                )
+                .await
             },
         )
         .await
@@ -290,7 +317,7 @@ pub async fn read_submitted_person_requests(
 }
 
 async fn read_request_in_tenant(
-    handle: OperationHandle<'_>,
+    (handle, kinds): (OperationHandle<'_>, &RequestKinds),
     caller: &Caller,
     request_id: &str,
 ) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
@@ -304,9 +331,14 @@ async fn read_request_in_tenant(
         .space_of(&caller.tenant_id, request_id)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    request_in_space(handle, caller, &space.to_string(), ItemRef::Id(request_id))
-        .await
-        .map_err(unknown_request)
+    request_in_space(
+        (handle, kinds),
+        caller,
+        &space.to_string(),
+        ItemRef::Id(request_id),
+    )
+    .await
+    .map_err(unknown_request)
 }
 
 pub async fn submit_person_requests(
@@ -445,29 +477,32 @@ async fn project_submissions(
         .collect::<Vec<_>>();
     let names =
         super::people::people_names(handle.transaction(), &caller.tenant_id, &deciders).await?;
-    Ok(
-        project_requests(handle, caller, rows, RequestProjectionMode::Full)
-            .await?
-            .into_iter()
-            .zip(rows)
-            .zip(selected)
-            .map(|((details, row), proposal_ids)| SubmittedPersonRequest {
-                say: None,
-                person_request: PersonRequest {
-                    details,
-                    from_task_id: task.map(|task| encode_task_id(task.random_id).into()),
-                    from_task_key: task.map(|task| format_key(KeyKind::Task, task.number)),
-                    decided_by: row
-                        .decided_by
-                        .and_then(|id| names.get(&id.to_string()).cloned()),
-                    decided_at: row.decided_at.map(wire_time),
-                },
-                removed: Vec::new(),
-                proposal_ids,
-                task_title: task.map(|task| task.title.clone()),
-            })
-            .collect(),
+    Ok(project_requests(
+        (handle, &RequestKinds::default()),
+        caller,
+        rows,
+        RequestProjectionMode::Full,
     )
+    .await?
+    .into_iter()
+    .zip(rows)
+    .zip(selected)
+    .map(|((details, row), proposal_ids)| SubmittedPersonRequest {
+        say: None,
+        person_request: PersonRequest {
+            details,
+            from_task_id: task.map(|task| encode_task_id(task.random_id).into()),
+            from_task_key: task.map(|task| format_key(KeyKind::Task, task.number)),
+            decided_by: row
+                .decided_by
+                .and_then(|id| names.get(&id.to_string()).cloned()),
+            decided_at: row.decided_at.map(wire_time),
+        },
+        removed: Vec::new(),
+        proposal_ids,
+        task_title: task.map(|task| task.title.clone()),
+    })
+    .collect())
 }
 
 async fn submission_parents(
@@ -553,7 +588,7 @@ async fn prepare_batch(
 
 pub(super) async fn person_request_result(
     caller: &Caller,
-    handle: OperationHandle<'_>,
+    (handle, kinds): (OperationHandle<'_>, &RequestKinds),
     space: &str,
     item: ItemRef<'_>,
 ) -> Result<PersonRequest, PersonRequestError> {
@@ -563,10 +598,15 @@ pub(super) async fn person_request_result(
         .read(space, item)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    let details = project_requests(handle, caller, from_ref(&row), RequestProjectionMode::Full)
-        .await?
-        .pop()
-        .ok_or(PersonRequestError::NotFound)?;
+    let details = project_requests(
+        (handle, kinds),
+        caller,
+        from_ref(&row),
+        RequestProjectionMode::Full,
+    )
+    .await?
+    .pop()
+    .ok_or(PersonRequestError::NotFound)?;
     let task = if let Some(task) = row.from_task_id {
         TaskRepository::builder()
             .connection(handle.transaction())
@@ -669,6 +709,8 @@ fn new_parent(
         resolution_option_id: None,
         resolution_text: None,
         picked_up_at: None,
+        host_kind: None,
+        host_target: None,
         cause: None,
         reason: None,
         decided_by: None,
@@ -800,7 +842,7 @@ fn call_target(source: PersonRequestSource<'_>) -> CallTarget<'_> {
 }
 
 async fn request_in_space(
-    handle: OperationHandle<'_>,
+    (handle, kinds): (OperationHandle<'_>, &RequestKinds),
     caller: &Caller,
     space: &str,
     item: ItemRef<'_>,
@@ -823,7 +865,8 @@ async fn request_in_space(
             .any(|approval| approval.person_id.to_string() == caller.person_id());
     if assigned {
         super::space_access::check_active_person(handle, caller).await?;
-        let request = person_request_result(caller, handle, &observed.id.to_string(), item).await?;
+        let request =
+            person_request_result(caller, (handle, kinds), &observed.id.to_string(), item).await?;
         return Ok((
             request,
             space_identity(handle.transaction(), &observed.id.to_string()).await?,
@@ -831,7 +874,8 @@ async fn request_in_space(
     }
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
-    let request = person_request_result(caller, handle, &space.space.id.to_string(), item).await?;
+    let request =
+        person_request_result(caller, (handle, kinds), &space.space.id.to_string(), item).await?;
     Ok((request, space.into()))
 }
 
