@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, SESSION_HEADER, Server, Settings, TEST_PASSWORD, VERSION_HEADER,
-    assert_problem, initialize, invoke, list_page, mcp_call, mcp_path, mcp_request, namespace_path,
+    assert_problem, invoke, list_page, mcp_call, mcp_path, mcp_request, namespace_path,
     notify_initialized, request_body,
 };
 
@@ -221,6 +221,20 @@ async fn initialize_succeeds_without_session_when_protocol_version_is_older() {
             mcp_call(&server, "tools/list", version, token).await,
         )
         .await;
+        let result = invoke(
+            &server,
+            &agent.tokens,
+            "get_session_start",
+            json!({}),
+            version,
+        )
+        .await;
+        assert_eq!(result["isError"], false, "{result}");
+        assert_eq!(
+            serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap(),
+            result["structuredContent"]
+        );
+        assert!(!result.to_string().contains(INTRODUCTION));
     }
     for method in [Method::GET, Method::DELETE] {
         let response = server
@@ -255,30 +269,21 @@ async fn session_start_opens_with_introduction_without_handshake() {
         assert_eq!(result["content"][0]["text"], INTRODUCTION);
         assert!(result["structuredContent"]["agent"].is_object());
     }
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn session_start_omits_introduction_with_handshake() {
-    let server = Server::start().await;
-    let agent = server.authorize_agent("MCP agent").await;
-    for version in ["2025-03-26", "2025-06-18", "2025-11-25"] {
-        initialize(&server, &agent.tokens, version).await;
-        let result = invoke(
-            &server,
-            &agent.tokens,
-            "get_session_start",
-            json!({}),
-            version,
-        )
-        .await;
-        assert_eq!(result["isError"], false, "{result}");
-        assert_eq!(
-            serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap(),
-            result["structuredContent"]
-        );
-        assert!(!result.to_string().contains(INTRODUCTION));
-    }
+    let refused = invoke(
+        &server,
+        &agent.tokens,
+        "get_session_start",
+        json!({"agent_id": "missing-agent"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert_eq!(refused["structuredContent"]["code"], "not_found.generic");
+    assert!(!refused.to_string().contains(INTRODUCTION), "{refused}");
+    assert_eq!(
+        serde_json::from_str::<Value>(refused["content"][0]["text"].as_str().unwrap()).unwrap(),
+        refused["structuredContent"]
+    );
     server.stop().await;
 }
 

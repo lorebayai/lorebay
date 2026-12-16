@@ -155,7 +155,10 @@ impl ServerHandler for McpServer {
             result
         };
         if tool.definition.name.as_ref() == "get_session_start"
-            && context.protocol_version() == Some(ProtocolVersion::V_2026_07_28)
+            && result.is_error != Some(true)
+            && context
+                .protocol_version()
+                .is_some_and(|version| !version.has_initialize())
         {
             result
                 .content
