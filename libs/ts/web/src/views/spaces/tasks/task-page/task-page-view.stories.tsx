@@ -378,6 +378,58 @@ export const CancelTaskPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+const cancelReason = "Support is writing these notes themselves.";
+
+async function submitCancel({
+  canvasElement,
+  userEvent,
+}: Parameters<NonNullable<Story["play"]>>[0]) {
+  const page = within(canvasElement.ownerDocument.body);
+  const reason = await page.findByRole("textbox", {
+    name: "Reason (required)",
+  });
+  await userEvent.type(reason, cancelReason);
+  await userEvent.click(page.getByRole("button", { name: "Cancel task" }));
+  await expect(reason).toHaveValue(cancelReason);
+  return page;
+}
+
+export const CancelPending: Story = {
+  name: "Cancel pending",
+  args: { state: "served-cancel-pending" },
+  async play(context) {
+    const page = await submitCancel(context);
+    await expect(
+      page.getByRole("button", { name: "Cancel task" }),
+    ).toHaveAttribute("aria-busy", "true");
+  },
+};
+
+export const CancelPendingPhone: Story = {
+  ...CancelPending,
+  name: "Cancel pending on a phone",
+  args: { ...CancelPending.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const CancelRefused: Story = {
+  name: "Cancel refused",
+  args: { state: "served-cancel-refused" },
+  async play(context) {
+    const page = await submitCancel(context);
+    await expect(
+      await page.findByRole("alert", undefined, { timeout: 3_000 }),
+    ).toHaveTextContent("This task already ended.");
+  },
+};
+
+export const CancelRefusedPhone: Story = {
+  ...CancelRefused,
+  name: "Cancel refused on a phone",
+  args: { ...CancelRefused.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const Failed: Story = {
   name: "Task page, failed",
   args: { state: "failed" },

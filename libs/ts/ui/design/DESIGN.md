@@ -771,6 +771,8 @@ here.
   `primary`. A disabled ghost icon button stays transparent and uses
   `on-surface-subtle` on the raised sheet or the canvas surface. A disabled
   secondary icon button uses `outline-strong` for the glyph on `button-hover`.
+  While it loads, an icon button keeps its size, color and focus, and a
+  Spinner takes the glyph’s place as it does in a text button.
   Give icon buttons accessible names. In dense rows, an unavailable action can
   take focus and explain why on hover, keyboard focus or tap. On touch,
   bordered icon buttons grow to `target-touch` and ghost icon buttons keep

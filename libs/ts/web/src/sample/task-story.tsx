@@ -86,6 +86,7 @@ import { stepUpRecords } from "./people-step-up";
 import { firstReturn, review as crewResultAsk } from "./task-rows";
 import { linkedTaskStates, taskSample } from "./task";
 import { servedReleased, servedScenes } from "./task-served";
+import { useServedCancel, useServedOutline } from "./task-served-session";
 import styles from "./task-story.module.css";
 
 interface TaskStoryProps {
@@ -706,6 +707,8 @@ function TaskState({
   const [decidedNow, setDecidedNow] = useState(false);
   const [reviewer, setReviewer] = useState<string>();
   const [cancelReason, setCancelReason] = useState("");
+  const outline = useServedOutline(state, setChapter);
+  const servedCancel = useServedCancel(state);
   const [sponsorQuestions, setSponsorQuestions] = useState<
     readonly SponsorQuestion[]
   >([]);
@@ -961,7 +964,8 @@ function TaskState({
           }
     : undefined;
   const canAct = record?.canAct ?? sample.canAct;
-  const navigation = sampleNavigation(frame, navigate, canAct);
+  const canCancelTask = record?.canAct === false ? false : sample.canCancelTask;
+  const navigation = sampleNavigation(frame, navigate, canAct || canCancelTask);
   const review = stepUpRecords.result;
   const proof = review.subject.authority;
   const addressedReview = record?.requestedReview;
@@ -1052,7 +1056,7 @@ function TaskState({
       canAct={canAct}
       canAccept={record?.canAccept ?? sample.canAccept}
       canAnswer={canAnswer}
-      canCancelTask={record?.canAct === false ? false : sample.canCancelTask}
+      canCancelTask={canCancelTask}
       reviewers={
         record?.workSession
           ? taskReviewers(record.space, record.reader, record.workSession.state)
@@ -1066,6 +1070,7 @@ function TaskState({
       canDecideResult={record?.canReview ?? sample.canAct}
       content={{
         ...sample.content,
+        history: outline?.history ?? sample.content.history,
         now: sample.content.now && {
           ...sample.content.now,
           drafts:
@@ -1130,8 +1135,12 @@ function TaskState({
       onVersionChange={setVersion}
       chapter={chapter}
       onChapterChange={setChapter}
+      historyPage={outline?.historyPage}
       mode={mode}
-      onModeChange={setMode}
+      onModeChange={(next) => {
+        servedCancel?.reset();
+        setMode(next);
+      }}
       dialog={dialog}
       onDialogChange={(next) => {
         if (next) setVerdictBasis(readBasis);
@@ -1152,6 +1161,8 @@ function TaskState({
       decidedNow={decidedNow}
       reviewer={reviewer}
       cancelReason={cancelReason}
+      cancelPending={servedCancel?.pending}
+      cancelError={servedCancel?.error}
       sponsorQuestions={
         record?.sentQuestions ??
         (record?.workSession && task?.href
@@ -1315,13 +1326,15 @@ function TaskState({
         else setOutcomes((prior) => ({ ...prior, [testedVersion]: next }));
       }}
       onCancel={(reason) => {
-        if (record?.workSession && record.workAccess && task)
+        if (servedCancel) servedCancel.send();
+        else if (record?.workSession && record.workAccess && task) {
           changeTaskWork(record.workSession, record.workAccess, task, {
             kind: "cancel",
             reason,
             at: Date.now(),
           });
-        else setCancelReason(reason);
+          setMode("ask");
+        } else setCancelReason(reason);
       }}
       onAskSponsor={
         served

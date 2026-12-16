@@ -203,6 +203,8 @@ export interface Scene {
 
 export interface TaskActor {
   initials?: string;
+  /** Set for an agent, whose tool may not be known. */
+  agent?: boolean;
   harness?: string;
   tint?: 1 | 2 | 3;
 }

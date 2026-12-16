@@ -6,10 +6,14 @@ import { Byline } from "@lorebay/ui/byline";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { revealItem, showScrollEdges } from "@lorebay/ui/scroll-edges";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ArrowLeft, ChevronLeft, ChevronRight, Ellipsis } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { Mark, Name, useTaskActor } from "../frame";
+import { Mark, Name, StepsLine, useTaskActor } from "../frame";
 import { blockChanged, Paper } from "@lorebay/ui/result-reader";
 import { PriorVerdict } from "../prior-verdict";
 import type { TaskView } from "../use-task";
@@ -30,10 +34,21 @@ export interface HistoryChapter {
   when: string;
   dateTime: string;
   author: string;
-  path: string;
+  path?: string;
   href?: string;
-  records: readonly HistoryRecord[];
+  /** Markdown. */
+  body?: string;
+  steps?: { done: number; of: number };
+  records?: readonly HistoryRecord[];
   version?: number;
+}
+
+export interface HistoryPage {
+  total: number;
+  hasMore: boolean;
+  loading: boolean;
+  error?: string;
+  onMore: () => void;
 }
 
 export interface HistoryRequest {
@@ -50,7 +65,7 @@ interface SnapshotSlot {
 
 function snapshotAt(chapters: readonly HistoryChapter[], active: number) {
   const slots = new Map<string, SnapshotSlot>();
-  for (const { number, records } of chapters) {
+  for (const { number, records = [] } of chapters) {
     for (const record of records) {
       const slot = slots.get(record.id) ?? {
         first: number,
@@ -90,6 +105,19 @@ function CheckpointByline({ chapter }: { chapter: HistoryChapter }) {
         }}
         provenance={[]}
       />
+    </div>
+  );
+}
+
+function Checkpoint({ chapter }: { chapter: HistoryChapter }) {
+  const { author, body, steps } = chapter;
+  if (!body && !steps) return null;
+  return (
+    <div className={css.snapshot}>
+      {steps && <StepsLine agent={author} done={steps.done} total={steps.of} />}
+      {body && (
+        <MarkdownView markdown={body} variant="compact" headingLevel={3} />
+      )}
     </div>
   );
 }
@@ -141,7 +169,7 @@ function Snapshot({
 }) {
   const reader = useRef<HTMLElement>(null);
   const entry = useRef(
-    chapter.records.find(({ blockIds }) => blockIds?.length)?.blockIds?.[0],
+    chapter.records?.find(({ blockIds }) => blockIds?.length)?.blockIds?.[0],
   );
   useLayoutEffect(() => {
     const element = reader.current;
@@ -270,16 +298,21 @@ function ChapterStrip({
   chapters,
   index,
   phone,
+  page,
   onSelect,
 }: {
   chapters: readonly HistoryChapter[];
   index: number;
   phone: boolean;
+  page?: HistoryPage;
   onSelect: (chapter: number) => void;
 }) {
   const track = useRef<HTMLOListElement>(null);
+  const nextButton = useRef<HTMLButtonElement>(null);
   const previous = chapters[index - 1];
   const next = chapters[index + 1];
+  const more = next ? undefined : page;
+  const scrolls = Boolean(page) && !phone;
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useLayoutEffect(() => {
@@ -291,59 +324,98 @@ function ChapterStrip({
     };
   }, [phone, index]);
 
+  useLayoutEffect(() => {
+    const list = track.current;
+    if (!list || !scrolls) return;
+    const reveal = () => {
+      const current = list.children[index];
+      if (current) revealItem(list, current);
+      showScrollEdges(list);
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    return () => {
+      observer.disconnect();
+    };
+  }, [scrolls, index, chapters.length]);
+
   return (
-    <div className={css.strip} role="group" aria-label="Chapters">
-      <IconButton
-        className={css.stripArrow}
-        icon={ChevronLeft}
-        label="Previous chapter"
-        disabled={!previous}
-        onClick={() => {
-          if (previous) onSelect(previous.number);
-        }}
-      />
-      <ol
-        className={css.chapters}
-        ref={track}
-        onScroll={
-          phone
-            ? () => {
-                clearTimeout(timer.current);
-                timer.current = setTimeout(() => {
-                  const list = track.current;
-                  if (!list?.clientWidth) return;
-                  const next = Math.round(list.scrollLeft / list.clientWidth);
-                  const chapter = chapters[next];
-                  if (next !== index && chapter) onSelect(chapter.number);
-                }, 100);
-              }
-            : undefined
-        }
-      >
-        {chapters.map(({ number, headline }, at) => (
-          <li key={number}>
-            <button
-              type="button"
-              aria-current={at === index ? "step" : undefined}
-              onClick={() => {
-                onSelect(number);
-              }}
-            >
-              {headline}
-            </button>
-          </li>
-        ))}
-      </ol>
-      <IconButton
-        className={css.stripArrow}
-        icon={ChevronRight}
-        label="Next chapter"
-        disabled={!next}
-        onClick={() => {
-          if (next) onSelect(next.number);
-        }}
-      />
-    </div>
+    <>
+      <div className={css.strip} role="group" aria-label="Chapters">
+        <IconButton
+          className={css.stripArrow}
+          icon={ChevronLeft}
+          label="Previous chapter"
+          disabled={!previous}
+          onClick={() => {
+            if (previous) onSelect(previous.number);
+          }}
+        />
+        <ol
+          className={css.chapters}
+          ref={track}
+          data-scrolls={scrolls || undefined}
+          onFocus={({ currentTarget, target }) => {
+            if (scrolls && target.matches(":focus-visible"))
+              revealItem(currentTarget, target);
+          }}
+          onScroll={({ currentTarget: list }) => {
+            if (scrolls) showScrollEdges(list);
+            if (!phone) return;
+            clearTimeout(timer.current);
+            timer.current = setTimeout(() => {
+              if (!list.clientWidth) return;
+              const next = Math.round(list.scrollLeft / list.clientWidth);
+              const chapter = chapters[next];
+              if (next !== index && chapter) onSelect(chapter.number);
+            }, 100);
+          }}
+        >
+          {chapters.map(({ number, headline }, at) => (
+            <li key={number}>
+              <button
+                type="button"
+                aria-current={at === index ? "step" : undefined}
+                onClick={() => {
+                  onSelect(number);
+                }}
+              >
+                {headline}
+              </button>
+            </li>
+          ))}
+        </ol>
+        <IconButton
+          ref={nextButton}
+          className={css.stripArrow}
+          icon={ChevronRight}
+          label={more?.loading ? "Loading more chapters" : "Next chapter"}
+          loading={more?.loading}
+          disabled={!next && !more?.hasMore}
+          // A page can end on the chapter it opens; native disabling would drop focus.
+          focusableWhenDisabled={Boolean(page)}
+          onClick={() => {
+            if (next) onSelect(next.number);
+            else more?.onMore();
+          }}
+        />
+      </div>
+      {page && (
+        <VisuallyHidden role="status">
+          {page.loading && "Loading more chapters"}
+        </VisuallyHidden>
+      )}
+      {page?.error && !page.loading && (
+        <OutcomeLine
+          outcome={{ kind: "failed", message: page.error }}
+          onRetry={() => {
+            nextButton.current?.focus({ preventScroll: true });
+            page.onMore();
+          }}
+        />
+      )}
+    </>
   );
 }
 
@@ -384,6 +456,7 @@ export function History({
   const index = selected < 0 ? chapters.length - 1 : selected;
   const chapter = chapters[index];
   if (!chapter) return null;
+  const total = view.historyPage?.total ?? chapters.length;
   if (!active)
     return (
       <button
@@ -396,8 +469,7 @@ export function History({
       >
         <span>History</span>
         <span className={css.count}>
-          {chapters.length}{" "}
-          {chapters.length === 1 ? "checkpoint" : "checkpoints"}
+          {total} {total === 1 ? "checkpoint" : "checkpoints"}
         </span>
         <Icon icon={ChevronRight} />
       </button>
@@ -446,7 +518,9 @@ export function History({
           leadingIcon={ArrowLeft}
           onClick={close}
         >
-          Back to the result
+          {view.scene.kind === "result" || view.scene.kind === "delivered"
+            ? "Back to the result"
+            : "Back to the task"}
         </Button>
         {link && (
           <Menu presentation={view.phone ? "sheet" : "popover"}>
@@ -491,10 +565,14 @@ export function History({
         chapters={chapters}
         index={index}
         phone={view.phone}
+        page={view.historyPage}
         onSelect={view.openHistory}
       />
       <CheckpointByline chapter={chapter} />
-      <Snapshot view={view} chapters={chapters} chapter={chapter} />
+      {!chapter.records?.length && <Checkpoint chapter={chapter} />}
+      {chapters.some(({ records }) => records?.length) && (
+        <Snapshot view={view} chapters={chapters} chapter={chapter} />
+      )}
       {showVoided && <PriorVerdict record={voidedVerdict} />}
       {view.canAct && followUpPrompt && (
         <>

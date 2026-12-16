@@ -34,6 +34,7 @@ export function TitleTools({ view }: { view: TaskView }) {
   const link = verdictOnly ? undefined : (view.shortLink ?? view.taskHref);
   const comments = verdictOnly ? 0 : view.comments;
   const canCancelTask = !verdictOnly && view.canCancelTask;
+  const loadingVersion = view.versionPage?.loading;
   const showTools =
     !view.historyRequest &&
     Boolean(
@@ -79,27 +80,38 @@ export function TitleTools({ view }: { view: TaskView }) {
       {!verdictOnly &&
         view.resultVersions &&
         view.resultVersions.length > 1 && (
-          <Select
-            value={String(view.version)}
-            onValueChange={(value) => {
-              const version = Number(value);
-              if (view.resultVersions?.includes(version))
-                view.onVersionChange(version);
-            }}
-          >
-            <SelectTrigger className={css.version} aria-label="Result version">
-              <SelectValue>Version {view.version}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectList>
-                {view.resultVersions.map((version) => (
-                  <SelectItem key={version} value={String(version)}>
-                    Version {version}
-                  </SelectItem>
-                ))}
-              </SelectList>
-            </SelectContent>
-          </Select>
+          <>
+            <Select
+              value={String(view.version)}
+              readOnly={loadingVersion !== undefined}
+              onValueChange={(value) => {
+                const version = Number(value);
+                if (view.resultVersions?.includes(version))
+                  view.onVersionChange(version);
+              }}
+            >
+              <SelectTrigger
+                className={css.version}
+                aria-label="Result version"
+                data-result-version=""
+              >
+                <SelectValue>Version {view.version}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectList>
+                  {view.resultVersions.map((version) => (
+                    <SelectItem key={version} value={String(version)}>
+                      Version {version}
+                    </SelectItem>
+                  ))}
+                </SelectList>
+              </SelectContent>
+            </Select>
+            <VisuallyHidden role="status">
+              {loadingVersion !== undefined &&
+                `Loading version ${String(loadingVersion)}`}
+            </VisuallyHidden>
+          </>
         )}
       {view.resultComments && !verdictOnly && (
         <Button
@@ -183,18 +195,21 @@ export function TitleTools({ view }: { view: TaskView }) {
                 </MenuItem>
               </>
             )}
-            {view.canAct && view.isWorking && link && (
-              <MenuItem
-                onSelect={() => {
-                  setSent(false);
-                  setAction({ task: scene.key, sponsor: view.isSponsor });
-                }}
-              >
-                {view.isSponsor
-                  ? `Stop prompt for ${scene.agent}…`
-                  : `Ask ${sponsorName} to stop ${scene.agent}…`}
-              </MenuItem>
-            )}
+            {view.canAct &&
+              view.isWorking &&
+              link &&
+              (view.isSponsor || view.onAskSponsor) && (
+                <MenuItem
+                  onSelect={() => {
+                    setSent(false);
+                    setAction({ task: scene.key, sponsor: view.isSponsor });
+                  }}
+                >
+                  {view.isSponsor
+                    ? `Stop prompt for ${scene.agent}…`
+                    : `Ask ${sponsorName} to stop ${scene.agent}…`}
+                </MenuItem>
+              )}
             {canCancelTask && (
               <MenuItem
                 onSelect={() => {

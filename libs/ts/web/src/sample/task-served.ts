@@ -58,6 +58,16 @@ const canceledScene: Scene = {
   facts: [agentFact("Quill")],
 };
 
+const rolloutDoneScene: Scene = {
+  ...scenes.delivered,
+  id: "T-62",
+  key: "T-62",
+  title: "Rollout notes for support",
+  agent: "Harbor",
+  headline: undefined,
+  facts: [agentFact("Harbor")],
+};
+
 export const servedReleased: ReadonlySet<string> = new Set(["space_pages"]);
 
 export const servedScenes: Record<string, Scene> = {
@@ -65,6 +75,13 @@ export const servedScenes: Record<string, Scene> = {
   "served-working": workingScene,
   "served-failed": failedScene,
   "served-canceled": canceledScene,
+  "served-checkpoints": doneScene,
+  "served-more": workingScene,
+  "served-more-loading": workingScene,
+  "served-more-failed": rolloutDoneScene,
+  "served-many": workingScene,
+  "served-cancel-pending": workingScene,
+  "served-cancel-refused": workingScene,
 };
 
 const doneMarkdown = `## What changed
@@ -95,6 +112,14 @@ const workingMarkdown = `Drafted the support macros for the Crew launch.
 - Plan questions: point to the table in the FAQ
 
 Still to write: the Fleet phone-support macro.`;
+
+const rolloutMarkdown = `## Crew rollout notes
+
+Support can answer every launch question from these notes.
+
+- Refund requests: reply with the 14-day window and the portal link
+- Plan questions: point to the table in the FAQ
+- Phone support: Fleet only, 24 hours a day`;
 
 const canceledMarkdown = `Finished two of the five sections before the task was canceled.
 
@@ -187,6 +212,225 @@ const doneHistory = checkpoints("T-61", "Lark", [
   ],
 ]);
 
+type ServedCheckpoint = [
+  headline: string,
+  when: string,
+  body?: string,
+  steps?: [done: number, of: number],
+];
+
+function servedChapters(
+  agent: string,
+  rows: readonly ServedCheckpoint[],
+): HistoryChapter[] {
+  return rows.map(([headline, when, body, steps], index) => {
+    const [day = "", time = ""] = when.split(", ");
+    return {
+      number: index + 2,
+      headline,
+      when,
+      dateTime: `2026-11-${day.slice(-2)}T${time}:00+01:00`,
+      author: agent,
+      body,
+      steps: steps && { done: steps[0], of: steps[1] },
+    };
+  });
+}
+
+const briefChapters = servedChapters("Lark", [
+  ["Read the plan sheet", "Nov 25, 08:31"],
+  [
+    "Collected the plan limits",
+    "Nov 25, 08:50",
+    `Read the plan sheet and the FAQ. They disagree on one line.
+
+- Plan sheet: Crew covers up to 25 users
+- FAQ, answer 4: Crew covers up to 20 users`,
+    [1, 3],
+  ],
+  [
+    "Wrote the brief",
+    "Nov 25, 09:30",
+    "Summarized what changed for Crew and Fleet, with the steps to finish before it goes out.",
+    [2, 3],
+  ],
+  [
+    "Checked the table against the plan sheet",
+    "Nov 25, 09:58",
+    `Every row matches the plan sheet.
+
+| Plan | Users | Support | Checked against |
+| --- | --- | --- | --- |
+| Starter | 5 | Email, business hours | Plan sheet, row 2 |
+| Crew | 25 | Email, same day | Plan sheet, row 3 |
+| Fleet | 100 and up | Phone and email, 24 hours | Plan sheet, row 4 |`,
+    [3, 3],
+  ],
+]);
+
+const rolloutChapters = servedChapters("Harbor", [
+  ["Read the Crew launch notes", "Nov 24, 08:42"],
+  [
+    "Collected the plan limits",
+    "Nov 24, 08:58",
+    "Crew covers up to 25 users. Fleet starts at 100.",
+    [1, 9],
+  ],
+  [
+    "Listed last month’s top support questions",
+    "Nov 24, 09:20",
+    `Read 140 tickets from October. Three questions make up most of them.
+
+1. Refunds after a plan change
+2. Which plan includes phone support
+3. Adding a user over the limit`,
+  ],
+  [
+    "Grouped the questions by plan",
+    "Nov 24, 09:47",
+    "Starter asks about limits, Crew about refunds and Fleet about phone hours.",
+    [2, 9],
+  ],
+  ["Asked the plan owner about the refund window", "Nov 24, 10:05"],
+  [
+    "Confirmed the 14-day refund window",
+    "Nov 24, 11:32",
+    "The window starts on the day the plan changes, not on the invoice date.",
+  ],
+  [
+    "Drafted the refund macro",
+    "Nov 24, 11:58",
+    "Refund requests get the 14-day window and the portal link.",
+    [3, 9],
+  ],
+  ["Shortened the refund macro to three sentences", "Nov 24, 12:20"],
+  [
+    "Drafted the plan-question macro",
+    "Nov 24, 13:41",
+    "Plan questions point to the table in the FAQ.",
+    [4, 9],
+  ],
+  [
+    "Checked the macro links against the FAQ",
+    "Nov 24, 14:02",
+    "Two links pointed to the old pricing page. Both now open the FAQ table.",
+  ],
+  [
+    "Wrote the steps for adding a user",
+    "Nov 24, 14:36",
+    "An owner or admin adds the user. At the limit, the page offers the next plan.",
+    [5, 9],
+  ],
+  ["Compared the steps with the live page", "Nov 24, 15:10"],
+  [
+    "Started the Fleet phone-support macro",
+    "Nov 24, 15:44",
+    "Waiting on the phone-support wording before finishing.",
+  ],
+  ["Asked Fleet support for their phone hours", "Nov 24, 16:08"],
+  [
+    "Added the Fleet phone hours",
+    "Nov 25, 08:15",
+    "Fleet customers can call 24 hours a day, every day.",
+    [6, 9],
+  ],
+  [
+    "Wrote the answer for Crew customers who call",
+    "Nov 25, 08:33",
+    "Crew has no phone support. The macro offers a same-day email reply.",
+  ],
+  [
+    "Collected the macros in one page",
+    "Nov 25, 08:57",
+    "Each macro has its question, its reply and the plan it covers.",
+    [7, 9],
+  ],
+  ["Fixed two plan names", "Nov 25, 09:06"],
+  [
+    "Tried the macros on ten October tickets",
+    "Nov 25, 09:38",
+    "Nine tickets needed no edits. One asked for a refund on two plans at once.",
+    [8, 9],
+  ],
+  [
+    "Added a line for refunds on two plans",
+    "Nov 25, 09:52",
+    "Each plan has its own 14-day window, and one reply covers both.",
+  ],
+  ["Asked support leads to read the page", "Nov 25, 10:04"],
+  [
+    "Took in the support leads’ edits",
+    "Nov 25, 10:31",
+    "Moved the portal link to the first line of the refund macro.",
+  ],
+  ["Checked spelling and plan names", "Nov 25, 10:40"],
+  [
+    "Added the date support can start using the macros",
+    "Nov 25, 10:48",
+    "Support can use them from Monday, when the launch email goes out.",
+  ],
+  ["Linked the notes from the support home page", "Nov 25, 10:55"],
+  [
+    "Finished the rollout notes",
+    "Nov 25, 11:02",
+    "All macros are in one page, checked against the plan sheet.",
+    [9, 9],
+  ],
+]);
+
+const loadedChapters = 20;
+const lastLoadedChapter = loadedChapters + 1;
+
+/** Tasks whose checkpoints arrive a page at a time. */
+export const servedOutlines: Partial<
+  Record<
+    string,
+    {
+      chapters: readonly HistoryChapter[];
+      loaded: number;
+      open: number;
+      start?: "loading" | "failed";
+    }
+  >
+> = {
+  "served-checkpoints": {
+    chapters: briefChapters,
+    loaded: briefChapters.length,
+    open: 3,
+  },
+  "served-more": {
+    chapters: rolloutChapters,
+    loaded: loadedChapters,
+    open: lastLoadedChapter,
+  },
+  "served-more-loading": {
+    chapters: rolloutChapters,
+    loaded: loadedChapters,
+    open: lastLoadedChapter,
+    start: "loading",
+  },
+  "served-more-failed": {
+    chapters: rolloutChapters,
+    loaded: loadedChapters,
+    open: lastLoadedChapter,
+    start: "failed",
+  },
+  "served-many": {
+    chapters: rolloutChapters,
+    loaded: loadedChapters,
+    open: 11,
+  },
+};
+
+export const servedCancels: Partial<Record<string, "pending" | "refused">> = {
+  "served-cancel-pending": "pending",
+  "served-cancel-refused": "refused",
+};
+
+const rolloutSoFar: TaskPageViewProps["content"] = {
+  now: { result: workingMarkdown },
+};
+
 export const servedContent: Partial<
   Record<string, TaskPageViewProps["content"]>
 > = {
@@ -210,6 +454,13 @@ export const servedContent: Partial<
   "served-canceled": {
     canceled: { actor: "Priya Nair", result: canceledMarkdown },
   },
+  "served-checkpoints": { delivered: { markdown: doneMarkdown } },
+  "served-more": rolloutSoFar,
+  "served-more-loading": rolloutSoFar,
+  "served-more-failed": { delivered: { markdown: rolloutMarkdown } },
+  "served-many": rolloutSoFar,
+  "served-cancel-pending": rolloutSoFar,
+  "served-cancel-refused": rolloutSoFar,
 };
 
 const servedFiles: Record<string, FileRecord[]> = {
@@ -229,7 +480,9 @@ export function servedSample<T extends object>(state: string, sample: T) {
     canAccept: false,
     canRequestReview: false,
     canDecideResult: false,
-    canCancelTask: false,
+    canCancelTask: Boolean(servedCancels[state]),
+    mode: servedCancels[state] ? ("cancel" as const) : ("ask" as const),
+    chapter: servedOutlines[state]?.open,
     reviewers: [] as readonly string[],
     taskRecord: { started: "Nov 25" },
     historyLocations: undefined,

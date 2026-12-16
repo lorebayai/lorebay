@@ -330,6 +330,7 @@ function TaskPage({
   const retry = scene.kind === "failed" &&
     view.content.failed &&
     view.canAct &&
+    view.onAskSponsor &&
     !view.isSponsor &&
     !view.historyRequest && (
       <AskSponsor
@@ -353,9 +354,7 @@ function TaskPage({
   );
   const cancel = (
     <ConfirmDialogPresence
-      selection={
-        view.mode === "cancel" && view.canCancelTask ? scene : undefined
-      }
+      selection={view.mode === "cancel" ? scene : undefined}
       presentation={phone ? "sheet" : "dialog"}
     >
       {(scene, presence) => (
@@ -367,6 +366,8 @@ function TaskPage({
           agent={scene.agent}
           sponsor={scene.sponsor}
           sponsorIsViewer={view.isSponsor}
+          pending={view.cancelPending}
+          error={view.cancelError}
           onCancel={() => {
             view.setMode("ask");
           }}

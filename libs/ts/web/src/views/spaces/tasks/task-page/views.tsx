@@ -32,7 +32,7 @@ import {
 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { Paper, type Doc } from "@lorebay/ui/result-reader";
-import { forWhom, Mark, Name, Named, Who } from "./frame";
+import { forWhom, Mark, Name, Named, StepsLine, Who } from "./frame";
 import { TaskRecordFacts } from "./task-record";
 import { isReleased } from "../../../../capabilities";
 import { followRouteLink } from "../../../../shell/route-navigation";
@@ -367,10 +367,7 @@ function Steps({
 }: NonNullable<NowContent["steps"]> & { agent: string }) {
   return (
     <div className={css.steps}>
-      <p>
-        <Name name={agent} />
-        ’s steps · {current} of {total}
-      </p>
+      <StepsLine agent={agent} done={current} total={total} />
       <div className={css.stepMarks} aria-hidden="true">
         {Array.from({ length: total }, (_, index) => (
           <span

@@ -2,7 +2,10 @@ import { routePath } from "../routes";
 import type { HistoryChapter } from "../views/spaces/tasks/task-page/history/history";
 import { decisions, firstReturn, review, tested } from "./task-rows";
 
-export const resultHistory: readonly HistoryChapter[] = [
+type RecordedChapter = HistoryChapter &
+  Required<Pick<HistoryChapter, "path" | "records">>;
+
+export const resultHistory: readonly RecordedChapter[] = [
   {
     number: 1,
     version: 1,
@@ -79,7 +82,7 @@ export const resultHistory: readonly HistoryChapter[] = [
   },
 ];
 
-export const failedHistory: readonly HistoryChapter[] = [
+export const failedHistory: readonly RecordedChapter[] = [
   {
     number: 1,
     headline: "Looked for the launch deck",
@@ -124,7 +127,7 @@ export const failedHistory: readonly HistoryChapter[] = [
   },
 ];
 
-export const canceledHistory: readonly HistoryChapter[] = [
+export const canceledHistory: readonly RecordedChapter[] = [
   {
     number: 1,
     headline: "Drafted the partner checklist",
@@ -169,7 +172,7 @@ export const canceledHistory: readonly HistoryChapter[] = [
   },
 ];
 
-export const deliveredHistory: readonly HistoryChapter[] = [
+export const deliveredHistory: readonly RecordedChapter[] = [
   {
     number: 1,
     headline: "Collected notes for the launch summary",

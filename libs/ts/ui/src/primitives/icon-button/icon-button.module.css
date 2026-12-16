@@ -1,6 +1,9 @@
 .iconButton {
   text-rendering: inherit;
   --icon-button-press-scale: var(--scale-icon-button-press);
+  --icon-button-loading-duration: var(--duration-button-press);
+  --icon-button-loading-blur: var(--blur-button-content);
+  --icon-button-loading-hidden-scale: var(--scale-button-content);
 
   display: inline-grid;
   position: relative;
@@ -70,12 +73,15 @@
   }
 }
 
-.iconButton:is([data-disabled], [aria-disabled="true"]) {
+.iconButton:where(:not([data-loading])):is(
+    [data-disabled],
+    [aria-disabled="true"]
+  ) {
   color: var(--icon-button-disabled-text-color);
   cursor: not-allowed;
 }
 
-.iconButton[data-variant="secondary"]:is(
+.iconButton[data-variant="secondary"]:where(:not([data-loading])):is(
     [data-disabled],
     [aria-disabled="true"]
   ) {
@@ -84,8 +90,43 @@
   box-shadow: none;
 }
 
-.iconButton[data-pending] {
+.iconButton:is([data-loading], [data-pending]) {
   cursor: progress;
+}
+
+.iconButton[data-loading] > * {
+  grid-area: 1 / 1;
+}
+
+.iconButton[data-loading] > :not(.loading) {
+  animation: icon-button-hide var(--icon-button-loading-duration)
+    var(--easing-out) var(--duration-loading-delay) both;
+}
+
+.loading {
+  display: inline-grid;
+  animation: icon-button-show var(--icon-button-loading-duration)
+    var(--easing-out) var(--duration-loading-delay) both;
+}
+
+.loading .spinner {
+  --duration-spin: var(--duration-button-spin);
+}
+
+@keyframes icon-button-hide {
+  to {
+    opacity: 0;
+    filter: blur(var(--icon-button-loading-blur));
+    transform: scale(var(--icon-button-loading-hidden-scale));
+  }
+}
+
+@keyframes icon-button-show {
+  from {
+    opacity: 0;
+    filter: blur(var(--icon-button-loading-blur));
+    transform: scale(var(--icon-button-loading-hidden-scale));
+  }
 }
 
 .iconButton:active:not(
@@ -115,11 +156,17 @@
 @media (prefers-reduced-motion: reduce) {
   .iconButton {
     --icon-button-press-scale: 1;
+    --icon-button-loading-duration: var(--duration-fast);
+    --icon-button-loading-blur: 0px;
+    --icon-button-loading-hidden-scale: 1;
   }
 }
 
 :global(:root[data-motion="reduce"]) .iconButton {
   --icon-button-press-scale: 1;
+  --icon-button-loading-duration: var(--duration-fast);
+  --icon-button-loading-blur: 0px;
+  --icon-button-loading-hidden-scale: 1;
 }
 
 .iconButton[data-focus-origin="pointer"]:focus-visible {

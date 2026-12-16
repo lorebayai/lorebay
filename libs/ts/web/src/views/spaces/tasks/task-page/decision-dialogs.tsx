@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@lorebay/ui/dialog";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import { Notice } from "@lorebay/ui/notice";
 import { Textarea } from "@lorebay/ui/textarea";
 import { ChevronDown } from "lucide-react";
 import { useId, useRef, useState, type RefObject } from "react";
@@ -66,6 +67,8 @@ export function CancelTaskDialog({
   agent,
   sponsor,
   sponsorIsViewer,
+  pending = false,
+  error,
   onCancel,
   onConfirm,
 }: {
@@ -76,6 +79,8 @@ export function CancelTaskDialog({
   agent: string;
   sponsor: string;
   sponsorIsViewer: boolean;
+  pending?: boolean;
+  error?: string;
   onCancel: () => void;
   onConfirm: (reason: string) => void;
 }) {
@@ -90,8 +95,9 @@ export function CancelTaskDialog({
       className={css.cancel}
       presentation={phone ? "sheet" : "dialog"}
       {...presence}
-      onOpenChange={(open) => {
-        if (!open) onCancel();
+      dismissible={!pending}
+      onOpenChange={(open, details) => {
+        if (!open && details.reason !== "action" && !pending) onCancel();
       }}
       finalFocus={() =>
         origin.current instanceof HTMLElement &&
@@ -125,6 +131,7 @@ export function CancelTaskDialog({
             id={inputId}
             rows={3}
             required
+            readOnly={pending}
             value={reason}
             onChange={(event) => {
               setReason(event.currentTarget.value);
@@ -136,10 +143,18 @@ export function CancelTaskDialog({
       blockedLabel="Add a reason to cancel"
       cancelLabel="Keep the task"
       confirmLabel="Cancel task"
+      confirmDisabled={pending}
+      confirmLoading={pending || undefined}
       onConfirm={() => {
         onConfirm(trimmedReason);
       }}
-    />
+    >
+      {error && (
+        <Notice role="alert" tone="danger">
+          {error}
+        </Notice>
+      )}
+    </ConfirmDialog>
   );
 }
 

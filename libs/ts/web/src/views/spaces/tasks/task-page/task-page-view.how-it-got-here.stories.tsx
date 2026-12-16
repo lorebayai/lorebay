@@ -34,6 +34,61 @@ export const WhenPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const CheckpointNotes: Story = {
+  name: "Checkpoints with notes and steps",
+  args: { state: "served-checkpoints" },
+};
+
+export const CheckpointNotesPhone: Story = {
+  name: "Checkpoints with notes and steps on a phone",
+  args: { state: "served-checkpoints", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const MoreCheckpoints: Story = {
+  name: "Last loaded checkpoint, more to load",
+  args: { state: "served-more" },
+};
+
+export const MoreCheckpointsPhone: Story = {
+  name: "Last loaded checkpoint, more to load on a phone",
+  args: { state: "served-more", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const MoreCheckpointsLoading: Story = {
+  name: "More checkpoints loading",
+  args: { state: "served-more-loading" },
+};
+
+export const MoreCheckpointsLoadingPhone: Story = {
+  name: "More checkpoints loading on a phone",
+  args: { state: "served-more-loading", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const MoreCheckpointsFailed: Story = {
+  name: "More checkpoints didn’t load",
+  args: { state: "served-more-failed" },
+};
+
+export const MoreCheckpointsFailedPhone: Story = {
+  name: "More checkpoints didn’t load on a phone",
+  args: { state: "served-more-failed", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ManyCheckpoints: Story = {
+  name: "20 of 26 checkpoints loaded",
+  args: { state: "served-many" },
+};
+
+export const ManyCheckpointsPhone: Story = {
+  name: "20 of 26 checkpoints loaded on a phone",
+  args: { state: "served-many", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const CheckpointLinkCopyRefused: Story = {
   name: "Task checkpoint link copy refused",
   args: { state: "history" },

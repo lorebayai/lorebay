@@ -1,5 +1,7 @@
 import { IconButton } from "@lorebay/ui/icon-button";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { X } from "lucide-react";
+import { useRef } from "react";
 import { TaskAvailability } from "./edges";
 import { Named, TaskStatus } from "./frame";
 import { VerdictName } from "./request-details";
@@ -8,7 +10,8 @@ import type { TaskView } from "./use-task";
 import css from "./page.module.css";
 
 export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
-  const { scene, phone } = view;
+  const { scene, phone, versionPage } = view;
+  const header = useRef<HTMLElement>(null);
   const closeFocusVerdicts =
     phone && view.onCloseFocus && view.supplementVerdicts;
   const Title = level === 1 ? "h1" : "h2";
@@ -51,7 +54,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
       </>
     ) : undefined;
   return (
-    <header className={css.header}>
+    <header ref={header} className={css.header}>
       <div className={css.titleRow}>
         {phone && !view.onCloseFocus && <TitleTools view={view} />}
         {view.onCloseFocus ? (
@@ -74,6 +77,19 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         verdict={verdict}
         phone={phone}
       />
+      {versionPage?.error && versionPage.loading === undefined && (
+        <OutcomeLine
+          outcome={{ kind: "failed", message: versionPage.error }}
+          onRetry={() => {
+            header.current
+              ?.querySelector<HTMLElement>(
+                "[data-result-version], [data-task-status]",
+              )
+              ?.focus({ preventScroll: true });
+            versionPage.onRetry();
+          }}
+        />
+      )}
       {(view.availability === "offline" ||
         view.availability === "read-only") && (
         <TaskAvailability

@@ -51,7 +51,7 @@ export function Mark({
 }) {
   const actor = useTaskActor(name);
   const initial = Array.from(actor?.initials ?? name)[0] ?? "";
-  return actor?.harness ? (
+  return actor?.agent || actor?.harness ? (
     <Tile
       size={size}
       letter={initial}
@@ -77,6 +77,23 @@ export function Name({ name, label = name }: { name: string; label?: string }) {
         <HarnessLogo harness={harness} presentation="nested" />
       </span>
     </>
+  );
+}
+
+export function StepsLine({
+  agent,
+  done,
+  total,
+}: {
+  agent: string;
+  done: number;
+  total: number;
+}) {
+  return (
+    <p>
+      <Name name={agent} />
+      ’s steps · {done} of {total}
+    </p>
   );
 }
 

@@ -8,6 +8,7 @@ import { Icon } from "../../icon";
 import type { ButtonProps } from "../button";
 import { cx } from "../../styles/cx";
 import { nativeFocusOriginProps } from "../../styles/focus-origin";
+import { Spinner } from "../spinner";
 import styles from "./icon-button.module.css";
 
 export type IconButtonProps = Omit<
@@ -19,6 +20,8 @@ export type IconButtonProps = Omit<
   label: string;
   variant?: "ghost" | "secondary";
   size?: Extract<ButtonProps["size"], "sm" | "md" | "touch" | "page-action">;
+  /** Shows a Spinner in the icon's place after the loading delay. The button keeps focus and ignores presses. */
+  loading?: boolean;
 };
 
 export function IconButton({
@@ -27,6 +30,9 @@ export function IconButton({
   className,
   variant = "ghost",
   size = "md",
+  loading = false,
+  disabled,
+  focusableWhenDisabled,
   children,
   ...props
 }: IconButtonProps) {
@@ -37,8 +43,27 @@ export function IconButton({
       aria-label={label}
       data-variant={variant}
       data-size={size}
+      data-loading={loading ? "" : undefined}
+      disabled={loading || disabled}
+      focusableWhenDisabled={loading || focusableWhenDisabled}
+      aria-busy={loading || props["aria-busy"]}
     >
-      {children === undefined ? <Icon icon={icon} /> : children}
+      {(state) => (
+        <>
+          {children === undefined ? (
+            <Icon icon={icon} />
+          ) : typeof children === "function" ? (
+            children(state)
+          ) : (
+            children
+          )}
+          {loading && (
+            <span className={styles.loading} aria-hidden="true">
+              <Spinner className={styles.spinner} />
+            </span>
+          )}
+        </>
+      )}
     </UiButton>
   );
 }
