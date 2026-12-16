@@ -55,6 +55,7 @@ export function TaskClient({
   const phone = useTasksPhone();
   const [answered, setAnswered] = useState<TaskDetail>();
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
+  const [previewFile, setPreviewFile] = useState<string | null>(null);
   const [chapter, setChapter] = useState<number>();
   const task = newestTask(first, answered);
   const source = {
@@ -142,7 +143,8 @@ export function TaskClient({
       tested={[]}
       documents={[]}
       planSheet=""
-      onPreviewFileChange={noop}
+      previewFile={previewFile}
+      onPreviewFileChange={setPreviewFile}
       onResultFileChange={noop}
       onDecisionOpenChange={noop}
       onDialogChange={noop}

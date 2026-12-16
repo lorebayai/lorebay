@@ -29,6 +29,8 @@ export type FileRecord = {
   host?: string;
   sourceMark?: string;
   url?: string;
+  /** A link recorded as following its source's latest version. */
+  live?: boolean;
   preview?: "none" | "scanning";
   draft?: boolean;
   document?: Doc;
@@ -40,14 +42,20 @@ export type FileRecord = {
 
 const fileRoutes = ["file", "file_link", "goal_check_file"] as const;
 
+export function taskSourceHref(
+  { navigation, webBase = "", spaceId }: SceneNavigation,
+  href: string | undefined,
+) {
+  return allowedSourceHref(webBase, navigation, href, fileRoutes, { spaceId });
+}
+
 export function projectTaskFile(
   file: FileRecord,
   scope: SceneNavigation & { taskId: string },
 ): FileRecord | undefined {
   const { spaceId, taskId, navigation, webBase = "" } = scope;
   if (!file.id || file.spaceId !== spaceId || file.taskId !== taskId) return;
-  const source = (href?: string) =>
-    allowedSourceHref(webBase, navigation, href, fileRoutes, { spaceId });
+  const source = (href?: string) => taskSourceHref(scope, href);
   const newer = allowedRouteHref(
     webBase,
     navigation,
@@ -105,7 +113,7 @@ export function atVersion(file: FileRecord, version: number): FileRecord {
 
 export function versionText(file: FileRecord) {
   if (file.draft) return "Draft";
-  if (file.kind === "link") return "Live link";
+  if (file.kind === "link") return file.live ? "Live link" : undefined;
   return file.version === undefined
     ? undefined
     : `Version ${String(file.version)}`;

@@ -98,7 +98,7 @@ const taskResultVersion = z.object({
   created_at: z.string(),
 });
 
-const taskFile = z.object({
+const storedTaskFile = z.object({
   id: z.string(),
   key: z.string(),
   agent_id: z.string(),
@@ -111,6 +111,14 @@ const taskFile = z.object({
   created_at: z.string(),
   completed_at: z.string(),
 });
+
+const linkedTaskFile = z.object({
+  id: z.string(),
+  summary: z.string().optional(),
+  link: z.object({ address: z.string(), title: z.string().optional() }),
+});
+
+const taskFile = z.union([storedTaskFile, linkedTaskFile]);
 
 const page = <Item extends z.ZodType>(item: Item) =>
   z.object({ items: z.array(item), next_cursor: z.string().nullable() });

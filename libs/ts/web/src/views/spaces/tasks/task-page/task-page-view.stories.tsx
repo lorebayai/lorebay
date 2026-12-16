@@ -126,6 +126,17 @@ export const DoneWithMarkdownResult: Story = {
   args: { state: "served-done" },
 };
 
+export const DoneWithLinks: Story = {
+  name: "A task with links",
+  args: { state: "served-links" },
+};
+
+export const DoneWithLinksPhone: Story = {
+  name: "A task with links on a phone",
+  args: { state: "served-links", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const WorkingWithResultSoFar: Story = {
   name: "A working task with a result so far",
   args: { state: "served-working" },

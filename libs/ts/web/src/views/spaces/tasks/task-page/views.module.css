@@ -290,6 +290,11 @@
   list-style: none;
 }
 
+/* A wider file tile cuts its kind off in a column, and a link's host must show in full. */
+.draftLink {
+  max-inline-size: 620px;
+}
+
 .outline {
   min-inline-size: 0;
   padding: var(--space-sm) var(--space-md);

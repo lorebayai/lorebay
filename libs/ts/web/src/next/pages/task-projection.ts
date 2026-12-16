@@ -237,10 +237,25 @@ function taskStatus(
 }
 
 function taskFile(file: TaskFile, task: TaskDetail): FileRecord {
-  return {
+  const record = {
     id: file.id,
     spaceId: task.space.id,
     taskId: task.task_id,
+  };
+  if ("link" in file) {
+    const { address, title } = file.link;
+    return {
+      ...record,
+      title: title ?? address.replace(/^https?:\/\//iu, ""),
+      kind: "link",
+      group: "links",
+      summary: file.summary ?? "",
+      host: URL.parse(address)?.host,
+      url: address,
+    };
+  }
+  return {
+    ...record,
     title: file.file_name,
     filename: file.file_name,
     kind: fileNameKind(file.file_name),
@@ -304,9 +319,9 @@ function taskContent(
           result,
           drafts: task.files.map((file) => {
             const record = taskFile(file, task);
-            const { id, title, kind, size } = record;
+            const { id, title, kind, size, host, url } = record;
             const unscanned = Boolean(fileWarning(record));
-            return { id, label: title, kind, size, unscanned };
+            return { id, label: title, kind, size, unscanned, host, url };
           }),
         },
       };

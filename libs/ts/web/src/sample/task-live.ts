@@ -207,6 +207,7 @@ const pull: LiveFile = {
   sourceMark: "R",
   versions: [],
   url: "https://github.com/",
+  live: true,
 };
 const workChapters: Chapter[] = [
   {

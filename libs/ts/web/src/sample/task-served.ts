@@ -72,6 +72,7 @@ export const servedReleased: ReadonlySet<string> = new Set(["space_pages"]);
 
 export const servedScenes: Record<string, Scene> = {
   "served-done": doneScene,
+  "served-links": doneScene,
   "served-working": workingScene,
   "served-failed": failedScene,
   "served-canceled": canceledScene,
@@ -151,6 +152,31 @@ const doneFile: FileRecord = {
   size: 1280,
   summary: "Plan limits the brief reads",
 };
+
+const doneLinks: FileRecord[] = [
+  {
+    id: "plan-sheet",
+    spaceId: "crew",
+    taskId: "T-61",
+    title: "Crew plan sheet",
+    kind: "link",
+    group: "links",
+    summary: "Source for user limits and support",
+    host: "sheets.rowanfield.example",
+    url: "https://sheets.rowanfield.example/crew/plan",
+  },
+  {
+    id: "plan-limits",
+    spaceId: "crew",
+    taskId: "T-61",
+    title: "help.rowanfield.example/plans/limits?plan=crew",
+    kind: "link",
+    group: "links",
+    summary: "",
+    host: "help.rowanfield.example",
+    url: "https://help.rowanfield.example/plans/limits?plan=crew",
+  },
+];
 
 function checkpoints(
   key: string,
@@ -455,6 +481,10 @@ export const servedContent: Partial<
     delivered: { markdown: doneMarkdown },
     history: doneHistory,
   },
+  "served-links": {
+    delivered: { markdown: doneMarkdown },
+    history: doneHistory,
+  },
   "served-working": {
     now: {
       headline: "Started the Fleet phone-support macro",
@@ -498,6 +528,7 @@ export const servedContent: Partial<
 
 const servedFiles: Record<string, FileRecord[]> = {
   "served-done": [doneFile],
+  "served-links": [doneFile, ...doneLinks],
   "served-working": [],
   "served-failed": [failedFile],
   "served-canceled": [],
@@ -508,7 +539,7 @@ export function servedSample<T extends object>(state: string, sample: T) {
   return {
     ...sample,
     version: 1,
-    tab: "result" as const,
+    tab: state === "served-links" ? ("files" as const) : ("result" as const),
     canAct: false,
     canAccept: false,
     canRequestReview: false,

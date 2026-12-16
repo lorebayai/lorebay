@@ -58,6 +58,9 @@ type Draft = {
   /** Bytes. */
   size?: number;
   unscanned?: boolean;
+  host?: string;
+  /** A link's address outside the app. */
+  url?: string;
 };
 
 type TaskReference = Reference & { agent: string; state: string };
@@ -435,32 +438,42 @@ function Drafts({
       )}
       {items.length > 0 && (
         <ul>
-          {items.map(({ id, label, href, kind, size, unscanned }) => (
-            <li key={id}>
-              <FileTile
-                draft
-                variant="row"
-                name={label}
-                kind={kind && fileKindName(kind)}
-                size={size === undefined ? undefined : sizeText(size)}
-                unscanned={unscanned}
-                href={href}
-                plain={!href}
-                onClick={
-                  href
-                    ? (event) => {
-                        followRouteLink(event, href, navigate);
-                      }
-                    : undefined
-                }
-                preview={
-                  kind
-                    ? { kind: "cover", file: { kind, draft: true } }
-                    : { kind: "pdf", draw: "doc", title: "", sub: "" }
-                }
-              />
-            </li>
-          ))}
+          {items.map(
+            ({ id, label, href, kind, size, unscanned, host, url }) => {
+              const draft = kind !== "link";
+              return (
+                <li key={id} className={draft ? undefined : css.draftLink}>
+                  <FileTile
+                    draft={draft}
+                    variant="row"
+                    name={label}
+                    kind={
+                      kind &&
+                      [fileKindName(kind), host].filter(Boolean).join(" · ")
+                    }
+                    size={size === undefined ? undefined : sizeText(size)}
+                    unscanned={unscanned}
+                    href={href ?? url}
+                    target={url ? "_blank" : undefined}
+                    rel={url ? "noopener noreferrer" : undefined}
+                    plain={!href && !url}
+                    onClick={
+                      href
+                        ? (event) => {
+                            followRouteLink(event, href, navigate);
+                          }
+                        : undefined
+                    }
+                    preview={
+                      kind
+                        ? { kind: "cover", file: { kind, draft } }
+                        : { kind: "pdf", draw: "doc", title: "", sub: "" }
+                    }
+                  />
+                </li>
+              );
+            },
+          )}
         </ul>
       )}
     </section>

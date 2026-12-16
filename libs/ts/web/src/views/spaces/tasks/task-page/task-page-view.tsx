@@ -54,7 +54,7 @@ import { CancelTaskDialog } from "./decision-dialogs";
 import { LoadingTask, MissingTask, useServerMarkup } from "./edges";
 import { TaskActors, TaskNavigation } from "./frame";
 import { PriorVerdict } from "./prior-verdict";
-import { projectTaskFile } from "./files-model";
+import { projectTaskFile, taskSourceHref } from "./files-model";
 import { TaskBody } from "./task-body";
 import { Facts } from "./task-facts";
 import { Header } from "./task-header";
@@ -118,6 +118,10 @@ export function TaskPageView(props: TaskPageViewProps) {
                 now: props.content.now && {
                   ...props.content.now,
                   drafts: props.content.now.drafts?.flatMap((draft) => {
+                    if (draft.url !== undefined)
+                      return [
+                        { ...draft, url: taskSourceHref(scope, draft.url) },
+                      ];
                     if (draft.href === undefined) return [draft];
                     const address = allowedRouteHref(
                       base,
