@@ -3468,7 +3468,9 @@ async fn insert_outbox_hint(
             Expr::val((Utc::now() - TimeDelta::seconds(2)).fixed_offset()),
         ])
         .to_owned();
-    auth.database.connection().execute(&insert).await?;
+    auth.database
+        .write(async |transaction| transaction.execute(&insert).await.map(|_| ()))
+        .await?;
     Ok(())
 }
 
