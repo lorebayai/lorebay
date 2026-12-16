@@ -297,6 +297,14 @@ async fn lists_return_one_page_and_preserve_roster_order() {
         &usernames,
     )
     .await;
+    let human = server.run(&["member", "list", "--space", &spaces[0]]).await;
+    assert_success(&human);
+    let table = String::from_utf8_lossy(&human.stdout);
+    let owner_row = table.lines().nth(1).unwrap();
+    assert!(owner_row.contains(&format!(
+        "\t{}\towner\tAlpha (active), Beta (active)",
+        server.username
+    )));
     assert_eq!(roster[0]["kind"], "person");
     let agents = roster[0]["agents"].as_array().unwrap();
     assert_eq!(agents.len(), 26);

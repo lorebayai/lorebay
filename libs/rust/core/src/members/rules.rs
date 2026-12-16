@@ -184,52 +184,14 @@ pub async fn list_space_members(
             async |handle| {
                 let authorized =
                     check_space(handle.transaction(), caller, slug, READ_ROLES).await?;
-                let space_id = require_stored_id(&authorized.space.id)?;
-                let scope = serde_json::to_string(&(
+                list_space_members_page(
+                    handle.transaction(),
+                    caller,
                     &authorized.space.id,
-                    filters.role,
-                    filters.kind,
-                    filters.q.as_ref().map(TaskKeyword::as_str),
-                    filters.former,
-                ))
-                .map_err(anyhow::Error::from)?;
-                let binding = cursor_binding(format!("members:{}", sha256_hex(&scope)), 3, caller);
-                let after = roster_after(&binding, &options)?;
-                let repository = MemberRepository::builder()
-                    .connection(handle.transaction())
-                    .build();
-                let mut records = repository
-                    .list_grouped_people(GroupedRosterQuery {
-                        tenant: &caller.tenant_id,
-                        space_id: &authorized.space.id,
-                        filters: &filters,
-                        after: after.as_ref(),
-                        limit: options.page_size + 1,
-                    })
-                    .await?;
-                let has_more = records.len() as u64 > options.page_size;
-                records.truncate(options.page_size as usize);
-                let next_cursor = records.last().filter(|_| has_more).map(|record| {
-                    encode_keyset(&binding, SortKey::Text(record.name.clone()), record.id)
-                });
-                let people: Vec<_> = records.iter().map(|record| record.id).collect();
-                let agents = repository
-                    .agents_for_people(&authorized.space.id, &people, filters.former)
-                    .await?;
-                let items = records
-                    .into_iter()
-                    .map(|record| member_group(record, &agents, &filters))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let counts = repository
-                    .space_member_counts(&caller.tenant_id, &[space_id])
-                    .await?
-                    .remove(&space_id)
-                    .unwrap_or_default();
-                Ok(SpaceMembersPage {
-                    items,
-                    counts,
-                    next_cursor,
-                })
+                    &options,
+                    &filters,
+                )
+                .await
             },
         )
         .await
@@ -498,6 +460,64 @@ async fn save_person_member(
             .await?;
     }
     Ok(())
+}
+
+async fn list_space_members_page(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space_id: &str,
+    options: &PageOptions,
+    filters: &SpaceMemberFilters,
+) -> Result<SpaceMembersPage, SpaceMemberError> {
+    let stored_space_id = require_stored_id(space_id)?;
+    let scope = serde_json::to_string(&(
+        space_id,
+        filters.role,
+        filters.kind,
+        filters.q.as_ref().map(TaskKeyword::as_str),
+        filters.former,
+    ))
+    .map_err(anyhow::Error::from)?;
+    let binding = cursor_binding(format!("members:{}", sha256_hex(&scope)), 3, caller);
+    let after = roster_after(&binding, options)?;
+    let repository = MemberRepository::builder().connection(transaction).build();
+    let mut records = repository
+        .list_grouped_people(GroupedRosterQuery {
+            tenant: &caller.tenant_id,
+            space_id,
+            filters,
+            after: after.as_ref(),
+            limit: options.page_size + 1,
+        })
+        .await?;
+    let has_more = records.len() as u64 > options.page_size;
+    records.truncate(options.page_size as usize);
+    let next_cursor = records
+        .last()
+        .filter(|_| has_more)
+        .map(|record| encode_keyset(&binding, SortKey::Text(record.name.clone()), record.id));
+    let people: Vec<_> = records.iter().map(|record| record.id).collect();
+    let agents = if people.is_empty() || filters.kind == Some(SpaceMemberKind::Person) {
+        Vec::new()
+    } else {
+        repository
+            .agents_for_people(space_id, &people, filters.former)
+            .await?
+    };
+    let items = records
+        .into_iter()
+        .map(|record| member_group(record, &agents, filters))
+        .collect::<Result<Vec<_>, _>>()?;
+    let counts = repository
+        .space_member_counts(&caller.tenant_id, &[stored_space_id])
+        .await?
+        .remove(&stored_space_id)
+        .unwrap_or_default();
+    Ok(SpaceMembersPage {
+        items,
+        counts,
+        next_cursor,
+    })
 }
 
 fn member_group(

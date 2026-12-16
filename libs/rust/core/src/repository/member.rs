@@ -165,6 +165,9 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         people: &[Uuid],
         former: bool,
     ) -> Result<Vec<Model>, DbErr> {
+        if people.is_empty() {
+            return Ok(Vec::new());
+        }
         Entity::find()
             .filter(Column::SpaceId.eq(stored_id(space_id)))
             .filter(Column::AccountId.is_in(people.iter().copied()))
@@ -387,6 +390,9 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         spaces: &[Uuid],
         accounts: &[Uuid],
     ) -> Result<Vec<Model>, DbErr> {
+        if spaces.is_empty() || accounts.is_empty() {
+            return Ok(Vec::new());
+        }
         Entity::find()
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
             .filter(Column::AccountId.is_in(accounts.iter().copied()))
@@ -397,6 +403,9 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     }
 
     pub async fn reactivate_owners(&self, ids: &[Uuid], now: i64) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
         Entity::update_many()
             .col_expr(Column::State, Expr::value("active"))
             .col_expr(Column::Role, Expr::value("owner"))
@@ -699,7 +708,7 @@ fn grouped_match(backend: DbBackend, roster: &GroupedRosterQuery<'_>) -> Conditi
     let mut person = Cond::all()
         .add(Expr::col((Entity, Column::State)).is_in(["active", "removed"]))
         .add(names.clone());
-    if filters.former && filters.kind == Some(SpaceMemberKind::Person) {
+    if filters.former {
         person = person.add(Expr::col((Entity, Column::State)).eq("removed"));
     }
     if let Some(role) = filters.role {
@@ -714,13 +723,7 @@ fn grouped_match(backend: DbBackend, roster: &GroupedRosterQuery<'_>) -> Conditi
     let mut allowed = Cond::all()
         .add(Expr::col((Entity, Column::State)).is_in(["active", "removed"]))
         .add(matches);
-    if filters.former {
-        allowed = allowed.add(
-            Cond::any()
-                .add(Expr::col((Entity, Column::State)).eq("removed"))
-                .add(Expr::exists(roster_agents(true))),
-        );
-    } else {
+    if !filters.former {
         allowed = allowed
             .add(Expr::col((Entity, Column::State)).eq("active"))
             .add(Expr::col((SpacePerson::Table, SpacePerson::RemovedAt)).is_null());

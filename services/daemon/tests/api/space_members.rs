@@ -1043,11 +1043,27 @@ async fn assert_former_sponsor_filters(server: &Server, owner: &Value, former: &
         &[("former", "true"), ("role", "owner")],
     )
     .await;
+    assert_eq!(owner_only["items"], json!([]));
     assert_eq!(
-        owner_only["items"][0]["person"],
-        former["items"][0]["person"]
+        list_page(
+            server,
+            owner,
+            &members_path(),
+            &[("former", "true"), ("role", "owner"), ("q", "Zoe Owner")]
+        )
+        .await["items"],
+        json!([])
     );
-    assert_eq!(owner_only["items"][0]["agents"], json!([]));
+    assert_eq!(
+        list_page(
+            server,
+            owner,
+            &members_path(),
+            &[("former", "true"), ("role", "contributor")]
+        )
+        .await["items"],
+        former["items"]
+    );
     assert_eq!(
         list_page(
             server,
