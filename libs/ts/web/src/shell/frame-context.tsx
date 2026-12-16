@@ -1,5 +1,3 @@
-"use client";
-
 import { createContext } from "react";
 import type { AppFrameProps, SpaceSection } from "./app-frame";
 
