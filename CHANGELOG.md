@@ -1059,6 +1059,12 @@ that depends on a crate under `libs/rust/` can observe.
   configured policy on every path that decides a new account and in
   discovery's `sign_up`. A Host may wrap `default_sign_up_policy`. Existing
   accounts sign in without asking it.
+- `lorebay-auth` adds `SetupLinkUsedCallback`, registered with
+  `ServerBuilder::on_setup_link_used`. Every fresh acceptance that uses a
+  setup link calls it once in its own transaction, before in-write consumers,
+  whether the person is added or already in. A retry after a rollback calls
+  it again; a replay does not. Its error fails the acceptance, and a Host
+  that supplied the transaction must roll it back.
 - **Breaking:** `@lorebay/web` gates, matches and navigates host pages alongside
   shared pages, including named search, nav modes and declared live hints.
   Host context and endpoints retain host surface names; role choices honor

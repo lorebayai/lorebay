@@ -11,9 +11,9 @@ use axum::Router;
 use axum::extract::FromRef;
 use lorebay_auth::{
     AccountStore, AllowlistChange, AllowlistError, AuthState, Identity, OrgTenant, PeopleSource,
-    SignInMethod, SignUpPolicy, UsersFileAccountMap, UsersFileAccounts, change_allowlist_in,
-    default_account_store, default_bot_check, default_sign_in_methods, default_sign_up_policy,
-    token_verifier,
+    SetupLinkUsedCallback, SignInMethod, SignUpPolicy, UsersFileAccountMap, UsersFileAccounts,
+    change_allowlist_in, default_account_store, default_bot_check, default_sign_in_methods,
+    default_sign_up_policy, token_verifier,
 };
 use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
@@ -245,6 +245,12 @@ impl ServerBuilder {
     /// Adds the host's own change consumers to the OSS crates' consumers.
     pub fn on_change(mut self, consumers: Vec<Arc<dyn ChangeConsumer>>) -> Self {
         self.consumers = consumers;
+        self
+    }
+
+    /// Runs the host's callback inside every fresh acceptance that uses a setup link.
+    pub fn on_setup_link_used(mut self, callback: Arc<dyn SetupLinkUsedCallback>) -> Self {
+        self.parts.insert(callback);
         self
     }
 
