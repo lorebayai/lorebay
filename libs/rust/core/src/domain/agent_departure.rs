@@ -235,7 +235,7 @@ async fn apply_departure(
     take_back_departure_holds(write, &mut rows.requests).await?;
     let mut counts = rows.counts();
     counts.work_transitions = rows.transitions(&input.cause);
-    end_tasks(write.transaction(), &rows.tasks, input).await?;
+    end_tasks(write.transaction(), &rows, input).await?;
     let requests = rows.requests.iter().map(|row| row.id).collect::<Vec<_>>();
     let actor = input
         .actor_id
@@ -262,18 +262,34 @@ async fn apply_departure(
         .build()
         .withdraw_requests(&requests, actor, input.now)
         .await?;
-    PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .withdraw(
-            &requests,
-            actor,
-            input.now,
-            (&input.cause, Some(&input.reason)),
-        )
-        .await?;
+    withdraw_departure_requests(write.transaction(), &rows, input, actor).await?;
     end_memberships(write, tenant, input, &rows.members).await?;
     Ok(counts)
+}
+
+async fn withdraw_departure_requests(
+    transaction: &DatabaseTransaction,
+    rows: &DepartureRows,
+    input: &AgentDepartureInput,
+    actor: Option<uuid::Uuid>,
+) -> Result<(), AgentMembershipError> {
+    let mut groups = BTreeMap::<&str, Vec<_>>::new();
+    for row in &rows.requests {
+        let reason = row
+            .from_task_id
+            .and_then(|id| rows.cascaded.get(&id))
+            .map_or(input.reason.as_str(), String::as_str);
+        groups.entry(reason).or_default().push(row.id);
+    }
+    let requests = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build();
+    for (reason, ids) in groups {
+        requests
+            .withdraw(&ids, actor, input.now, (&input.cause, Some(reason)))
+            .await?;
+    }
+    Ok(())
 }
 
 async fn take_back_departure_holds(
@@ -641,18 +657,32 @@ async fn remove_agent_in(
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct DepartureRows {
+    cascaded: BTreeMap<uuid::Uuid, String>,
     members: Vec<member::Model>,
     tasks: Vec<space_task::Model>,
     requests: Vec<space_person_request::Model>,
 }
 
 impl DepartureRows {
+    fn returns(&self, task: &space_task::Model) -> bool {
+        task.planner_person_id.is_some() && !self.cascaded.contains_key(&task.id)
+    }
+
+    fn cancellations<'a>(&'a self, reason: &'a str) -> BTreeMap<&'a str, Vec<uuid::Uuid>> {
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for task in self.tasks.iter().filter(|task| !self.returns(task)) {
+            let reason = self.cascaded.get(&task.id).map_or(reason, String::as_str);
+            groups.entry(reason).or_default().push(task.id);
+        }
+        groups
+    }
+
     fn transitions(&self, cause: &str) -> Vec<crate::WorkTransition> {
         let tasks = self
             .tasks
             .iter()
             .map(|row| {
-                let returned = row.planner_person_id.is_some();
+                let returned = self.returns(row);
                 work_transition(
                     if returned {
                         crate::TASK_UNCLAIMED
@@ -723,13 +753,13 @@ impl DepartureRows {
             canceled_task_keys: self
                 .tasks
                 .iter()
-                .filter(|row| row.planner_person_id.is_none())
+                .filter(|row| !self.returns(row))
                 .map(|row| departure_key(row.space_id, KeyKind::Task, row.number))
                 .collect(),
             returned_task_keys: self
                 .tasks
                 .iter()
-                .filter(|row| row.planner_person_id.is_some())
+                .filter(|row| self.returns(row))
                 .map(|row| departure_key(row.space_id, KeyKind::Task, row.number))
                 .collect(),
             withdrawn_request_keys: self
@@ -789,7 +819,7 @@ async fn locked_departure_rows(
 
 async fn end_tasks(
     transaction: &DatabaseTransaction,
-    tasks: &[space_task::Model],
+    rows: &DepartureRows,
     input: &AgentDepartureInput,
 ) -> Result<(), AgentMembershipError> {
     let now = stored_time(input.now)?;
@@ -810,17 +840,17 @@ async fn end_tasks(
         ..Default::default()
     };
     let repo = TaskRepository::builder().connection(transaction).build();
-    let canceled = tasks
+    for (reason, ids) in rows.cancellations(&input.reason) {
+        model.state_reason = Set(Some(reason.to_owned()));
+        repo.update_ids(&ids, model.clone()).await?;
+    }
+    let returned = rows
+        .tasks
         .iter()
-        .filter(|task| task.planner_person_id.is_none())
+        .filter(|task| rows.returns(task))
         .map(|task| task.id)
         .collect::<Vec<_>>();
-    repo.update_ids(&canceled, model.clone()).await?;
-    let returned = tasks
-        .iter()
-        .filter(|task| task.planner_person_id.is_some())
-        .map(|task| task.id)
-        .collect::<Vec<_>>();
+    model.state_reason = Set(Some(input.reason.clone()));
     model.state = Set("planned".into());
     model.ended_at = Set(None);
     repo.return_to_planners(&returned, model).await?;
@@ -873,6 +903,7 @@ async fn departure_rows_for(
         .build()
         .open_for_agents(agents, &spaces)
         .await?;
+    let (tasks, cascaded) = cascade_departure_tasks(transaction, tasks, agents).await?;
     let member_ids = if membership == AgentMembershipEffect::Remove {
         members.iter().map(|row| row.id).collect::<Vec<_>>()
     } else {
@@ -889,10 +920,61 @@ async fn departure_rows_for(
         )
         .await?;
     Ok(DepartureRows {
+        cascaded,
         members,
         tasks,
         requests,
     })
+}
+
+async fn cascade_departure_tasks(
+    transaction: &DatabaseTransaction,
+    mut tasks: Vec<space_task::Model>,
+    agents: &[uuid::Uuid],
+) -> Result<(Vec<space_task::Model>, BTreeMap<uuid::Uuid, String>), AgentMembershipError> {
+    let repository = TaskRepository::builder().connection(transaction).build();
+    let parent_ids = tasks
+        .iter()
+        .filter_map(|task| task.parent_id)
+        .collect::<BTreeSet<_>>();
+    let parents = repository
+        .by_ids(&parent_ids.into_iter().collect::<Vec<_>>())
+        .await?;
+    let mut frontier = tasks
+        .iter()
+        .filter(|task| task.planner_person_id.is_none())
+        .chain(parents.iter().filter(|parent| parent.state == "canceled"))
+        .map(|task| (task.id, task.number))
+        .collect::<BTreeMap<_, _>>();
+    let mut seen = frontier.keys().copied().collect::<BTreeSet<_>>();
+    let mut known = tasks.iter().map(|task| task.id).collect::<BTreeSet<_>>();
+    let mut cascaded = BTreeMap::new();
+    while !frontier.is_empty() {
+        let children = repository
+            .planned_children(&frontier.keys().copied().collect::<Vec<_>>(), agents)
+            .await?;
+        let mut next = BTreeMap::new();
+        for child in children {
+            if !seen.insert(child.id) {
+                continue;
+            }
+            if let Some(number) = child.parent_id.and_then(|id| frontier.get(&id)) {
+                cascaded.insert(
+                    child.id,
+                    format!(
+                        "not needed: {} was canceled",
+                        format_key(KeyKind::Task, *number)
+                    ),
+                );
+            }
+            next.insert(child.id, child.number);
+            if known.insert(child.id) {
+                tasks.push(child);
+            }
+        }
+        frontier = next;
+    }
+    Ok((tasks, cascaded))
 }
 
 async fn lock_sponsor_work(
@@ -907,6 +989,7 @@ async fn lock_sponsor_work(
         .build()
         .open_for_agents(agents, spaces)
         .await?;
+    let (tasks, _) = cascade_departure_tasks(transaction, tasks, agents).await?;
     let waiting = PersonRequestRepository::builder()
         .connection(transaction)
         .build()

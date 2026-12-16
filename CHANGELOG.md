@@ -8,6 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- When departure cancels a parent, its Planned descendants are canceled too,
+  including held plans being released by that departure. Their parent links and
+  planner history remain, and their open requests are withdrawn with the
+  cascade reason. Held plans under surviving parents return to Planned.
 - Agent controls report caller-readable task and request keys alongside total
   effect counts. The CLI shows these scoped keys on confirmation.
   Organization removal notices list canceled tasks and distinguish leaving.

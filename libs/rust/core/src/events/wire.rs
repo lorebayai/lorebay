@@ -632,12 +632,13 @@ async fn complete_task_event(transaction: &DatabaseTransaction, event: &mut Even
     else {
         return Ok(());
     };
-    if let Some((random_id, agent, person)) = space_task::Entity::find_by_id(record.id)
+    if let Some((random_id, agent, planner, person)) = space_task::Entity::find_by_id(record.id)
         .select_only()
         .column(space_task::Column::RandomId)
         .column(space_task::Column::AgentId)
+        .column(space_task::Column::PlannerAgentId)
         .column(space_task::Column::PersonId)
-        .into_tuple::<(Uuid, Option<Uuid>, Uuid)>()
+        .into_tuple::<(Uuid, Option<Uuid>, Option<Uuid>, Uuid)>()
         .one(transaction)
         .await?
     {
@@ -648,7 +649,7 @@ async fn complete_task_event(transaction: &DatabaseTransaction, event: &mut Even
         if event.kind == TASK_CANCELED.name {
             event
                 .metadata
-                .insert("agent".into(), serde_json::json!(agent));
+                .insert("agent".into(), serde_json::json!(agent.or(planner)));
             if event
                 .actor
                 .as_ref()

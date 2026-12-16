@@ -128,7 +128,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
     expect(request.proposals).toHaveLength(1);
   });
 
-  const seedWork = async (label: string) => {
+  const seedWork = async (label: string, parentState: "done" | "working") => {
     const parent = toolRecord<TaskRecord>(
       await toolWrite(reviewer, "create_task", {
         space_id: space.id,
@@ -142,12 +142,14 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
         parent: parent.task_id,
       }),
     );
-    toolRecord(
-      await toolWrite(reviewer, "update_task", {
-        task_id: parent.task_id,
-        state: "done",
-      }),
-    );
+    if (parentState === "done") {
+      toolRecord(
+        await toolWrite(reviewer, "update_task", {
+          task_id: parent.task_id,
+          state: "done",
+        }),
+      );
+    }
     toolRecord(
       await toolWrite(reviewer, "claim_task", { task_id: child.task_id }),
     );
@@ -167,21 +169,26 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
         title: `${label} started`,
       }),
     );
-    return { child, request, started };
+    return { parent, child, request, started, parentState };
   };
   const checkDeparture = async (
     work: Awaited<ReturnType<typeof seedWork>>,
     reason: string,
   ) => {
-    for (const [task, state] of [
-      [work.child, "planned"],
-      [work.started, "canceled"],
+    const cascaded = work.parentState === "working";
+    const childReason = cascaded
+      ? `not needed: ${work.parent.key} was canceled`
+      : reason;
+    for (const [task, state, stateReason] of [
+      [work.parent, cascaded ? "canceled" : "done", cascaded ? reason : null],
+      [work.child, cascaded ? "canceled" : "planned", childReason],
+      [work.started, "canceled", reason],
     ] as const) {
       expect(
         cliRecord<TaskRecord>(
           await owners.cli.run("task", "show", task.key, "--space", space.slug),
         ),
-      ).toMatchObject({ state, holder: null, state_reason: reason });
+      ).toMatchObject({ state, holder: null, state_reason: stateReason });
     }
     expect(
       cliRecord(
@@ -193,10 +200,10 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
           space.slug,
         ),
       ),
-    ).toMatchObject({ status: "withdrawn", reason });
+    ).toMatchObject({ status: "withdrawn", reason: childReason });
   };
   await test.step("becoming a Viewer ends the sponsored agent's work", async () => {
-    const work = await seedWork("demotion");
+    const work = await seedWork("demotion", "done");
     const sponsor = await setRole("viewer");
     await checkDeparture(
       work,
@@ -211,7 +218,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
     });
 
   await test.step("a removed person can't read or write the space", async () => {
-    const work = await seedWork("removal");
+    const work = await seedWork("removal", "working");
     cliRecord(
       await owners.cli.run(
         "member",

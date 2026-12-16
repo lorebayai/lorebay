@@ -126,6 +126,29 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
+    pub async fn planned_children(
+        &self,
+        parents: &[Uuid],
+        agents: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        if parents.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::ParentId.is_in(parents.iter().copied()))
+            .filter(Column::PlannerPersonId.is_not_null())
+            .filter(
+                Condition::any().add(Column::State.eq("planned")).add(
+                    Condition::all()
+                        .add(Column::Holder.is_in(agents.iter().copied()))
+                        .add(Column::State.is_in(["working", "waiting"])),
+                ),
+            )
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn ended_for_agents(
         &self,
         agents: &[Uuid],
