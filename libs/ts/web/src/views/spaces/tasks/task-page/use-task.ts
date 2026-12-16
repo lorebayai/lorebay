@@ -24,6 +24,7 @@ import type { Ask, Scene, TaskActor, Tested } from "./model";
 import type { TaskRecord } from "./task-record";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../capabilities";
+import { resultTabs, shownTab } from "./result-tabs";
 import { requiresInboxHandoff } from "../../../../api/requests";
 import type { StepUpDecision } from "../../requests/step-up/model";
 import type {
@@ -167,7 +168,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   resultComments?: RecordComments;
   resultVersions?: readonly number[];
   reading?: ReviewReading;
-  confidence: { level: string; words: string };
+  confidence?: { level: string; words: string };
   earlierVerdicts: readonly EarlierVerdict[];
   mode?: Mode;
   onModeChange?: (mode: Mode) => void;
@@ -206,7 +207,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   documents: readonly Doc[];
   files: readonly FileRecord[];
   planSheet: string;
-  details: {
+  details?: {
     next: string;
     decisions: readonly string[];
     deadEnd: string;
@@ -319,7 +320,6 @@ export function useTask(
     verdict = null,
     dialog: verdictDialog = null,
     previewFile = null,
-    tab,
     chapter,
     decidedNow = false,
     answerRecord: answer = null,
@@ -343,6 +343,10 @@ export function useTask(
     props.taskId,
     version,
   );
+  const tab =
+    base.kind === "result" || base.kind === "delivered"
+      ? shownTab(resultTabs(props, base.kind, Boolean(result)), props.tab)
+      : props.tab;
   const writable = !!props.navigation.permissions?.has("write_content");
   const commentsReleased = isReleased("comments", props.navigation.released);
   const sourceComments =

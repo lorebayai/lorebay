@@ -135,7 +135,7 @@ export function compactTaskPrompt(task: Task, reader: string) {
       if (!failure) return undefined;
       return {
         label: "Copy a prompt to retry",
-        text: `Start a new task linked to ${task.title}: ${href}. Needs: ${failure.needs}. Next: ${failure.next}.`,
+        text: `Start a new task linked to ${task.title}: ${href}. Needs: ${failure.needs ?? ""}. Next: ${failure.next ?? ""}.`,
       };
     }
     case "working":

@@ -117,6 +117,7 @@ export function TaskPageView(props: TaskPageViewProps) {
                 now: props.content.now && {
                   ...props.content.now,
                   drafts: props.content.now.drafts?.flatMap((draft) => {
+                    if (draft.href === undefined) return [draft];
                     const address = allowedRouteHref(
                       base,
                       navigation,
@@ -402,7 +403,7 @@ function TaskPage({
     const effects =
       scene.kind === "canceled" && canceled
         ? [
-            { label: "Reason", value: canceled.why },
+            ...(canceled.why ? [{ label: "Reason", value: canceled.why }] : []),
             ...(canceled.replacement
               ? [
                   {
@@ -424,8 +425,8 @@ function TaskPage({
               { label: "Tried", value: failed.tried },
               { label: "Needs", value: failed.needs },
               { label: "Next step", value: failed.next },
-            ]
-          : scene.kind === "planned" && planned
+            ].filter(({ value }) => value)
+          : scene.kind === "planned" && planned?.brief
             ? [{ label: "Brief", value: planned.brief }]
             : [];
     return (

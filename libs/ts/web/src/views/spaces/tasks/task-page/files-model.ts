@@ -17,6 +17,8 @@ export type FileRecord = {
   filename?: string;
   kind: FileKind;
   group: FileGroup;
+  /** Bytes. */
+  size?: number;
   version?: number;
   newerCopy?: { number: number; href: string };
   versionOne?: string;
@@ -107,6 +109,21 @@ export function versionText(file: FileRecord) {
   return file.version === undefined
     ? undefined
     : `Version ${String(file.version)}`;
+}
+
+const kilobyte = 1024;
+const megabyte = kilobyte * 1024;
+const gigabyte = megabyte * 1024;
+
+export function sizeText(bytes: number) {
+  if (bytes < kilobyte) return `${String(bytes)} B`;
+  const [value, unit] =
+    bytes < megabyte
+      ? [bytes / kilobyte, "KB"]
+      : bytes < gigabyte
+        ? [bytes / megabyte, "MB"]
+        : [bytes / gigabyte, "GB"];
+  return `${String(Number(value.toFixed(value >= 10 ? 0 : 1)))} ${unit}`;
 }
 
 export function fileKindName(kind: FileKind) {

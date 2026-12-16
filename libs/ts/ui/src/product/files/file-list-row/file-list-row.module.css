@@ -127,8 +127,8 @@
 }
 
 @media (hover: hover) {
-  .item[data-secondary-link]:hover,
-  .item:not([data-secondary-link]):hover .layout {
+  .item[data-openable][data-secondary-link]:hover,
+  .item[data-openable]:not([data-secondary-link]):hover .layout {
     background: var(--color-surface-hover);
   }
 

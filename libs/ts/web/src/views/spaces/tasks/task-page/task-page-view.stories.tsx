@@ -121,6 +121,26 @@ export const AcceptedOthersPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const DoneWithMarkdownResult: Story = {
+  name: "A done task with a Markdown result",
+  args: { state: "served-done" },
+};
+
+export const WorkingWithResultSoFar: Story = {
+  name: "A working task with a result so far",
+  args: { state: "served-working" },
+};
+
+export const FailedWithReasonOnly: Story = {
+  name: "A failed task with only its reason",
+  args: { state: "served-failed" },
+};
+
+export const CanceledWithPartialResult: Story = {
+  name: "A canceled task with a partial result",
+  args: { state: "served-canceled" },
+};
+
 export const Returned: Story = {
   name: "Task page, returned",
   args: { state: "returned" },

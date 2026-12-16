@@ -280,7 +280,7 @@
   font: var(--type-label-button);
 }
 
-.drafts ul {
+.drafts > ul {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -401,6 +401,16 @@
   background: var(--color-surface-raised);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sheet);
+}
+
+.markdownSheet {
+  padding: var(--space-md);
+}
+
+@container page (width >= 44rem) {
+  .markdownSheet {
+    padding: var(--space-lg);
+  }
 }
 
 .path {

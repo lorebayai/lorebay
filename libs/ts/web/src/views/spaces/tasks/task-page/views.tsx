@@ -7,6 +7,7 @@ import { CopyButton } from "@lorebay/ui/copy-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { FileTile } from "@lorebay/ui/file-tile";
 import { Icon } from "@lorebay/ui/icon";
+import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { TaskLink as Link } from "./frame";
 import {
   Tabs,
@@ -33,9 +34,11 @@ import { useId, useState, type ReactNode } from "react";
 import { Paper, type Doc } from "@lorebay/ui/result-reader";
 import { forWhom, Mark, Name, Named, Who } from "./frame";
 import { TaskRecordFacts } from "./task-record";
+import { isReleased } from "../../../../capabilities";
 import { followRouteLink } from "../../../../shell/route-navigation";
 import { AskSponsor } from "./task-waiting";
 import { QuestionDetails } from "./request-details";
+import { TaskFilesTab } from "./task-files-tab";
 import type { TaskView } from "./use-task";
 import css from "./views.module.css";
 
@@ -43,6 +46,8 @@ type Reference = {
   label: string;
   href: string;
 };
+
+type Draft = Omit<Reference, "href"> & { href?: string };
 
 type TaskReference = Reference & { agent: string; state: string };
 
@@ -58,45 +63,53 @@ export type Suggestion = {
 };
 
 export type NowContent = {
-  headline: string;
-  brief: string;
+  headline?: string;
+  brief?: string;
+  /** Markdown. */
+  result?: string;
   elapsed?: string;
   waitingFor?: string;
   looking?: readonly string[];
   emails?: { sent: number; total: number };
   steps?: { current: number; total: number };
   chapters?: readonly ChapterSpineChapter[];
-  drafts?: readonly Reference[];
+  drafts?: readonly Draft[];
   quietPrompt?: string;
   suggestions?: readonly Suggestion[];
 };
 
 export type FailedContent = {
-  brief: string;
-  failure: string;
+  brief?: string;
+  failure?: string;
   expired?: boolean;
-  tried: string;
-  needs: string;
-  next: string;
+  tried?: string;
+  needs?: string;
+  next?: string;
   retrySummary?: string;
+  /** Markdown. */
+  result?: string;
 };
 
 export type PlannedContent = {
-  brief: string;
-  status: string;
+  brief?: string;
+  status?: string;
   blockedBy?: TaskReference;
   blocks?: TaskReference;
   knowledge?: Reference;
 };
 
 export type DeliveredContent = {
-  brief: string;
-  document: Doc;
+  brief?: string;
+  document?: Doc;
+  /** Markdown. */
+  markdown?: string;
 };
 
 export type CanceledContent = {
   actor: string;
-  why: string;
+  why?: string;
+  /** Markdown. */
+  result?: string;
   at?: number;
   replacement?: TaskReference;
   partial?: string;
@@ -109,39 +122,60 @@ function TwoTabs({
   first,
   children,
   details,
+  withFiles = false,
 }: {
   view: TaskView;
   first: string;
-  children: ReactNode;
+  children?: ReactNode;
   details: ReactNode;
+  withFiles?: boolean;
 }) {
+  const sections = [
+    ...(children ? (["result"] as const) : []),
+    ...(withFiles && view.files.length ? (["files"] as const) : []),
+    "details" as const,
+  ];
+  const [fallback = "details"] = sections;
+  const current = sections.find((section) => section === view.tab) ?? fallback;
+  const list = <dl className={css.details}>{details}</dl>;
+  if (sections.length === 1) return list;
+  const tabClass = view.phone ? css.phoneTab : undefined;
   return (
     <Tabs
-      value={view.tab === "details" ? "details" : "result"}
+      value={current}
       onValueChange={(tab) => {
-        view.setTab(tab === "details" ? "details" : "result");
+        if (tab === "result" || tab === "files" || tab === "details")
+          view.setTab(tab);
       }}
     >
       <TabsList className={css.tabs} aria-label="Task views">
-        <TabsTab
-          className={view.phone ? css.phoneTab : undefined}
-          value="result"
-        >
-          {first}
-        </TabsTab>
-        <TabsTab
-          className={view.phone ? css.phoneTab : undefined}
-          value="details"
-        >
+        {children && (
+          <TabsTab className={tabClass} value="result">
+            {first}
+          </TabsTab>
+        )}
+        {sections.includes("files") && (
+          <TabsTab className={tabClass} value="files">
+            Files
+          </TabsTab>
+        )}
+        <TabsTab className={tabClass} value="details">
           Details
         </TabsTab>
         <TabsIndicator />
       </TabsList>
-      <TabsPanel value="result" className={css.panel}>
-        {children}
-      </TabsPanel>
+      {children && (
+        <TabsPanel value="result" className={css.panel}>
+          {children}
+        </TabsPanel>
+      )}
+      {sections.includes("files") && (
+        <TabsPanel value="files" className={css.panel} keepMounted>
+          <TaskFilesTab view={view} active={current === "files"} />
+        </TabsPanel>
+      )}
       <TabsPanel value="details" className={css.panel}>
-        <dl className={css.details}>{details}</dl>
+        {list}
       </TabsPanel>
     </Tabs>
   );
@@ -356,34 +390,51 @@ function Steps({
 }
 
 function Drafts({
+  result,
   items,
   navigate,
 }: {
-  items: readonly Reference[];
+  result?: string;
+  items: readonly Draft[];
   navigate: (href: string) => void;
 }) {
   const headingId = useId();
   return (
     <section className={css.drafts} aria-labelledby={headingId}>
       <h2 id={headingId}>Result so far</h2>
-      <ul>
-        {items.map(({ label, href }) => (
-          <li key={href}>
-            <FileTile
-              draft
-              variant="row"
-              name={label}
-              href={href}
-              onClick={(event) => {
-                followRouteLink(event, href, navigate);
-              }}
-              preview={{ kind: "pdf", draw: "doc", title: "", sub: "" }}
-            />
-          </li>
-        ))}
-      </ul>
+      {result && <MarkdownView markdown={result} variant="compact" />}
+      {items.length > 0 && (
+        <ul>
+          {items.map(({ label, href }) => (
+            <li key={href ?? label}>
+              <FileTile
+                draft
+                variant="row"
+                name={label}
+                href={href}
+                aria-disabled={href ? undefined : true}
+                onClick={
+                  href
+                    ? (event) => {
+                        followRouteLink(event, href, navigate);
+                      }
+                    : undefined
+                }
+                preview={{ kind: "pdf", draw: "doc", title: "", sub: "" }}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
+}
+
+export function outlineChapter(view: TaskView) {
+  const chapters = view.content.history;
+  if (!chapters?.length || isReleased("live_view", view.navigation.released))
+    return undefined;
+  return Math.max(...chapters.map(({ number }) => number));
 }
 
 export function NowView({
@@ -404,15 +455,43 @@ export function NowView({
   const canCopy = Boolean(view.quietPrompt) && !view.phone;
   const askQuiet =
     Boolean(content.quietPrompt) && view.canAct && !view.isSponsor;
-  const hasOutline = !!content.chapters?.length;
+  const historyChapter = outlineChapter(view);
+  const hasOutline = historyChapter !== undefined || !!content.chapters?.length;
   const displayOutline = view.phone || compact;
+  const outlineOpen = historyChapter === undefined && live;
+  const toggleOutline = () => {
+    if (historyChapter === undefined) setLive(!live);
+    else view.openHistory(historyChapter);
+  };
+  const outlineState =
+    historyChapter === undefined
+      ? { "aria-expanded": live, "aria-controls": live ? outlineId : undefined }
+      : undefined;
+  const asked = content.waitingFor && scene.ask;
+  const sentence = asked || content.headline;
+  const canSuggest =
+    view.canAct && (Boolean(view.onSuggest) || !!content.suggestions?.length);
+  const drafts = content.drafts ?? [];
+  const hasFigure = Boolean(
+    content.emails || content.steps || content.looking?.length,
+  );
+  const body = Boolean(
+    sentence ||
+    hasFigure ||
+    hasOutline ||
+    canCopy ||
+    askQuiet ||
+    canSuggest ||
+    content.result ||
+    drafts.length > 0,
+  );
   return (
     <TwoTabs
       view={view}
       first="Now"
       details={
         <>
-          <Detail label="Asked for">{content.brief}</Detail>
+          {content.brief && <Detail label="Asked for">{content.brief}</Detail>}
           <Agent view={view} />
           {scene.claimLapsed && <Detail label="Claim">claim lapsed</Detail>}
           <RelatedTask view={view} />
@@ -420,151 +499,155 @@ export function NowView({
         </>
       }
     >
-      <div
-        className={css.now}
-        data-working=""
-        data-phone={view.phone || undefined}
-      >
-        <div className={css.sentence}>
-          <span className={css.pair} aria-hidden="true">
-            <Mark name={scene.agent} size="lg" />
-            {content.waitingFor && !view.phone && (
-              <>
-                <Icon icon={ArrowRight} />
-                <Mark name={content.waitingFor} size="lg" />
-              </>
-            )}
-          </span>
-          <p>
-            <small>
-              <Name name={scene.agent} />
-              {content.waitingFor ? (
-                <>
-                  {" "}
-                  asked <Who name={content.waitingFor} size="xs" />
-                </>
-              ) : (
-                " says"
-              )}
-            </small>
-            <strong>
-              {content.waitingFor && scene.ask ? (
-                <QuestionDetails ask={scene.ask}>
-                  <q>{scene.ask.title}</q>
-                </QuestionDetails>
-              ) : (
-                content.headline
-              )}
-            </strong>
-          </p>
-        </div>
-        {(content.emails || content.steps || !!content.looking?.length) && (
-          <div className={css.workingFigure}>
-            {content.emails && <Letters {...content.emails} />}
-            {content.steps && (
-              <Steps {...content.steps} agent={view.scene.agent} />
-            )}
-            {!!content.looking?.length && (
-              <div className={css.presence}>
-                {content.looking.map((name) => (
-                  <span key={name}>
-                    <Who name={name} size="xs" /> is looking
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-        <div className={css.workControls}>
-          {(hasOutline || canCopy || askQuiet) && (
-            <div className={css.way}>
-              {hasOutline &&
-                (view.phone ? (
-                  <button
-                    type="button"
-                    className={css.outlineRow}
-                    aria-expanded={live}
-                    aria-controls={live ? outlineId : undefined}
-                    onClick={() => {
-                      setLive(!live);
-                    }}
-                  >
-                    <span>{live ? "Hide outline" : "Open outline"}</span>
-                    <Icon icon={ChevronRight} />
-                  </button>
-                ) : (
-                  <Button
-                    size={view.buttonSize}
-                    leadingIcon={Waypoints}
-                    aria-expanded={live}
-                    aria-controls={live ? outlineId : undefined}
-                    onClick={() => {
-                      setLive(!live);
-                    }}
-                  >
-                    {live
-                      ? displayOutline
-                        ? "Hide outline"
-                        : "Close live view"
-                      : displayOutline
-                        ? "Open outline"
-                        : "Open live view"}
-                  </Button>
-                ))}
-              {askQuiet && (
-                <AskSponsor
-                  view={view}
-                  topic="quiet"
-                  label={`Ask ${scene.sponsor.split(" ")[0] ?? scene.sponsor} about ${scene.agent}`}
-                />
-              )}
-              {canCopy && view.quietPrompt && (
-                <>
-                  <CopyButton
-                    size={view.buttonSize}
-                    text={view.quietPrompt}
-                    label={`Copy a prompt for ${scene.agent}`}
-                    copiedLabel="Copied"
-                    failureAnnouncement=""
-                    onResult={(result) => {
-                      if (result === "failed")
-                        setManualQuietAttempt((attempt) => attempt + 1);
-                      setManualQuiet(
-                        result === "failed" ? view.quietPrompt : undefined,
-                      );
-                    }}
-                  />
-                  {manualQuiet === view.quietPrompt && (
-                    <ManualCopy
-                      key={manualQuietAttempt}
-                      label="Continue prompt to copy by hand"
-                      value={manualQuiet}
-                    />
+      {body && (
+        <div
+          className={css.now}
+          data-working=""
+          data-phone={view.phone || undefined}
+        >
+          {sentence && (
+            <div className={css.sentence}>
+              <span className={css.pair} aria-hidden="true">
+                <Mark name={scene.agent} size="lg" />
+                {content.waitingFor && !view.phone && (
+                  <>
+                    <Icon icon={ArrowRight} />
+                    <Mark name={content.waitingFor} size="lg" />
+                  </>
+                )}
+              </span>
+              <p>
+                <small>
+                  <Name name={scene.agent} />
+                  {content.waitingFor ? (
+                    <>
+                      {" "}
+                      asked <Who name={content.waitingFor} size="xs" />
+                    </>
+                  ) : (
+                    " says"
                   )}
-                </>
+                </small>
+                <strong>
+                  {content.waitingFor && scene.ask ? (
+                    <QuestionDetails ask={scene.ask}>
+                      <q>{scene.ask.title}</q>
+                    </QuestionDetails>
+                  ) : (
+                    content.headline
+                  )}
+                </strong>
+              </p>
+            </div>
+          )}
+          {hasFigure && (
+            <div className={css.workingFigure}>
+              {content.emails && <Letters {...content.emails} />}
+              {content.steps && (
+                <Steps {...content.steps} agent={view.scene.agent} />
+              )}
+              {!!content.looking?.length && (
+                <div className={css.presence}>
+                  {content.looking.map((name) => (
+                    <span key={name}>
+                      <Who name={name} size="xs" /> is looking
+                    </span>
+                  ))}
+                </div>
               )}
             </div>
           )}
-          {live && content.chapters && (
-            <section
-              id={outlineId}
-              className={css.outline}
-              aria-label={displayOutline ? "Outline" : "Live view"}
-            >
-              <ChapterSpine
-                chapters={content.chapters}
-                variant={displayOutline ? "down" : "across"}
+          <div className={css.workControls}>
+            {(hasOutline || canCopy || askQuiet) && (
+              <div className={css.way}>
+                {hasOutline &&
+                  (view.phone ? (
+                    <button
+                      type="button"
+                      className={css.outlineRow}
+                      {...outlineState}
+                      onClick={toggleOutline}
+                    >
+                      <span>
+                        {outlineOpen ? "Hide outline" : "Open outline"}
+                      </span>
+                      <Icon icon={ChevronRight} />
+                    </button>
+                  ) : (
+                    <Button
+                      size={view.buttonSize}
+                      leadingIcon={Waypoints}
+                      {...outlineState}
+                      onClick={toggleOutline}
+                    >
+                      {outlineOpen
+                        ? displayOutline
+                          ? "Hide outline"
+                          : "Close live view"
+                        : displayOutline
+                          ? "Open outline"
+                          : "Open live view"}
+                    </Button>
+                  ))}
+                {askQuiet && (
+                  <AskSponsor
+                    view={view}
+                    topic="quiet"
+                    label={`Ask ${scene.sponsor.split(" ")[0] ?? scene.sponsor} about ${scene.agent}`}
+                  />
+                )}
+                {canCopy && view.quietPrompt && (
+                  <>
+                    <CopyButton
+                      size={view.buttonSize}
+                      text={view.quietPrompt}
+                      label={`Copy a prompt for ${scene.agent}`}
+                      copiedLabel="Copied"
+                      failureAnnouncement=""
+                      onResult={(result) => {
+                        if (result === "failed")
+                          setManualQuietAttempt((attempt) => attempt + 1);
+                        setManualQuiet(
+                          result === "failed" ? view.quietPrompt : undefined,
+                        );
+                      }}
+                    />
+                    {manualQuiet === view.quietPrompt && (
+                      <ManualCopy
+                        key={manualQuietAttempt}
+                        label="Continue prompt to copy by hand"
+                        value={manualQuiet}
+                      />
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+            {outlineOpen && content.chapters && (
+              <section
+                id={outlineId}
+                className={css.outline}
+                aria-label={displayOutline ? "Outline" : "Live view"}
+              >
+                <ChapterSpine
+                  chapters={content.chapters}
+                  variant={displayOutline ? "down" : "across"}
+                />
+              </section>
+            )}
+            {canSuggest && (
+              <Suggest view={view} suggestions={content.suggestions} />
+            )}
+            {(content.result || drafts.length > 0) && (
+              <Drafts
+                result={content.result}
+                items={drafts}
+                navigate={view.navigate}
               />
-            </section>
-          )}
-          {view.canAct && (
-            <Suggest view={view} suggestions={content.suggestions} />
-          )}
-          {!!content.drafts?.length && (
-            <Drafts items={content.drafts} navigate={view.navigate} />
-          )}
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </TwoTabs>
   );
 }
@@ -619,11 +702,9 @@ function ReportedReason({
   );
 }
 
-function ReasonRows({
-  rows,
-}: {
-  rows: readonly { icon: LucideIcon; label: string; detail: ReactNode }[];
-}) {
+type Reason = { icon: LucideIcon; label: string; detail: ReactNode };
+
+function ReasonRows({ rows }: { rows: readonly Reason[] }) {
   return (
     <dl className={css.reasons}>
       {rows.map(({ icon, label, detail }) => (
@@ -646,40 +727,58 @@ export function FailedView({
   content?: FailedContent;
 }) {
   if (!content) return null;
-  const rows = [
-    { icon: RotateCcw, label: "Tried", detail: <Named>{content.tried}</Named> },
-    { icon: FileX, label: "Needs", detail: <Named>{content.needs}</Named> },
-    { icon: ArrowRight, label: "Next", detail: <Named>{content.next}</Named> },
-  ];
+  const failure = content.expired ? undefined : content.failure;
+  const rows: Reason[] = [];
+  if (content.result)
+    rows.push({
+      icon: FileText,
+      label: "Partial result",
+      detail: <MarkdownView markdown={content.result} variant="compact" />,
+    });
+  for (const [icon, label, words] of [
+    [RotateCcw, "Tried", content.tried],
+    [FileX, "Needs", content.needs],
+    [ArrowRight, "Next", content.next],
+  ] as const)
+    if (words) rows.push({ icon, label, detail: <Named>{words}</Named> });
   return (
     <TwoTabs
       view={view}
       first="What happened"
+      withFiles
       details={
         <>
-          <Detail label="Asked for">{content.brief}</Detail>
+          {content.brief && <Detail label="Asked for">{content.brief}</Detail>}
           <Agent view={view} />
           <RelatedTask view={view} />
           <SponsorQuestions view={view} />
         </>
       }
     >
-      <div className={css.now} data-phone={view.phone || undefined}>
-        {!content.expired && (
-          <ReportedReason
-            actor={view.scene.agent}
-            words={content.failure}
-            failure
-          />
-        )}
-        <ReasonRows rows={rows} />
-      </div>
+      {(failure || rows.length > 0) && (
+        <div className={css.now} data-phone={view.phone || undefined}>
+          {failure && (
+            <ReportedReason actor={view.scene.agent} words={failure} failure />
+          )}
+          {rows.length > 0 && <ReasonRows rows={rows} />}
+        </div>
+      )}
     </TwoTabs>
   );
 }
 
 export function DeliveredWork({ content }: { content?: DeliveredContent }) {
   if (!content) return null;
+  if (content.markdown)
+    return (
+      <div className={css.sheet}>
+        <MarkdownView
+          className={css.markdownSheet}
+          markdown={content.markdown}
+        />
+      </div>
+    );
+  if (!content.document) return null;
   return (
     <div className={css.sheet}>
       <Paper doc={content.document} />
@@ -710,61 +809,72 @@ export function PlannedView({
 }) {
   if (!content) return null;
   const { scene } = view;
+  const body =
+    content.brief || content.blockedBy || content.blocks || content.knowledge;
   return (
-    <TwoTabs view={view} first="Brief" details={<Agent view={view} />}>
-      <div className={css.now} data-phone={view.phone || undefined}>
-        <div className={css.sentence}>
-          <Mark name={scene.agent} size="lg" />
-          <p>
-            <small>
-              <Name name={scene.agent} /> planned
-            </small>
-            <strong>
-              <q>{content.brief}</q>
-            </strong>
-          </p>
+    <TwoTabs
+      view={view}
+      first="Brief"
+      withFiles
+      details={<Agent view={view} />}
+    >
+      {body && (
+        <div className={css.now} data-phone={view.phone || undefined}>
+          {content.brief && (
+            <div className={css.sentence}>
+              <Mark name={scene.agent} size="lg" />
+              <p>
+                <small>
+                  <Name name={scene.agent} /> planned
+                </small>
+                <strong>
+                  <q>{content.brief}</q>
+                </strong>
+              </p>
+            </div>
+          )}
+          {content.blockedBy && (
+            <ol className={css.path} aria-label="What comes first">
+              <li>
+                <TaskReferenceRow item={content.blockedBy} />
+              </li>
+              <li aria-hidden="true">
+                <Icon icon={ArrowRight} />
+              </li>
+              <li data-here="">
+                <span className={css.dependency}>
+                  <Mark name={scene.agent} size="md" />
+                  <span>
+                    <strong>{scene.title}</strong>
+                    {content.status && <small>{content.status}</small>}
+                  </span>
+                </span>
+              </li>
+            </ol>
+          )}
+          {content.blocks && (
+            <section className={css.taskRefs} aria-label="Blocked tasks">
+              <p>Blocked by this task</p>
+              <TaskReferenceRow item={content.blocks} />
+            </section>
+          )}
+          {content.knowledge && (
+            <ul className={css.references}>
+              <li>
+                <Link href={content.knowledge.href} className={css.reference}>
+                  <Icon icon={BookOpen} className={css.rowMark} />
+                  <span>
+                    <strong>{content.knowledge.label}</strong>
+                    <small>
+                      Knowledge <Name name={scene.agent} /> follows
+                    </small>
+                  </span>
+                </Link>
+              </li>
+            </ul>
+          )}
         </div>
-        {content.blockedBy && (
-          <ol className={css.path} aria-label="What comes first">
-            <li>
-              <TaskReferenceRow item={content.blockedBy} />
-            </li>
-            <li aria-hidden="true">
-              <Icon icon={ArrowRight} />
-            </li>
-            <li data-here="">
-              <span className={css.dependency}>
-                <Mark name={scene.agent} size="md" />
-                <span>
-                  <strong>{scene.title}</strong>
-                  <small>{content.status}</small>
-                </span>
-              </span>
-            </li>
-          </ol>
-        )}
-        {content.blocks && (
-          <section className={css.taskRefs} aria-label="Blocked tasks">
-            <p>Blocked by this task</p>
-            <TaskReferenceRow item={content.blocks} />
-          </section>
-        )}
-        {content.knowledge && (
-          <ul className={css.references}>
-            <li>
-              <Link href={content.knowledge.href} className={css.reference}>
-                <Icon icon={BookOpen} className={css.rowMark} />
-                <span>
-                  <strong>{content.knowledge.label}</strong>
-                  <small>
-                    Knowledge <Name name={scene.agent} /> follows
-                  </small>
-                </span>
-              </Link>
-            </li>
-          </ul>
-        )}
-      </div>
+      )}
     </TwoTabs>
   );
 }
@@ -781,15 +891,19 @@ export function CanceledView({
   if (!content) return null;
   const why = view.cancelReason || content.why;
   const actor = view.cancelReason ? view.scene.viewer : content.actor;
-  const rows = content.partial
-    ? [
-        {
-          icon: FileText,
-          label: "Partial result",
-          detail: <Named>{content.partial}</Named>,
-        },
-      ]
-    : [];
+  const rows: Reason[] = [];
+  if (content.result)
+    rows.push({
+      icon: FileText,
+      label: "Partial result",
+      detail: <MarkdownView markdown={content.result} variant="compact" />,
+    });
+  else if (content.partial)
+    rows.push({
+      icon: FileText,
+      label: "Partial result",
+      detail: <Named>{content.partial}</Named>,
+    });
   if (content.sideEffect) {
     rows.push({
       icon: Check,
@@ -812,10 +926,13 @@ export function CanceledView({
       ),
     });
   }
+  const followUp =
+    view.availability === "ready" ? content.followUpPrompt : undefined;
   return (
     <TwoTabs
       view={view}
       first="What happened"
+      withFiles
       details={
         <>
           <Agent view={view} />
@@ -823,36 +940,36 @@ export function CanceledView({
         </>
       }
     >
-      <div className={css.now} data-phone={view.phone || undefined}>
-        <ReportedReason actor={actor} words={why} />
-        {rows.length > 0 && <ReasonRows rows={rows} />}
-        {view.availability === "ready" && content.followUpPrompt && (
-          <>
-            <CopyButton
-              size={view.buttonSize}
-              className={css.followUp}
-              text={content.followUpPrompt}
-              label="Copy a prompt to start a follow-up"
-              copiedLabel="Copied"
-              failureAnnouncement=""
-              onResult={(result) => {
-                if (result === "failed")
-                  setManualFollowUpAttempt((attempt) => attempt + 1);
-                setManualFollowUp(
-                  result === "failed" ? content.followUpPrompt : undefined,
-                );
-              }}
-            />
-            {manualFollowUp === content.followUpPrompt && (
-              <ManualCopy
-                key={manualFollowUpAttempt}
-                label="Follow-up prompt to copy by hand"
-                value={manualFollowUp}
+      {(why || rows.length > 0 || followUp) && (
+        <div className={css.now} data-phone={view.phone || undefined}>
+          {why && <ReportedReason actor={actor} words={why} />}
+          {rows.length > 0 && <ReasonRows rows={rows} />}
+          {followUp && (
+            <>
+              <CopyButton
+                size={view.buttonSize}
+                className={css.followUp}
+                text={followUp}
+                label="Copy a prompt to start a follow-up"
+                copiedLabel="Copied"
+                failureAnnouncement=""
+                onResult={(result) => {
+                  if (result === "failed")
+                    setManualFollowUpAttempt((attempt) => attempt + 1);
+                  setManualFollowUp(result === "failed" ? followUp : undefined);
+                }}
               />
-            )}
-          </>
-        )}
-      </div>
+              {manualFollowUp === followUp && (
+                <ManualCopy
+                  key={manualFollowUpAttempt}
+                  label="Follow-up prompt to copy by hand"
+                  value={manualFollowUp}
+                />
+              )}
+            </>
+          )}
+        </div>
+      )}
     </TwoTabs>
   );
 }

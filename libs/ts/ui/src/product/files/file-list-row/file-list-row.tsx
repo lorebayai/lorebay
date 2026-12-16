@@ -45,7 +45,7 @@ export interface FileListRowProps {
   phone?: boolean;
   action?: { label: string; icon: LucideIcon; onSelect: () => void };
   secondaryLink?: { label: string; href: string };
-  onOpen: () => void;
+  onOpen?: () => void;
 }
 
 export function FileListRow({
@@ -88,27 +88,30 @@ export function FileListRow({
       className={css.item}
       data-file={id}
       data-phone={phone || undefined}
+      data-openable={Boolean(onOpen) || undefined}
       data-review={Boolean(reviewAge) || undefined}
       data-secondary-link={Boolean(secondaryLink) || undefined}
     >
-      <button
-        type="button"
-        className={css.open}
-        data-open-file={id}
-        aria-labelledby={`${words} ${facts}`}
-        aria-keyshortcuts={action ? "Shift+F10" : undefined}
-        onClick={onOpen}
-        onKeyDown={(event) => {
-          if (!action) return;
-          if (
-            event.key !== "ContextMenu" &&
-            !(event.shiftKey && event.key === "F10")
-          )
-            return;
-          event.preventDefault();
-          menu.current?.click();
-        }}
-      />
+      {onOpen && (
+        <button
+          type="button"
+          className={css.open}
+          data-open-file={id}
+          aria-labelledby={`${words} ${facts}`}
+          aria-keyshortcuts={action ? "Shift+F10" : undefined}
+          onClick={onOpen}
+          onKeyDown={(event) => {
+            if (!action) return;
+            if (
+              event.key !== "ContextMenu" &&
+              !(event.shiftKey && event.key === "F10")
+            )
+              return;
+            event.preventDefault();
+            menu.current?.click();
+          }}
+        />
+      )}
       <div className={css.layout}>
         {reviewAge ? (
           <span className={css.reviewCover}>

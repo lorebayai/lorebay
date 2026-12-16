@@ -28,74 +28,81 @@ export function DetailsTab({ view }: { view: TaskView }) {
   const latestRecord = voidedVerdict ?? latestReturn;
   const sameVersionHistory =
     latestRecord?.version === view.version && !!latestRecord.id;
-  const details = view.details;
+  const { details } = view;
   const reviewerQuestion = view.reading?.first.notes.find(
     ({ label }) => label === `${view.scene.agent} asks you:`,
   )?.words;
   const noteCount =
-    Number(Boolean(reviewerQuestion)) + Number(Boolean(details.note));
-  const items = [
-    {
-      id: "next",
-      name: "Next step",
-      meta: details.next ? <q>{details.next}</q> : "None stated",
-      body: details.next && (
-        <Says words={details.next} about="" agent={view.scene.agent} />
-      ),
-    },
-    {
-      id: "decisions",
-      name: "Decisions",
-      meta: details.decisions.length ? (
-        <span className={css.detailCount}>{details.decisions.length}</span>
-      ) : (
-        "None stated"
-      ),
-      body: details.decisions.length ? (
-        <ul>
-          {details.decisions.map((words, index) => (
-            <li key={words}>
-              <Says words={words} about="" agent={view.scene.agent} />
-              <WhenAppeared view={view} id={`decision-${String(index)}`} />
-            </li>
-          ))}
-        </ul>
-      ) : null,
-    },
-    {
-      id: "dead-end",
-      name: "Didn’t work",
-      meta: details.deadEnd ? (
-        <span className={css.detailCount}>1</span>
-      ) : (
-        "None stated"
-      ),
-      body: details.deadEnd && (
-        <Says words={details.deadEnd} about="" agent={view.scene.agent} />
-      ),
-    },
-    {
-      id: "notes",
-      name: "Reviewer notes",
-      meta: noteCount ? `${String(noteCount)} in the handoff` : "None stated",
-      body: noteCount ? (
-        <>
-          {reviewerQuestion && (
+    Number(Boolean(reviewerQuestion)) + Number(Boolean(details?.note));
+  const recorded = details
+    ? [
+        {
+          id: "next",
+          name: "Next step",
+          meta: details.next ? <q>{details.next}</q> : "None stated",
+          body: details.next && (
+            <Says words={details.next} about="" agent={view.scene.agent} />
+          ),
+        },
+        {
+          id: "decisions",
+          name: "Decisions",
+          meta: details.decisions.length ? (
+            <span className={css.detailCount}>{details.decisions.length}</span>
+          ) : (
+            "None stated"
+          ),
+          body: details.decisions.length ? (
+            <ul>
+              {details.decisions.map((words, index) => (
+                <li key={words}>
+                  <Says words={words} about="" agent={view.scene.agent} />
+                  <WhenAppeared view={view} id={`decision-${String(index)}`} />
+                </li>
+              ))}
+            </ul>
+          ) : null,
+        },
+        {
+          id: "dead-end",
+          name: "Didn’t work",
+          meta: details.deadEnd ? (
+            <span className={css.detailCount}>1</span>
+          ) : (
+            "None stated"
+          ),
+          body: details.deadEnd && (
+            <Says words={details.deadEnd} about="" agent={view.scene.agent} />
+          ),
+        },
+        {
+          id: "notes",
+          name: "Reviewer notes",
+          meta: noteCount
+            ? `${String(noteCount)} in the handoff`
+            : "None stated",
+          body: noteCount ? (
             <>
-              <Says
-                words={reviewerQuestion}
-                about=" asks you"
-                agent={view.scene.agent}
-              />
-              <WhenAppeared view={view} id="question" />
+              {reviewerQuestion && (
+                <>
+                  <Says
+                    words={reviewerQuestion}
+                    about=" asks you"
+                    agent={view.scene.agent}
+                  />
+                  <WhenAppeared view={view} id="question" />
+                </>
+              )}
+              {details.note && (
+                <Says words={details.note} about="" agent={view.scene.agent} />
+              )}
             </>
-          )}
-          {details.note && (
-            <Says words={details.note} about="" agent={view.scene.agent} />
-          )}
-        </>
-      ) : null,
-    },
+          ) : null,
+        },
+      ]
+    : [];
+  const items = [
+    ...recorded,
     ...(latestRecord &&
     (view.version > 1 || voidedVerdict || sameVersionHistory)
       ? [
@@ -152,21 +159,23 @@ export function DetailsTab({ view }: { view: TaskView }) {
           size="md"
         />
       </div>
-      <ul className={css.list}>
-        {items.map(({ id, name, meta, body }) => (
-          <Row
-            key={id}
-            name={name}
-            meta={id === "next" && open === id ? undefined : meta}
-            open={open === id}
-            onOpen={() => {
-              setOpen(open === id ? null : id);
-            }}
-          >
-            {body || "None stated"}
-          </Row>
-        ))}
-      </ul>
+      {items.length > 0 && (
+        <ul className={css.list}>
+          {items.map(({ id, name, meta, body }) => (
+            <Row
+              key={id}
+              name={name}
+              meta={id === "next" && open === id ? undefined : meta}
+              open={open === id}
+              onOpen={() => {
+                setOpen(open === id ? null : id);
+              }}
+            >
+              {body || "None stated"}
+            </Row>
+          ))}
+        </ul>
+      )}
       <ResultRecord view={view} />
     </>
   );
