@@ -980,8 +980,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
-- A first password sign-in that the sign-up policy refuses answers
-  `403 sign_up.not_allowed` instead of `500 server.internal`.
+- Password sign-in through a hosted account store answers the store's refusal
+  instead of `500 server.internal`: `403 sign_up.not_allowed` where the sign-up
+  policy refuses a new account, `403 sign_up.provider_email_unverified` where
+  the provider gives a new account no verified email, and
+  `401 caller.account_deleted` for a deleted account. The hosted profile of
+  `conformance_account_store!` checks the unverified-email answer.
 - Startup bounds each erasure-journal network call at five seconds and names
   a timed-out step. Lock-check timeouts log the journal bucket and step.
   Duplicate job or lease keys among known jobs are refused before creating
