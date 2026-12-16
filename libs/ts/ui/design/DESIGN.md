@@ -3647,6 +3647,8 @@ roles where the host supplies no value.
   where present. Otherwise put Lorebay first in the card byline, before
   the space and target. Put a small `accent` buoy dot beside the byline
   while the card is waiting. Keep the space legible when the target wraps.
+  A Knowledge batch names its first entry, then "and N more" for the others,
+  under the headline "N Knowledge changes". Count only what is still open.
 - The ask or decision object is the headline. Below it the caption starts
   with the asker's tile, harness mark and readable name, followed by the
   kind, Blocking when applicable, wait and key. The byline and caption
@@ -3666,6 +3668,8 @@ roles where the host supplies no value.
 - After a decision, the byline loses the buoy, the caption loses Blocking
   and the wait, and one unboxed line with the host success mark and the
   outcome, channel and time replaces the controls and decision details.
+  A decided Knowledge batch counts outcomes by person: "Dana approved 2 ·
+  Lee declined 1 · 10:58".
   Loading uses the open card's skeleton at its own size. A read-only
   preview on a connection without tap evidence offers only Open in
   Lorebay.

@@ -429,6 +429,11 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking, Schema:** The unfrozen request migration adds Question, Approval,
   stale, resolution and pickup fields and held picks. Recreate v0 databases
   from the migration set before using this version.
+- The Knowledge request card in a chat app names the entry, the change and who
+  proposed it, and says how many changes are open. Once decided, one line says
+  who approved or declined, when, and a single decline's reason. The card
+  leaves out proposal IDs, revisions, who the request waits on and the
+  Outdated mark.
 - `sign_in_security` is released by default; operators can turn it off with
   `release.sign_in_security = false`.
 - **Breaking:**
@@ -669,8 +674,8 @@ that depends on a crate under `libs/rust/` can observe.
   within membership and departure writes.
 - **Breaking:** request revision requires `proposal_id`; Knowledge decisions
   take a proposal UUID. CLI request revision takes `--proposal-id`, and
-  approve/reject take proposal targets. Request reads and cards show their
-  children and assignment history.
+  approve/reject take proposal targets. Request reads show their children and
+  assignment history.
 - Last-Owner org departure promotes active Admins, otherwise active first
   takers or fallback takers, before passing waiting requests on. Multiple
   Owners can manage Owner membership while retaining an Owner.
