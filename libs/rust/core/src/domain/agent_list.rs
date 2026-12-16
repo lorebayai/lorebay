@@ -485,7 +485,9 @@ async fn apply_request_facts(
             entry.pending_join_approval = true;
         } else if row.kind == "knowledge"
             && row.waits_on == Some(catalog.reader_id)
-            && catalog.reader_ids.contains(&row.space_id)
+            && row
+                .space_id
+                .is_some_and(|id| catalog.reader_ids.contains(&id))
         {
             entry.waiting_on_you = true;
         }
@@ -497,7 +499,10 @@ async fn apply_request_facts(
     for row in &holding {
         if let Some(agent_id) = row.from_task_id.and_then(|id| owners.get(&id)) {
             let entry = facts.entry(*agent_id).or_default();
-            if row.waits_on == Some(catalog.reader_id) && catalog.reader_ids.contains(&row.space_id)
+            if row.waits_on == Some(catalog.reader_id)
+                && row
+                    .space_id
+                    .is_some_and(|id| catalog.reader_ids.contains(&id))
             {
                 entry.waiting_on_you = true;
             } else if row

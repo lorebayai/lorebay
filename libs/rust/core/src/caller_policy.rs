@@ -66,6 +66,8 @@ pub struct CallContext<'a> {
     pub target: CallTarget<'a>,
     #[builder(default = None)]
     pub person_add: Option<PersonAddVia>,
+    #[builder(default = false)]
+    pub new_agent: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

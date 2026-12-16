@@ -3,7 +3,8 @@ use std::slice::from_ref;
 
 use lorebay_http::{Claim, KeyedWrite, RecordedOutcome, claim_write};
 use lorebay_storage::{Scope, ScopeKind};
-use sea_orm::{DatabaseTransaction, DbErr, Set};
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -331,7 +332,117 @@ async fn apply_departure(
         .await?;
     withdraw_departure_requests(write.transaction(), &rows, input, actor).await?;
     end_memberships(write, tenant, input, &rows.members).await?;
+    if input.membership == AgentMembershipEffect::Remove && !rows.members.is_empty() {
+        withdraw_departing_host_joins(write, tenant, &rows, input, actor).await?;
+    }
     Ok(counts)
+}
+
+async fn withdraw_departing_host_joins(
+    write: &mut Write<'_>,
+    tenant: &str,
+    rows: &DepartureRows,
+    input: &AgentDepartureInput,
+    actor: Option<Uuid>,
+) -> Result<(), AgentMembershipError> {
+    let member_ids: Vec<Uuid> = rows.members.iter().map(|member| member.id).collect();
+    let fixed_now = stored_time(input.now)?;
+    let mut check_requests: BTreeSet<Uuid> = rows.host_joins.iter().map(|row| row.id).collect();
+    check_requests.extend(
+        withdraw_pending_host_approvals(write.transaction(), &member_ids, actor, fixed_now).await?,
+    );
+    if check_requests.is_empty() {
+        return Ok(());
+    }
+    close_unblocked_host_requests(write, tenant, check_requests, input, actor).await?;
+    Ok(())
+}
+
+async fn withdraw_pending_host_approvals(
+    transaction: &DatabaseTransaction,
+    member_ids: &[Uuid],
+    actor: Option<Uuid>,
+    fixed_now: DateTimeWithTimeZone,
+) -> Result<BTreeSet<Uuid>, AgentMembershipError> {
+    let mut check_requests = BTreeSet::new();
+    let repo = crate::repository::AgentApprovalRepository::builder()
+        .connection(transaction)
+        .build();
+    for approval in repo.for_members(member_ids).await? {
+        if approval.origin == "host" && approval.state == "pending" {
+            check_requests.insert(approval.request_id);
+            let mut active = approval.into_active_model();
+            active.state = Set("withdrawn".into());
+            active.decided_by = Set(actor);
+            active.decided_at = Set(Some(fixed_now));
+            active.updated_at = Set(fixed_now);
+            repo.update(active).await?;
+        }
+    }
+    Ok(check_requests)
+}
+
+async fn close_unblocked_host_requests(
+    write: &mut Write<'_>,
+    tenant: &str,
+    check_requests: BTreeSet<Uuid>,
+    input: &AgentDepartureInput,
+    actor: Option<Uuid>,
+) -> Result<(), AgentMembershipError> {
+    let host_requests = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .locked_ids(&check_requests.into_iter().collect::<Vec<_>>())
+        .await?;
+    for mut host_req in host_requests {
+        if host_req.status != "pending" || host_req.space_id.is_some() {
+            continue;
+        }
+        let remaining = crate::repository::AgentApprovalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .in_request(host_req.id)
+            .await?;
+        if remaining.iter().any(|row| row.state == "pending") {
+            continue;
+        }
+        super::request_decide::settle_or_take_back(
+            write,
+            &mut host_req,
+            chrono::DateTime::from_timestamp_millis(input.now)
+                .ok_or_else(|| anyhow::anyhow!("Invalid departure timestamp"))?,
+            super::request_decide::HoldAction::TakeBack,
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
+        if host_req.status != "pending" {
+            continue;
+        }
+        PersonRequestRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .withdraw(
+                &[host_req.id],
+                actor,
+                input.now,
+                (&input.cause, Some(&input.reason)),
+            )
+            .await?;
+        host_req.status = "withdrawn".into();
+        host_req.cause = Some(input.cause.clone());
+        host_req.reason = Some(input.reason.clone());
+        host_req.waits_on = None;
+        let (refs, mut metadata) = super::request_decide::event_parts(&host_req, "pending");
+        metadata.insert("cause".into(), serde_json::json!(input.cause));
+        metadata.insert("recipients".into(), serde_json::json!([]));
+        write.record_kind_metadata(
+            WriteOperation::WithdrawRequest,
+            crate::REQUEST_WITHDRAWN,
+            tenant,
+            (refs, metadata),
+        );
+    }
+    Ok(())
 }
 
 async fn withdraw_departure_requests(
@@ -729,6 +840,7 @@ struct DepartureRows {
     members: Vec<member::Model>,
     tasks: Vec<space_task::Model>,
     requests: Vec<space_person_request::Model>,
+    host_joins: Vec<space_person_request::Model>,
 }
 
 impl DepartureRows {
@@ -770,8 +882,9 @@ impl DepartureRows {
     ) -> WorkTransition {
         let mut transition = work_transition(
             crate::REQUEST_WITHDRAWN,
-            object_refs("request", row.id, Some(row.space_id)),
-            &format_key(KeyKind::Request, row.number),
+            object_refs("request", row.id, row.space_id),
+            &row.number
+                .map_or_else(String::new, |number| format_key(KeyKind::Request, number)),
             ("pending", "withdrawn"),
             cause,
         );
@@ -853,7 +966,11 @@ impl DepartureRows {
             withdrawn_request_keys: self
                 .requests
                 .iter()
-                .map(|row| departure_key(row.space_id, KeyKind::Request, row.number))
+                .filter_map(|row| {
+                    row.space_id
+                        .zip(row.number)
+                        .map(|(space, number)| departure_key(space, KeyKind::Request, number))
+                })
                 .collect(),
             ..AgentDeparture::default()
         }
@@ -898,7 +1015,10 @@ async fn locked_departure_rows(
             &after_tasks
                 .requests
                 .iter()
+                .chain(&after_tasks.host_joins)
                 .map(|row| row.id)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
                 .collect::<Vec<_>>(),
         )
         .await?;
@@ -1028,7 +1148,7 @@ async fn departure_rows_for(
     } else {
         Vec::new()
     };
-    let requests = PersonRequestRepository::builder()
+    let all_requests = PersonRequestRepository::builder()
         .connection(transaction)
         .build()
         .pending_for_departure(
@@ -1038,11 +1158,15 @@ async fn departure_rows_for(
             &spaces,
         )
         .await?;
+    let (requests, host_joins): (Vec<_>, Vec<_>) = all_requests
+        .into_iter()
+        .partition(|row| row.space_id.is_some());
     Ok(DepartureRows {
         cascaded,
         members,
         tasks,
         requests,
+        host_joins,
     })
 }
 
@@ -1620,6 +1744,7 @@ async fn readable_work_spaces(
                 operation: CallOperation::Read(operation),
                 target: CallTarget::Space(&id),
                 person_add: None,
+                new_agent: false,
             };
             if state.allow_call(transaction, &call).await?.is_ok() {
                 readable.insert(id.clone());

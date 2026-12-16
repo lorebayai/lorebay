@@ -172,7 +172,10 @@ pub(super) async fn display_error(
             .await?;
         let requests = rows
             .iter()
-            .map(|row| format_key(KeyKind::Request, row.number))
+            .filter_map(|row| {
+                row.number
+                    .map(|number| format_key(KeyKind::Request, number))
+            })
             .collect::<Vec<_>>()
             .join(", ");
         return Ok(TaskAccessError::Waiting {

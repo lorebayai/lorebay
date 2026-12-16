@@ -193,7 +193,7 @@ async fn settle_stale_parent(
     if let Some(decision) = last.and_then(|child| child.decision_id) {
         metadata.insert("decision".into(), json!(decision));
     }
-    let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
+    let refs = vec![object_refs("request", parent.id, parent.space_id)];
     let mut model = parent.into_active_model();
     model.status = Set(if last.is_some() { "resolved" } else { "stale" }.into());
     model.open_task_id = Set(None);

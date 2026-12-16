@@ -81,8 +81,17 @@ pub trait Entitlements: Send + Sync {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Allowance {
     Allowed,
-    Hold(Vec<String>),
+    Hold(HeldJoin),
     Refused(Refusal),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct HeldJoin {
+    pub kind: String,
+    pub line: String,
+    #[builder(default = None)]
+    pub request: Option<Uuid>,
 }
 
 /// Whether the OSS default keeps an audit log for orgs; the server key `audit`.

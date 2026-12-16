@@ -25,7 +25,12 @@ use super::super::helpers::{Fixture, Records, SPACE, page, target, with_postgres
 
 pub(crate) async fn cross_tenant_pass(fixture: &Fixture, other: &Caller) -> anyhow::Result<()> {
     let protected = proposal(fixture, other, "Protected request").await?;
-    let key = &protected.person_request.details.key;
+    let key = protected
+        .person_request
+        .details
+        .key
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("space request key"))?;
     let before = read_person_request(&fixture.state, other, SPACE, key).await?;
     pass_in_first_tenant(fixture).await?;
     let after = read_person_request(&fixture.state, other, SPACE, key).await?;
@@ -663,7 +668,12 @@ async fn pass_in_first_tenant(fixture: &Fixture) -> anyhow::Result<()> {
         &fixture.state,
         &fixture.person,
         SPACE,
-        &waiting.person_request.details.key,
+        waiting
+            .person_request
+            .details
+            .key
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("space request key"))?,
     )
     .await?;
     assert_eq!(
@@ -689,7 +699,12 @@ async fn eligibility(fixture: &Fixture) -> anyhow::Result<()> {
     member(fixture, "carol", SpaceRole::Contributor).await?;
     proposal(fixture, &carol, "First").await?;
     let waiting = proposal(fixture, &carol, "Second").await?;
-    let key = &waiting.person_request.details.key;
+    let key = waiting
+        .person_request
+        .details
+        .key
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("space request key"))?;
     assert_eq!(
         waiting.person_request.details.waits_on.as_ref().unwrap().id,
         bob.person_id

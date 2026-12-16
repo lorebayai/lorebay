@@ -10,7 +10,7 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::{AuthState, NoAccounts};
 use lorebay_config::SectionsError;
 use lorebay_core::{
-    HostRequestKind, KindDecision, KindDecisionAsk, Refusal, RequestForm, Write,
+    HostRequestKind, KindDecision, KindDecisionAsk, Refusal, RequestForm, RouteAsk, Write,
     moment_fact_purge_functions,
 };
 use lorebay_jobs::{Job, ProcessRole};
@@ -726,6 +726,13 @@ impl HostRequestKind for RequestKind {
         _decision: &'a KindDecisionAsk<'a>,
     ) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async { Ok(()) })
+    }
+    fn route<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        ask: &'a RouteAsk,
+    ) -> BoxFuture<'a, anyhow::Result<Uuid>> {
+        Box::pin(async move { Ok(ask.sponsor) })
     }
 }
 

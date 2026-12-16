@@ -49,16 +49,29 @@ that depends on a crate under `libs/rust/` can observe.
   `CallerResolver::sponsored_agent_counts`. Their defaults return no roles and
   zero agent counts.
 - **Library:** Hosts register request kinds with `ServerBuilder::request_kinds`
-  and ask them in a space with `ask_request`. Decisions enforce the registered
-  required parts and run the host's check and effect in the decision
-  transaction, including held Question picks at settlement. A refusing check
-  leaves the request open; repeated decisions return the first resolution
-  without repeating effects. Reads use the registered labels and host targets.
-  Startup refuses duplicate kinds.
-- **Breaking (Library, Web API, OpenAPI):** Request target `key` is nullable;
-  host targets have no Core key and use version 1.
-- **Breaking (schema):** Requests add nullable `host_kind` and `host_target`.
-  Recreate development databases.
+  and ask them in or outside a space with `ask_request`, or hold named-agent
+  joins via `Allowance::Hold(HeldJoin)` with `HostRequestKind::route` and
+  `withdraw_host_request`. Decisions enforce the registered required parts and
+  run the host's check and effect in the decision transaction, including held
+  Question picks at settlement and admitting or declining attached held joins.
+  A refusing check leaves the request open; repeated decisions return the first
+  resolution without repeating effects. Reads use the registered labels and host
+  targets. Startup refuses duplicate kinds.
+- **Added (Web API, OpenAPI):** Namespace decision routes at
+  `POST /v1/namespaces/{namespace}/requests/{request}/{answer,approve,decline}`
+  handle host request decisions outside a space.
+- **Breaking (Library, Web API, OpenAPI):** Request target `key` and list item
+  `space` and `key` are nullable; `read_person_request_by_id` returns
+  `Option<SpaceIdentity>`, `AskHostRequest.space` is `Option<String>`,
+  `HostRequestKind::route` is required, `Allowance::Hold` takes `HeldJoin`,
+  and `Write::begin_agent_join` and `begin_agent_join_repeat` take
+  `new_agent: bool`.
+- **Breaking (schema):** Requests add non-null `tenant_id` and nullable
+  `space_id`, `number`, `host_kind`, `host_target`, and relax
+  `space_person_request_cause_check`; request holds make `space_id` nullable;
+  agent approvals add nullable `line`, unique
+  `(request_id, member_id, person_id)`, and `withdrawn` state. Recreate
+  development databases.
 - `lorebay request answer <request> "<answer>"` and `--option <id>` answer
   Questions by space key or namespace UUID, bind the version read and print
   human or `--json` receipts.

@@ -97,7 +97,12 @@ fn arrival(
         .from_person_id
         .map(|id| named_person(names, id))
         .transpose()?;
-    let key = format_key(KeyKind::Request, request.number);
+    let key = format_key(
+        KeyKind::Request,
+        request
+            .number
+            .ok_or_else(|| anyhow::anyhow!("Space request is missing its number"))?,
+    );
     let words = passing_words(&key, from.as_ref(), waits_on.as_ref(), &assignment.cause);
     Ok(RequestArrival {
         id: assignment.id.to_string(),

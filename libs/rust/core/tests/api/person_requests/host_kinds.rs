@@ -8,7 +8,7 @@ use lorebay_core::{
     CreatedTask, DecisionRequiredParts, HostRequestKind, HostRequestWords, HostTarget,
     KindDecision, KindDecisionAsk, KindOperation, LibraryState, PageOptions, PersonRequestError,
     PersonRequestFilters, PersonRequestStatus, Refusal, RefusalKind, RequestAnswer,
-    RequestApproval, RequestDecline, RequestForm, RequestKinds, SpaceRole, TaskGroup,
+    RequestApproval, RequestDecline, RequestForm, RequestKinds, RouteAsk, SpaceRole, TaskGroup,
     TaskGroupQuery, TaskState, WaitingRequestFilters, Write, answer_request, approve_request,
     ask_request, change_space_member_role, decline_request, list_person_requests, list_task_groups,
     list_waiting_requests, read_person_request, read_task_by_id,
@@ -106,6 +106,13 @@ impl HostRequestKind for HostKind {
             Ok(())
         })
     }
+    fn route<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        ask: &'a RouteAsk,
+    ) -> BoxFuture<'a, anyhow::Result<uuid::Uuid>> {
+        Box::pin(async move { Ok(ask.sponsor) })
+    }
 }
 
 fn registered(fixture: &Fixture, form: RequestForm) -> (LibraryState, Arc<Counts>) {
@@ -126,7 +133,7 @@ fn registered(fixture: &Fixture, form: RequestForm) -> (LibraryState, Arc<Counts
 fn input(to: &Caller, form: RequestForm) -> AskHostRequest {
     AskHostRequest {
         kind: "ref.vendor_check".into(),
-        space: SPACE.into(),
+        space: Some(SPACE.into()),
         to: to.person_id.clone(),
         target: Some(HostTarget {
             kind: "vendor".into(),

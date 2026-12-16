@@ -1544,6 +1544,9 @@ delete /v1/namespaces/{namespace}/people/{person} web_api public
 patch /v1/namespaces/{namespace}/people/{person} web_api public
 get /v1/namespaces/{namespace}/requests web_api public
 get /v1/namespaces/{namespace}/requests/{request} web_api public
+post /v1/namespaces/{namespace}/requests/{request}/answer web_api public
+post /v1/namespaces/{namespace}/requests/{request}/approve web_api public
+post /v1/namespaces/{namespace}/requests/{request}/decline web_api public
 post /v1/namespaces/{namespace}/requests/{request}/withdraw web_api public
 get /v1/namespaces/{namespace}/session-start web_api public
 get /v1/namespaces/{namespace}/sign-ins web_api public

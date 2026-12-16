@@ -49,17 +49,30 @@ impl MigrationTrait for Migration {
                 ],
             ))
             .await?;
+        manager
+            .create_index(index(
+                "space_person_request_tenant_status",
+                SpacePersonRequest::Table,
+                [
+                    SpacePersonRequest::TenantId,
+                    SpacePersonRequest::Status,
+                    SpacePersonRequest::CreatedAt,
+                ],
+            ))
+            .await?;
         request_indexes(manager).await?;
         Ok(())
     }
 }
 
 fn person_request() -> TableCreateStatement {
-    let mut table = Table::create()
+    let mut table = Table::create();
+    table
         .table(SpacePersonRequest::Table)
         .col(uuid(SpacePersonRequest::Id).primary_key())
-        .col(uuid(SpacePersonRequest::SpaceId))
-        .col(big_integer(SpacePersonRequest::Number))
+        .col(uuid(SpacePersonRequest::TenantId))
+        .col(uuid_null(SpacePersonRequest::SpaceId))
+        .col(big_integer_null(SpacePersonRequest::Number))
         .col(uuid(SpacePersonRequest::RequestedBy))
         .col(uuid_null(SpacePersonRequest::RequesterAgentId))
         .col(uuid_null(SpacePersonRequest::FromTaskId))
@@ -84,7 +97,15 @@ fn person_request() -> TableCreateStatement {
                 .name("space_person_request_open_task_key")
                 .unique()
                 .col(SpacePersonRequest::OpenTaskId),
-        )
+        );
+    person_request_checks_and_keys(&mut table);
+    request_checks(&mut table);
+    request_columns(&mut table);
+    table
+}
+
+fn person_request_checks_and_keys(table: &mut TableCreateStatement) {
+    table
         .check((
             "space_person_request_status_check",
             Expr::col(SpacePersonRequest::Status).is_in([
@@ -95,6 +116,25 @@ fn person_request() -> TableCreateStatement {
             ]),
         ))
         .check(("space_person_request_state_check", person_request_state()))
+        .check((
+            "space_person_request_space_number_check",
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpacePersonRequest::SpaceId).is_null())
+                        .add(Expr::col(SpacePersonRequest::Number).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpacePersonRequest::SpaceId).is_not_null())
+                        .add(Expr::col(SpacePersonRequest::Number).is_not_null()),
+                ),
+        ))
+        .foreign_key(
+            ForeignKey::create()
+                .from(SpacePersonRequest::Table, SpacePersonRequest::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id),
+        )
         .foreign_key(
             ForeignKey::create()
                 .from(SpacePersonRequest::Table, SpacePersonRequest::SpaceId)
@@ -105,11 +145,7 @@ fn person_request() -> TableCreateStatement {
                 .from(SpacePersonRequest::Table, SpacePersonRequest::FromTaskId)
                 .to(SpaceTask::Table, SpaceTask::Id)
                 .on_delete(ForeignKeyAction::SetNull),
-        )
-        .to_owned();
-    request_checks(&mut table);
-    request_columns(&mut table);
-    table
+        );
 }
 
 fn person_request_state() -> Cond {
@@ -433,6 +469,7 @@ fn agent_approval() -> TableCreateStatement {
         .col(uuid(SpaceAgentApproval::PersonId))
         .col(text(SpaceAgentApproval::State))
         .col(text(SpaceAgentApproval::Origin))
+        .col(text_null(SpaceAgentApproval::Line))
         .check((
             "space_agent_approval_origin_check",
             Expr::col(SpaceAgentApproval::Origin).is_in(["host", "lead"]),
@@ -443,13 +480,19 @@ fn agent_approval() -> TableCreateStatement {
         .col(timestamp_with_time_zone(SpaceAgentApproval::UpdatedAt))
         .check((
             "space_agent_approval_state_check",
-            Expr::col(SpaceAgentApproval::State).is_in(["pending", "approved", "declined"]),
+            Expr::col(SpaceAgentApproval::State).is_in([
+                "pending",
+                "approved",
+                "declined",
+                "withdrawn",
+            ]),
         ))
         .index(
             Index::create()
-                .name("space_agent_approval_request_id_person_id_key")
+                .name("space_agent_approval_request_id_member_id_person_id_key")
                 .unique()
                 .col(SpaceAgentApproval::RequestId)
+                .col(SpaceAgentApproval::MemberId)
                 .col(SpaceAgentApproval::PersonId),
         )
         .foreign_key(
@@ -528,7 +571,7 @@ fn request_hold() -> TableCreateStatement {
         .table(SpaceRequestHold::Table)
         .col(uuid(SpaceRequestHold::Id).primary_key())
         .col(uuid(SpaceRequestHold::TenantId))
-        .col(uuid(SpaceRequestHold::SpaceId))
+        .col(uuid_null(SpaceRequestHold::SpaceId))
         .col(uuid(SpaceRequestHold::RequestId))
         .col(uuid(SpaceRequestHold::HolderPersonId))
         .col(uuid(SpaceRequestHold::OptionId))
@@ -570,16 +613,9 @@ fn request_checks(table: &mut TableCreateStatement) {
     table
         .check((
             "space_person_request_cause_check",
-            Expr::col(SpacePersonRequest::Cause).is_in([
-                "task_ended",
-                "agent_disconnected",
-                "agent_removed",
-                "person_left",
-                "person_removed",
-                "sponsor_left",
-                "sponsor_removed",
-                "sponsor_role_changed",
-            ]),
+            Expr::col(SpacePersonRequest::Cause)
+                .is_null()
+                .or(length(SpacePersonRequest::Cause).between(1, 100)),
         ))
         .check((
             "space_person_request_kind_check",

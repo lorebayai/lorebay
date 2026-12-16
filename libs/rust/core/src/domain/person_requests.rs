@@ -155,7 +155,7 @@ pub async fn read_person_request_by_id(
     state: &LibraryState,
     caller: &Caller,
     request_id: &str,
-) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
+) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
     state
         .run_read(
             caller,
@@ -193,7 +193,7 @@ pub async fn read_person_request_after_withdrawal(
                     && row.status == "withdrawn"
                     && super::person_request_withdraw::asking_join(caller, &row)
                 {
-                    let space = row.space_id.to_string();
+                    let space = row.space_id.map(|id| id.to_string());
                     super::person_request_withdraw::check_join_withdrawal_access(
                         OperationAccess::Read(handle),
                         caller,
@@ -201,9 +201,10 @@ pub async fn read_person_request_after_withdrawal(
                     )
                     .await?;
                     return person_request_result(
-                        caller,
+                        &caller.tenant_id,
+                        Some(caller),
                         (handle, &state.settings().request_kinds),
-                        &space,
+                        space.as_deref(),
                         ItemRef::Id(request_id),
                     )
                     .await;
@@ -245,6 +246,9 @@ pub async fn read_person_request_by_proposal_id(
                     &child.request_id.to_string(),
                 )
                 .await
+                .and_then(|(request, space)| {
+                    Ok((request, space.ok_or(PersonRequestError::NotFound)?))
+                })
             },
         )
         .await
@@ -280,7 +284,11 @@ pub async fn read_submitted_person_requests(
                         .any(|proposal| proposal.id == *id && proposal.request_id == row.id)
                 })
             });
-            for space in rows.iter().map(|row| row.space_id).collect::<BTreeSet<_>>() {
+            for space in rows
+                .iter()
+                .filter_map(|row| row.space_id)
+                .collect::<BTreeSet<_>>()
+            {
                 check_space(
                     OperationAccess::Read(handle),
                     caller,
@@ -289,56 +297,81 @@ pub async fn read_submitted_person_requests(
                 )
                 .await?;
             }
-            let selected = rows
-                .iter()
-                .map(|row| {
-                    ids.iter()
-                        .filter(|id| {
-                            proposals.iter().any(|proposal| {
-                                proposal.id == **id && proposal.request_id == row.id
-                            })
-                        })
-                        .map(ToString::to_string)
-                        .collect()
-                })
-                .collect();
-            let task = if let Some(task) = rows.first().and_then(|row| row.from_task_id) {
-                TaskRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .by_id(&task.to_string())
-                    .await?
-            } else {
-                None
+            let selected = select_proposal_ids(ids, &rows, &proposals);
+            let task = match rows.first().and_then(|row| row.from_task_id) {
+                Some(task) => {
+                    TaskRepository::builder()
+                        .connection(handle.transaction())
+                        .build()
+                        .by_id(&task.to_string())
+                        .await?
+                }
+                None => None,
             };
             project_submissions(handle, caller, &rows, selected, task.as_ref()).await
         })
         .await
 }
 
+fn select_proposal_ids(
+    ids: &[Uuid],
+    rows: &[person_request::Model],
+    proposals: &[proposal::Model],
+) -> Vec<Vec<String>> {
+    rows.iter()
+        .map(|row| {
+            ids.iter()
+                .filter(|id| {
+                    proposals
+                        .iter()
+                        .any(|proposal| proposal.id == **id && proposal.request_id == row.id)
+                })
+                .map(ToString::to_string)
+                .collect()
+        })
+        .collect()
+}
+
 async fn read_request_in_tenant(
     (handle, kinds): (OperationHandle<'_>, &RequestKinds),
     caller: &Caller,
     request_id: &str,
-) -> Result<(PersonRequest, SpaceIdentity), PersonRequestError> {
+) -> Result<(PersonRequest, Option<SpaceIdentity>), PersonRequestError> {
     handle
         .check_live_tenant(&caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
-    let space = PersonRequestRepository::builder()
+    let row = PersonRequestRepository::builder()
         .connection(handle.transaction())
         .build()
-        .space_of(&caller.tenant_id, request_id)
+        .read_in_tenant(&caller.tenant_id, request_id)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    request_in_space(
+    if let Some(space) = row.space_id {
+        return request_in_space(
+            (handle, kinds),
+            caller,
+            &space.to_string(),
+            ItemRef::Id(request_id),
+        )
+        .await
+        .map(|(request, space)| (request, Some(space)));
+    }
+    super::space_access::check_active_person(handle, caller)
+        .await
+        .map_err(|err| unknown_request(err.into()))?;
+    if caller.is_agent() && caller.agent_id() != row.requester_agent_id {
+        return Err(PersonRequestError::NotFound);
+    }
+    let request = person_request_result(
+        &caller.tenant_id,
+        Some(caller),
         (handle, kinds),
-        caller,
-        &space.to_string(),
+        None,
         ItemRef::Id(request_id),
     )
-    .await
-    .map_err(unknown_request)
+    .await?;
+    Ok((request, None))
 }
 
 pub async fn submit_person_requests(
@@ -393,7 +426,7 @@ async fn submit_batches(
             .iter()
             .map(|proposal| proposal.id.to_string())
             .collect();
-        let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
+        let refs = vec![object_refs("request", parent.id, parent.space_id)];
         if batch.opened {
             let metadata = request_event_metadata(&parent, REQUEST_CREATED, false);
             write.record_kind_metadata(
@@ -520,7 +553,8 @@ async fn project_submissions(
         super::people::people_names(handle.transaction(), &caller.tenant_id, &deciders).await?;
     Ok(project_requests(
         (handle, &RequestKinds::default()),
-        caller,
+        &caller.tenant_id,
+        Some(caller),
         rows,
         RequestProjectionMode::Full,
     )
@@ -597,21 +631,29 @@ async fn prepare_batch(
     contents: Vec<PersonRequestContent>,
     entries: &[entry::Model],
 ) -> Result<PreparedBatch, PersonRequestError> {
-    let opened = parent.number == 0;
+    let parent_space_id = parent
+        .space_id
+        .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?;
+    let opened = parent.number == Some(0);
     // The existing counter allocator reserves each parent number before its child identities.
     if opened {
-        parent.number = SpaceRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .take_number(
-                &parent.space_id.to_string(),
-                space::Column::NextPersonRequestNumber,
-            )
-            .await?;
+        parent.number = Some(
+            SpaceRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .take_number(
+                    &parent_space_id.to_string(),
+                    space::Column::NextPersonRequestNumber,
+                )
+                .await?,
+        );
     }
     let mut models = Vec::new();
     let mut sanitizer = TextSanitizer::new();
-    let location = format!("{}'s proposal", format_key(KeyKind::Request, parent.number));
+    let number = parent
+        .number
+        .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no number"))?;
+    let location = format!("{}'s proposal", format_key(KeyKind::Request, number));
     let contents = contents
         .into_iter()
         .map(|content| clean_proposal(content, caller, &mut sanitizer, &location))
@@ -631,19 +673,26 @@ async fn prepare_batch(
 }
 
 pub(super) async fn person_request_result(
-    caller: &Caller,
+    tenant: &str,
+    caller: Option<&Caller>,
     (handle, kinds): (OperationHandle<'_>, &RequestKinds),
-    space: &str,
+    space: Option<&str>,
     item: ItemRef<'_>,
 ) -> Result<PersonRequest, PersonRequestError> {
-    let row = PersonRequestRepository::builder()
+    let repository = PersonRequestRepository::builder()
         .connection(handle.transaction())
-        .build()
-        .read(space, item)
-        .await?
-        .ok_or(PersonRequestError::NotFound)?;
+        .build();
+    let row = match space {
+        Some(space) => repository.read(space, item).await?,
+        None => match item {
+            ItemRef::Id(id) => repository.read_in_tenant(tenant, id).await?,
+            ItemRef::Key(_) => None,
+        },
+    }
+    .ok_or(PersonRequestError::NotFound)?;
     let details = project_requests(
         (handle, kinds),
+        tenant,
         caller,
         from_ref(&row),
         RequestProjectionMode::Full,
@@ -661,7 +710,7 @@ pub(super) async fn person_request_result(
         None
     };
     let decided_by = if let Some(id) = row.decided_by {
-        super::people::people_names(handle.transaction(), &caller.tenant_id, &[id.to_string()])
+        super::people::people_names(handle.transaction(), tenant, &[id.to_string()])
             .await?
             .remove(&id.to_string())
     } else {
@@ -729,8 +778,9 @@ fn new_parent(
 ) -> Result<person_request::Model, PersonRequestError> {
     Ok(person_request::Model {
         id: primary_key(),
-        space_id: require_stored_id(space)?,
-        number: 0,
+        tenant_id: require_stored_id(&caller.tenant_id)?,
+        space_id: Some(require_stored_id(space)?),
+        number: Some(0),
         requested_by: require_stored_id(&caller.person_id)?,
         requester_agent_id: caller.agent_id(),
         from_task_id: task,
@@ -831,7 +881,9 @@ async fn proposed_model(
     };
     Ok(proposal::Model {
         id: primary_key(),
-        space_id: parent.space_id,
+        space_id: parent
+            .space_id
+            .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?,
         request_id: parent.id,
         action: action.to_owned(),
         knowledge_id: entry.id,
@@ -912,8 +964,14 @@ async fn request_in_space(
             .any(|approval| approval.person_id.to_string() == caller.person_id());
     if assigned {
         super::space_access::check_active_person(handle, caller).await?;
-        let request =
-            person_request_result(caller, (handle, kinds), &observed.id.to_string(), item).await?;
+        let request = person_request_result(
+            &caller.tenant_id,
+            Some(caller),
+            (handle, kinds),
+            Some(&observed.id.to_string()),
+            item,
+        )
+        .await?;
         return Ok((
             request,
             space_identity(handle.transaction(), &observed.id.to_string()).await?,
@@ -921,8 +979,14 @@ async fn request_in_space(
     }
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
-    let request =
-        person_request_result(caller, (handle, kinds), &space.space.id.to_string(), item).await?;
+    let request = person_request_result(
+        &caller.tenant_id,
+        Some(caller),
+        (handle, kinds),
+        Some(&space.space.id.to_string()),
+        item,
+    )
+    .await?;
     Ok((request, space.into()))
 }
 
@@ -951,11 +1015,13 @@ async fn proposal_content(
 ) -> Result<(&'static str, entry::Model, super::KnowledgeChanges), PersonRequestError> {
     match content {
         PersonRequestContent::Create { entry: input, .. } => {
-            ensure_path_available(transaction, &parent.space_id.to_string(), &input.path, None)
-                .await?;
+            let space_id = parent
+                .space_id
+                .ok_or_else(|| anyhow::anyhow!("Proposal parent request has no space"))?;
+            ensure_path_available(transaction, &space_id.to_string(), &input.path, None).await?;
             let entry = insert_entry(
                 transaction,
-                &parent.space_id.to_string(),
+                &space_id.to_string(),
                 &input.path,
                 input.display_name.clone(),
                 None,

@@ -7,7 +7,6 @@ use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{member, space_agent_approval, space_person_request};
-use crate::operation::object_refs;
 use crate::repository::{AgentApprovalRepository, MemberRepository, PersonRequestRepository};
 use crate::{Write, WriteOperation};
 
@@ -28,54 +27,117 @@ pub(crate) async fn withdraw_host_joins(
     person: &str,
     cause: &str,
 ) -> anyhow::Result<()> {
-    let person = require_stored_id(person)?;
-    let parents = locked_host_joins(write.transaction(), tenant, person).await?;
+    let person_id = require_stored_id(person)?;
+    let parents = locked_host_joins(write.transaction(), tenant, person_id).await?;
     for parent in parents {
-        if parent.status != "pending" {
-            continue;
-        }
-        let rows = AgentApprovalRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .in_request(parent.id)
-            .await?;
-        let Some(host) = rows
-            .iter()
-            .find(|row| row.person_id == person && row.origin == "host" && row.state == "pending")
-        else {
-            continue;
-        };
-        let member = MemberRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .by_id(host.member_id)
-            .await?
-            .filter(|row| row.state == "pending");
-        let Some(member) = member else {
-            continue;
-        };
-        let now = super::time::now_millis()?;
-        let actor = write
-            .caller()
-            .map(|caller| require_stored_id(caller.person_id()))
-            .transpose()?;
-        PersonRequestRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .withdraw(&[parent.id], actor, now, (cause, None))
-            .await?;
-        MemberRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .end_agents(&[member.id], now)
-            .await?;
-        write.record_metadata(
-            WriteOperation::WithdrawPersonRequest,
-            tenant,
-            vec![object_refs("request", parent.id, Some(parent.space_id))],
-            [("cause".into(), json!(cause))].into(),
-        );
+        withdraw_host_join_parent(write, tenant, &parent, person_id, cause).await?;
     }
+    Ok(())
+}
+
+async fn withdraw_host_join_parent(
+    write: &mut Write<'_>,
+    tenant: &str,
+    parent: &space_person_request::Model,
+    person: Uuid,
+    cause: &str,
+) -> anyhow::Result<()> {
+    if parent.status != "pending" {
+        return Ok(());
+    }
+    let rows = AgentApprovalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .in_request(parent.id)
+        .await?;
+    let matching: Vec<_> = rows
+        .iter()
+        .filter(|row| row.person_id == person && row.origin == "host" && row.state == "pending")
+        .collect();
+    if matching.is_empty() {
+        return Ok(());
+    }
+    let now = super::time::now_millis()?;
+    let actor = write
+        .caller()
+        .map(|caller| require_stored_id(caller.person_id()))
+        .transpose()?;
+    let member_ids: Vec<_> = matching.iter().map(|row| row.member_id).collect();
+    let pending_members: Vec<_> = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(&member_ids)
+        .await?
+        .into_iter()
+        .filter(|row| row.state == "pending")
+        .map(|row| row.id)
+        .collect();
+    if pending_members.is_empty() {
+        return Ok(());
+    }
+    withdraw_host_join_records(
+        write,
+        tenant,
+        parent,
+        (&matching, &pending_members),
+        (actor, cause, now),
+    )
+    .await
+}
+
+async fn withdraw_host_join_records(
+    write: &mut Write<'_>,
+    tenant: &str,
+    parent: &space_person_request::Model,
+    (matching, pending_members): (&[&space_agent_approval::Model], &[Uuid]),
+    (actor, cause, now): (Option<Uuid>, &str, i64),
+) -> anyhow::Result<()> {
+    let fixed_now = stored_time(now)?;
+    for row in matching {
+        let mut active = (*row).clone().into_active_model();
+        active.state = Set("withdrawn".into());
+        active.decided_by = Set(actor);
+        active.decided_at = Set(Some(fixed_now));
+        active.updated_at = Set(fixed_now);
+        AgentApprovalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(active)
+            .await?;
+    }
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .withdraw(&[parent.id], actor, now, (cause, None))
+        .await?;
+    MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .end_agents(pending_members, now)
+        .await?;
+    let mut closed = parent.clone();
+    closed.status = "withdrawn".into();
+    closed.cause = Some(cause.into());
+    closed.waits_on = None;
+    let (refs, mut metadata) = super::request_decide::event_parts(&closed, "pending");
+    metadata.insert("cause".into(), json!(cause));
+    metadata.insert("recipients".into(), json!([]));
+    write.record_kind_metadata(
+        WriteOperation::WithdrawPersonRequest,
+        crate::REQUEST_WITHDRAWN,
+        tenant,
+        (refs, metadata),
+    );
+    let now_utc = chrono::DateTime::from_timestamp_millis(now)
+        .ok_or_else(|| anyhow::anyhow!("Invalid departure timestamp"))?;
+    super::request_decide::close_sibling_join_requests(
+        write,
+        (tenant, actor, Some(cause)),
+        parent.id,
+        pending_members,
+        now_utc,
+    )
+    .await?;
     Ok(())
 }
 
@@ -132,21 +194,27 @@ async fn finish_join(
         .build()
         .update(request)
         .await?;
-    let member = MemberRepository::builder()
+    let approval_repo = AgentApprovalRepository::builder()
         .connection(transaction)
-        .build()
-        .by_id(decisions[0].member_id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("join membership is missing"))?;
-    let mut member = member.into_active_model();
-    member.state = Set("active".into());
-    member.admitted_at = Set(Some(now));
-    member.updated_at = Set(now);
-    MemberRepository::builder()
-        .connection(transaction)
-        .build()
-        .update(member)
-        .await?;
+        .build();
+    let approvals = approval_repo.for_members(&[decisions[0].member_id]).await?;
+    if !approvals.iter().any(|row| row.state == "pending") {
+        let member = MemberRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_id(decisions[0].member_id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("join membership is missing"))?;
+        let mut member = member.into_active_model();
+        member.state = Set("active".into());
+        member.admitted_at = Set(Some(now));
+        member.updated_at = Set(now);
+        MemberRepository::builder()
+            .connection(transaction)
+            .build()
+            .update(member)
+            .await?;
+    }
     Ok(())
 }
 
@@ -159,21 +227,30 @@ async fn locked_host_joins(
         .connection(transaction)
         .build();
     let candidates = repo.pending_agent_approvals(tenant, person).await?;
+    let request_ids: Vec<Uuid> = candidates.iter().map(|row| row.id).collect();
+    let mut space_ids: BTreeSet<Uuid> = candidates.iter().filter_map(|row| row.space_id).collect();
+    if !request_ids.is_empty() {
+        let rows = AgentApprovalRepository::builder()
+            .connection(transaction)
+            .build()
+            .for_requests(&request_ids)
+            .await?;
+        let member_ids: Vec<Uuid> = rows.iter().map(|row| row.member_id).collect();
+        for member in MemberRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_ids(&member_ids)
+            .await?
+        {
+            space_ids.insert(member.space_id);
+        }
+    }
     MemberRepository::builder()
         .connection(transaction)
         .build()
-        .lock_spaces(
-            &candidates
-                .iter()
-                .map(|row| row.space_id)
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>(),
-        )
+        .lock_spaces(&space_ids.into_iter().collect::<Vec<_>>())
         .await?;
-    let parents = repo
-        .locked_ids(&candidates.iter().map(|row| row.id).collect::<Vec<_>>())
-        .await?;
+    let parents = repo.locked_ids(&request_ids).await?;
     Ok(parents)
 }
 

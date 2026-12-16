@@ -279,7 +279,7 @@ async fn rename_roster_agent(
                     agent: renamed,
                     code,
                     graph_changed: true,
-                    approvals: Vec::new(),
+                    held: None,
                     now: lorebay_types::now_millis()?,
                 },
             )

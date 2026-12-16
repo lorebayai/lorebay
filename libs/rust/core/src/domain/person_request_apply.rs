@@ -53,8 +53,11 @@ pub async fn approve_person_request(
         WriteOperation::ApprovePersonRequest,
     )
     .await?;
+    let parent_space_id = parent
+        .space_id
+        .ok_or_else(|| anyhow::anyhow!("Proposal request has no space"))?;
     let entry = apply_bound_proposal(write, caller, (&parent, &model), entry, &hash).await?;
-    let mut refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
+    let mut refs = vec![object_refs("request", parent.id, Some(parent_space_id))];
     if model.action != "delete" || model.base_version != entry.latest_version {
         let mut knowledge_ref = object_refs("knowledge", entry.id, Some(entry.space_id));
         knowledge_ref.version = entry.latest_version;
@@ -95,17 +98,22 @@ pub async fn reject_person_request(
         .await??;
     let (parent, mut model, _, _, entry) =
         decision_person_request(write, caller, space, proposal_id, operation).await?;
+    let parent_space_id = parent
+        .space_id
+        .ok_or_else(|| anyhow::anyhow!("Proposal request has no space"))?;
+    let number = parent
+        .number
+        .ok_or_else(|| anyhow::anyhow!("Proposal request has no key number"))?;
     check_hash(write, caller, &parent, &model, &rejection.hash).await?;
     let duplicate = resolve_duplicate_entry(
         write.transaction(),
-        parent.space_id,
+        parent_space_id,
         rejection.duplicate_of.as_ref(),
     )
     .await?;
     model.decline_duplicate_of = duplicate;
     model.decline_reason = rejection.reason.map(|reason| reason.as_str().into());
-    let (rejection, removed) =
-        clean_rejection(rejection, &format_key(KeyKind::Request, parent.number))?;
+    let (rejection, removed) = clean_rejection(rejection, &format_key(KeyKind::Request, number))?;
     if model.action == "create" {
         KnowledgeRepository::builder()
             .connection(write.transaction())
@@ -121,7 +129,7 @@ pub async fn reject_person_request(
         rejection.text,
     )
     .await?;
-    let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
+    let refs = vec![object_refs("request", parent.id, Some(parent_space_id))];
     let request = finish_decision(
         write,
         caller,
@@ -145,6 +153,9 @@ async fn finish_decision(
         Option<super::DeclineReason>,
     ),
 ) -> Result<PersonRequest, PersonRequestError> {
+    let parent_space_id = parent
+        .space_id
+        .ok_or_else(|| anyhow::anyhow!("Proposal request has no space"))?;
     let resolved = close_if_decided(write.transaction(), caller, parent.clone()).await?;
     let (kind, mut metadata) = if resolved {
         (
@@ -155,9 +166,10 @@ async fn finish_decision(
         (non_final_kind, BTreeMap::new())
     };
     let result = person_request_result(
-        caller,
+        &caller.tenant_id,
+        Some(caller),
         (write.handle(), &write.state().settings().request_kinds),
-        &parent.space_id.to_string(),
+        Some(&parent_space_id.to_string()),
         ItemRef::Id(&parent.id.to_string()),
     )
     .await?;
@@ -438,10 +450,14 @@ async fn check_hash(
     hash: &str,
 ) -> Result<(), PersonRequestError> {
     validate_proposal_hash(hash)?;
+    let parent_space_id = parent
+        .space_id
+        .ok_or_else(|| anyhow::anyhow!("Proposal request has no space"))?;
     let current = person_request_result(
-        caller,
+        &caller.tenant_id,
+        Some(caller),
         (write.handle(), &write.state().settings().request_kinds),
-        &parent.space_id.to_string(),
+        Some(&parent_space_id.to_string()),
         ItemRef::Id(&parent.id.to_string()),
     )
     .await?;

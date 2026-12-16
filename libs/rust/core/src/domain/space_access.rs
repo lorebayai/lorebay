@@ -24,12 +24,8 @@ pub enum SpaceAccessError {
     AgentDeclined { agent: String, space: String },
     #[error("{agent} was removed from {space}. Join again with its current code.")]
     AgentDisconnected { agent: String, space: String },
-    #[error("{agent} waits for {waiting_on} to OK it.")]
-    AgentJoinWaiting {
-        agent: String,
-        space: String,
-        waiting_on: String,
-    },
+    #[error("{detail}")]
+    AgentJoinWaiting { detail: String },
     #[error(transparent)]
     Caller(#[from] crate::CallerError),
     #[error(transparent)]
@@ -425,19 +421,16 @@ async fn refuse_membership(
         }
         "declined" => SpaceAccessError::AgentDeclined { agent, space },
         "pending" => {
-            let waiting_on = super::agent_members::pending_waiters_phrase(
+            let detail = super::agent_members::pending_waiting_line(
                 transaction,
                 &caller.tenant_id,
+                &agent,
                 &space,
                 member.id,
             )
             .await
             .map_err(anyhow::Error::from)?;
-            SpaceAccessError::AgentJoinWaiting {
-                agent,
-                space,
-                waiting_on,
-            }
+            SpaceAccessError::AgentJoinWaiting { detail }
         }
         _ => SpaceAccessError::Database(DbErr::Type("Invalid agent membership state".into())),
     })

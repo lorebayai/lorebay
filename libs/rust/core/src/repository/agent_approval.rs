@@ -1,3 +1,4 @@
+use sea_orm::sea_query::{NullOrdering, Order};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
 };
@@ -22,6 +23,15 @@ impl<C: ConnectionTrait> AgentApprovalRepository<'_, C> {
             .await
     }
 
+    pub async fn earliest_in_request(&self, request: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::RequestId.eq(request))
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .one(self.connection)
+            .await
+    }
+
     pub async fn for_requests(&self, requests: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::RequestId.is_in(requests.iter().copied()))
@@ -34,7 +44,12 @@ impl<C: ConnectionTrait> AgentApprovalRepository<'_, C> {
         // Request numbers are allocated under their space lock; UUID order is not chronology.
         Ok(Entity::find()
             .filter(Column::MemberId.is_in(members.iter().copied()))
-            .order_by_desc(space_person_request::Column::Number)
+            .order_by_with_nulls(
+                space_person_request::Column::Number,
+                Order::Desc,
+                NullOrdering::Last,
+            )
+            .order_by_desc(Column::CreatedAt)
             .order_by_asc(Column::Id)
             .find_also_related(space_person_request::Entity)
             .all(self.connection)

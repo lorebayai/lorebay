@@ -155,6 +155,7 @@ async fn authorize_audit_caller(
                 operation: "list_audit_events".into(),
                 target: CallTarget::None,
                 person_add: None,
+                new_agent: false,
             },
         )
         .await?
@@ -574,29 +575,27 @@ async fn read_request_names(
     if ids.is_empty() {
         return Ok(());
     }
-    let rows: Vec<(Uuid, Uuid, i64)> = space_person_request::Entity::find()
+    let rows: Vec<(Uuid, Option<Uuid>, Option<i64>)> = space_person_request::Entity::find()
         .select_only()
         .columns([
             space_person_request::Column::Id,
             space_person_request::Column::SpaceId,
             space_person_request::Column::Number,
         ])
-        .join(
-            JoinType::InnerJoin,
-            space_person_request::Relation::Space.def(),
-        )
-        .filter(space::Column::TenantId.eq(tenant_id))
+        .filter(space_person_request::Column::TenantId.eq(tenant_id))
         .filter(space_person_request::Column::Id.is_in(ids.iter().copied()))
         .into_tuple()
         .all(connection)
         .await?;
     for (id, space_id, number) in rows {
-        parents.insert(id, (space_id, None));
+        if let Some(space_id) = space_id {
+            parents.insert(id, (space_id, None));
+        }
         targets.insert(
             id,
             AuditTargetName {
                 public_id: None,
-                key: Some(format_key(KeyKind::Request, number)),
+                key: number.map(|number| format_key(KeyKind::Request, number)),
                 name: None,
             },
         );

@@ -161,11 +161,13 @@ async fn load_agent_waiting_requests(
         .await?;
     Ok(rows
         .into_iter()
-        .map(|row| WaitingProposal {
-            id: row.id.to_string(),
-            key: format_key(KeyKind::Request, row.number),
-            kind: "proposal".to_owned(),
-            short_link: None,
+        .filter_map(|row| {
+            row.number.map(|number| WaitingProposal {
+                id: row.id.to_string(),
+                key: format_key(KeyKind::Request, number),
+                kind: "proposal".to_owned(),
+                short_link: None,
+            })
         })
         .collect())
 }

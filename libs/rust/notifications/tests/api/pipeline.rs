@@ -719,7 +719,7 @@ async fn waiting_pipeline_accepts_question_and_approval_creation_events() -> Res
                     agent_join_code(write.transaction(), &agent.tenant_id, &space.to_string())
                         .await?;
                 write
-                    .begin_agent_join(&agent, &space.to_string(), "Asker")
+                    .begin_agent_join(&agent, &space.to_string(), "Asker", true)
                     .await?;
                 admit_named_agent(
                     write,
@@ -727,7 +727,7 @@ async fn waiting_pipeline_accepts_question_and_approval_creation_events() -> Res
                     AgentAdmissionInput::builder()
                         .agent(agent.agent.clone().context("missing agent")?)
                         .code(code)
-                        .approvals(Vec::new())
+                        .held(None)
                         .now(lorebay_types::now_millis()?)
                         .build(),
                 )

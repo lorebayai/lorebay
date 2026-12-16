@@ -1213,7 +1213,10 @@ async fn assert_expired_answers(
     let id = &read.details.id;
     let first_answer = format!(
         "Nothing new was recorded. {} was already answered by {} on the web at {}: 'East'.",
-        read.details.key,
+        read.details
+            .key
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("space request key"))?,
         read.details.resolution.as_ref().unwrap().by.name,
         deadline.format("%H:%M")
     );
@@ -1677,8 +1680,8 @@ async fn preview_held_departure(
         sponsor.withdrawn_request_keys
     );
     assert_eq!(
-        preview.effects.withdrawn_request_keys[0].key,
-        live.request.details.key
+        Some(preview.effects.withdrawn_request_keys[0].key.as_str()),
+        live.request.details.key.as_deref()
     );
     Ok(preview.effects)
 }

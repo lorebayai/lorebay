@@ -1,34 +1,197 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::Utc;
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
+use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
 use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind};
 use super::person_request_events::request_event_metadata;
 use super::person_requests::{person_request_result, unknown_request};
-use super::request_decide::{HoldAction, settle_or_take_back};
-use super::space_access::{READ_ROLES, check_space, tenant_space};
+use super::request_ask::{clean_text, invalid};
+use super::request_decide::{
+    HoldAction, admit_unblocked_members, close_sibling_join_requests, event_parts,
+    lock_attached_join_spaces, lock_request_in_tenant, settle_or_take_back,
+};
+use super::space_access::{READ_ROLES, check_active_person, check_space, tenant_space};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::time::now_millis;
-use super::{PersonRequest, PersonRequestError, SpaceAccessError, lock_tenant_for_write};
+use super::{
+    PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest, PersonRequestError, SpaceAccessError,
+    lock_tenant_for_write,
+};
 use crate::entity::{space_knowledge_proposal as proposal, space_person_request as request};
 use crate::events::{REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_WITHDRAWN};
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, MemberRepository, PersonRequestRepository,
-    TaskRepository,
+    AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository, MemberRepository,
+    PersonRequestRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, EventKind, LibraryState, OperationHandle, TargetKind, Write, WriteOperation,
+    CallTarget, Caller, EventKind, LibraryState, OperationHandle, TargetKind, TextSanitizer, Write,
+    WriteOperation,
 };
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HostReason {
+    pub code: &'static str,
+    pub words: String,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum PersonRequestTarget<'a> {
     Id(&'a str),
     Space { space: &'a str, request: &'a str },
+}
+
+pub async fn withdraw_host_request(
+    write: &mut Write<'_>,
+    tenant: &str,
+    request: Uuid,
+    reason: HostReason,
+) -> Result<PersonRequest, PersonRequestError> {
+    let (words, mut row) = prepare_host_withdrawal(write, tenant, request, &reason).await?;
+    let kinds = write.state().settings().request_kinds.clone();
+    let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
+    if row.status == "pending" {
+        settle_or_take_back(write, &mut row, now, HoldAction::TakeBack).await?;
+        super::task_leases::reconcile_request(write, &row).await?;
+    }
+    let space = row.space_id.map(|id| id.to_string());
+    let id = row.id.to_string();
+    let item = ItemRef::Id(&id);
+    if row.status == "withdrawn" {
+        write.finish_without_record();
+        return person_request_result(
+            tenant,
+            None,
+            (write.handle(), &kinds),
+            space.as_deref(),
+            item,
+        )
+        .await;
+    }
+    if row.status == "resolved" {
+        return Err(PersonRequestError::AlreadyDecided(
+            "Request is already decided.".into(),
+        ));
+    }
+    if row.status == "stale" {
+        return Err(PersonRequestError::AlreadyStale(
+            "Request is already stale.".into(),
+        ));
+    }
+    apply_host_withdrawal(write, tenant, row, (reason.code, &words), now).await?;
+    person_request_result(
+        tenant,
+        None,
+        (write.handle(), &kinds),
+        space.as_deref(),
+        item,
+    )
+    .await
+}
+
+async fn prepare_host_withdrawal(
+    write: &mut Write<'_>,
+    tenant: &str,
+    request: Uuid,
+    reason: &HostReason,
+) -> Result<(String, request::Model), PersonRequestError> {
+    write.begin_server_operation()?;
+    if !valid_host_reason_code(reason.code) {
+        return Err(invalid(
+            "code",
+            "Reason code must be 1 to 100 portable ASCII key characters.",
+        ));
+    }
+    let mut sanitizer = TextSanitizer::new();
+    let mut words = reason.words.clone();
+    clean_text(
+        &mut sanitizer,
+        &mut words,
+        "host withdrawal",
+        "words",
+        PERSON_REQUEST_REASON_MAX_CHARACTERS,
+    )?;
+    lock_tenant_for_write(write.transaction(), tenant)
+        .await
+        .map_err(|err| unknown_request(SpaceAccessError::from(err).into()))?;
+    let observed = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .read_in_tenant(tenant, &request.to_string())
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    if observed.host_kind.is_none() {
+        return Err(invalid(
+            "request",
+            "Host withdrawal applies only to host request kinds.",
+        ));
+    }
+    if let Some(space_id) = observed.space_id {
+        MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_space(&space_id.to_string())
+            .await?;
+    }
+    let row = lock_request_in_tenant(write, tenant, &observed.id.to_string()).await?;
+    Ok((words, row))
+}
+
+async fn apply_host_withdrawal(
+    write: &mut Write<'_>,
+    tenant: &str,
+    row: request::Model,
+    (code, words): (&str, &str),
+    now: chrono::DateTime<Utc>,
+) -> Result<(), PersonRequestError> {
+    let fixed_now = now.fixed_offset();
+    let mut updated = row.clone().into_active_model();
+    updated.status = Set("withdrawn".into());
+    updated.cause = Set(Some(code.into()));
+    updated.reason = Set(Some(words.into()));
+    updated.open_task_id = Set(None);
+    updated.waits_on = Set(None);
+    updated.decided_by = Set(None);
+    updated.decided_at = Set(Some(fixed_now));
+    let row = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(updated)
+        .await?;
+    let (refs, mut metadata) = event_parts(&row, "pending");
+    metadata.insert("cause".into(), json!(code));
+    metadata.insert(
+        "recipients".into(),
+        json!(
+            row.requester_agent_id
+                .is_none()
+                .then_some(row.requested_by)
+                .into_iter()
+                .collect::<Vec<_>>()
+        ),
+    );
+    write.record_kind_metadata(
+        WriteOperation::WithdrawRequest,
+        REQUEST_WITHDRAWN,
+        tenant,
+        (refs, metadata),
+    );
+    super::task_leases::reconcile_request(write, &row).await?;
+    let attached_members = withdraw_request_approvals(write, row.id, None, fixed_now).await?;
+    admit_unblocked_members(write, tenant, &attached_members).await
+}
+
+fn valid_host_reason_code(code: &str) -> bool {
+    !code.is_empty()
+        && code.len() <= 100
+        && code.as_bytes()[0].is_ascii_lowercase()
+        && code
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-'))
 }
 
 /// Resolves a withdrawal's identity and asker access before claiming a keyed write.
@@ -48,17 +211,23 @@ pub async fn prepare_person_request_withdrawal(
             call,
             async |handle| {
                 let (space, item) = withdrawal_target(handle.transaction(), caller, target).await?;
-                let parent = PersonRequestRepository::builder()
+                let repo = PersonRequestRepository::builder()
                     .connection(handle.transaction())
-                    .build()
-                    .read(&space, item)
-                    .await?
-                    .ok_or(PersonRequestError::NotFound)?;
+                    .build();
+                let parent = match space.as_deref() {
+                    Some(space) => repo.read(space, item).await?,
+                    None => match item {
+                        ItemRef::Id(id) => repo.read_in_tenant(&caller.tenant_id, id).await?,
+                        ItemRef::Key(_) => None,
+                    },
+                }
+                .ok_or(PersonRequestError::NotFound)?;
                 check_withdrawal_access(OperationAccess::Read(handle), caller, &parent).await?;
                 person_request_result(
-                    caller,
+                    &caller.tenant_id,
+                    Some(caller),
                     (handle, &state.settings().request_kinds),
-                    &space,
+                    space.as_deref(),
                     item,
                 )
                 .await
@@ -86,11 +255,18 @@ pub async fn withdraw_person_request(
         .await
         .map_err(unknown_request)?;
     let request_id = parent.id.to_string();
-    let space = parent.space_id.to_string();
+    let space = parent.space_id.map(|id| id.to_string());
     let item = ItemRef::Id(&request_id);
     if parent.status == "withdrawn" && proposal_id.is_none() {
         write.finish_without_record();
-        return person_request_result(caller, (write.handle(), &kinds), &space, item).await;
+        return person_request_result(
+            &caller.tenant_id,
+            Some(caller),
+            (write.handle(), &kinds),
+            space.as_deref(),
+            item,
+        )
+        .await;
     }
     if parent.status == "pending" {
         let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
@@ -102,13 +278,30 @@ pub async fn withdraw_person_request(
             "Request is already decided".into(),
         ));
     }
-    let (kind, decision) = withdraw_open_proposals(write, caller, &parent, proposal_id).await?;
-    let mut refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
+    finish_person_request_withdrawal(write, caller, &parent, proposal_id).await?;
+    person_request_result(
+        &caller.tenant_id,
+        Some(caller),
+        (write.handle(), &kinds),
+        space.as_deref(),
+        item,
+    )
+    .await
+}
+
+async fn finish_person_request_withdrawal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    parent: &request::Model,
+    proposal_id: Option<&str>,
+) -> Result<(), PersonRequestError> {
+    let (kind, decision) = withdraw_open_proposals(write, caller, parent, proposal_id).await?;
+    let mut refs = vec![object_refs("request", parent.id, parent.space_id)];
     if kind != REQUEST_REVISED {
-        refs.extend(super::task_leases::reconcile_request(write, &parent).await?);
+        refs.extend(super::task_leases::reconcile_request(write, parent).await?);
     }
     let metadata = if kind == REQUEST_RESOLVED {
-        let mut metadata = request_event_metadata(&parent, kind, false);
+        let mut metadata = request_event_metadata(parent, kind, false);
         metadata.extend(decision.map(|id| ("decision".into(), json!(id))));
         metadata
     } else {
@@ -120,7 +313,7 @@ pub async fn withdraw_person_request(
         &caller.tenant_id,
         (refs, metadata),
     );
-    person_request_result(caller, (write.handle(), &kinds), &space, item).await
+    Ok(())
 }
 
 pub(super) fn asking_join(caller: &Caller, parent: &request::Model) -> bool {
@@ -136,10 +329,16 @@ pub(super) async fn withdrawn_error(
     parent: &request::Model,
     at: Option<DateTimeWithTimeZone>,
 ) -> Result<PersonRequestError, PersonRequestError> {
+    let space = parent.space_id.map(|id| id.to_string());
+    let tenant = write
+        .caller()
+        .map(|caller| caller.tenant_id.clone())
+        .unwrap_or_default();
     let request = person_request_result(
-        caller,
+        &tenant,
+        Some(caller),
         (write.handle(), &write.state().settings().request_kinds),
-        &parent.space_id.to_string(),
+        space.as_deref(),
         ItemRef::Id(&parent.id.to_string()),
     )
     .await?;
@@ -148,6 +347,7 @@ pub(super) async fn withdrawn_error(
         .requester_agent_name
         .as_ref()
         .unwrap_or(&request.details.requested_by);
+    let label = request.details.key.as_deref().unwrap_or("the request");
     let at = at.ok_or_else(|| anyhow::anyhow!("Withdrawn request has no time"))?;
     let detail = if let Some(cause) = &parent.cause {
         let cause = if cause == "task_ended" {
@@ -159,14 +359,10 @@ pub(super) async fn withdrawn_error(
         } else {
             cause.replace('_', " ")
         };
-        format!(
-            "Nothing was recorded. {} was withdrawn: {}.",
-            request.details.key, cause
-        )
+        format!("Nothing was recorded. {label} was withdrawn: {cause}.",)
     } else {
         format!(
-            "Nothing was recorded. {actor} withdrew {} at {}.",
-            request.details.key,
+            "Nothing was recorded. {actor} withdrew {label} at {}.",
             at.with_timezone(&Utc).format("%H:%M")
         )
     };
@@ -181,11 +377,12 @@ pub(super) async fn check_join_withdrawal_access(
     if parent.cause.is_some() {
         return Err(SpaceAccessError::NotFound);
     }
+    let space_id = parent.space_id.ok_or(SpaceAccessError::NotFound)?;
     let member = MemberRepository::builder()
         .connection(access.handle().transaction())
         .build()
         .by_agent(
-            parent.space_id,
+            space_id,
             caller.agent_id().ok_or(SpaceAccessError::NotFound)?,
         )
         .await?
@@ -198,7 +395,7 @@ pub(super) async fn check_join_withdrawal_access(
         agent_sign_in_id: None,
         ..caller.clone()
     };
-    check_space(access, &sponsor, &parent.space_id.to_string(), READ_ROLES).await?;
+    check_space(access, &sponsor, &space_id.to_string(), READ_ROLES).await?;
     Ok(())
 }
 
@@ -210,20 +407,15 @@ pub(super) async fn authorize_withdrawal_repeat(
     let requests = PersonRequestRepository::builder()
         .connection(handle.transaction())
         .build();
-    let space = requests
-        .space_of(&caller.tenant_id, id)
-        .await?
-        .ok_or(SpaceAccessError::NotFound)?
-        .to_string();
     let parent = requests
-        .read(&space, ItemRef::Id(id))
+        .read_in_tenant(&caller.tenant_id, id)
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     check_withdrawal_access(OperationAccess::Read(handle), caller, &parent).await
 }
 
 async fn withdraw_open_proposals(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     parent: &request::Model,
     proposal_id: Option<&str>,
@@ -271,7 +463,7 @@ async fn withdrawal_target<'a>(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     target: PersonRequestTarget<'a>,
-) -> Result<(String, ItemRef<'a>), PersonRequestError> {
+) -> Result<(Option<String>, ItemRef<'a>), PersonRequestError> {
     let requests = PersonRequestRepository::builder()
         .connection(transaction)
         .build();
@@ -280,16 +472,17 @@ async fn withdrawal_target<'a>(
             requests
                 .space_of(&caller.tenant_id, id)
                 .await?
-                .ok_or(PersonRequestError::NotFound)?
-                .to_string(),
+                .map(|id| id.to_string()),
             ItemRef::Id(id),
         ),
         PersonRequestTarget::Space { space, request } => (
-            tenant_space(transaction, caller, space)
-                .await?
-                .0
-                .id
-                .to_string(),
+            Some(
+                tenant_space(transaction, caller, space)
+                    .await?
+                    .0
+                    .id
+                    .to_string(),
+            ),
             ItemRef::parse(KeyKind::Request, request),
         ),
     };
@@ -308,16 +501,23 @@ async fn withdrawal_parent(
     lock_tenant_for_write(write.transaction(), &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
-    MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .lock_space(&space)
-        .await?;
-    let observed = requests
-        .read(&space, item)
-        .await?
-        .ok_or(PersonRequestError::NotFound)?;
+    if let Some(space) = space.as_deref() {
+        MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_space(space)
+            .await?;
+    }
+    let observed = match space.as_deref() {
+        Some(space) => requests.read(space, item).await?,
+        None => match item {
+            ItemRef::Id(id) => requests.read_in_tenant(&caller.tenant_id, id).await?,
+            ItemRef::Key(_) => None,
+        },
+    }
+    .ok_or(PersonRequestError::NotFound)?;
     check_withdrawal_access(write.access(), caller, &observed).await?;
+    lock_attached_join_spaces(write, &observed).await?;
     if let Some(task) = observed.from_task_id {
         TaskRepository::builder()
             .connection(write.transaction())
@@ -325,10 +525,15 @@ async fn withdrawal_parent(
             .lock_by_id(&task.to_string())
             .await?;
     }
-    requests
-        .locked(&space, item)
-        .await?
-        .ok_or(PersonRequestError::NotFound)
+    match space.as_deref() {
+        Some(space) => requests.locked(space, item).await?,
+        None => {
+            requests
+                .locked_in_tenant(&caller.tenant_id, &observed.id.to_string())
+                .await?
+        }
+    }
+    .ok_or(PersonRequestError::NotFound)
 }
 
 async fn check_withdrawal_access(
@@ -336,11 +541,10 @@ async fn check_withdrawal_access(
     caller: &Caller,
     parent: &request::Model,
 ) -> Result<(), SpaceAccessError> {
-    let space = parent.space_id.to_string();
     if asking_join(caller, parent) {
         check_join_withdrawal_access(access, caller, parent).await?;
-    } else {
-        check_space(access, caller, &space, READ_ROLES)
+    } else if let Some(space) = parent.space_id {
+        check_space(access, caller, &space.to_string(), READ_ROLES)
             .await
             .map_err(|error| {
                 if error.code().starts_with("agent.") {
@@ -349,6 +553,19 @@ async fn check_withdrawal_access(
                     error
                 }
             })?;
+    } else {
+        check_active_person(access.handle(), caller)
+            .await
+            .map_err(|error| {
+                if error.code().starts_with("agent.") {
+                    SpaceAccessError::NotFound
+                } else {
+                    error
+                }
+            })?;
+        if caller.is_agent() && parent.requester_agent_id != caller.agent_id() {
+            return Err(SpaceAccessError::NotFound);
+        }
     }
     if parent.requester_agent_id != caller.agent_id()
         || stored_id(caller.person_id()) != Some(parent.requested_by)
@@ -359,19 +576,29 @@ async fn check_withdrawal_access(
 }
 
 async fn withdraw_children(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     parent: &request::Model,
     (selected, proposal_id): (&[proposal::Model], Option<&str>),
     now: i64,
 ) -> Result<(), PersonRequestError> {
+    let actor = require_stored_id(caller.person_id())?;
+    withdraw_proposals_and_entries(write, parent.id, (selected, proposal_id), (actor, now)).await?;
+    withdraw_join_approvals_on_withdraw(write, caller, parent, (actor, now)).await
+}
+
+async fn withdraw_proposals_and_entries(
+    write: &mut Write<'_>,
+    parent_id: Uuid,
+    (selected, proposal_id): (&[proposal::Model], Option<&str>),
+    (actor, now): (Uuid, i64),
+) -> Result<(), PersonRequestError> {
     let proposals = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build();
-    let actor = require_stored_id(caller.person_id())?;
     if proposal_id.is_none() {
         proposals
-            .withdraw_requests(&[parent.id], Some(actor), now)
+            .withdraw_requests(&[parent_id], Some(actor), now)
             .await?;
     } else if let Some(child) = selected.first() {
         let mut model = child.clone().into_active_model();
@@ -392,20 +619,177 @@ async fn withdraw_children(
             now,
         )
         .await?;
+    Ok(())
+}
+
+async fn withdraw_join_approvals_on_withdraw(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    parent: &request::Model,
+    (actor, now): (Uuid, i64),
+) -> Result<(), PersonRequestError> {
     if parent.kind == "agent_join" {
-        let members = MemberRepository::builder()
-            .connection(write.transaction())
-            .build();
+        let space_id = parent.space_id.ok_or(PersonRequestError::NotFound)?;
         let agent = parent
             .requester_agent_id
             .ok_or(PersonRequestError::NotFound)?;
+        let members = MemberRepository::builder()
+            .connection(write.transaction())
+            .build();
         if let Some(member) = members
-            .by_agent(parent.space_id, agent)
+            .by_agent(space_id, agent)
             .await?
             .filter(|row| row.state == "pending")
         {
             members.end_agents(&[member.id], now).await?;
+            withdraw_member_host_approvals(
+                write,
+                &caller.tenant_id,
+                member.id,
+                (Some(actor), None, stored_time(now)?),
+            )
+            .await?;
         }
+        return Ok(());
+    }
+    let fixed_now = stored_time(now)?;
+    let attached_members =
+        withdraw_request_approvals(write, parent.id, Some(actor), fixed_now).await?;
+    if !attached_members.is_empty() {
+        let members = MemberRepository::builder()
+            .connection(write.transaction())
+            .build();
+        let pending_members: Vec<Uuid> = members
+            .by_ids(&attached_members)
+            .await?
+            .into_iter()
+            .filter(|member| member.state == "pending")
+            .map(|member| member.id)
+            .collect();
+        if !pending_members.is_empty() {
+            members.end_agents(&pending_members, now).await?;
+            let now_utc = chrono::DateTime::from_timestamp_millis(now)
+                .ok_or_else(|| anyhow::anyhow!("Invalid withdrawal timestamp"))?;
+            close_sibling_join_requests(
+                write,
+                (&caller.tenant_id, Some(actor), None),
+                parent.id,
+                &pending_members,
+                now_utc,
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+async fn withdraw_request_approvals(
+    write: &mut Write<'_>,
+    request_id: Uuid,
+    decided_by: Option<Uuid>,
+    fixed_now: DateTimeWithTimeZone,
+) -> Result<Vec<Uuid>, PersonRequestError> {
+    let approval_repo = AgentApprovalRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let approvals = approval_repo.in_request(request_id).await?;
+    let mut attached_members = Vec::new();
+    for approval in approvals {
+        if approval.state == "pending" {
+            let mut active = approval.clone().into_active_model();
+            active.state = Set("withdrawn".into());
+            active.decided_by = Set(decided_by);
+            active.decided_at = Set(Some(fixed_now));
+            active.updated_at = Set(fixed_now);
+            approval_repo.update(active).await?;
+        }
+        if !attached_members.contains(&approval.member_id) {
+            attached_members.push(approval.member_id);
+        }
+    }
+    Ok(attached_members)
+}
+
+pub(super) async fn withdraw_member_host_approvals(
+    write: &mut Write<'_>,
+    tenant: &str,
+    member_id: Uuid,
+    (actor, cause, now): (Option<Uuid>, Option<&str>, DateTimeWithTimeZone),
+) -> Result<(), PersonRequestError> {
+    let rows = AgentApprovalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_members(&[member_id])
+        .await?;
+    let mut check_requests = BTreeSet::new();
+    for row in rows {
+        if row.origin == "host" && row.state == "pending" {
+            let request_id = row.request_id;
+            let mut active = row.into_active_model();
+            active.state = Set("withdrawn".into());
+            active.decided_by = Set(actor);
+            active.decided_at = Set(Some(now));
+            active.updated_at = Set(now);
+            AgentApprovalRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .update(active)
+                .await?;
+            check_requests.insert(request_id);
+        }
+    }
+    if check_requests.is_empty() {
+        return Ok(());
+    }
+    let request_ids: Vec<Uuid> = check_requests.into_iter().collect();
+    close_empty_host_requests(write, tenant, &request_ids, (actor, cause, now)).await
+}
+
+async fn close_empty_host_requests(
+    write: &mut Write<'_>,
+    tenant: &str,
+    request_ids: &[Uuid],
+    (actor, cause, now): (Option<Uuid>, Option<&str>, DateTimeWithTimeZone),
+) -> Result<(), PersonRequestError> {
+    let host_requests = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .locked_ids(request_ids)
+        .await?;
+    for mut host_req in host_requests {
+        if host_req.status != "pending" || host_req.space_id.is_some() {
+            continue;
+        }
+        let remaining = AgentApprovalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .in_request(host_req.id)
+            .await?;
+        if remaining.iter().any(|row| row.state == "pending") {
+            continue;
+        }
+        host_req.status = "withdrawn".into();
+        host_req.cause = cause.map(str::to_owned);
+        host_req.open_task_id = None;
+        host_req.waits_on = None;
+        host_req.decided_by = actor;
+        host_req.decided_at = Some(now);
+        let saved = PersonRequestRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .update(host_req.into_active_model().reset_all())
+            .await?;
+        let (refs, mut metadata) = event_parts(&saved, "pending");
+        if let Some(cause) = cause {
+            metadata.insert("cause".into(), json!(cause));
+        }
+        metadata.insert("recipients".into(), json!([]));
+        write.record_kind_metadata(
+            WriteOperation::WithdrawRequest,
+            REQUEST_WITHDRAWN,
+            tenant,
+            (refs, metadata),
+        );
     }
     Ok(())
 }

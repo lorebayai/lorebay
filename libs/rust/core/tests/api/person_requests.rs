@@ -177,9 +177,9 @@ async fn submit_person_request_assigns_distinct_keys_when_submitted_concurrently
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();
         let first = submission.await.unwrap().unwrap();
-        assert_eq!(first.person_request.details.key, "R-1");
+        assert_eq!(first.person_request.details.key.as_deref(), Some("R-1"));
         let second = concurrent.await.unwrap().unwrap();
-        assert_eq!(second.person_request.details.key, "R-2");
+        assert_eq!(second.person_request.details.key.as_deref(), Some("R-2"));
         assert_eq!(second.task_title.as_deref(), Some("Concurrent requests"));
         let submissions = submit_many(&fixture.state, &fixture.person).await.unwrap();
         assert_eq!(
@@ -344,11 +344,12 @@ async fn submit_many(
         let barrier = &barrier;
         async move {
             barrier.wait().await;
-            Ok(submit(state, caller, &format!("Entry {number}"))
+            submit(state, caller, &format!("Entry {number}"))
                 .await?
                 .person_request
                 .details
-                .key)
+                .key
+                .ok_or(PersonRequestError::NotFound)
         }
     }))
     .await
@@ -728,7 +729,11 @@ async fn assert_read_policy(fixture: &Fixture, request: &str) -> anyhow::Result<
     });
     assert_agent_waiting_policy(fixture, &space.id).await?;
     let caller = &fixture.person;
-    let key = &request.details.key;
+    let key = request
+        .details
+        .key
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("space request key"))?;
     let id = &request.details.id;
     let key_read = read_person_request_in_namespace(&state, caller, key).await;
     let id_read = read_person_request_in_namespace(&state, caller, id).await;
@@ -821,8 +826,16 @@ async fn assert_namespace_key_policy(fixture: &Fixture, proposal: &str) -> anyho
         matches!(ambiguous, Err(PersonRequestError::AmbiguousKey)),
         "{ambiguous:?}"
     );
-    let matched =
-        read_person_request_in_namespace(&state, &fixture.person, &request.details.key).await;
+    let matched = read_person_request_in_namespace(
+        &state,
+        &fixture.person,
+        request
+            .details
+            .key
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("space request key"))?,
+    )
+    .await;
     let missing = read_person_request_in_namespace(&state, &fixture.person, "R-999999").await;
     let Some(PersonRequestError::Caller(error)) = matched.err() else {
         anyhow::bail!("Expected the Host read refusal");
@@ -874,7 +887,11 @@ async fn assert_other_space_policy(fixture: &Fixture, proposal: &str) -> anyhow:
     let (request, _) =
         read_person_request_by_proposal_id(&fixture.state, &fixture.person, proposal).await?;
     let caller = &fixture.person;
-    let key = &request.details.key;
+    let key = request
+        .details
+        .key
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("space request key"))?;
     let id = &request.details.id;
     let allowed = fixture.state_with(Gates {
         caller_policy: Some(Arc::new(RefuseRead {
@@ -908,3 +925,9 @@ mod questions;
     reason = "integration scenario assertions fail on unexpected responses"
 )]
 mod host_kinds;
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration scenario assertions fail on unexpected responses"
+)]
+mod held_joins;

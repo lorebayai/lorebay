@@ -48,7 +48,7 @@ pub(crate) struct WaitingAfter {
     pub due: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    pub space: String,
+    pub space: Option<String>,
     // Agent positions need database precision; serialized person cursors use milliseconds.
     #[serde(with = "ts_milliseconds")]
     pub created_at: DateTime<Utc>,
@@ -110,19 +110,26 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         let membership = Column::SpaceId.in_subquery(memberships);
         let allowed = match self.access {
             WaitingAccess::EligibleSponsor => Condition::all().add(membership),
-            WaitingAccess::Person => Condition::any().add(membership).add(self.approval(false)),
+            WaitingAccess::Person => Condition::any()
+                .add(membership)
+                .add(self.approval(false))
+                .add(Column::SpaceId.is_null()),
         };
         Entity::find()
-            .join(JoinType::InnerJoin, Relation::Space.def())
-            .filter(space::Column::TenantId.eq(stored_id(self.tenant)))
+            .filter(Column::TenantId.eq(stored_id(self.tenant)))
             .filter(allowed)
     }
 
     fn selected(&self, selection: &WaitingSelection<'_>) -> Select<Entity> {
         let mut query = self
             .accessible()
-            .join(JoinType::InnerJoin, space::Relation::SpaceSlug.def())
-            .filter(space_slug::Column::RetainedAt.is_null());
+            .join(JoinType::LeftJoin, Relation::Space.def())
+            .join(JoinType::LeftJoin, space::Relation::SpaceSlug.def())
+            .filter(
+                Condition::any()
+                    .add(Column::SpaceId.is_null())
+                    .add(space_slug::Column::RetainedAt.is_null()),
+            );
         if let Some(space) = selection.space {
             query = query.filter(
                 Condition::any()
@@ -147,9 +154,11 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             Some(SpaceReach::Inside(spaces)) => {
                 query.filter(Column::SpaceId.is_in(spaces.iter().copied()))
             }
-            Some(SpaceReach::Outside(spaces)) => {
-                query.filter(Column::SpaceId.is_not_in(spaces.iter().copied()))
-            }
+            Some(SpaceReach::Outside(spaces)) => query.filter(
+                Condition::any()
+                    .add(Column::SpaceId.is_null())
+                    .add(Column::SpaceId.is_not_in(spaces.iter().copied())),
+            ),
             None => query,
         }
     }
@@ -178,6 +187,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     pub async fn counts(&self) -> Result<BTreeMap<Uuid, u64>, DbErr> {
         Ok(self
             .accessible()
+            .filter(Column::SpaceId.is_not_null())
             .filter(Expr::expr(effective_request_status(self.now)).eq("pending"))
             .filter(self.waiting())
             .select_only()
@@ -194,6 +204,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
 
     pub async fn sponsor_spaces(&self) -> Result<Vec<Uuid>, DbErr> {
         self.accessible()
+            .filter(Column::SpaceId.is_not_null())
             .select_only()
             .column(Column::SpaceId)
             .distinct()
@@ -282,7 +293,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .into_tuple::<(
                 bool,
                 String,
-                String,
+                Option<String>,
                 Option<DateTimeWithTimeZone>,
                 DateTimeWithTimeZone,
                 Uuid,
@@ -315,7 +326,9 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             query = query.filter(self.after_position(ordering.1, after)?);
         }
         query = match ordering.1 {
-            WaitingRequestOrder::Space => query.order_by_asc(space_slug::Column::Slug),
+            WaitingRequestOrder::Space => {
+                query.order_by_with_nulls(space_slug::Column::Slug, Order::Asc, NullOrdering::Last)
+            }
             WaitingRequestOrder::Due if self.access == WaitingAccess::EligibleSponsor => query
                 .order_by_desc(blocking_request())
                 .order_by_with_nulls(Column::IfNoAnswerAt, Order::Asc, NullOrdering::Last),
@@ -344,18 +357,26 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                 .add(Column::Id.gt(after.id)),
         );
         let (later, same) = match order {
-            WaitingRequestOrder::Space => (
-                space_slug::Column::Slug.gt(&after.space),
-                space_slug::Column::Slug.eq(&after.space),
-            ),
+            WaitingRequestOrder::Space => match after.space.as_deref() {
+                Some(space) => (
+                    Condition::any()
+                        .add(space_slug::Column::Slug.gt(space))
+                        .add(Column::SpaceId.is_null()),
+                    Condition::all().add(space_slug::Column::Slug.eq(space)),
+                ),
+                None => (
+                    Condition::all().add(Expr::val(false)),
+                    Condition::all().add(Column::SpaceId.is_null()),
+                ),
+            },
             WaitingRequestOrder::Due if self.access == WaitingAccess::EligibleSponsor => {
                 position = due_position(after, position);
                 let blocking = after
                     .blocking
                     .ok_or_else(|| DbErr::Type("Missing waiting blocking position".into()))?;
                 (
-                    blocking_request().lt(blocking),
-                    blocking_request().eq(blocking),
+                    Condition::all().add(blocking_request().lt(blocking)),
+                    Condition::all().add(blocking_request().eq(blocking)),
                 )
             }
             WaitingRequestOrder::Kind if self.access == WaitingAccess::EligibleSponsor => {
@@ -363,7 +384,10 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                     .kind
                     .as_deref()
                     .ok_or_else(|| DbErr::Type("Missing waiting kind position".into()))?;
-                (Column::Kind.gt(kind), Column::Kind.eq(kind))
+                (
+                    Condition::all().add(Column::Kind.gt(kind)),
+                    Condition::all().add(Column::Kind.eq(kind)),
+                )
             }
             _ => return Ok(position),
         };

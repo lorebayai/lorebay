@@ -51,6 +51,7 @@ pub(super) async fn ask(
             lorebay_core::AskedRequest {
                 request,
                 say: None,
+                inbox: None,
                 removed: Vec::new(),
             }
         }
@@ -142,7 +143,7 @@ pub(super) async fn propose(
             )
         }
     };
-    request_result(request, space)
+    request_result(request, Some(space))
 }
 
 pub(super) async fn person_requests(
@@ -214,7 +215,7 @@ pub(super) async fn revise(
     })
     .await?;
     match written {
-        Written::First((request, space)) => request_result(request, space),
+        Written::First((request, space)) => request_result(request, Some(space)),
         // No earlier revision is kept, so a repeat can't say whether the request was outdated.
         Written::Repeated(outcome) => {
             let id = first_id(&outcome)?;
@@ -222,7 +223,7 @@ pub(super) async fn revise(
                 read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
             let mut request = value(request)?;
             request["proposal_id"] = json!(id.to_string());
-            request_result(request, space)
+            request_result(request, Some(space))
         }
     }
 }
@@ -265,10 +266,10 @@ pub(super) async fn withdraw(
 
 fn request_result(
     request: impl Serialize,
-    space: SpaceIdentity,
+    space: Option<SpaceIdentity>,
 ) -> Result<CallToolResult, ToolError> {
     let mut result = CallToolResult::structured(value(request)?);
-    if let Some(content) = &mut result.structured_content {
+    if let (Some(content), Some(space)) = (&mut result.structured_content, space) {
         content["space"] = json!({"id": space.id, "slug": space.slug, "name": space.name});
     }
     Ok(result)

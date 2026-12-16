@@ -7,15 +7,18 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
-    #[sea_orm(unique_key = "space_agent_approval_request_id_person_id_key")]
+    #[sea_orm(unique_key = "space_agent_approval_request_id_member_id_person_id_key")]
     pub request_id: Uuid,
+    #[sea_orm(unique_key = "space_agent_approval_request_id_member_id_person_id_key")]
     pub member_id: Uuid,
-    #[sea_orm(unique_key = "space_agent_approval_request_id_person_id_key")]
+    #[sea_orm(unique_key = "space_agent_approval_request_id_member_id_person_id_key")]
     pub person_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub state: String,
     #[sea_orm(column_type = "Text")]
     pub origin: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub line: Option<String>,
     pub decided_by: Option<Uuid>,
     pub decided_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
