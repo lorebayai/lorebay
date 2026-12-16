@@ -40,6 +40,13 @@
 .block[data-variant="command"] .pre {
   padding-left: calc(var(--code-block-inline-padding) + 2ch);
   text-indent: -2ch;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.commandSegment {
+  white-space: pre;
 }
 
 .prompt,
@@ -65,7 +72,7 @@
   scrollbar-color: var(--color-outline-strong) transparent;
 }
 
-.block[data-variant="json"] .pre:focus-visible {
+.pre:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: calc(-1 * var(--space-focus-ring));
 }

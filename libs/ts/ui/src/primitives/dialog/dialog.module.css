@@ -393,7 +393,7 @@
     [data-layout="full"]
   )[data-presentation="sheet"]:not(:has(> .footer))
   > .body {
-  padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
+  padding-block-end: calc(var(--space-md) + env(safe-area-inset-bottom));
 }
 
 .content:is([data-layout="divided"], [data-layout="full"])

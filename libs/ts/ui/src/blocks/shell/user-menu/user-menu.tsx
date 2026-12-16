@@ -12,8 +12,11 @@ import {
   Moon,
   Palette,
   Settings,
+  ShieldCheck,
   Sun,
+  SunMoon,
   User,
+  UserRound,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -589,13 +592,13 @@ export function UserMenuMe({
       {
         id: "profile",
         label: settingsIndex.profileLabel,
-        icon: User,
+        icon: UserRound,
         href: settingsIndex.profileHref,
       },
       {
         id: "sign-in-and-security",
         label: labels.sessions,
-        icon: Monitor,
+        icon: ShieldCheck,
         href: actions?.sessions?.href,
         disabled: actions?.sessions?.disabled,
       },
@@ -610,7 +613,7 @@ export function UserMenuMe({
       {
         id: "appearance",
         label: labels.appearance,
-        icon: Palette,
+        icon: SunMoon,
         href: settingsIndex.appearanceHref,
       },
       ...(settingsIndex.entries ?? []).map(({ id, label, href }) => ({

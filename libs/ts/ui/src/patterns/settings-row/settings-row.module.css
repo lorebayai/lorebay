@@ -251,6 +251,7 @@
 
   .row[data-variant="columns"] :is(.label, .value) {
     padding-block: 6px;
+    align-self: center;
   }
 
   .row[data-variant="columns"] .value {

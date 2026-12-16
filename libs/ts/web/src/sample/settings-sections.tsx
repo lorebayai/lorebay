@@ -28,6 +28,7 @@ import { StateChip } from "@lorebay/ui/state-chip";
 import { SettingsTray } from "@lorebay/ui/tray";
 import { createToaster, ToastRegion } from "@lorebay/ui/toast";
 import { useEffect, useRef, useState } from "react";
+import styles from "./settings-sections.module.css";
 
 export type ExampleSection =
   "working-hours" | "calendars" | "language" | "directory";
@@ -68,6 +69,7 @@ function EditableRow({
           <DialogTrigger
             render={
               <Button
+                className={styles.rowAction}
                 variant="ghost"
                 aria-label={`Change ${label.toLowerCase()}`}
               />
@@ -332,6 +334,7 @@ export function SettingsSectionExample({
                       tone="danger"
                       trigger={
                         <Button
+                          className={styles.rowAction}
                           variant="ghost"
                           aria-label={`Remove ${calendar.name}`}
                           ref={(node) => {
@@ -360,6 +363,7 @@ export function SettingsSectionExample({
                     />
                   ) : (
                     <Button
+                      className={styles.rowAction}
                       variant="ghost"
                       disabled={reconnecting === calendar.id}
                       onClick={(event) => {
