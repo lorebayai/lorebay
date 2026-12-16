@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
-use super::super::helpers::{Fixture, Records, SPACE, target, with_postgres, with_sqlite};
+use super::super::helpers::{Fixture, Records, SPACE, page, target, with_postgres, with_sqlite};
 
 pub(crate) async fn cross_tenant_pass(fixture: &Fixture, other: &Caller) -> anyhow::Result<()> {
     let protected = proposal(fixture, other, "Protected request").await?;
@@ -399,7 +399,7 @@ async fn assert_declined_identity(
         &fixture.person,
         SPACE,
         lookup,
-        super::super::helpers::page(),
+        page(),
     )
     .await;
     assert_eq!(history.unwrap_err().code(), "knowledge.not_found");
@@ -462,7 +462,7 @@ async fn failed_batch_is_atomic(fixture: &Fixture) -> anyhow::Result<()> {
         &fixture.state,
         &fixture.person,
         SPACE,
-        super::super::helpers::page(),
+        page(),
         lorebay_core::PersonRequestFilters::new(None, None)?,
     )
     .await?;
@@ -483,7 +483,7 @@ async fn failed_batch_is_atomic(fixture: &Fixture) -> anyhow::Result<()> {
         &fixture.state,
         &fixture.person,
         SPACE,
-        super::super::helpers::page(),
+        page(),
         lorebay_core::PersonRequestFilters::new(None, None)?,
     )
     .await?;
@@ -948,6 +948,8 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     grants(fixture, &bob, Some("first")).await?;
     grants(fixture, &carol, Some("first")).await?;
     grants(fixture, &dave, Some("fallback")).await?;
+    member(fixture, "dave", SpaceRole::Viewer).await?;
+    remove_space_member(&fixture.state, &fixture.person, SPACE, "dave").await?;
     let pending = proposal(fixture, &fixture.person, "Guide").await?;
     fixture
         .state
@@ -969,6 +971,7 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
         .run_write(async |write| remove_person(write, &carol.tenant_id, &carol.person_id).await)
         .await?;
     assert_eq!(role(fixture, &dave).await?, Some(SpaceRole::Owner));
+    assert_taker_reactivated(fixture, &dave).await?;
     let handed = read_person_request(
         &fixture.state,
         &dave,
@@ -978,17 +981,38 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     .await?;
     assert_eq!(handed.details.waits_on.as_ref().unwrap().id, dave.person_id);
     assert_eq!(handed.details.assignments.len(), 3);
-    let events = committed_request_events(fixture, "member.added", 3).await?;
+    let events = committed_request_events(fixture, "member.added", 4).await?;
     let added: Vec<_> = events
         .iter()
         .filter(|event| event.kind == "member.added")
         .collect();
-    assert_eq!(added.len(), 3);
+    assert_eq!(added.len(), 4);
     let ids: BTreeSet<_> = added
         .iter()
         .map(|event| event.refs.record.as_ref().unwrap().id.to_string())
         .collect();
     assert_eq!(ids, [bob.person_id, carol.person_id, dave.person_id].into());
+    Ok(())
+}
+
+async fn assert_taker_reactivated(fixture: &Fixture, dave: &Caller) -> anyhow::Result<()> {
+    let former = lorebay_core::list_space_members(
+        &fixture.state,
+        dave,
+        SPACE,
+        page(),
+        lorebay_core::SpaceMemberFilters {
+            former: true,
+            ..Default::default()
+        },
+    )
+    .await?;
+    assert!(
+        !former
+            .items
+            .iter()
+            .any(|row| row.person.id == dave.person_id)
+    );
     Ok(())
 }
 

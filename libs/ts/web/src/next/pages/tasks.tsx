@@ -136,7 +136,7 @@ export default async function TasksPage({
         first={answer}
         readAt={readAt}
         people={
-          members?.items.map(({ username, name }) => ({
+          members?.items.map(({ person: { username, name } }) => ({
             value: username,
             label: name,
           })) ?? []

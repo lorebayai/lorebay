@@ -1,6 +1,6 @@
-use lorebay_types::{CursorBinding, SortKey, now_millis};
+use lorebay_types::{CursorBinding, SortKey, now_millis, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -13,12 +13,13 @@ use crate::domain::tenant_space;
 use crate::entity::{member, space_person};
 use crate::operation::object_refs;
 use crate::repository::{
-    MemberRecord, MemberRepository, PersonRepository, RosterAfter, RosterQuery, SpaceRepository,
+    GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRepository,
+    PersonRepository, SpaceRepository,
 };
 use crate::{
-    CallTarget, Caller, CallerError, LibraryState, Page, PageOptions, SpaceAccessError,
-    SpaceReference, SpaceRole, Write, WriteOperation, end_sponsored_agent_work,
-    lock_tenant_for_write, require_live_tenant, resolve_space,
+    CallTarget, Caller, CallerError, LibraryState, PageOptions, PageSizeError, SpaceAccessError,
+    SpaceReference, SpaceRole, TaskKeyword, Write, WriteOperation, end_sponsored_agent_work,
+    lock_tenant_for_write, person_name_search_key, require_live_tenant, resolve_space,
 };
 
 #[derive(Debug, Error)]
@@ -34,6 +35,8 @@ pub enum SpaceMemberError {
     Internal(#[from] anyhow::Error),
     #[error("Invalid cursor")]
     InvalidCursor,
+    #[error(transparent)]
+    InvalidPageSize(#[from] PageSizeError),
     #[error("Make someone else Owner first.")]
     LastOwner,
     #[error("Space member not found")]
@@ -62,19 +65,82 @@ pub struct MemberAddition {
 }
 
 /// The kind of membership to include in a space roster.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SpaceMemberKind {
     Agent,
     Person,
 }
 
-impl SpaceMemberKind {
-    fn roster_kind(self) -> RosterKind {
-        match self {
-            Self::Agent => RosterKind::Agent,
-            Self::Person => RosterKind::Person,
-        }
-    }
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceMemberFilters {
+    pub role: Option<SpaceRole>,
+    pub kind: Option<SpaceMemberKind>,
+    pub q: Option<TaskKeyword>,
+    pub former: bool,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceMemberFormer {
+    pub joined_at: i64,
+    pub left_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceMemberPerson {
+    pub id: String,
+    pub username: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceMemberAgentIdentity {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpaceMemberAgentState {
+    Active,
+    Pending,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceMemberAgent {
+    pub kind: &'static str,
+    pub agent: SpaceMemberAgentIdentity,
+    pub role: SpaceRole,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<SpaceMemberAgentState>,
+    pub joined_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub former: Option<SpaceMemberFormer>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceMemberGroup {
+    pub kind: &'static str,
+    pub person: SpaceMemberPerson,
+    pub role: SpaceRole,
+    pub joined_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub former: Option<SpaceMemberFormer>,
+    pub agents: Vec<SpaceMemberAgent>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceMembersPage {
+    pub items: Vec<SpaceMemberGroup>,
+    pub counts: super::SpaceMemberCounts,
+    pub next_cursor: Option<String>,
 }
 
 pub async fn read_role(
@@ -107,61 +173,63 @@ pub async fn list_space_members(
     caller: &Caller,
     slug: &str,
     options: PageOptions,
-) -> Result<Page<SpaceMember>, SpaceMemberError> {
-    list_space_members_by_kind(state, caller, slug, options, None).await
-}
-
-/// Lists space members, optionally restricted to one kind before pagination.
-pub async fn list_space_members_by_kind(
-    state: &LibraryState,
-    caller: &Caller,
-    slug: &str,
-    options: PageOptions,
-    kind: Option<SpaceMemberKind>,
-) -> Result<Page<SpaceMember>, SpaceMemberError> {
-    let kind = kind.map(SpaceMemberKind::roster_kind);
+    filters: SpaceMemberFilters,
+) -> Result<SpaceMembersPage, SpaceMemberError> {
+    options.validate()?;
     state
         .run_read(
             caller,
             "list_members",
             CallTarget::Space(slug),
             async |handle| {
-                let transaction = handle.transaction();
-                let authorized = check_space(transaction, caller, slug, READ_ROLES).await?;
-                let list = match kind {
-                    Some(kind) => format!("members_{}:{slug}", kind.as_str()),
-                    None => format!("members:{slug}"),
-                };
-                let binding = cursor_binding(list, 2, caller);
-                let after = roster_after(&binding, &options, kind)?;
-                let mut records = MemberRepository::builder()
-                    .connection(transaction)
-                    .build()
-                    .list(
-                        RosterQuery::builder()
-                            .tenant(caller.tenant_id.as_str())
-                            .space_id(authorized.space.id.as_str())
-                            .kind(kind.map(RosterKind::as_str))
-                            .after(after.as_ref())
-                            .limit(options.page_size + 1)
-                            .build(),
-                    )
+                let authorized =
+                    check_space(handle.transaction(), caller, slug, READ_ROLES).await?;
+                let space_id = require_stored_id(&authorized.space.id)?;
+                let scope = serde_json::to_string(&(
+                    &authorized.space.id,
+                    filters.role,
+                    filters.kind,
+                    filters.q.as_ref().map(TaskKeyword::as_str),
+                    filters.former,
+                ))
+                .map_err(anyhow::Error::from)?;
+                let binding = cursor_binding(format!("members:{}", sha256_hex(&scope)), 3, caller);
+                let after = roster_after(&binding, &options)?;
+                let repository = MemberRepository::builder()
+                    .connection(handle.transaction())
+                    .build();
+                let mut records = repository
+                    .list_grouped_people(GroupedRosterQuery {
+                        tenant: &caller.tenant_id,
+                        space_id: &authorized.space.id,
+                        filters: &filters,
+                        after: after.as_ref(),
+                        limit: options.page_size + 1,
+                    })
                     .await?;
                 let has_more = records.len() as u64 > options.page_size;
                 records.truncate(options.page_size as usize);
-                let next_cursor = records
-                    .last()
-                    .filter(|_| has_more)
-                    .map(|record| roster_cursor(record, &binding))
-                    .transpose()?;
+                let next_cursor = records.last().filter(|_| has_more).map(|record| {
+                    encode_keyset(&binding, SortKey::Text(record.name.clone()), record.id)
+                });
+                let people: Vec<_> = records.iter().map(|record| record.id).collect();
+                let agents = repository
+                    .agents_for_people(&authorized.space.id, &people, filters.former)
+                    .await?;
                 let items = records
                     .into_iter()
-                    .map(space_member_from_record)
+                    .map(|record| member_group(record, &agents, &filters))
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(Page::builder()
-                    .items(items)
-                    .next_cursor(next_cursor)
-                    .build())
+                let counts = repository
+                    .space_member_counts(&caller.tenant_id, &[space_id])
+                    .await?
+                    .remove(&space_id)
+                    .unwrap_or_default();
+                Ok(SpaceMembersPage {
+                    items,
+                    counts,
+                    next_cursor,
+                })
             },
         )
         .await
@@ -209,7 +277,7 @@ pub async fn add_space_member_in(
     lock_tenant_for_write(write.transaction(), &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
-    // Removal locks the person before deleting member rows, so locking the person first avoids deadlock.
+    // Removal locks the person before changing member rows, so locking the person first avoids deadlock.
     let target = lock_member_person(write.transaction(), caller, person).await?;
     let authorized = check_locked_space(write.transaction(), caller, slug).await?;
     check_space_member_add_role(authorized.role, role)?;
@@ -219,32 +287,15 @@ pub async fn add_space_member_in(
     let existing = MemberRepository::builder()
         .connection(write.transaction())
         .build()
-        .by_space_and_account(&authorized.space.id, &person_id.to_string())
+        .any_by_space_and_account(&authorized.space.id, &person_id.to_string())
         .await?;
-    if let Some(existing) = existing {
+    if let Some(existing) = existing.as_ref().filter(|row| row.state == "active") {
         write.finish_without_record();
-        return existing_member(username, account.name, &existing)
+        return existing_member(username, account.name, existing)
             .map(|addition| (addition, person_id));
     }
     let space_id = require_stored_id(&authorized.space.id)?;
-    let id = Uuid::now_v7();
-    let now = now_millis().map_err(anyhow::Error::from)?;
-    MemberRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .insert(member::ActiveModel {
-            agent_id: Set(None),
-            agent_name: Set(None),
-            state: Set("active".to_owned()),
-            id: Set(id),
-            space_id: Set(space_id),
-            account_id: Set(person_id),
-            role: Set(role.as_str().to_owned()),
-            created_at: Set(stored_time(now)?),
-            updated_at: Set(stored_time(now)?),
-            ..Default::default()
-        })
-        .await?;
+    save_person_member(write.transaction(), existing, space_id, person_id, role).await?;
     write.record(
         WriteOperation::AddMember,
         &caller.tenant_id,
@@ -366,7 +417,7 @@ pub async fn remove_space_member_in(
     MemberRepository::builder()
         .connection(write.transaction())
         .build()
-        .delete(target.id)
+        .remove_person(target.id, now_millis().map_err(anyhow::Error::from)?)
         .await?;
     let effects = end_sponsored_agent_work(
         write,
@@ -413,22 +464,129 @@ const READ_ROLES: &[SpaceRole] = &[
 ];
 const MANAGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 
-fn space_member_from_record(record: MemberRecord) -> Result<SpaceMember, DbErr> {
-    let mut role = SpaceRole::try_from(record.role.as_str())
-        .map_err(|error| DbErr::Type(error.to_string()))?;
-    if matches!(
-        RosterKind::try_from(record.kind.as_str())?,
-        RosterKind::Agent
-    ) {
-        role = role.for_agent();
+async fn save_person_member(
+    transaction: &DatabaseTransaction,
+    existing: Option<member::Model>,
+    space: Uuid,
+    person: Uuid,
+    role: SpaceRole,
+) -> Result<(), SpaceMemberError> {
+    let now = stored_time(now_millis().map_err(anyhow::Error::from)?)?;
+    let repository = MemberRepository::builder().connection(transaction).build();
+    if let Some(existing) = existing {
+        let mut model = existing.into_active_model();
+        model.state = Set("active".to_owned());
+        model.role = Set(role.as_str().to_owned());
+        model.created_at = Set(now);
+        model.updated_at = Set(now);
+        model.removed_at = Set(None);
+        repository.update(model).await?;
+    } else {
+        repository
+            .insert(member::ActiveModel {
+                agent_id: Set(None),
+                agent_name: Set(None),
+                state: Set("active".to_owned()),
+                id: Set(Uuid::now_v7()),
+                space_id: Set(space),
+                account_id: Set(person),
+                role: Set(role.as_str().to_owned()),
+                created_at: Set(now),
+                updated_at: Set(now),
+                ..Default::default()
+            })
+            .await?;
     }
-    Ok(SpaceMember::builder()
-        .username(record.username)
-        .name(record.name)
-        .role(role)
-        .agent_name(record.agent_name)
-        .agent_id(record.agent_id.map(|id| id.to_string()))
-        .build())
+    Ok(())
+}
+
+fn member_group(
+    record: GroupedPersonRecord,
+    agents: &[member::Model],
+    filters: &SpaceMemberFilters,
+) -> Result<SpaceMemberGroup, DbErr> {
+    let person_matches = filters.kind.is_none()
+        && filters.q.as_ref().is_none_or(|q| {
+            let name = person_name_search_key(&record.name);
+            person_name_search_key(q.as_str())
+                .split_whitespace()
+                .all(|word| name.contains(word))
+        });
+    let nested = agents
+        .iter()
+        .filter(|agent| agent.account_id == record.id)
+        .filter(|_| filters.kind != Some(SpaceMemberKind::Person))
+        .filter(|agent| filters.role.is_none_or(|role| agent.role == role.as_str()))
+        .filter(|agent| {
+            person_matches
+                || filters.q.as_ref().is_none_or(|q| {
+                    let name = agent
+                        .agent_name
+                        .as_deref()
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    q.as_str()
+                        .to_ascii_lowercase()
+                        .split_whitespace()
+                        .all(|word| name.contains(word))
+                })
+        })
+        .map(member_agent)
+        .collect::<Result<Vec<_>, _>>()?;
+    let joined_at = record.created_at.timestamp_millis();
+    Ok(SpaceMemberGroup {
+        kind: "person",
+        person: SpaceMemberPerson {
+            id: record.id.to_string(),
+            username: record.username,
+            name: record.name,
+        },
+        role: SpaceRole::try_from(record.role.as_str())
+            .map_err(|error| DbErr::Type(error.to_string()))?,
+        joined_at,
+        former: (record.state == "removed")
+            .then(|| {
+                record.removed_at.map(|at| SpaceMemberFormer {
+                    joined_at,
+                    left_at: at.timestamp_millis(),
+                })
+            })
+            .flatten(),
+        agents: nested,
+    })
+}
+
+fn member_agent(record: &member::Model) -> Result<SpaceMemberAgent, DbErr> {
+    let joined_at = record.admitted_at.map(|at| at.timestamp_millis());
+    let former = if record.state == "removed" {
+        joined_at
+            .zip(record.removed_at)
+            .map(|(joined_at, at)| SpaceMemberFormer {
+                joined_at,
+                left_at: at.timestamp_millis(),
+            })
+    } else {
+        None
+    };
+    Ok(SpaceMemberAgent {
+        kind: "agent",
+        agent: SpaceMemberAgentIdentity {
+            id: record
+                .agent_id
+                .ok_or_else(|| DbErr::Type("Missing agent ID".into()))?
+                .to_string(),
+            name: record.agent_name.clone().unwrap_or_default(),
+        },
+        role: SpaceRole::try_from(record.role.as_str())
+            .map_err(|error| DbErr::Type(error.to_string()))?,
+        state: match record.state.as_str() {
+            "active" => Some(SpaceMemberAgentState::Active),
+            "pending" => Some(SpaceMemberAgentState::Pending),
+            _ => None,
+        },
+        joined_at,
+        former,
+    })
 }
 
 fn existing_member(
@@ -461,41 +619,20 @@ fn person_member(username: &str, name: String, role: SpaceRole) -> SpaceMember {
 fn roster_after(
     binding: &CursorBinding,
     options: &PageOptions,
-    kind: Option<RosterKind>,
-) -> Result<Option<RosterAfter>, SpaceMemberError> {
-    let Some(position) = decode_keyset(
+) -> Result<Option<GroupedRosterAfter>, SpaceMemberError> {
+    decode_keyset(
         binding,
         options.cursor.as_deref(),
         SpaceMemberError::InvalidCursor,
     )?
-    else {
-        return Ok(None);
-    };
-    let SortKey::Text(value) = position.sort_key else {
-        return Err(SpaceMemberError::InvalidCursor);
-    };
-    let position: RosterPosition =
-        serde_json::from_str(&value).map_err(|_| SpaceMemberError::InvalidCursor)?;
-    if position.username.is_empty()
-        || kind.is_some_and(|kind| position.kind != kind)
-        || position.kind == RosterKind::Person && !position.agent_name.is_empty()
-    {
-        return Err(SpaceMemberError::InvalidCursor);
-    }
-    Ok(Some(RosterAfter::from(&position)))
-}
-
-fn roster_cursor(
-    record: &MemberRecord,
-    binding: &CursorBinding,
-) -> Result<String, SpaceMemberError> {
-    let position = RosterPosition::builder()
-        .username(&record.username)
-        .kind(RosterKind::try_from(record.kind.as_str())?)
-        .agent_name(record.agent_name.as_deref().unwrap_or_default())
-        .build();
-    let value = serde_json::to_string(&position).map_err(anyhow::Error::from)?;
-    Ok(encode_keyset(binding, SortKey::Text(value), Uuid::nil()))
+    .map(|position| match position.sort_key {
+        SortKey::Text(name) => Ok(GroupedRosterAfter {
+            name,
+            id: position.id,
+        }),
+        _ => Err(SpaceMemberError::InvalidCursor),
+    })
+    .transpose()
 }
 
 async fn mutation_target(
@@ -584,53 +721,6 @@ async fn check_role(
         return Err(SpaceAccessError::PermissionRequired);
     }
     Ok(AuthorizedSpace { space, role })
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum RosterKind {
-    Agent,
-    #[serde(rename = "human")]
-    Person,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct RosterPosition {
-    username: String,
-    kind: RosterKind,
-    agent_name: String,
-}
-
-impl TryFrom<&str> for RosterKind {
-    type Error = DbErr;
-
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        match value {
-            "agent" => Ok(Self::Agent),
-            "human" => Ok(Self::Person),
-            _ => Err(DbErr::Type("Invalid space member kind".into())),
-        }
-    }
-}
-
-impl RosterKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Agent => "agent",
-            Self::Person => "human",
-        }
-    }
-}
-
-impl From<&RosterPosition> for RosterAfter {
-    fn from(position: &RosterPosition) -> Self {
-        Self::builder()
-            .username(&position.username)
-            .kind(position.kind.as_str())
-            .agent_name(&position.agent_name)
-            .build()
-    }
 }
 
 /// Resolves an active person in the caller's tenant before a keyed write.

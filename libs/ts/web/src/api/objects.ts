@@ -37,9 +37,10 @@ export const listSpaceMembers = {
   answer: z.object({
     items: z.array(
       z.object({
-        type: z.literal("human"),
-        username: z.string(),
-        name: z.string(),
+        person: z.object({
+          username: z.string(),
+          name: z.string(),
+        }),
         role: spaceRole,
       }),
     ),

@@ -3,8 +3,8 @@ use std::error::Error;
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AgentFileError, AgentFileTextError, CheckpointStepsError, KnowledgeError, KnowledgeInputError,
-    PersonError, PersonRequestError, SpaceError, TaskChangeError, TaskError, TaskTextError,
-    TenantError,
+    PersonError, PersonRequestError, SpaceAccessError, SpaceError, SpaceMemberError,
+    TaskChangeError, TaskError, TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -172,13 +172,30 @@ impl ToolError {
         }
     }
 
+    fn from_tenant(error: &TenantError) -> Self {
+        match error {
+            TenantError::Caller(error) => Self::from_caller(error),
+            TenantError::NotFound => Self::operation(
+                NOT_FOUND_GENERIC.code,
+                "This namespace doesn't exist or you don't have access.".into(),
+            ),
+            error => Self::from_operation(error.code(), error),
+        }
+    }
+
+    fn from_space_access(error: &SpaceAccessError) -> Self {
+        match error {
+            SpaceAccessError::Caller(error) => Self::from_caller(error),
+            SpaceAccessError::Tenant(error) => Self::from_tenant(error),
+            error => Self::from_operation(error.code(), error),
+        }
+    }
+
     fn from_space(error: &SpaceError) -> Self {
         match error {
-            SpaceError::Caller(error)
-            | SpaceError::Access(lorebay_core::SpaceAccessError::Caller(error))
-            | SpaceError::Tenant(lorebay_core::TenantError::Caller(error)) => {
-                Self::from_caller(error)
-            }
+            SpaceError::Caller(error) => Self::from_caller(error),
+            SpaceError::Access(error) => Self::from_space_access(error),
+            SpaceError::Tenant(error) => Self::from_tenant(error),
             SpaceError::Input(error) => {
                 Self::validation_field(error.field(), error.field_code(), &error.to_string())
             }
@@ -216,13 +233,8 @@ impl ToolError {
 impl From<PersonError> for ToolError {
     fn from(error: PersonError) -> Self {
         match &error {
-            PersonError::Caller(error) | PersonError::Tenant(TenantError::Caller(error)) => {
-                Self::from_caller(error)
-            }
-            PersonError::Tenant(TenantError::NotFound) => Self::operation(
-                NOT_FOUND_GENERIC.code,
-                "This namespace doesn't exist or you don't have access.".into(),
-            ),
+            PersonError::Caller(error) => Self::from_caller(error),
+            PersonError::Tenant(error) => Self::from_tenant(error),
             PersonError::InvalidCursor => Self::invalid_cursor(),
             PersonError::InvalidPageSize(_) => Self::invalid_limit(),
             PersonError::InvalidFilter { field, detail } => {
@@ -340,6 +352,21 @@ impl From<PersonRequestError> for ToolError {
 impl From<SpaceError> for ToolError {
     fn from(error: SpaceError) -> Self {
         Self::from_space(&error)
+    }
+}
+
+impl From<SpaceMemberError> for ToolError {
+    fn from(error: SpaceMemberError) -> Self {
+        match error {
+            SpaceMemberError::Caller(error) => Self::from_caller(&error),
+            SpaceMemberError::Access(error) => Self::from_space_access(&error),
+            SpaceMemberError::InvalidCursor => Self::invalid_cursor(),
+            SpaceMemberError::InvalidPageSize(_) => Self::invalid_limit(),
+            SpaceMemberError::NotFound => Self::from_operation("space.not_found", &error),
+            SpaceMemberError::LastOwner => Self::from_operation("space.last_owner", &error),
+            SpaceMemberError::UserNotFound => Self::from_operation("member.not_in_tenant", &error),
+            error => Self::unexpected(&error),
+        }
     }
 }
 

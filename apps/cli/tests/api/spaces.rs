@@ -168,13 +168,12 @@ async fn member_change_changes_role_in_member_list() {
                 .run(&["member", "list", "--space", &space, "--json"])
                 .await;
             assert_success(&roster);
-            assert_eq!(
-                list_items(&roster),
-                vec![
-                    json!({"type":"human","username":server.username,"name":server.username,"role":"owner"}),
-                    json!({"type":"human","username":SECOND_USERNAME,"name":SECOND_USERNAME,"role":role})
-                ]
-            );
+            let items = list_items(&roster);
+            assert_eq!(items.len(), 2);
+            assert_eq!(items[0]["person"]["username"], server.username);
+            assert_eq!(items[0]["role"], "owner");
+            assert_eq!(items[1]["person"]["username"], SECOND_USERNAME);
+            assert_eq!(items[1]["role"], role);
         }
         let removed = server
             .run(&output_args(
@@ -282,26 +281,35 @@ async fn lists_return_one_page_and_preserve_roster_order() {
     let mut usernames = vec![server.username.as_str(), SECOND_USERNAME];
     usernames.extend(people.iter().map(String::as_str));
     pages(&server, &["person", "list"], "username", &usernames).await;
-    let mut roster_names = vec![server.username.as_str(); 27];
-    roster_names.push(SECOND_USERNAME);
+    for username in &people {
+        assert_success(
+            &server
+                .run(&[
+                    "member", "add", username, "--space", &spaces[0], "--role", "viewer",
+                ])
+                .await,
+        );
+    }
     let roster = pages(
         &server,
         &["member", "list", "--space", &spaces[0]],
         "username",
-        &roster_names,
+        &usernames,
     )
     .await;
-    assert_eq!(roster[0]["type"], "human");
+    assert_eq!(roster[0]["kind"], "person");
+    let agents = roster[0]["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 26);
     assert_eq!(
-        roster[1],
-        json!({"type":"agent","username":server.username,"name":server.username,"agent_id":named["agent"]["id"],"agent_name":"Alpha","role":"contributor"})
+        agents[0]["agent"],
+        json!({"id":named["agent"]["id"],"name":"Alpha"})
     );
-    assert_eq!(roster[2]["agent_name"], "Beta");
-    for (index, member) in roster[3..27].iter().enumerate() {
-        assert_eq!(member["agent_name"], format!("Extra {index:02}"));
-        assert_eq!(member["type"], "agent");
+    assert_eq!(agents[1]["agent"]["name"], "Beta");
+    for (index, member) in agents[2..].iter().enumerate() {
+        assert_eq!(member["agent"]["name"], format!("Extra {index:02}"));
+        assert_eq!(member["kind"], "agent");
     }
-    assert_eq!(roster[27]["type"], "human");
+    assert_eq!(roster[1]["kind"], "person");
 }
 
 #[tokio::test]
@@ -609,7 +617,11 @@ async fn assert_member_add_roles_reach_server(server: &Server, space: &str) {
             .run(&["member", "list", "--space", space, "--json"])
             .await;
         assert_success(&roster);
-        assert!(list_items(&roster).contains(&done_body(&added)));
+        assert!(
+            list_items(&roster)
+                .iter()
+                .any(|row| row["person"]["username"] == SECOND_USERNAME && row["role"] == role)
+        );
         let removed = server
             .run(&[
                 "member",

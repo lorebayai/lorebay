@@ -63,7 +63,7 @@ pub(crate) async fn depart_memberships(
     MemberRepository::builder()
         .connection(write.transaction())
         .build()
-        .delete_by_accounts(&[person.to_owned()])
+        .remove_people_by_accounts(&[person.to_owned()], lorebay_types::now_millis()?)
         .await?;
     pass_ineligible_requests(
         write,
@@ -107,6 +107,8 @@ async fn assign_owners(
         .iter()
         .map(|member| ((member.space_id, member.account_id), member))
         .collect();
+    let removed = removed_owner_rows(write.transaction(), promotions).await?;
+    let mut reactivated = Vec::new();
     let mut existing = Vec::new();
     let mut additions = Vec::new();
     let mut records = Vec::new();
@@ -115,7 +117,11 @@ async fn assign_owners(
             existing.push(member.id);
             WriteOperation::ChangeMember
         } else {
-            additions.push(owner_membership(space, person)?);
+            if let Some(id) = removed.get(&(space, person)) {
+                reactivated.push(*id);
+            } else {
+                additions.push(owner_membership(space, person)?);
+            }
             WriteOperation::AddMember
         };
         records.push((operation, space, person));
@@ -125,6 +131,9 @@ async fn assign_owners(
         .build();
     repository
         .promote_owners(&existing, stored_time(lorebay_types::now_millis()?)?)
+        .await?;
+    repository
+        .reactivate_owners(&reactivated, lorebay_types::now_millis()?)
         .await?;
     repository.insert_many(additions).await?;
     // SQL is batched, while each new Owner keeps their own record in promotion order.
@@ -136,6 +145,32 @@ async fn assign_owners(
         );
     }
     Ok(())
+}
+
+async fn removed_owner_rows(
+    transaction: &DatabaseTransaction,
+    promotions: &[(Uuid, Uuid)],
+) -> anyhow::Result<BTreeMap<(Uuid, Uuid), Uuid>> {
+    let repository = MemberRepository::builder().connection(transaction).build();
+    let spaces: Vec<_> = promotions
+        .iter()
+        .map(|(space, _)| *space)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let people: Vec<_> = promotions
+        .iter()
+        .map(|(_, person)| *person)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let removed: BTreeMap<_, _> = repository
+        .removed_people_in_spaces(&spaces, &people)
+        .await?
+        .into_iter()
+        .map(|member| ((member.space_id, member.account_id), member.id))
+        .collect();
+    Ok(removed)
 }
 
 fn owner_membership(space: Uuid, person: Uuid) -> anyhow::Result<member::ActiveModel> {

@@ -561,6 +561,8 @@ async fn assert_tools(version: &str, response: Response) {
     let tools = body["result"]["tools"].as_array().unwrap();
     let expected = [
         ("list_spaces", true),
+        ("get_space", true),
+        ("list_members", true),
         ("list_people", true),
         ("ask_approval", false),
         ("ask_question", false),
@@ -619,17 +621,8 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
         name == "update_task"
     );
     assert_eq!(tool["annotations"]["openWorldHint"], false);
-    if matches!(
-        name,
-        "list_spaces"
-            | "list_people"
-            | "list_tasks"
-            | "list_knowledge"
-            | "list_requests"
-            | "get_task"
-    ) {
-        assert_paged_tool(tool, name);
-    }
+    assert_paged_tool(tool, name);
+    assert_member_tool_schema(tool, name);
     if name == "list_spaces" {
         assert_eq!(
             tool["inputSchema"]["properties"]["q"],
@@ -655,6 +648,22 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
     }
 }
 
+fn assert_member_tool_schema(tool: &Value, name: &str) {
+    let properties = &tool["inputSchema"]["properties"];
+    if matches!(name, "get_space" | "list_members") {
+        assert_eq!(tool["inputSchema"]["required"], json!(["space_id"]));
+    }
+    if name == "list_members" {
+        assert_eq!(
+            properties["role"]["enum"],
+            json!(["owner", "admin", "contributor", "viewer"])
+        );
+        assert_eq!(properties["kind"]["enum"], json!(["person", "agent"]));
+        assert_eq!(properties["former"]["type"], "boolean");
+        assert_eq!(properties["q"]["maxLength"], 200);
+    }
+}
+
 fn assert_proposal_schema(tool: &Value) {
     let properties = &tool["inputSchema"]["properties"];
     assert_eq!(properties["rationale"]["maxLength"], 200);
@@ -669,6 +678,18 @@ fn assert_proposal_schema(tool: &Value) {
 }
 
 fn assert_paged_tool(tool: &Value, name: &str) {
+    if !matches!(
+        name,
+        "list_members"
+            | "list_people"
+            | "list_spaces"
+            | "list_tasks"
+            | "list_knowledge"
+            | "list_requests"
+            | "get_task"
+    ) {
+        return;
+    }
     let properties = &tool["inputSchema"]["properties"];
     let default = if name == "list_tasks" { 20 } else { 25 };
     assert_eq!(

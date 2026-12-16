@@ -1,7 +1,9 @@
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
+use crate::helpers::promote_person_admin;
 use crate::idempotency;
 use crate::tasks::helpers as tasks;
+use crate::users::rename_person;
 use reqwest::{Method, StatusCode};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -528,7 +530,7 @@ async fn assert_admin_carol_management(server: &Server, owner: &Value, bob: &Val
             .as_array()
             .unwrap()
             .iter()
-            .any(|row| row["username"] == "carol")
+            .any(|row| row["person"]["username"] == "carol")
     );
 }
 
@@ -648,14 +650,6 @@ async fn remove_space_member_blocks_person_and_their_agent() {
     for tokens in [&bob, &agent] {
         assert_role(&server, tokens, "contributor").await;
     }
-    assert_eq!(
-        list(&server, &owner, &members_path())
-            .await
-            .as_array()
-            .unwrap()
-            .len(),
-        3
-    );
     let task = tasks::create(&server, &agent, "team", "Removed work").await;
     let response = mutation(&server, &owner, Method::DELETE, "bob", "").await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -691,16 +685,27 @@ async fn remove_space_member_blocks_person_and_their_agent() {
             );
         }
     }
-    assert_eq!(
-        list(&server, &owner, &members_path()).await,
-        json!([{"type":"human", "username":"alice", "name":"alice", "role":"owner"}])
-    );
+    assert_only_owner(&server, &owner, &members_path()).await;
+    assert_former_person(&server, &owner).await;
     add(&server, &owner, "bob", "viewer").await;
     join_agent_in_space(&server, &bob, &agent, "team", "Bob agent").await;
     for tokens in [&bob, &agent] {
         assert_role(&server, tokens, "viewer").await;
     }
+    assert_eq!(
+        list_page(&server, &owner, &members_path(), &[("former", "true")]).await["items"],
+        json!([])
+    );
     server.stop().await;
+}
+
+async fn assert_former_person(server: &Server, owner: &Value) {
+    let former = list_page(server, owner, &members_path(), &[("former", "true")]).await;
+    assert_eq!(former["items"].as_array().unwrap().len(), 1);
+    assert_eq!(former["items"][0]["person"]["username"], "bob");
+    assert!(former["items"][0]["former"]["left_at"].is_string());
+    assert!(former["items"][0]["agents"][0]["former"]["joined_at"].is_string());
+    assert!(former["items"][0]["agents"][0].get("state").is_none());
 }
 
 #[tokio::test]
@@ -773,10 +778,7 @@ async fn remove_space_member_allows_admin_to_remove_non_owners() {
         );
         assert_hidden_space(&server, &login(&server, username).await).await;
     }
-    assert_eq!(
-        list(&server, &owner, &members_path()).await,
-        json!([{"type":"human","username":"alice","name":"alice","role":"owner"}])
-    );
+    assert_only_owner(&server, &owner, &members_path()).await;
     server.stop().await;
 }
 
@@ -787,38 +789,193 @@ async fn list_space_members_includes_agents_with_capped_roles() {
     let second = authorize_for(&server, &owner, "Second agent").await;
     let first_id = named_agent_id(&server, &agent).await;
     let second_id = named_agent_id(&server, &second).await;
-    let mut expected = vec![
-        json!({"type":"human","username":"alice","name":"alice","role":"owner"}),
-        json!({"type":"agent","username":"alice","name":"alice","agent_name":"Second agent","agent_id":second_id,"role":"contributor"}),
-        json!({"type":"agent","username":"alice","name":"alice","agent_name":"Shared agent","agent_id":first_id,"role":"contributor"}),
-    ];
+    let mut identities = vec![vec![
+        (second_id.clone(), "Second agent"),
+        (first_id, "Shared agent"),
+    ]];
     for (username, role) in [
         ("bob", "admin"),
         ("carol", "contributor"),
         ("dave", "viewer"),
     ] {
-        add(&server, &owner, username, "contributor").await;
-        change(&server, &owner, username, role).await;
+        add(&server, &owner, username, role).await;
         let tokens = login(&server, username).await;
         let joined = authorize_for(&server, &tokens, "Shared agent").await;
-        let agent_id = named_agent_id(&server, &joined).await;
-        expected.push(json!({"type":"human","username":username,"name":username,"role":role}));
-        expected.push(json!({"type":"agent","username":username,"name":username,"agent_name":"Shared agent","agent_id":agent_id,"role":if role == "viewer" {"viewer"} else {"contributor"}}));
+        identities.push(vec![(
+            named_agent_id(&server, &joined).await,
+            "Shared agent",
+        )]);
     }
+    rename_roster_people(&server, &owner).await;
+    let expected = list(&server, &owner, &members_path())
+        .await
+        .as_array()
+        .unwrap()
+        .clone();
+    identities.swap(0, 1);
+    assert_grouped_roster(&expected, identities);
+    let dave = login(&server, "dave").await;
+    assert_eq!(list(&server, &dave, &members_path()).await, json!(expected));
     for size in ["1", "2", "4"] {
         assert_eq!(
             walk(&server, &agent, &members_path(), size, 99).await,
             expected
         );
     }
-    assert_eq!(
-        list(&server, &owner, &members_path()).await,
-        json!(expected)
-    );
     assert_space_counts(&server, &owner, "team", (4, 5), [1, 1, 1, 1]).await;
     assert_roster_cursors(&server, &owner, &agent).await;
-    assert_disconnect_reconnect(&server, &owner, &agent, &second_id, &mut expected).await;
+    assert_list_members_filters(&server, &owner, &expected).await;
+    assert_disconnect_reconnect(&server, &owner, &agent, &second_id).await;
     server.stop().await;
+}
+
+async fn rename_roster_people(server: &Server, owner: &Value) {
+    let people = list_page(server, owner, &namespace_path("/people"), &[]).await;
+    let alice = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["username"] == "alice")
+        .unwrap();
+    promote_person_admin(&server.directory, alice["id"].as_str().unwrap()).await;
+    let admin = login(server, "alice").await;
+    for (username, name) in [("alice", "Zoe Owner"), ("bob", "Ada Member")] {
+        let person = people["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["username"] == username)
+            .unwrap();
+        rename_person(server, &admin, person["id"].as_str().unwrap(), name).await;
+    }
+}
+
+fn assert_grouped_roster(expected: &[Value], identities: Vec<Vec<(String, &str)>>) {
+    assert_eq!(expected.len(), 4);
+    for ((row, (username, name)), agents) in expected
+        .iter()
+        .zip([
+            ("bob", "Ada Member"),
+            ("alice", "Zoe Owner"),
+            ("carol", "carol"),
+            ("dave", "dave"),
+        ])
+        .zip(identities)
+    {
+        assert_eq!(row["kind"], "person");
+        assert_eq!(row["person"]["username"], username);
+        assert_eq!(row["person"]["name"], name);
+        assert!(uuid::Uuid::parse_str(row["person"]["id"].as_str().unwrap()).is_ok());
+        assert!(row.get("former").is_none());
+        assert!(chrono::DateTime::parse_from_rfc3339(row["joined_at"].as_str().unwrap()).is_ok());
+        assert_eq!(row["agents"].as_array().unwrap().len(), agents.len());
+        for (nested, (id, name)) in row["agents"].as_array().unwrap().iter().zip(agents) {
+            assert_eq!(nested["agent"], json!({"id":id,"name":name}));
+            assert_eq!(nested["kind"], "agent");
+            assert_eq!(nested["role"], "contributor");
+            assert_eq!(nested["state"], "active");
+            assert!(nested["joined_at"].is_string());
+            assert!(nested.get("former").is_none());
+        }
+    }
+}
+
+async fn assert_list_members_filters(server: &Server, owner: &Value, expected: &[Value]) {
+    let space = list_page(server, owner, &namespace_space_path("team"), &[]).await;
+    for query in [vec![], vec![("limit", "1")], vec![("role", "viewer")]] {
+        let page = list_page(server, owner, &members_path(), &query).await;
+        for field in ["people", "agents", "by_role"] {
+            assert_eq!(page["counts"][field], space["counts"][field]);
+        }
+    }
+    for (query, usernames) in [
+        (vec![("role", "viewer")], vec!["dave"]),
+        (
+            vec![("role", "contributor")],
+            vec!["bob", "alice", "carol", "dave"],
+        ),
+        (
+            vec![("kind", "person"), ("q", " ZOE owner ")],
+            vec!["alice"],
+        ),
+        (
+            vec![("kind", "agent"), ("q", "shared AGENT")],
+            vec!["bob", "alice", "carol", "dave"],
+        ),
+        (vec![("q", "second AGENT")], vec!["alice"]),
+        (
+            vec![("q", "ada MEMBER"), ("role", "contributor")],
+            vec!["bob"],
+        ),
+        (vec![("q", "bob")], vec![]),
+    ] {
+        let page = list_page(server, owner, &members_path(), &query).await;
+        let names: Vec<_> = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["person"]["username"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, usernames);
+        if query.contains(&("kind", "person")) || query.contains(&("role", "viewer")) {
+            assert_eq!(page["items"][0]["agents"], json!([]));
+        }
+        if query.contains(&("q", "second AGENT")) {
+            assert_eq!(page["items"][0]["agents"].as_array().unwrap().len(), 1);
+        }
+    }
+    assert_pending_members(server, owner, expected).await;
+}
+
+async fn assert_pending_members(server: &Server, owner: &Value, expected: &[Value]) {
+    pending_agent(server, owner, "Waiting agent").await;
+    let page = list_page(server, owner, &members_path(), &[("q", "waiting AGENT")]).await;
+    let nested = &page["items"][0]["agents"][0];
+    assert_eq!(nested["state"], "pending");
+    assert_eq!(nested["joined_at"], Value::Null);
+    assert_eq!(page["counts"]["agents"], 5);
+    let id = nested["agent"]["id"].as_str().unwrap();
+    let response = request(
+        server,
+        owner,
+        Method::POST,
+        &format!("{}/disconnect", agent_path(id)),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        list_page(server, owner, &members_path(), &[("former", "true")]).await["items"],
+        json!([])
+    );
+    pending_agent(server, owner, "Declined agent").await;
+    let pending = list_page(server, owner, &members_path(), &[("q", "Declined agent")]).await;
+    let id = pending["items"][0]["agents"][0]["agent"]["id"]
+        .as_str()
+        .unwrap();
+    let response = request(
+        server,
+        owner,
+        Method::POST,
+        &format!("{}/{id}/decline", agents_path()),
+        json!({"space":"team"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        list_page(server, owner, &members_path(), &[("former", "true")]).await["items"],
+        json!([])
+    );
+    let response = request(
+        server,
+        owner,
+        Method::PATCH,
+        &namespace_space_path("team"),
+        json!({"agent_ok":false}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(list(server, owner, &members_path()).await, json!(expected));
 }
 
 async fn assert_disconnect_reconnect(
@@ -826,7 +983,6 @@ async fn assert_disconnect_reconnect(
     owner: &Value,
     agent: &Value,
     second_id: &str,
-    expected: &mut Vec<Value>,
 ) {
     let response = request(
         server,
@@ -837,22 +993,71 @@ async fn assert_disconnect_reconnect(
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    expected.remove(1);
+    let former = list_page(server, owner, &members_path(), &[("former", "true")]).await;
+    assert_eq!(former["items"].as_array().unwrap().len(), 1);
+    assert!(former["items"][0].get("former").is_none());
+    assert_eq!(former["items"][0]["agents"][0]["agent"]["id"], second_id);
+    assert!(former["items"][0]["agents"][0]["former"]["left_at"].is_string());
     assert_eq!(
-        walk(server, agent, &members_path(), "2", 99).await,
-        *expected
+        list_page(
+            server,
+            owner,
+            &members_path(),
+            &[("former", "true"), ("kind", "person")]
+        )
+        .await["items"],
+        json!([])
     );
+    assert_eq!(
+        list_page(
+            server,
+            owner,
+            &members_path(),
+            &[("former", "true"), ("kind", "agent")]
+        )
+        .await["items"],
+        former["items"]
+    );
+    assert_former_sponsor_filters(server, owner, &former).await;
     assert_space_counts(server, owner, "team", (4, 4), [1, 1, 1, 1]).await;
     authorize_for(server, owner, "Second agent").await;
-    expected.insert(
-        1,
-        json!({"type":"agent","username":"alice","name":"alice","agent_name":"Second agent","agent_id":second_id,"role":"contributor"}),
+    assert_eq!(
+        list_page(server, owner, &members_path(), &[("former", "true")]).await["items"],
+        json!([])
     );
     assert_eq!(
-        walk(server, agent, &members_path(), "2", 99).await,
-        *expected
+        list_page(server, agent, &members_path(), &[("q", "Zoe Owner")]).await["items"][0]["agents"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
     );
     assert_space_counts(server, owner, "team", (4, 5), [1, 1, 1, 1]).await;
+}
+
+async fn assert_former_sponsor_filters(server: &Server, owner: &Value, former: &Value) {
+    let owner_only = list_page(
+        server,
+        owner,
+        &members_path(),
+        &[("former", "true"), ("role", "owner")],
+    )
+    .await;
+    assert_eq!(
+        owner_only["items"][0]["person"],
+        former["items"][0]["person"]
+    );
+    assert_eq!(owner_only["items"][0]["agents"], json!([]));
+    assert_eq!(
+        list_page(
+            server,
+            owner,
+            &members_path(),
+            &[("former", "true"), ("q", "Zoe Owner")]
+        )
+        .await["items"],
+        former["items"]
+    );
 }
 
 #[tokio::test]
@@ -876,10 +1081,7 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     let owner = server.tokens().await;
     for key in ["team", "second-team"] {
         let path = format!("{}/members", namespace_space_path(key));
-        assert_eq!(
-            list(&server, &owner, &path).await,
-            json!([{"type":"human","username":"alice","name":"alice","role":"owner"}])
-        );
+        assert_only_owner(&server, &owner, &path).await;
         assert_space_counts(&server, &owner, key, (1, 0), [1, 0, 0, 0]).await;
     }
     assert_member_list_unauthorized(&server, &bob, "cli_sign_in.ended").await;
@@ -1086,6 +1288,7 @@ async fn assert_roster_cursors(server: &Server, owner: &Value, agent: &Value) {
     let response = list_response(&members_path(), server, agent, &[("limit", "1")]).await;
     let page = response.json::<Value>().await.unwrap();
     let cursor = page["next_cursor"].as_str().unwrap();
+    assert_roster_filter_refusals(server, agent, cursor).await;
     let bob = login(server, "bob").await;
     assert_problem(
         list_response(&members_path(), server, &bob, &[("cursor", cursor)]).await,
@@ -1102,7 +1305,7 @@ async fn assert_roster_cursors(server: &Server, owner: &Value, agent: &Value) {
             .as_array()
             .unwrap()
             .iter()
-            .all(|row| row["username"] == "alice")
+            .all(|row| row["person"]["username"] == "alice")
     );
     assert_problem(
         list_response(&second, server, owner, &[("cursor", cursor)]).await,
@@ -1126,6 +1329,20 @@ async fn assert_roster_cursors(server: &Server, owner: &Value, agent: &Value) {
         [("limit", "0")],
         [("limit", "101")],
         [("cursor", "invalid")],
+    ] {
+        assert_problem(
+            list_response(&members_path(), server, agent, &query).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
+}
+
+async fn assert_roster_filter_refusals(server: &Server, agent: &Value, cursor: &str) {
+    for query in [
+        vec![("role", "boss")],
+        vec![("cursor", cursor), ("kind", "person")],
     ] {
         assert_problem(
             list_response(&members_path(), server, agent, &query).await,

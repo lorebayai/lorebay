@@ -84,6 +84,16 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
             (&page["items"], &page["next_cursor"]),
             (&with_millis(web["items"].clone()), &web["next_cursor"])
         );
+        assert_eq!(
+            call(
+                &server,
+                &agent,
+                "get_space",
+                json!({"space_id":page["items"][0]["id"]})
+            )
+            .await,
+            page["items"][0]
+        );
         assert_eq!(page["items"][0]["role"], "contributor");
         assert_eq!(page["items"][0]["caller_person"], "alice");
         rows.push(page["items"][0]["slug"].clone());
@@ -101,7 +111,169 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
     assert_space_cursor_isolation(&server, &person, &agent).await;
     assert_agent_creation(&server, &person, &agent).await;
     assert_list_spaces_invalid_arguments(&server, &agent).await;
+    assert_get_space(&server, &person, &agent).await;
     server.stop().await;
+}
+
+async fn assert_get_space(server: &Server, person: &Value, agent: &Value) {
+    let private = create_space(server, person, "Private space").await;
+    for id in [
+        private["id"].as_str().unwrap(),
+        "team",
+        &uuid::Uuid::now_v7().to_string(),
+    ] {
+        assert_eq!(
+            call_error(server, agent, "get_space", json!({"space_id":id})).await["code"],
+            "not_found.generic"
+        );
+    }
+    let bad = call_error(server, agent, "get_space", json!({"space_id":false})).await;
+    assert_eq!(bad["code"], "validation.failed");
+    assert!(!bad["errors"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn call_list_members_returns_grouped_members_with_filters_and_refusals() {
+    use crate::space_members::helpers::{add, change, members_path, pending_agent, setup};
+    let (server, person) = setup().await;
+    let agent = authorize_for(&server, &person, "Research agent").await;
+    add(&server, &person, "bob", "viewer").await;
+    let bob = login(&server, "bob").await;
+    let viewer = authorize_for(&server, &bob, "Viewer agent").await;
+    let space = list_page(&server, &person, &namespace_space_path("team"), &[]).await;
+    let space_id = space["id"].as_str().unwrap();
+    pending_agent(&server, &person, "Waiting agent").await;
+    let web = with_millis(list_page(&server, &person, &members_path(), &[]).await);
+    for caller in [&agent, &viewer] {
+        let members = call(
+            &server,
+            caller,
+            "list_members",
+            json!({"space_id":space_id}),
+        )
+        .await;
+        assert_eq!(members, web);
+        assert_eq!(
+            call(&server, caller, "get_space", json!({"space_id":space_id})).await["role"],
+            if caller == &viewer {
+                "viewer"
+            } else {
+                "contributor"
+            }
+        );
+    }
+    let cursor = assert_member_pages(&server, &viewer, space_id, &web).await;
+    assert_member_filters(&server, &person, &viewer, space_id).await;
+    assert_member_refusals(&server, &person, (&agent, &viewer), space_id, &cursor).await;
+    change(&server, &person, "bob", "contributor").await;
+    let response = request(
+        &server,
+        &person,
+        Method::DELETE,
+        &format!("{}/bob", members_path()),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let former = call(
+        &server,
+        &agent,
+        "list_members",
+        json!({"space_id":space_id,"former":true}),
+    )
+    .await;
+    assert_eq!(
+        former,
+        with_millis(list_page(&server, &person, &members_path(), &[("former", "true")]).await)
+    );
+    assert_eq!(former["items"][0]["person"]["username"], "bob");
+    server.stop().await;
+}
+
+async fn assert_member_pages(
+    server: &Server,
+    viewer: &Value,
+    space_id: &str,
+    web: &Value,
+) -> String {
+    let first = call(
+        server,
+        viewer,
+        "list_members",
+        json!({"space_id":space_id,"limit":1}),
+    )
+    .await;
+    let second = call(
+        server,
+        viewer,
+        "list_members",
+        json!({"space_id":space_id,"limit":1,"cursor":first["next_cursor"]}),
+    )
+    .await;
+    assert_eq!(first["items"][0], web["items"][0]);
+    assert_eq!(second["items"][0], web["items"][1]);
+    assert_eq!(second["counts"], web["counts"]);
+    assert!(second["next_cursor"].is_null());
+    first["next_cursor"].as_str().unwrap().to_owned()
+}
+
+async fn assert_member_filters(server: &Server, person: &Value, viewer: &Value, space_id: &str) {
+    use crate::space_members::helpers::members_path;
+    for (field, value) in [
+        ("q", " ALICE alice "),
+        ("q", "waiting AGENT"),
+        ("kind", "person"),
+        ("kind", "agent"),
+        ("role", "viewer"),
+        ("former", "true"),
+    ] {
+        let mut args = json!({"space_id":space_id});
+        args[field] = if field == "former" {
+            json!(true)
+        } else {
+            json!(value)
+        };
+        let result = call(server, viewer, "list_members", args).await;
+        let web = list_page(server, person, &members_path(), &[(field, value)]).await;
+        assert_eq!(result, with_millis(web));
+    }
+}
+
+async fn assert_member_refusals(
+    server: &Server,
+    person: &Value,
+    (agent, viewer): (&Value, &Value),
+    space_id: &str,
+    cursor: &str,
+) {
+    let bad = call_error(
+        server,
+        agent,
+        "list_members",
+        json!({"space_id":space_id,"role":"boss"}),
+    )
+    .await;
+    assert_eq!(bad["code"], "validation.failed");
+    assert_eq!(bad["errors"][0]["field"], "role");
+    let bad = call_error(
+        server,
+        viewer,
+        "list_members",
+        json!({"space_id":space_id,"kind":"person","cursor":cursor}),
+    )
+    .await;
+    assert_eq!(bad["code"], "validation.failed");
+    let private = create_space(server, person, "Private").await;
+    for id in [
+        private["id"].as_str().unwrap(),
+        "team",
+        &uuid::Uuid::now_v7().to_string(),
+    ] {
+        assert_eq!(
+            call_error(server, agent, "list_members", json!({"space_id":id})).await["code"],
+            "not_found.generic"
+        );
+    }
 }
 
 async fn assert_list_spaces_invalid_arguments(server: &Server, agent: &Value) {

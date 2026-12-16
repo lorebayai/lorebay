@@ -11,7 +11,10 @@ pub(crate) use knowledge::{
     KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeRuleRow,
 };
 pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionRow};
-pub(crate) use member::{MemberRecord, MemberRepository, RosterAfter, RosterQuery};
+pub use member::SpaceMemberCounts;
+pub(crate) use member::{
+    GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRepository,
+};
 pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 pub(crate) use person_request::{
     PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,

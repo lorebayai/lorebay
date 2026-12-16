@@ -9,9 +9,10 @@ use uuid::Uuid;
 
 use lorebay_core::{
     CallTarget, Caller, CheckpointBody, CheckpointHeadline, CheckpointSteps, MAX_PEOPLE_FILTER_IDS,
-    NewCheckpoint, OrgRole, PageOptions, PeopleListOptions, PeopleSort, TaskChanges, TaskFilters,
-    TaskGroup, TaskGroupError, TaskGroupQuery, TaskInclude, TaskKeyword, TaskResult, TaskState,
-    TaskStateError, TaskTitle, WriteOperation,
+    NewCheckpoint, OrgRole, PageOptions, PeopleListOptions, PeopleSort, SpaceMemberFilters,
+    SpaceMemberKind, SpaceRole, TaskChanges, TaskFilters, TaskGroup, TaskGroupError,
+    TaskGroupQuery, TaskInclude, TaskKeyword, TaskResult, TaskState, TaskStateError, TaskTitle,
+    WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -225,39 +226,19 @@ impl Arguments {
                 }
                 values
                     .iter()
-                    .map(|value| {
-                        let text = value.as_str().ok_or_else(invalid)?;
-                        Uuid::parse_str(text)
-                            .ok()
-                            .filter(|id| id.to_string() == text)
-                            .ok_or_else(invalid)
-                    })
+                    .map(|value| value.as_str().and_then(canonical_uuid).ok_or_else(invalid))
                     .collect::<Result<BTreeSet<_>, _>>()
             })
             .transpose()?;
-        let role = self
-            .optional_string("role")
-            .map(|role| {
-                OrgRole::parse(&role).ok_or_else(|| {
-                    ToolError::validation_field(
-                        "role",
-                        "invalid",
-                        "`role` must be admin or member.",
-                    )
-                })
-            })
-            .transpose()?;
-        let sort = match self.optional_string("sort").as_deref() {
-            None | Some("name") => PeopleSort::Name,
-            Some("role") => PeopleSort::Role,
-            _ => {
-                return Err(ToolError::validation_field(
-                    "sort",
-                    "invalid",
-                    "`sort` must be name or role.",
-                ));
-            }
-        };
+        let role =
+            self.optional_parsed("role", "`role` must be admin or member.", OrgRole::parse)?;
+        let sort = self
+            .optional_parsed("sort", "`sort` must be name or role.", |sort| match sort {
+                "name" => Some(PeopleSort::Name),
+                "role" => Some(PeopleSort::Role),
+                _ => None,
+            })?
+            .unwrap_or(PeopleSort::Name);
         Ok(PeopleListOptions::builder()
             .former(self.enabled("former"))
             .find(self.optional_string("find"))
@@ -273,6 +254,24 @@ impl Arguments {
             .map(TaskKeyword::try_from)
             .transpose()
             .map_err(|error| ToolError::task_text("q", error))
+    }
+
+    pub fn member_filters(&self) -> Result<SpaceMemberFilters, ToolError> {
+        let role = self.optional_parsed("role", "Invalid space role", |role| {
+            SpaceRole::try_from(role).ok()
+        })?;
+        let kind =
+            self.optional_parsed("kind", "Send `person` or `agent`.", |kind| match kind {
+                "person" => Some(SpaceMemberKind::Person),
+                "agent" => Some(SpaceMemberKind::Agent),
+                _ => None,
+            })?;
+        Ok(SpaceMemberFilters {
+            role,
+            kind,
+            q: self.spaces_q()?,
+            former: self.enabled("former"),
+        })
     }
 
     pub fn tasks(&self) -> Result<TaskGroupQuery, ToolError> {
@@ -379,6 +378,19 @@ impl Arguments {
             return Err(ToolError::validation_fields(errors));
         }
         Ok(())
+    }
+
+    fn optional_parsed<T>(
+        &self,
+        name: &str,
+        detail: &str,
+        parse: impl FnOnce(&str) -> Option<T>,
+    ) -> Result<Option<T>, ToolError> {
+        self.optional_string(name)
+            .map(|value| {
+                parse(&value).ok_or_else(|| ToolError::validation_field(name, "invalid", detail))
+            })
+            .transpose()
     }
 
     fn cursor(&self) -> Option<String> {
@@ -581,6 +593,15 @@ fn required_field(name: &str) -> InvalidField {
 // Tools take the ID alone, so an ordinary slug or a key is emptied and finds nothing.
 // A slug shaped like a UUID still passes: Core tries an ID that names no space as a slug.
 fn id_only(value: String) -> String {
-    let is_id = Uuid::parse_str(&value).is_ok_and(|id| id.hyphenated().to_string() == value);
-    if is_id { value } else { String::new() }
+    if canonical_uuid(&value).is_some() {
+        value
+    } else {
+        String::new()
+    }
+}
+
+fn canonical_uuid(value: &str) -> Option<Uuid> {
+    Uuid::parse_str(value)
+        .ok()
+        .filter(|id| id.hyphenated().to_string() == value)
 }

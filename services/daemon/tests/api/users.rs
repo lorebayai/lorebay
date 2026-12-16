@@ -204,7 +204,7 @@ async fn list_users_allows_agent_and_refuses_people_only_routes() {
         .as_array()
         .unwrap()
         .len(),
-        2
+        1
     );
     server.stop().await;
 }
@@ -344,7 +344,7 @@ async fn assert_people_filters_and_sort(
     assert_people_find_and_ids(server, owner, ids).await;
 }
 
-async fn rename_person(server: &Server, admin: &Value, person_id: &str, name: &str) {
+pub(super) async fn rename_person(server: &Server, admin: &Value, person_id: &str, name: &str) {
     let response = request(
         server,
         admin,

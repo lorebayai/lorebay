@@ -40,12 +40,18 @@ filters, former people, name or role ordering, cursor paging and totals.
 It returns live sponsored-agent counts and epoch-millisecond join and departure
 times, and never searches by email address.
 
-`list_spaces` returns `caller_person` (the name) and `caller_person_id` (the
-UUID) of the person the agent acts for. Use that UUID as `to` for `ask_question`
-and `ask_approval`. A Question with `task_id` and `wait: true`, or an Approval
-with `task_id`, holds the task Waiting when raised by its holder. Task reads
-list `waiting_requests`; resolving the last resumes it. `update_task` cannot set
-or clear Waiting. Knowledge proposals take no `wait` and leave task state alone.
+`list_spaces` and `get_space(space_id)` return `caller_person` (the name) and
+`caller_person_id` (the UUID) of the person the agent acts for. Use that UUID
+as `to` for `ask_question` and `ask_approval`. A Question with `task_id` and
+`wait: true`, or an Approval with `task_id`, holds the task Waiting when
+raised by its holder. Task reads list `waiting_requests`; resolving the last
+resumes it. `update_task` cannot set or clear Waiting. Knowledge proposals
+take no `wait` and leave task state alone.
+
+`list_members` groups people by name with their agents and pending state. It
+accepts `space_id`, `role`, `kind`, `q`, `former`, `limit` and `cursor`, and
+returns whole-space active member counts on every page. Times are epoch
+milliseconds.
 
 On protocol versions with an initialization handshake, `initialize.instructions`
 introduces Lorebay and its rules on requests, decisions and writes. On

@@ -1370,14 +1370,15 @@ async fn rename_preserves_work(
         &caller,
         &prompt.space.id,
         PageOptions::new(None, None)?,
+        lorebay_core::SpaceMemberFilters::default(),
     )
     .await?;
     assert!(
         roster
             .items
             .iter()
-            .any(|row| row.agent_id.as_deref() == Some(alpha)
-                && row.agent_name.as_deref() == Some("Alpha renamed"))
+            .flat_map(|row| &row.agents)
+            .any(|row| row.agent.id == alpha && row.agent.name == "Alpha renamed")
     );
     assert!(
         read_space(&auth.library, &caller, &prompt.space.id)
@@ -3596,14 +3597,15 @@ async fn rename_avoids_person_locks(
         owner,
         &prompt.space.id,
         PageOptions::new(None, None)?,
+        lorebay_core::SpaceMemberFilters::default(),
     )
     .await?;
     assert!(
         roster
             .items
             .iter()
-            .any(|row| row.agent_id.as_deref() == Some(agent)
-                && row.agent_name.as_deref() == Some("Renamed racer"))
+            .flat_map(|row| &row.agents)
+            .any(|row| row.agent.id == agent && row.agent.name == "Renamed racer")
     );
     let caller = agent_caller(auth, token(tool)?).await?;
     lorebay_auth::join_space(
@@ -3709,13 +3711,15 @@ async fn removed_membership_refuses_rename(
         owner,
         &prompt.space.id,
         PageOptions::new(None, None)?,
+        lorebay_core::SpaceMemberFilters::default(),
     )
     .await?;
     assert!(
         roster
             .items
             .iter()
-            .all(|row| row.agent_id.as_deref() != Some(agent))
+            .flat_map(|row| &row.agents)
+            .all(|row| row.agent.id != agent)
     );
     assert_eq!(
         start(auth, token(tool)?, &format!("/agents/{agent}")).await?["agent"]["name"],
@@ -4963,12 +4967,14 @@ async fn lead_approval_departure(
             &owner,
             &team.space.id,
             PageOptions::new(None, None)?,
+            lorebay_core::SpaceMemberFilters::default(),
         )
         .await?
         .items
         .iter()
-        .find(|row| row.username == "alice" && row.agent_id.is_some())
-        .and_then(|row| row.agent_id.clone())
+        .find(|row| row.person.username == "alice")
+        .and_then(|row| row.agents.first())
+        .map(|row| row.agent.id.clone())
         .context("owner agent")?,
         true,
     )
