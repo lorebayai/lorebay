@@ -9,6 +9,8 @@ use super::{Ledger, text};
 
 pub const TOOLS: &[&str] = &[
     "add_checkpoint",
+    "ask_approval",
+    "ask_question",
     "claim_task",
     "create_request",
     "create_space",
@@ -148,6 +150,12 @@ pub async fn complete(
 
 fn arguments(name: &str, target: &Target) -> Value {
     match name {
+        "ask_question" => {
+            json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id,"question":"Which route?","wait":true})
+        }
+        "ask_approval" => {
+            json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id,"action":"Deploy?"})
+        }
         "list_spaces" => json!({}),
         "create_space" => {
             json!({"agent_id":target.agent_id, "name":"foreign space", "slug":"foreign-space"})

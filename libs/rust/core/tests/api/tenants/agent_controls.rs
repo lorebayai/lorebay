@@ -2,15 +2,15 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use lorebay_core::{
-    AgentDeparture, AgentIdentity, CallTarget, Caller, CreatedTask, NewKnowledgeEntry, NewSpace,
-    PersonDetails, PersonRequestContent, PersonRequestSource, PersonRequestStatus,
+    AgentDeparture, AgentIdentity, AskQuestion, CallTarget, Caller, CreatedTask, NewKnowledgeEntry,
+    NewSpace, PersonDetails, PersonRequestContent, PersonRequestSource, PersonRequestStatus,
     PersonRequestTarget, SpaceChanges, SpaceRole, TargetKind, TaskState, TenantKind,
-    WriteOperation, add_person, add_space_member, authorize_repeat, change_person, change_space,
-    change_space_member_role, claim_task, create_knowledge_entry, create_space_as_owner,
-    create_task, decide_agent_join, list_space_members, plan_task, read_agent_admissions,
-    read_person_request, read_person_request_after_withdrawal, read_person_request_by_id,
-    read_person_request_in_namespace, remove_agent, remove_space_member, submit_person_request,
-    withdraw_person_request,
+    WriteOperation, add_person, add_space_member, ask_question, authorize_repeat, change_person,
+    change_space, change_space_member_role, claim_task, create_knowledge_entry,
+    create_space_as_owner, create_task, decide_agent_join, list_space_members, plan_task,
+    read_agent_admissions, read_person_request, read_person_request_after_withdrawal,
+    read_person_request_by_id, read_person_request_in_namespace, remove_agent, remove_space_member,
+    submit_person_request, withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 use crate::helpers::{
     Fixture, Gates, Pause, Records, SPACE, TIMEOUT, admit_agent, next_pid, page, target, title,
+    wait_for_events,
 };
 
 pub(super) async fn check(fixture: &Fixture) -> Result<()> {
@@ -102,13 +103,14 @@ async fn removal_work(fixture: &Fixture) -> Result<RemovalWork> {
 }
 
 async fn removal_requests(fixture: &Fixture, waiting: &CreatedTask) -> Result<[String; 2]> {
+    fixture.state.run_write(async |write| lorebay_core::ask_question(write, &fixture.agent, SPACE, serde_json::from_value(serde_json::json!({"to":fixture.person.person_id,"question":"Continue?","task_id":waiting.task_id,"wait":true}))?).await.map_err(anyhow::Error::from)).await?;
     let request = fixture
         .state
         .run_write(async |write| {
             submit_person_request(
                 write,
                 &fixture.agent,
-                PersonRequestSource::WaitingTask(target(waiting)),
+                PersonRequestSource::Task(target(waiting)),
                 PersonRequestContent::Create(NewKnowledgeEntry::new(
                     "pending-guide".into(),
                     None,
@@ -176,7 +178,7 @@ async fn preview_removal(fixture: &Fixture, work: &RemovalWork) -> Result<AgentD
             preview.effects.planned_assignments,
             preview.effects.requests
         ),
-        (1, 2, 1, 2)
+        (1, 2, 1, 3)
     );
     assert_eq!(
         serde_json::to_value(fixture.read(&work.tasks[0]).await.task)?,
@@ -316,12 +318,24 @@ async fn shared_plan_request(
             state
                 .run_write(async |write| claim_task(write, peer, target(&planned)).await)
                 .await?;
+            state
+                .run_write(async |write| {
+                    ask_question(
+                        write,
+                        peer,
+                        SPACE,
+                        AskQuestion::builder()
+                            .to(fixture.person.person_id.clone())
+                            .question("Continue shared work?")
+                            .task_id(Some(planned.task_id.clone()))
+                            .wait(true)
+                            .build(),
+                    )
+                    .await
+                })
+                .await?;
         }
-        let source = if wait {
-            PersonRequestSource::WaitingTask(target(&planned))
-        } else {
-            PersonRequestSource::Task(target(&planned))
-        };
+        let source = PersonRequestSource::Task(target(&planned));
         let request = state
             .run_write(async |write| {
                 submit_person_request(
@@ -616,10 +630,19 @@ async fn assert_sponsor_departure_words(fixture: &Fixture, canceled: &str) -> Re
     for (actor, verb) in [(&fixture.person, "left"), (&observer, "was removed from")] {
         let agent = fixture.agent_named(&fixture.person, verb).await;
         fixture.join_agent(&fixture.agent, SPACE).await;
+        let joined = wait_for_events(&fixture.database, 1, |event| {
+            event
+                .actor
+                .as_ref()
+                .is_some_and(|actor| actor.agent_id == agent.agent_id())
+        })
+        .await?;
+        let before = joined.last().context("new agent's join event")?.position;
         lorebay_core::remove_space_member(state, actor, SPACE, "alice").await?;
-        let events =
-            lorebay_core::read_events(&fixture.database, lorebay_core::Position::START, 1_000)
-                .await?;
+        let events = wait_for_events(&fixture.database, 1, |event| {
+            event.position > before && event.kind == "member.removed"
+        })
+        .await?;
         let removal = events
             .iter()
             .rev()

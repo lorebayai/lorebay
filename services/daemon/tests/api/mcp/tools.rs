@@ -73,7 +73,12 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
-        let web = list_page(&server, &agent, &namespace_path("/spaces"), &query).await;
+        let mut web = list_page(&server, &agent, &namespace_path("/spaces"), &query).await;
+        let caller_id = page["items"][0]["caller_person_id"].as_str().unwrap();
+        assert!(uuid::Uuid::parse_str(caller_id).is_ok());
+        for item in web["items"].as_array_mut().unwrap() {
+            item["caller_person_id"] = json!(caller_id);
+        }
         assert_eq!(
             (&page["items"], &page["next_cursor"]),
             (&with_millis(web["items"].clone()), &web["next_cursor"])

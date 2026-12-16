@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, authorize_for, call, call_error,
-    knowledge_key, list_page, login, mcp_path, namespace_space_path, request_body, request_key,
-    task_key, with_millis,
+    knowledge_key, list_page, login, mcp_path, namespace_path, namespace_space_path, request,
+    request_body, request_key, task_key, with_millis,
 };
 use crate::knowledge::helpers::{CONTENT_LIMIT, padded_body, text_refusals};
 use crate::person_requests::helpers::{self as person_requests, requests_path};
@@ -60,7 +60,167 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
             .len(),
         1
     );
+    ask_contract(&server, &person, &agent).await;
     server.stop().await;
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the MCP ask contract includes keyed replay, shared input validation and task readback"
+)]
+async fn ask_contract(server: &Server, person: &Value, agent: &Value) {
+    let task = tasks::create(server, agent, SPACE, "Ask the person").await;
+    let bob = login(server, "bob").await;
+    tasks::space_member(server, person, Method::POST, "contributor").await;
+    let people = list_page(server, person, &namespace_path("/people"), &[]).await;
+    let to = &people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == "bob")
+        .unwrap()["id"];
+    let mut input = json!({"space_id":server.space_id(),"task_id":task["task_id"],"to":to,"question":"Which region?","options":[{"label":"West"},{"label":"East","recommended":true}],"why":"Choose a region","if_no_answer":{"text":"Keep paused","by":"2030-01-01T00:00:00.000Z"},"idempotency_key":uuid::Uuid::now_v7()});
+    let ordinary = call(server, agent, "ask_question", input.clone()).await;
+    assert_eq!(ordinary["outcome"], "done");
+    assert_eq!(ordinary["blocking"], false);
+    assert!(
+        ordinary["say"]
+            .as_str()
+            .is_some_and(|say| say.contains("waiting on bob"))
+    );
+    assert_eq!(ordinary["words"]["options"][0]["label"], "East");
+    assert_eq!(ordinary["words"]["options"][0]["recommended"], true);
+    assert_eq!(ordinary["words"]["if_no_answer"]["text"], "Keep paused");
+    assert_eq!(
+        call(
+            server,
+            agent,
+            "get_task",
+            json!({"task_id":task["task_id"]})
+        )
+        .await["state"],
+        "working"
+    );
+    let repeated = call(server, agent, "ask_question", input.clone()).await;
+    assert_eq!(ordinary["id"], repeated["id"]);
+    assert!(repeated.get("say").is_none());
+    input["wait"] = json!(true);
+    assert_eq!(
+        call_error(server, agent, "ask_question", input.clone()).await["code"],
+        "idempotency.key_reused"
+    );
+    input["idempotency_key"] = json!(uuid::Uuid::now_v7());
+    let question = call(server, agent, "ask_question", input.clone()).await;
+    assert_eq!(question["blocking"], true);
+    let approval_input = json!({"space_id":server.space_id(),"task_id":task["task_id"],"to":to,"action":"Deploy","values":[{"name":"Region","value":"East"}],"idempotency_key":uuid::Uuid::now_v7()});
+    let approval = call(server, agent, "ask_approval", approval_input.clone()).await;
+    assert_eq!(approval["outcome"], "done");
+    assert_eq!(approval["words"]["values"][0]["name"], "Region");
+    assert_eq!(approval["words"]["values"][0]["value"], "East");
+    assert_eq!(
+        call(server, agent, "ask_approval", approval_input.clone()).await["id"],
+        approval["id"]
+    );
+    let waiting = call(
+        server,
+        agent,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    assert_eq!(waiting["state"], "waiting");
+    assert!(waiting["state_reason"].is_null());
+    assert_eq!(waiting["waiting_requests"][0]["id"], question["id"]);
+    assert_eq!(waiting["waiting_requests"][1]["id"], approval["id"]);
+    let requests = namespace_space_path(SPACE) + "/requests";
+    let response = request(
+        server,
+        &bob,
+        Method::POST,
+        &format!("{requests}/{}/answer", question["id"].as_str().unwrap()),
+        json!({"text":"East"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        call(
+            server,
+            agent,
+            "get_task",
+            json!({"task_id":task["task_id"]})
+        )
+        .await["state"],
+        "waiting"
+    );
+    let response = request(
+        server,
+        &bob,
+        Method::POST,
+        &format!("{requests}/{}/approve", approval["id"].as_str().unwrap()),
+        json!({}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let working = call(
+        server,
+        agent,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    assert_eq!(working["state"], "working");
+    assert_eq!(working["holder"], waiting["holder"]);
+    assert_eq!(working["waiting_requests"], json!([]));
+    for (name, mut bad, field, value) in [
+        (
+            "ask_question",
+            input.clone(),
+            "options",
+            json!([{"label":5}]),
+        ),
+        (
+            "ask_question",
+            input.clone(),
+            "if_no_answer",
+            json!({"text":"Paused"}),
+        ),
+        (
+            "ask_approval",
+            approval_input.clone(),
+            "values",
+            json!([{"name":"Region"}]),
+        ),
+        ("ask_approval", approval_input.clone(), "wait", json!(true)),
+    ] {
+        bad[field] = value;
+        assert_eq!(
+            call_error(server, agent, name, bad).await["code"],
+            "validation.failed"
+        );
+    }
+    let catalog = raw(
+        server,
+        agent,
+        "tools/list",
+        request_body("tools/list", NEWEST_VERSION).to_string(),
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap();
+    for name in ["ask_question", "ask_approval"] {
+        let tool = catalog["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap();
+        assert_eq!(
+            tool["_meta"]["ui"]["resourceUri"],
+            "ui://requests/request-card.html"
+        );
+        assert_eq!(tool["annotations"]["readOnlyHint"], false);
+    }
 }
 
 #[tokio::test]

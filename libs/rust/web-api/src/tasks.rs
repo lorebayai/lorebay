@@ -291,6 +291,7 @@ pub(crate) struct TaskSpaceResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskResponse {
+    waiting_requests: Vec<TaskWaitingRequestResponse>,
     space: TaskSpaceResponse,
     #[serde(flatten)]
     summary: SpaceTaskSummaryResponse,
@@ -699,12 +700,51 @@ impl From<SpaceIdentity> for TaskSpaceResponse {
     }
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskWaitingPersonResponse {
+    id: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskWaitingRequestResponse {
+    id: String,
+    key: String,
+    kind: String,
+    #[schema(required = true)]
+    waits_on: Option<TaskWaitingPersonResponse>,
+    asked_at: ApiTime,
+}
+
+impl From<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
+    fn from(request: lorebay_core::TaskWaitingRequest) -> Self {
+        Self {
+            id: request.id,
+            key: request.key,
+            kind: request.kind,
+            asked_at: request.asked_at,
+            waits_on: request.waits_on.map(|person| TaskWaitingPersonResponse {
+                id: person.id,
+                name: person.name,
+            }),
+        }
+    }
+}
+
 impl TryFrom<TaskRead> for TaskResponse {
     type Error = ApiProblem;
 
     fn try_from(read: TaskRead) -> Result<Self, Self::Error> {
         let task = read.task;
         Ok(Self::builder()
+            .waiting_requests(
+                read.waiting_requests
+                    .into_iter()
+                    .map(TaskWaitingRequestResponse::from)
+                    .collect::<Vec<_>>(),
+            )
             .space(TaskSpaceResponse::from(read.space))
             .state_changed_by(task.state_changed_by.clone())
             .state_changed_agent_id(task.state_changed_agent_id.clone())

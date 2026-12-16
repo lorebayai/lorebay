@@ -88,19 +88,19 @@ async fn complete_ok(server: &Server, agent: &Value, _task: &Value, registered: 
 }
 
 async fn wait_for_review(server: &Server, peer: &Value, task: &Value) -> Value {
-    let changed = call(
+    call(
         server,
         peer,
-        "update_task",
-        json!({"task_id":task["task_id"],"state":"waiting","state_reason":"Awaiting review"}),
+        "ask_question", json!({"space_id":server.space_id(),"task_id":task["task_id"],"to":call(server, peer, "list_spaces", json!({})).await["items"][0]["caller_person_id"],"question":"Review?","wait":true}),
     )
     .await;
+    let changed = call(server, peer, "get_task", json!({"task_id":task["task_id"]})).await;
     assert_actor(&changed, Some("Research agent"));
     let repeated = call(
         server,
         peer,
         "update_task",
-        json!({"task_id":task["task_id"],"state":"waiting","result":"Report"}),
+        json!({"task_id":task["task_id"],"title":"Continued research"}),
     )
     .await;
     assert_eq!(repeated["state_changed_at"], changed["state_changed_at"]);

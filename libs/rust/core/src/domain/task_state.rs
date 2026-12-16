@@ -68,6 +68,13 @@ pub(super) fn change_state(
 ) -> Result<(), TaskError> {
     let current = TaskState::try_from(task.state.as_str())
         .map_err(|_| DbErr::Type("Invalid task state".into()))?;
+    if next == TaskState::Waiting {
+        return Err(TaskAccessError::invalid_state(
+            task.state.clone(),
+            "Waiting is derived from open Questions and Approvals",
+        )
+        .into());
+    }
     if current == next && reason.is_none() {
         return Ok(());
     }
@@ -76,28 +83,21 @@ pub(super) fn change_state(
         (TaskState::Planned, TaskState::Canceled)
             | (
                 TaskState::Working,
-                TaskState::Waiting | TaskState::Done | TaskState::Failed | TaskState::Canceled
+                TaskState::Done | TaskState::Failed | TaskState::Canceled
             )
             | (
                 TaskState::Waiting,
-                TaskState::Working | TaskState::Done | TaskState::Failed | TaskState::Canceled
+                TaskState::Done | TaskState::Failed | TaskState::Canceled
             )
     );
     if !allowed {
-        let hint = match (current, next) {
-            (TaskState::Done, TaskState::Canceled) => "a finished task cannot be canceled",
-            (TaskState::Working | TaskState::Waiting, TaskState::Planned) => "end the task instead",
-            _ if current == next => "omit state_reason to keep the current state",
-            _ => invalid_state_hint(&task.state),
-        };
-        return Err(TaskAccessError::invalid_state(task.state.clone(), hint).into());
+        return Err(transition_error(task, current, next).into());
     }
     validate_reason(next, reason.as_deref())?;
     let time = now_millis()?;
     record_state_change(task, caller, time)?;
     task.state = next.as_str().to_owned();
     task.state_reason = reason;
-    task.waiting_request_id = None;
     task.ended_at = matches!(
         next,
         TaskState::Done | TaskState::Failed | TaskState::Canceled
@@ -136,10 +136,7 @@ pub fn validate_reason_characters(reason: Option<&str>) -> Result<(), TaskError>
 
 fn validate_reason(state: TaskState, reason: Option<&str>) -> Result<(), TaskError> {
     validate_reason_characters(reason)?;
-    let required = matches!(
-        state,
-        TaskState::Waiting | TaskState::Failed | TaskState::Canceled
-    );
+    let required = matches!(state, TaskState::Failed | TaskState::Canceled);
     let valid = match reason {
         Some(_) => required,
         None => !required,
@@ -149,4 +146,19 @@ fn validate_reason(state: TaskState, reason: Option<&str>) -> Result<(), TaskErr
     } else {
         Err(TaskError::InvalidReason)
     }
+}
+
+fn transition_error(task: &Model, current: TaskState, next: TaskState) -> TaskAccessError {
+    let hint = match (current, next) {
+        (TaskState::Done, TaskState::Canceled) => "a finished task cannot be canceled",
+        (TaskState::Waiting, _) => {
+            return TaskAccessError::Waiting {
+                requests: String::new(),
+            };
+        }
+        (TaskState::Working, TaskState::Planned) => "end the task instead",
+        _ if current == next => "omit state_reason to keep the current state",
+        _ => invalid_state_hint(&task.state),
+    };
+    TaskAccessError::invalid_state(task.state.clone(), hint)
 }

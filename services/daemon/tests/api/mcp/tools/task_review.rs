@@ -65,8 +65,24 @@ async fn update_task_repeats_state_without_clearing_request_wait() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Wait for approval").await;
     repeat_state(&server, &agent, &task, "working").await;
-    let proposed = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"wait":true,"action":"create","path":"approved-guide","summary":"Guide","content":"Guide body"})).await;
-    repeat_state(&server, &agent, &task, "waiting").await;
+    let mut input = json!({"task_id":task["task_id"],"wait":true,"action":"create","path":"approved-guide","summary":"Guide","content":"Guide body"});
+    assert_eq!(
+        call_error(&server, &agent, "create_request", input.clone()).await["code"],
+        "validation.failed"
+    );
+    input.as_object_mut().unwrap().remove("wait");
+    let proposed = call(&server, &agent, "create_request", input).await;
+    repeat_state(&server, &agent, &task, "working").await;
+    assert_eq!(
+        call(
+            &server,
+            &agent,
+            "get_task",
+            json!({"task_id":task["task_id"]})
+        )
+        .await["waiting_requests"],
+        json!([])
+    );
     let path = format!(
         "{}/approve",
         proposal_path(&server, proposed["key"].as_str().unwrap()).await

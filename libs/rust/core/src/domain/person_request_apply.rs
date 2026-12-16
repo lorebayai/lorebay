@@ -1,4 +1,4 @@
-use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{
@@ -135,17 +135,10 @@ async fn finish_decision(
     write: &mut Write<'_>,
     caller: &Caller,
     parent: person_request::Model,
-    mut refs: Vec<Refs>,
+    refs: Vec<Refs>,
     (operation, non_final_kind): (WriteOperation, EventKind),
 ) -> Result<PersonRequest, PersonRequestError> {
-    let resolved = close_if_decided(write.transaction(), caller, parent.clone()).await?;
-    let is_resolved = match resolved {
-        Some(task_ref) => {
-            refs.extend(task_ref);
-            true
-        }
-        None => false,
-    };
+    let is_resolved = close_if_decided(write.transaction(), caller, parent.clone()).await?;
     let result = person_request_result(
         caller,
         write.handle(),
@@ -278,14 +271,14 @@ async fn close_if_decided(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     parent: person_request::Model,
-) -> Result<Option<Option<Refs>>, PersonRequestError> {
+) -> Result<bool, PersonRequestError> {
     let children = KnowledgeProposalRepository::builder()
         .connection(transaction)
         .build()
         .children(&[parent.id])
         .await?;
     if children.iter().any(|(child, _)| child.status == "pending") {
-        return Ok(None);
+        return Ok(false);
     }
     let mut model = parent.clone().into_active_model();
     model.status = Set("resolved".to_owned());
@@ -297,9 +290,7 @@ async fn close_if_decided(
         .build()
         .update(model)
         .await?;
-    Ok(Some(
-        resume_waiting_task(transaction, caller, &parent).await?,
-    ))
+    Ok(true)
 }
 
 async fn apply_person_request(
@@ -442,31 +433,4 @@ async fn apply_delete(
         .await?;
     append_version(transaction, caller, &entry, None, Some(person_request)).await?;
     Ok(entry)
-}
-
-pub(super) async fn resume_waiting_task(
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    request: &person_request::Model,
-) -> Result<Option<Refs>, PersonRequestError> {
-    let Some(id) = &request.from_task_id else {
-        return Ok(None);
-    };
-    let repository = TaskRepository::builder().connection(transaction).build();
-    let Some(mut task) = repository.lock_by_id(&id.to_string()).await? else {
-        return Ok(None);
-    };
-    if task.state == "waiting" && task.waiting_request_id == Some(request.id) {
-        task.state = "working".to_owned();
-        super::task_state::record_state_change(&mut task, caller, now_millis()?)?;
-        task.state_reason = None;
-        task.waiting_request_id = None;
-        let mut refs = object_refs("task", task.id, Some(task.space_id));
-        refs.version = (task.result_version > 0).then_some(task.result_version);
-        repository
-            .update(task.into_active_model().reset_all())
-            .await?;
-        return Ok(Some(refs));
-    }
-    Ok(None)
 }

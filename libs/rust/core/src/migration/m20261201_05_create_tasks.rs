@@ -77,7 +77,6 @@ fn task() -> TableCreateStatement {
         .col(uuid_null(SpaceTask::StateChangedBy))
         .col(uuid_null(SpaceTask::StateChangedAgentId))
         .col(timestamp_with_time_zone(SpaceTask::StateChangedAt))
-        .col(uuid_null(SpaceTask::WaitingRequestId))
         .col(timestamp_with_time_zone(SpaceTask::CreatedAt))
         .col(text(SpaceTask::Title))
         .col(text(SpaceTask::State))
@@ -154,7 +153,7 @@ fn task_checks(table: &mut TableCreateStatement) {
             Expr::col(SpaceTask::State)
                 .eq("planned")
                 .or(Expr::col(SpaceTask::State)
-                    .is_in(["waiting", "failed", "canceled"])
+                    .is_in(["failed", "canceled"])
                     .eq(Expr::col(SpaceTask::StateReason).is_not_null())),
         )
         .check((

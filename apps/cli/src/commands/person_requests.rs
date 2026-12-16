@@ -227,6 +227,13 @@ async fn list(
 }
 
 fn person_request_field(request: &Value, field: &str) -> String {
+    if field == "status"
+        && request["status"] == "withdrawn"
+        && request["cause"] == "task_ended"
+        && let Some(key) = request["task"]["key"].as_str()
+    {
+        return format!("withdrawn: {key} ended");
+    }
     match field {
         "waits_on" if request["waits_on"].is_null() => "Unassigned".to_owned(),
         "waits_on" => display_value(&request["waits_on"]["name"]),

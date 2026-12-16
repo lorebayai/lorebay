@@ -37,6 +37,9 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
             }
             if state == "planned" {
                 planned.push(json!({"task_id":task["task_id"],"parent":{"task_id":parent["task_id"],"key":parent["key"]}}));
+            } else if state == "waiting" {
+                let spaces = call(&server, party, "list_spaces", json!({})).await;
+                call(&server, party, "ask_question", json!({"space_id":server.space_id(),"task_id":task["task_id"],"to":spaces["items"][0]["caller_person_id"],"question":"Review?","wait":true})).await;
             } else if state != "working" {
                 call(&server, party, "update_task", changes).await;
             }

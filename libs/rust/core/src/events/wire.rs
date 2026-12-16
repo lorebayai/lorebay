@@ -948,7 +948,10 @@ fn agent_subject(event: &Event) -> Option<Uuid> {
 }
 
 fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
-    if matches!(kind, REQUEST_CREATED | REQUEST_RESOLVED | REQUEST_STALE) {
+    if matches!(
+        kind,
+        REQUEST_CREATED | REQUEST_RESOLVED | REQUEST_WITHDRAWN | REQUEST_STALE
+    ) {
         if let Some(value) = event.metadata.remove("recipients") {
             event.recipients = serde_json::from_value(value)?;
         }

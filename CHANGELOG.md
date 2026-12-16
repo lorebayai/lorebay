@@ -66,6 +66,10 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking (schema):** `space_task` adds nullable `claimed_at` and removes
   the unused `work_recorded` flag in its create migration. Recreate existing
   development databases.
+- MCP adds `ask_question` and `ask_approval`. A Question with `wait: true`
+  and an Approval raised on the holding agent's task hold it Waiting.
+- MCP `list_spaces` adds `caller_person_id`, the person's UUID for asking
+  that person a Question or Approval; `caller_person` remains their name.
 - **Breaking:** Agent file uploads scan raw text, code, JSON, CSV and PDF
   text before committing. Secrets refuse with `422 file.secret_found`, naming
   the line or PDF page; invalid UTF-8 text and unreadable or encrypted PDFs
@@ -367,6 +371,17 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking (schema):** `space_task` drops `waiting_request_id` and requires
+  a reason only for Failed and Canceled. `space_person_request` allows
+  `cause = 'task_ended'` and indexes `(from_task_id, status)` in its create
+  migration. Recreate existing dev databases.
+- **Breaking:** MCP `update_task` drops Waiting from its states. A task
+  waits while its holder's Questions with `wait: true` or Approvals remain
+  open, and resumes Working under the same holder when the last resolves,
+  settles, stales or is withdrawn. Manual resumption is refused with
+  `task.state_invalid`, naming the holding requests. Task reads and CLI
+  task details list them in `waiting_requests`. Ending a task withdraws
+  its open Questions and Approvals, shown as `withdrawn: T-41 ended`.
 - **Breaking, Library:** `lorebay-core` request decisions are structured
   operation records with typed bindings and required parts. Request words,
   resolutions and held picks have typed projections. `Caller` carries the
@@ -1050,6 +1065,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Removed
 
+- **Breaking:** MCP `create_request` drops `wait`. Knowledge proposals and
+  their decisions never change task state.
 - Discovery no longer lists `board`, `goal_map`, `returned_failed` or
   `target_readings`.
 
@@ -1116,6 +1133,10 @@ that depends on a crate under `libs/rust/` can observe.
   `tenant.created` adds `creator_account_id` and `tenant_kind` metadata,
   retaining schema version 1. Accountless creation records a null account;
   Personal provisioning keeps its separate creation path.
+- **Breaking:** `lorebay-core` removes `PersonRequestSource::WaitingTask`
+  and `space_task::Model.waiting_request_id`, adds `TaskAccessError::Waiting`
+  naming holding requests, and exposes `TaskRead.waiting_requests` with
+  `TaskWaitingRequest` and `TaskWaitingPerson`.
 - **Breaking:** `lorebay-core` adds `AgentFileError::SecretFound` and
   `AgentFileError::ScanUnfinished`, serializes `AgentFile.scanned`, and scans
   text and PDF uploads before publishing their versions. Its file migration

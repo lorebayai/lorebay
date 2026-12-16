@@ -248,7 +248,6 @@ pub(super) enum SpaceTask {
     StateReason,
     Table,
     Title,
-    WaitingRequestId,
 }
 
 #[derive(DeriveIden)]

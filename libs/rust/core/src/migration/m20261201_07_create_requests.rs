@@ -49,28 +49,7 @@ impl MigrationTrait for Migration {
                 ],
             ))
             .await?;
-        for definition in [
-            index(
-                "space_knowledge_proposal_request",
-                SpaceKnowledgeProposal::Table,
-                [SpaceKnowledgeProposal::RequestId],
-            ),
-            index(
-                "space_request_assignment_request",
-                SpaceRequestAssignment::Table,
-                [SpaceRequestAssignment::RequestId],
-            ),
-            index(
-                "space_person_request_asking_agent",
-                SpacePersonRequest::Table,
-                [
-                    SpacePersonRequest::RequestedBy,
-                    SpacePersonRequest::RequesterAgentId,
-                ],
-            ),
-        ] {
-            manager.create_index(definition).await?;
-        }
+        request_indexes(manager).await?;
         Ok(())
     }
 }
@@ -601,6 +580,7 @@ fn request_checks(table: &mut TableCreateStatement) {
         .check((
             "space_person_request_cause_check",
             Expr::col(SpacePersonRequest::Cause).is_in([
+                "task_ended",
                 "agent_disconnected",
                 "agent_removed",
                 "person_left",
@@ -656,4 +636,35 @@ fn request_text_columns(table: &mut TableCreateStatement) {
                 .is_null()
                 .or(length(SpacePersonRequest::DecidedDevice).between(1, 200)),
         ));
+}
+
+async fn request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for definition in [
+        index(
+            "space_person_request_from_task_id_status_idx",
+            SpacePersonRequest::Table,
+            [SpacePersonRequest::FromTaskId, SpacePersonRequest::Status],
+        ),
+        index(
+            "space_knowledge_proposal_request",
+            SpaceKnowledgeProposal::Table,
+            [SpaceKnowledgeProposal::RequestId],
+        ),
+        index(
+            "space_request_assignment_request",
+            SpaceRequestAssignment::Table,
+            [SpaceRequestAssignment::RequestId],
+        ),
+        index(
+            "space_person_request_asking_agent",
+            SpacePersonRequest::Table,
+            [
+                SpacePersonRequest::RequestedBy,
+                SpacePersonRequest::RequesterAgentId,
+            ],
+        ),
+    ] {
+        manager.create_index(definition).await?;
+    }
+    Ok(())
 }

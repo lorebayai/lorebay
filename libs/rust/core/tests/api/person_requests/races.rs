@@ -201,9 +201,142 @@ async fn final_decision_and_append_close_only_the_completed_parent() {
                 appended
             };
             assert_append_outcome(fixture, &task, &initial, &appended, decide_first).await;
+            holding_request_race(fixture, decide_first, QaWrite::Ask).await;
+            holding_request_race(fixture, decide_first, QaWrite::End).await;
+            holding_request_race(fixture, decide_first, QaWrite::Resolve).await;
         })
         .await;
     }
+}
+
+#[derive(Clone, Copy)]
+enum QaWrite {
+    Ask,
+    End,
+    Resolve,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "each lock-observed race checks both serialized outcomes and the task readback"
+)]
+async fn holding_request_race(fixture: &Fixture, resolve_first: bool, other: QaWrite) {
+    let task = fixture.task("Serialized request changes").await;
+    let q = super::questions::question(
+        fixture,
+        &fixture.agent,
+        &fixture.person,
+        serde_json::json!({"question":"Proceed?","task_id":task.task_id,"wait":true}),
+    )
+    .await
+    .unwrap();
+    let second = if matches!(other, QaWrite::Resolve) {
+        Some(
+            super::questions::question(
+                fixture,
+                &fixture.agent,
+                &fixture.person,
+                serde_json::json!({"question":"Approve route?","task_id":task.task_id,"wait":true}),
+            )
+            .await
+            .unwrap()
+            .request
+            .details
+            .id,
+        )
+    } else {
+        None
+    };
+    let held = Pause::default();
+    let first = fixture.state_with(Gates {
+        before_commit: Some(held.gate()),
+        ..Gates::default()
+    });
+    let (second_state, mut pid) = fixture.state_reporting_pid();
+    let operations = if resolve_first {
+        [QaWrite::Resolve, other]
+    } else {
+        [other, QaWrite::Resolve]
+    };
+    let first_request = if !resolve_first && matches!(other, QaWrite::Resolve) {
+        second.as_deref().unwrap()
+    } else {
+        &q.request.details.id
+    };
+    let first_write = qa_write(
+        first,
+        (&fixture.agent, &fixture.person),
+        task.task_id.expose(),
+        first_request,
+        operations[0],
+    );
+    held.reached().await;
+    let second_request = if resolve_first && matches!(other, QaWrite::Resolve) {
+        second.as_deref().unwrap()
+    } else {
+        &q.request.details.id
+    };
+    let second_write = qa_write(
+        second_state,
+        (&fixture.agent, &fixture.person),
+        task.task_id.expose(),
+        second_request,
+        operations[1],
+    );
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    held.release();
+    first_write.await.unwrap().unwrap();
+    let result = second_write.await.unwrap();
+    if matches!(other, QaWrite::End) && !resolve_first {
+        assert_eq!(
+            result
+                .unwrap_err()
+                .downcast_ref::<PersonRequestError>()
+                .unwrap()
+                .code(),
+            "request.already_withdrawn"
+        );
+    } else {
+        result.unwrap();
+    }
+    let read = fixture.read(&task).await;
+    assert_eq!(
+        read.task.state.as_str(),
+        match other {
+            QaWrite::Ask => "waiting",
+            QaWrite::End => "done",
+            QaWrite::Resolve => "working",
+        }
+    );
+    assert_eq!(
+        read.waiting_requests.len(),
+        usize::from(matches!(other, QaWrite::Ask))
+    );
+}
+
+fn qa_write(
+    state: LibraryState,
+    (agent, person): (&Caller, &Caller),
+    task: &str,
+    request: &str,
+    operation: QaWrite,
+) -> JoinHandle<anyhow::Result<()>> {
+    let (agent, person, task, request) = (
+        agent.clone(),
+        person.clone(),
+        task.to_owned(),
+        request.to_owned(),
+    );
+    tokio::spawn(async move {
+        state.run_write(async |write| {
+            match operation {
+                QaWrite::Ask => { lorebay_core::ask_question(write, &agent, SPACE, serde_json::from_value(serde_json::json!({"to":person.person_id,"question":"Another question?","task_id":task,"wait":true}))?).await?; }
+                QaWrite::End => { lorebay_core::change_task(write, &agent, TaskTarget { path_space: None, task_id: &task }, lorebay_core::TaskChanges::builder().title(None).state(Some(lorebay_core::TaskState::Done)).result(None).build()).await?; }
+                QaWrite::Resolve => { lorebay_core::answer_request(write, &person, SPACE, &request, serde_json::from_value(serde_json::json!({"text":"Proceed"}))?).await?; }
+            }
+            Ok::<_, anyhow::Error>(())
+        }).await
+    })
 }
 
 async fn initial_waiting(
@@ -216,7 +349,7 @@ async fn initial_waiting(
             submit_person_request(
                 write,
                 &fixture.agent,
-                PersonRequestSource::WaitingTask(target(task)),
+                PersonRequestSource::Task(target(task)),
                 create("Initial")?,
             )
             .await
@@ -256,10 +389,7 @@ async fn assert_append_outcome(
         original.details.proposals.len(),
         if decide_first { 1 } else { 2 }
     );
-    assert_eq!(
-        fixture.read(task).await.task.state.as_str(),
-        if decide_first { "working" } else { "waiting" }
-    );
+    assert_eq!(fixture.read(task).await.task.state.as_str(), "working");
     let current = read_person_request(
         &fixture.state,
         &fixture.person,
@@ -375,7 +505,7 @@ async fn mutation_subject(fixture: &Fixture) -> (Caller, SubmittedPersonRequest)
             submit_person_request(
                 write,
                 &agent,
-                PersonRequestSource::WaitingTask(target(&task)),
+                PersonRequestSource::Task(target(&task)),
                 create("First")?,
             )
             .await

@@ -1778,21 +1778,22 @@ async fn seed_status_tasks(
     submit_agent_request(server, c_wait_other, bob_slug, &other_task, "other.md").await;
     assert_ordinary_proposal_stays_working(server, alice).await;
     initialize(server, c_wait_other, "2025-11-25").await;
-    call_version(
+    let people = list_page(server, alice, &namespace_path("/people"), &[]).await;
+    let to = &people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == "bob")
+        .unwrap()["id"];
+    let response = request(
         server,
         c_wait_other,
-        "create_request",
-        json!({
-            "task_id": other_task["task_id"],
-            "wait": true,
-            "action": "create",
-            "path": "wait-other.md",
-            "summary": "Wait Summary",
-            "content": "Wait Content"
-        }),
-        "2025-11-25",
+        Method::POST,
+        &format!("{}/requests/ask", namespace_space_path(bob_slug)),
+        json!({"task_id":other_task["task_id"],"wait":true,"to":to,"question":"Review?"}),
     )
     .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
 }
 
 async fn seed_agent_ended_task_tie(server: &Server, agent: &Value) {
@@ -2843,6 +2844,10 @@ async fn assert_non_failed_retry(server: &Server, cli: &Value, agent_id: &str, t
     assert_eq!(non_failed["errors"][0]["code"], "invalid");
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario includes request-backed Waiting setup and the existing task workflow"
+)]
 async fn assert_waiting_vs_ended_prompts(
     server: &Server,
     cli: &Value,
@@ -2855,21 +2860,22 @@ async fn assert_waiting_vs_ended_prompts(
     let waiting_task = tasks::create(server, agent_tok, "space-a", "Waiting work").await;
     let waiting_id = waiting_task["task_id"].as_str().unwrap();
     let waiting_key = waiting_task["key"].as_str().unwrap();
-    call_version(
+    let people = list_page(server, cli, &namespace_path("/people"), &[]).await;
+    let to = &people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == "alice")
+        .unwrap()["id"];
+    let response = request(
         server,
         agent_tok,
-        "create_request",
-        json!({
-            "task_id": waiting_id,
-            "wait": true,
-            "action": "create",
-            "path": "waiting-prompt.md",
-            "summary": "Wait summary",
-            "content": "Wait body"
-        }),
-        "2025-11-25",
+        Method::POST,
+        &format!("{}/requests/ask", namespace_space_path("space-a")),
+        json!({"task_id":waiting_id,"wait":true,"to":to,"question":"Review?"}),
     )
     .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
 
     sleep(Duration::from_millis(20)).await;
     let canceled = tasks::create(server, agent_tok, "space-a", "Canceled work").await;
@@ -2922,14 +2928,29 @@ async fn resume_and_finish_waiting_task(
 ) {
     let waiting_id = waiting_task["task_id"].as_str().unwrap();
     sleep(Duration::from_millis(20)).await;
-    call_version(
+    let read = list_page(
         server,
-        agent_tok,
-        "update_task",
-        json!({"task_id": waiting_id, "state": "working"}),
-        "2025-11-25",
+        cli,
+        &format!("{}/tasks/{waiting_id}", namespace_space_path("space-a")),
+        &[],
     )
     .await;
+    for id in read["waiting_requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|request| request["id"].as_str().unwrap())
+    {
+        let response = request(
+            server,
+            cli,
+            Method::POST,
+            &format!("{}/requests/{id}/answer", namespace_space_path("space-a")),
+            json!({"text":"Proceed"}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
     call_version(
         server,
         agent_tok,

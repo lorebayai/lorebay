@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::slice::from_ref;
 
-use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel};
+use sea_orm::{DatabaseTransaction, IntoActiveModel};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -30,7 +30,7 @@ use crate::repository::{
     PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
-    CallTarget, Caller, LibraryState, OperationHandle, Refs, TargetKind, TextSanitizer, Write,
+    CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TextSanitizer, Write,
     WriteOperation,
 };
 
@@ -336,7 +336,7 @@ pub async fn submit_person_requests(
             .iter()
             .map(|proposal| proposal.id.to_string())
             .collect();
-        let refs = submission_refs(write, caller, &parent, source).await?;
+        let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
         records.push((batch.opened, refs));
         rows.push(parent);
         selected.push(ids);
@@ -599,7 +599,7 @@ async fn submission_space(
             let space = lock_request_space(write, caller, key, WRITE_ROLES).await?;
             Ok((space.space.id.to_string(), None))
         }
-        PersonRequestSource::Task(target) | PersonRequestSource::WaitingTask(target) => {
+        PersonRequestSource::Task(target) => {
             let path = if let Some(path) = target.path_space {
                 Some(tenant_space(write.transaction(), caller, path).await?.0)
             } else {
@@ -751,47 +751,10 @@ fn target_entry(
         .ok_or(KnowledgeError::NotFound.into())
 }
 
-async fn wait_for_request(
-    write: &Write<'_>,
-    caller: &Caller,
-    task_id: &str,
-    request_id: &str,
-    number: i64,
-) -> Result<Option<Refs>, PersonRequestError> {
-    let repository = crate::repository::TaskRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let mut task = repository
-        .lock_by_id(task_id)
-        .await?
-        .ok_or(super::TaskAccessError::NotFound)?;
-    if task.state == "waiting" && task.waiting_request_id == Some(require_stored_id(request_id)?) {
-        return Ok(None);
-    }
-    if task.state != "working" {
-        return Err(super::TaskAccessError::StateInvalid(task.state).into());
-    }
-    task.state = "waiting".to_owned();
-    super::task_state::record_state_change(&mut task, caller, now_millis()?)?;
-    task.state_reason = Some(format!(
-        "Waiting on request {}",
-        format_key(KeyKind::Request, number)
-    ));
-    task.waiting_request_id = Some(require_stored_id(request_id)?);
-    let mut refs = object_refs("task", task.id, Some(task.space_id));
-    refs.version = (task.result_version > 0).then_some(task.result_version);
-    repository
-        .update(task.into_active_model().reset_all())
-        .await?;
-    Ok(Some(refs))
-}
-
 fn call_target(source: PersonRequestSource<'_>) -> CallTarget<'_> {
     match source {
         PersonRequestSource::Space(space) => CallTarget::Space(space),
-        PersonRequestSource::Task(target) | PersonRequestSource::WaitingTask(target) => {
-            target.into()
-        }
+        PersonRequestSource::Task(target) => target.into(),
     }
 }
 
@@ -846,30 +809,6 @@ struct PreparedBatch {
     proposals: Vec<proposal::Model>,
     removed: Vec<String>,
     opened: bool,
-}
-
-async fn submission_refs(
-    write: &Write<'_>,
-    caller: &Caller,
-    parent: &person_request::Model,
-    source: PersonRequestSource<'_>,
-) -> Result<Vec<Refs>, PersonRequestError> {
-    let mut refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
-    if matches!(source, PersonRequestSource::WaitingTask(_))
-        && let Some(task) = parent.from_task_id
-    {
-        refs.extend(
-            wait_for_request(
-                write,
-                caller,
-                &task.to_string(),
-                &parent.id.to_string(),
-                parent.number,
-            )
-            .await?,
-        );
-    }
-    Ok(refs)
 }
 
 async fn proposal_content(
