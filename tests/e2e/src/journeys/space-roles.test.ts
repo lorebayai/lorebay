@@ -236,6 +236,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
         "member",
         "remove",
         member.username,
+        "--yes",
         "--space",
         space.slug,
       ),
