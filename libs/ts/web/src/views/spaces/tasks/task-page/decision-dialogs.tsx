@@ -99,15 +99,17 @@ export function CancelTaskDialog({
       onOpenChange={(open, details) => {
         if (!open && details.reason !== "action" && !pending) onCancel();
       }}
-      finalFocus={() =>
-        origin.current instanceof HTMLElement &&
-        origin.current.isConnected &&
-        origin.current !== document.body
+      finalFocus={() => {
+        const root = focusRoot.current;
+        const opener = root?.querySelector<HTMLElement>("[data-cancel-task]");
+        const status = root?.querySelector<HTMLElement>("[data-task-status]");
+        if (status && !opener) return status;
+        return origin.current instanceof HTMLElement &&
+          origin.current.isConnected &&
+          origin.current !== document.body
           ? origin.current
-          : focusRoot.current?.querySelector<HTMLElement>(
-              "[data-cancel-task], [data-task-menu], [data-task-status]",
-            )
-      }
+          : (opener ?? root?.querySelector<HTMLElement>("[data-task-menu]"));
+      }}
       variant="required-reason"
       tone="danger"
       title={`Cancel ${title}`}

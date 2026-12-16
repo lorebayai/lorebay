@@ -202,6 +202,10 @@ that depends on a crate under `libs/rust/` can observe.
   `checkpoint_count`, the number of all its checkpoints, on the Web API and
   MCP. **Breaking (Library):** Core's `Task` has the public fields `person_id`
   and `checkpoint_count`.
+- The web app serves a task's page at `/<namespace>/<space>/tasks/<key>` in
+  every state, with its result and earlier versions, files, history and
+  waiting requests. A sponsor, or an owner or admin of the space, can cancel
+  an open task there with a reason.
 - When departure cancels a parent, its Planned descendants are canceled too,
   including held plans being released by that departure. Their parent links and
   planner history remain, and their open requests are withdrawn with the

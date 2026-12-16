@@ -72,6 +72,11 @@ export const listTasks = {
 
 const taskPath = scope.extend({ task: z.string() });
 
+/** A task's key or ID. */
+export const taskRef = z
+  .string()
+  .regex(/^(?:T-[1-9][0-9]*|[0-7][0-9a-hjkmnp-tv-z]{25})$/u);
+
 const parentTask = z.object({ task_id: z.string(), key: z.string() });
 
 const taskCheckpoint = z.object({
@@ -110,6 +115,9 @@ const taskFile = z.object({
 
 const page = <Item extends z.ZodType>(item: Item) =>
   z.object({ items: z.array(item), next_cursor: z.string().nullable() });
+
+const taskOutlinePage = page(taskCheckpoint);
+export const taskResultPage = page(taskResultVersion);
 
 const taskDetail = z.object({
   waiting_requests: z.array(
@@ -153,8 +161,8 @@ const taskDetail = z.object({
   started_at: z.string().nullable(),
   ended_at: z.string().nullable(),
   files: z.array(taskFile),
-  outline: page(taskCheckpoint).optional(),
-  results: page(taskResultVersion).optional(),
+  outline: taskOutlinePage.optional(),
+  results: taskResultPage.optional(),
 });
 
 export type TaskDetail = z.output<typeof taskDetail>;
@@ -187,7 +195,7 @@ export const readTaskOutline = {
     limit: z.number().int().min(1).max(100).optional(),
     cursor: z.string().optional(),
   }),
-  answer: page(taskCheckpoint),
+  answer: taskOutlinePage,
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;

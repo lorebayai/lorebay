@@ -227,6 +227,10 @@
   gap: 0;
 }
 
+.page[data-phone] .titleRow > span:has([data-result-version]) {
+  margin-block-end: 0;
+}
+
 .page[data-phone] .titleRow:has([data-extra-result-actions]) {
   display: grid;
   gap: 0;
@@ -261,6 +265,20 @@
 
 .panel:not([hidden]) {
   min-inline-size: 0;
+}
+
+/* A phone first draws the server's wide markup; one column keeps it inside the screen. */
+@media (width < 640px) {
+  .page:not([data-phone], [data-tight]) {
+    grid-template-rows: none;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .page:not([data-phone], [data-tight]) > :is(.header, .main, .side) {
+    position: static;
+    grid-row: auto;
+    grid-column: 1;
+  }
 }
 
 .page[data-tight] .side {

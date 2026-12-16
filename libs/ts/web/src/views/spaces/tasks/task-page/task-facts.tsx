@@ -81,6 +81,7 @@ export function Facts({
               ? "Both returned"
               : fact.sub;
         return {
+          id: fact.id,
           label: fact.label,
           value: fact.href ? (
             <Link
@@ -120,6 +121,7 @@ export function Facts({
             <Named>{version ? String(view.version) : fact.value}</Named>
           ),
           detail: version && detail ? `· ${detail}` : detail,
+          keepDetail: fact.keepSub,
           figure:
             (fact.who && !compact) || fact.figure ? (
               <FactFigure fact={fact} view={view} />

@@ -7,7 +7,11 @@ function yearIn(date: Date, timeZone: string): string {
 }
 
 /** Formats a date as "Nov 19", with the year only outside the current one, in the reader's zone. */
-function noticeDate(iso: string, timeZone: string, now = Date.now()): string {
+export function noticeDate(
+  iso: string,
+  timeZone: string,
+  now = Date.now(),
+): string {
   const date = new Date(iso);
   return new Intl.DateTimeFormat("en-US", {
     month: "short",

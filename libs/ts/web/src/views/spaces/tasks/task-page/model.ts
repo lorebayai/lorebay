@@ -132,6 +132,8 @@ export interface Fact {
   label: string;
   value: string;
   sub?: string;
+  /** Keeps `sub` on the page's narrow side, where others are hidden. */
+  keepSub?: boolean;
   href?: string;
   who?: string;
   figure?: "off" | "on" | "versions" | "day";

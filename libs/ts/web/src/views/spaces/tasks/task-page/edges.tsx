@@ -10,17 +10,17 @@ import pageCss from "./page.module.css";
 
 export function LoadingTask({
   phone,
-  tight,
+  tight = false,
   pageRef,
 }: {
   phone: boolean;
-  tight: boolean;
-  pageRef: RefObject<HTMLElement | null>;
+  tight?: boolean;
+  pageRef?: RefObject<HTMLElement | null>;
 }) {
   return (
     <div
       ref={(element) => {
-        pageRef.current = element;
+        if (pageRef) pageRef.current = element;
       }}
       role="status"
       aria-busy="true"

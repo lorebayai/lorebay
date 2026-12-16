@@ -81,12 +81,25 @@
 .facts[data-phone][data-variant="rows"] {
   grid-auto-flow: row;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr));
+  row-gap: var(--space-xs);
+  overflow: clip;
+  overflow-clip-margin: var(--space-2xs);
+}
+
+/* The list clips the divider in front of each row's first fact. */
+.facts[data-phone][data-variant="rows"] .fact {
+  align-items: start;
+  margin-inline-start: calc(-1 * var(--space-sm) - var(--space-border));
+  padding-inline: var(--space-sm);
+  border-inline-start: var(--space-border) solid
+    var(--fact-list-divider, var(--color-outline-subtle));
 }
 
 .facts[data-phone][data-variant="rows"] dd {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(var(--space-lg), auto);
+  align-content: start;
   justify-content: stretch;
 }
 
@@ -95,7 +108,7 @@
   font: var(--type-body-sm);
 }
 
-.facts[data-phone]:where(:not([data-variant="detail"])) small {
+.facts[data-phone]:where(:not([data-variant="detail"])) small:not([data-keep]) {
   display: none;
 }
 
@@ -140,7 +153,7 @@
 }
 
 @container (width < 46.5rem) {
-  .facts[data-variant="rows"] small {
+  .facts[data-variant="rows"] small:not([data-keep]) {
     display: none;
   }
 }
@@ -163,6 +176,11 @@
 @container (width < 20rem) {
   .facts[data-phone]:where(:not([data-variant="detail"])) .fact + .fact {
     padding-inline-start: var(--space-xs);
+  }
+
+  .facts[data-phone][data-variant="rows"] .fact {
+    margin-inline-start: calc(-1 * var(--space-xs) - var(--space-border));
+    padding-inline: var(--space-xs);
   }
 }
 
@@ -425,9 +443,14 @@
     padding: var(--space-xs) 0;
   }
 
-  .facts[data-variant="rows"][data-phone] .fact + .fact {
-    border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  .facts[data-variant="rows"][data-phone] .fact {
+    margin-inline-start: 0;
     border-inline-start: 0;
+  }
+
+  .facts[data-variant="rows"][data-phone] .fact + .fact {
+    margin-block-start: calc(-1 * var(--space-xs));
+    border-block-start: var(--space-border) solid var(--color-outline-subtle);
   }
 
   .facts :is(dt, .value) {

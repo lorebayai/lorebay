@@ -31,17 +31,14 @@ import {
 import { call, WebApiError, type WebApiFieldError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { inboxNavigation } from "../../server/gate";
-import {
-  AccountStoreUnreachable,
-  endSessionOnRefusal,
-  requireViewer,
-} from "../../server/session";
+import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 import {
   allowedRouteHref,
   routeIsVisible,
   type RouteNavigation,
 } from "../../shell/route-navigation";
+import { answerAction } from "./answer-action";
 import {
   inboxCursor,
   inboxFilters,
@@ -173,33 +170,8 @@ function invalidTaskDecline(detail: string): never {
   throw new WebApiError(422, "validation.failed", "problem", detail);
 }
 
-async function actionResult<T>(
-  run: () => Promise<T>,
-): Promise<ActionResult<T> & { fieldErrors?: WebApiFieldError[] }> {
-  try {
-    return { ok: true, value: await run() };
-  } catch (error) {
-    endSessionOnRefusal(error, await currentAddress());
-    if (error instanceof AccountStoreUnreachable)
-      return {
-        ok: false,
-        code: "unavailable",
-        detail: "Lorebay couldn't reach sign-in. Try again.",
-      };
-    if (!(error instanceof WebApiError)) throw error;
-    if (error.kind !== "problem" || error.status >= 500)
-      return {
-        ok: false,
-        code: "unavailable",
-        detail: error.detail ?? "Lorebay couldn't load the Inbox. Try again.",
-      };
-    return {
-      ok: false,
-      code: error.code,
-      detail: error.detail,
-      fieldErrors: error.fieldErrors,
-    };
-  }
+function actionResult<T>(run: () => Promise<T>) {
+  return answerAction(run, "Lorebay couldn't load the Inbox. Try again.");
 }
 
 async function authorize(scope: InboxScope) {

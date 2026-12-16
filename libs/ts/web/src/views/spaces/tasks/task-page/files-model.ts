@@ -126,6 +126,44 @@ export function sizeText(bytes: number) {
   return `${String(Number(value.toFixed(value >= 10 ? 0 : 1)))} ${unit}`;
 }
 
+const extensionKinds: Readonly<Record<string, FileKind>> = {
+  pdf: "pdf",
+  csv: "sheet",
+  ods: "sheet",
+  tsv: "sheet",
+  xls: "sheet",
+  xlsx: "sheet",
+  key: "deck",
+  odp: "deck",
+  ppt: "deck",
+  pptx: "deck",
+  avif: "image",
+  gif: "image",
+  jpeg: "image",
+  jpg: "image",
+  png: "image",
+  svg: "image",
+  webp: "image",
+  mov: "video",
+  mp4: "video",
+  webm: "video",
+  "7z": "archive",
+  gz: "archive",
+  tar: "archive",
+  tgz: "archive",
+  zip: "archive",
+  eml: "email",
+  msg: "email",
+};
+
+/** The cover kind a file's name gives. */
+export function fileNameKind(name: string): FileKind {
+  const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+  return Object.hasOwn(extensionKinds, extension)
+    ? (extensionKinds[extension] ?? "document")
+    : "document";
+}
+
 export function fileKindName(kind: FileKind) {
   return {
     document: "Document",

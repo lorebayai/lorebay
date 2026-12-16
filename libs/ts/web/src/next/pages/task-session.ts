@@ -1,0 +1,306 @@
+"use client";
+
+import { useRef, useState, type Dispatch, type SetStateAction } from "react";
+import type { z } from "zod";
+
+import {
+  readTaskOutline,
+  taskResultPage,
+  type TaskCheckpoint,
+  type TaskDetail,
+  type TaskResultVersion,
+} from "../../api/tasks";
+import { newIdempotencyKey } from "../../shell/action-result";
+import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-page-view";
+import { cancelTaskAction } from "../actions/task";
+import { networkResult } from "./network-result";
+
+/** The task whose record the browser reads and changes. */
+export interface TaskSource {
+  webBase: string;
+  namespace: string;
+  space: string;
+  task: string;
+}
+
+async function readPage<Page extends z.ZodType>(
+  { webBase, ...address }: TaskSource,
+  record: "task-outline" | "task-results",
+  schema: Page,
+  cursor: string | undefined,
+): Promise<z.output<Page>> {
+  const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/${record}`);
+  url.search = new URLSearchParams({
+    ...address,
+    ...(cursor && { cursor }),
+  }).toString();
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("Couldn’t read the task’s record.");
+  return schema.parse(await response.json());
+}
+
+type OutlineRead = {
+  first: NonNullable<TaskDetail["outline"]>;
+  rows: readonly TaskCheckpoint[];
+  cursor: string | null;
+};
+
+function withCheckpoints(
+  rows: readonly TaskCheckpoint[],
+  added: readonly TaskCheckpoint[],
+) {
+  const ids = new Set(rows.map(({ id }) => id));
+  return [...rows, ...added.filter(({ id }) => !ids.has(id))];
+}
+
+/** Keeps the checkpoints already read when the page's first ones are read again. */
+function refreshedOutline(
+  read: OutlineRead,
+  first: OutlineRead["first"],
+  total: number,
+): OutlineRead {
+  const rows = withCheckpoints(first.items, read.rows);
+  const deeper = rows.length > first.items.length ? read.cursor : null;
+  return {
+    first,
+    rows,
+    cursor: deeper ?? (rows.length < total ? first.next_cursor : null),
+  };
+}
+
+export function useTaskOutline(
+  source: TaskSource,
+  task: TaskDetail,
+  chapter: number | undefined,
+  setChapter: Dispatch<SetStateAction<number | undefined>>,
+) {
+  const first = task.outline ?? { items: [], next_cursor: null };
+  const [stored, setRead] = useState<OutlineRead>({
+    first,
+    rows: first.items,
+    cursor: first.next_cursor,
+  });
+  const [status, setStatus] = useState<"idle" | "loading" | "failed">("idle");
+  const pending = useRef(false);
+  const read =
+    task.outline && task.outline !== stored.first
+      ? refreshedOutline(stored, task.outline, task.checkpoint_count)
+      : stored;
+  if (read !== stored) setRead(read);
+
+  async function onMore() {
+    if (read.cursor === null || pending.current) return;
+    pending.current = true;
+    setStatus("loading");
+    try {
+      let cursor: string | null = read.cursor;
+      let added: readonly TaskCheckpoint[] = [];
+      while (cursor !== null && !added.length) {
+        const page: OutlineRead["first"] = await readPage(
+          source,
+          "task-outline",
+          readTaskOutline.answer,
+          cursor,
+        );
+        added = withCheckpoints(read.rows, page.items).slice(read.rows.length);
+        cursor = page.next_cursor;
+      }
+      setRead((value) => ({
+        ...value,
+        rows: withCheckpoints(value.rows, added),
+        cursor,
+      }));
+      setStatus("idle");
+      const next = added[0]?.chapter;
+      if (chapter !== undefined && next !== undefined)
+        setChapter((current) => (current === chapter ? next : current));
+    } catch {
+      setStatus("failed");
+    } finally {
+      pending.current = false;
+    }
+  }
+
+  const historyPage: TaskPageViewProps["historyPage"] = {
+    total: task.checkpoint_count,
+    hasMore: read.cursor !== null,
+    loading: status === "loading",
+    error: status === "failed" ? "Couldn’t load more checkpoints." : undefined,
+    onMore: () => {
+      void onMore();
+    },
+  };
+  return { checkpoints: read.rows, historyPage };
+}
+
+type ResultsRead = {
+  rows: readonly TaskResultVersion[];
+  /** Undefined before the first page, null after the last. */
+  cursor?: string | null;
+};
+
+export function useResultVersions(source: TaskSource, task: TaskDetail) {
+  const newest = task.result_version;
+  const [chosen, setChosen] = useState<number>();
+  const [read, setRead] = useState<ResultsRead>({ rows: [] });
+  const [loading, setLoading] = useState<number>();
+  const [failure, setFailure] = useState<{ version: number; words: string }>();
+  const pending = useRef(false);
+  const older = read.rows.find(({ version }) => version === chosen);
+
+  async function onChoose(version: number) {
+    if (pending.current) return;
+    setFailure(undefined);
+    if (version === newest) {
+      setChosen(undefined);
+      return;
+    }
+    if (read.rows.some((row) => row.version === version)) {
+      setChosen(version);
+      return;
+    }
+    pending.current = true;
+    setLoading(version);
+    let { rows, cursor } = read;
+    const oldest = rows.at(-1)?.version;
+    // Versions saved since the last read come before its cursor, so read from the newest again.
+    let next =
+      oldest !== undefined && version > oldest
+        ? undefined
+        : (cursor ?? undefined);
+    try {
+      for (;;) {
+        const page = await readPage(
+          source,
+          "task-results",
+          taskResultPage,
+          next,
+        );
+        const added = new Map(
+          [...rows, ...page.items].map((row) => [row.version, row]),
+        );
+        rows = [...added.values()].sort((a, b) => b.version - a.version);
+        if (page.items.at(-1)?.version === rows.at(-1)?.version)
+          cursor = page.next_cursor;
+        setRead({ rows, cursor });
+        if (rows.some((row) => row.version === version)) {
+          setChosen(version);
+          break;
+        }
+        if (page.next_cursor === null) {
+          setFailure({
+            version,
+            words: `Couldn’t find version ${String(version)}.`,
+          });
+          break;
+        }
+        next = page.next_cursor;
+      }
+    } catch {
+      setFailure({
+        version,
+        words: `Couldn’t load version ${String(version)}.`,
+      });
+    } finally {
+      pending.current = false;
+      setLoading(undefined);
+    }
+  }
+
+  const versionPage: TaskPageViewProps["versionPage"] = {
+    loading,
+    error: failure?.words,
+    onRetry: () => {
+      if (failure) void onChoose(failure.version);
+    },
+  };
+  return {
+    version: older?.version ?? newest,
+    result: older?.result ?? task.result,
+    versionPage,
+    onVersionChange: (version: number) => {
+      void onChoose(version);
+    },
+  };
+}
+
+const cancelUnavailable =
+  "Lorebay couldn’t get the result of this change. Try again.";
+
+export function useTaskCancel(
+  source: TaskSource,
+  allowed: boolean,
+  onAnswer: (canceled?: TaskDetail) => void,
+) {
+  const [open, setOpen] = useState(false);
+  const [answer, setAnswer] = useState<{ pending: boolean; error?: string }>();
+  const attempt = useRef<{ reason: string; key: string } | undefined>(
+    undefined,
+  );
+  const pending = useRef(false);
+  // A refusal needs the dialog, even after the reader loses the permission.
+  const held = open && answer !== undefined;
+  if (open && !allowed && !held) setOpen(false);
+
+  function close() {
+    setOpen(false);
+    setAnswer(undefined);
+  }
+
+  async function onCancel(reason: string) {
+    if (pending.current) return;
+    pending.current = true;
+    setAnswer({ pending: true });
+    if (attempt.current?.reason !== reason)
+      attempt.current = { reason, key: newIdempotencyKey() };
+    const { key } = attempt.current;
+    const { namespace, space, task } = source;
+    try {
+      const result = await networkResult(
+        () =>
+          cancelTaskAction({
+            namespace,
+            space,
+            task,
+            reason,
+            idempotencyKey: key,
+          }),
+        cancelUnavailable,
+      );
+      if (result.ok) {
+        attempt.current = undefined;
+        close();
+        onAnswer(result.value);
+        return;
+      }
+      // Without an answer the task may be canceled, so a retry repeats the same call.
+      if (result.code !== "unavailable") {
+        attempt.current = undefined;
+        onAnswer();
+      }
+      setAnswer({
+        pending: false,
+        error: result.detail ?? "Lorebay couldn’t cancel this task.",
+      });
+    } catch (error) {
+      setAnswer({ pending: false, error: cancelUnavailable });
+      throw error;
+    } finally {
+      pending.current = false;
+    }
+  }
+
+  return {
+    open,
+    held,
+    pending: answer?.pending ?? false,
+    error: answer?.error,
+    setOpen: (next: boolean) => {
+      if (next) setOpen(true);
+      else close();
+    },
+    onCancel: (reason: string) => {
+      void onCancel(reason);
+    },
+  };
+}

@@ -218,7 +218,18 @@
 
 /* Let the viewport receive grip swipes while the options scroll independently. */
 .content[data-driver="scroll-snap"]:has(> .list) {
+  display: flex;
+  flex-direction: column;
   overflow: visible;
+}
+
+.content[data-driver="scroll-snap"]:has(> .list)::before {
+  align-self: center;
+}
+
+.content[data-driver="scroll-snap"]:has(> .list)::before,
+.content[data-driver="scroll-snap"] > :not(.list) {
+  flex: none;
 }
 
 /* The SDK settles its sheet even when Select calls for a stationary surface. */
