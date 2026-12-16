@@ -34,6 +34,10 @@
   padding: 7px 46px 7px var(--space-xs);
 }
 
+.item[data-openable] .layout > :first-child {
+  pointer-events: none;
+}
+
 .item:not(.item + .item) {
   border-start-start-radius: var(--radius-md);
   border-start-end-radius: var(--radius-md);

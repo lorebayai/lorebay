@@ -57,7 +57,7 @@
   background: var(--color-surface-raised);
 }
 
-.source {
+.file .source {
   display: inline-flex;
   min-block-size: var(--space-target-touch);
   align-items: center;
