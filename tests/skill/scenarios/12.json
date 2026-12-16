@@ -38,7 +38,7 @@
     },
     {
       "cli": [
-        "request",
+        "knowledge",
         "approve",
         "{proposal_id}",
         "--space",

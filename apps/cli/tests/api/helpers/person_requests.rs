@@ -36,7 +36,7 @@ pub async fn person_request_json(server: &Server, arguments: &[&str]) -> Value {
         .chain(arguments.iter().copied())
         .map(str::to_owned)
         .collect();
-    if matches!(arguments[0], "approve" | "reject" | "revise") {
+    if matches!(arguments[0], "approve" | "decline" | "revise") {
         let space = arguments
             .windows(2)
             .find(|pair| pair[0] == "--space")
@@ -48,6 +48,7 @@ pub async fn person_request_json(server: &Server, arguments: &[&str]) -> Value {
                 command.extend(["--proposal-id".to_owned(), id]);
             }
         } else {
+            command[0] = "knowledge".to_owned();
             command[2] = arguments[1]
                 .rsplit_once('#')
                 .map_or(id.clone(), |(prefix, _)| format!("{prefix}#{id}"));
@@ -338,7 +339,6 @@ pub async fn assert_person_request_usage(server: &mut Server, space: &str) {
             "--content-file",
             "-",
         ],
-        vec!["reject", &request_key(1), "--space", space],
     ] {
         command.insert(0, "request");
         command.extend(["--json"]);
@@ -548,7 +548,7 @@ pub async fn assert_current_request_approval(server: &Server, space: &str, perso
     person_request_json(server, &["revise", &key, "--space", space]).await;
     let approved = server
         .run(&[
-            "request",
+            "knowledge",
             "approve",
             &proposal,
             "--space",
@@ -710,7 +710,7 @@ const PROPOSAL_FIELDS: [(&str, &str); 23] = [
     ("Revised at", "revised_at"),
     ("Decided by", "decided_by"),
     ("Decided at", "decided_at"),
-    ("Rejection reason", "reject_reason"),
+    ("Decline reason", "reject_reason"),
     ("Decisions", "decisions"),
 ];
 
@@ -878,15 +878,10 @@ async fn assert_person_request_file_limits(
 async fn person_request_problem(server: &Server, request: (&str, &str, &str, Value)) -> Value {
     let (space, key, action, input) = request;
     let credentials = request_caller_credentials(server, action);
-    let wire_action = if action == "reject" {
-        "decline"
-    } else {
-        action
-    };
     let response = server
         .client
         .post(format!(
-            "{}/api{}/knowledge/proposals/{key}/{wire_action}",
+            "{}/api{}/knowledge/proposals/{key}/{action}",
             server.url,
             space_path(space)
         ))
@@ -972,4 +967,178 @@ async fn assert_request_readback(server: &Server, space: &str, request: &Value) 
         show_person_request(server, space, request["key"].as_str().unwrap()).await,
         *request
     );
+}
+
+pub async fn ask_approval_request(
+    server: &Server,
+    space: &str,
+    agent: &Value,
+    task: Option<&Value>,
+) -> Value {
+    ask_request(
+        server,
+        space,
+        agent,
+        (
+            "ask-approval",
+            json!({
+                "action":"Publish the release", "task_id":task.map(|task| &task["task_id"]),
+            }),
+        ),
+    )
+    .await
+}
+
+pub async fn ask_question_request(server: &Server, space: &str, agent: &Value) -> Value {
+    ask_request(
+        server,
+        space,
+        agent,
+        ("ask", json!({"question":"Which release?"})),
+    )
+    .await
+}
+
+async fn ask_request(
+    server: &Server,
+    space: &str,
+    agent: &Value,
+    (path, mut input): (&str, Value),
+) -> Value {
+    let people = server
+        .json(
+            Method::GET,
+            "/api/v1/namespaces/team/people",
+            Value::Null,
+            server.credentials()["access_token"].as_str(),
+        )
+        .await;
+    input["to"] = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == server.username)
+        .unwrap()["id"]
+        .clone();
+    server
+        .json(
+            Method::POST,
+            &format!("{}/requests/{path}", space_path(space)),
+            input,
+            agent["access_token"].as_str(),
+        )
+        .await
+}
+
+pub fn assert_decision_receipt(output: &Output, request: &Value, verb: &str, reason: &str) {
+    assert_success(output);
+    assert!(output.stderr.is_empty());
+    let resolution = &request["resolution"];
+    let (name, time, channel) = if resolution.is_object() {
+        (
+            resolution["by"]["name"].as_str().unwrap(),
+            resolution["resolved_at"].as_str().unwrap(),
+            format!(" · {}", resolution["channel"].as_str().unwrap()),
+        )
+    } else {
+        (
+            request["decided_by"].as_str().unwrap(),
+            request["decided_at"].as_str().unwrap(),
+            String::new(),
+        )
+    };
+    let key = request["key"].as_str().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!(
+            "{key} {verb} by {name}{channel} · {}{reason}\n",
+            &time[11..16]
+        )
+    );
+}
+
+pub async fn assert_request_decision_failure(
+    server: &Server,
+    space: &str,
+    key: &str,
+    action: &str,
+    code: &str,
+) -> Value {
+    let arguments = ["request", action, key, "--space", space];
+    let output = server.run(&output_args("json", &arguments)).await;
+    let exit = if code == "validation.failed" { 2 } else { 1 };
+    assert_eq!(output.status.code(), Some(exit));
+    assert!(output.stdout.is_empty());
+    let problem: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(problem["code"], code);
+    let human = server.run(&arguments).await;
+    assert_eq!(human.status.code(), Some(exit));
+    assert!(human.stdout.is_empty());
+    let mut sentence = problem["detail"].as_str().unwrap().to_owned();
+    for error in problem["errors"].as_array().into_iter().flatten() {
+        sentence.push_str(&format!(": {}", error["detail"].as_str().unwrap()));
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&human.stderr),
+        format!("{sentence}\n")
+    );
+    problem
+}
+
+pub async fn assert_own_request_approval_refused(server: &Server, space: &str) {
+    let own = server
+        .run_as(
+            SECOND_USERNAME,
+            &[
+                "request",
+                "create",
+                "own.md",
+                "--space",
+                space,
+                "--summary",
+                "Own",
+                "--content",
+                "Own",
+                "--json",
+            ],
+        )
+        .await;
+    assert_success(&own);
+    let own = body(&own)["requests"][0].clone();
+    let refused = server
+        .run_as(
+            SECOND_USERNAME,
+            &[
+                "request",
+                "approve",
+                own["key"].as_str().unwrap(),
+                "--space",
+                space,
+                "--json",
+            ],
+        )
+        .await;
+    assert_eq!(refused.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&refused.stderr).unwrap()["code"],
+        "access.role_not_allowed"
+    );
+    assert_eq!(
+        show_person_request(server, space, own["key"].as_str().unwrap()).await["status"],
+        "pending"
+    );
+}
+
+pub async fn assert_json_request_decline(server: &Server, space: &str) {
+    let request = create_person_request(server, space, "json.md", "Draft", "Draft").await;
+    let key = request["key"].as_str().unwrap();
+    let output = server
+        .run(&[
+            "request", "decline", key, "--space", space, "--reason", "Not now", "--json",
+        ])
+        .await;
+    assert_success(&output);
+    let shown = show_person_request(server, space, key).await;
+    assert_eq!(done_body(&output), shown);
+    assert_eq!(shown["proposals"][0]["reject_reason"], "Not now");
 }

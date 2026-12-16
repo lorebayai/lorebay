@@ -45,7 +45,7 @@ async fn request_revise_keeps_key_and_cli_requires_seen_revision_and_version() {
     require_seen_versions(&server, &space).await;
     let stale = server
         .run(&[
-            "request",
+            "knowledge",
             "approve",
             first["proposals"][0]["id"].as_str().unwrap(),
             "--space",
@@ -72,7 +72,7 @@ async fn request_list_shows_outdated_pending_and_empty_decided_marks() {
     person_request_json(
         &server,
         &[
-            "reject",
+            "decline",
             &request_key(3),
             "--space",
             &space,

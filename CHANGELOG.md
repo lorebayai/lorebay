@@ -23,7 +23,14 @@ that depends on a crate under `libs/rust/` can observe.
   transient work transitions with pre-change attribution and retained names,
   plus sponsor-owned notice keys. Hosts attach departure effects with
   `Write::record_departure` after recording the outer operation.
-
+- **Breaking:** `lorebay request approve <request> --space <space>` and
+  `lorebay request decline <request> --space <space> [--reason <text>]` decide
+  Approvals and single Knowledge proposals by request key or ID, bind the
+  version or revision read and print a receipt. `request reject` is removed
+  with no alias.
+  Direct proposal decisions use `knowledge approve <proposal> --space <space>`
+  and `knowledge decline <proposal> --space <space> --reason <text>`, both with
+  `--revision <n>`. Proposal human output labels the reason `Decline reason`.
 - **Breaking (Library):** Agent departure effects include scoped canceled-task,
   returned-task and withdrawn-request keys. Sponsor effects can be previewed
   and applied inside a Host transaction, with explicit membership handling.

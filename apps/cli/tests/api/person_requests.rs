@@ -5,15 +5,17 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, assert_current_request_approval, assert_human_request_creation,
-    assert_keyword_request_pages, assert_no_knowledge, assert_pending_request_listing,
+    SECOND_USERNAME, Server, ask_approval_request, ask_question_request,
+    assert_current_request_approval, assert_decision_receipt, assert_human_request_creation,
+    assert_json_request_decline, assert_keyword_request_pages, assert_no_knowledge,
+    assert_own_request_approval_refused, assert_pending_request_listing,
     assert_person_request_error, assert_person_request_fields, assert_person_request_pages,
-    assert_person_request_sources, assert_person_request_usage, assert_request_opened,
-    assert_success, assert_usage, body, contributor, create_contributor_request, create_entry,
-    create_person_request, create_task, knowledge_context, knowledge_json, knowledge_key,
-    output_args, parent_submission, person_request_json, propose_rollback, read_entry_version,
-    request_key, request_proposal_id, show_entry, show_person_request, space_path,
-    submit_agent_person_request,
+    assert_person_request_sources, assert_person_request_usage, assert_request_decision_failure,
+    assert_request_opened, assert_success, assert_usage, body, contributor,
+    create_contributor_request, create_entry, create_person_request, create_task,
+    knowledge_context, knowledge_json, knowledge_key, output_args, parent_submission,
+    person_request_json, propose_rollback, read_entry_version, request_key, request_proposal_id,
+    show_entry, show_person_request, space_path, submit_agent_person_request, update_task,
 };
 
 #[tokio::test]
@@ -240,7 +242,7 @@ async fn setup_request_statuses(server: &Server, space: &str) {
     for key in [request_key(3), request_key(4)] {
         person_request_json(
             server,
-            &["reject", &key, "--space", space, "--reason", "Superseded"],
+            &["decline", &key, "--space", space, "--reason", "Superseded"],
         )
         .await;
     }
@@ -290,7 +292,7 @@ async fn person_request_list_filters_by_keyword() {
     person_request_json(
         &server,
         &[
-            "reject",
+            "decline",
             &request_key(2),
             "--space",
             &space,
@@ -490,8 +492,8 @@ async fn person_request_reject_requires_reason() {
         create_person_request(&server, &space, "guide.md", "Summary", "Content").await;
     let proposal = request_proposal_id(&server, &space, &key).await;
     let command = [
-        "request",
-        "reject",
+        "knowledge",
+        "decline",
         &proposal,
         "--space",
         &space,
@@ -510,7 +512,7 @@ async fn person_request_reject_requires_reason() {
                 (
                     &space,
                     &proposal,
-                    "reject",
+                    "decline",
                     json!({"revision":1,"reason":reason}),
                 ),
                 mode,
@@ -613,7 +615,7 @@ async fn person_request_approve_fails_with_server_error_when_contributor_approve
                     &output_args(
                         mode,
                         &[
-                            "request",
+                            "knowledge",
                             "approve",
                             &proposal,
                             "--space",
@@ -766,4 +768,193 @@ async fn refresh_prior_proposal(server: &Server, space: &str, person_request: &V
         ],
     )
     .await;
+}
+
+#[tokio::test]
+async fn request_approve_decides_approval_by_key_and_id() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Release agent").await;
+    let task = create_task(&server, &space, &agent, "Release").await;
+    let approval = ask_approval_request(&server, &space, &agent, Some(&task)).await;
+    let key = approval["key"].as_str().unwrap();
+    let arguments = ["request", "approve", key, "--space", &space];
+    let output = server.run(&arguments).await;
+    let shown = show_person_request(&server, &space, key).await;
+    assert_decision_receipt(&output, &shown, "approved", "");
+    assert_eq!(shown["status"], "resolved");
+    assert_eq!(shown["resolution"]["decision"], "approve_request");
+    let repeated = server.run(&arguments).await;
+    assert_decision_receipt(&repeated, &shown, "approved", "");
+    let taskless = ask_approval_request(&server, &space, &agent, None).await;
+    assert!(taskless["target"].is_null());
+    let approved = server
+        .run(&[
+            "request",
+            "approve",
+            taskless["id"].as_str().unwrap(),
+            "--space",
+            &space,
+            "--json",
+        ])
+        .await;
+    assert_success(&approved);
+    assert_eq!(done_body(&approved)["resolution"]["version"], 1);
+}
+
+#[tokio::test]
+async fn request_decline_declines_approval_with_optional_reason() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Release agent").await;
+    for reason in [None, Some("Not now")] {
+        let approval = ask_approval_request(&server, &space, &agent, None).await;
+        let key = approval["key"].as_str().unwrap();
+        let mut arguments = vec!["request", "decline", key, "--space", &space];
+        if let Some(reason) = reason {
+            arguments.extend(["--reason", reason]);
+        }
+        let output = server.run(&arguments).await;
+        let shown = show_person_request(&server, &space, key).await;
+        let suffix = reason.map_or(String::new(), |text| format!(": {text}"));
+        assert_decision_receipt(&output, &shown, "declined", &suffix);
+        assert_eq!(shown["resolution"]["outcome"], reason.unwrap_or("Declined"));
+        let repeated = server.run(&output_args("json", &arguments)).await;
+        assert_success(&repeated);
+        assert_eq!(done_body(&repeated), shown);
+    }
+}
+
+#[tokio::test]
+async fn request_approve_refuses_request_that_isnt_approval_or_single_proposal() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Writer").await;
+    let question = ask_question_request(&server, &space, &agent).await;
+    let task = create_task(&server, &space, &agent, "Draft batch").await;
+    let batch = server.json(Method::POST, &format!("{}/knowledge/propose", space_path(&space)),
+        json!({"task_id":task["task_id"],"proposals":[
+            {"action":"create","path":"a.md","summary":"A","content":"A","rationale":"Publish A"},
+            {"action":"create","path":"b.md","summary":"B","content":"B","rationale":"Publish B"}
+        ]}), agent["access_token"].as_str()).await;
+    assert_eq!(batch["requests"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        batch["requests"][0]["proposals"].as_array().unwrap().len(),
+        2
+    );
+    for (request, sentence) in [
+        (&question, "Use answer_request to decide a Question."),
+        (
+            &batch["requests"][0],
+            "Use approve_knowledge or decline_knowledge to decide a Knowledge proposal.",
+        ),
+    ] {
+        let key = request["key"].as_str().unwrap();
+        for action in ["approve", "decline"] {
+            let problem =
+                assert_request_decision_failure(&server, &space, key, action, "validation.failed")
+                    .await;
+            assert_eq!(problem["errors"][0]["detail"], sentence);
+        }
+        assert_eq!(
+            show_person_request(&server, &space, key).await["status"],
+            "pending"
+        );
+    }
+}
+
+#[tokio::test]
+async fn request_decide_reports_closed_approval_sentence() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Release agent").await;
+    let decided = ask_approval_request(&server, &space, &agent, None).await;
+    let key = decided["key"].as_str().unwrap();
+    assert_success(
+        &server
+            .run(&["request", "approve", key, "--space", &space])
+            .await,
+    );
+    let withdrawn = ask_approval_request(&server, &space, &agent, None).await;
+    let withdrawn_key = withdrawn["key"].as_str().unwrap();
+    server
+        .json(
+            Method::POST,
+            &format!("{}/requests/{withdrawn_key}/withdraw", space_path(&space)),
+            json!({}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let task = create_task(&server, &space, &agent, "Release").await;
+    update_task(
+        &server,
+        &task,
+        &agent,
+        json!({"result":"First","result_version":null}),
+    )
+    .await;
+    let stale = ask_approval_request(&server, &space, &agent, Some(&task)).await;
+    update_task(
+        &server,
+        &task,
+        &agent,
+        json!({"result":"Second","result_version":1}),
+    )
+    .await;
+    for (request, action, code) in [
+        (&decided, "decline", "request.already_decided"),
+        (&withdrawn, "approve", "request.already_withdrawn"),
+        (&stale, "approve", "request.already_stale"),
+        (&stale, "decline", "request.already_stale"),
+    ] {
+        let key = request["key"].as_str().unwrap();
+        assert_request_decision_failure(&server, &space, key, action, code).await;
+        let shown = show_person_request(&server, &space, key).await;
+        assert_eq!(
+            shown["status"],
+            if code.ends_with("decided") {
+                "resolved"
+            } else if code.ends_with("withdrawn") {
+                "withdrawn"
+            } else {
+                "stale"
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn request_decide_decides_single_knowledge_proposal_by_key() {
+    let (server, space) = knowledge_context().await;
+    let proposal = create_person_request(&server, &space, "guide.md", "Guide", "Published").await;
+    let key = proposal["key"].as_str().unwrap();
+    let output = server
+        .run(&["request", "approve", key, "--space", &space])
+        .await;
+    let shown = show_person_request(&server, &space, key).await;
+    assert_decision_receipt(&output, &shown, "approved", "");
+    assert_eq!(shown["status"], "resolved");
+    assert_eq!(
+        show_entry(&server, &space, "guide.md").await["content"],
+        "Published"
+    );
+    let declined = create_person_request(&server, &space, "declined.md", "Draft", "Draft").await;
+    let key = declined["key"].as_str().unwrap();
+    let output = server
+        .run(&["request", "decline", key, "--space", &space, "--json"])
+        .await;
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stderr).unwrap()["code"],
+        "validation.failed"
+    );
+    assert_eq!(show_person_request(&server, &space, key).await, declined);
+    let output = server
+        .run(&[
+            "request", "decline", key, "--space", &space, "--reason", "Not now",
+        ])
+        .await;
+    let shown = show_person_request(&server, &space, key).await;
+    assert_decision_receipt(&output, &shown, "declined", ": Not now");
+    assert_eq!(shown["proposals"][0]["status"], "rejected");
+    assert_eq!(shown["proposals"][0]["reject_reason"], "Not now");
+    assert_json_request_decline(&server, &space).await;
+    contributor(&server, &space).await;
+    assert_own_request_approval_refused(&server, &space).await;
 }

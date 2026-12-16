@@ -5,10 +5,11 @@ use uuid::Uuid;
 use crate::addressing::{Space, is_knowledge_key, resolve_sign_in};
 use crate::args::{ContentOptions, KnowledgeChanges, Page, PersonRequestCommand};
 use crate::constants::{CODE, REQUEST_GROUP};
-use crate::credentials::{Session, Store};
-use crate::error::Result;
-use crate::http::Http;
+use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
+use crate::error::{Failure, Result};
+use crate::http::{Http, invalid_response};
 use crate::output::{self, Field, Fields, Outcome};
+use crate::writes::WriteKey;
 
 use super::{Listing, api_path, content, display_field, display_value, list_page};
 
@@ -17,8 +18,7 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
         PersonRequestCommand::Approve {
             space,
             person_request,
-            revision,
-        } => approve(store, (space, person_request), revision).await,
+        } => decide_request(store, (space, person_request), "approve", None).await,
         PersonRequestCommand::Change {
             space,
             entry,
@@ -49,12 +49,11 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
             ];
             list(store, &space, page, filters).await
         }
-        PersonRequestCommand::Reject {
+        PersonRequestCommand::Decline {
             space,
             person_request,
             reason,
-            revision,
-        } => reject(store, (space, person_request), reason, revision).await,
+        } => decide_request(store, (space, person_request), "decline", reason.as_deref()).await,
         PersonRequestCommand::Revise {
             space,
             person_request,
@@ -80,6 +79,63 @@ pub(super) async fn show(space: &Space, person_request: &str) -> Result<Outcome>
         None,
     )
     .await
+}
+
+pub(super) async fn request(
+    session: &Session,
+    (method, path): (Method, String),
+    body: Option<&Value>,
+    digest: Option<&str>,
+) -> Result<Outcome> {
+    let response = Http::new()?
+        .authorized_input(session, (method, &path), body, digest)
+        .await?;
+    let body = response
+        .get("requests")
+        .and_then(Value::as_array)
+        .and_then(|requests| requests.first())
+        .unwrap_or(&response);
+    let request = body;
+    let mut values = [
+        ("Key", "key"),
+        ("Status", "status"),
+        ("Waits on", "waits_on"),
+        ("Requested by", "requested_by"),
+        ("Source task", "from_task_key"),
+        ("Created at", "created_at"),
+        ("Decided by", "decided_by"),
+        ("Decided at", "decided_at"),
+        ("Decisions", "decisions"),
+    ]
+    .into_iter()
+    .map(|(label, field)| {
+        let value = person_request_field(request, field);
+        Field::SingleLine(label, value)
+    })
+    .collect::<Vec<_>>();
+    values.extend(assignment_fields(request));
+    for proposal in body["proposals"].as_array().into_iter().flatten() {
+        values.extend(proposal_fields(proposal));
+    }
+    if let Some(was_outdated) = body.get("was_outdated") {
+        values.push(Field::SingleLine(
+            "Was outdated",
+            display_value(was_outdated),
+        ));
+    }
+    Ok(Outcome::new(
+        response,
+        Fields::builder().values(values).build(),
+    ))
+}
+
+pub(super) fn outdated_guidance(failure: Failure) -> Failure {
+    if failure.body()[CODE] != "knowledge.proposal_out_of_date" {
+        return failure;
+    }
+    failure.context(
+        "Read the parent request and current entry, then revise the selected proposal with --proposal-id and reconciled changes before approving its new revision."
+    )
 }
 
 const PERSON_REQUESTS: &str = "requests";
@@ -190,24 +246,6 @@ async fn create(
     submit(&space, &body, digest.as_deref()).await
 }
 
-async fn decide(
-    space: &Space,
-    person_request: &str,
-    action: &str,
-    body: Option<&Value>,
-) -> Result<Outcome> {
-    request(
-        &space.session,
-        (
-            Method::POST,
-            space.path(&["knowledge", "proposals", person_request, action])?,
-        ),
-        body,
-        None,
-    )
-    .await
-}
-
 async fn list(
     store: &Store,
     supplied: &str,
@@ -309,54 +347,6 @@ fn proposal_rationale(proposal: &Value) -> String {
         .unwrap_or_default()
 }
 
-async fn request(
-    session: &Session,
-    (method, path): (Method, String),
-    body: Option<&Value>,
-    digest: Option<&str>,
-) -> Result<Outcome> {
-    let response = Http::new()?
-        .authorized_input(session, (method, &path), body, digest)
-        .await?;
-    let body = response
-        .get("requests")
-        .and_then(Value::as_array)
-        .and_then(|requests| requests.first())
-        .unwrap_or(&response);
-    let request = body;
-    let mut values = [
-        ("Key", "key"),
-        ("Status", "status"),
-        ("Waits on", "waits_on"),
-        ("Requested by", "requested_by"),
-        ("Source task", "from_task_key"),
-        ("Created at", "created_at"),
-        ("Decided by", "decided_by"),
-        ("Decided at", "decided_at"),
-        ("Decisions", "decisions"),
-    ]
-    .into_iter()
-    .map(|(label, field)| {
-        let value = person_request_field(request, field);
-        Field::SingleLine(label, value)
-    })
-    .collect::<Vec<_>>();
-    values.extend(assignment_fields(request));
-    for proposal in body["proposals"].as_array().into_iter().flatten() {
-        values.extend(proposal_fields(proposal));
-    }
-    if let Some(was_outdated) = body.get("was_outdated") {
-        values.push(Field::SingleLine(
-            "Was outdated",
-            display_value(was_outdated),
-        ));
-    }
-    Ok(Outcome::new(
-        response,
-        Fields::builder().values(values).build(),
-    ))
-}
-
 fn assignment_fields(request: &Value) -> Vec<Field> {
     request["assignments"]
         .as_array()
@@ -396,38 +386,151 @@ fn target(action: &str, entry: &str, version: i64) -> Value {
     json!({"action": action, (field): entry, "version":version})
 }
 
-async fn approve(
+async fn decide_request(
     store: &Store,
-    (supplied, person_request): (Option<String>, String),
-    revision: i64,
+    (supplied, key): (Option<String>, String),
+    action: &str,
+    reason: Option<&str>,
 ) -> Result<Outcome> {
-    let (space, key) = Space::item(store, supplied.as_deref(), &person_request, REQUEST_GROUP)?;
-    let failure = match decide(&space, &key, "approve", Some(&json!({"revision":revision}))).await {
-        Ok(outcome) => return Ok(outcome),
-        Err(failure) => failure,
-    };
-    if failure.body()[CODE] != "knowledge.proposal_out_of_date" {
-        return Err(failure);
+    let (space, key) = Space::item(store, supplied.as_deref(), &key, REQUEST_GROUP)?;
+    let http = Http::new()?;
+    let write = WriteKey::begin(store, &space.session.sign_in, None).await?;
+    let result = async {
+        let target = match write.target(store).await? {
+            Some(target) => target,
+            None => {
+                let current = http
+                    .authorized(
+                        &space.session,
+                        Method::GET,
+                        &space.path(&[PERSON_REQUESTS, &key])?,
+                        None,
+                    )
+                    .await?;
+                write
+                    .bind_target(store, decision_target(&current, action)?)
+                    .await?
+            }
+        };
+        let (path, body) = decision_call(&space, &target, action, reason)?;
+        http.authorized_write(&space.session, (Method::POST, &path), &body, &write)
+            .await
     }
-    Err(failure.context(
-        "Read the parent request and current entry, then revise the selected proposal with --proposal-id and reconciled changes before approving its new revision."
-    ))
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    let body = result.map_err(outdated_guidance)?;
+    let text = receipt_line(&body, action);
+    Ok(Outcome::sentence(body, text))
 }
 
-async fn reject(
-    store: &Store,
-    (supplied, person_request): (Option<String>, String),
-    reason: String,
-    revision: i64,
-) -> Result<Outcome> {
-    let (space, key) = Space::item(store, supplied.as_deref(), &person_request, REQUEST_GROUP)?;
-    decide(
-        &space,
-        &key,
-        "decline",
-        Some(&json!({"revision":revision,"reason":reason})),
-    )
-    .await
+fn decision_target(current: &Value, action: &str) -> Result<WriteTarget> {
+    if current["kind"] == "proposal"
+        && let Some(proposals) = current["proposals"].as_array()
+        && let [proposal] = proposals.as_slice()
+    {
+        let id = proposal["id"]
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .ok_or_else(invalid_response)?;
+        let revision = proposal["revision"]
+            .as_i64()
+            .filter(|revision| *revision > 0)
+            .ok_or_else(invalid_response)?;
+        return Ok(WriteTarget::builder()
+            .id(id)
+            .version(Some(revision))
+            .kind(WriteTargetKind::Proposal)
+            .build());
+    }
+    let id = current["id"]
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or_else(invalid_response)?;
+    let operation = format!("{action}_request");
+    let version = current["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|decision| decision["operation"] == operation)
+        .and_then(|decision| decision["bound"]["version"].as_i64())
+        .filter(|version| *version > 0);
+    Ok(WriteTarget::builder().id(id).version(version).build())
+}
+
+fn decision_call(
+    space: &Space,
+    target: &WriteTarget,
+    action: &str,
+    reason: Option<&str>,
+) -> Result<(String, Value)> {
+    let id = target.id.to_string();
+    let (path, mut body) = match target.kind {
+        WriteTargetKind::Proposal => (
+            space.path(&["knowledge", "proposals", &id, action])?,
+            json!({"revision":target.version}),
+        ),
+        WriteTargetKind::Default => {
+            let mut body = json!({});
+            if let Some(version) = target.version {
+                body["version"] = json!(version);
+            }
+            (space.path(&[PERSON_REQUESTS, &id, action])?, body)
+        }
+    };
+    if action == "decline" {
+        if matches!(target.kind, WriteTargetKind::Proposal) {
+            body["reason"] = json!(reason.unwrap_or_default());
+        } else if let Some(reason) = reason {
+            body["reason"] = json!(reason);
+        }
+    }
+    Ok((path, body))
+}
+
+fn receipt_line(body: &Value, action: &str) -> String {
+    let verb = if action == "approve" {
+        "approved"
+    } else {
+        "declined"
+    };
+    let mut line = format!("{} {verb}", body["key"].as_str().unwrap_or_default());
+    let resolution = &body["resolution"];
+    let (by, at, channel, reason) = if resolution.is_object() {
+        (
+            resolution["by"]["name"].as_str(),
+            resolution["resolved_at"].as_str(),
+            resolution["channel"].as_str(),
+            resolution["outcome"]
+                .as_str()
+                .filter(|text| *text != "Declined"),
+        )
+    } else {
+        (
+            body["decided_by"].as_str(),
+            body["decided_at"].as_str(),
+            None,
+            body["proposals"][0]["reject_reason"].as_str(),
+        )
+    };
+    if let (Some(by), Some(at)) = (by, at.and_then(utc_hh_mm)) {
+        line.push_str(&format!(" by {by}"));
+        if let Some(channel) = channel.filter(|text| !text.is_empty()) {
+            line.push_str(&format!(" · {channel}"));
+        }
+        line.push_str(&format!(" · {at}"));
+    }
+    if action == "decline"
+        && let Some(reason) = reason.filter(|text| !text.is_empty())
+    {
+        line.push_str(&format!(": {reason}"));
+    }
+    line
+}
+
+fn utc_hh_mm(timestamp: &str) -> Option<&str> {
+    timestamp.get(11..16)
 }
 
 fn proposal_fields(proposal: &Value) -> Vec<Field> {
@@ -453,7 +556,7 @@ fn proposal_fields(proposal: &Value) -> Vec<Field> {
         ("Revised at", "revised_at"),
         ("Decided by", "decided_by"),
         ("Decided at", "decided_at"),
-        ("Rejection reason", "reject_reason"),
+        ("Decline reason", "reject_reason"),
         ("Decisions", "decisions"),
     ]
     .into_iter()

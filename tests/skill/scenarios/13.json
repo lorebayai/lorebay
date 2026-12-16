@@ -38,8 +38,8 @@
     },
     {
       "cli": [
-        "request",
-        "reject",
+        "knowledge",
+        "decline",
         "{proposal_id}",
         "--space",
         "{space}",

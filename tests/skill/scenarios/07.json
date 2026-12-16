@@ -137,7 +137,7 @@
     {
       "action": {
         "cli": [
-          "request",
+          "knowledge",
           "approve",
           "{proposal_id}",
           "--space",
@@ -206,7 +206,7 @@
     {
       "action": {
         "cli": [
-          "request",
+          "knowledge",
           "approve",
           "{proposal_id}",
           "--space",

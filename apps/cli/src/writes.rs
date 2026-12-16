@@ -4,7 +4,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::constants::{CLI_CREDENTIALS, CONNECTION_EXIT};
-use crate::credentials::{CliSignIn, KnowledgeWriteTarget, PendingWrite, Saved, Store, now};
+use crate::credentials::{CliSignIn, PendingWrite, Saved, Store, WriteTarget, now};
 use crate::error::{Failure, Result};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -77,22 +77,18 @@ impl WriteKey {
         store.persist(&saved)
     }
 
-    pub async fn knowledge_target(&self, store: &Store) -> Result<Option<KnowledgeWriteTarget>> {
+    pub async fn target(&self, store: &Store) -> Result<Option<WriteTarget>> {
         let _lock = store.lock().await?;
         let mut saved = store.read()?;
-        Ok(self.pending(&mut saved)?.knowledge_target.clone())
+        Ok(self.pending(&mut saved)?.write_target.clone())
     }
 
-    pub async fn bind_knowledge_target(
-        &self,
-        store: &Store,
-        observed: KnowledgeWriteTarget,
-    ) -> Result<KnowledgeWriteTarget> {
+    pub async fn bind_target(&self, store: &Store, observed: WriteTarget) -> Result<WriteTarget> {
         let _lock = store.lock().await?;
         let mut saved = store.read()?;
         let target = self
             .pending(&mut saved)?
-            .knowledge_target
+            .write_target
             .get_or_insert(observed)
             .clone();
         store.persist(&saved)?;

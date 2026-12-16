@@ -169,7 +169,7 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: PersonCommand,
     },
-    /// Submit, read and decide Knowledge requests.
+    /// Read, submit and decide requests.
     #[command(name = "request")]
     PersonRequest {
         #[command(subcommand)]
@@ -191,6 +191,26 @@ pub(crate) enum Command {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum KnowledgeCommand {
+    /// Approve a Knowledge proposal and apply its change.
+    Approve {
+        #[arg(long, help = "Space containing the proposal")]
+        space: Option<String>,
+        #[arg(value_name = "PROPOSAL", help = "Proposal UUID")]
+        proposal: String,
+        #[arg(long, help = "Proposal revision you read")]
+        revision: i64,
+    },
+    /// Decline a Knowledge proposal.
+    Decline {
+        #[arg(long, help = "Space containing the proposal")]
+        space: Option<String>,
+        #[arg(value_name = "PROPOSAL", help = "Proposal UUID")]
+        proposal: String,
+        #[arg(long, help = "One-line reason for declining the proposal")]
+        reason: String,
+        #[arg(long, help = "Proposal revision you read")]
+        revision: i64,
+    },
     /// Change an entry's name, summary or content.
     #[command(group(ArgGroup::new("changes").required(true).multiple(true)
         .args(["name", "summary", "content", "content_file"])))]
@@ -349,14 +369,12 @@ pub(crate) enum AddedRole {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum PersonRequestCommand {
-    /// Approve a request and apply its Knowledge change.
+    /// Approve an Approval or single Knowledge proposal request by its key or ID.
     Approve {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
-        #[arg(value_name = "PROPOSAL", help = "Proposal UUID")]
+        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
         person_request: String,
-        #[arg(long, help = "Proposal revision you read")]
-        revision: i64,
     },
     /// Propose changes to an entry's name, summary or content.
     #[command(group(ArgGroup::new("changes").required(true).multiple(true)
@@ -386,6 +404,18 @@ pub(crate) enum PersonRequestCommand {
         #[command(flatten)]
         content: ContentOptions,
     },
+    /// Decline an Approval or single Knowledge proposal request by its key or ID.
+    Decline {
+        #[arg(long, help = "Space containing the request")]
+        space: Option<String>,
+        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
+        person_request: String,
+        #[arg(
+            long,
+            help = "Reason for declining the request (optional for Approvals)"
+        )]
+        reason: Option<String>,
+    },
     /// Propose deletion without confirmation; approval deletes the entry.
     Delete {
         #[arg(long, help = "Space containing the entry")]
@@ -405,17 +435,6 @@ pub(crate) enum PersonRequestCommand {
         keyword: Option<String>,
         #[command(flatten)]
         page: Page,
-    },
-    /// Reject a Knowledge proposal.
-    Reject {
-        #[arg(long, help = "Space containing the request")]
-        space: Option<String>,
-        #[arg(value_name = "PROPOSAL", help = "Proposal UUID")]
-        person_request: String,
-        #[arg(long, help = "One-line reason for rejecting the proposal")]
-        reason: String,
-        #[arg(long, help = "Proposal revision you read")]
-        revision: i64,
     },
     /// Revise your own pending request, keeping its key.
     Revise {

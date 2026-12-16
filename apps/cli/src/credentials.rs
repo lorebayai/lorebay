@@ -60,11 +60,24 @@ pub(crate) struct Saved {
     pub sign_ins: Vec<CliSignIn>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WriteTargetKind {
+    #[default]
+    Default,
+    Proposal,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct KnowledgeWriteTarget {
+pub(crate) struct WriteTarget {
     pub id: Uuid,
-    pub version: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub version: Option<i64>,
+    #[serde(default, skip_serializing_if = "is_default_target_kind")]
+    #[builder(default = WriteTargetKind::Default)]
+    pub kind: WriteTargetKind,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
@@ -74,9 +87,13 @@ pub(crate) struct PendingWrite {
     pub input_digest: Option<String>,
     pub key: Uuid,
     pub created_at: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        alias = "knowledge_target",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[builder(default = None)]
-    pub knowledge_target: Option<KnowledgeWriteTarget>,
+    pub write_target: Option<WriteTarget>,
 }
 
 impl Store {
@@ -274,3 +291,7 @@ const PRIVATE_MODE: u32 = 0o600;
 const DIRECTORY_MODE: u32 = 0o700;
 const LOCK_WAIT: Duration = Duration::from_secs(15);
 const LOCK_POLL: Duration = Duration::from_millis(25);
+
+fn is_default_target_kind(kind: &WriteTargetKind) -> bool {
+    matches!(kind, WriteTargetKind::Default)
+}
