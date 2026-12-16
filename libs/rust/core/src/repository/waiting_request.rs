@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use chrono::serde::ts_milliseconds;
 use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Expr, ExprTrait, JoinType, Query, SimpleExpr};
+use sea_orm::sea_query::{Expr, ExprTrait, JoinType, NullOrdering, Order, Query, SimpleExpr};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, RelationTrait, Select,
@@ -44,6 +44,8 @@ pub(crate) enum WaitingAccess {
 pub(crate) struct WaitingAfter {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocking: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     pub space: String,
@@ -203,11 +205,15 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     }
 
     pub async fn agent_counts(&self) -> Result<HashMap<(Uuid, Uuid), i64>, DbErr> {
+        self.agent_counts_in(&WaitingSelection::default()).await
+    }
+
+    pub async fn agent_counts_in(
+        &self,
+        selection: &WaitingSelection<'_>,
+    ) -> Result<HashMap<(Uuid, Uuid), i64>, DbErr> {
         Ok(self
-            .accessible()
-            .filter(Column::Status.eq("pending"))
-            .filter(Column::Id.not_in_subquery(expired_holds(self.now)))
-            .filter(self.waiting())
+            .pending(selection, WaitingRequestView::Waiting)
             .filter(Column::RequesterAgentId.is_not_null())
             .select_only()
             .column(Column::RequestedBy)
@@ -272,19 +278,30 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .expr_as(blocking_request(), "blocking")
             .column(Column::Kind)
             .column(space_slug::Column::Slug)
+            .column(Column::IfNoAnswerAt)
             .column(Column::CreatedAt)
             .column(Column::Id)
-            .into_tuple::<(bool, String, String, DateTimeWithTimeZone, Uuid)>()
+            .into_tuple::<(
+                bool,
+                String,
+                String,
+                Option<DateTimeWithTimeZone>,
+                DateTimeWithTimeZone,
+                Uuid,
+            )>()
             .one(self.connection)
             .await
             .map(|row| {
-                row.map(|(blocking, kind, space, created_at, id)| WaitingAfter {
-                    blocking: Some(blocking),
-                    kind: Some(kind),
-                    space,
-                    created_at: created_at.with_timezone(&Utc),
-                    id,
-                })
+                row.map(
+                    |(blocking, kind, space, due, created_at, id)| WaitingAfter {
+                        blocking: Some(blocking),
+                        due: due.map(|at| at.with_timezone(&Utc)),
+                        kind: Some(kind),
+                        space,
+                        created_at: created_at.with_timezone(&Utc),
+                        id,
+                    },
+                )
             })
     }
 
@@ -301,9 +318,9 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         }
         query = match ordering.1 {
             WaitingRequestOrder::Space => query.order_by_asc(space_slug::Column::Slug),
-            WaitingRequestOrder::Due if self.access == WaitingAccess::EligibleSponsor => {
-                query.order_by_desc(blocking_request())
-            }
+            WaitingRequestOrder::Due if self.access == WaitingAccess::EligibleSponsor => query
+                .order_by_desc(blocking_request())
+                .order_by_with_nulls(Column::IfNoAnswerAt, Order::Asc, NullOrdering::Last),
             WaitingRequestOrder::Kind if self.access == WaitingAccess::EligibleSponsor => {
                 query.order_by_asc(Column::Kind)
             }
@@ -323,7 +340,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         after: &WaitingAfter,
     ) -> Result<Condition, DbErr> {
         let time = after.created_at;
-        let position = Condition::any().add(Column::CreatedAt.gt(time)).add(
+        let mut position = Condition::any().add(Column::CreatedAt.gt(time)).add(
             Condition::all()
                 .add(Column::CreatedAt.eq(time))
                 .add(Column::Id.gt(after.id)),
@@ -334,6 +351,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                 space_slug::Column::Slug.eq(&after.space),
             ),
             WaitingRequestOrder::Due if self.access == WaitingAccess::EligibleSponsor => {
+                position = due_position(after, position);
                 let blocking = after
                     .blocking
                     .ok_or_else(|| DbErr::Type("Missing waiting blocking position".into()))?;
@@ -407,4 +425,20 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
 
 fn blocking_request() -> SimpleExpr {
     Column::Blocking.eq(true).or(Column::Kind.eq("agent_join"))
+}
+
+fn due_position(after: &WaitingAfter, position: Condition) -> Condition {
+    match after.due {
+        Some(due) => Condition::any()
+            .add(Column::IfNoAnswerAt.gt(due))
+            .add(Column::IfNoAnswerAt.is_null())
+            .add(
+                Condition::all()
+                    .add(Column::IfNoAnswerAt.eq(due))
+                    .add(position),
+            ),
+        None => Condition::all()
+            .add(Column::IfNoAnswerAt.is_null())
+            .add(position),
+    }
 }

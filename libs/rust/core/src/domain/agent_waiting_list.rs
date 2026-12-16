@@ -10,13 +10,14 @@ use super::agent_waiting::{
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::space_access::check_active_person;
+use crate::entity::space_person_request;
 use crate::repository::{
     SpaceReach, WaitingAccess, WaitingAfter, WaitingRequestRepository, WaitingSelection,
 };
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, OperationHandle, PageOptions,
     PersonRequestError, PersonRequestListItem, RequestAudience, ServerWordPlace, WaitingRequest,
-    WaitingRequestFilters, WaitingRequestView,
+    WaitingRequestFilters, WaitingRequestOrder, WaitingRequestView,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -56,6 +57,7 @@ pub async fn list_agent_waiting_requests(
                 .request_audience(handle.transaction(), caller)
                 .await
                 .map_err(audience_refusal)?;
+            validate_audience_filters(audience, &filters)?;
             agent_page(
                 state,
                 handle,
@@ -138,13 +140,7 @@ async fn agent_page(
         .await?;
     let more = rows.len() as u64 > read.options.page_size;
     rows.truncate(read.options.page_size as usize);
-    let sponsor = Caller {
-        agent: None,
-        agent_sign_in_id: None,
-        ..caller.clone()
-    };
-    let projection = (RequestProjectionMode::Summary, now);
-    let summaries = project_requests_at(handle, &sponsor, &rows, projection).await?;
+    let summaries = agent_summaries(handle, caller, &repository, &rows, &allowed).await?;
     let next_cursor = rows
         .last()
         .filter(|_| more)
@@ -162,6 +158,42 @@ async fn agent_page(
         read.audience,
     )
     .await
+}
+
+async fn agent_summaries(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    repository: &WaitingRequestRepository<'_, DatabaseTransaction>,
+    rows: &[space_person_request::Model],
+    allowed: &[Uuid],
+) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let counts = repository
+        .agent_counts_in(&WaitingSelection {
+            reach: Some(SpaceReach::Inside(allowed)),
+            ..Default::default()
+        })
+        .await?;
+    let sponsor = Caller {
+        agent: None,
+        agent_sign_in_id: None,
+        ..caller.clone()
+    };
+    let projection = (RequestProjectionMode::AgentSummary, repository.now);
+    let mut items = project_requests_at(handle, &sponsor, rows, projection).await?;
+    for (item, row) in items.iter_mut().zip(rows) {
+        item.agent_open_count = row
+            .requester_agent_id
+            .filter(|_| {
+                row.waits_on
+                    .is_some_and(|id| id.to_string() == caller.person_id())
+            })
+            .and_then(|agent| counts.get(&(row.requested_by, agent)).copied())
+            .filter(|count| *count > 5);
+    }
+    Ok(items)
 }
 
 async fn waiting_counts(
@@ -210,8 +242,7 @@ async fn agent_answer(
     let items = summary
         .items
         .into_iter()
-        .map(|mut item| {
-            item.hold = None;
+        .map(|item| {
             let (item, line) =
                 worded_request(item, &words, audience == RequestAudience::SharedChannel);
             lines.push(line);
@@ -244,6 +275,31 @@ async fn agent_answer(
         next_cursor: summary.next_cursor,
         elsewhere: summary.counts.elsewhere,
     })
+}
+
+fn validate_audience_filters(
+    audience: RequestAudience,
+    filters: &WaitingRequestFilters,
+) -> Result<(), PersonRequestError> {
+    if audience != RequestAudience::SharedChannel {
+        return Ok(());
+    }
+    let field = if filters.kind.is_some() {
+        Some("kind")
+    } else if filters.agent.is_some() {
+        Some("agent")
+    } else if filters.order == WaitingRequestOrder::Kind {
+        Some("order")
+    } else {
+        None
+    };
+    match field {
+        Some(field) => Err(PersonRequestError::Validation {
+            field,
+            detail: "Shared-channel sign-ins cannot select concealed request details.".into(),
+        }),
+        None => Ok(()),
+    }
 }
 
 fn audience_refusal(error: anyhow::Error) -> PersonRequestError {

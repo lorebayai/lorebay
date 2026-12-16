@@ -37,7 +37,10 @@ next_cursor, elsewhere}`: details require the sponsor's active non-Viewer
 membership, the agent's active membership and space policy permission.
 Outside requests appear only as an unfiltered count. Shared-channel sign-ins
 receive generic text and links without request summaries; continuations carry
-no request kind or time. Direct summaries describe the sponsor's allowed choices.
+no request kind or time. Shared-channel sign-ins cannot filter by kind or asker,
+or order by kind. Direct summaries describe the sponsor's allowed choices;
+asker counts cover only the agent's allowed spaces. Default order puts Blocking
+requests first, then soonest due, then oldest.
 The text separately
 counts requests the sponsor can also decide; `view=also_decide` remains person-only.
 `requests/{request}` reads by UUID or unambiguous R-key.

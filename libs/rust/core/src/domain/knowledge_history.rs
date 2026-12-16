@@ -46,13 +46,13 @@ pub async fn list_knowledge_versions(
             CallTarget::Space(space),
             async |handle| {
                 let space = history_space(handle, caller, space).await?;
+                let audience = history_audience(state, handle, caller).await?;
                 let entry = history_entry(handle, caller, &space, &target).await?;
                 let binding = cursor_binding(
                     format!("knowledge-versions:{}", sha256_hex(&entry.id.to_string())),
                     1,
                     caller,
                 );
-                let audience = history_audience(state, handle, caller).await?;
                 let before = cursor_number(&options, &binding)?;
                 let mut rows = KnowledgeVersionRepository::builder()
                     .connection(handle.transaction())

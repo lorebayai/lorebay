@@ -267,6 +267,7 @@ fn waiting_cursor(
     items.last().zip(rows.last()).map(|(item, row)| {
         let position = serde_json::to_string(&WaitingAfter {
             blocking: None,
+            due: None,
             kind: None,
             space: item.space.slug.clone(),
             created_at: row.created_at.with_timezone(&Utc),

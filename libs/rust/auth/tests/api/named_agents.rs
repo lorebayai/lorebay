@@ -16,11 +16,11 @@ use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy,
-    ChangeConsumer, Event, NewSpace, PageOptions, PersonDetails, SpaceJoinPrompt, SpaceRole,
-    WaitingRequestFilters, WriteOperation, change_person, create_space_as_owner,
-    get_space_join_prompt, list_agent_waiting_requests, list_waiting_requests,
-    read_person_request_by_id, read_space,
-    remove_person, rotate_space_join_code,
+    ChangeConsumer, Event, KnowledgeTarget, NewKnowledgeEntry, NewSpace, PageOptions,
+    PersonDetails, SpaceJoinPrompt, SpaceRole, WaitingRequestFilters, WriteOperation,
+    change_person, create_knowledge_entry, create_space_as_owner, get_space_join_prompt,
+    list_agent_waiting_requests, list_knowledge_versions, list_waiting_requests,
+    read_person_request_by_id, read_space, remove_person, rotate_space_join_code,
 };
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_types::Secret;
@@ -1552,10 +1552,38 @@ async fn assert_waiting_after_rejoin(
         WaitingRequestFilters::default(),
     )
     .await?;
+    assert_retained_history(auth, retained, &live, person, target.0).await?;
     join(auth, first, target, name, StatusCode::CONFLICT).await?;
     let waiting = join(auth, first, target, name, StatusCode::ACCEPTED).await?;
     confirm(auth, browser, &waiting, "connect").await?;
     disconnect_sign_in_ok(auth, person, &token_sid(&fresh)?.to_string()).await?;
+    Ok(())
+}
+
+async fn assert_retained_history(
+    auth: &lorebay_auth::AuthState,
+    retained: &Caller,
+    live: &Caller,
+    person: &str,
+    space: &str,
+) -> Result<()> {
+    let owner = token_caller(auth, person, "org-a").await?;
+    let input = NewKnowledgeEntry::new("Live".into(), None, "Summary".into(), "Body".into())?;
+    let entry = auth
+        .library
+        .run_write(async |write| create_knowledge_entry(write, &owner, space, input).await)
+        .await?;
+    let options = PageOptions::new(None, None)?;
+    let read = async |caller: &Caller, reference: &str| {
+        let target = KnowledgeTarget::from_reference(reference.into())?;
+        list_knowledge_versions(&auth.library, caller, space, target, options.clone()).await
+    };
+    assert_eq!(read(live, &entry.entry.id).await?.items.len(), 1);
+    for reference in [entry.entry.id.as_str(), "Missing-history"] {
+        let result = read(retained, reference).await;
+        let refused = result.err().context("history refusal")?;
+        assert_eq!(refused.code(), "agent.disconnected");
+    }
     Ok(())
 }
 

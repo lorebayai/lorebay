@@ -1,4 +1,3 @@
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use jiff::{Timestamp, tz::TimeZone};
 use sea_orm::{
@@ -14,7 +13,7 @@ use crate::helpers::join_agent_in_space;
 use crate::helpers::{
     REDIRECT_URI, Server, TEST_PASSWORD, assert_problem, authorize_for, authorize_for_client_with,
     create_space, exchange_client_with, list_page, list_response, login, namespace_path,
-    namespace_space_path, request, two_people,
+    namespace_space_path, request, two_people, walk,
 };
 use crate::tasks::helpers::{create as create_task, space_member};
 
@@ -122,6 +121,7 @@ async fn assert_agent_waiting(server: &Server, alice: &Value, alice_agent: &Valu
     assert_waiting_privacy(server, alice_agent, &tern, (&hidden, &all)).await;
     assert_shared_waiting_pages(server, alice).await;
     assert_waiting_kind_order(server, alice, alice_agent).await;
+    assert_scoped_agent_counts(server, alice, alice_agent, &tern).await;
     assert_eq!(waiting["elsewhere"], 1);
     assert!(
         waiting["text"]
@@ -249,12 +249,6 @@ async fn assert_shared_waiting_pages(server: &Server, person: &Value) {
     let bot = authorize_for_client_with(server, &client, person, REDIRECT_URI, Some(true)).await;
     let generic = list_page(server, &bot.tokens, &path, &[("limit", "1")]).await;
     let cursor = generic["next_cursor"].as_str().unwrap();
-    let decoded = URL_SAFE_NO_PAD.decode(cursor).unwrap();
-    let parts: Vec<_> = decoded.split(|byte| *byte == b'\n').collect();
-    assert_eq!(parts.len(), 4);
-    let id = generic["items"][0]["request_id"].as_str().unwrap();
-    assert_eq!(parts[2], id.as_bytes());
-    assert_eq!(parts[3], b"i0");
     let next = list_page(
         server,
         &bot.tokens,
@@ -268,10 +262,30 @@ async fn assert_shared_waiting_pages(server: &Server, person: &Value) {
     );
     for generic in [&generic, &next] {
         assert_eq!(generic["items"].as_array().unwrap().len(), 1);
-        assert!(generic["items"][0].get("request").is_none());
-        let text = generic["text"].as_str().unwrap();
-        assert!(text.contains("A request is waiting · open in Lorebay:"));
-        assert!(!text.contains("Agent-own-first"));
+        let item = &generic["items"][0];
+        assert_eq!(item.as_object().unwrap().len(), 2);
+        assert!(item.get("request").is_none());
+        let line = format!(
+            "A request is waiting · open in Lorebay: {}",
+            item["address"].as_str().unwrap()
+        );
+        assert_eq!(
+            generic["text"].as_str().unwrap().lines().nth(1),
+            Some(line.as_str())
+        );
+    }
+    for (field, value) in [
+        ("kind", "approval"),
+        ("agent", "00000000-0000-0000-0000-000000000000"),
+        ("order", "kind"),
+    ] {
+        let problem = assert_problem(
+            list_response(&path, server, &bot.tokens, &[(field, value)]).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], field);
     }
 }
 
@@ -375,6 +389,68 @@ async fn assert_action_waiting(server: &Server, person: &Value, agent: &Value) {
             .windows(2)
             .all(|pair| pair[0]["request"]["kind"].as_str() <= pair[1]["request"]["kind"].as_str())
     );
+    assert_due_pages(server, agent, &to, &task).await;
+}
+
+async fn assert_due_pages(server: &Server, agent: &Value, to: &str, task: &Value) {
+    let mut ids = Vec::new();
+    for by in ["2030-01-03T00:00:00.000Z", "2030-01-02T00:00:00.000Z"] {
+        let asked = super::actions::ask_words(
+            server,
+            agent,
+            "ask",
+            json!({"to":to,"question":"Due request", "task_id":task["task_id"],"wait":true,
+                "if_no_answer":{"text":"Keep paused","by":by}}),
+        )
+        .await;
+        ids.push(asked["id"].clone());
+    }
+    let items = walk(
+        server,
+        agent,
+        &format!("{}?kind=question", namespace_path("/requests")),
+        "1",
+        3,
+    )
+    .await;
+    assert_eq!(
+        [&items[0]["request_id"], &items[1]["request_id"]],
+        [&ids[1], &ids[0]]
+    );
+    assert_eq!(items[2]["request"]["words"]["question"], "Private route");
+}
+
+async fn assert_scoped_agent_counts(
+    server: &Server,
+    person: &Value,
+    reader: &Value,
+    asker: &Value,
+) {
+    let to = super::actions::person_id(server, person, "alice").await;
+    let path = namespace_path("/requests");
+    for number in 1..=6 {
+        let asked = super::actions::ask_words(
+            server,
+            asker,
+            "ask",
+            json!({"to":to,"question":format!("Visible count {number}")}),
+        )
+        .await;
+        if number < 5 {
+            continue;
+        }
+        let filter = [("agent", asked["requester_agent_id"].as_str().unwrap())];
+        let page = list_page(server, reader, &path, &filter).await;
+        assert_eq!(page["items"].as_array().unwrap().len(), number);
+        for item in page["items"].as_array().unwrap() {
+            assert_eq!(
+                item["request"]["agent_open_count"],
+                if number == 6 { json!(6) } else { Value::Null }
+            );
+        }
+        let human = list_page(server, person, &path, &filter).await;
+        assert_eq!(human["items"][0]["agent_open_count"], number + 1);
+    }
 }
 
 async fn assert_waiting_filters(server: &Server, alice: &Value, bob: &Value, cursor: &str) {

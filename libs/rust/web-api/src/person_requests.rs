@@ -1267,7 +1267,7 @@ pub(crate) async fn decline<S: WebApiState>(
     get,
     path = "/v1/namespaces/{namespace}/requests",
     operation_id = "list_waiting_requests",
-    description = "People read their waiting or also_decide view. Agents read only waiting: admitted, policy-allowed spaces provide request summaries and canonical addresses; other spaces provide one unfiltered aggregate count. Shared-channel sign-ins receive generic request text and addresses without summaries. Text includes a separate also-decide count; cursors page items.",
+    description = "People read their waiting or also_decide view. Agents read only waiting: admitted, policy-allowed spaces provide request summaries and canonical addresses; other spaces provide one unfiltered aggregate count. Shared-channel sign-ins receive generic request text and addresses without summaries; kind and agent filters and kind ordering are refused. Default agent order is Blocking first, then soonest due, then oldest. Text includes a separate also-decide count; cursors page items.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         PageQuery,

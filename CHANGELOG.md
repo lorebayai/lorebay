@@ -36,8 +36,10 @@ that depends on a crate under `libs/rust/` can observe.
 - Agents list live, decided Knowledge history and namespace waiting requests.
   Waiting details require an eligible sponsor, active agent membership and
   space policy permission; outside requests appear only as an unfiltered
-  count. Shared-channel sign-ins receive generic request text and links.
-  Historical content and the separate also-decide view remain person-only.
+  count. Asker counts cover only allowed spaces. Default agent order puts
+  Blocking requests first, then soonest due, then oldest. Shared-channel sign-ins
+  receive generic request text and links, refusing kind/asker filters and kind
+  ordering. Historical content and the separate also-decide view remain person-only.
 - **Breaking (Library):** `list_knowledge_versions` accepts agents for live,
   decided entries. `list_agent_waiting_requests` returns the agent waiting
   view, and `CallerResolver::request_audience_in_transaction` lets Hosts read
