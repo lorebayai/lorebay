@@ -1,14 +1,48 @@
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
-    AgentFileCompleted, CallTarget, Caller, FileAt, FileStreams, LibraryState, StartedAgentFile,
-    StorePart, StoreReport, TargetKind, WriteOperation, complete_agent_file,
-    prepare_agent_file_report, put_agent_file_part, read_started_agent_file, report_agent_file,
-    start_agent_file_store,
+    AgentFileCompleted, CallTarget, Caller, FileAt, FileStreams, LibraryState, SpaceFileFilters,
+    StartedAgentFile, StorePart, StoreReport, TargetKind, WriteOperation, complete_agent_file,
+    list_space_files, list_task_files, prepare_agent_file_report, put_agent_file_part,
+    read_agent_file, read_started_agent_file, report_agent_file, start_agent_file_store,
 };
 use serde_json::Value;
 
-use super::{Arguments, ToolError, target, value};
+use super::{Arguments, ToolError, page_response, target, value};
 use crate::idempotency::{Written, find_repeat, first_id, record_id, recorded, write_once};
+
+pub(super) async fn list(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let space = arguments.id("space_id")?;
+    let options = arguments.page()?;
+    if let Some(task_id) = arguments.list_files_task_id() {
+        page_response(list_task_files(state, caller, &space, &task_id, options).await?)
+    } else {
+        page_response(
+            list_space_files(state, caller, &space, options, SpaceFileFilters::default()).await?,
+        )
+    }
+}
+
+pub(super) async fn read(
+    state: &LibraryState,
+    streams: &FileStreams,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    value(
+        read_agent_file(
+            state,
+            streams,
+            caller,
+            &arguments.id("file_id")?,
+            arguments.file_version(),
+        )
+        .await?,
+    )
+}
 
 pub(super) async fn upload(
     state: &LibraryState,

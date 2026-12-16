@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -16,7 +17,7 @@ use crate::domain::stored::{valid_wire_time, wire_time};
 use crate::entity::{space_agent_file, space_task};
 use crate::operation::OperationAccess;
 use crate::repository::{
-    AgentFileRepository, SpaceFileAfter, SpaceFileListRequest, TaskRepository,
+    AgentFileRepository, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter, TaskRepository,
 };
 use crate::{
     AgentFile, AgentFileError, CallTarget, Caller, LibraryState, OperationHandle, Page,
@@ -56,6 +57,7 @@ pub struct SpaceFileSummary {
     pub name: String,
     pub title: String,
     pub kind: String,
+    pub version: u64,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -130,6 +132,41 @@ pub async fn list_space_files(
         .await
 }
 
+pub async fn list_task_files(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    task_id: &str,
+    options: PageOptions,
+) -> Result<Page<SpaceFileSummary>, AgentFileError> {
+    options.validate()?;
+    let scope =
+        serde_json::to_string(&(&caller.tenant_id, space, task_id)).map_err(anyhow::Error::from)?;
+    let binding = cursor_binding(format!("task-files:{}", sha256_hex(&scope)), 1, caller);
+    let after = task_file_after(&binding, options.cursor.as_deref())?;
+    state
+        .run_read(
+            caller,
+            "list_files",
+            CallTarget::Space(space),
+            async |handle| {
+                list_task_file_page(
+                    handle,
+                    caller,
+                    space,
+                    task_id,
+                    TaskFileRead {
+                        options: &options,
+                        after,
+                        binding: &binding,
+                    },
+                )
+                .await
+            },
+        )
+        .await
+}
+
 pub async fn read_space_file(
     state: &LibraryState,
     caller: &Caller,
@@ -149,28 +186,32 @@ pub async fn read_space_file(
                     ItemRef::parse(KeyKind::File, file),
                 )
                 .await?;
-                let identity =
-                    space_identity(handle.transaction(), &file.space_id.to_string()).await?;
-                let task = TaskRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .by_id(&file.task_id.to_string())
-                    .await?
-                    .ok_or(AgentFileError::NotFound)?;
-                Ok(AgentFileDetail {
-                    file: file_summary(
-                        file,
-                        &task,
-                        &agent_names(handle.transaction(), &[task.space_id]).await?,
-                    )?,
-                    space: identity,
-                    task: Some(task.into()),
-                    attached_to: None,
-                })
+                file_detail(handle.transaction(), file).await
             },
         )
         .await
 }
+
+pub(super) async fn file_detail(
+    tx: &DatabaseTransaction,
+    file: space_agent_file::Model,
+) -> Result<AgentFileDetail, AgentFileError> {
+    let identity = space_identity(tx, &file.space_id.to_string()).await?;
+    let task = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(&file.task_id.to_string())
+        .await?
+        .ok_or(AgentFileError::NotFound)?;
+    Ok(AgentFileDetail {
+        file: file_summary(file, &task, &agent_names(tx, &[task.space_id]).await?)?,
+        space: identity,
+        task: Some(task.into()),
+        attached_to: None,
+    })
+}
+
+const CURRENT_FILE_VERSION: u64 = 1;
 
 fn file_summary(
     file: space_agent_file::Model,
@@ -185,8 +226,81 @@ fn file_summary(
         ),
         title: file.file_name.clone(),
         kind: classify_file_kind(&file.file_name).to_owned(),
+        version: CURRENT_FILE_VERSION,
         file: (file.clone(), agent_name(names, file.agent_id)?).try_into()?,
     })
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct TaskFileRead<'a> {
+    options: &'a PageOptions,
+    after: Option<TaskFileAfter>,
+    binding: &'a CursorBinding,
+}
+
+fn task_file_after(
+    binding: &CursorBinding,
+    cursor: Option<&str>,
+) -> Result<Option<TaskFileAfter>, AgentFileError> {
+    let Some(position) = decode_keyset(binding, cursor, AgentFileError::InvalidCursor)? else {
+        return Ok(None);
+    };
+    let SortKey::Text(key) = position.sort_key else {
+        return Err(AgentFileError::InvalidCursor);
+    };
+    let (role, number) = key.split_once(':').ok_or(AgentFileError::InvalidCursor)?;
+    let Ok(number) = number.parse::<i64>() else {
+        return Err(AgentFileError::InvalidCursor);
+    };
+    if !matches!(role, "requested" | "supporting") || number < 1 {
+        return Err(AgentFileError::InvalidCursor);
+    }
+    Ok(Some(TaskFileAfter {
+        role: role.to_owned(),
+        number,
+    }))
+}
+
+async fn list_task_file_page(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    space: &str,
+    task_id: &str,
+    read: TaskFileRead<'_>,
+) -> Result<Page<SpaceFileSummary>, AgentFileError> {
+    let authorized = check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+    if decode_task_id(task_id).is_none() {
+        return Err(AgentFileError::NotFound);
+    }
+    let task = TaskRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_random_id(task_id)
+        .await?
+        .filter(|task| task.space_id == authorized.space.id)
+        .ok_or(AgentFileError::NotFound)?;
+    let space = authorized.space.id.to_string();
+    let mut files = AgentFileRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .completed_page_for_task(&space, task.id, read.after, read.options.page_size + 1)
+        .await?;
+    let more = files.len() > read.options.page_size as usize;
+    files.truncate(read.options.page_size as usize);
+    let next_cursor = files.last().filter(|_| more).map(|file| {
+        encode_keyset(
+            read.binding,
+            SortKey::Text(format!("{}:{}", file.role, file.number)),
+            file.id,
+        )
+    });
+    let names = agent_names(handle.transaction(), &[authorized.space.id]).await?;
+    let items = files
+        .into_iter()
+        .map(|file| file_summary(file, &task, &names))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Page { items, next_cursor })
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

@@ -277,6 +277,7 @@ impl From<AgentFileError> for ToolError {
             );
         }
         match error {
+            AgentFileError::InvalidCursor => Self::invalid_cursor(),
             AgentFileError::Text { field, error } => Self::agent_file_text(field, error),
             AgentFileError::PartChanged { received }
             | AgentFileError::StoreIncomplete { received } => Self::operation(

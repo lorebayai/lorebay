@@ -5,7 +5,9 @@ use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, Que
 use uuid::Uuid;
 
 pub(crate) use agent_approval::AgentApprovalRepository;
-pub(crate) use agent_file::{AgentFileRepository, SpaceFileAfter, SpaceFileListRequest};
+pub(crate) use agent_file::{
+    AgentFileRepository, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter,
+};
 pub(crate) use checkpoint::CheckpointRepository;
 pub(crate) use knowledge::{
     KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeRuleRow,

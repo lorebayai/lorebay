@@ -1,14 +1,21 @@
-use lorebay_types::{HiddenTextKind, hidden_chars, html_comment_length};
+use lorebay_types::{TextHiddenKind, character_hidden_runs};
 
-use crate::cut::count;
 use crate::{ExtractedRun, HiddenKind};
 
 /// The bidi controls, zero-width characters and HTML comments in `text`, as runs sorted by start, then end.
 pub(crate) fn character_runs(text: &str) -> Vec<ExtractedRun> {
-    let mut runs = class_runs(text);
-    runs.extend(comment_runs(text));
-    runs.sort_by_key(|run| (run.start, run.end));
-    runs
+    character_hidden_runs(text)
+        .into_iter()
+        .map(|run| ExtractedRun {
+            start: run.start,
+            end: run.end,
+            kind: match run.kind {
+                TextHiddenKind::BidiControl => HiddenKind::BidiControl,
+                TextHiddenKind::HtmlComment => HiddenKind::HtmlComment,
+                TextHiddenKind::ZeroWidth => HiddenKind::ZeroWidth,
+            },
+        })
+        .collect()
 }
 
 /// Adds a run of `kind` over `start..end`, extending the last run instead when it is of `kind` and ends at `start`.
@@ -21,33 +28,6 @@ pub(crate) fn push_merged(runs: &mut Vec<ExtractedRun>, start: u64, end: u64, ki
         return;
     }
     runs.push(ExtractedRun { start, end, kind });
-}
-
-const COMMENT_OPEN: &str = "<!--";
-
-fn class_runs(text: &str) -> Vec<ExtractedRun> {
-    let mut runs = Vec::new();
-    for (range, kind) in hidden_chars(text) {
-        let kind = match kind {
-            HiddenTextKind::BidiControl => HiddenKind::BidiControl,
-            HiddenTextKind::ZeroWidth => HiddenKind::ZeroWidth,
-        };
-        push_merged(&mut runs, count(range.start), count(range.end), kind);
-    }
-    runs
-}
-
-fn comment_runs(text: &str) -> Vec<ExtractedRun> {
-    let mut runs = Vec::new();
-    let mut from = 0;
-    while let Some(open) = text.get(from..).and_then(|rest| rest.find(COMMENT_OPEN)) {
-        let start = from + open;
-        let body_start = start + COMMENT_OPEN.len();
-        let end = body_start + html_comment_length(text.get(body_start..).unwrap_or_default());
-        push_merged(&mut runs, count(start), count(end), HiddenKind::HtmlComment);
-        from = end;
-    }
-    runs
 }
 
 #[cfg(test)]

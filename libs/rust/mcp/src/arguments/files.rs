@@ -3,13 +3,26 @@ use base64::prelude::BASE64_STANDARD;
 
 use lorebay_core::{
     AgentFileName, AgentFileRole, AgentFileSummary, AgentFileText, INLINE_STORE_LIMIT,
-    NewAgentFile, NewAgentFileStore,
+    NewAgentFile, NewAgentFileStore, decode_task_id,
 };
 
 use super::Arguments;
 use crate::error::ToolError;
 
 impl Arguments {
+    pub fn list_files_task_id(&self) -> Option<String> {
+        self.optional_string("task_id").map(|id| {
+            if decode_task_id(&id).is_some() {
+                id
+            } else {
+                String::new()
+            }
+        })
+    }
+
+    pub fn file_version(&self) -> Option<i64> {
+        self.optional_i64("v")
+    }
     /// The store to report and its sent size; `None` when the call starts a store.
     pub fn store_report(&self) -> Result<Option<(String, u64)>, ToolError> {
         if !self.contains("store_id") {

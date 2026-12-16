@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset};
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockBehavior, LockType};
@@ -156,12 +156,64 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     }
 
     pub async fn referenced_locations(&self, locations: Vec<String>) -> Result<Vec<String>, DbErr> {
-        Entity::find()
+        if locations.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<(String, Option<String>)> = Entity::find()
             .select_only()
             .column(Column::StorageKey)
-            .filter(Column::StorageKey.is_in(locations))
+            .column(Column::TextStorageKey)
+            .filter(
+                Condition::any()
+                    .add(Column::StorageKey.is_in(locations.iter().cloned()))
+                    .add(Column::TextStorageKey.is_in(locations.iter().cloned())),
+            )
             .filter(Column::RefusedAt.is_null())
             .into_tuple()
+            .all(self.connection)
+            .await?;
+        let wanted: HashSet<&str> = locations.iter().map(String::as_str).collect();
+        let mut matched = Vec::with_capacity(rows.len());
+        for (storage_key, text_storage_key) in rows {
+            if wanted.contains(storage_key.as_str()) {
+                matched.push(storage_key);
+            }
+            if let Some(text_key) = text_storage_key
+                && wanted.contains(text_key.as_str())
+            {
+                matched.push(text_key);
+            }
+        }
+        Ok(matched)
+    }
+
+    pub async fn completed_page_for_task(
+        &self,
+        space: &str,
+        task_id: Uuid,
+        after: Option<TaskFileAfter>,
+        limit: u64,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::SpaceId.eq(stored_id(space)))
+            .filter(Column::TaskId.eq(task_id))
+            .filter(Column::CompletedAt.is_not_null())
+            .filter(Column::RefusedAt.is_null());
+        if let Some(after) = after {
+            query = query.filter(
+                Condition::any()
+                    .add(Column::Role.gt(after.role.as_str()))
+                    .add(
+                        Condition::all()
+                            .add(Column::Role.eq(after.role.as_str()))
+                            .add(Column::Number.gt(after.number)),
+                    ),
+            );
+        }
+        query
+            .order_by_asc(Column::Role)
+            .order_by_asc(Column::Number)
+            .limit(limit)
             .all(self.connection)
             .await
     }
@@ -291,4 +343,11 @@ pub(crate) struct SpaceFileListRequest<'a> {
     pub filters: &'a crate::SpaceFileFilters,
     pub after: Option<SpaceFileAfter>,
     pub limit: u64,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskFileAfter {
+    pub role: String,
+    pub number: i64,
 }

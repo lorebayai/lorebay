@@ -11,8 +11,8 @@ use lorebay_core::{
     SpaceFileFilters, StartedAgentFile, StorePart, StoreReport, TargetKind, TenantDetails,
     TenantKind, WriteOperation, authorize_repeat, change_tenant, create_space,
     create_space_as_owner, create_task, delete_agent_file, delete_task, delete_tenant,
-    list_space_files, put_agent_file_part, read_space_file, read_started_agent_file, read_task,
-    report_agent_file, tenants_by_id,
+    list_space_files, put_agent_file_part, read_agent_file, read_space_file,
+    read_started_agent_file, read_task, report_agent_file, tenants_by_id,
 };
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{
@@ -171,8 +171,46 @@ async fn download_streams_ranges() {
             download(store, &file, None).await.err().unwrap().code(),
             "file.version_deleted"
         );
+        assert_erased_text_read(store, &task).await;
     })
     .await;
+}
+
+async fn assert_erased_text_read(store: &StoreFixture, task: &CreatedTask) {
+    let txt = uploaded_named(store, task, "erased.txt", b"Hello <!--hide-->world").await;
+    let read = read_agent_file(
+        &store.fixture.state,
+        &store.streams,
+        &store.fixture.person,
+        &txt.id,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(read.detail.file.file.text.as_deref(), Some("Hello world"));
+    assert_eq!(read.hidden_runs, Some(1));
+    erase_scope(
+        store,
+        Scope {
+            kind: ScopeKind::File,
+            id: txt.id.parse().unwrap(),
+        },
+    )
+    .await;
+    assert_eq!(
+        read_agent_file(
+            &store.fixture.state,
+            &store.streams,
+            &store.fixture.person,
+            &txt.id,
+            None,
+        )
+        .await
+        .err()
+        .unwrap()
+        .code(),
+        "file.version_deleted"
+    );
 }
 
 #[tokio::test]
@@ -277,7 +315,16 @@ async fn put_agent_file_part_enforces_alignment_and_retry_bytes() {
 }
 
 async fn uploaded(store: &StoreFixture, task: &CreatedTask, input: &[u8]) -> AgentFileStore {
-    let file = start(store, &store.fixture.state, task, input.len() as u64)
+    uploaded_named(store, task, "report.bin", input).await
+}
+
+async fn uploaded_named(
+    store: &StoreFixture,
+    task: &CreatedTask,
+    name: &str,
+    input: &[u8],
+) -> AgentFileStore {
+    let file = start_named(store, &store.fixture.state, task, name, input.len() as u64)
         .await
         .unwrap();
     let mut offset = 0;
@@ -300,6 +347,7 @@ async fn orphan_scan_keeps_saved_files() {
         let task = store.fixture.task("Owned bytes").await;
         let input = data(1000);
         let (file, _) = upload_with_unpublished_object(store, &task, &input).await;
+        let (txt_file, text_loc) = upload_sealed_text(store, &task).await;
         let orphan = Location::new(
             &Root::new("lorebay").unwrap(),
             &Scope {
@@ -334,14 +382,50 @@ async fn orphan_scan_keeps_saved_files() {
             .into_iter()
             .filter(|location| location != orphan.as_str())
             .collect::<Vec<_>>();
+        assert!(expected.contains(&text_loc));
         wait_for_listing(store, "lorebay/", &expected).await;
         assert_eq!(
             bytes(download(store, &file, None).await.unwrap()).await,
             input
         );
+        let read = read_agent_file(
+            &store.fixture.state,
+            &store.streams,
+            &store.fixture.person,
+            &txt_file.id,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(read.detail.file.file.text.as_deref(), Some("Kept text\n"));
+        assert_eq!(read.hidden_runs, Some(1));
         runner.stop().await;
     })
     .await;
+}
+
+async fn upload_sealed_text(store: &StoreFixture, task: &CreatedTask) -> (AgentFileStore, String) {
+    let txt_input = b"Kept text\n<!--secret-->";
+    let txt_file = uploaded_named(store, task, "notes.txt", txt_input).await;
+    let texts_locs = listing(store, &format!("lorebay/tenants/{TENANT_ID}/texts/")).await;
+    assert_eq!(texts_locs.len(), 1);
+    let sealed_text = store
+        .blobs
+        .read(&texts_locs[0], None, 4096)
+        .await
+        .unwrap()
+        .try_fold(Vec::new(), |mut all, chunk| async move {
+            all.extend_from_slice(&chunk);
+            Ok(all)
+        })
+        .await
+        .unwrap();
+    assert!(
+        !sealed_text
+            .windows(txt_input.len())
+            .any(|window| window == txt_input)
+    );
+    (txt_file, texts_locs[0].clone())
 }
 
 #[tokio::test]
@@ -984,8 +1068,10 @@ async fn deleted_tenant_bytes_are_purged_by_row() {
         fixture.space().await;
         let task = fixture.task("Deleted tenant bytes").await;
         let file = uploaded(store, &task, b"Tenant file").await;
+        let _txt = uploaded_named(store, &task, "tenant.txt", b"Tenant text").await;
         let prefix = format!("lorebay/tenants/{TENANT_ID}/");
-        assert_eq!(listing(store, &prefix).await.len(), 1);
+        assert_eq!(listing(store, &format!("{prefix}texts/")).await.len(), 1);
+        assert_eq!(listing(store, &prefix).await.len(), 3);
         fixture
             .state
             .run_write(async |write| {
@@ -1029,10 +1115,13 @@ async fn delete_file_and_task_purge_bytes_by_row() {
             ]
         };
         records.lock().unwrap().clear();
-        let a = uploaded(store, &first, b"File A").await;
+        let a = uploaded_named(store, &first, "a.txt", b"File A").await;
         let (b, unfinished) = upload_with_unpublished_object(store, &second, b"File B").await;
+        let pdf = include_bytes!("../fixtures/empty.pdf");
+        let c = uploaded_named(store, &second, "c.pdf", pdf).await;
         let prefix = format!("lorebay/tenants/{TENANT_ID}/");
-        assert_eq!(listing(store, &prefix).await.len(), 3);
+        assert_eq!(listing(store, &format!("{prefix}texts/")).await.len(), 2);
+        assert_eq!(listing(store, &prefix).await.len(), 6);
         state
             .run_write(async |write| {
                 delete_agent_file(write, &fixture.person, target(&first), &a.key).await
@@ -1051,24 +1140,28 @@ async fn delete_file_and_task_purge_bytes_by_row() {
             download(store, &b, None).await.unwrap_err().code(),
             "agent_file.not_found"
         );
-        assert_delete_records(&records, fixture, &a, &[b, unfinished], task_ids);
-        let runner = run_jobs(
-            store,
-            &fixture.state,
-            lorebay_storage::jobs(
-                store.blobs.clone(),
-                registry(),
-                Root::new("lorebay").unwrap(),
-                Arc::new(FixedClock(
-                    SystemTime::now() + Duration::from_secs(2 * 3600),
-                )),
-            ),
-        )
-        .await;
-        wait_for_listing(store, &prefix, &[]).await;
-        runner.stop().await;
+        assert_delete_records(&records, fixture, &a, &[b, unfinished, c], task_ids);
+        purge_prefix_and_wait(store, &prefix).await;
     })
     .await;
+}
+
+async fn purge_prefix_and_wait(store: &StoreFixture, prefix: &str) {
+    let runner = run_jobs(
+        store,
+        &store.fixture.state,
+        lorebay_storage::jobs(
+            store.blobs.clone(),
+            registry(),
+            Root::new("lorebay").unwrap(),
+            Arc::new(FixedClock(
+                SystemTime::now() + Duration::from_secs(2 * 3600),
+            )),
+        ),
+    )
+    .await;
+    wait_for_listing(store, prefix, &[]).await;
+    runner.stop().await;
 }
 
 #[tokio::test]
@@ -1343,65 +1436,140 @@ async fn assert_scan_refusals(
 }
 
 async fn assert_scanned_versions(store: &StoreFixture, task: &CreatedTask) {
+    let long_text = format!("<!--h-->{}", "x".repeat(1_200_000));
+    let texts_prefix = format!("lorebay/tenants/{TENANT_ID}/texts/");
+    let before_texts = listing(store, &texts_prefix).await.len();
+    let notes = upload_and_assert_scanned(
+        store,
+        task,
+        "notes.txt",
+        "Hello<!--x-->\u{200B} world".as_bytes(),
+        ("Hello world", 2, None),
+    )
+    .await;
+    assert_historical_unscanned(store, task, &notes).await;
+    let clean = upload_and_assert_scanned(
+        store,
+        task,
+        "clean.pdf",
+        include_bytes!("../fixtures/clean.pdf").as_slice(),
+        ("", 0, None),
+    )
+    .await;
+    assert!(!clean.is_empty());
+    upload_and_assert_scanned(
+        store,
+        task,
+        "image.pdf",
+        include_bytes!("../fixtures/empty.pdf").as_slice(),
+        ("", 0, None),
+    )
+    .await;
+    let expected_long = "x".repeat(1_000_000);
+    upload_and_assert_scanned(
+        store,
+        task,
+        "long.txt",
+        long_text.as_bytes(),
+        (&expected_long, 1, Some("first 1 MB of 1.2 MB")),
+    )
+    .await;
+    assert_eq!(listing(store, &texts_prefix).await.len(), before_texts + 4);
+}
+
+async fn upload_and_assert_scanned(
+    store: &StoreFixture,
+    task: &CreatedTask,
+    name: &str,
+    bytes: &[u8],
+    (expected_text, expected_runs, expected_cut): (&str, u64, Option<&str>),
+) -> String {
     let fixture = &store.fixture;
-    for (name, bytes) in [
-        ("notes.txt", b"Clean text".as_slice()),
-        (
-            "image.pdf",
-            include_bytes!("../fixtures/empty.pdf").as_slice(),
-        ),
-    ] {
-        let file = start_named(store, &fixture.state, task, name, bytes.len() as u64)
+    let file = start_named(store, &fixture.state, task, name, bytes.len() as u64)
+        .await
+        .unwrap();
+    put(store, task, &file, 0, bytes.to_vec()).await.unwrap();
+    let saved = report(store, &fixture.state, task, &file, bytes.len() as u64)
+        .await
+        .unwrap();
+    assert!(saved.agent_file.scanned);
+    assert!(
+        read_space_file(&fixture.state, &fixture.person, SPACE, &file.id)
             .await
-            .unwrap();
-        put(store, task, &file, 0, bytes.to_vec()).await.unwrap();
-        let saved = report(store, &fixture.state, task, &file, bytes.len() as u64)
-            .await
-            .unwrap();
-        assert!(saved.agent_file.scanned);
-        assert!(
-            read_space_file(&fixture.state, &fixture.person, SPACE, &file.id)
-                .await
-                .unwrap()
-                .file
-                .file
-                .scanned
-        );
-        if name == "notes.txt" {
-            // A historical version was never scanned; no live API can create that state.
-            fixture
-                .database
-                .execute(
-                    &Query::update()
-                        .table(Alias::new("space_agent_file"))
-                        .value(Alias::new("scanned"), false)
-                        .and_where(
-                            Expr::col(Alias::new("id")).eq(file.id.parse::<uuid::Uuid>().unwrap()),
-                        )
-                        .to_owned(),
-                )
-                .await
-                .unwrap();
-            assert!(
-                !read_space_file(&fixture.state, &fixture.person, SPACE, &file.id)
-                    .await
-                    .unwrap()
-                    .file
-                    .file
-                    .scanned
-            );
-            assert!(
-                !fixture
-                    .read(task)
-                    .await
-                    .files
-                    .iter()
-                    .find(|f| f.id == file.id)
-                    .unwrap()
-                    .scanned
-            );
-        }
+            .unwrap()
+            .file
+            .file
+            .scanned
+    );
+    let read = read_agent_file(
+        &fixture.state,
+        &store.streams,
+        &fixture.person,
+        &file.id,
+        None,
+    )
+    .await
+    .unwrap();
+    let text = read.detail.file.file.text.unwrap();
+    if !expected_text.is_empty() || name == "image.pdf" {
+        assert_eq!(text, expected_text);
     }
+    assert_eq!(read.hidden_runs, Some(expected_runs));
+    assert_eq!(read.text_cut.as_deref(), expected_cut);
+    if name == "clean.pdf" {
+        return text;
+    }
+    file.id
+}
+
+async fn assert_historical_unscanned(store: &StoreFixture, task: &CreatedTask, file_id: &str) {
+    let fixture = &store.fixture;
+    // A historical version was never scanned; no live API can create that state.
+    fixture
+        .database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_agent_file"))
+                .value(Alias::new("scanned"), false)
+                .value(Alias::new("text_storage_key"), Option::<String>::None)
+                .value(Alias::new("text_size"), Option::<i64>::None)
+                .value(Alias::new("hidden_runs"), Option::<i64>::None)
+                .and_where(Expr::col(Alias::new("id")).eq(file_id.parse::<uuid::Uuid>().unwrap()))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        !read_space_file(&fixture.state, &fixture.person, SPACE, file_id)
+            .await
+            .unwrap()
+            .file
+            .file
+            .scanned
+    );
+    let unscanned = read_agent_file(
+        &fixture.state,
+        &store.streams,
+        &fixture.person,
+        file_id,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(!unscanned.detail.file.file.scanned);
+    assert_eq!(unscanned.detail.file.file.text, None);
+    assert_eq!(unscanned.hidden_runs, None);
+    assert_eq!(unscanned.text_cut, None);
+    assert!(
+        !fixture
+            .read(task)
+            .await
+            .files
+            .iter()
+            .find(|f| f.id == file_id)
+            .unwrap()
+            .scanned
+    );
 }
 
 fn assert_scan_settlements(records: &Records, entitlements: &StoresRecorded) {
