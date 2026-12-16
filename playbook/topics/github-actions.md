@@ -35,8 +35,10 @@ Imported by `.github/AGENTS.md`.
 
 ## Runs
 
-- Each workflow runs from one automatic trigger. The same commits never run
-  one workflow from both `push` and `pull_request`.
+- Each workflow runs from one automatic trigger, except that the workflow
+  with the required checks runs from `pull_request` and `merge_group`, or the
+  merge queue waits for them forever. The same commits never run one workflow
+  from both `push` and `pull_request`.
 - Each workflow sets a `concurrency` group, so a new push to a PR cancels
   the run it supersedes:
 
