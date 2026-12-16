@@ -9,11 +9,12 @@ use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::people::people_names;
+use super::person_requests::submit_in_space;
 use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
 use super::time::now_millis;
 use super::{
     DisplayNameChange, KnowledgeChanges, KnowledgeError, KnowledgeInputError, KnowledgeTarget,
-    NewKnowledgeEntry, VersionedKnowledgeTarget,
+    NewKnowledgeEntry, PersonRequestContent, SubmittedPersonRequest, VersionedKnowledgeTarget,
 };
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{space, space_knowledge as entry, space_knowledge_version as version};
@@ -67,6 +68,12 @@ pub enum KnowledgeEntryState {
     Proposed,
 }
 
+#[derive(Clone, Debug)]
+pub enum KnowledgeWriteOutcome<T> {
+    Direct(T),
+    Proposed(Box<SubmittedPersonRequest>),
+}
+
 impl TryFrom<&str> for KnowledgeVersionKind {
     type Error = anyhow::Error;
 
@@ -84,7 +91,7 @@ pub async fn create_knowledge_entry(
     caller: &Caller,
     space: &str,
     input: NewKnowledgeEntry,
-) -> Result<KnowledgeEntryWrite, KnowledgeError> {
+) -> Result<KnowledgeWriteOutcome<KnowledgeEntryWrite>, KnowledgeError> {
     write
         .begin_operation(
             caller,
@@ -92,39 +99,24 @@ pub async fn create_knowledge_entry(
             CallTarget::Space(space),
         )
         .await??;
-    let space_id = direct_space(write, caller, space).await?;
-    ensure_path_available(write.transaction(), &space_id, &input.path, None).await?;
-    let mut sanitizer = TextSanitizer::new();
-    let location = input.path.clone();
-    let input = clean_new_entry(input, &mut sanitizer, &location)?;
-    let entry = insert_entry(
-        write.transaction(),
-        &space_id,
-        &input.path,
-        input.display_name,
-        Some(1),
-    )
-    .await?;
-    let version = append_version(
-        write.transaction(),
-        caller,
-        &entry,
-        Some((input.summary, input.content)),
-        None,
-    )
-    .await?;
-    let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
-    refs.version = Some(version.version);
-    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
-    write.record(
-        WriteOperation::CreateKnowledgeEntry,
-        &caller.tenant_id,
-        vec![refs],
-    );
-    Ok(KnowledgeEntryWrite {
-        entry: result,
-        removed: sanitizer.into_removals(),
-    })
+    let (space_id, role) = knowledge_write_space(write, caller, space).await?;
+    if role == SpaceRole::Contributor {
+        return submit_in_space(
+            write,
+            caller,
+            WriteOperation::CreateKnowledgeEntry,
+            &space_id,
+            PersonRequestContent::Create {
+                entry: input,
+                rationale: None,
+            },
+        )
+        .await
+        .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
+    }
+    create_direct_entry(write, caller, &space_id, input)
+        .await
+        .map(KnowledgeWriteOutcome::Direct)
 }
 
 pub async fn change_knowledge_entry(
@@ -133,7 +125,7 @@ pub async fn change_knowledge_entry(
     space: &str,
     target: VersionedKnowledgeTarget,
     changes: KnowledgeChanges,
-) -> Result<KnowledgeEntryWrite, KnowledgeError> {
+) -> Result<KnowledgeWriteOutcome<KnowledgeEntryWrite>, KnowledgeError> {
     write
         .begin_operation(
             caller,
@@ -141,12 +133,27 @@ pub async fn change_knowledge_entry(
             CallTarget::Space(space),
         )
         .await??;
-    let space_id = direct_space(write, caller, space).await?;
+    let (space_id, role) = knowledge_write_space(write, caller, space).await?;
     let entry = locked_entry(write.transaction(), &space_id, &target.target).await?;
-    check_version(&entry, target.version)?;
     if changes.path.is_some() {
         return Err(KnowledgeInputError::PathChange.into());
     }
+    if role == SpaceRole::Contributor {
+        return submit_in_space(
+            write,
+            caller,
+            WriteOperation::ChangeKnowledgeEntry,
+            &space_id,
+            PersonRequestContent::Change {
+                target: locked_target(&entry, target.version)?,
+                changes,
+                rationale: None,
+            },
+        )
+        .await
+        .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
+    }
+    check_version(&entry, target.version)?;
     let mut sanitizer = TextSanitizer::new();
     let changes = clean_changes(changes, &mut sanitizer, &entry.path)?;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
@@ -162,10 +169,10 @@ pub async fn change_knowledge_entry(
         &caller.tenant_id,
         vec![refs],
     );
-    Ok(KnowledgeEntryWrite {
+    Ok(KnowledgeWriteOutcome::Direct(KnowledgeEntryWrite {
         entry: result,
         removed: sanitizer.into_removals(),
-    })
+    }))
 }
 
 pub async fn delete_knowledge_entry(
@@ -173,7 +180,7 @@ pub async fn delete_knowledge_entry(
     caller: &Caller,
     space: &str,
     target: VersionedKnowledgeTarget,
-) -> Result<KnowledgeEntry, KnowledgeError> {
+) -> Result<KnowledgeWriteOutcome<KnowledgeEntry>, KnowledgeError> {
     write
         .begin_operation(
             caller,
@@ -181,37 +188,26 @@ pub async fn delete_knowledge_entry(
             CallTarget::Space(space),
         )
         .await??;
-    let space_id = direct_space(write, caller, space).await?;
+    let (space_id, role) = knowledge_write_space(write, caller, space).await?;
     let entry = locked_entry(write.transaction(), &space_id, &target.target).await?;
+    if role == SpaceRole::Contributor {
+        return submit_in_space(
+            write,
+            caller,
+            WriteOperation::DeleteKnowledgeEntry,
+            &space_id,
+            PersonRequestContent::Delete {
+                target: locked_target(&entry, target.version)?,
+                rationale: None,
+            },
+        )
+        .await
+        .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
+    }
     check_version(&entry, target.version)?;
-    let now = now_millis()?;
-    let mut model = entry.into_active_model();
-    model.latest_version = Set(Some(next_version(*model.latest_version.as_ref())?));
-    model.deleted_at = Set(Some(stored_time(now)?));
-    model.updated_at = Set(stored_time(now)?);
-    let entry = KnowledgeRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(model)
-        .await?;
-    let version = append_version(write.transaction(), caller, &entry, None, None).await?;
-    stale_open_proposals(
-        write,
-        caller,
-        WriteOperation::DeleteKnowledgeEntry,
-        entry.id,
-        None,
-    )
-    .await?;
-    let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
-    refs.version = Some(version.version);
-    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
-    write.record(
-        WriteOperation::DeleteKnowledgeEntry,
-        &caller.tenant_id,
-        vec![refs],
-    );
-    Ok(result)
+    delete_direct_entry(write, caller, entry)
+        .await
+        .map(KnowledgeWriteOutcome::Direct)
 }
 
 pub async fn read_knowledge_entry(
@@ -271,7 +267,7 @@ pub async fn roll_back_knowledge_entry(
     space: &str,
     target: VersionedKnowledgeTarget,
     version: i64,
-) -> Result<KnowledgeEntry, KnowledgeError> {
+) -> Result<KnowledgeWriteOutcome<KnowledgeEntry>, KnowledgeError> {
     write
         .begin_operation(
             caller,
@@ -279,7 +275,7 @@ pub async fn roll_back_knowledge_entry(
             CallTarget::Space(space),
         )
         .await??;
-    let space_id = direct_space(write, caller, space).await?;
+    let (space_id, role) = knowledge_write_space(write, caller, space).await?;
     let entry = KnowledgeRepository::builder()
         .connection(write.transaction())
         .build()
@@ -287,7 +283,9 @@ pub async fn roll_back_knowledge_entry(
         .await?
         .filter(|entry| entry.latest_version.is_some())
         .ok_or(KnowledgeError::NotFound)?;
-    check_version(&entry, target.version)?;
+    if role != SpaceRole::Contributor {
+        check_version(&entry, target.version)?;
+    }
     let source = KnowledgeVersionRepository::builder()
         .connection(write.transaction())
         .build()
@@ -301,20 +299,30 @@ pub async fn roll_back_knowledge_entry(
         source.summary,
         source.content,
     )?;
-    let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
-    let after = EntrySnapshot::read(write.transaction(), &entry).await?;
-    rebase_open_proposals(write.transaction(), entry.id, &before, &after, None).await?;
-    let version = latest(write.transaction(), &entry).await?;
-    let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
-    refs.version = Some(version.version);
-    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
-    write.record(
+    if role == SpaceRole::Contributor {
+        return submit_in_space(
+            write,
+            caller,
+            WriteOperation::RollBackKnowledgeEntry,
+            &space_id,
+            PersonRequestContent::Change {
+                target: locked_target(&entry, target.version)?,
+                changes,
+                rationale: None,
+            },
+        )
+        .await
+        .map(|submitted| KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
+    }
+    apply_direct_change(
+        write,
+        caller,
         WriteOperation::RollBackKnowledgeEntry,
-        &caller.tenant_id,
-        vec![refs],
-    );
-    Ok(result)
+        entry,
+        changes,
+    )
+    .await
+    .map(KnowledgeWriteOutcome::Direct)
 }
 
 pub async fn move_knowledge_entry(
@@ -323,7 +331,7 @@ pub async fn move_knowledge_entry(
     space: &str,
     target: VersionedKnowledgeTarget,
     to: String,
-) -> Result<KnowledgeEntry, KnowledgeError> {
+) -> Result<KnowledgeWriteOutcome<KnowledgeEntry>, KnowledgeError> {
     super::knowledge_input::validate_knowledge_path(&to)?;
     write
         .begin_operation(
@@ -332,8 +340,18 @@ pub async fn move_knowledge_entry(
             CallTarget::Space(space),
         )
         .await??;
-    let space = direct_space(write, caller, space).await?;
+    let (space, role) = knowledge_write_space(write, caller, space).await?;
     let entry = locked_entry(write.transaction(), &space, &target.target).await?;
+    if role == SpaceRole::Contributor {
+        return propose_move(
+            write,
+            caller,
+            (&space, &entry.id.to_string()),
+            locked_target(&entry, target.version)?,
+            to,
+        )
+        .await;
+    }
     check_version(&entry, target.version)?;
     KnowledgeProposalRepository::builder()
         .connection(write.transaction())
@@ -354,20 +372,15 @@ pub async fn move_knowledge_entry(
         current.summary,
         current.content,
     )?;
-    let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
-    let after = EntrySnapshot::read(write.transaction(), &entry).await?;
-    rebase_open_proposals(write.transaction(), entry.id, &before, &after, None).await?;
-    let version = latest(write.transaction(), &entry).await?;
-    let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
-    refs.version = Some(version.version);
-    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
-    write.record(
+    apply_direct_change(
+        write,
+        caller,
         WriteOperation::ChangeKnowledgeEntry,
-        &caller.tenant_id,
-        vec![refs],
-    );
-    Ok(result)
+        entry,
+        changes,
+    )
+    .await
+    .map(KnowledgeWriteOutcome::Direct)
 }
 
 pub async fn resolve_knowledge_target(
@@ -630,11 +643,151 @@ pub(super) fn next_version(version: Option<i64>) -> Result<i64, KnowledgeError> 
         .ok_or_else(|| anyhow::anyhow!("Knowledge version exhausted").into())
 }
 
+async fn create_direct_entry(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space_id: &str,
+    input: NewKnowledgeEntry,
+) -> Result<KnowledgeEntryWrite, KnowledgeError> {
+    ensure_path_available(write.transaction(), space_id, &input.path, None).await?;
+    let mut sanitizer = TextSanitizer::new();
+    let location = input.path.clone();
+    let input = clean_new_entry(input, &mut sanitizer, &location)?;
+    let entry = insert_entry(
+        write.transaction(),
+        space_id,
+        &input.path,
+        input.display_name,
+        Some(1),
+    )
+    .await?;
+    let version = append_version(
+        write.transaction(),
+        caller,
+        &entry,
+        Some((input.summary, input.content)),
+        None,
+    )
+    .await?;
+    let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
+    refs.version = Some(version.version);
+    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
+    write.record(
+        WriteOperation::CreateKnowledgeEntry,
+        &caller.tenant_id,
+        vec![refs],
+    );
+    Ok(KnowledgeEntryWrite {
+        entry: result,
+        removed: sanitizer.into_removals(),
+    })
+}
+
+async fn delete_direct_entry(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    entry: entry::Model,
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    let now = now_millis()?;
+    let mut model = entry.into_active_model();
+    model.latest_version = Set(Some(next_version(*model.latest_version.as_ref())?));
+    model.deleted_at = Set(Some(stored_time(now)?));
+    model.updated_at = Set(stored_time(now)?);
+    let entry = KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(model)
+        .await?;
+    let version = append_version(write.transaction(), caller, &entry, None, None).await?;
+    stale_open_proposals(
+        write,
+        caller,
+        WriteOperation::DeleteKnowledgeEntry,
+        entry.id,
+        None,
+    )
+    .await?;
+    let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
+    refs.version = Some(version.version);
+    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
+    write.record(
+        WriteOperation::DeleteKnowledgeEntry,
+        &caller.tenant_id,
+        vec![refs],
+    );
+    Ok(result)
+}
+
+fn locked_target(
+    entry: &entry::Model,
+    version: i64,
+) -> Result<VersionedKnowledgeTarget, KnowledgeError> {
+    Ok(VersionedKnowledgeTarget::new(
+        KnowledgeTarget::new(None, Some(entry.id.to_string()))?,
+        version,
+    )?)
+}
+
+async fn propose_move(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (space, entry_id): (&str, &str),
+    target: VersionedKnowledgeTarget,
+    to: String,
+) -> Result<KnowledgeWriteOutcome<KnowledgeEntry>, KnowledgeError> {
+    let changes = KnowledgeChanges::new(Some(to.clone()), DisplayNameChange::Keep, None, None)?;
+    let submitted = submit_in_space(
+        write,
+        caller,
+        WriteOperation::ChangeKnowledgeEntry,
+        space,
+        PersonRequestContent::Change {
+            target,
+            changes,
+            rationale: None,
+        },
+    )
+    .await?;
+    ensure_path_available(write.transaction(), space, &to, Some(entry_id)).await?;
+    Ok(KnowledgeWriteOutcome::Proposed(Box::new(submitted)))
+}
+
+async fn apply_direct_change(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    entry: entry::Model,
+    changes: KnowledgeChanges,
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    let before = EntrySnapshot::read(write.transaction(), &entry).await?;
+    let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
+    let after = EntrySnapshot::read(write.transaction(), &entry).await?;
+    rebase_open_proposals(write.transaction(), entry.id, &before, &after, None).await?;
+    let version = latest(write.transaction(), &entry).await?;
+    let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
+    refs.version = Some(version.version);
+    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
+    write.record(operation, &caller.tenant_id, vec![refs]);
+    Ok(result)
+}
+
 pub(super) async fn direct_space(
     write: &Write<'_>,
     caller: &Caller,
     space: &str,
 ) -> Result<String, KnowledgeError> {
+    let (id, role) = knowledge_write_space(write, caller, space).await?;
+    if !matches!(role, SpaceRole::Owner | SpaceRole::Admin) {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    }
+    Ok(id)
+}
+
+async fn knowledge_write_space(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+) -> Result<(String, SpaceRole), KnowledgeError> {
     write.check_tenant(&caller.tenant_id)?;
     let transaction = write.transaction();
     TenantRepository::builder()
@@ -659,10 +812,10 @@ pub(super) async fn direct_space(
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     caller.person()?;
-    if !matches!(role, SpaceRole::Owner | SpaceRole::Admin) {
+    if role == SpaceRole::Viewer {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
-    Ok(id)
+    Ok((id, role))
 }
 
 pub(super) async fn locked_entry(

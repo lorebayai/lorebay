@@ -5,8 +5,8 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, try_join_all};
 use lorebay_core::{
     Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, KnowledgeChanges,
-    KnowledgeEntry, KnowledgeError, KnowledgeInputError, KnowledgeTarget, LibraryState,
-    NewKnowledgeEntry, NewSpace, PageOptions, PersonRequest, PersonRequestContent,
+    KnowledgeEntry, KnowledgeError, KnowledgeInputError, KnowledgeTarget, KnowledgeWriteOutcome,
+    LibraryState, NewKnowledgeEntry, NewSpace, PageOptions, PersonRequest, PersonRequestContent,
     PersonRequestError, PersonRequestFilters, PersonRequestRevision, PersonRequestSource,
     SubmittedPersonRequest, TargetKind, TaskTarget, VersionedKnowledgeTarget,
     WaitingRequestFilters, WriteOperation, approve_person_request, change_knowledge_entry,
@@ -287,7 +287,7 @@ async fn change(state: &LibraryState, caller: &Caller) -> Result<KnowledgeEntry,
         Some("Concurrent".to_owned()),
         Some("Intervening".to_owned()),
     )?;
-    state
+    let KnowledgeWriteOutcome::Direct(written) = state
         .run_write(async |write| {
             change_knowledge_entry(
                 write,
@@ -298,8 +298,11 @@ async fn change(state: &LibraryState, caller: &Caller) -> Result<KnowledgeEntry,
             )
             .await
         })
-        .await
-        .map(|written| written.entry)
+        .await?
+    else {
+        return Err(anyhow::anyhow!("expected direct knowledge entry").into());
+    };
+    Ok(written.entry)
 }
 
 async fn submit_agent(

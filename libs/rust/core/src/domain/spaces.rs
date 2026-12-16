@@ -1057,16 +1057,7 @@ fn repeat_roles(
         RemoveMember, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, StartTask,
     };
     match operation {
-        AddMember
-        | ChangeKnowledgeEntry
-        | ChangeMember
-        | ChangeSpace
-        | CreateKnowledgeEntry
-        | DeleteKnowledgeEntry
-        | RemoveMember
-        | RollBackKnowledgeEntry
-        | RotateJoinCode
-        | RuleKnowledge => {
+        AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode | RuleKnowledge => {
             caller.person()?;
             Ok(CHANGE_ROLES)
         }
@@ -1074,10 +1065,14 @@ fn repeat_roles(
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest
         | ApprovePersonRequest
+        | ChangeKnowledgeEntry
+        | CreateKnowledgeEntry
         | CreateSpace
         | DeclineAgent
+        | DeleteKnowledgeEntry
         | OkAgent
-        | RejectPersonRequest => {
+        | RejectPersonRequest
+        | RollBackKnowledgeEntry => {
             caller.person()?;
             Ok(WRITE_ROLES)
         }

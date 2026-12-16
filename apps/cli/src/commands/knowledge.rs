@@ -330,6 +330,9 @@ async fn request(
 }
 
 fn entry_outcome(body: Value) -> Outcome {
+    if body.get("requests").is_some() {
+        return super::person_requests::request_outcome(body);
+    }
     let values: Vec<_> = [
         ("Path", "path"),
         ("Name", "name"),

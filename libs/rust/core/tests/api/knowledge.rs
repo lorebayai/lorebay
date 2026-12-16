@@ -1,6 +1,6 @@
 use lorebay_core::{
     Caller, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeFilters,
-    KnowledgeInputError, KnowledgeTarget, LibraryState, NewKnowledgeEntry,
+    KnowledgeInputError, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
     VersionedKnowledgeTarget, WriteOperation, change_knowledge_entry, create_knowledge_entry,
     list_knowledge, read_knowledge_entry,
 };
@@ -268,7 +268,7 @@ async fn create(
     summary: &str,
     content: &str,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    state
+    let KnowledgeWriteOutcome::Direct(written) = state
         .run_write(async |write| {
             create_knowledge_entry(
                 write,
@@ -283,8 +283,11 @@ async fn create(
             )
             .await
         })
-        .await
-        .map(|written| written.entry)
+        .await?
+    else {
+        return Err(anyhow::anyhow!("expected direct knowledge entry").into());
+    };
+    Ok(written.entry)
 }
 
 async fn change(
@@ -300,7 +303,7 @@ async fn change(
         summary.map(str::to_owned),
         content.map(str::to_owned),
     )?;
-    state
+    let KnowledgeWriteOutcome::Direct(written) = state
         .run_write(async |write| {
             change_knowledge_entry(
                 write,
@@ -311,8 +314,11 @@ async fn change(
             )
             .await
         })
-        .await
-        .map(|written| written.entry)
+        .await?
+    else {
+        return Err(anyhow::anyhow!("expected direct knowledge entry").into());
+    };
+    Ok(written.entry)
 }
 
 fn target() -> Result<KnowledgeTarget, KnowledgeInputError> {

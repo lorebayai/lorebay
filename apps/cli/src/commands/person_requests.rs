@@ -106,6 +106,10 @@ pub(super) async fn request(
     let response = Http::new()?
         .authorized_input(session, (method, &path), body, digest)
         .await?;
+    Ok(request_outcome(response))
+}
+
+pub(super) fn request_outcome(response: Value) -> Outcome {
     let body = response
         .get("requests")
         .and_then(Value::as_array)
@@ -139,10 +143,7 @@ pub(super) async fn request(
             display_value(was_outdated),
         ));
     }
-    Ok(Outcome::new(
-        response,
-        Fields::builder().values(values).build(),
-    ))
+    Outcome::new(response, Fields::builder().values(values).build())
 }
 
 pub(super) fn outdated_guidance(failure: Failure) -> Failure {

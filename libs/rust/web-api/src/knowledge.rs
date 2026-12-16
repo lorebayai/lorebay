@@ -5,13 +5,15 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
 use lorebay_core::{
-    CallOperation, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS,
-    KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite, KnowledgeError, KnowledgeFilters,
-    KnowledgeListItem, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind, NewKnowledgeEntry,
-    PROPOSAL_RATIONALE_MAX_CHARACTERS, VersionedKnowledgeTarget, change_knowledge_entry,
-    create_knowledge_entry, delete_knowledge_entry, list_knowledge, list_knowledge_versions,
-    move_knowledge_entry, read_knowledge_entry, read_knowledge_entry_by_id, read_knowledge_version,
-    read_space, resolve_knowledge_target_id, roll_back_knowledge_entry,
+    CallOperation, Caller, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES,
+    KNOWLEDGE_NAME_MAX_CHARACTERS, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite,
+    KnowledgeError, KnowledgeFilters, KnowledgeListItem, KnowledgeTarget, KnowledgeVersion,
+    KnowledgeVersionKind, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
+    PROPOSAL_RATIONALE_MAX_CHARACTERS, SubmittedPersonRequest, VersionedKnowledgeTarget,
+    change_knowledge_entry, create_knowledge_entry, delete_knowledge_entry, list_knowledge,
+    list_knowledge_versions, move_knowledge_entry, read_knowledge_entry,
+    read_knowledge_entry_by_id, read_knowledge_version, read_space, read_submitted_person_requests,
+    resolve_knowledge_target_id, roll_back_knowledge_entry,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -28,6 +30,7 @@ use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::keyed_write;
 use crate::pagination::{api_page, page_options};
+use crate::person_requests::SubmittedBatchResponse;
 use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
 use crate::times::{api_time, optional_time};
@@ -320,7 +323,7 @@ pub(crate) async fn list<S: WebApiState>(
     ),
     request_body = CreateRequest,
     responses(
-        (status = 201, body = KnowledgeWriteResponse),
+        (status = 201, body = KnowledgeCreateResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -343,7 +346,7 @@ pub(crate) async fn create<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<CreateRequest, KNOWLEDGE_BODY_MAX_BYTES>,
-) -> Result<(StatusCode, Json<KnowledgeWriteResponse>), ApiProblem> {
+) -> Result<(StatusCode, Json<KnowledgeCreateResponse>), ApiProblem> {
     let input = NewKnowledgeEntry::try_from(request.clone())?;
     let space = if key.is_some() {
         read_space(state.library(), &caller, &path.space).await?.id
@@ -370,28 +373,33 @@ pub(crate) async fn create<S: WebApiState>(
         lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
             .await?;
     }
-    let entry = match write_once(state.library(), call, async |write| {
-        let entry = create_knowledge_entry(write, &caller, &space, input).await?;
-        let outcome = RecordedOutcome {
-            status: 201_u16,
-            result_ids: vec![Uuid::parse_str(&entry.entry.id).map_err(anyhow::Error::from)?],
-        };
-        Ok::<_, ApiProblem>((entry, outcome))
+    let outcome = match write_once(state.library(), call, async |write| {
+        let outcome = create_knowledge_entry(write, &caller, &space, input).await?;
+        record_write_outcome(
+            outcome,
+            201_u16,
+            |entry| &entry.entry.id,
+            KnowledgeWriteResponse::try_from,
+        )
     })
     .await?
     {
-        Written::First(entry) => entry,
-        Written::Repeated(outcome) => lorebay_core::KnowledgeEntryWrite {
-            entry: read_knowledge_entry_by_id(
-                state.library(),
-                &caller,
-                &outcome.result_ids[0].to_string(),
-            )
-            .await?,
-            removed: Vec::new(),
-        },
+        Written::First(response) => response,
+        Written::Repeated(outcome) => {
+            replay_write_outcome(state.library(), &caller, &outcome, |entry| {
+                KnowledgeWriteResponse::try_from(KnowledgeEntryWrite {
+                    entry,
+                    removed: Vec::new(),
+                })
+            })
+            .await?
+        }
     };
-    Ok((StatusCode::CREATED, Json(entry.try_into()?)))
+    let body = match outcome {
+        KnowledgeOutcome::Direct(entry) => KnowledgeCreateResponse::Entry(Box::new(entry)),
+        KnowledgeOutcome::Proposal(batch) => KnowledgeCreateResponse::Proposal(batch),
+    };
+    Ok((StatusCode::CREATED, Json(body)))
 }
 
 #[utoipa::path(
@@ -446,6 +454,7 @@ pub(crate) async fn read<S: WebApiState>(
     request_body = ChangeRequest,
     responses(
         (status = 200, body = KnowledgeWriteResponse),
+        (status = 201, description = "Proposal opened for a Contributor", body = SubmittedBatchResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -468,7 +477,7 @@ pub(crate) async fn change<S: WebApiState>(
     ApiPath(path): ApiPath<EntryPath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<ChangeRequest, KNOWLEDGE_BODY_MAX_BYTES>,
-) -> Result<Json<KnowledgeWriteResponse>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
     let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
     let changes = KnowledgeChanges::try_from(request.clone())?;
     let space = if key.is_some() {
@@ -499,28 +508,29 @@ pub(crate) async fn change<S: WebApiState>(
         lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
             .await?;
     }
-    let entry = match write_once(state.library(), call, async |write| {
-        let entry = change_knowledge_entry(write, &caller, &space, target, changes).await?;
-        let outcome = RecordedOutcome {
-            status: 200_u16,
-            result_ids: vec![Uuid::parse_str(&entry.entry.id).map_err(anyhow::Error::from)?],
-        };
-        Ok::<_, ApiProblem>((entry, outcome))
+    let outcome = match write_once(state.library(), call, async |write| {
+        let outcome = change_knowledge_entry(write, &caller, &space, target, changes).await?;
+        record_write_outcome(
+            outcome,
+            200_u16,
+            |entry| &entry.entry.id,
+            KnowledgeWriteResponse::try_from,
+        )
     })
     .await?
     {
-        Written::First(entry) => entry,
-        Written::Repeated(outcome) => lorebay_core::KnowledgeEntryWrite {
-            entry: read_knowledge_entry_by_id(
-                state.library(),
-                &caller,
-                &outcome.result_ids[0].to_string(),
-            )
-            .await?,
-            removed: Vec::new(),
-        },
+        Written::First(response) => response,
+        Written::Repeated(outcome) => {
+            replay_write_outcome(state.library(), &caller, &outcome, |entry| {
+                KnowledgeWriteResponse::try_from(KnowledgeEntryWrite {
+                    entry,
+                    removed: Vec::new(),
+                })
+            })
+            .await?
+        }
     };
-    Ok(Json(entry.try_into()?))
+    Ok(outcome.into_response_with(StatusCode::OK))
 }
 
 #[utoipa::path(
@@ -535,6 +545,7 @@ pub(crate) async fn change<S: WebApiState>(
     ),
     responses(
         (status = 200, description = "Removal version", body = WriteResult<KnowledgeEntryResponse>),
+        (status = 201, description = "Proposal opened for a Contributor", body = SubmittedBatchResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -555,7 +566,7 @@ pub(crate) async fn remove<S: WebApiState>(
     ApiPath(path): ApiPath<EntryPath>,
     ApiQuery(query): ApiQuery<RemoveQuery>,
     key: Option<IdempotencyKey>,
-) -> Result<Json<WriteResult<KnowledgeEntryResponse>>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
     let target = VersionedKnowledgeTarget::new(path.target()?, query.version)?;
     let space = if key.is_some() {
         read_space(state.library(), &caller, &path.space).await?.id
@@ -585,25 +596,18 @@ pub(crate) async fn remove<S: WebApiState>(
         lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
             .await?;
     }
-    let entry = match write_once(state.library(), call, async |write| {
-        let entry = delete_knowledge_entry(write, &caller, &space, target).await?;
-        let outcome = RecordedOutcome {
-            status: 200_u16,
-            result_ids: vec![Uuid::parse_str(&entry.id).map_err(anyhow::Error::from)?],
-        };
-        Ok::<_, ApiProblem>((entry, outcome))
+    let outcome = match write_once(state.library(), call, async |write| {
+        let outcome = delete_knowledge_entry(write, &caller, &space, target).await?;
+        record_write_outcome(outcome, 200_u16, |entry| &entry.id, direct_entry_result)
     })
     .await?
     {
-        Written::First(entry) => entry,
+        Written::First(response) => response,
         Written::Repeated(outcome) => {
-            read_knowledge_entry_by_id(state.library(), &caller, &outcome.result_ids[0].to_string())
-                .await?
+            replay_write_outcome(state.library(), &caller, &outcome, direct_entry_result).await?
         }
     };
-    Ok(Json(WriteResult::done(KnowledgeEntryResponse::try_from(
-        entry,
-    )?)))
+    Ok(outcome.into_response_with(StatusCode::OK))
 }
 
 #[utoipa::path(
@@ -661,6 +665,7 @@ pub(crate) async fn history<S: WebApiState>(
     request_body = RestoreRequest,
     responses(
         (status = 200, body = WriteResult<KnowledgeEntryResponse>),
+        (status = 201, description = "Proposal opened for a Contributor", body = SubmittedBatchResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -683,7 +688,7 @@ pub(crate) async fn restore<S: WebApiState>(
     ApiPath(path): ApiPath<EntryPath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<RestoreRequest>,
-) -> Result<Json<WriteResult<KnowledgeEntryResponse>>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
     let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
     let space = if key.is_some() {
         read_space(state.library(), &caller, &path.space).await?.id
@@ -713,25 +718,19 @@ pub(crate) async fn restore<S: WebApiState>(
         lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
             .await?;
     }
-    let entry = match write_once(state.library(), call, async |write| {
-        let entry = roll_back_knowledge_entry(write, &caller, &space, target, request.from).await?;
-        let outcome = RecordedOutcome {
-            status: 200_u16,
-            result_ids: vec![Uuid::parse_str(&entry.id).map_err(anyhow::Error::from)?],
-        };
-        Ok::<_, ApiProblem>((entry, outcome))
+    let outcome = match write_once(state.library(), call, async |write| {
+        let outcome =
+            roll_back_knowledge_entry(write, &caller, &space, target, request.from).await?;
+        record_write_outcome(outcome, 200_u16, |entry| &entry.id, direct_entry_result)
     })
     .await?
     {
-        Written::First(entry) => entry,
+        Written::First(response) => response,
         Written::Repeated(outcome) => {
-            read_knowledge_entry_by_id(state.library(), &caller, &outcome.result_ids[0].to_string())
-                .await?
+            replay_write_outcome(state.library(), &caller, &outcome, direct_entry_result).await?
         }
     };
-    Ok(Json(WriteResult::done(KnowledgeEntryResponse::try_from(
-        entry,
-    )?)))
+    Ok(outcome.into_response_with(StatusCode::OK))
 }
 
 #[utoipa::path(
@@ -746,6 +745,7 @@ pub(crate) async fn restore<S: WebApiState>(
     request_body = MoveRequest,
     responses(
         (status = 200, body = WriteResult<KnowledgeEntryResponse>),
+        (status = 201, description = "Proposal opened for a Contributor", body = SubmittedBatchResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -768,7 +768,7 @@ pub(crate) async fn move_entry<S: WebApiState>(
     ApiPath(path): ApiPath<EntryPath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<MoveRequest>,
-) -> Result<Json<WriteResult<KnowledgeEntryResponse>>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
     let target = VersionedKnowledgeTarget::new(path.target()?, request.version)?;
     KnowledgeTarget::new(Some(request.to.clone()), None)?;
     let space = if key.is_some() {
@@ -799,25 +799,18 @@ pub(crate) async fn move_entry<S: WebApiState>(
         lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
             .await?;
     }
-    let entry = match write_once(state.library(), call, async |write| {
-        let entry = move_knowledge_entry(write, &caller, &space, target, request.to).await?;
-        let outcome = RecordedOutcome {
-            status: 200_u16,
-            result_ids: vec![Uuid::parse_str(&entry.id).map_err(anyhow::Error::from)?],
-        };
-        Ok::<_, ApiProblem>((entry, outcome))
+    let outcome = match write_once(state.library(), call, async |write| {
+        let outcome = move_knowledge_entry(write, &caller, &space, target, request.to).await?;
+        record_write_outcome(outcome, 200_u16, |entry| &entry.id, direct_entry_result)
     })
     .await?
     {
-        Written::First(entry) => entry,
+        Written::First(response) => response,
         Written::Repeated(outcome) => {
-            read_knowledge_entry_by_id(state.library(), &caller, &outcome.result_ids[0].to_string())
-                .await?
+            replay_write_outcome(state.library(), &caller, &outcome, direct_entry_result).await?
         }
     };
-    Ok(Json(WriteResult::done(KnowledgeEntryResponse::try_from(
-        entry,
-    )?)))
+    Ok(outcome.into_response_with(StatusCode::OK))
 }
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
@@ -1171,6 +1164,93 @@ async fn resolve_operation<S: WebApiState>(
         return Ok((path, EntryOperation::Entry));
     }
     Err(ApiProblem::not_found())
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum KnowledgeCreateResponse {
+    Entry(Box<KnowledgeWriteResponse>),
+    Proposal(SubmittedBatchResponse),
+}
+
+enum KnowledgeOutcome<R> {
+    Direct(R),
+    Proposal(SubmittedBatchResponse),
+}
+
+impl<R: Serialize> KnowledgeOutcome<R> {
+    fn into_response_with(self, direct_status: StatusCode) -> Response {
+        match self {
+            Self::Direct(body) => (direct_status, Json(body)).into_response(),
+            Self::Proposal(batch) => (StatusCode::CREATED, Json(batch)).into_response(),
+        }
+    }
+}
+
+fn direct_entry_result(
+    entry: KnowledgeEntry,
+) -> Result<WriteResult<KnowledgeEntryResponse>, ApiProblem> {
+    Ok(WriteResult::done(KnowledgeEntryResponse::try_from(entry)?))
+}
+
+fn record_write_outcome<T, R>(
+    outcome: KnowledgeWriteOutcome<T>,
+    direct_status: u16,
+    id: impl FnOnce(&T) -> &str,
+    map: impl FnOnce(T) -> Result<R, ApiProblem>,
+) -> Result<(KnowledgeOutcome<R>, RecordedOutcome), ApiProblem> {
+    match outcome {
+        KnowledgeWriteOutcome::Direct(entry) => {
+            let recorded = RecordedOutcome {
+                status: direct_status,
+                result_ids: vec![Uuid::parse_str(id(&entry)).map_err(anyhow::Error::from)?],
+            };
+            Ok((KnowledgeOutcome::Direct(map(entry)?), recorded))
+        }
+        KnowledgeWriteOutcome::Proposed(submitted) => {
+            let recorded = proposed_outcome(&submitted)?;
+            Ok((
+                KnowledgeOutcome::Proposal(SubmittedBatchResponse::from_submitted(vec![
+                    *submitted,
+                ])?),
+                recorded,
+            ))
+        }
+    }
+}
+
+fn proposed_outcome(submitted: &SubmittedPersonRequest) -> Result<RecordedOutcome, ApiProblem> {
+    let proposal_id = submitted
+        .proposal_ids
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("Submitted proposal id missing"))?;
+    Ok(RecordedOutcome {
+        status: 201_u16,
+        result_ids: vec![
+            Uuid::parse_str(&submitted.person_request.details.id).map_err(anyhow::Error::from)?,
+            Uuid::parse_str(proposal_id).map_err(anyhow::Error::from)?,
+        ],
+    })
+}
+
+async fn replay_write_outcome<R>(
+    library: &LibraryState,
+    caller: &Caller,
+    outcome: &RecordedOutcome,
+    map: impl FnOnce(KnowledgeEntry) -> Result<R, ApiProblem>,
+) -> Result<KnowledgeOutcome<R>, ApiProblem> {
+    // POST /knowledge returns 201 for both outcomes; [request_id, proposal_id] marks a proposal replay without a schema change.
+    if outcome.result_ids.len() == 2 {
+        let submitted =
+            read_submitted_person_requests(library, caller, &outcome.result_ids[1..]).await?;
+        Ok(KnowledgeOutcome::Proposal(
+            SubmittedBatchResponse::from_submitted(submitted)?,
+        ))
+    } else {
+        let entry =
+            read_knowledge_entry_by_id(library, caller, &outcome.result_ids[0].to_string()).await?;
+        Ok(KnowledgeOutcome::Direct(map(entry)?))
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]

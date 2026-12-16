@@ -3,7 +3,7 @@ use crate::helpers::done_result;
 use crate::idempotency;
 use crate::person_requests::helpers as request_helpers;
 use crate::tasks::helpers as task_helpers;
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
 
@@ -690,33 +690,30 @@ async fn roll_back_knowledge_entry_fails_when_version_is_deletion() {
 }
 
 #[tokio::test]
-async fn roll_back_knowledge_entry_fails_when_caller_is_contributor() {
+async fn roll_back_knowledge_entry_fails_when_caller_is_viewer() {
     let server = two_people().await;
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team").await;
-    space_member(&server, &owner, Method::POST, "contributor").await;
+    space_member(&server, &owner, Method::POST, "viewer").await;
     let bob = login(&server, "bob").await;
     let first = seed(&server, &owner, "Guide").await;
-    for role in ["contributor", "viewer"] {
-        space_member(&server, &owner, Method::PATCH, role).await;
-        assert_eq!(
-            read(&server, &bob, &format!("{}?r=1", by_key(&knowledge_key(1)))).await,
-            first
-        );
-        assert_problem(
-            request(
-                &server,
-                &bob,
-                Method::POST,
-                &resource(&by_key(&knowledge_key(1)), "restore"),
-                json!({"from":1,"version":1}),
-            )
-            .await,
-            StatusCode::FORBIDDEN,
-            "access.role_not_allowed",
+    assert_eq!(
+        read(&server, &bob, &format!("{}?r=1", by_key(&knowledge_key(1)))).await,
+        first
+    );
+    assert_problem(
+        request(
+            &server,
+            &bob,
+            Method::POST,
+            &resource(&by_key(&knowledge_key(1)), "restore"),
+            json!({"from":1,"version":1}),
         )
-        .await;
-    }
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
     assert_eq!(
         read(&server, &owner, &by_key(&knowledge_key(1))).await,
         first
@@ -768,60 +765,363 @@ async fn create_knowledge_entry_returns_key_and_first_version() {
 }
 
 #[tokio::test]
-async fn create_knowledge_entry_fails_when_caller_is_contributor() {
+async fn contributor_knowledge_writes_open_proposals_and_owner_writes_stay_direct() {
     let server = two_people().await;
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team").await;
     let bob = login(&server, "bob").await;
-    for role in ["contributor", "viewer"] {
-        if role == "contributor" {
-            space_member(&server, &owner, Method::POST, role).await;
-            let (_, key) = idempotency::replay(
-                &server,
-                &bob,
-                (Method::POST, "/v1/namespaces/team/spaces"),
-                (json!({"name":"Contributor key"}), None),
-                StatusCode::CREATED,
-            )
-            .await;
-            assert_problem(
-                idempotency::send(
-                    &server,
-                    &bob,
-                    (Method::POST, &knowledge_path(), &key),
-                    json!({"path":"Guide", "summary":"Summary", "content":"Content"}),
-                )
-                .await,
-                StatusCode::FORBIDDEN,
-                "access.role_not_allowed",
-            )
-            .await;
-        } else {
-            space_member(&server, &owner, Method::PATCH, role).await;
-        }
+    space_member(&server, &owner, Method::POST, "contributor").await;
+
+    assert_contributor_create_and_keyed_replay(&server, &owner, &bob).await;
+    assert_contributor_entry_proposals(&server, &owner, &bob).await;
+    assert_contributor_refusals(&server, &owner, &bob).await;
+    assert_viewer_knowledge_refusals(&server, &owner, &bob).await;
+
+    space_member(&server, &owner, Method::PATCH, "admin").await;
+    let admin_direct = seed(&server, &bob, "AdminDirect").await;
+    assert_eq!(admin_direct["applied_by"], "bob");
+    assert_rule_permissions(
+        &server,
+        &owner,
+        &bob,
+        &by_key(admin_direct["key"].as_str().unwrap()),
+    )
+    .await;
+}
+
+async fn assert_contributor_proposal(
+    server: &Server,
+    owner: &Value,
+    response: Response,
+    expected_action: &str,
+) -> Value {
+    let status = response.status();
+    let body = response.json::<Value>().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let body = done_result(body);
+    let requests = body["requests"].as_array().unwrap();
+    assert_eq!(requests.len(), 1);
+    let submitted = &requests[0];
+    assert_eq!(submitted["status"], "pending");
+    let proposal = &submitted["proposals"][0];
+    assert_eq!(proposal["action"], expected_action);
+    assert!(proposal["rationale"].is_null());
+    let request_key = submitted["key"].as_str().unwrap();
+    assert_eq!(
+        request_helpers::read(server, owner, request_key).await["status"],
+        "pending"
+    );
+    submitted.clone()
+}
+
+async fn assert_contributor_create_and_keyed_replay(server: &Server, owner: &Value, bob: &Value) {
+    let created = assert_contributor_proposal(
+        server,
+        owner,
+        request(
+            server,
+            bob,
+            Method::POST,
+            &knowledge_path(),
+            json!({"path":"Guide", "summary":"Summary", "content":"Content"}),
+        )
+        .await,
+        "create",
+    )
+    .await;
+    assert_eq!(list(server, owner, &knowledge_path()).await, json!([]));
+    request_helpers::approve(server, owner, created["key"].as_str().unwrap()).await;
+    let live = read(server, owner, &by_key(&knowledge_key(1))).await;
+    assert_eq!(live["path"], "Guide");
+    assert_eq!(live["version"], 1);
+
+    let (keyed, _) = idempotency::replay(
+        server,
+        bob,
+        (Method::POST, &knowledge_path()),
+        (
+            json!({"path":"KeyedProposal", "summary":"Keyed", "content":"Body"}),
+            None,
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(keyed["requests"][0]["proposals"][0]["action"], "create");
+    request_helpers::approve(server, owner, keyed["requests"][0]["key"].as_str().unwrap()).await;
+}
+
+async fn assert_contributor_entry_proposals(server: &Server, owner: &Value, bob: &Value) {
+    let entry_path = by_key(&knowledge_key(1));
+    let (edit_body, _) = idempotency::replay(
+        server,
+        bob,
+        (Method::PATCH, &entry_path),
+        (json!({"version":1, "content":"password=secret12"}), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(
+        edit_body["requests"][0]["removed"],
+        json!(["1 secret removed from R-3's proposal; rotate it."])
+    );
+    assert_eq!(edit_body["requests"][0]["proposals"][0]["base_version"], 1);
+    assert_eq!(read(server, owner, &entry_path).await["version"], 1);
+    request_helpers::approve(
+        server,
+        owner,
+        edit_body["requests"][0]["key"].as_str().unwrap(),
+    )
+    .await;
+    let v2 = read(server, owner, &entry_path).await;
+    assert_eq!(v2["version"], 2);
+    assert_eq!(v2["content"], "password=[secret removed by Lorebay]");
+
+    let moved = assert_contributor_proposal(
+        server,
+        owner,
+        request(
+            server,
+            bob,
+            Method::POST,
+            &resource(&entry_path, "move"),
+            json!({"version":2, "to":"Moved/Guide"}),
+        )
+        .await,
+        "change",
+    )
+    .await;
+    assert_eq!(moved["proposals"][0]["new_path"], "Moved/Guide");
+    assert_eq!(read(server, owner, &entry_path).await["path"], "Guide");
+    request_helpers::approve(server, owner, moved["key"].as_str().unwrap()).await;
+    assert_eq!(
+        read(server, owner, &entry_path).await["path"],
+        "Moved/Guide"
+    );
+    assert_contributor_restore_and_delete(server, owner, bob, &entry_path).await;
+}
+
+async fn assert_contributor_restore_and_delete(
+    server: &Server,
+    owner: &Value,
+    bob: &Value,
+    entry_path: &str,
+) {
+    let live_restore = assert_contributor_proposal(
+        server,
+        owner,
+        request(
+            server,
+            bob,
+            Method::POST,
+            &resource(entry_path, "restore"),
+            json!({"from":1, "version":2}),
+        )
+        .await,
+        "change",
+    )
+    .await;
+    assert_eq!(live_restore["proposals"][0]["new_content"], "Content");
+    assert_eq!(read(server, owner, entry_path).await["version"], 2);
+    request_helpers::approve(server, owner, live_restore["key"].as_str().unwrap()).await;
+    let v3 = read(server, owner, entry_path).await;
+    assert_eq!(v3["version"], 3);
+    assert_eq!(v3["content"], "Content");
+
+    let deleted = assert_contributor_proposal(
+        server,
+        owner,
+        request(
+            server,
+            bob,
+            Method::DELETE,
+            &format!("{entry_path}?version=3"),
+            Value::Null,
+        )
+        .await,
+        "delete",
+    )
+    .await;
+    assert_eq!(read(server, owner, entry_path).await["kind"], "content");
+    request_helpers::approve(server, owner, deleted["key"].as_str().unwrap()).await;
+    let v4 = read(server, owner, entry_path).await;
+    assert_eq!(v4["version"], 4);
+    assert_eq!(v4["kind"], "deletion");
+
+    assert_contributor_deleted_restore(server, owner, bob, entry_path).await;
+}
+
+async fn assert_contributor_deleted_restore(
+    server: &Server,
+    owner: &Value,
+    bob: &Value,
+    entry_path: &str,
+) {
+    let deleted_restore = assert_contributor_proposal(
+        server,
+        owner,
+        request(
+            server,
+            bob,
+            Method::POST,
+            &resource(entry_path, "restore"),
+            json!({"from":2, "version":4}),
+        )
+        .await,
+        "change",
+    )
+    .await;
+    assert_eq!(deleted_restore["proposals"][0]["base_version"], 4);
+    request_helpers::approve(server, owner, deleted_restore["key"].as_str().unwrap()).await;
+    let v5 = read(server, owner, entry_path).await;
+    assert_eq!(v5["version"], 5);
+    assert_eq!(v5["kind"], "content");
+    assert_eq!(v5["content"], "password=[secret removed by Lorebay]");
+}
+
+async fn assert_contributor_refusals(server: &Server, owner: &Value, bob: &Value) {
+    let entry_path = by_key(&knowledge_key(1));
+    let outdated = assert_contributor_proposal(
+        server,
+        owner,
+        request(
+            server,
+            bob,
+            Method::PATCH,
+            &entry_path,
+            json!({"version":1, "summary":"Outdated edit"}),
+        )
+        .await,
+        "change",
+    )
+    .await;
+    assert_eq!(outdated["proposals"][0]["outdated"], true);
+
+    assert_problem(
+        request(
+            server,
+            bob,
+            Method::PATCH,
+            &entry_path,
+            json!({"version":99, "summary":"Future edit"}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_problem(
+        request(
+            server,
+            bob,
+            Method::POST,
+            &resource(&entry_path, "restore"),
+            json!({"from":4, "version":5}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_contributor_move_path_taken(server, owner, bob, &entry_path).await;
+}
+
+async fn assert_contributor_move_path_taken(
+    server: &Server,
+    owner: &Value,
+    bob: &Value,
+    entry_path: &str,
+) {
+    assert_problem(
+        request(
+            server,
+            bob,
+            Method::POST,
+            &resource(entry_path, "move"),
+            json!({"version":5, "to":"KeyedProposal"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.path_taken",
+    )
+    .await;
+    let doomed = seed(server, owner, "DeletedTarget").await;
+    delete(server, owner, &by_key(doomed["key"].as_str().unwrap())).await;
+    assert_problem(
+        request(
+            server,
+            bob,
+            Method::POST,
+            &resource(entry_path, "move"),
+            json!({"version":5, "to":"DeletedTarget"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.path_taken",
+    )
+    .await;
+}
+
+async fn assert_viewer_knowledge_refusals(server: &Server, owner: &Value, bob: &Value) {
+    space_member(server, owner, Method::PATCH, "viewer").await;
+    let (_, key) = idempotency::replay(
+        server,
+        bob,
+        (Method::POST, "/v1/namespaces/team/spaces"),
+        (json!({"name":"Viewer key"}), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_problem(
+        idempotency::send(
+            server,
+            bob,
+            (Method::POST, &knowledge_path(), &key),
+            json!({"path":"Blocked", "summary":"Summary", "content":"Content"}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    let entry_path = by_key(&knowledge_key(1));
+    for (method, path, payload) in [
+        (
+            Method::POST,
+            knowledge_path(),
+            json!({"path":"Blocked", "summary":"Summary", "content":"Content"}),
+        ),
+        (
+            Method::PATCH,
+            entry_path.clone(),
+            json!({"version":5, "summary":"Blocked"}),
+        ),
+        (
+            Method::DELETE,
+            format!("{entry_path}?version=5"),
+            Value::Null,
+        ),
+        (
+            Method::POST,
+            resource(&entry_path, "restore"),
+            json!({"from":1, "version":5}),
+        ),
+        (
+            Method::POST,
+            resource(&entry_path, "move"),
+            json!({"version":5, "to":"BlockedMove"}),
+        ),
+    ] {
         assert_problem(
-            request(
-                &server,
-                &bob,
-                Method::POST,
-                &knowledge_path(),
-                json!({"path":"Guide", "summary":"Summary", "content":"Content"}),
-            )
-            .await,
+            request(server, bob, method, &path, payload).await,
             StatusCode::FORBIDDEN,
             "access.role_not_allowed",
         )
         .await;
     }
-    assert_eq!(list(&server, &owner, &knowledge_path()).await, json!([]));
-    space_member(&server, &owner, Method::PATCH, "admin").await;
-    assert_eq!(seed(&server, &bob, "Guide").await["applied_by"], "bob");
-    assert_rule_permissions(&server, &owner, &bob).await;
 }
 
-async fn assert_rule_permissions(server: &Server, owner: &Value, bob: &Value) {
-    let path = by_key(&knowledge_key(1));
-    assert_eq!(mark(server, bob, &path, true).await["rule"], true);
+async fn assert_rule_permissions(server: &Server, owner: &Value, bob: &Value, path: &str) {
+    assert_eq!(mark(server, bob, path, true).await["rule"], true);
     for role in ["contributor", "viewer"] {
         space_member(server, owner, Method::PATCH, role).await;
         assert_eq!(
@@ -833,7 +1133,7 @@ async fn assert_rule_permissions(server: &Server, owner: &Value, bob: &Value) {
                 server,
                 bob,
                 Method::POST,
-                &resource(&path, "rule"),
+                &resource(path, "rule"),
                 json!({"version":2,"rule":false}),
             )
             .await,
@@ -842,7 +1142,7 @@ async fn assert_rule_permissions(server: &Server, owner: &Value, bob: &Value) {
         )
         .await;
     }
-    assert_eq!(read(server, owner, &path).await["rule"], true);
+    assert_eq!(read(server, owner, path).await["rule"], true);
 }
 
 #[tokio::test]
@@ -864,43 +1164,49 @@ async fn create_knowledge_entry_fails_when_caller_is_agent() {
     )
     .await;
     seed(&server, &owner, "Guide").await;
-    assert_problem(
-        request(
-            &server,
-            &agent,
+    assert_agent_entry_refusals(&server, &agent).await;
+    assert_eq!(
+        read(&server, &agent, &by_key(&knowledge_key(1))).await["version"],
+        1
+    );
+}
+
+async fn assert_agent_entry_refusals(server: &Server, agent: &Value) {
+    let entry_path = by_key(&knowledge_key(1));
+    for (method, target, body) in [
+        (
             Method::POST,
-            &resource(&by_key(&knowledge_key(1)), "rule"),
+            resource(&entry_path, "rule"),
             json!({"version":1,"rule":true}),
-        )
-        .await,
-        StatusCode::FORBIDDEN,
-        "caller.person_only",
-    )
-    .await;
-    for method in [Method::PATCH, Method::DELETE] {
-        let target = if method == Method::DELETE {
-            format!("{}?version=1", by_key(&knowledge_key(1)))
-        } else {
-            by_key(&knowledge_key(1))
-        };
+        ),
+        (
+            Method::PATCH,
+            entry_path.clone(),
+            json!({"version":1,"summary":"Other"}),
+        ),
+        (
+            Method::DELETE,
+            format!("{entry_path}?version=1"),
+            Value::Null,
+        ),
+        (
+            Method::POST,
+            resource(&entry_path, "move"),
+            json!({"version":1,"to":"Moved"}),
+        ),
+        (
+            Method::POST,
+            resource(&entry_path, "restore"),
+            json!({"from":1,"version":1}),
+        ),
+    ] {
         assert_problem(
-            request(
-                &server,
-                &agent,
-                method,
-                &target,
-                json!({"version":1,"summary":"Other"}),
-            )
-            .await,
+            request(server, agent, method, &target, body).await,
             StatusCode::FORBIDDEN,
             "caller.person_only",
         )
         .await;
     }
-    assert_eq!(
-        read(&server, &agent, &by_key(&knowledge_key(1))).await["version"],
-        1
-    );
 }
 
 async fn assert_agent_cannot_probe_spaces(server: &Server, owner: &Value, agent: &Value) {
@@ -1932,7 +2238,7 @@ async fn assert_keyed_knowledge_writes(server: &Server, owner: &Value) {
     space_member(server, owner, Method::PATCH, "admin").await;
     let bob = login(server, "bob").await;
     let body = json!({"version":6,"content":"password=secret12"});
-    let (_, key) = idempotency::replay(
+    let (mut first_patch, key) = idempotency::replay(
         server,
         &bob,
         (Method::PATCH, &path),
@@ -1940,7 +2246,13 @@ async fn assert_keyed_knowledge_writes(server: &Server, owner: &Value) {
         StatusCode::OK,
     )
     .await;
+    first_patch.as_object_mut().unwrap().remove("removed");
     space_member(server, owner, Method::PATCH, "contributor").await;
+    let replayed =
+        idempotency::send(server, &bob, (Method::PATCH, &path, &key), body.clone()).await;
+    assert_eq!(replayed.status(), StatusCode::OK);
+    assert_eq!(replayed.json::<Value>().await.unwrap(), first_patch);
+    space_member(server, owner, Method::PATCH, "viewer").await;
     assert_problem(
         idempotency::send(server, &bob, (Method::PATCH, &path, &key), body).await,
         StatusCode::FORBIDDEN,
