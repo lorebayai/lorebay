@@ -71,7 +71,7 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
             person_request,
         } => return withdraw(store, space.as_deref(), &person_request).await,
     };
-    decide_request(store, target, action, input).await
+    decide_request(store, target, action, input, None).await
 }
 
 pub(super) async fn show(space: &Space, person_request: &str) -> Result<Outcome> {
@@ -397,6 +397,7 @@ async fn decide_request(
     (supplied, key): (Option<String>, String),
     action: &str,
     input: Value,
+    prefetched: Option<Value>,
 ) -> Result<Outcome> {
     let (space, key) = Space::item(store, supplied.as_deref(), &key, REQUEST_GROUP)?;
     let http = Http::new()?;
@@ -405,14 +406,18 @@ async fn decide_request(
         let target = match write.target(store).await? {
             Some(target) => target,
             None => {
-                let current = http
-                    .authorized(
-                        &space.session,
-                        Method::GET,
-                        &space.path(&[PERSON_REQUESTS, &key])?,
-                        None,
-                    )
-                    .await?;
+                let current = match prefetched {
+                    Some(current) => current,
+                    None => {
+                        http.authorized(
+                            &space.session,
+                            Method::GET,
+                            &space.path(&[PERSON_REQUESTS, &key])?,
+                            None,
+                        )
+                        .await?
+                    }
+                };
                 write
                     .bind_target(store, decision_target(&current, action)?)
                     .await?
@@ -471,6 +476,7 @@ async fn answer(
     (mut supplied, key): (Option<String>, String),
     (text, option): (Option<String>, Option<String>),
 ) -> Result<Outcome> {
+    let mut prefetched = None;
     if supplied.is_none() && Uuid::parse_str(&key).is_ok() {
         let session = resolve_sign_in(store, REQUEST_GROUP)?;
         let namespace = &session.sign_in.namespace;
@@ -482,12 +488,17 @@ async fn answer(
             .as_str()
             .ok_or_else(invalid_response)?;
         supplied = Some(format!("{namespace}/{slug}"));
+        prefetched = Some(current);
     }
     decide_request(
         store,
         (supplied, key),
         "answer",
-        json!({"text":text,"option":option}),
+        match text {
+            Some(text) => json!({"text":text}),
+            None => json!({"option":option}),
+        },
+        prefetched,
     )
     .await
 }
@@ -509,6 +520,9 @@ fn decision_call(
             space.path(&["knowledge", "proposals", &id, action])?
         }
         WriteTargetKind::Default => {
+            if action == "decline" && body["reason"].is_null() {
+                body = json!({});
+            }
             if let Some(version) = target.version {
                 body["version"] = json!(version);
             }

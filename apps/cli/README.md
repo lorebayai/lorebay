@@ -17,6 +17,7 @@ cargo run -p lorebay-cli -- login --server https://lorebay.example.com/api --no-
 cargo run -p lorebay-cli -- agent list --json
 cargo run -p lorebay-cli -- agent disconnect '<agent-id>' --yes
 cargo run -p lorebay-cli -- agent disconnect-sign-in '<sign-in-id>' --yes
+cargo run -p lorebay-cli -- space list --json
 cargo run -p lorebay-cli -- space create Team
 cargo run -p lorebay-cli -- space join-prompt acme/team --tool codex --prompt-only
 cargo run -p lorebay-cli -- space show acme/team
@@ -55,24 +56,23 @@ cargo run -p lorebay-cli -- request answer R-3 'Ship the stable release' --space
 cargo run -p lorebay-cli -- request answer '<request-id>' --option '<option-id>'
 cargo run -p lorebay-cli -- open https://lorebay.example.com/acme/team/tasks/T-1
 cargo run -p lorebay-cli -- audit list --actor people --csv
+cargo run -p lorebay-cli -- logout
 ```
 
-Sign-in always uses a device code; `--device` is accepted with no effect.
-The CLI keeps one sign-in per server and namespace. Use `--namespace` to
-choose a namespace on the current server. `--json` prints JSON lines and
-adds a `next` line for one continuation. With several task continuations,
-each group's command goes to stderr. `--space` takes a bare slug in the current
-namespace or `<namespace>/<space>`. `request approve` and `request decline` take
-Approval or single Knowledge proposal keys or IDs. Read the proposal UUID and
-revision before deciding. `request answer` takes exactly one written answer or
-`--option <id>`, reads the Question and binds its version before answering, and
-prints its receipt. Revision names the parent and `--proposal-id`.
-Task, Knowledge, request and file targets take full text references such as
-`acme/team#T-1`; keys, IDs and `#T-1` need `--space`, except request answering
-or withdrawal by UUID using the selected namespace.
-`open` prints what a short link, address or reference names as its read does,
-a request before its target, and refuses another server's link unread.
-Redirecting output keeps the human format unless `--json` is set.
+Sign-in uses a device code; `--device` has no effect. The CLI keeps one sign-in
+per server and namespace; `--namespace` selects a namespace on that server.
+`--json` prints JSON lines and a `next` line for one continuation. With several
+task continuations, each group's command goes to stderr. `--space` takes a bare
+slug in the current namespace or `<namespace>/<space>`. `request approve` and
+`request decline` take Approval or single Knowledge proposal keys or IDs. Read
+the proposal UUID and revision first. `request answer` takes one written
+answer or `--option <id>`, reads the Question, binds its version and prints a
+receipt. Revision names the parent and `--proposal-id`. Task, Knowledge, request
+and file targets take text references such as `acme/team#T-1`; keys, IDs and
+`#T-1` need `--space`, except request answering or withdrawal by UUID in the
+selected namespace. `open` prints what a short link, address or reference names
+as its read does, a request before its target, and refuses another server's link
+unread. Redirecting output keeps the human format unless `--json` is set.
 
 Agent IDs survive renames and connections; `agent show` includes metadata and retained endings. Disconnection and removal preview in a terminal unless you use `--yes`.
 A single agent's last usable connection is protected. `remove` and `decline` take `--space`; `disconnect` and `remove --sponsor` require `manage_agents`.

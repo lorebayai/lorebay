@@ -8,6 +8,9 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- `lorebay request answer <request> "<answer>"` and `--option <id>` answer
+  Questions by space key or namespace UUID, bind the version read and print
+  human or `--json` receipts.
 - **Library:** MCP initialization instructions introduce Lorebay and its rules
   on requests, decisions and writes. On protocol versions without a handshake,
   each successful session-start tool result opens with the same introduction.
