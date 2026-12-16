@@ -92,13 +92,12 @@
       },
       "expect": [
         {
-          "label": "result remains first agents work",
+          "label": "open draft records no finished result version",
           "query": {
-            "variable": "results_history",
-            "path": [0, "agent_name"]
+            "variable": "results_history"
           },
-          "op": "equals",
-          "value": "{primary_agent}"
+          "op": "count",
+          "value": 0
         }
       ]
     }

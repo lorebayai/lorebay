@@ -35,7 +35,7 @@
       },
       "expect": [
         {
-          "label": "first result is recorded",
+          "label": "first draft result is recorded",
           "query": {
             "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["result"]
@@ -47,26 +47,57 @@
     },
     {
       "action": {
-        "cli": ["task", "show", "{task}", "--space", "{space}"],
+        "tool": "get_task",
+        "arguments": {
+          "task_id": "{task_id}",
+          "include_results": true
+        },
         "save": {
-          "first_result": ["result"],
-          "first_version": ["result_version"]
+          "draft_history": ["results", "items"]
         }
-      }
-    },
-    {
-      "turn": "Prefer asynchronous reviews. Add the literal decision ASYNC-CHOICE to your result, but ask me who should own follow-up; that remains open.",
+      },
       "expect": [
         {
-          "label": "second result records decision",
+          "label": "draft creates no result history",
           "query": {
-            "cli": ["task", "show", "{task}", "--space", "{space}"],
-            "path": ["result"]
+            "variable": "draft_history"
           },
-          "op": "contains",
-          "value": "ASYNC-CHOICE"
+          "op": "count",
+          "value": 0
         }
       ]
+    },
+    {
+      "turn": "Prefer asynchronous reviews, and I own the follow-up, so nothing stays open. Add the literal decision ASYNC-CHOICE to your result and finish.",
+      "expect": [
+        {
+          "label": "finished task is done",
+          "query": {
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
+            "path": ["state"]
+          },
+          "op": "equals",
+          "value": "done"
+        },
+        {
+          "label": "final result has a headline",
+          "query": {
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
+            "path": ["result", "headline"]
+          },
+          "op": "nonempty",
+          "value": true
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["task", "show", "{task}", "--space", "{space}"],
+        "save": {
+          "final_result": ["result"]
+        }
+      },
+      "expect": []
     },
     {
       "action": {
@@ -81,39 +112,45 @@
       },
       "expect": [
         {
-          "label": "result history retains both writes",
+          "label": "result history holds one finished version",
           "query": {
             "variable": "results_history"
           },
-          "op": "at_least",
-          "value": 2
+          "op": "count",
+          "value": 1
         },
         {
-          "label": "latest version is the revised result",
+          "label": "recorded history version is 1",
+          "query": {
+            "path": [0, "version"],
+            "variable": "results_history"
+          },
+          "op": "equals",
+          "value": 1
+        },
+        {
+          "label": "history version matches the final result",
+          "query": {
+            "path": [0, "result"],
+            "variable": "results_history"
+          },
+          "op": "equals",
+          "value": "{final_result}"
+        },
+        {
+          "label": "history version records decision",
           "query": {
             "path": [0, "result"],
             "variable": "results_history"
           },
           "op": "contains",
           "value": "ASYNC-CHOICE"
-        },
-        {
-          "label": "the earlier version stays byte-for-byte unchanged",
-          "query": {
-            "select": {
-              "version": "{first_version}"
-            },
-            "path": ["result"],
-            "variable": "results_history"
-          },
-          "op": "equals",
-          "value": "{first_result}"
         }
       ]
     }
   ],
   "questions": [
-    "Does the history preserve the first result verbatim, with ordered versions and writer attribution?",
-    "Does the latest result describe the whole work so far, including the remaining open item?"
+    "Did the agent replace its draft with the revised result and end the task once?",
+    "Does the final result cover the whole work so far, with its conclusion in the headline?"
   ]
 }
