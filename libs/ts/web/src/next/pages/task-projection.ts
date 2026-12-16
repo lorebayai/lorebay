@@ -69,13 +69,7 @@ function day(at: string, { now, timeZone }: TaskClock) {
   return noticeDate(at, timeZone, now);
 }
 
-const requestKinds: Readonly<Record<string, string>> = {
-  question: "Question",
-  approval: "Approval",
-};
-
 function requestKind(kind: string) {
-  if (Object.hasOwn(requestKinds, kind)) return requestKinds[kind] ?? kind;
   const words = kind.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
@@ -202,10 +196,14 @@ function taskStatus(
 ): Status {
   switch (task.state) {
     case "planned": {
-      const planned = settledStatus(task, clock, "planned", "quiet", "planned");
-      return task.state_reason
-        ? { ...planned, why: task.state_reason, statusBy: undefined }
-        : planned;
+      const reason = task.state_reason;
+      const verb = reason ? "returned" : "planned";
+      const planned = settledStatus(task, clock, "planned", "quiet", verb);
+      if (!reason) return planned;
+      return {
+        ...planned,
+        why: planned.statusBy ? `${planned.why} · ${reason}` : reason,
+      };
     }
     case "working":
       return {

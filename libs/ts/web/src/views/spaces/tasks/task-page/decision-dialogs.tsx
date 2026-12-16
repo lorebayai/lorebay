@@ -132,6 +132,7 @@ export function CancelTaskDialog({
           <Textarea
             id={inputId}
             rows={3}
+            maxLength={2000}
             required
             readOnly={pending}
             value={reason}

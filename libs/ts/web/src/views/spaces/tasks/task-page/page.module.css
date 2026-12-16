@@ -269,12 +269,12 @@
 
 /* A phone first draws the server's wide markup; one column keeps it inside the screen. */
 @media (width < 640px) {
-  .page:not([data-phone], [data-tight]) {
+  .page[data-server-markup] {
     grid-template-rows: none;
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .page:not([data-phone], [data-tight]) > :is(.header, .main, .side) {
+  .page[data-server-markup] > :is(.header, .main, .side) {
     position: static;
     grid-row: auto;
     grid-column: 1;

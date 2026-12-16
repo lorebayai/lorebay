@@ -51,7 +51,7 @@ import {
   Verdict,
 } from "./decision";
 import { CancelTaskDialog } from "./decision-dialogs";
-import { LoadingTask, MissingTask } from "./edges";
+import { LoadingTask, MissingTask, useServerMarkup } from "./edges";
 import { TaskActors, TaskNavigation } from "./frame";
 import { PriorVerdict } from "./prior-verdict";
 import { projectTaskFile } from "./files-model";
@@ -250,6 +250,7 @@ function TaskPage({
 }) {
   const view = useTask(props, paymentCapture);
   const { phone, scene, setTight, taskHref } = view;
+  const serverMarkup = useServerMarkup();
   const page = useRef<HTMLElement>(null);
   const panel = view.layout === "panel" && !phone;
   const phoneSheet = phone && view.layout === "sheet";
@@ -683,6 +684,7 @@ function TaskPage({
       ref={page}
       className={css.page}
       data-task-view=""
+      data-server-markup={serverMarkup || undefined}
       data-tight={view.tight || undefined}
       data-phone={phone || undefined}
       data-sheet={phoneSheet || undefined}

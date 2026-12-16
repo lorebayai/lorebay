@@ -41,6 +41,7 @@ async function readPage<Page extends z.ZodType>(
 
 type OutlineRead = {
   first: NonNullable<TaskDetail["outline"]>;
+  total: number;
   rows: readonly TaskCheckpoint[];
   cursor: string | null;
 };
@@ -53,6 +54,14 @@ function withCheckpoints(
   return [...rows, ...added.filter(({ id }) => !ids.has(id))];
 }
 
+/** Where to read next: past the first page again when the last page came before newer checkpoints. */
+function nextCursor(
+  cursor: string | null,
+  { first, total, rows }: Omit<OutlineRead, "cursor">,
+) {
+  return cursor ?? (rows.length < total ? first.next_cursor : null);
+}
+
 /** Keeps the checkpoints already read when the page's first ones are read again. */
 function refreshedOutline(
   read: OutlineRead,
@@ -61,11 +70,8 @@ function refreshedOutline(
 ): OutlineRead {
   const rows = withCheckpoints(first.items, read.rows);
   const deeper = rows.length > first.items.length ? read.cursor : null;
-  return {
-    first,
-    rows,
-    cursor: deeper ?? (rows.length < total ? first.next_cursor : null),
-  };
+  const outline = { first, total, rows };
+  return { ...outline, cursor: nextCursor(deeper, outline) };
 }
 
 export function useTaskOutline(
@@ -77,6 +83,7 @@ export function useTaskOutline(
   const first = task.outline ?? { items: [], next_cursor: null };
   const [stored, setRead] = useState<OutlineRead>({
     first,
+    total: task.checkpoint_count,
     rows: first.items,
     cursor: first.next_cursor,
   });
@@ -105,11 +112,10 @@ export function useTaskOutline(
         added = withCheckpoints(read.rows, page.items).slice(read.rows.length);
         cursor = page.next_cursor;
       }
-      setRead((value) => ({
-        ...value,
-        rows: withCheckpoints(value.rows, added),
-        cursor,
-      }));
+      setRead(({ first, total, rows }) => {
+        const outline = { first, total, rows: withCheckpoints(rows, added) };
+        return { ...outline, cursor: nextCursor(cursor, outline) };
+      });
       setStatus("idle");
       const next = added[0]?.chapter;
       if (chapter !== undefined && next !== undefined)
@@ -224,6 +230,11 @@ export function useResultVersions(source: TaskSource, task: TaskDetail) {
   };
 }
 
+/** The server takes a reason of one line. */
+function oneLine(reason: string) {
+  return reason.trim().replaceAll(/\s*[\r\n]\s*/gu, " ");
+}
+
 const cancelUnavailable =
   "Lorebay couldn’t get the result of this change. Try again.";
 
@@ -247,10 +258,11 @@ export function useTaskCancel(
     setAnswer(undefined);
   }
 
-  async function onCancel(reason: string) {
+  async function onCancel(typed: string) {
     if (pending.current) return;
     pending.current = true;
     setAnswer({ pending: true });
+    const reason = oneLine(typed);
     if (attempt.current?.reason !== reason)
       attempt.current = { reason, key: newIdempotencyKey() };
     const { key } = attempt.current;
@@ -296,8 +308,13 @@ export function useTaskCancel(
     pending: answer?.pending ?? false,
     error: answer?.error,
     setOpen: (next: boolean) => {
-      if (next) setOpen(true);
-      else close();
+      if (next) {
+        setOpen(true);
+        return;
+      }
+      close();
+      // Without an answer the task may be canceled.
+      if (attempt.current) onAnswer();
     },
     onCancel: (reason: string) => {
       void onCancel(reason);

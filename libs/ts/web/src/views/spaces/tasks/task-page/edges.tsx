@@ -3,10 +3,23 @@ import { OfflineNotice } from "../../../../shell/state-view";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import type { RefObject } from "react";
+import { useSyncExternalStore, type RefObject } from "react";
 import type { TaskView } from "./use-task";
 import css from "./edges.module.css";
 import pageCss from "./page.module.css";
+
+function subscribeHydration() {
+  return () => {};
+}
+
+/** True for the markup the server drew, until the page hydrates. */
+export function useServerMarkup() {
+  return useSyncExternalStore(
+    subscribeHydration,
+    () => false,
+    () => true,
+  );
+}
 
 export function LoadingTask({
   phone,
@@ -17,6 +30,7 @@ export function LoadingTask({
   tight?: boolean;
   pageRef?: RefObject<HTMLElement | null>;
 }) {
+  const serverMarkup = useServerMarkup();
   return (
     <div
       ref={(element) => {
@@ -26,6 +40,7 @@ export function LoadingTask({
       aria-busy="true"
       className={[pageCss.page, css.loading].join(" ")}
       data-wide=""
+      data-server-markup={serverMarkup || undefined}
       data-phone={phone || undefined}
       data-tight={tight || undefined}
     >
