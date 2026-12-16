@@ -42,7 +42,6 @@ pub enum ApprovePersonRequestOutcome {
 pub struct StepUpWait {
     pub waiting_on: String,
     pub request_id: String,
-    pub request_key: String,
     pub detail: String,
 }
 
@@ -586,16 +585,12 @@ async fn apply_bound_proposal(
     }
     check_hash(write, caller, parent, model, hash).await?;
     if super::knowledge_rules::is_rule_change(&entry, model) {
-        let number = parent
-            .number
-            .ok_or_else(|| anyhow::anyhow!("Proposal request has no key number"))?;
         let waiting_on =
             waiting_person_name(write.transaction(), &caller.tenant_id, parent, caller).await?;
         write.finish_without_record();
         return Ok(BoundProposalApply::Waiting(StepUpWait {
             waiting_on,
             request_id: parent.id.to_string(),
-            request_key: format_key(KeyKind::Request, number),
             detail: super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned(),
         }));
     }

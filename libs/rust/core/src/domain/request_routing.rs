@@ -158,21 +158,58 @@ pub(crate) async fn pass_ineligible_requests(
         changes.push((row.id, waiter));
         handoffs.push(handoff_record(&row, waiter, cause));
     }
-    save_request_handoffs(write, tenant, changes, assignments, handoffs).await?;
-    Ok(())
+    commit_handoffs(write, tenant, &changes, assignments, handoffs).await
 }
 
-async fn save_request_handoffs(
+pub(super) async fn pass_rule_requests(
     write: &mut Write<'_>,
     tenant: &str,
-    changes: Vec<(Uuid, Option<Uuid>)>,
-    assignments: Vec<space_request_assignment::ActiveModel>,
-    handoffs: Vec<(Refs, BTreeMap<String, serde_json::Value>)>,
+    space: Uuid,
+    requests: &mut [&mut space_person_request::Model],
 ) -> anyhow::Result<()> {
+    if requests
+        .iter()
+        .all(|row| row.status != "pending" || row.waits_on.is_none())
+    {
+        return Ok(());
+    }
+    let roster = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active_in_space(tenant, &space.to_string())
+        .await?;
+    let (mut changes, mut assignments, mut handoffs) = (Vec::new(), Vec::new(), Vec::new());
+    for row in requests.iter_mut() {
+        let Some(person) = row.waits_on else {
+            continue;
+        };
+        let Some((from, to, waiter)) =
+            next_waiter(write.transaction(), row, &roster, (person, None), true).await?
+        else {
+            continue;
+        };
+        assignments.push(assignment_model(row.id, from, to, "role_changed")?);
+        changes.push((row.id, waiter));
+        handoffs.push(handoff_record(row, waiter, "role_changed"));
+        row.waits_on = waiter;
+    }
+    commit_handoffs(write, tenant, &changes, assignments, handoffs).await
+}
+
+async fn commit_handoffs(
+    write: &mut Write<'_>,
+    tenant: &str,
+    changes: &[(Uuid, Option<Uuid>)],
+    assignments: Vec<space_request_assignment::ActiveModel>,
+    handoffs: Vec<(Refs, BTreeMap<String, Value>)>,
+) -> anyhow::Result<()> {
+    if changes.is_empty() {
+        return Ok(());
+    }
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .set_waiters(&changes)
+        .set_waiters(changes)
         .await?;
     RequestAssignmentRepository::builder()
         .connection(write.transaction())

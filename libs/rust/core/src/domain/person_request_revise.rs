@@ -103,7 +103,7 @@ async fn revise_in_space(
         proposal_id,
         changes,
     } = revision;
-    let (parent, proposal, identity, _, entry) = lock_parent_child(
+    let (mut parent, proposal, identity, _, entry) = lock_parent_child(
         write,
         caller,
         space,
@@ -119,14 +119,16 @@ async fn revise_in_space(
         .map(|changes| clean_changes(changes, &mut sanitizer, &location))
         .transpose()?;
     let (proposal, was_outdated) =
-        refresh_proposal(write, caller, proposal, changes, entry).await?;
+        refresh_proposal(write, caller, proposal, changes, &entry).await?;
     let mut refs = object_refs("request", parent.id, Some(parent_space_id));
     refs.version = Some(proposal.revision);
-    KnowledgeProposalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(proposal.into_active_model().reset_all())
-        .await?;
+    persist_revised_proposal(
+        write,
+        caller,
+        (&mut parent, parent_space_id),
+        (proposal, &entry),
+    )
+    .await?;
     let result = person_request_result(
         &caller.tenant_id,
         Some(caller),
@@ -149,6 +151,29 @@ async fn revise_in_space(
         },
         identity,
     ))
+}
+
+async fn persist_revised_proposal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (parent, parent_space_id): (&mut space_person_request::Model, uuid::Uuid),
+    (proposal, entry): (space_knowledge_proposal::Model, &space_knowledge::Model),
+) -> Result<(), PersonRequestError> {
+    let proposal = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(proposal.into_active_model().reset_all())
+        .await?;
+    if super::knowledge_rules::is_rule_change(entry, &proposal) {
+        super::request_routing::pass_rule_requests(
+            write,
+            &caller.tenant_id,
+            parent_space_id,
+            &mut [parent],
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 fn parent_space_and_number(
@@ -187,7 +212,7 @@ async fn refresh_proposal(
     caller: &Caller,
     mut proposal: space_knowledge_proposal::Model,
     changes: Option<KnowledgeChanges>,
-    entry: space_knowledge::Model,
+    entry: &space_knowledge::Model,
 ) -> Result<(space_knowledge_proposal::Model, bool), PersonRequestError> {
     let was_outdated = proposal.action != "create"
         && (proposal.base_version != entry.latest_version
@@ -218,7 +243,7 @@ async fn refresh_proposal(
     if proposal.action == "change" {
         super::knowledge_rules::check_proposal_rules_limit(
             write.transaction(),
-            &entry,
+            entry,
             proposal.new_rule,
             proposal.new_content.as_deref(),
         )
@@ -238,7 +263,7 @@ async fn refresh_proposal(
 async fn refresh_reserved_entry(
     write: &Write<'_>,
     proposal: &space_knowledge_proposal::Model,
-    entry: space_knowledge::Model,
+    entry: &space_knowledge::Model,
 ) -> Result<(), PersonRequestError> {
     if proposal.action == "create"
         && let Some(name) = &proposal.new_path
@@ -250,7 +275,7 @@ async fn refresh_reserved_entry(
             Some(&entry.id.to_string()),
         )
         .await?;
-        let mut entry = entry.into_active_model();
+        let mut entry = entry.clone().into_active_model();
         entry.path = Set(name.clone());
         if proposal.clear_display_name {
             entry.display_name = Set(None);

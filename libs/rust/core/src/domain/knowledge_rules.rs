@@ -15,7 +15,10 @@ use super::stored::stored_time;
 use super::time::now_millis;
 use crate::entity::{space_knowledge, space_knowledge_proposal};
 use crate::operation::{OperationAccess, object_refs};
-use crate::repository::{KnowledgeRepository, KnowledgeRuleRow, KnowledgeVersionRepository};
+use crate::repository::{
+    KnowledgeProposalRepository, KnowledgeRepository, KnowledgeRuleRow, KnowledgeVersionRepository,
+    PersonRequestRepository,
+};
 use crate::{
     CallTarget, Caller, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeTarget,
     KnowledgeWriteOutcome, LibraryState, Page, PageOptions, PersonRequestContent,
@@ -333,6 +336,9 @@ async fn save_mark(
         None,
     )
     .await?;
+    if rule && !previous {
+        pass_pending_rule_parents(write, &caller.tenant_id, &entry).await?;
+    }
     let after = EntrySnapshot::read(write.transaction(), &entry).await?;
     rebase_open_proposals(write.transaction(), entry.id, &before, &after, None).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
@@ -348,6 +354,29 @@ async fn save_mark(
         .into(),
     );
     Ok(entry)
+}
+
+async fn pass_pending_rule_parents(
+    write: &mut Write<'_>,
+    tenant: &str,
+    entry: &space_knowledge::Model,
+) -> Result<(), KnowledgeError> {
+    let ids = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .pending_parent_ids_for_entry(entry.id)
+        .await?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut parents = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .locked_ids(&ids)
+        .await?;
+    let mut targets: Vec<_> = parents.iter_mut().collect();
+    super::request_routing::pass_rule_requests(write, tenant, entry.space_id, &mut targets).await?;
+    Ok(())
 }
 
 fn admit(used: u64, characters: u64) -> Result<(), KnowledgeError> {

@@ -632,6 +632,135 @@ async fn assert_rule_waiting_and_demotion(server: &Server, alice: &Value, bob: &
     let proposal_id = rule_req["proposals"][0]["id"].as_str().unwrap();
     let hash = rule_req["proposals"][0]["hash"].as_str().unwrap();
     assert_demoted_rule_handoff(server, alice, bob, (req_key, proposal_id, hash)).await;
+    assert_rerouted_when_turning_rule(server, alice).await;
+}
+
+async fn assert_rerouted_when_turning_rule(server: &Server, alice: &Value) {
+    let alice_agent = authorize_for(server, alice, "RuleRouter").await;
+    let non_rule = create_knowledge(server, alice, "NonRuleTurnRule", "Summary", "Content").await;
+    let rule_target =
+        create_knowledge(server, alice, "AppendRuleTarget", "Summary", "Content").await;
+    let mark_target =
+        create_knowledge(server, alice, "DirectMarkTurnRule", "Summary", "Content").await;
+    assert_revise_and_append_reroute(server, alice, &alice_agent, (&non_rule, &rule_target)).await;
+    assert_direct_mark_reroute(server, alice, &mark_target).await;
+}
+
+async fn assert_revise_and_append_reroute(
+    server: &Server,
+    alice: &Value,
+    alice_agent: &Value,
+    (non_rule, rule_target): (&Value, &Value),
+) {
+    let (revise_req, _) = assign_bob_non_rule(server, alice, Some(alice_agent), non_rule).await;
+    space_member(server, alice, Method::PATCH, "contributor").await;
+    let revise_key = revise_req["key"].as_str().unwrap();
+    assert_eq!(
+        read(server, alice, revise_key).await["waits_on"]["name"],
+        "bob"
+    );
+    let revised = revise(server, alice_agent, revise_key, json!({"rule": true})).await;
+    assert_eq!(revised["waits_on"]["name"], "alice");
+    assert_eq!(
+        read(server, alice, revise_key).await["waits_on"]["name"],
+        "alice"
+    );
+    assert_waiting_on(server, alice, &revised["proposals"][0], "alice").await;
+
+    let (append_req, task) = assign_bob_non_rule(server, alice, Some(alice_agent), non_rule).await;
+    space_member(server, alice, Method::PATCH, "contributor").await;
+    let append_key = append_req["key"].as_str().unwrap();
+    assert_eq!(
+        read(server, alice, append_key).await["waits_on"]["name"],
+        "bob"
+    );
+    let appended = submit(
+        server,
+        alice_agent,
+        json!({"action":"change","version":1,"target_key":rule_target["key"],"rule":true,"rationale":"Improve the guide","task_id":task.unwrap()["task_id"]}),
+    )
+    .await;
+    assert_eq!(appended["waits_on"]["name"], "alice");
+    assert!(!appended["say"].as_str().unwrap().contains("bob"));
+    assert_eq!(
+        read(server, alice, append_key).await["waits_on"]["name"],
+        "alice"
+    );
+    assert_waiting_on(server, alice, &appended["proposals"][1], "alice").await;
+}
+
+async fn assert_direct_mark_reroute(server: &Server, alice: &Value, mark_target: &Value) {
+    let (mark_req, _) = assign_bob_non_rule(server, alice, None, mark_target).await;
+    space_member(server, alice, Method::PATCH, "contributor").await;
+    let mark_key = mark_req["key"].as_str().unwrap();
+    assert_eq!(
+        read(server, alice, mark_key).await["waits_on"]["name"],
+        "bob"
+    );
+    body(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!(
+                "{}/knowledge/{}/rule",
+                namespace_space_path("team"),
+                mark_target["key"].as_str().unwrap()
+            ),
+            json!({"version":1,"rule":true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let rerouted = read(server, alice, mark_key).await;
+    assert_eq!(rerouted["waits_on"]["name"], "alice");
+    assert_waiting_on(server, alice, &rerouted["proposals"][0], "alice").await;
+}
+
+async fn assign_bob_non_rule(
+    server: &Server,
+    alice: &Value,
+    agent: Option<&Value>,
+    entry: &Value,
+) -> (Value, Option<Value>) {
+    space_member(server, alice, Method::PATCH, "admin").await;
+    for index in 0..2 {
+        let task = if let Some(agent) = agent {
+            Some(create_task(server, agent, "team", &format!("Route rule {index}")).await)
+        } else {
+            None
+        };
+        let mut proposal = json!({"action":"change","version":1,"target_key":entry["key"],"summary":format!("Non-rule {index}")});
+        if let Some(task) = &task {
+            proposal["rationale"] = json!("Improve the guide");
+            proposal["task_id"] = task["task_id"].clone();
+        }
+        let candidate = submit(server, agent.unwrap_or(alice), proposal).await;
+        if candidate["waits_on"]["name"] == "bob" {
+            return (candidate, task);
+        }
+    }
+    panic!("rotation assigns bob");
+}
+
+async fn assert_waiting_on(server: &Server, alice: &Value, proposal: &Value, expected: &str) {
+    let response = request(
+        server,
+        alice,
+        Method::POST,
+        &format!(
+            "{}/knowledge/proposals/{}/approve",
+            namespace_space_path("team"),
+            proposal["id"].as_str().unwrap()
+        ),
+        json!({"hash": proposal["hash"]}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let waiting: Value = response.json().await.unwrap();
+    assert_eq!(waiting["outcome"], "waiting");
+    assert_eq!(waiting["waiting_on"], expected);
 }
 
 async fn assert_demoted_rule_handoff(
