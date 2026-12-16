@@ -28,7 +28,7 @@
   transition: transform var(--duration-button-press) var(--easing-out);
 }
 
-.root[data-variant="tile"] .open:active .preview {
+.root[data-variant="tile"] .open:not([data-plain]):active .preview {
   transform: scale(0.98);
 }
 
@@ -121,7 +121,7 @@
   outline-offset: calc(-1 * var(--space-3xs));
 }
 
-.root[data-variant="row"] .open:active {
+.root[data-variant="row"] .open:not([data-plain]):active {
   background: var(--color-surface-sunken);
 }
 
@@ -168,19 +168,22 @@
 
 @media (hover: hover) and (pointer: fine) {
   .root[data-variant="tile"]
-    .open:not([aria-disabled="true"]):hover
+    .open:not([aria-disabled="true"], [data-plain]):hover
     .preview:not([data-draft]) {
     outline: var(--space-border) solid var(--color-outline-strong);
     outline-offset: calc(-1 * var(--space-border));
   }
 
-  .root[data-variant="tile"] .open:not([aria-disabled="true"]):hover .name {
+  .root[data-variant="tile"]
+    .open:not([aria-disabled="true"], [data-plain]):hover
+    .name {
     text-decoration: underline;
     text-decoration-color: var(--color-outline-strong);
     text-underline-offset: 3px;
   }
 
-  .root[data-variant="row"] .open:not([aria-disabled="true"]):hover {
+  .root[data-variant="row"]
+    .open:not([aria-disabled="true"], [data-plain]):hover {
     background: var(--color-surface-sunken);
   }
 }

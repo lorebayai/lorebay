@@ -30,6 +30,8 @@ export type FileTileProps = Omit<PartProps<"a">, "children"> & {
   kind?: string;
   author?: ActorIdentity;
   draft?: boolean;
+  /** Draws the tile as plain content, for a file with nothing to open. */
+  plain?: boolean;
   /** The file's verdict when it differs from its result's verdict. */
   verdict?: Exclude<StatusState<"review">, "delivered">;
   unscanned?: boolean;
@@ -106,6 +108,7 @@ export function FileTile({
   kind,
   author,
   draft,
+  plain,
   verdict,
   unscanned,
   pinned,
@@ -145,11 +148,12 @@ export function FileTile({
       data-variant={variant}
     >
       {renderElement(
-        "a",
+        plain ? "div" : "a",
         mergeProps(
           nativeFocusOriginProps,
           {
             className: styles.open,
+            "data-plain": plain || undefined,
             children: (
               <>
                 <FileThumbnail

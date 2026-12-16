@@ -47,7 +47,7 @@ type Reference = {
   href: string;
 };
 
-type Draft = Omit<Reference, "href"> & { href?: string };
+type Draft = { id: string; label: string; href?: string };
 
 type TaskReference = Reference & { agent: string; state: string };
 
@@ -402,17 +402,19 @@ function Drafts({
   return (
     <section className={css.drafts} aria-labelledby={headingId}>
       <h2 id={headingId}>Result so far</h2>
-      {result && <MarkdownView markdown={result} variant="compact" />}
+      {result && (
+        <MarkdownView markdown={result} variant="compact" headingLevel={3} />
+      )}
       {items.length > 0 && (
         <ul>
-          {items.map(({ label, href }) => (
-            <li key={href ?? label}>
+          {items.map(({ id, label, href }) => (
+            <li key={id}>
               <FileTile
                 draft
                 variant="row"
                 name={label}
                 href={href}
-                aria-disabled={href ? undefined : true}
+                plain={!href}
                 onClick={
                   href
                     ? (event) => {
@@ -457,7 +459,7 @@ export function NowView({
     Boolean(content.quietPrompt) && view.canAct && !view.isSponsor;
   const historyChapter = outlineChapter(view);
   const hasOutline = historyChapter !== undefined || !!content.chapters?.length;
-  const displayOutline = view.phone || compact;
+  const displayOutline = view.phone || compact || historyChapter !== undefined;
   const outlineOpen = historyChapter === undefined && live;
   const toggleOutline = () => {
     if (historyChapter === undefined) setLive(!live);
@@ -466,7 +468,7 @@ export function NowView({
   const outlineState =
     historyChapter === undefined
       ? { "aria-expanded": live, "aria-controls": live ? outlineId : undefined }
-      : undefined;
+      : { "data-history-strip": "" };
   const asked = content.waitingFor && scene.ask;
   const sentence = asked || content.headline;
   const canSuggest =

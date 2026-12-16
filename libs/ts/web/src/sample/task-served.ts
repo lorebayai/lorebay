@@ -1,6 +1,8 @@
 import type { TaskPageViewProps } from "../views/spaces/tasks/task-page/task-page-view";
 import type { FileRecord } from "../views/spaces/tasks/task-page/files-model";
+import type { HistoryChapter } from "../views/spaces/tasks/task-page/history/history";
 import type { Scene } from "../views/spaces/tasks/task-page/model";
+import { routePath } from "../routes";
 import { scenes } from "./task-rows";
 
 const agentFact = (agent: string) => ({
@@ -55,6 +57,8 @@ const canceledScene: Scene = {
   comments: 0,
   facts: [agentFact("Quill")],
 };
+
+export const servedReleased: ReadonlySet<string> = new Set(["space_pages"]);
 
 export const servedScenes: Record<string, Scene> = {
   "served-done": doneScene,
@@ -122,15 +126,80 @@ const doneFile: FileRecord = {
   summary: "Plan limits the brief reads",
 };
 
+function checkpoints(
+  key: string,
+  agent: string,
+  rows: readonly [string, string, string][],
+): HistoryChapter[] {
+  return rows.map(([headline, when, words], index) => ({
+    number: index + 1,
+    headline,
+    when: `Nov 25, ${when}`,
+    dateTime: `2026-11-25T${when}:00+01:00`,
+    author: agent,
+    path:
+      routePath("task_live", {
+        namespace: "rowanfield",
+        space: "crew",
+        key,
+      }) + `?at=${String(index + 1)}`,
+    records: [
+      {
+        id: `note-${String(index + 1)}`,
+        title: headline,
+        words,
+        author: agent,
+      },
+    ],
+  }));
+}
+
+const workingHistory = checkpoints("T-62", "Harbor", [
+  [
+    "Read the Crew launch notes",
+    "09:14",
+    "Collected the plan limits and the support hours.",
+  ],
+  [
+    "Drafted the refund macro",
+    "09:41",
+    "Refund requests get the 14-day window and the portal link.",
+  ],
+  [
+    "Drafted the plan-question macro",
+    "10:03",
+    "Plan questions point to the table in the FAQ.",
+  ],
+  [
+    "Started the Fleet phone-support macro",
+    "10:22",
+    "Waiting on the phone-support wording before finishing.",
+  ],
+]);
+
+const doneHistory = checkpoints("T-61", "Lark", [
+  ["Collected the plan limits", "08:50", "Read the plan sheet and the FAQ."],
+  ["Wrote the brief", "09:30", "Summarized what changed for Crew and Fleet."],
+  [
+    "Checked the table against the plan sheet",
+    "09:58",
+    "Users and support hours match.",
+  ],
+]);
+
 export const servedContent: Partial<
   Record<string, TaskPageViewProps["content"]>
 > = {
-  "served-done": { delivered: { markdown: doneMarkdown } },
+  "served-done": {
+    delivered: { markdown: doneMarkdown },
+    history: doneHistory,
+  },
   "served-working": {
     now: {
       result: workingMarkdown,
-      drafts: [{ label: "support-macros.md" }],
+      drafts: [{ id: "support-macros", label: "support-macros.md" }],
     },
+    history: workingHistory,
   },
   "served-failed": {
     failed: {
@@ -143,9 +212,37 @@ export const servedContent: Partial<
   },
 };
 
-export const servedFiles: Record<string, FileRecord[]> = {
+const servedFiles: Record<string, FileRecord[]> = {
   "served-done": [doneFile],
   "served-working": [],
   "served-failed": [failedFile],
   "served-canceled": [],
 };
+
+export function servedSample<T extends object>(state: string, sample: T) {
+  if (!Object.hasOwn(servedScenes, state)) return sample;
+  return {
+    ...sample,
+    version: 1,
+    tab: "result" as const,
+    canAct: false,
+    canAccept: false,
+    canRequestReview: false,
+    canDecideResult: false,
+    canCancelTask: false,
+    reviewers: [] as readonly string[],
+    taskRecord: { started: "Nov 25" },
+    historyLocations: undefined,
+    nextAsk: undefined,
+    tested: [],
+    earlierTested: [],
+    earlierVerdicts: [],
+    reading: undefined,
+    documents: [],
+    files: servedFiles[state] ?? [],
+    planSheet: "",
+    fileComments: [],
+    confidence: undefined,
+    details: undefined,
+  };
+}

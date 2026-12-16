@@ -131,6 +131,12 @@ export const WorkingWithResultSoFar: Story = {
   args: { state: "served-working" },
 };
 
+export const WorkingWithResultSoFarPhone: Story = {
+  name: "A working task with a result so far on a phone",
+  args: { state: "served-working", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const FailedWithReasonOnly: Story = {
   name: "A failed task with only its reason",
   args: { state: "served-failed" },

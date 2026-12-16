@@ -343,10 +343,12 @@ export function useTask(
     props.taskId,
     version,
   );
-  const tab =
+  const tabs =
     base.kind === "result" || base.kind === "delivered"
-      ? shownTab(resultTabs(props, base.kind, Boolean(result)), props.tab)
-      : props.tab;
+      ? resultTabs(props, base.kind, Boolean(result))
+      : [];
+  const tab =
+    props.embedded || !tabs.length ? props.tab : shownTab(tabs, props.tab);
   const writable = !!props.navigation.permissions?.has("write_content");
   const commentsReleased = isReleased("comments", props.navigation.released);
   const sourceComments =
@@ -873,6 +875,7 @@ export function useTask(
     },
     undoable: held,
     tab,
+    tabs,
     setTab,
     previewFile,
     resultFile,

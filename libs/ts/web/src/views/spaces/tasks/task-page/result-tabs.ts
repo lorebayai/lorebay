@@ -10,11 +10,12 @@ export function resultTabs(
   kind: "result" | "delivered",
   hasReview: boolean,
 ) {
+  if (kind === "result") return order;
   const { delivered, history } = props.content;
   const hasResult =
-    kind === "delivered"
-      ? Boolean(delivered?.document || delivered?.markdown)
-      : props.documents.length > 0 || hasReview || Boolean(history?.length);
+    Boolean(delivered?.document || delivered?.markdown) ||
+    hasReview ||
+    Boolean(history?.length);
   const hasTested = props.tested.length > 0 || Boolean(props.confidence?.words);
   return order.filter(
     (id) => (id !== "result" || hasResult) && (id !== "tested" || hasTested),

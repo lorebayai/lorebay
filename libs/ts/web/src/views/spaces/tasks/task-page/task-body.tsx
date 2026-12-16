@@ -12,7 +12,6 @@ import { History } from "./history/history";
 import { DetailsTab } from "./details-tab";
 import { TaskFilesTab } from "./task-files-tab";
 import { TestedTab } from "./tested-tab";
-import { resultTabs } from "./result-tabs";
 import type { TabId, TaskView } from "./use-task";
 import {
   CanceledView,
@@ -46,8 +45,7 @@ function ResultComments({ view }: { view: TaskView }) {
 }
 
 function ResultTabs({ view, compact }: { view: TaskView; compact?: boolean }) {
-  const kind = view.scene.kind === "delivered" ? "delivered" : "result";
-  const shown = resultTabs(view, kind, Boolean(view.result));
+  const shown = view.tabs;
   return (
     <Tabs
       className={css.tabsRoot}

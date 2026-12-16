@@ -36,7 +36,7 @@ import {
   type FileState,
 } from "./task-files";
 import { taskAddress, taskShortLink } from "./task-address";
-import { servedContent, servedFiles, servedScenes } from "./task-served";
+import { servedContent, servedScenes, servedSample } from "./task-served";
 import { goalAddress, notInForceGoal } from "./space-goals";
 import {
   resultHistory,
@@ -429,6 +429,7 @@ const interviewEmails: NowContent = {
   ],
   drafts: [
     {
+      id: "d-1",
       label: "Interview follow-ups",
       href:
         routePath("files", { namespace: world.org.slug, space: "research" }) +
@@ -459,6 +460,7 @@ const refundSteps: NowContent = {
   ],
   drafts: [
     {
+      id: "d-2",
       label: "Matched orders",
       href:
         routePath("files", { namespace: world.org.slug, space: "ops" }) +
@@ -483,6 +485,7 @@ const supportMacros: NowContent = {
   ],
   drafts: [
     {
+      id: "d-3",
       label: "Support replies",
       href:
         routePath("files", { namespace: world.org.slug, space: "ops" }) +
@@ -655,6 +658,23 @@ const suggestion = {
   sent: "Nov 25, 07:12",
 };
 const pickedUpSuggestion = { ...suggestion, pickedUp: "Nov 25, 09:49" };
+
+export function taskSample(
+  state: string,
+  phone: boolean,
+  reconnected: boolean,
+  versionSeen: boolean,
+  started: readonly string[],
+) {
+  const sample = baseTaskSample(
+    state,
+    phone,
+    reconnected,
+    versionSeen,
+    started,
+  );
+  return servedSample(state, sample);
+}
 
 const lifecycleSamples: Partial<Record<string, TaskPageViewProps["content"]>> =
   {
@@ -856,7 +876,7 @@ const knownScenes: Partial<Record<string, Scene>> = scenes;
 const sceneFor = (state: string): Scene =>
   variants[state] ?? knownScenes[state] ?? scenes.review;
 
-export function taskSample(
+function baseTaskSample(
   state: string,
   phone: boolean,
 
@@ -944,7 +964,6 @@ export function taskSample(
       },
     };
   }
-  const served = Object.hasOwn(servedScenes, state);
   const delivered = scene.kind === "delivered";
   const availability =
     (
@@ -957,11 +976,10 @@ export function taskSample(
         : "page",
     scene,
     device: phone ? "phone" : "desktop",
-    version:
-      firstVersion || delivered || served || fileState === "none" ? 1 : 2,
+    version: firstVersion || delivered || fileState === "none" ? 1 : 2,
     availability,
     long,
-    taskRecord: served ? { started: "Nov 25" } : taskRecordFor(scene),
+    taskRecord: taskRecordFor(scene),
     canAccept: state !== "may-not-accept" && scene.role !== "viewer",
     canAct: availability === "ready" && scene.role !== "viewer",
     isSponsor: scene.viewer === scene.sponsor,
@@ -985,7 +1003,7 @@ export function taskSample(
     stepUp: state === "gate-step-up",
     canTakeBackVerdict: state === "relayed-verdict",
     historyLocations:
-      scene.kind === "result" && !noFiles && !served
+      scene.kind === "result" && !noFiles
         ? {
             title: 1,
             a4: 2,
@@ -1053,70 +1071,61 @@ export function taskSample(
     initialTestedRow:
       state === "file-tested" ? "V-1" : state === "check" ? "V-2" : undefined,
     nextAsk:
-      scene.kind === "result" && !served && scene.viewer === "Elena Ortiz"
+      scene.kind === "result" && scene.viewer === "Elena Ortiz"
         ? nextAsk
         : undefined,
     reviewers: ["Priya Nair", "Miles Carter", "Alex Novak"],
-    tested: served
-      ? []
-      : delivered
-        ? summaryTested
-        : noFiles
-          ? []
-          : long
-            ? manyTested
-            : tested,
-    earlierTested: served
-      ? []
-      : delivered
-        ? summaryTested
-        : noFiles
-          ? []
-          : tested.map(({ id, title }) => ({
-              id,
-              title,
-              state: "unchecked" as const,
-            })),
-    documents:
-      noFiles || served
+    tested: delivered
+      ? summaryTested
+      : noFiles
         ? []
-        : fileState === "mixed"
-          ? [
-              ...requested,
-              ...records
-                .filter(({ kind }) => kind === "deck" || kind === "pdf")
-                .map((record) => readDocument(record)),
-            ]
-          : fileState === "first"
-            ? requested.slice(0, 1)
-            : requested,
-    files: (served
-      ? (servedFiles[state] ?? [])
-      : delivered
-        ? [summaryFile]
-        : ["failed", "canceled", "planned"].includes(scene.kind)
-          ? []
-          : records
+        : long
+          ? manyTested
+          : tested,
+    earlierTested: delivered
+      ? summaryTested
+      : noFiles
+        ? []
+        : tested.map(({ id, title }) => ({
+            id,
+            title,
+            state: "unchecked" as const,
+          })),
+    documents: noFiles
+      ? []
+      : fileState === "mixed"
+        ? [
+            ...requested,
+            ...records
+              .filter(({ kind }) => kind === "deck" || kind === "pdf")
+              .map((record) => readDocument(record)),
+          ]
+        : fileState === "first"
+          ? requested.slice(0, 1)
+          : requested,
+    files: (delivered
+      ? [summaryFile]
+      : ["failed", "canceled", "planned"].includes(scene.kind)
+        ? []
+        : records
     ).map(withPreview),
-    planSheet: delivered || served ? "" : planSheet,
-    fileComments: served ? [] : comments,
-    confidence: served
-      ? undefined
-      : delivered
-        ? {
-            level: "Medium confidence",
-            words: "The preview and pricing page still need confirmation.",
-          }
-        : noFiles
-          ? { level: "", words: "" }
-          : firstVersion
-            ? {
-                level: "Low confidence",
-                words: "The user limit is still unconfirmed.",
-              }
-            : confidence,
+    planSheet: delivered ? "" : planSheet,
+    fileComments: comments,
+    confidence: delivered
+      ? {
+          level: "Medium confidence",
+          words: "The preview and pricing page still need confirmation.",
+        }
+      : noFiles
+        ? { level: "", words: "" }
+        : firstVersion
+          ? {
+              level: "Low confidence",
+              words: "The user limit is still unconfirmed.",
+            }
+          : confidence,
     earlierVerdicts:
-      empty || delivered || served || fileState === "none"
+      empty || delivered || fileState === "none"
         ? []
         : state === "relayed-verdict"
           ? [
@@ -1130,7 +1139,7 @@ export function taskSample(
             ? [secondReturn, firstReturn]
             : [firstReturn],
     reading:
-      noFiles || delivered || served
+      noFiles || delivered
         ? undefined
         : returned
           ? {
@@ -1189,18 +1198,16 @@ export function taskSample(
                   }
                 : undefined,
             },
-    details: served
-      ? undefined
-      : delivered
-        ? {
-            next: "Pick the send date for the Starter email.",
-            decisions: [],
-            deadEnd: "",
-            note: "The prices and limits still disagree.",
-          }
-        : empty || fileState === "none"
-          ? { next: "", decisions: [], deadEnd: "", note: "" }
-          : { next: nextStep, decisions, deadEnd, note: otherNote },
+    details: delivered
+      ? {
+          next: "Pick the send date for the Starter email.",
+          decisions: [],
+          deadEnd: "",
+          note: "The prices and limits still disagree.",
+        }
+      : empty || fileState === "none"
+        ? { next: "", decisions: [], deadEnd: "", note: "" }
+        : { next: nextStep, decisions, deadEnd, note: otherNote },
     content: fileState === "none" ? {} : content,
   } satisfies Partial<TaskPageViewProps> & {
     earlierTested: TaskPageViewProps["tested"];

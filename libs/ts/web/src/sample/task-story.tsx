@@ -85,6 +85,7 @@ import { faq } from "./task-documents";
 import { stepUpRecords } from "./people-step-up";
 import { firstReturn, review as crewResultAsk } from "./task-rows";
 import { linkedTaskStates, taskSample } from "./task";
+import { servedReleased, servedScenes } from "./task-served";
 import styles from "./task-story.module.css";
 
 interface TaskStoryProps {
@@ -875,10 +876,12 @@ function TaskState({
     record?.readerFrame,
   );
   const webBase = useContext(FrameWebBase);
+  const served = Object.hasOwn(servedScenes, state);
   const frame = {
     ...baseFrame,
     ...record?.readerFrame,
     ...routeScope,
+    ...(served && { released: servedReleased }),
   };
   const selected = frame.spaces.find(({ id }) => id === scene.space);
   const person = [world.me, ...world.people].find(
@@ -1075,17 +1078,21 @@ function TaskState({
           suggestions,
         },
       }}
-      onSuggest={(words) => {
-        setSuggestions((prior) => [
-          ...prior,
-          {
-            id: `suggestion-${String(suggestionCounter)}`,
-            words,
-            sent: "just now",
-          },
-        ]);
-        setSuggestionCounter((count) => count + 1);
-      }}
+      onSuggest={
+        served
+          ? undefined
+          : (words) => {
+              setSuggestions((prior) => [
+                ...prior,
+                {
+                  id: `suggestion-${String(suggestionCounter)}`,
+                  words,
+                  sent: "just now",
+                },
+              ]);
+              setSuggestionCounter((count) => count + 1);
+            }
+      }
       onWithdrawSuggestion={(id) => {
         setSuggestions((prior) =>
           prior.map((suggestion) =>
@@ -1316,15 +1323,19 @@ function TaskState({
           });
         else setCancelReason(reason);
       }}
-      onAskSponsor={(topic, words) => {
-        if (record?.workSession && record.workAccess && task)
-          changeTaskWork(record.workSession, record.workAccess, task, {
-            kind: "question",
-            topic,
-            words,
-          });
-        else setSponsorQuestions((prior) => [...prior, { topic, words }]);
-      }}
+      onAskSponsor={
+        served
+          ? undefined
+          : (topic, words) => {
+              if (record?.workSession && record.workAccess && task)
+                changeTaskWork(record.workSession, record.workAccess, task, {
+                  kind: "question",
+                  topic,
+                  words,
+                });
+              else setSponsorQuestions((prior) => [...prior, { topic, words }]);
+            }
+      }
       onTakeBackVerdict={() => {
         setVoidedVerdict({
           who: scene.viewer,
