@@ -42,6 +42,11 @@ with `task_id`, holds the task Waiting when raised by its holder. Task reads
 list `waiting_requests`; resolving the last resumes it. `update_task` cannot set
 or clear Waiting. Knowledge proposals take no `wait` and leave task state alone.
 
+On protocol versions with an initialization handshake, `initialize.instructions`
+introduces Lorebay and its rules on requests, decisions and writes. On
+2026-07-28, each `get_session_start` result opens with the same introduction
+as its first text content block.
+
 Run `moon run libs/rust/mcp:format libs/rust/mcp:lint libs/rust/mcp:build`
 from the workspace root. `moon run root:request-card` checks the request
 card's HTML.
