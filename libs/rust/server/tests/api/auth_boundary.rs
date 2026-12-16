@@ -3332,6 +3332,7 @@ async fn assert_tenant_deletion_drops_scopes(mounted: Mounted) -> Result<()> {
     assert!(dropped.contains("tenant"), "{dropped:?}");
     assert!(dropped.contains("space"), "{dropped:?}");
 
+    sleep(Duration::from_millis(1100)).await;
     let alice_account = *mounted
         .accounts
         .get("alice")
@@ -3396,31 +3397,31 @@ async fn open_mounted_space_stream(
         &mounted_request(
             mounted.public,
             (
-                "PATCH",
-                &format!("/api/v1/namespaces/team/spaces/{slug}"),
+                "POST",
+                &format!("/api/v1/namespaces/team/spaces/{slug}/knowledge"),
                 Some(&cli_token),
                 "Content-Type: application/json\r\n",
-                r#"{"name":"Live ready"}"#,
+                r#"{"path":"ready","name":"Ready","summary":"Stream ready","content":"Ready"}"#,
             ),
         )
         .await,
-        200,
+        201,
     );
     let mut buffer = String::new();
-    await_space_hint(&mut response, &mut buffer).await?;
+    await_space_ready(&mut response, &mut buffer).await?;
     Ok((response, team_id, space_id, buffer))
 }
 
-async fn await_space_hint(response: &mut reqwest::Response, buffer: &mut String) -> Result<()> {
+async fn await_space_ready(response: &mut reqwest::Response, buffer: &mut String) -> Result<()> {
     timeout(Duration::from_secs(10), async {
         loop {
             let (event, body) = read_sse_frame(response, buffer).await?;
-            if event == "hint"
+            let ready_hint = event == "hint"
                 && body["scope"] == "space"
                 && body["kinds"]
                     .as_array()
-                    .is_some_and(|kinds| kinds.contains(&json!("spaces")))
-            {
+                    .is_some_and(|kinds| kinds.contains(&json!("knowledge")));
+            if ready_hint || event == "resync" {
                 return Ok::<_, anyhow::Error>(());
             }
         }
