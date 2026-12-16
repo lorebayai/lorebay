@@ -487,7 +487,7 @@ impl AuthHarness {
         parts.insert(org_tenant.clone());
         parts.insert(db.database.clone());
         parts.insert(db.database.connection().clone());
-        parts.insert(ErasureRegistry::new(purge_functions(), Vec::new())?);
+        parts.insert(account_erasure_registry()?);
         parts.insert(blobs.clone() as Arc<dyn BlobStore>);
         let clock = Arc::new(SettableClock::default());
         parts.insert(clock.clone() as Arc<dyn Clock>);
@@ -2028,6 +2028,13 @@ fn build_library_state_with(
             .build(),
         interfaces,
     )
+}
+
+fn account_erasure_registry() -> Result<ErasureRegistry> {
+    Ok(ErasureRegistry::new(
+        [purge_functions(), lorebay_auth::account_purge_functions()].concat(),
+        Vec::new(),
+    )?)
 }
 
 fn test_password_hash() -> Result<&'static Secret<String>> {

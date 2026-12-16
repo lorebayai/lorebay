@@ -230,6 +230,8 @@ pub(super) struct Directory {
     pub digest_scopes: HashMap<(Uuid, Uuid), CurrentNotification>,
     pub previous: HashMap<Uuid, String>,
     pub previous_failure: Option<HandlerFailure>,
+    pub previous_database: Option<Database>,
+    pub previous_batches: Arc<RwLock<Vec<Vec<Uuid>>>>,
     pub memberships: HashMap<Uuid, Vec<(Uuid, Uuid)>>,
     pub names: Arc<RwLock<HashMap<Uuid, String>>>,
     pub slugs: HashMap<Uuid, String>,
@@ -345,6 +347,38 @@ impl RecipientDirectory for Directory {
             |failure| Err(anyhow::Error::new(DatabaseTimeout).context(failure)),
         );
         Box::pin(ready(address))
+    }
+
+    fn previous_addresses<'a>(
+        &'a self,
+        events: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, Option<String>>>> {
+        Box::pin(async move {
+            self.previous_batches
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(events.to_vec());
+            if let Some(failure) = self.previous_failure {
+                return Err(anyhow::Error::new(DatabaseTimeout).context(failure));
+            }
+            let Some(database) = &self.previous_database else {
+                return Ok(events
+                    .iter()
+                    .map(|id| (*id, self.previous.get(id).cloned()))
+                    .collect());
+            };
+            let addresses =
+                lorebay_auth::previous_account_addresses_in(database.connection(), events).await?;
+            Ok(events
+                .iter()
+                .map(|id| {
+                    (
+                        *id,
+                        addresses.get(id).map(|address| address.expose().clone()),
+                    )
+                })
+                .collect())
+        })
     }
 
     fn personal_namespaces<'a>(

@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use lorebay_core::WriteOperation;
 use sea_orm::{DatabaseTransaction, Set, SqlErr};
+use serde_json::{Map, json};
 use uuid::Uuid;
 
 use super::events::{AccountEvent, AccountEventKind, append_account_event};
@@ -9,8 +10,10 @@ use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::refuse_deleted_account;
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::account;
+use crate::previous_email::keep_previous_account_address;
 use crate::repository::account::AccountRepository;
 use crate::sign_up_policy::address::{address_key, normalized_address};
+use crate::{AuthState, EMAIL_HAD_PREVIOUS_ADDRESS};
 
 impl AccountInbound {
     /// Sets a verified address and records an account event when the address changes.
@@ -54,6 +57,10 @@ impl AccountInbound {
             return Ok(PreparedWrite::empty(()));
         }
 
+        let previous = account
+            .email
+            .clone()
+            .filter(|_| account.email_verified_at.is_some());
         let mut update: account::ActiveModel = account.into();
         update.email_verified_at = Set(Some(verified_at.fixed_offset()));
         if same_address {
@@ -73,13 +80,7 @@ impl AccountInbound {
                 _ => error.into(),
             })?;
 
-        let event = AccountEvent::builder()
-            .account_id(account_id)
-            .operation("ChangeProfile")
-            .kind(AccountEventKind::EmailChanged)
-            .occurred_at(now)
-            .build();
-        append_account_event(&self.state.library, transaction, event).await?;
+        record_email_change(&self.state, transaction, account_id, previous, now).await?;
         let record = account_scoped_record(
             WriteOperation::ChangeProfile,
             account_id,
@@ -88,4 +89,28 @@ impl AccountInbound {
         );
         Ok(PreparedWrite::records((), vec![record]))
     }
+}
+
+async fn record_email_change(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account: Uuid,
+    previous: Option<String>,
+    now: DateTime<Utc>,
+) -> Result<(), InboundError> {
+    let event = AccountEvent::builder()
+        .account_id(account)
+        .operation("ChangeProfile")
+        .kind(AccountEventKind::EmailChanged)
+        .metadata(Map::from_iter([(
+            EMAIL_HAD_PREVIOUS_ADDRESS.into(),
+            json!(previous.is_some()),
+        )]))
+        .occurred_at(now)
+        .build();
+    let id = append_account_event(&state.library, transaction, event).await?;
+    if let Some(address) = previous {
+        keep_previous_account_address(transaction, id, account, address, now).await?;
+    }
+    Ok(())
 }

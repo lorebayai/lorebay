@@ -6,7 +6,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_core::LiveBus;
+use lorebay_auth::remove_applied_previous_account_addresses;
+use lorebay_core::{LibraryState, LiveBus};
 use lorebay_database::{RetentionRule, WriteError};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RETENTION_INTERVAL, RunMode, every};
 use lorebay_types::Clock;
@@ -16,12 +17,13 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::code_allocation::lock_counted_accounts;
-use crate::generation::{remove_retired, retired_generation};
+use crate::generation::{GenerationState, remove_retired, retired_generation};
 use crate::pipeline::{BusPublish, publish};
 use crate::repository::notification::{NotificationRows, UpdateCandidate};
 use crate::repository::notification_code::{CodeCandidate, NotificationCodeRows};
 use crate::repository::notification_code_length::NotificationCodeLengthRows;
 use crate::repository::notification_delivery::DeliveryRows;
+use crate::repository::notification_generation::NotificationGenerationRows;
 use crate::repository::notification_read::NotificationReadRows;
 use crate::{Config, INBOX_KIND};
 
@@ -105,6 +107,7 @@ enum BatchError {
 }
 
 async fn sweep(context: &JobContext, bus: &dyn LiveBus, clock: &dyn Clock) -> Result<()> {
+    sweep_previous_addresses(context).await?;
     sweep_deliveries(context, DateTime::<Utc>::from(clock.now())).await?;
     let window = TimeDelta::from_std(UPDATE_RETENTION)?;
     while !context.is_stopping() {
@@ -116,6 +119,39 @@ async fn sweep(context: &JobContext, bus: &dyn LiveBus, clock: &dyn Clock) -> Re
         }
     }
     sweep_retired(context).await
+}
+
+async fn sweep_previous_addresses(context: &JobContext) -> Result<()> {
+    let database = context.database();
+    let Some(active) = context
+        .step(
+            NotificationGenerationRows::new(database.connection())
+                .first_in(GenerationState::Active),
+        )
+        .await?
+    else {
+        return Ok(());
+    };
+    let library = context
+        .parts()
+        .get::<LibraryState>()
+        .context("missing LibraryState")?;
+    let mut after = None;
+    while !context.is_stopping() {
+        let page = context
+            .step(remove_applied_previous_account_addresses(
+                database,
+                &library,
+                &active.consumer,
+                after,
+            ))
+            .await?;
+        let Some(next) = page.next else {
+            break;
+        };
+        after = Some(next);
+    }
+    Ok(())
 }
 
 /// Removes a retired generation's updates, then its row and its instance's position.

@@ -6,7 +6,9 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::{FutureExt, StreamExt};
-use lorebay_core::{Actor, ActorChannel, ActorKind, Event, LiveBus, LogHandler, RecordRef};
+use lorebay_core::{
+    Actor, ActorChannel, ActorKind, Event, HandlerFailure, LiveBus, LogHandler, RecordRef,
+};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     Category, Choice, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, DeliveryState,
@@ -450,6 +452,16 @@ async fn consumer_writes_no_row_when_account_is_deleted() -> Result<()> {
             (0, 0),
             "a deleted account gets no update code or code counter"
         );
+        let (mut email, mut erased) = account_mail(1, AT.parse()?)?;
+        email.kind = "account.email_changed".into();
+        email
+            .metadata
+            .insert("had_previous_address".into(), json!(true));
+        erased.previous_failure = Some(HandlerFailure {
+            code: "erased_address_must_not_be_read",
+            step: None,
+        });
+        project_with(db, core_types(), &erased, &[email]).await?;
         Ok(())
     })
     .await

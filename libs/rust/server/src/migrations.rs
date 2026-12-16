@@ -14,6 +14,7 @@ pub const OSS_TABLES: &[&str] = &[
     "account_deletion",
     "account_identity",
     "account_person",
+    "account_previous_email",
     "agent",
     "agent_departure_notice",
     "agent_session",

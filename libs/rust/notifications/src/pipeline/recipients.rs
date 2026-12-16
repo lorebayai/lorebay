@@ -3,10 +3,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
+use lorebay_auth::EMAIL_HAD_PREVIOUS_ADDRESS;
 use lorebay_core::{Event, FAN_OUT_PART, HandlerFailure};
 use lorebay_database::Database;
+use serde_json::Value;
 use uuid::Uuid;
 
+use crate::erasure::{RowScopes, deleted_scopes};
 use crate::preferences::preferences_for_accounts;
 use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification_delivery::DeliveryRows;
@@ -57,7 +60,7 @@ pub(super) async fn prepare(
         );
     }
 
-    let deleting = read_deleting(directory, lookups.accounts).await?;
+    let deleting = read_deleting(database, directory, lookups.accounts).await?;
     apply_namespaces(directory, &lookups.personal, &mut by_event, &deleting).await?;
     read_addresses(directory, registry, events, &mut by_event, &deleting).await?;
     let preferences = preferences_for_accounts(
@@ -312,6 +315,23 @@ async fn read_addresses(
     deleting: &HashSet<Uuid>,
 ) -> Result<()> {
     for event in events {
+        if let Some(update) = updates.get_mut(&event.id) {
+            classify_destination(event, update, deleting);
+        }
+    }
+    let ids = updates
+        .iter()
+        .filter(|(_, update)| update.delivery.destination == Destination::Previous)
+        .map(|(id, _)| *id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let previous = if ids.is_empty() {
+        HashMap::new()
+    } else {
+        directory.previous_addresses(&ids).await?
+    };
+    for event in events {
         let Some(update) = updates
             .get_mut(&event.id)
             .filter(|update| update.delivery.pace.is_some())
@@ -325,18 +345,33 @@ async fn read_addresses(
                 .and_then(|notice| notice.address.as_ref())
                 .context("missing addressed notification reader")?;
             delivery.address = address.address(event).await?;
-        } else if event.kind == "account.email_changed"
-            && update
-                .recipients
-                .iter()
-                .any(|recipient| !deleting.contains(&recipient.id))
-        {
-            delivery.destination = Destination::Previous;
-            delivery.address = directory.previous_address(event.id).await?;
+        } else if delivery.destination == Destination::Previous {
+            delivery.address = previous.get(&event.id).cloned().flatten();
         }
     }
     Ok(())
 }
+
+fn classify_destination(event: &Event, update: &mut PreparedUpdate, deleting: &HashSet<Uuid>) {
+    if event.kind != EMAIL_CHANGED
+        || update.delivery.pace.is_none()
+        || update.delivery.addressed()
+        || update
+            .recipients
+            .iter()
+            .all(|recipient| deleting.contains(&recipient.id))
+    {
+        return;
+    }
+    if event.metadata.get(EMAIL_HAD_PREVIOUS_ADDRESS) == Some(&Value::Bool(false)) {
+        update.delivery.pace = None;
+        update.delivery.relay = RelayCopy::Off;
+    } else {
+        update.delivery.destination = Destination::Previous;
+    }
+}
+
+const EMAIL_CHANGED: &str = "account.email_changed";
 
 #[derive(Clone, Copy, Debug)]
 struct Question {
@@ -464,15 +499,33 @@ async fn identical_asks(
 }
 
 async fn read_deleting(
+    database: &Database,
     directory: &dyn RecipientDirectory,
     accounts: BTreeSet<Uuid>,
 ) -> Result<HashSet<Uuid>> {
     if accounts.is_empty() {
         return Ok(HashSet::new());
     }
-    directory
-        .deleting(&accounts.into_iter().collect::<Vec<_>>())
-        .await
+    let scopes = accounts
+        .iter()
+        .map(|id| RowScopes {
+            account_id: Some(*id),
+            ..RowScopes::default()
+        })
+        .collect::<Vec<_>>();
+    let mut deleting = deleted_scopes(database.connection(), &scopes)
+        .await?
+        .into_iter()
+        .map(|scope| scope.id)
+        .collect::<HashSet<_>>();
+    let live = accounts
+        .into_iter()
+        .filter(|id| !deleting.contains(id))
+        .collect::<Vec<_>>();
+    if !live.is_empty() {
+        deleting.extend(directory.deleting(&live).await?);
+    }
+    Ok(deleting)
 }
 
 async fn read_zones(

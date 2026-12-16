@@ -7,8 +7,7 @@ use lorebay_core::{
 };
 use lorebay_jobs::JobContext;
 use lorebay_storage::{
-    Erasure, ErasureCause, ErasureParts, ErasureRecord, PurgeClass, Scope, ScopeKind, erase,
-    journal_entry,
+    Erasure, ErasureCause, ErasureRecord, PurgeClass, Scope, ScopeKind, erase, journal_entry,
 };
 use lorebay_types::now_millis;
 use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel};
@@ -23,11 +22,13 @@ use super::stored::stored_time;
 use super::tenant_deletion::{CliTenantEnding, end_tenant_credentials, erase_person_sign_ins};
 use super::write::{PreparedWrite, finish_optional_write, finish_write};
 use crate::entity::{account_change, account_deletion};
+use crate::previous_email_purge::erasure_parts;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::{AccountChangeKind, AccountChangeRepository};
 use crate::repository::account_deletion::AccountDeletionRepository;
 use crate::repository::account_identity::AccountIdentityRepository;
 use crate::repository::account_person::AccountPersonRepository;
+use crate::repository::account_previous_email::AccountPreviousEmailRepository;
 use crate::repository::device::DeviceRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
@@ -433,7 +434,7 @@ async fn prepare_final_deletion(
         transaction,
         &state.erasure,
         from_ref(&erasure),
-        &ErasureParts::new(),
+        &erasure_parts(account_id),
     )
     .await?;
     let op_record = account_scoped_record(
@@ -470,6 +471,11 @@ async fn delete_account_rows(
         .delete_by_account(account_id)
         .await?;
     AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_account(account_id)
+        .await?;
+    AccountPreviousEmailRepository::builder()
         .connection(transaction)
         .build()
         .delete_by_account(account_id)

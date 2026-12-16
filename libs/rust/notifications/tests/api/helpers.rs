@@ -4,6 +4,7 @@ use std::fs;
 use std::mem::take;
 use std::path::Path;
 use std::slice::from_ref;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -74,6 +75,8 @@ impl Clock for TestClock {
 
 pub(super) struct TestDatabase {
     pub database: Database,
+    pub library: LibraryState,
+    pub library_commits: Arc<AtomicUsize>,
     leases: Arc<dyn JobLeases>,
 }
 
@@ -83,8 +86,10 @@ impl TestDatabase {
     }
 
     pub fn runner_settings(&self) -> RunnerSettings {
+        let mut parts = Parts::default();
+        parts.insert(self.library.clone());
         RunnerSettings::builder()
-            .parts(Arc::default())
+            .parts(Arc::new(parts))
             .database(self.database.clone())
             .leases(self.leases.clone())
             .roles(vec![ProcessRole::Work])
@@ -118,6 +123,7 @@ impl InboxHarness {
             tenant,
             database: db.database.clone(),
             accounts: Arc::default(),
+            commits: Arc::default(),
         });
         let library = inbox_library(host.clone(), policy)?;
         let input = NewTenant {
@@ -509,7 +515,22 @@ async fn open(url: Secret<String>, leases: Arc<dyn JobLeases>) -> Result<TestDat
     migrate(&admin, Migrator, HostMigrations::default()).await?;
     admin.close().await?;
     let database = Database::connect(&options).await?;
-    Ok(TestDatabase { database, leases })
+    let library_commits = Arc::new(AtomicUsize::default());
+    let library = inbox_library(
+        Arc::new(InboxHost {
+            tenant: Uuid::nil(),
+            database: database.clone(),
+            accounts: Arc::default(),
+            commits: library_commits.clone(),
+        }),
+        Arc::new(lorebay_core::AllowAll),
+    )?;
+    Ok(TestDatabase {
+        database,
+        library,
+        library_commits,
+        leases,
+    })
 }
 
 pub(super) fn request_facts() -> Result<RequestFacts> {
@@ -577,7 +598,11 @@ async fn inbox_auth(
     parts.insert(verifier.database.connection().clone());
     parts.insert(library);
     parts.insert(ErasureRegistry::new(
-        lorebay_storage::purge_functions(),
+        [
+            lorebay_storage::purge_functions(),
+            lorebay_auth::account_purge_functions(),
+        ]
+        .concat(),
         Vec::new(),
     )?);
     parts.insert(
@@ -626,6 +651,7 @@ struct InboxHost {
     tenant: Uuid,
     database: Database,
     accounts: Arc<Mutex<BTreeMap<String, Uuid>>>,
+    commits: Arc<AtomicUsize>,
 }
 
 impl UsersFileAccountMap for InboxHost {
@@ -720,7 +746,11 @@ impl DatabaseTransactions for InboxHost {
         tx: DatabaseTransaction,
         _records: &'a [WriteRecord<'a>],
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move { Ok(self.database.commit_write(tx).await?) })
+        Box::pin(async move {
+            self.database.commit_write(tx).await?;
+            self.commits.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
     }
     fn abandon_write(&self, tx: DatabaseTransaction) -> BoxFuture<'_, Result<()>> {
         Box::pin(async move { Ok(tx.rollback().await?) })

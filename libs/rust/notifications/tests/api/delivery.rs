@@ -1,36 +1,45 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 use std::str;
 use std::sync::Arc;
 use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
+use lorebay_auth::{
+    AccountInbound, previous_account_addresses_in, remove_applied_previous_account_addresses,
+};
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Event, HandlerFailure, LiveBus, LogHandler, RecordRef,
+    Actor, ActorChannel, ActorKind, Event, HandlerFailure, LiveBus, LogHandler, Position,
+    RecordRef, parked_events, read_events,
 };
 use lorebay_database::{Database, DatabaseTimeout};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     Action, AddressRead, AddressedSend, Channel, CurrentNotification, DeliveryIntent,
     DeliveryState, EmailClass, EmailPace, EmailRule, Fields, Link, MailgunNotifier,
-    NotificationClass, NotificationConsumer, NotificationFacts, NotificationType, NotifierAdapter,
-    NotifierCapabilities, NotifierConfig, PipelineSettings, RecipientDirectory, RenderContext,
-    RenderedText, TypeHandler, TypeRegistry, core_types, list_deliveries, list_inbox,
+    NOTIFICATIONS_CONSUMER, NotificationClass, NotificationConsumer, NotificationFacts,
+    NotificationType, NotifierAdapter, NotifierCapabilities, NotifierConfig, PipelineSettings,
+    RecipientDirectory, RenderContext, RenderedText, TypeHandler, TypeRegistry, core_types,
+    list_deliveries, list_inbox,
 };
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockBehavior, LockType, Query};
+use sea_orm::{ConnectionTrait, DbBackend};
 use serde_json::json;
 use uuid::Uuid;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::helpers::{
-    TestClock, TestDatabase, append_positioned, released, render_context, run_worker, until,
-    with_database, worker_settings,
+    InboxHarness, TestClock, TestDatabase, append_positioned, released, render_context, run_worker,
+    until, with_database, worker_settings,
 };
 use super::inbox::inbox_query;
-use super::pipeline::{Directory, account_event, commit_part};
+use super::pipeline::{Directory, account_event, commit_part, run};
+use super::retention::sweep;
 
 mod worker;
 
@@ -156,11 +165,10 @@ async fn addressed_moment_captures_record_address_without_inbox() -> Result<()> 
 async fn email_change_preserves_previous_address_read_failures() -> Result<()> {
     with_database(async |db| {
         let database = &db.database;
-        let mut event = account_event(1)?;
-        event.kind = "account.email_changed".into();
-        event.metadata.insert("via".into(), json!("password"));
-        let account = event.account_id.context("missing account")?;
-        let events = append_positioned(database, from_ref(&event)).await?;
+        let harness = InboxHarness::new(db).await?;
+        let account = harness.account;
+        let now = DateTime::<Utc>::from(harness.auth.clock.now());
+        let bus = Arc::new(InProcessLiveBus::default());
         let mut directory = Directory::default();
         directory
             .addresses
@@ -169,52 +177,221 @@ async fn email_change_preserves_previous_address_read_failures() -> Result<()> {
             email_consumer(
                 core_types(),
                 directory,
-                Arc::new(InProcessLiveBus::default()),
-                Arc::new(TestClock::new(event.occurred_at)),
+                bus.clone(),
+                Arc::new(TestClock::new(now)),
                 vec![EmailClass::Security],
             )
         };
-
-        let missing = previous_address_error(&build(directory.clone())?, database, &events).await?;
-        let failure = missing
-            .downcast_ref::<HandlerFailure>()
-            .context("missing required address is a handler failure")?;
-        assert_eq!(failure.code, "missing_previous_address");
-        assert!(!missing.chain().any(|cause| cause.is::<DatabaseTimeout>()));
-        directory.previous_failure = Some(HandlerFailure {
-            code: "test_identity_read",
-            step: Some("previous_address"),
-        });
-        let outage = previous_address_error(&build(directory.clone())?, database, &events).await?;
-        let failure = outage
-            .downcast_ref::<HandlerFailure>()
-            .context("missing Host failure")?;
-        assert_eq!(
-            (failure.code, failure.step),
-            ("test_identity_read", Some("previous_address"))
-        );
-        assert!(outage.chain().any(|cause| cause.is::<DatabaseTimeout>()));
-        assert!(
-            list_deliveries(database.connection(), account)
+        let producer = Arc::new(build(directory.clone())?);
+        db.register(producer.clone()).await?;
+        let inbound = AccountInbound::new(harness.auth.clone());
+        for address in [PREVIOUS, "middle@example.test", "current@example.test"] {
+            inbound.change_account_email(account, address, now).await?;
+        }
+        let events = until(async || {
+            let events = read_events(database.connection(), Position::START, 1_000)
                 .await?
-                .is_empty()
-        );
-
-        directory.previous_failure = None;
-        directory.previous.insert(event.id, PREVIOUS.into());
-        let producer = build(directory)?;
-        let read = producer.read(database, &events).await?;
-        commit_part(database, &producer, &events[0], &read, None).await?;
-        let rows = list_deliveries(database.connection(), account).await?;
-        assert_eq!(rows.len(), 1);
+                .into_iter()
+                .filter(|event| event.kind == "account.email_changed")
+                .collect::<Vec<_>>();
+            Ok((events.len() == 3).then_some(events))
+        })
+        .await?;
+        let ids = events.iter().map(|event| event.id).collect::<Vec<_>>();
+        sweep(db, bus.clone(), now, None).await?;
         assert_eq!(
-            rows[0].address.as_deref(),
-            Some(PREVIOUS),
-            "The email goes to the address this event replaced"
+            previous_account_addresses_in(database.connection(), &ids)
+                .await?
+                .len(),
+            2,
+            "Registration without application cannot release addresses"
         );
+        assert_previous_address_failures(database, &events, directory.clone(), &build).await?;
+        assert_email_changes_parked(db, producer, &ids, bus.clone(), now).await?;
+        directory.previous_database = Some(database.clone());
+        let producer = Arc::new(build(directory.clone())?);
+        replay_email_changes(db, producer, &events, &directory).await?;
+        assert_email_changes_delivered(db, &harness, &ids, bus, now).await?;
         Ok(())
     })
     .await
+}
+
+async fn assert_previous_address_failures(
+    database: &Database,
+    events: &[Event],
+    mut directory: Directory,
+    build: impl Fn(Directory) -> Result<NotificationConsumer>,
+) -> Result<()> {
+    let account = events[0].account_id.context("missing account")?;
+    let missing = previous_address_error(&build(directory.clone())?, database, events).await?;
+    let failure = missing
+        .downcast_ref::<HandlerFailure>()
+        .context("missing required address is a handler failure")?;
+    assert_eq!(failure.code, "missing_previous_address");
+    assert!(!missing.chain().any(|cause| cause.is::<DatabaseTimeout>()));
+    directory.previous_failure = Some(HandlerFailure {
+        code: "test_identity_read",
+        step: Some("previous_address"),
+    });
+    let outage = previous_address_error(&build(directory.clone())?, database, events).await?;
+    let failure = outage
+        .downcast_ref::<HandlerFailure>()
+        .context("missing Host failure")?;
+    assert_eq!(
+        (failure.code, failure.step),
+        ("test_identity_read", Some("previous_address"))
+    );
+    assert!(outage.chain().any(|cause| cause.is::<DatabaseTimeout>()));
+    assert!(
+        list_deliveries(database.connection(), account)
+            .await?
+            .is_empty()
+    );
+
+    Ok(())
+}
+
+async fn assert_email_changes_parked(
+    db: &TestDatabase,
+    producer: Arc<NotificationConsumer>,
+    ids: &[Uuid],
+    bus: Arc<InProcessLiveBus>,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let database = &db.database;
+    let jobs = run(db, producer).await?;
+    until(async || {
+        let parked = parked_events(database.connection(), NOTIFICATIONS_CONSUMER).await?;
+        Ok((parked.len() == 2 && parked.iter().all(|row| row.applied_at.is_none())).then_some(()))
+    })
+    .await?;
+    jobs.stop().await;
+    sweep(db, bus, now, None).await?;
+    assert_eq!(
+        previous_account_addresses_in(database.connection(), ids)
+            .await?
+            .len(),
+        2
+    );
+
+    Ok(())
+}
+
+async fn replay_email_changes(
+    db: &TestDatabase,
+    producer: Arc<NotificationConsumer>,
+    events: &[Event],
+    directory: &Directory,
+) -> Result<()> {
+    let database = &db.database;
+    let ids = events
+        .iter()
+        .skip(1)
+        .map(|event| event.id)
+        .collect::<Vec<_>>();
+    directory
+        .previous_batches
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+    producer.read(database, events).await?;
+    assert_eq!(
+        *directory
+            .previous_batches
+            .read()
+            .unwrap_or_else(PoisonError::into_inner),
+        vec![ids]
+    );
+    let jobs = run(db, producer).await?;
+    until(async || {
+        let parked = parked_events(database.connection(), NOTIFICATIONS_CONSUMER).await?;
+        Ok((parked.len() == 2 && parked.iter().all(|row| row.applied_at.is_some())).then_some(()))
+    })
+    .await?;
+    jobs.stop().await;
+    Ok(())
+}
+
+async fn assert_email_changes_delivered(
+    db: &TestDatabase,
+    harness: &InboxHarness,
+    ids: &[Uuid],
+    bus: Arc<InProcessLiveBus>,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let database = &db.database;
+    let account = harness.account;
+    let rows = list_deliveries(database.connection(), account).await?;
+    assert_eq!(
+        rows.iter()
+            .map(|row| (
+                row.source_key.clone(),
+                row.address.as_deref().unwrap_or_default()
+            ))
+            .collect::<BTreeSet<_>>(),
+        [
+            (format!("event:{}", ids[1]), PREVIOUS),
+            (format!("event:{}", ids[2]), "middle@example.test")
+        ]
+        .into_iter()
+        .collect()
+    );
+    assert_eq!(
+        rows.len(),
+        2,
+        "First assignment has no previous recipient; replay owes each replacement once"
+    );
+    assert_eq!(
+        list_inbox(
+            database.connection(),
+            &inbox_query(account, harness.tenant, 10)
+        )
+        .await?
+        .len(),
+        3
+    );
+    cleanup_skips_locked_address(db, ids[1]).await?;
+    let commits = db.library_commits.load(Ordering::SeqCst);
+    sweep(db, bus, now, None).await?;
+    assert_eq!(db.library_commits.load(Ordering::SeqCst), commits + 1);
+    assert!(
+        previous_account_addresses_in(database.connection(), ids)
+            .await?
+            .is_empty()
+    );
+    assert_eq!(list_deliveries(database.connection(), account).await?, rows);
+    Ok(())
+}
+
+async fn cleanup_skips_locked_address(db: &TestDatabase, id: Uuid) -> Result<()> {
+    if db.database.connection().get_database_backend() != DbBackend::Postgres {
+        return Ok(());
+    }
+    let held = db.database.begin_write().await?;
+    held.query_all(
+        Query::select()
+            .column(Alias::new("event_id"))
+            .from(Alias::new("account_previous_email"))
+            .and_where(Expr::col(Alias::new("event_id")).eq(id))
+            .lock_with_behavior(LockType::Update, LockBehavior::Nowait),
+    )
+    .await?;
+    let page = remove_applied_previous_account_addresses(
+        &db.database,
+        &db.library,
+        NOTIFICATIONS_CONSUMER,
+        None,
+    )
+    .await?;
+    assert_eq!(page.removed, 1);
+    assert!(
+        previous_account_addresses_in(db.database.connection(), &[id])
+            .await?
+            .contains_key(&id)
+    );
+    held.rollback().await?;
+    Ok(())
 }
 
 pub(super) fn email_consumer(

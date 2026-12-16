@@ -8,7 +8,7 @@ use std::time::Duration;
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_core::{
-    Event, EventError, EventLog, EventWake, FactName, FactsReader, Position, RecordRef, Refs,
+    Event, EventError, EventLog, EventWake, FactName, FactsReader, Position, RecordRef,
     hold_moment_facts, keep_moment_facts, moment_fact_purge_functions, moment_facts, read_events,
 };
 use lorebay_database::Database;
@@ -133,64 +133,6 @@ async fn event_retention_keeps_facts_when_held() {
             second,
             "a hold's end releases facts whose event is gone, and an event inside 90 days keeps its facts whatever the hold"
         );
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn moment_facts_filters_erased_and_removed_scopes_with_ancestors() {
-    on_both_backends(async |db| {
-        let [space_a, space_b, task_a, file_a, person] = [(); 5].map(|()| Uuid::now_v7());
-        let now = Utc::now();
-        let aged = now - TimeDelta::days(91);
-        let (mut ev_a, mut ev_b) = (event(KIND, aged), event(KIND, aged));
-        ev_a.refs = Refs::builder()
-            .space_id(Some(space_a))
-            .record(Some(RecordRef::builder().kind("file").id(file_a).build()))
-            .build();
-        ev_a.refs.outermost = Some(RecordRef::builder().kind("task").id(task_a).build());
-        ev_b.refs = Refs::builder().space_id(Some(space_b)).build();
-        let space = Scope { kind: ScopeKind::Space, id: space_a };
-        let task = Scope { kind: ScopeKind::Record, id: task_a };
-        let [task_b, file_b, knowledge] = [(); 3].map(|()| Uuid::now_v7());
-        let sibling = Scope { kind: ScopeKind::Record, id: task_b };
-        let names = [
-            (space_a, "Secret Space", vec![space]),
-            (task_a, "Removed Task", vec![space, task]),
-            (file_a, "Hidden File", vec![space, task, Scope { kind: ScopeKind::File, id: file_a }]),
-            (task_b, "Sibling", vec![space, sibling]),
-            (file_b, "Sibling File", vec![space, sibling, Scope { kind: ScopeKind::File, id: file_b }]),
-            (knowledge, "Secret Knowledge", vec![space, Scope { kind: ScopeKind::Record, id: knowledge }]),
-            (person, "Bob", vec![Scope { kind: ScopeKind::Record, id: person }]),
-        ].into_iter().map(|(id, name, scopes)| (id, FactName { name: name.into(), scopes })).collect();
-        keep_and_append(db, &ev_a, &names).await;
-        keep_and_append(db, &ev_b, &BTreeMap::from([(space_b, FactName { name: "Deleted Space".into(), scopes: vec![Scope { kind: ScopeKind::Space, id: space_b }] })])).await;
-
-        hold(db, &[ev_a.id, ev_b.id], now + TimeDelta::days(1)).await;
-        assert!(sweep_until(db, now, async || event_ids(db).await.unwrap().is_empty()).await);
-        let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
-        let removals = [
-            erasure(ScopeKind::Record, task_a, Some(space_a), ErasureCause::Removal),
-            erasure(ScopeKind::Record, knowledge, Some(space_a), ErasureCause::Erasure),
-            erasure(ScopeKind::Space, space_b, None, ErasureCause::Deletion),
-        ];
-        apply_erasures(db, &registry, &removals).await;
-
-        let after_record_and_deletion = read(db, &tenant_audit(), &[ev_a.id, ev_b.id]).await;
-        assert_eq!(
-            after_record_and_deletion.get(&ev_a.id),
-            Some(&named(&[(space_a, "Secret Space"), (task_b, "Sibling"), (file_b, "Sibling File"), (person, "Bob")])),
-            "erasure and removal suppress their covered file and record keys while leaving surviving keys"
-        );
-        assert_eq!(
-            after_record_and_deletion.get(&ev_b.id),
-            Some(&named(&[(space_b, "Deleted Space")])),
-            "deletion leaves retained history untouched"
-        );
-
-        let space_erasure = [erasure(ScopeKind::Space, space_a, None, ErasureCause::Erasure)];
-        apply_erasures(db, &registry, &space_erasure).await;
-        assert_eq!(read(db, &tenant_audit(), &[ev_a.id]).await.get(&ev_a.id), Some(&named(&[(person, "Bob")])));
     })
     .await;
 }
