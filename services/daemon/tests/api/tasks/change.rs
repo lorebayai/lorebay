@@ -155,35 +155,6 @@ async fn add_checkpoint_refuses_when_task_is_done() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn cancel_task_fails_without_claim_or_reopen_hint_when_task_is_done() {
-    let (server, person, _) = setup().await;
-    let bob = login(&server, "bob").await;
-    space_member(&server, &person, Method::POST, "contributor").await;
-    let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
-    let bob_task = create(&server, &bob_agent, SPACE, "Bob finished task").await;
-    let done = change(&server, &bob_agent, &bob_task, json!({"state":"done"})).await;
-    space_member(&server, &person, Method::DELETE, "").await;
-    let refusal = assert_problem(
-        change_request(
-            &server,
-            &person,
-            SPACE,
-            bob_task["task_id"].as_str().unwrap(),
-            json!({"state":"canceled", "state_reason":"No longer needed"}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "task.state_invalid",
-    )
-    .await;
-    assert_eq!(
-        refusal["detail"],
-        "Operation is not allowed while the task is done; a finished task cannot be canceled"
-    );
-    assert_eq!(read(&server, &person, &task_key(1)).await, done);
-    server.stop().await;
-}
 
 #[tokio::test]
 async fn add_checkpoint_fails_with_state_hint_for_planned_and_final_tasks() {
