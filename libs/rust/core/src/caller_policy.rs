@@ -14,8 +14,8 @@ use crate::repository::{
     PersonRequestRepository, SpaceRepository, TaskRepository, TenantRepository,
 };
 use crate::{
-    Allowance, Caller, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject,
-    OrgRole, PersonAddVia, Preview, SpaceAccessError, StoreAsk, TenantKind, WriteAsk,
+    ActorChannel, Allowance, Caller, Entitlements, EntitlementsCapabilities, FreedBytes, Limit,
+    LimitSubject, OrgRole, PersonAddVia, Preview, SpaceAccessError, StoreAsk, TenantKind, WriteAsk,
     WriteOperation,
 };
 
@@ -29,11 +29,28 @@ pub trait CallerPolicy: Send + Sync {
         caller: &'a Caller,
     ) -> BoxFuture<'a, Result<Vec<String>>>;
 
+    fn allow_account<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _call: &'a AccountCall,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        ready(Ok(Allowance::Allowed)).boxed()
+    }
+
     fn allow<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, Result<Allowance>>;
+}
+
+/// A person's account write, with no org or space scope.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AccountCall {
+    pub account_id: Uuid,
+    pub operation: WriteOperation,
+    pub channel: ActorChannel,
 }
 
 /// Allows every call and returns OSS role permissions; as Entitlements it allows every write and store, previews nothing and reports no limits.
@@ -227,6 +244,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::DeleteExpiredDeviceSignInRequests
             | WriteOperation::DeleteExpiredSignIns
             | WriteOperation::DeleteKnowledgeEntry
+            | WriteOperation::DeleteSession
             | WriteOperation::DeleteReplacedRefreshTokens
             | WriteOperation::DeleteTask
             | WriteOperation::DeleteTenant

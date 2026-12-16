@@ -196,6 +196,7 @@ macro_rules! isolation_sweep {
             DeleteExpiredSignIns => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
             DeleteKnowledgeEntry => $crate::IsolationWriteDriver::Http("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}"),
             DeleteReplacedRefreshTokens => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),
+            DeleteSession => $crate::IsolationWriteDriver::Http("DELETE", "/v1/me/sessions/{session}"),
             DeleteTask => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeleteTenant => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),
             DeleteUnusedClients => $crate::IsolationWriteDriver::Library("lorebay-server/tests/api"),

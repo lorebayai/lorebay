@@ -1,8 +1,10 @@
+use std::collections::HashMap;
+
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, LockType, SimpleExpr};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -105,10 +107,14 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn end_others(&self, end: &EndOthers<'_>) -> Result<Vec<Uuid>, DbErr> {
+    pub async fn end_others(
+        &self,
+        end: &EndOthers<'_>,
+    ) -> Result<Vec<(Uuid, DateTimeWithTimeZone)>, DbErr> {
         let mut query = Entity::find()
             .select_only()
             .column(Column::Id)
+            .column(Column::LastUsedAt)
             .filter(Column::AccountId.eq(end.account))
             .filter(Column::EndedAt.is_null())
             .order_by_asc(Column::Id);
@@ -123,16 +129,64 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         } else {
             query
         }
-        .into_tuple::<Uuid>()
+        .into_tuple::<(Uuid, DateTimeWithTimeZone)>()
         .all(self.connection)
         .await?;
         for batch in ids.chunks(SESSION_ID_BATCH_SIZE) {
             self.end_matching(
-                Column::Id.is_in(batch.iter().copied()),
+                Column::Id.is_in(batch.iter().map(|(id, _)| *id)),
                 end.ended_at,
                 end.reason,
             )
             .await?;
+        }
+        Ok(ids)
+    }
+
+    pub async fn end_for_account(
+        &self,
+        account_id: Uuid,
+        id: Uuid,
+        ended_at: DateTimeWithTimeZone,
+        cutoff: DateTimeWithTimeZone,
+    ) -> Result<u64, DbErr> {
+        let result = Entity::update_many()
+            .col_expr(Column::EndedAt, Expr::value(ended_at))
+            .col_expr(Column::EndReason, Expr::value("signed_out"))
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::Id.eq(id))
+            .filter(Column::EndedAt.is_null())
+            .filter(Column::LastUsedAt.gt(cutoff))
+            .exec(self.connection)
+            .await?;
+        Ok(result.rows_affected)
+    }
+
+    pub async fn count_existing_in(&self, ids: &[Uuid]) -> Result<u64, DbErr> {
+        Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .count(self.connection)
+            .await
+    }
+
+    pub async fn live_ids_by_devices(
+        &self,
+        account_id: Uuid,
+        hashes: &[String],
+        cutoff: DateTimeWithTimeZone,
+    ) -> Result<HashMap<String, Uuid>, DbErr> {
+        let rows = Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::DeviceHash.is_in(hashes.iter().cloned()))
+            .filter(Column::EndedAt.is_null())
+            .filter(Column::LastUsedAt.gt(cutoff))
+            .order_by_desc(Column::LastUsedAt)
+            .order_by_desc(Column::Id)
+            .all(self.connection)
+            .await?;
+        let mut ids = HashMap::new();
+        for row in rows {
+            ids.entry(row.device_hash).or_insert(row.id);
         }
         Ok(ids)
     }

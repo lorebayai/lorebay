@@ -38,13 +38,15 @@ use uuid::Uuid;
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, PKCE_CHALLENGE, PKCE_VERIFIER, TestDatabase, agent_sign_in,
     approved_device_code, assert_agent_ended, assert_cli_ended, assert_cli_ended_http,
-    assert_commits, auth_request, cli_sign_in, create_browser_session, delete_account_record,
-    delete_tenant_record, future_org_id, hold_row, join_agent_setup, past_org_id, person_id_in,
-    probe_nowait, register_and_authorize, remove_person_record, resolve_agent, response_json,
-    token, token_sid, until, verify_token, wait_for_database_lock_waiters, wait_for_events,
-    with_database,
+    assert_commits, auth_request, cli_sign_in, create_browser_session, default_bases,
+    delete_account_record, delete_tenant_record, future_org_id, hold_row, join_agent_setup,
+    past_org_id, person_id_in, probe_nowait, register_and_authorize, remove_person_record,
+    resolve_agent, response_json, token, token_sid, until, verify_token,
+    wait_for_database_lock_waiters, wait_for_events, with_database,
 };
 use super::tokens::refresh_oauth_response;
+
+lorebay_testkit::identity_fixture!();
 
 const LONG_WAIT: Duration = Duration::from_secs(10);
 const WAKE_WAIT: Duration = Duration::from_secs(5);
@@ -72,7 +74,16 @@ struct OrgCreds {
 #[tokio::test]
 async fn delete_org_tenant_ends_sign_ins_bound_to_tenant() -> Result<()> {
     with_database(async |db| {
-        let harness = AuthHarness::new(db).await?;
+        let harness = AuthHarness::open_with(
+            db,
+            None,
+            default_bases()?,
+            Some(Arc::new(identity_fixture::FakeHostedStore::new(
+                "http://127.0.0.1:1".to_owned(),
+            ))),
+            None,
+        )
+        .await?;
         let (org_a, org_b) = (past_org_id(1), past_org_id(2));
         harness.create_org(org_a, "org-a").await?;
         harness.create_org(org_b, "org-b").await?;
@@ -632,7 +643,17 @@ async fn assert_agent_refresh_ok(state: &AuthState, user: &UserCreds) -> Result<
 #[tokio::test]
 async fn deleted_account_username_claimable() -> Result<()> {
     with_database(async |db| {
-        let harness = AuthHarness::new(db).await?;
+        let (issuer, guard) = identity_fixture::FakeIssuer::start().await?;
+        let harness = AuthHarness::open_with(
+            db,
+            None,
+            default_bases()?,
+            Some(Arc::new(identity_fixture::FakeHostedStore::new(
+                issuer.url.clone(),
+            ))),
+            None,
+        )
+        .await?;
         let (org_a, org_b, org_c) = (past_org_id(1), past_org_id(2), future_org_id(1));
         harness.create_org(org_a, "org-a").await?;
         harness.create_org(org_b, "org-b").await?;
@@ -666,7 +687,9 @@ async fn deleted_account_username_claimable() -> Result<()> {
                 .build(),
         )
         .await?;
-        assert_s1_post_deletion_api(&harness, &auth_a, &setup).await
+        assert_s1_post_deletion_api(&harness, &auth_a, &setup).await?;
+        guard.finish().await?;
+        Ok(())
     })
     .await
 }

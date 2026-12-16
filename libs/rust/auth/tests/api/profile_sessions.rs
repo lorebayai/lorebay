@@ -1,0 +1,297 @@
+use std::sync::Arc;
+use std::time::UNIX_EPOCH;
+
+use anyhow::{Context, Result};
+use axum::http::{Method, StatusCode};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use lorebay_auth::{AccountInbound, AuthState, ClaimsConfig, Config, SignUpMode};
+use lorebay_types::Secret;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::helpers::{
+    AuthHarness, TestDatabase, auth_json, auth_request_with_headers, past_org_id, response_json,
+    token, token_sid, wait_for_events, with_database,
+};
+
+lorebay_testkit::identity_fixture!();
+
+#[tokio::test]
+async fn change_profile_without_org_from_browser() -> Result<()> {
+    with_database(async |db| {
+        let account = org_free_account(db).await?;
+        let harness = &account.harness;
+        let browser = hosted_token(&account, 0).await?;
+        register_browser(&harness.state, browser.expose()).await?;
+        assert_profile_change(&harness.state, browser.expose()).await?;
+        account.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_profile_without_org_from_cli() -> Result<()> {
+    with_database(async |db| {
+        let account = org_free_account(db).await?;
+        let harness = &account.harness;
+        let auth = &harness.state;
+        let browser = hosted_token(&account, 0).await?;
+        register_browser(auth, browser.expose()).await?;
+        let codes = auth_json(auth, (Method::POST, "/oauth/device"),
+            json!({"client_id":"lorebay-cli"}), None, StatusCode::OK).await?;
+        let path = format!("/me/device-requests/{}", codes["user_code"].as_str().context("code")?);
+        auth_json(auth, (Method::POST, &path), json!({"decision":"confirm"}),
+            Some(browser.expose()), StatusCode::OK).await?;
+        let cli = auth_json(auth, (Method::POST, "/oauth/token"),
+            json!({"grant_type":"urn:ietf:params:oauth:grant-type:device_code", "client_id":"lorebay-cli", "device_code":codes["device_code"]}),
+            None, StatusCode::OK).await?;
+        assert_profile_change(auth, token(&cli)?).await?;
+        account.guard.finish().await
+    }).await
+}
+
+#[tokio::test]
+async fn end_others_refuses_first_use_of_hosted_session_before_cutoff() -> Result<()> {
+    with_database(async |db| {
+        let account = org_free_account(db).await?;
+        let harness = &account.harness;
+        let auth = &harness.state;
+        let current = hosted_token(&account, 0).await?;
+        let other = hosted_token(&account, 0).await?;
+        let delayed = hosted_token(&account, 60).await?;
+        register_browser(auth, current.expose()).await?;
+        register_browser(auth, other.expose()).await?;
+        auth_json(
+            auth,
+            (Method::DELETE, "/me/sessions/others"),
+            Value::Null,
+            Some(current.expose()),
+            StatusCode::OK,
+        )
+        .await?;
+        let refused = auth_json(
+            auth,
+            (Method::POST, "/me/sessions"),
+            json!({"method":"hosted"}),
+            Some(delayed.expose()),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        assert_eq!(refused["code"], "session.ended");
+        account.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn end_one_browser_records_delete_session_and_one_signed_out() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth) = profile_account(db).await?;
+        for target in ["id", "current"] {
+            let current = browser_device(&auth, 2).await?;
+            let other = browser_device(&auth, 3).await?;
+            let ending = if target == "id" {
+                token_sid(&other)?.to_string()
+            } else {
+                target.to_owned()
+            };
+            harness.take_records();
+            let ended = auth_json(
+                &auth,
+                (Method::DELETE, &format!("/me/sessions/{ending}")),
+                Value::Null,
+                Some(token(&current)?),
+                StatusCode::OK,
+            )
+            .await?;
+            assert_eq!(
+                ended,
+                json!({"outcome":"done","ended":{"browsers":1,"cli_sign_ins":0,"tokens":0}})
+            );
+            assert_eq!(
+                format!("{:?}", harness.take_records()[0][0].operation),
+                "DeleteSession"
+            );
+            let (ended, kept) = if target == "id" {
+                (&other, &current)
+            } else {
+                (&current, &other)
+            };
+            let refused = auth_json(
+                &auth,
+                (Method::GET, "/me/profile"),
+                Value::Null,
+                Some(token(ended)?),
+                StatusCode::UNAUTHORIZED,
+            )
+            .await?;
+            assert_eq!(refused["code"], "session.ended");
+            profile(&auth, token(kept)?).await?;
+        }
+        let events = wait_for_events(auth.database.connection(), 2, |event| {
+            event.kind == "account.signed_out"
+        })
+        .await?;
+        assert_eq!(events.len(), 2);
+        assert!(events.iter().all(|event| json!(event.metadata)
+            == json!({"browser":"chrome","system":"linux","ended":["browsers"]})));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn end_others_records_one_signed_out_elsewhere() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth) = profile_account(db).await?;
+        let current = browser_device(&auth, 2).await?;
+        browser_device(&auth, 3).await?;
+        auth_json(
+            &auth,
+            (Method::DELETE, "/me/sessions/others"),
+            Value::Null,
+            Some(token(&current)?),
+            StatusCode::OK,
+        )
+        .await?;
+        let events = wait_for_events(auth.database.connection(), 1, |event| {
+            event.kind == "account.signed_out_elsewhere"
+        })
+        .await?;
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            json!(events[0].metadata),
+            json!({"browser":"chrome","system":"linux","ended":["browsers"]})
+        );
+        Ok(())
+    })
+    .await
+}
+
+async fn profile_account(db: &TestDatabase) -> Result<(AuthHarness, AuthState)> {
+    let harness = AuthHarness::new(db).await?;
+    let org = past_org_id(1);
+    harness.create_org(org, "org-a").await?;
+    let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+    Ok((harness, auth))
+}
+
+async fn browser_device(auth: &AuthState, device: u8) -> Result<Value> {
+    response_json(
+        auth_request_with_headers(
+            auth,
+            (Method::POST, "/me/sessions"),
+            json!({"method":"password", "login":"alice", "password":"test-password"}),
+            None,
+            &[
+                ("Lorebay-Device", &URL_SAFE_NO_PAD.encode([device; 32])),
+                (
+                    "Lorebay-Client-Agent",
+                    "Mozilla/5.0 (X11; Linux x86_64) Chrome/130.0",
+                ),
+            ],
+        )
+        .await?,
+        StatusCode::CREATED,
+    )
+    .await
+}
+
+async fn profile(auth: &AuthState, bearer: &str) -> Result<Value> {
+    auth_json(
+        auth,
+        (Method::GET, "/me/profile"),
+        Value::Null,
+        Some(bearer),
+        StatusCode::OK,
+    )
+    .await
+}
+
+async fn assert_profile_change(auth: &AuthState, bearer: &str) -> Result<()> {
+    let changed = auth_json(
+        auth,
+        (Method::PATCH, "/me/profile"),
+        json!({"name":"Carol Changed", "time_zone":"Europe/Berlin"}),
+        Some(bearer),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(changed["outcome"], "done");
+    assert_eq!(changed["name"], "Carol Changed");
+    assert_eq!(changed["time_zone"], "Europe/Berlin");
+    let mut expected = changed;
+    expected
+        .as_object_mut()
+        .context("profile")?
+        .remove("outcome");
+    assert_eq!(profile(auth, bearer).await?, expected);
+    Ok(())
+}
+
+struct HostedAccount {
+    harness: AuthHarness,
+    issuer: identity_fixture::FakeIssuer,
+    guard: identity_fixture::IssuerGuard,
+    key: identity_fixture::TestSigningKey,
+    subject: Value,
+}
+
+async fn org_free_account(db: &TestDatabase) -> Result<HostedAccount> {
+    let mut harness = AuthHarness::new(db).await?;
+    let (issuer, guard) = identity_fixture::FakeIssuer::start().await?;
+    let key = identity_fixture::TestSigningKey::new("profile")?;
+    issuer.publish(&[&key]);
+    let store = Arc::new(identity_fixture::FakeHostedStore::new(issuer.url.clone()));
+    harness
+        .configure(
+            Config::builder()
+                .hash_key(Secret::from("0".repeat(64)))
+                .sign_up(SignUpMode::Open)
+                .issuers(vec![issuer.config(ClaimsConfig::default())])
+                .build(),
+            store.clone(),
+            vec![],
+        )
+        .await?;
+    store.bind(AccountInbound::new(harness.state.clone()))?;
+    let created = store
+        .request(
+            "create",
+            json!({"username":"carol","email":"carol@example.com","password":"test-password"}),
+        )
+        .await?;
+    Ok(HostedAccount {
+        harness,
+        issuer,
+        guard,
+        key,
+        subject: created["subject"].clone(),
+    })
+}
+
+async fn hosted_token(account: &HostedAccount, age: u64) -> Result<Secret<String>> {
+    let now = account
+        .harness
+        .state
+        .clock
+        .now()
+        .duration_since(UNIX_EPOCH)?
+        .as_secs();
+    account.issuer.issue(&account.key, &json!({"iss":account.issuer.url,"aud":"identity-conformance","sub":account.subject,
+        "sid":Uuid::now_v7().to_string(),"iat":now,"exp":now+3600,"amr":["password"],"auth_time":now-age,
+        "email":"carol@example.com","email_verified":true,"preferred_username":"carol","name":"Carol"})).await
+}
+
+async fn register_browser(auth: &AuthState, bearer: &str) -> Result<()> {
+    auth_json(
+        auth,
+        (Method::POST, "/me/sessions"),
+        json!({"method":"hosted"}),
+        Some(bearer),
+        StatusCode::CREATED,
+    )
+    .await?;
+    Ok(())
+}

@@ -1,4 +1,7 @@
+use super::helpers::default_bases;
 use std::slice::from_ref;
+use std::sync::Arc;
+lorebay_testkit::identity_fixture!();
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -34,7 +37,7 @@ struct Subject {
 #[tokio::test]
 async fn change_profile_renames_person_in_every_active_tenant() -> Result<()> {
     with_database(async |db| {
-        let harness = AuthHarness::new(db).await?;
+        let harness = rename_harness(db).await?;
         let (org_a, org_b, org_c, org_d) = (
             past_org_id(1),
             past_org_id(2),
@@ -185,7 +188,7 @@ async fn verify_rename(
     let commits = harness.take_records();
     let expected = expected_propagation_commits(
         alice,
-        vec![profile_record(alice.account), tenant_record(alice.personal)],
+        vec![tenant_record(alice.personal), profile_record(alice.account)],
     );
     assert_commits(&commits, &expected);
     Ok(())
@@ -222,6 +225,24 @@ async fn verify_same_values(harness: &AuthHarness, account: Uuid) -> Result<()> 
     .await?;
     let commits = harness.take_records();
     assert_commits(&commits, &[vec![]]);
+    change_profile(
+        &harness.state,
+        account,
+        ProfileChange::builder()
+            .time_zone("Europe/Berlin".to_owned())
+            .build(),
+    )
+    .await?;
+    assert_commits(&harness.take_records(), &[vec![profile_record(account)]]);
+    change_profile(
+        &harness.state,
+        account,
+        ProfileChange::builder()
+            .time_zone("Europe/Berlin".to_owned())
+            .build(),
+    )
+    .await?;
+    assert_commits(&harness.take_records(), &[vec![]]);
     Ok(())
 }
 
@@ -308,9 +329,9 @@ async fn change_profile_restarts_job_from_first_tenant_when_newer_change_commits
         assert_slug_state(&harness, &["alice", "alice-2"], true).await?;
         let commits = harness.take_records();
         let expected = vec![
-            vec![profile_record(alice.account), tenant_record(alice.personal)],
+            vec![tenant_record(alice.personal), profile_record(alice.account)],
             vec![person_record(alice.persons[0].0, alice.persons[0].1)],
-            vec![profile_record(alice.account), tenant_record(alice.personal)],
+            vec![tenant_record(alice.personal), profile_record(alice.account)],
             vec![person_record(alice.persons[0].0, alice.persons[0].1)],
             vec![person_record(alice.persons[1].0, alice.persons[1].1)],
             vec![person_record(alice.persons[2].0, alice.persons[2].1)],
@@ -355,8 +376,8 @@ async fn account_change_job_resumes_from_last_finished_tenant_when_stopped_betwe
                 assert_commits(
                     &harness.take_records(),
                     &[vec![
-                        profile_record(alice.account),
                         tenant_record(alice.personal),
+                        profile_record(alice.account),
                     ]],
                 );
             }
@@ -472,7 +493,7 @@ async fn account_change_writes_lock_account_then_tenant_then_change() -> Result<
 
 async fn run_lock_order_row(writer: LockedWriter) -> Result<()> {
     with_database(async |db| {
-        let harness = AuthHarness::new(db).await?;
+        let harness = rename_harness(db).await?;
         let org_a = past_org_id(1);
         harness.create_org(org_a, "org-a").await?;
         let only_personal = matches!(
@@ -769,7 +790,7 @@ async fn verify_sqlite_lock_row(
 
 async fn run_concurrent_delete_starts() -> Result<()> {
     with_database(async |db| {
-        let harness = AuthHarness::new(db).await?;
+        let harness = rename_harness(db).await?;
         let org_a = past_org_id(1);
         harness.create_org(org_a, "org-a").await?;
         harness.apply_users(org_a, "org-a", &["alice"]).await?;
@@ -800,8 +821,8 @@ fn expected_writer_commits(
 ) -> Vec<Vec<OperationWriteRecord>> {
     match writer {
         LockedWriter::ChangeProfile => vec![vec![
-            profile_record(alice.account),
             tenant_record(alice.personal),
+            profile_record(alice.account),
         ]],
         LockedWriter::JobTenantWrite => vec![
             vec![person_record(alice.persons[0].0, alice.persons[0].1)],
@@ -864,7 +885,7 @@ async fn change_profile_refuses_invalid_name() -> Result<()> {
 async fn users_file_apply_adds_person_with_current_profile_when_rename_is_in_flight() -> Result<()>
 {
     with_database(async |db| {
-        let harness = AuthHarness::new(db).await?;
+        let harness = rename_harness(db).await?;
         let (org_b1, org_b2, org_a, org_c) = (
             past_org_id(1),
             past_org_id(2),
@@ -1069,7 +1090,7 @@ async fn setup_bob_in_org(
     db: &TestDatabase,
     users: &[&str],
 ) -> Result<(AuthHarness, Uuid, Subject)> {
-    let harness = AuthHarness::new(db).await?;
+    let harness = rename_harness(db).await?;
     let org_a = past_org_id(1);
     harness.create_org(org_a, "org-a").await?;
     harness.apply_users(org_a, "org-a", users).await?;
@@ -1090,7 +1111,7 @@ async fn assert_bob_unchanged(harness: &AuthHarness, bob: &Subject, org_a: Uuid)
 }
 
 async fn setup_alice_two_orgs(db: &TestDatabase) -> Result<(AuthHarness, Subject, Uuid, Uuid)> {
-    let harness = AuthHarness::new(db).await?;
+    let harness = rename_harness(db).await?;
     let (org_a, org_b) = (past_org_id(1), past_org_id(2));
     harness.create_org(org_a, "org-a").await?;
     harness.create_org(org_b, "org-b").await?;
@@ -1230,4 +1251,46 @@ fn expected_propagation_commits(
     }
     commits.push(vec![]);
     commits
+}
+
+#[tokio::test]
+async fn change_profile_refuses_username_change_when_store_has_no_feature() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        harness.apply_users(org, "org-a", &["alice"]).await?;
+        let alice = subject(&harness, "alice", &[org]).await?;
+        harness.take_records();
+        let result = change_profile(
+            &harness.state,
+            alice.account,
+            ProfileChange::builder()
+                .name("Unchanged".to_owned())
+                .username(TenantSlug::try_from("renamed".to_owned())?)
+                .build(),
+        )
+        .await;
+        assert!(
+            matches!(result, Err(ProfileError::UsernameFixed)),
+            "{result:?}"
+        );
+        assert!(harness.take_records().is_empty());
+        assert_eq!(harness.personal_tenant("alice").await?.slug, "alice");
+        Ok(())
+    })
+    .await
+}
+
+pub(super) async fn rename_harness(db: &TestDatabase) -> Result<AuthHarness> {
+    AuthHarness::open_with(
+        db,
+        None,
+        default_bases()?,
+        Some(Arc::new(identity_fixture::FakeHostedStore::new(
+            "http://127.0.0.1:1".to_owned(),
+        ))),
+        None,
+    )
+    .await
 }

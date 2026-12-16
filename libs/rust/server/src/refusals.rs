@@ -175,6 +175,7 @@ const CORE_PROBLEM_CATEGORIES: &[&str] = &[
     "session",
     "setup_link",
     "sign_in",
+    "sign_out",
     "sign_up",
     "space",
     "storage",

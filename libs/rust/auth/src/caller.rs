@@ -53,6 +53,7 @@ where
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SignedInAccount {
     pub(crate) account_id: Uuid,
+    pub(crate) session_id: Uuid,
 }
 
 impl<S> FromRequestParts<S> for SignedInAccount
@@ -64,11 +65,14 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let state = AuthState::from_ref(state);
-        let (account_id, _, method, _) = verified_account(&state, parts).await?;
+        let (account_id, session_id, method, _) = verified_account(&state, parts).await?;
         if matches!(method.as_str(), AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD) {
             return Err(AuthProblem::browser_only(&state));
         }
-        Ok(Self::builder().account_id(account_id).build())
+        Ok(Self::builder()
+            .account_id(account_id)
+            .session_id(session_id)
+            .build())
     }
 }
 

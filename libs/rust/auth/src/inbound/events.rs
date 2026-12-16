@@ -93,6 +93,7 @@ pub(crate) enum AccountEventKind {
     PasskeyRemoved,
     PasswordChanged,
     SignedIn,
+    SignedOut,
     SignedOutElsewhere,
 }
 
@@ -136,6 +137,7 @@ impl AccountEventKind {
             Self::PasskeyRemoved => "account.passkey_removed",
             Self::PasswordChanged => "account.password_changed",
             Self::SignedIn => "account.signed_in",
+            Self::SignedOut => "account.signed_out",
             Self::SignedOutElsewhere => "account.signed_out_elsewhere",
         }
     }

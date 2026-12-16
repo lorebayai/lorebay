@@ -234,6 +234,8 @@ async fn cross_tenant_and_cross_account_idempotency_isolation() {
 #[tokio::test]
 async fn in_progress_key_waits_then_answers_backend_outcome() {
     let (server, person, agent) = task_helpers::setup().await;
+    let session = api_helpers::create_password_session_ok(&server, api_helpers::DEVICE_A).await;
+    let account_cases = account_write_cases(&server, &session).await;
     if server.directory.database_url().is_none() {
         let path = "/v1/namespaces/team/spaces";
         let key = Uuid::now_v7().to_string();
@@ -259,115 +261,40 @@ async fn in_progress_key_waits_then_answers_backend_outcome() {
             api_helpers::list_page(&server, &person, path, &[("q", "Concurrent keyed")]).await;
         assert_eq!(listed["items"].as_array().unwrap().len(), 1);
     } else {
-        assert_postgres_claim_waits(&server, &person, &agent).await;
+        assert_postgres_claim_waits(&server, &person, &agent, &account_cases).await;
+    }
+    for row in &account_cases {
+        assert_account_replay_row(&server, row).await;
     }
     server.stop().await;
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API replay flow includes its successful writes and required refusal boundaries"
-)]
-async fn assert_postgres_claim_waits(server: &Server, person: &Value, agent: &Value) {
-    use lorebay_http::{
-        IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall, claim_write,
-    };
-    use sea_orm::{DatabaseTransaction, TransactionTrait};
-    use std::time::SystemTime;
-    let session = api_helpers::create_password_session_ok(server, api_helpers::DEVICE_A).await;
-    let profile = server
-        .internal(Method::GET, "/v1/me/profile", "127.0.0.1")
-        .bearer_auth(session["access_token"].as_str().unwrap())
-        .send()
-        .await
-        .unwrap()
-        .json::<Value>()
-        .await
-        .unwrap();
-    let account = Uuid::parse_str(profile["id"].as_str().unwrap()).unwrap();
-    let agent_id = api_helpers::named_agent_id(server, agent).await;
-    let task = task_helpers::create(server, agent, "team", "Held claims").await;
-    let code = device_sign_in::codes(server).await;
-    let client = server.register_client("Held consent").await;
-    let consent = json!({"request":{"client_id":client,"redirect_uri":api_helpers::REDIRECT_URI,"response_type":"code","code_challenge":api_helpers::PKCE_CHALLENGE,"code_challenge_method":"S256","resource":format!("{}/team",server.mcp_resource)},"decision":"connect","posts":false});
-    let connection = api_helpers::decode_claims(agent["access_token"].as_str().unwrap())["sid"]
+async fn assert_postgres_claim_waits(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    account_cases: &[WriteCase<'_>],
+) {
+    use sea_orm::TransactionTrait;
+    let session = account_cases[0].0;
+    let mut cases = held_write_cases(server, person, agent, session).await;
+    cases.extend_from_slice(account_cases);
+    let account = api_helpers::decode_claims(session["access_token"].as_str().unwrap())["sub"]
         .as_str()
         .unwrap()
         .to_owned();
-    let base = "/v1/namespaces/team/spaces/team";
-    let cases = vec![
-        (
-            person,
-            "/v1/namespaces/team/spaces".to_owned(),
-            json!({"name":"Held space"}),
-        ),
-        (
-            person,
-            format!("{base}/members"),
-            json!({"person":"bob","role":"contributor"}),
-        ),
-        (agent, format!("{base}/tasks"), json!({"title":"Held task"})),
-        (
-            person,
-            format!("{base}/knowledge"),
-            json!({"path":"Held guide","summary":"Summary","content":"Content"}),
-        ),
-        (
-            person,
-            format!("{base}/knowledge/propose"),
-            json!({"proposals":[{"action":"create","path":"Held proposal","summary":"Summary","content":"Content"}]}),
-        ),
-        (
-            agent,
-            format!("{base}/tasks/{}/upload", task["task_id"].as_str().unwrap()),
-            json!({"name":"held.txt","size":0,"description":"Held"}),
-        ),
-        (
-            &session,
-            format!("/v1/namespaces/team/sign-ins/{connection}/disconnect"),
-            json!({"confirm":false}),
-        ),
-        (
-            &session,
-            "/v1/me/username/accept".to_owned(),
-            json!({"username":"alice"}),
-        ),
-        (
-            &session,
-            format!(
-                "/v1/me/device-requests/{}",
-                code["user_code"].as_str().unwrap()
-            ),
-            json!({"decision":"confirm","namespace":"team"}),
-        ),
-        (&session, "/v1/namespaces/team/sign-ins".to_owned(), consent),
-    ];
+    let agent_id = api_helpers::named_agent_id(server, agent).await;
     let database = server.directory.open_database().await;
-    let hold: DatabaseTransaction = database.begin().await.unwrap();
-    let agent_id = Uuid::parse_str(&agent_id).unwrap();
-    let mut keys = Vec::new();
-    for (tokens, path, _) in &cases {
-        let key = Uuid::now_v7().to_string();
-        let call = RouteCall::builder().method("POST").route(path).build();
-        let digest = RequestDigest::route_only(&call).unwrap();
-        let caller = if *tokens == agent {
-            IdempotencyCaller::Agent(agent_id)
-        } else {
-            IdempotencyCaller::Account(account)
-        };
-        let keyed = KeyedWrite::builder()
-            .caller(caller)
-            .key(IdempotencyKey::parse_any(&key).unwrap())
-            .call(call)
-            .digest(digest)
-            .received_at(SystemTime::now())
-            .build();
-        claim_write(&hold, &keyed).await.unwrap();
-        keys.push(key);
-    }
-    let results = join_all(cases.iter().zip(&keys).map(|((tokens, path, body), key)| {
-        send(server, tokens, (Method::POST, path, key), body.clone())
-    }))
+    let hold = database.begin().await.unwrap();
+    let keys = hold_write_cases(&hold, &cases, &account, &agent_id, agent).await;
+    let results = join_all(
+        cases
+            .iter()
+            .zip(&keys)
+            .map(|((tokens, method, path, body), key)| {
+                send(server, tokens, (method.clone(), path, key), body.clone())
+            }),
+    )
     .await;
     for response in results {
         assert_eq!(response.headers()["retry-after"], "1");
@@ -379,11 +306,218 @@ async fn assert_postgres_claim_waits(server: &Server, person: &Value, agent: &Va
         .await;
     }
     hold.rollback().await.unwrap();
-    let (_, path, body) = &cases[0];
+    let (_, method, path, body) = &cases[0];
     assert_eq!(
-        send(server, person, (Method::POST, path, &keys[0]), body.clone())
-            .await
-            .status(),
+        send(
+            server,
+            person,
+            (method.clone(), path, &keys[0]),
+            body.clone()
+        )
+        .await
+        .status(),
         StatusCode::CREATED
     );
+}
+
+type WriteCase<'a> = (&'a Value, Method, String, Value);
+
+async fn held_write_cases<'a>(
+    server: &Server,
+    person: &'a Value,
+    agent: &'a Value,
+    session: &'a Value,
+) -> Vec<WriteCase<'a>> {
+    let task = task_helpers::create(server, agent, "team", "Held claims").await;
+    let code = device_sign_in::codes(server).await;
+    let client = server.register_client("Held consent").await;
+    let consent = json!({"request":{"client_id":client,"redirect_uri":api_helpers::REDIRECT_URI,"response_type":"code","code_challenge":api_helpers::PKCE_CHALLENGE,"code_challenge_method":"S256","resource":format!("{}/team",server.mcp_resource)},"decision":"connect","posts":false});
+    let connection = api_helpers::decode_claims(agent["access_token"].as_str().unwrap())["sid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let base = "/v1/namespaces/team/spaces/team";
+    let mut cases = resource_write_cases(person, agent, base, &task);
+    cases.extend([
+        (
+            session,
+            Method::POST,
+            format!("/v1/namespaces/team/sign-ins/{connection}/disconnect"),
+            json!({"confirm":false}),
+        ),
+        (
+            session,
+            Method::POST,
+            "/v1/me/username/accept".to_owned(),
+            json!({"username":"alice"}),
+        ),
+        (
+            session,
+            Method::POST,
+            format!(
+                "/v1/me/device-requests/{}",
+                code["user_code"].as_str().unwrap()
+            ),
+            json!({"decision":"confirm","namespace":"team"}),
+        ),
+        (
+            session,
+            Method::POST,
+            "/v1/namespaces/team/sign-ins".to_owned(),
+            consent,
+        ),
+    ]);
+    cases
+}
+
+fn resource_write_cases<'a>(
+    person: &'a Value,
+    agent: &'a Value,
+    base: &str,
+    task: &Value,
+) -> Vec<WriteCase<'a>> {
+    vec![
+        (
+            person,
+            Method::POST,
+            "/v1/namespaces/team/spaces".to_owned(),
+            json!({"name":"Held space"}),
+        ),
+        (
+            person,
+            Method::POST,
+            format!("{base}/members"),
+            json!({"person":"bob","role":"contributor"}),
+        ),
+        (
+            agent,
+            Method::POST,
+            format!("{base}/tasks"),
+            json!({"title":"Held task"}),
+        ),
+        (
+            person,
+            Method::POST,
+            format!("{base}/knowledge"),
+            json!({"path":"Held guide","summary":"Summary","content":"Content"}),
+        ),
+        (
+            person,
+            Method::POST,
+            format!("{base}/knowledge/propose"),
+            json!({"proposals":[{"action":"create","path":"Held proposal","summary":"Summary","content":"Content"}]}),
+        ),
+        (
+            agent,
+            Method::POST,
+            format!("{base}/tasks/{}/upload", task["task_id"].as_str().unwrap()),
+            json!({"name":"held.txt","size":0,"description":"Held"}),
+        ),
+    ]
+}
+
+async fn hold_write_cases(
+    hold: &sea_orm::DatabaseTransaction,
+    cases: &[WriteCase<'_>],
+    account: &str,
+    agent_id: &str,
+    agent: &Value,
+) -> Vec<String> {
+    use lorebay_http::{
+        IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall, claim_write,
+    };
+    use std::time::SystemTime;
+    let agent_id = Uuid::parse_str(agent_id).unwrap();
+    let mut keys = Vec::new();
+    for (tokens, method, path, _) in cases {
+        let key = Uuid::now_v7().to_string();
+        let call = RouteCall::builder()
+            .method(method.as_str())
+            .route(path)
+            .build();
+        let digest = RequestDigest::route_only(&call).unwrap();
+        let caller = if *tokens == agent {
+            IdempotencyCaller::Agent(agent_id)
+        } else {
+            IdempotencyCaller::Account(Uuid::parse_str(account).unwrap())
+        };
+        let keyed = KeyedWrite::builder()
+            .caller(caller)
+            .key(IdempotencyKey::parse_any(&key).unwrap())
+            .call(call)
+            .digest(digest)
+            .received_at(SystemTime::now())
+            .build();
+        claim_write(hold, &keyed).await.unwrap();
+        keys.push(key);
+    }
+    keys
+}
+
+async fn account_write_cases<'a>(server: &Server, session: &'a Value) -> Vec<WriteCase<'a>> {
+    let target = api_helpers::create_password_session_ok(
+        server,
+        "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+    )
+    .await;
+    api_helpers::create_password_session_ok(server, "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM")
+        .await;
+    let id = api_helpers::decode_claims(target["access_token"].as_str().unwrap())["sid"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    vec![
+        (
+            session,
+            Method::PATCH,
+            "/v1/me/profile".to_owned(),
+            json!({"time_zone":"Europe/Berlin"}),
+        ),
+        (
+            session,
+            Method::DELETE,
+            format!("/v1/me/sessions/{id}"),
+            Value::Null,
+        ),
+        (
+            session,
+            Method::DELETE,
+            "/v1/me/sessions/others".to_owned(),
+            Value::Null,
+        ),
+        (
+            session,
+            Method::DELETE,
+            "/v1/me/sessions/current".to_owned(),
+            Value::Null,
+        ),
+    ]
+}
+
+async fn assert_account_replay_row(server: &Server, (tokens, method, path, body): &WriteCase<'_>) {
+    if path.ends_with("/current") {
+        let key = Uuid::now_v7().to_string();
+        assert_eq!(
+            send(server, tokens, (method.clone(), path, &key), body.clone())
+                .await
+                .status(),
+            StatusCode::OK
+        );
+        assert_problem(
+            send(server, tokens, (method.clone(), path, &key), body.clone()).await,
+            StatusCode::UNAUTHORIZED,
+            "session.ended",
+        )
+        .await;
+    } else {
+        let changed = (method == Method::PATCH).then(|| json!({"time_zone":"UTC"}));
+        replay(
+            server,
+            tokens,
+            (method.clone(), path),
+            (body.clone(), changed),
+            StatusCode::OK,
+        )
+        .await;
+    }
 }

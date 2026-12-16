@@ -5,8 +5,9 @@ use anyhow::{Context, anyhow};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::DateTime;
-use lorebay_core::WriteOperation;
+use lorebay_core::{CallerError, WriteOperation};
 use lorebay_http::ApiTime;
+use lorebay_http::IdempotencyError;
 use lorebay_types::{Clock, Secret, sha256_hex, unix_millis};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr, Set};
@@ -44,9 +45,13 @@ pub(crate) enum SessionError {
     #[error("This account was deleted.")]
     AccountDeleted,
     #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error(transparent)]
     Database(#[from] DbErr),
     #[error("Sign-in failed")]
     Failed,
+    #[error(transparent)]
+    Idempotency(#[from] IdempotencyError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("Too many tries")]
@@ -54,6 +59,10 @@ pub(crate) enum SessionError {
         retry_after: Duration,
         retry_at: ApiTime,
     },
+    #[error("not found")]
+    NotFound,
+    #[error("This is the only browser signed in.")]
+    OnlyBrowser,
 }
 
 impl From<AccessError> for SessionError {

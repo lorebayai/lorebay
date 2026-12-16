@@ -154,6 +154,10 @@ async fn web_api_refusal(
         Ok(None) => return Some(WebApiError::Unauthorized.into_response()),
         Err(error) => error,
     };
+    Some(verification_refusal(error))
+}
+
+fn verification_refusal(error: anyhow::Error) -> Response {
     let error = match error.downcast::<CallerError>() {
         Ok(
             caller_error @ (CallerError::AccountDeleted
@@ -161,7 +165,7 @@ async fn web_api_refusal(
             | CallerError::SessionEnded
             | CallerError::AgentSignInEnded { .. }
             | CallerError::AgentSponsorDeparted(_)),
-        ) => return Some(WebApiError::from(caller_error).into_response()),
+        ) => return WebApiError::from(caller_error).into_response(),
         Ok(other) => anyhow::Error::from(other),
         Err(error) => error,
     };
@@ -171,5 +175,49 @@ async fn web_api_refusal(
     } else {
         WebApiError::Internal
     };
-    Some(refusal.into_response())
+    refusal.into_response()
+}
+
+pub(crate) fn gate_other_session(router: Router<AppState>, state: &AppState) -> Router<AppState> {
+    if Released::from_ref(state).contains(Surface("sign_in_security")) {
+        return router;
+    }
+    router
+        .method_not_allowed_fallback(fallback::method_not_allowed)
+        .layer(from_fn_with_state(state.clone(), check_other_session))
+}
+
+async fn check_other_session(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let bearer = request
+        .headers()
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split_once(' '))
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"));
+    if bearer {
+        let auth = AuthState::from_ref(&state);
+        let verified =
+            match verify_web_api_bearer(&auth, request.headers(), request.extensions()).await {
+                Ok(Some(verified)) => verified,
+                Ok(None) => return WebApiError::Unauthorized.into_response(),
+                Err(error) => return verification_refusal(error),
+            };
+        let own = request
+            .uri()
+            .path()
+            .rsplit('/')
+            .next()
+            .is_some_and(|id| id == verified.session);
+        if request.method() == Method::DELETE
+            && own
+            && !matches!(verified.method.as_str(), "cli_sign_in" | "agent_sign_in")
+        {
+            return next.run(request).await;
+        }
+    }
+    ProblemResponse::from(feature_unsupported("sign_in_security")).into_response()
 }

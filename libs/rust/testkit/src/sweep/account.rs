@@ -16,6 +16,7 @@ pub async fn accounts(
     ledger: &mut Ledger,
 ) -> Result<()> {
     let alice_before = read(server, "/v1/me/profile", &fixture.alice.browser).await?;
+    profile_sessions(server, fixture, ledger).await?;
     let (alice_cli, bob_cli) = profiles(server, fixture).await?;
     record(ledger, "GET", "/v1/me/profile");
     record(ledger, "GET", "/v1/namespaces");
@@ -320,4 +321,45 @@ async fn device_request(server: &RunningServer) -> Result<Value> {
         .error_for_status()?
         .json()
         .await?)
+}
+
+async fn profile_sessions(
+    server: &RunningServer,
+    fixture: &TwoTenants,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let alice = read(server, "/v1/me/profile", &fixture.alice.browser).await?;
+    let response = server
+        .request(Method::PATCH, "/v1/me/profile", Some(&fixture.bob.browser))
+        .json(&json!({"time_zone":"Europe/Berlin"}))
+        .send()
+        .await?;
+    ensure!(response.status() == StatusCode::OK, "profile write failed");
+    ensure!(
+        read(server, "/v1/me/profile", &fixture.alice.browser).await? == alice,
+        "foreign profile changed"
+    );
+    record(ledger, "PATCH", "/v1/me/profile");
+    let page = read(server, "/v1/me/sessions", &fixture.alice.browser).await?;
+    let id = page["items"]
+        .as_array()
+        .and_then(|items| items.first())
+        .and_then(|item| item["session"].as_str())
+        .ok_or_else(|| anyhow::anyhow!("current session missing"))?;
+    let response = server
+        .request(
+            Method::DELETE,
+            &format!("/v1/me/sessions/{id}"),
+            Some(&fixture.bob.browser),
+        )
+        .send()
+        .await?;
+    problem(response, StatusCode::NOT_FOUND, "not_found.generic").await?;
+    ensure!(
+        read(server, "/v1/me/profile", &fixture.alice.browser).await? == alice,
+        "foreign session ended"
+    );
+    record(ledger, "GET", "/v1/me/sessions");
+    record(ledger, "DELETE", "/v1/me/sessions/{session}");
+    Ok(())
 }

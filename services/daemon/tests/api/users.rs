@@ -1,3 +1,4 @@
+use crate::idempotency;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
@@ -1898,4 +1899,75 @@ async fn send_connect_consent(server: &Server, name: &str) -> reqwest::Response 
         .await
         .unwrap();
     send_consent_for(server, session["access_token"].as_str().unwrap(), &client).await
+}
+
+#[tokio::test]
+async fn profile_edits_propagate_and_same_values_change_nothing() {
+    let server = Server::start().await;
+    let person = server.tokens().await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let body = json!({"name":"Alice Changed","time_zone":"America/New_York"});
+    let changed = profile_request(&server, &browser, Method::PATCH, body.clone()).await;
+    assert_eq!(changed["name"], "Alice Changed");
+    assert_eq!(changed["time_zone"], "America/New_York");
+    let read = profile_request(&server, &browser, Method::GET, Value::Null).await;
+    let mut expected = changed.clone();
+    expected.as_object_mut().unwrap().remove("outcome");
+    assert_eq!(read, expected);
+    let same = profile_request(&server, &browser, Method::PATCH, body).await;
+    assert_eq!(same["updated_at"], changed["updated_at"]);
+    timeout(TEST_TIMEOUT, async {
+        loop {
+            let people = walk(&server, &person, &namespace_path("/people"), "25", 1).await;
+            if people
+                .iter()
+                .any(|person| person["username"] == "alice" && person["name"] == "Alice Changed")
+            {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn profile_refuses_username_change_without_changing_account_or_namespace() {
+    let server = Server::start().await;
+    let person = server.tokens().await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let initial = profile_request(&server, &browser, Method::GET, Value::Null).await;
+    let namespaces = list(&server, &person, "/v1/namespaces").await;
+    assert_problem(
+        idempotency::send(
+            &server,
+            &browser,
+            (Method::PATCH, "/v1/me/profile", &Uuid::now_v7().to_string()),
+            json!({"name":"Unchanged","username":"renamed"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "profile.username_fixed",
+    )
+    .await;
+    assert_eq!(
+        profile_request(&server, &browser, Method::GET, Value::Null).await,
+        initial
+    );
+    assert_eq!(list(&server, &person, "/v1/namespaces").await, namespaces);
+    server.stop().await;
+}
+
+async fn profile_request(server: &Server, person: &Value, method: Method, body: Value) -> Value {
+    let response = idempotency::send(
+        server,
+        person,
+        (method, "/v1/me/profile", &Uuid::now_v7().to_string()),
+        body,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
 }

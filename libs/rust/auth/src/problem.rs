@@ -38,6 +38,14 @@ pub struct AuthProblem {
 }
 
 impl AuthProblem {
+    pub(crate) fn only_browser() -> Self {
+        Problem::builder()
+            .code(SIGN_OUT_ONLY_BROWSER)
+            .detail("This is the only browser signed in.")
+            .build()
+            .into()
+    }
+
     pub(crate) fn into_problem(self) -> Problem {
         self.inner.problem
     }
@@ -301,6 +309,10 @@ impl From<SessionError> for AuthProblem {
     fn from(error: SessionError) -> Self {
         match error {
             SessionError::AccountDeleted => account_deleted().into(),
+            SessionError::Caller(error) => error.into(),
+            SessionError::Idempotency(error) => idempotency_problem(error),
+            SessionError::NotFound => not_found_problem().into(),
+            SessionError::OnlyBrowser => Self::only_browser(),
             SessionError::Failed => Self::sign_in_failed(),
             SessionError::Locked {
                 retry_after,
@@ -555,6 +567,13 @@ pub(crate) const PROFILE_EMAIL_UNAVAILABLE: ErrorCode = ErrorCode {
     title: "Email unavailable",
     exit_code: 1,
 };
+pub(crate) const SIGN_OUT_ONLY_BROWSER: ErrorCode = ErrorCode {
+    code: "sign_out.only_browser",
+    status: 409,
+    title: "Only browser signed in",
+    exit_code: 1,
+};
+
 pub(crate) const PROFILE_USERNAME_FIXED: ErrorCode = ErrorCode {
     code: "profile.username_fixed",
     status: 409,

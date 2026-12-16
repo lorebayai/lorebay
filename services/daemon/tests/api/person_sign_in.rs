@@ -1165,8 +1165,16 @@ async fn assert_refresh_route_visibility(server: &Server) {
                 .send()
                 .await
                 .unwrap(),
-            StatusCode::NOT_FOUND,
-            "not_found.generic",
+            if !internal && path == "/v1/me/sessions/refresh" {
+                StatusCode::METHOD_NOT_ALLOWED
+            } else {
+                StatusCode::NOT_FOUND
+            },
+            if !internal && path == "/v1/me/sessions/refresh" {
+                "validation.method_not_allowed"
+            } else {
+                "not_found.generic"
+            },
         )
         .await;
     }
@@ -1479,10 +1487,10 @@ async fn assert_public_refusal_s5(server: &Server) {
             .send()
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(
             response.json::<Value>().await.unwrap()["code"],
-            "not_found.generic"
+            "validation.method_not_allowed"
         );
     }
     fail_session(server, "192.0.2.50", TEST_USERNAME).await;
@@ -1937,6 +1945,217 @@ async fn assert_keyed_browser_writes(server: &Server) {
             &sessions[0],
             (Method::POST, "/v1/me/username/accept", &username_key),
             json!({"username":"alice"}),
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+        "session.ended",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn session_list_pages_current_first_and_omits_old_devices() {
+    let server = Server::start().await;
+    let current = create_password_session_ok(&server, DEVICE_A).await;
+    for byte in [2, 3, 4] {
+        create_password_session_ok(&server, &device_id(byte)).await;
+    }
+    let profile = settings_read(&server, &current, "/v1/me/profile").await;
+    api_helpers::backdate_device_last_signed_in(
+        &server,
+        profile["id"].as_str().unwrap(),
+        &lorebay_types::sha256_hex(&device_id(4)),
+    )
+    .await;
+    let page = settings_read(&server, &current, "/v1/me/sessions?limit=1").await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["current"], true);
+    assert_eq!(page["items"][0]["session"], session_id(&current));
+    let cursor = page["next_cursor"].as_str().unwrap();
+    let page = settings_read(
+        &server,
+        &current,
+        &format!("/v1/me/sessions?cursor={cursor}"),
+    )
+    .await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 2);
+    assert!(
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["current"] == false)
+    );
+    assert!(page["next_cursor"].is_null());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn session_end_by_id_ends_only_selected_browser() {
+    let server = Server::start().await;
+    let current = create_password_session_ok(&server, DEVICE_A).await;
+    let other = create_password_session_ok(&server, &device_id(2)).await;
+    let ended = settings_end(&server, &current, &session_id(&other)).await;
+    assert_eq!(
+        ended["ended"],
+        json!({"browsers":1,"cli_sign_ins":0,"tokens":0})
+    );
+    assert_settings_session_ended(&server, &other).await;
+    settings_read(&server, &current, "/v1/me/profile").await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn session_end_current_keeps_other_browser() {
+    let server = Server::start().await;
+    let current = create_password_session_ok(&server, DEVICE_A).await;
+    let other = create_password_session_ok(&server, &device_id(2)).await;
+    let ended = settings_end(&server, &current, "current").await;
+    assert_eq!(
+        ended["ended"],
+        json!({"browsers":1,"cli_sign_ins":0,"tokens":0})
+    );
+    assert_settings_session_ended(&server, &current).await;
+    settings_read(&server, &other, "/v1/me/profile").await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn session_end_others_keeps_current_browser_and_agent() {
+    let server = Server::start().await;
+    let person = server.tokens().await;
+    let agent = api_helpers::authorize_for(&server, &person, "Kept agent").await;
+    let current = create_password_session_ok(&server, DEVICE_A).await;
+    settings_end(&server, &current, "others").await;
+    let cli = settings_cli(&server, &current).await;
+    let other = create_password_session_ok(&server, &device_id(2)).await;
+    let ended = settings_end(&server, &current, "others").await;
+    assert_eq!(
+        ended["ended"],
+        json!({"browsers":1,"cli_sign_ins":1,"tokens":0})
+    );
+    assert_settings_session_ended(&server, &other).await;
+    assert_eq!(
+        idempotency::send(
+            &server,
+            &cli,
+            (Method::GET, "/v1/me/profile", &Uuid::now_v7().to_string()),
+            Value::Null
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    settings_read(&server, &current, "/v1/me/profile").await;
+    assert_eq!(
+        idempotency::send(
+            &server,
+            &agent,
+            (
+                Method::GET,
+                &namespace_path("/spaces"),
+                &Uuid::now_v7().to_string()
+            ),
+            Value::Null
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn session_end_others_refuses_only_browser_and_keeps_cli() {
+    let server = Server::start().await;
+    let current = create_password_session_ok(&server, DEVICE_A).await;
+    let cli = settings_cli(&server, &current).await;
+    assert_problem(
+        idempotency::send(
+            &server,
+            &current,
+            (
+                Method::DELETE,
+                "/v1/me/sessions/others",
+                &Uuid::now_v7().to_string(),
+            ),
+            Value::Null,
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "sign_out.only_browser",
+    )
+    .await;
+    settings_read(&server, &cli, "/v1/me/profile").await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn session_end_own_id_works_with_security_surface_off() {
+    let server = Server::start().await;
+    let current = create_password_session_ok(&server, DEVICE_A).await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["release"]["sign_in_security"] = json!(false);
+    })
+    .await;
+    settings_end(&server, &current, &session_id(&current)).await;
+    assert_settings_session_ended(&server, &current).await;
+    server.stop().await;
+}
+
+async fn settings_read(server: &Server, person: &Value, path: &str) -> Value {
+    let response = idempotency::send(
+        server,
+        person,
+        (Method::GET, path, &Uuid::now_v7().to_string()),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+async fn settings_end(server: &Server, person: &Value, target: &str) -> Value {
+    let path = format!("/v1/me/sessions/{target}");
+    let response = idempotency::send(
+        server,
+        person,
+        (Method::DELETE, &path, &Uuid::now_v7().to_string()),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+async fn settings_cli(server: &Server, browser: &Value) -> Value {
+    let code = codes(server).await;
+    assert_eq!(
+        decide(server, &code, browser, "confirm", Some("team"))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let response = exchange(server, "lorebay-cli", &code).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+fn session_id(tokens: &Value) -> String {
+    api_helpers::decode_claims(tokens["access_token"].as_str().unwrap())["sid"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn assert_settings_session_ended(server: &Server, person: &Value) {
+    assert_problem(
+        idempotency::send(
+            server,
+            person,
+            (Method::GET, "/v1/me/profile", &Uuid::now_v7().to_string()),
+            Value::Null,
         )
         .await,
         StatusCode::UNAUTHORIZED,

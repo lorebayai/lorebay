@@ -98,6 +98,8 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/discovery" => &[],
         "/v1/openapi.json" => &["api_reference"],
         "/v1/me/profile" => &["web_api", "profile"],
+        "/v1/me/sessions" if method == "get" => &["web_api", "sign_in_security"],
+        "/v1/me/sessions/{session}" => &["web_api", "sign_in", "sign_in_security"],
         "/v1/me/sessions"
         | "/v1/me/sessions/refresh"
         | "/v1/me/setup-links/by-code"

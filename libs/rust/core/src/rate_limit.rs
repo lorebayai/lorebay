@@ -56,6 +56,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::DeleteExpiredDeviceSignInRequests
         | WriteOperation::DeleteExpiredSignIns
         | WriteOperation::DeleteKnowledgeEntry
+        | WriteOperation::DeleteSession
         | WriteOperation::DeleteReplacedRefreshTokens
         | WriteOperation::DeleteTask
         | WriteOperation::DeleteTenant

@@ -330,7 +330,7 @@ pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference 
     account_deletion profile appearance single_key_shortcuts notifications unsubscribe inbox
     live presence focused_view namespace_page namespace_settings members audit_log my_agents
     agent_view agent_registry connector space_pages files_page space_settings personal_spaces";
-pub(super) const DEFAULT_OFF_SURFACES: &str = "sign_in_security account_deletion appearance
+pub(super) const DEFAULT_OFF_SURFACES: &str = "account_deletion appearance
     single_key_shortcuts notifications unsubscribe inbox live presence personal_spaces";
 const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quick_cards
     canvas nudges system_sources recent_files passkey host_surface another_host_surface unknown_surface
@@ -1293,6 +1293,9 @@ async fn assert_release_documents() {
         json!({"web_api":false}),
         json!({"profile":false}),
         json!({"sign_in":false}),
+        json!({"sign_in_security":false}),
+        json!({"sign_in":false,"sign_in_security":false}),
+        json!({"web_api":false,"sign_in":false}),
         json!({"cli_sign_in":false}),
         json!({"oauth":false}),
         json!({"inbox":true}),
@@ -1315,6 +1318,7 @@ async fn assert_release_documents() {
         );
         assert_config_documents(public.unwrap(), internal, &overrides, &discovery, "").await;
         assert_documented_routes(public.unwrap(), internal, &discovery, DOCUMENTED_ROUTES).await;
+        assert_current_session_surface(internal, &discovery).await;
         serving.abort();
         let _ = serving.await;
         fixture.close().await;
@@ -1513,8 +1517,11 @@ const DOCUMENTED_ROUTES: &str = "get /v1/discovery - public
 get /v1/me/device-requests/{user_code} cli_sign_in internal-only
 post /v1/me/device-requests/{user_code} cli_sign_in internal-only
 get /v1/me/profile web_api,profile public
-post /v1/me/sessions sign_in internal-only
-post /v1/me/sessions/refresh sign_in internal-only
+patch /v1/me/profile web_api,profile public
+get /v1/me/sessions web_api,sign_in_security public
+delete /v1/me/sessions/{session} web_api,sign_in,sign_in_security public
+post /v1/me/sessions sign_in internal
+post /v1/me/sessions/refresh sign_in internal
 get /v1/me/setup-links/by-code sign_in internal-only
 get /v1/me/sign-in-requests/authorize oauth internal-only
 get /v1/me/sign-in-requests/{request} oauth internal-only
@@ -1600,3 +1607,22 @@ get /v1/ref/split host_surface public 200
 post /v1/ref/split another_host_surface public 200
 get /v1/ref-whole/value host_surface,another_host_surface public 200
 get /v1/ref-internal/value - internal-only 200";
+
+async fn assert_current_session_surface(internal: SocketAddr, discovery: &Value) {
+    let response = mounted_request(
+        internal,
+        ("DELETE", "/v1/me/sessions/current", None, "", ""),
+    )
+    .await;
+    if surfaces_on(discovery, "web_api,sign_in") {
+        assert!(
+            response.starts_with("HTTP/1.1 401"),
+            "current stays callable: {response}"
+        );
+    } else {
+        assert_eq!(
+            mounted_body(&response, 501)["code"],
+            "server.feature_unsupported"
+        );
+    }
+}

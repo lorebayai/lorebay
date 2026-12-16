@@ -29,7 +29,7 @@ impl<T> PreparedWrite<T> {
         }
     }
 
-    pub(super) fn with_value<U>(self, value: U) -> PreparedWrite<U> {
+    pub(crate) fn with_value<U>(self, value: U) -> PreparedWrite<U> {
         PreparedWrite {
             value,
             records: self.records,

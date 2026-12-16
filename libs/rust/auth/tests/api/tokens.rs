@@ -367,7 +367,7 @@ async fn get_profile_returns_callers_own_account() -> Result<()> {
 async fn token_outlives_username_rename() -> Result<()> {
     with_database(async |db| {
         let org_a = past_org_id(1);
-        let harness = AuthHarness::new(db).await?;
+        let harness = super::account_changes::rename_harness(db).await?;
         harness.create_org(org_a, "org-a").await?;
         let (auth_a, parts_a) = harness.apply_org(org_a, "org-a", &["alice", "bob"]).await?;
         let (past_org, removed) = removed_history(&harness).await?;

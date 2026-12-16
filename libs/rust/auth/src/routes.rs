@@ -76,7 +76,6 @@ where
     S: Clone + Send + Sync + 'static,
 {
     Router::new()
-        .route("/me/sessions", post(sessions::create))
         .route("/me/sessions/refresh", post(sessions::refresh))
         .route("/me/setup-links/by-code", get(setup_links::read))
         .route("/me/username/accept", post(username::accept))
@@ -146,3 +145,12 @@ mod sessions;
 mod setup_links;
 mod username;
 mod users;
+
+/// Internal password sign-in POST, for Hosts sharing its path with session reads.
+pub fn create_session_route<S>() -> MethodRouter<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    post(sessions::create).layer(idempotency_layer())
+}

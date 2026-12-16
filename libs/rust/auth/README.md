@@ -7,16 +7,16 @@ account creation, email, deletion and events in-process. `default_account_store`
 offers no sign-in; `default_sign_in_methods` exports password and device grants.
 `default_sign_up_policy` uses `identity.sign_up`, and `change_allowlist_in`
 stores keyed address hashes. `state(&Parts)` needs `TokenVerifier` and
-`SignUpPolicy`. `profile_routes()` serves `GET /me/profile` behind `profile`.
+`SignUpPolicy`. `profile_routes()` serves profile GET/PATCH under `profile`.
 `openapi()` documents contract routes. `routes()` serves `GET /namespaces` for
 people (CLI on Public, browser on Internal; Personal first, then orgs by join
 time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
 (`setup_link`+`revision`; email/code). `session_routes()` exports Internal
-`POST /me/username/accept`, `POST /me/sessions`, `POST /me/sessions/refresh` and
-`GET /me/setup-links/by-code` behind `sign_in` (`?code=` needs no caller).
-Session `method`: `password`/`hosted`. Hosted sign-in returns a live recorded
-session or creates one from an outside bearer token. First use needs the
-earliest timed `amr` or `auth_time` in the past 24h or up to 60s ahead.
+username acceptance, refresh and setup-link reads under `sign_in`; code reads
+need no caller. `create_session_route()` supplies Internal `POST /me/sessions`
+for `password`/`hosted`. Hosted sign-in reuses a live session or records an
+outside bearer. First use needs timed `amr` or `auth_time` within 24h past or
+60s ahead. Session list/end method routers mount on both listeners.
 `consent_request_routes()` exports Internal-only consent reads, `link_routes()`
 the link read; `consent_decision_route()` supplies the consent POST at
 `/namespaces/{namespace}/sign-ins`, separately gated from connection reads.
@@ -86,10 +86,10 @@ rows with dependents, sessions unused 430d or ended 30d with history, devices
 and delete expired codes, handoffs, device requests, history and unused clients
 via `finish_write` using `Clock` and `LibraryState`, skipping deleted tenants.
 
-`change_profile` writes name/username in one tx; `account_changes` syncs active
-people per tenant. `delete_account` ends sessions and erases per-org, Personal
-and account state; `delete_org_tenant` purges the org and ends sign-ins. Auth
-and OAuth check credentials before mapping tenant refusals to 404 `not_found.generic`.
+`change_profile` writes name, username and time zone; `account_changes` syncs
+name and username for active people. `delete_account` erases account, org and
+Personal state and ends sign-ins; `delete_org_tenant` purges org and sign-ins.
+Credential checks precede tenant refusals, mapped to 404 `not_found.generic`.
 
 ## Usage
 

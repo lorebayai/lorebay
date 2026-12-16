@@ -3,7 +3,7 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, LockType};
 use sea_orm::{
     ActiveEnum as _, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr,
-    DeriveActiveEnum, EntityTrait, EnumIter, QueryFilter, QueryOrder, QuerySelect,
+    DeriveActiveEnum, EntityTrait, EnumIter, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -67,6 +67,13 @@ impl From<StoredCliSignInEndReason> for CliSignInEndReason {
 }
 
 impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
+    pub async fn count_existing_in(&self, ids: &[Uuid]) -> Result<u64, DbErr> {
+        Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .count(self.connection)
+            .await
+    }
+
     pub async fn lock_by_account_for_update(&self, account_id: Uuid) -> Result<Vec<Uuid>, DbErr> {
         self.lock_by_account(account_id, LockType::Update).await
     }

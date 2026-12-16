@@ -1,26 +1,22 @@
 use axum::Json;
 use axum::extract::{Request, State};
 use axum::response::{IntoResponse, Response};
-use lorebay_core::{CallerError, TenantError, TenantInputError, TenantSlug};
+use lorebay_core::{AccountCall, ActorChannel, TenantSlug, WriteOperation};
 use lorebay_http::WriteOutcome;
-use lorebay_http::{ApiTime, IdempotencyCaller, IdempotencyKey, RouteCall};
-use lorebay_problem::{Problem, ProblemDocument};
+use lorebay_http::{IdempotencyCaller, IdempotencyKey, RouteCall};
+use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
-use url::Position;
 use utoipa::ToSchema;
 
 use crate::AuthState;
 use crate::caller::SignedInAccount;
 use crate::domain::named_agents::build_keyed_write;
-use crate::domain::profile::{ProfileChange, ProfileError, change_profile_keyed, read_profile};
+use crate::domain::profile::{ProfileChange, change_profile_keyed, read_profile};
 use crate::me::AccountRecord;
+use crate::me::profile::{profile_problem, username_input_problem};
 use crate::oauth::no_store_headers;
-use crate::problem::idempotency_problem;
-use crate::problem::{
-    AuthProblem, PROFILE_USERNAME_FIXED, field_problem, internal_problem, not_found_problem,
-    read_json,
-};
+use crate::problem::{AuthProblem, field_problem, internal_problem, read_json};
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -65,7 +61,7 @@ pub(crate) async fn accept(
         .filter(|username| !username.is_empty())
         .ok_or_else(|| field_problem("username", "required", "Give a username."))?;
     let slug = TenantSlug::try_from(username).map_err(username_input_problem)?;
-    let problem = |error| username_problem(error, &state, slug.as_str());
+    let problem = |error| profile_problem(error, &state, slug.as_str());
     let keyed = key
         .map(|key| {
             build_keyed_write(
@@ -90,6 +86,11 @@ pub(crate) async fn accept(
             .confirm_username(true)
             .build(),
         keyed.as_ref(),
+        Some(AccountCall {
+            account_id: caller.account_id,
+            operation: WriteOperation::ChangeProfile,
+            channel: ActorChannel::Web,
+        }),
     )
     .await
     .map_err(problem)?;
@@ -97,21 +98,7 @@ pub(crate) async fn accept(
     let (account, username) = read_profile(&state, caller.account_id)
         .await
         .map_err(problem)?;
-    let account = AccountRecord::builder()
-        .id(account.id.to_string())
-        .name(account.name)
-        .username(username)
-        .username_confirmed(account.username_confirmed_at.is_some())
-        .email(account.email)
-        .email_change(None)
-        .time_zone(account.time_zone)
-        .photo(
-            account
-                .photo_object_id
-                .map(|_| "/v1/me/profile/photo".to_owned()),
-        )
-        .updated_at(ApiTime(account.updated_at.to_utc()))
-        .build();
+    let account = AccountRecord::from_parts(account, username);
     let body = AcceptUsernameResponse::builder()
         .outcome(WriteOutcome::Done)
         .account(account)
@@ -124,34 +111,4 @@ pub(crate) async fn accept(
 struct AcceptUsernameResponse {
     outcome: WriteOutcome,
     account: AccountRecord,
-}
-
-fn username_input_problem(error: TenantInputError) -> AuthProblem {
-    let detail = match error {
-        TenantInputError::ReservedSlug => "That username is reserved.".to_owned(),
-        error => error.to_string(),
-    };
-    field_problem("username", "invalid", detail).into()
-}
-
-fn username_problem(error: ProfileError, state: &AuthState, username: &str) -> AuthProblem {
-    match error {
-        ProfileError::Idempotency(error) => idempotency_problem(error),
-        ProfileError::AccountDeleted => CallerError::AccountDeleted.into(),
-        ProfileError::NotFound => not_found_problem().into(),
-        ProfileError::Tenant(TenantError::SlugTaken { suggestion }) => {
-            let host = &state.bases.web[Position::BeforeHost..Position::AfterPort];
-            AuthProblem::slug_taken(
-                format!("{host}/{username} is taken. Try {host}/{suggestion}."),
-                suggestion,
-            )
-        }
-        ProfileError::Tenant(TenantError::Input(error)) => username_input_problem(error),
-        ProfileError::UsernameFixed => Problem::builder()
-            .code(PROFILE_USERNAME_FIXED)
-            .detail(error.to_string())
-            .build()
-            .into(),
-        error => internal_problem(&error, "username acceptance").into(),
-    }
 }
