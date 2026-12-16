@@ -64,6 +64,10 @@
   gap: var(--space-sm);
 }
 
+.preview:focus {
+  outline: none;
+}
+
 .description.description {
   margin: 0;
   overflow: visible;

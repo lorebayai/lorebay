@@ -53,29 +53,34 @@ export function useServedOutline(
   };
 }
 
-/** Answers a story's cancel: never, or with a refusal after a moment. */
+/** Answers each press of a story's cancel after a moment, until its answers run out. */
 export function useServedCancel(state: string) {
-  const outcome = servedCancels[state];
-  const [answer, setAnswer] = useState<"pending" | "refused">();
-  const answering = answer === "pending" && outcome === "refused";
+  const answers = servedCancels[state];
+  const [sent, setSent] = useState(0);
+  const [answered, setAnswered] = useState(0);
+  const pending = sent > answered;
+  const answering = pending && answers?.[answered] !== undefined;
   useEffect(() => {
     if (!answering) return;
     const timer = setTimeout(() => {
-      setAnswer("refused");
+      setAnswered(sent);
     }, answerDelay);
     return () => {
       clearTimeout(timer);
     };
-  }, [answering]);
+  }, [answering, sent]);
+  const { preview, error } = answers?.[answered - 1] ?? {};
   return (
-    outcome && {
-      pending: answer === "pending",
-      error: answer === "refused" ? "This task already ended." : undefined,
+    answers && {
+      pending,
+      preview,
+      error,
       send: () => {
-        setAnswer("pending");
+        setSent(answered + 1);
       },
       reset: () => {
-        setAnswer(undefined);
+        setSent(0);
+        setAnswered(0);
       },
     }
   );

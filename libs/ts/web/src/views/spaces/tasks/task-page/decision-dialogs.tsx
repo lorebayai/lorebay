@@ -15,7 +15,13 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import { Textarea } from "@lorebay/ui/textarea";
 import { ChevronDown } from "lucide-react";
-import { useId, useRef, useState, type RefObject } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { Name, Who } from "./frame";
 import css from "./decision-dialogs.module.css";
 
@@ -68,6 +74,7 @@ export function CancelTaskDialog({
   sponsor,
   sponsorIsViewer,
   pending = false,
+  preview,
   error,
   onCancel,
   onConfirm,
@@ -80,6 +87,8 @@ export function CancelTaskDialog({
   sponsor: string;
   sponsorIsViewer: boolean;
   pending?: boolean;
+  /** The server's sentence to confirm, which makes this the confirm step. */
+  preview?: string;
   error?: string;
   onCancel: () => void;
   onConfirm: (reason: string) => void;
@@ -89,6 +98,10 @@ export function CancelTaskDialog({
   const origin = useRef(
     typeof document === "undefined" ? null : document.activeElement,
   );
+  const sentence = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (preview) sentence.current?.focus();
+  }, [preview]);
   const trimmedReason = reason.trim();
   return (
     <ConfirmDialog
@@ -97,7 +110,17 @@ export function CancelTaskDialog({
       {...presence}
       dismissible={!pending}
       onOpenChange={(open, details) => {
-        if (!open && details.reason !== "action" && !pending) onCancel();
+        if (open || pending) return;
+        if (details.returnValue !== "confirm") {
+          onCancel();
+          return;
+        }
+        details.cancel();
+        // A double-click on the first step can end on this button before the sentence is read.
+        const repeated =
+          details.event instanceof MouseEvent && details.event.detail > 1;
+        if (preview && repeated) sentence.current?.focus();
+        else onConfirm(trimmedReason);
       }}
       finalFocus={() => {
         const root = focusRoot.current;
@@ -118,12 +141,18 @@ export function CancelTaskDialog({
           <span className={css.people}>
             <Who name={agent} size="sm" /> for <Who name={sponsor} size="sm" />
           </span>
-          <span>
-            Closes the task. <Name name={agent} /> can keep working.{" "}
-            {sponsorIsViewer
-              ? "The reason is recorded for you as the sponsor."
-              : `${sponsor} is told why.`}
-          </span>
+          {preview ? (
+            <span ref={sentence} className={css.preview} tabIndex={-1}>
+              {preview}
+            </span>
+          ) : (
+            <span>
+              Closes the task. <Name name={agent} /> can keep working.{" "}
+              {sponsorIsViewer
+                ? "The reason is recorded for you as the sponsor."
+                : `${sponsor} is told why.`}
+            </span>
+          )}
         </span>
       }
       reason={
@@ -145,12 +174,9 @@ export function CancelTaskDialog({
       reasonFilled={Boolean(trimmedReason)}
       blockedLabel="Add a reason to cancel"
       cancelLabel="Keep the task"
-      confirmLabel="Cancel task"
+      confirmLabel={preview ? "Yes, cancel task" : "Cancel task"}
       confirmDisabled={pending}
       confirmLoading={pending || undefined}
-      onConfirm={() => {
-        onConfirm(trimmedReason);
-      }}
     >
       {error && !pending && (
         <Notice role="alert" tone="danger">

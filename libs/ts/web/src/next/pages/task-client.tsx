@@ -127,6 +127,7 @@ export function TaskClient({
         cancel.setOpen(mode === "cancel");
       }}
       cancelPending={cancel.pending}
+      cancelPreview={cancel.preview}
       cancelError={cancel.error}
       onCancel={cancel.onCancel}
       navigate={(href) => {

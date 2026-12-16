@@ -1162,6 +1162,7 @@ function TaskState({
       reviewer={reviewer}
       cancelReason={cancelReason}
       cancelPending={servedCancel?.pending}
+      cancelPreview={servedCancel?.preview}
       cancelError={servedCancel?.error}
       sponsorQuestions={
         record?.sentQuestions ??

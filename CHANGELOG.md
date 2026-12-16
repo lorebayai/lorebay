@@ -204,8 +204,10 @@ that depends on a crate under `libs/rust/` can observe.
   and `checkpoint_count`.
 - The web app serves a task's page at `/<namespace>/<space>/tasks/<key>` in
   every state, with its result and earlier versions, files, history and
-  waiting requests. A sponsor, or an owner or admin of the space, can cancel
-  an open task there with a reason.
+  waiting requests. A task's sponsor, or an owner or admin of the space, can
+  cancel it there once it is Working with a quiet agent or a lapsed claim, or
+  Planned and not started for 24 hours: they give a reason, then confirm the
+  server's preview.
 - When departure cancels a parent, its Planned descendants are canceled too,
   including held plans being released by that departure. Their parent links and
   planner history remain, and their open requests are withdrawn with the

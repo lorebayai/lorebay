@@ -81,6 +81,7 @@ export const servedScenes: Record<string, Scene> = {
   "served-more-failed": rolloutDoneScene,
   "served-many": workingScene,
   "served-cancel-pending": workingScene,
+  "served-cancel-confirm": workingScene,
   "served-cancel-refused": workingScene,
 };
 
@@ -423,9 +424,24 @@ export const servedOutlines: Partial<
   },
 };
 
-export const servedCancels: Partial<Record<string, "pending" | "refused">> = {
-  "served-cancel-pending": "pending",
-  "served-cancel-refused": "refused",
+type ServedCancel = { preview?: string; error?: string };
+
+const cancelPreview: ServedCancel = {
+  preview:
+    "Cancel T-62? This closes its record but cannot stop its agent. The person it acts for is told why.",
+};
+
+/** What the server answers to each press in turn. A press past the last one stays pending. */
+export const servedCancels: Partial<Record<string, readonly ServedCancel[]>> = {
+  "served-cancel-pending": [],
+  "served-cancel-confirm": [cancelPreview],
+  "served-cancel-refused": [
+    cancelPreview,
+    {
+      error:
+        "T-62 isn’t abandoned, so only its agent ends it. Stopping happens in its agent’s own chat.",
+    },
+  ],
 };
 
 const rolloutSoFar: TaskPageViewProps["content"] = {
@@ -476,6 +492,7 @@ export const servedContent: Partial<
   "served-more-failed": { delivered: { markdown: rolloutMarkdown } },
   "served-many": rolloutSoFar,
   "served-cancel-pending": rolloutSoFar,
+  "served-cancel-confirm": rolloutSoFar,
   "served-cancel-refused": rolloutSoFar,
 };
 

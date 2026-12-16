@@ -412,14 +412,49 @@ export const CancelPendingPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+async function previewCancel(
+  context: Parameters<NonNullable<Story["play"]>>[0],
+) {
+  const page = await submitCancel(context);
+  const sentence = await page.findByText(/^Cancel T-62\?/u, undefined, {
+    timeout: 3_000,
+  });
+  await expect(sentence).toHaveFocus();
+  return page;
+}
+
+export const CancelConfirmation: Story = {
+  name: "Cancel confirmation",
+  args: { state: "served-cancel-confirm" },
+  async play(context) {
+    const page = await previewCancel(context);
+    await expect(
+      page.getByRole("button", { name: "Yes, cancel task" }),
+    ).toBeEnabled();
+  },
+};
+
+export const CancelConfirmationPhone: Story = {
+  ...CancelConfirmation,
+  name: "Cancel confirmation on a phone",
+  args: { ...CancelConfirmation.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const CancelRefused: Story = {
   name: "Cancel refused",
   args: { state: "served-cancel-refused" },
   async play(context) {
-    const page = await submitCancel(context);
+    const page = await previewCancel(context);
+    await context.userEvent.click(
+      page.getByRole("button", { name: "Yes, cancel task" }),
+    );
     await expect(
       await page.findByRole("alert", undefined, { timeout: 3_000 }),
-    ).toHaveTextContent("This task already ended.");
+    ).toHaveTextContent("T-62 isn’t abandoned, so only its agent ends it.");
+    await expect(
+      page.getByRole("textbox", { name: "Reason (required)" }),
+    ).toHaveValue(cancelReason);
   },
 };
 

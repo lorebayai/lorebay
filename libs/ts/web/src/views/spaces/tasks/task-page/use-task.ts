@@ -207,6 +207,8 @@ export interface TaskPageViewProps extends SceneNavigation {
   reviewer?: string | null;
   cancelReason?: string;
   cancelPending?: boolean;
+  /** The server's sentence to confirm, once it has answered with one. */
+  cancelPreview?: string;
   /** Why the last cancel was refused. */
   cancelError?: string;
   sponsorQuestions?: readonly SponsorQuestion[];

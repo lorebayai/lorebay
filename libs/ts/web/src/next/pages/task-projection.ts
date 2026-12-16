@@ -41,13 +41,21 @@ export function canActInSpace({ role }: TaskSpaceAccess) {
   return Boolean(role) && role !== "viewer";
 }
 
+function isAbandoned({ state, flags }: TaskDetail) {
+  return flags.some(({ kind }) =>
+    state === "working"
+      ? kind === "quiet" || kind === "claim_lapsed"
+      : state === "planned" && kind === "not_started",
+  );
+}
+
 export function canCancelTask(
   task: TaskDetail,
   reader: string | undefined,
   space: TaskSpaceAccess,
 ) {
   return (
-    ["planned", "working", "waiting"].includes(task.state) &&
+    isAbandoned(task) &&
     (space.role === "owner" ||
       space.role === "admin" ||
       (isTaskSponsor(task, reader) && canActInSpace(space)))

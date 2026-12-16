@@ -119,6 +119,7 @@ const taskOutlinePage = page(taskCheckpoint);
 export const taskResultPage = page(taskResultVersion);
 
 const taskDetail = z.object({
+  flags: z.array(z.object({ kind: z.string(), words: z.string() })),
   waiting_requests: z.array(
     z.object({
       id: z.string(),
@@ -202,7 +203,9 @@ export const readTaskOutline = {
 export const cancelTask = {
   method: "POST",
   path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
-  input: taskPath.extend({ reason: z.string() }).strict(),
+  input: taskPath
+    .extend({ reason: z.string(), confirm: z.literal(true).optional() })
+    .strict(),
   answer: taskDetail.extend({
     outcome: z.enum(["done", "partly_done", "waiting"]),
     removed: z.array(z.string()).optional(),
