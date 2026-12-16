@@ -131,6 +131,51 @@ pub(crate) struct AgentEffectsResponse {
     working_tasks: u64,
     planned_assignments: u64,
     requests: u64,
+    canceled_task_keys: Vec<AgentEffectKeyResponse>,
+    returned_task_keys: Vec<AgentEffectKeyResponse>,
+    withdrawn_request_keys: Vec<AgentEffectKeyResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentEffectKeyResponse {
+    space_id: String,
+    key: String,
+}
+
+impl From<lorebay_core::AgentDepartureKey> for AgentEffectKeyResponse {
+    fn from(value: lorebay_core::AgentDepartureKey) -> Self {
+        Self {
+            space_id: value.space_id,
+            key: value.key,
+        }
+    }
+}
+
+impl From<lorebay_core::AgentDeparture> for AgentEffectsResponse {
+    fn from(effects: lorebay_core::AgentDeparture) -> Self {
+        Self {
+            spaces: effects.spaces,
+            working_tasks: effects.working_tasks,
+            planned_assignments: effects.planned_assignments,
+            requests: effects.requests,
+            canceled_task_keys: effects
+                .canceled_task_keys
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            returned_task_keys: effects
+                .returned_task_keys
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            withdrawn_request_keys: effects
+                .withdrawn_request_keys
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -155,12 +200,7 @@ impl From<AgentControl> for AgentControlResponse {
                 })
                 .collect(),
             connections: value.connections,
-            effects: value.effects.map(|effects| AgentEffectsResponse {
-                spaces: effects.spaces,
-                working_tasks: effects.working_tasks,
-                planned_assignments: effects.planned_assignments,
-                requests: effects.requests,
-            }),
+            effects: value.effects.map(Into::into),
         }
     }
 }
@@ -468,6 +508,7 @@ pub(crate) async fn disconnect(
     let agent = agents::read_agent(&state, &caller, &path.agent, input.sponsor.is_some())
         .await
         .map_err(agent_problem)?;
+    let result = readable_control(&state, &caller, result).await?;
     let effects = AgentControlResponse::from(result.clone()).effects;
     Ok(Json(DisconnectedAgentResponse {
         outcome: result.outcome,
@@ -511,18 +552,37 @@ pub(crate) async fn disconnect_sign_in(
         })
         .transpose()
         .map_err(named_problem)?;
+    let result = named_agents::disconnect_sign_in_keyed(
+        &state,
+        &caller,
+        &sign_in,
+        input.confirm,
+        keyed.as_ref(),
+    )
+    .await
+    .map_err(named_problem)?;
     Ok(Json(
-        named_agents::disconnect_sign_in_keyed(
-            &state,
-            &caller,
-            &sign_in,
-            input.confirm,
-            keyed.as_ref(),
-        )
-        .await
-        .map_err(named_problem)?
-        .into(),
+        readable_control(&state, &caller, result).await?.into(),
     ))
+}
+
+async fn readable_control(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    mut result: AgentControl,
+) -> Result<AgentControl, AuthProblem> {
+    if let Some(effects) = result.effects.take() {
+        result.effects = Some(
+            lorebay_core::readable_agent_departure(
+                &state.library,
+                &caller.library_caller(),
+                effects,
+            )
+            .await
+            .map_err(|error| internal_problem(&error, "read departure effects"))?,
+        );
+    }
+    Ok(result)
 }
 
 #[utoipa::path(post,path="/v1/namespaces/{namespace}/spaces/{space}/join",operation_id="join_space",params(("namespace"=String,Path),("space"=String,Path)),request_body=JoinRequest,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=JoinResponse),(status=202,body=JoinResponse),(status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))))]

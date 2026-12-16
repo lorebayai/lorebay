@@ -25,6 +25,9 @@ use crate::{Caller, SpaceAccessError, Write};
 #[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentDeparture {
+    #[serde(skip)]
+    #[builder(default = Vec::new())]
+    pub work_transitions: Vec<crate::WorkTransition>,
     pub spaces: u64,
     pub working_tasks: u64,
     pub planned_assignments: u64,
@@ -230,7 +233,8 @@ async fn apply_departure(
     mut rows: DepartureRows,
 ) -> Result<AgentDeparture, AgentMembershipError> {
     take_back_departure_holds(write, &mut rows.requests).await?;
-    let counts = rows.counts();
+    let mut counts = rows.counts();
+    counts.work_transitions = rows.transitions(&input.cause);
     end_tasks(write.transaction(), &rows.tasks, input).await?;
     let requests = rows.requests.iter().map(|row| row.id).collect::<Vec<_>>();
     let actor = input
@@ -617,6 +621,7 @@ async fn remove_agent_in(
                 ),
             ]),
         );
+        write.record_departure(&effects)?;
         effects
     } else {
         write.finish_without_record();
@@ -642,6 +647,71 @@ struct DepartureRows {
 }
 
 impl DepartureRows {
+    fn transitions(&self, cause: &str) -> Vec<crate::WorkTransition> {
+        let tasks = self
+            .tasks
+            .iter()
+            .map(|row| {
+                let returned = row.planner_person_id.is_some();
+                work_transition(
+                    if returned {
+                        crate::TASK_UNCLAIMED
+                    } else {
+                        crate::TASK_CANCELED
+                    },
+                    object_refs("task", row.id, Some(row.space_id)),
+                    &format_key(KeyKind::Task, row.number),
+                    (&row.state, if returned { "planned" } else { "canceled" }),
+                    cause,
+                )
+            })
+            .collect::<Vec<_>>();
+        let task_refs = tasks
+            .iter()
+            .filter_map(|task| task.refs.record.clone())
+            .map(|record| (record.id, record))
+            .collect::<BTreeMap<_, _>>();
+        let requests = self
+            .requests
+            .iter()
+            .map(|row| Self::request_transition(row, cause, &task_refs));
+        tasks.into_iter().chain(requests).collect()
+    }
+
+    fn request_transition(
+        row: &space_person_request::Model,
+        cause: &str,
+        tasks: &BTreeMap<uuid::Uuid, crate::RecordRef>,
+    ) -> crate::WorkTransition {
+        let mut transition = work_transition(
+            crate::REQUEST_WITHDRAWN,
+            object_refs("request", row.id, Some(row.space_id)),
+            &format_key(KeyKind::Request, row.number),
+            ("pending", "withdrawn"),
+            cause,
+        );
+        transition.metadata = BTreeMap::from([
+            ("kind".into(), serde_json::json!(row.kind)),
+            ("blocking".into(), serde_json::json!(row.blocking)),
+            ("waits_on_before".into(), serde_json::json!(row.waits_on)),
+            ("waits_on_after".into(), serde_json::Value::Null),
+            (
+                "asker".into(),
+                serde_json::json!(row.requester_agent_id.is_none().then_some(row.requested_by)),
+            ),
+            (
+                "asker_agent".into(),
+                serde_json::json!(row.requester_agent_id),
+            ),
+            (
+                "asker_sponsor".into(),
+                serde_json::json!(row.requester_agent_id.map(|_| row.requested_by)),
+            ),
+        ]);
+        transition.refs.outermost = row.from_task_id.and_then(|id| tasks.get(&id)).cloned();
+        transition
+    }
+
     fn counts(&self) -> AgentDeparture {
         AgentDeparture {
             spaces: self
@@ -1245,4 +1315,80 @@ async fn authorize_removal_replay(
         }
     }
     Ok(())
+}
+
+fn work_transition(
+    kind: crate::EventKind,
+    mut refs: crate::Refs,
+    key: &str,
+    (before, after): (&str, &str),
+    cause: &str,
+) -> crate::WorkTransition {
+    if let Some(record) = refs.record.as_mut() {
+        record.key = Some(key.into());
+    }
+    crate::WorkTransition::builder()
+        .kind(kind)
+        .refs(refs)
+        .states(crate::States {
+            before: Some(before.into()),
+            after: Some(after.into()),
+        })
+        .cause(cause)
+        .build()
+}
+
+/// Projects work keys through the person's current memberships and read policy.
+/// Counts retain the complete departure scope, including spaces the person cannot read.
+pub async fn readable_agent_departure(
+    state: &crate::LibraryState,
+    caller: &Caller,
+    mut effects: AgentDeparture,
+) -> Result<AgentDeparture, AgentMembershipError> {
+    caller.person()?;
+    state
+        .run_server_read(async |handle| {
+            handle
+                .check_live_tenant(&caller.tenant_id)
+                .await
+                .map_err(SpaceAccessError::from)?;
+            let spaces = effects
+                .canceled_task_keys
+                .iter()
+                .chain(&effects.returned_task_keys)
+                .chain(&effects.withdrawn_request_keys)
+                .map(|item| require_stored_id(&item.space_id))
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            let roles = super::space_access::roles_in_spaces(
+                handle.transaction(),
+                caller,
+                &spaces.into_iter().collect::<Vec<_>>(),
+            )
+            .await?;
+            let mut readable = BTreeSet::new();
+            for space in roles.keys() {
+                let id = space.to_string();
+                let call = crate::CallContext {
+                    caller,
+                    operation: crate::CallOperation::Read("get_space"),
+                    target: crate::CallTarget::Space(&id),
+                    person_add: None,
+                };
+                if state.allow_call(handle.transaction(), &call).await?.is_ok() {
+                    readable.insert(id);
+                }
+            }
+            effects
+                .canceled_task_keys
+                .retain(|item| readable.contains(&item.space_id));
+            effects
+                .returned_task_keys
+                .retain(|item| readable.contains(&item.space_id));
+            effects
+                .withdrawn_request_keys
+                .retain(|item| readable.contains(&item.space_id));
+            effects.work_transitions.clear();
+            Ok(effects)
+        })
+        .await
 }

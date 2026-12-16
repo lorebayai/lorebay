@@ -187,6 +187,16 @@ pub const SPACE_CREATED: EventKind = EventKind {
     name: "space.created",
     version: 1,
 };
+/// A departure cancels a task started by an agent.
+pub const TASK_CANCELED: EventKind = EventKind {
+    name: "task.canceled",
+    version: 1,
+};
+/// A departure returns a held plan to its planner.
+pub const TASK_UNCLAIMED: EventKind = EventKind {
+    name: "task.unclaimed",
+    version: 1,
+};
 /// `ChangeTask`.
 pub const TASK_CHANGED: EventKind = EventKind {
     name: "task.changed",
@@ -279,6 +289,8 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_WITHDRAWN,
     SPACE_CHANGED,
     SPACE_CREATED,
+    TASK_CANCELED,
+    TASK_UNCLAIMED,
     TASK_CHANGED,
     TASK_CHECKPOINT_ADDED,
     TASK_CLAIMED,
@@ -450,6 +462,20 @@ pub(crate) async fn append_write_events(
     let mut events = Vec::with_capacity(records.len());
     for record in records {
         let (operation, default_kind) = wire(record.operation);
+        for transition in &record.work_transitions {
+            let Some(mut event) = write_event(record, operation, transition.kind)? else {
+                continue;
+            };
+            event.refs = transition.refs.clone();
+            event.states = Some(transition.states.clone());
+            event.metadata.extend(transition.metadata.clone());
+            event
+                .metadata
+                .insert("cause".into(), Value::String(transition.cause.clone()));
+            complete(transaction, record, transition.kind, &mut event).await?;
+            keep_names(transaction, &event, &BTreeMap::new()).await?;
+            events.push(event);
+        }
         let Some(kind) = record.event_kind.or(default_kind) else {
             continue;
         };
@@ -543,7 +569,7 @@ async fn complete(
     kind: EventKind,
     event: &mut Event,
 ) -> Result<()> {
-    record_task_public_id(transaction, event).await?;
+    complete_task_event(transaction, event).await?;
     request_moment(kind, event)?;
     match kind {
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
@@ -597,7 +623,7 @@ async fn complete(
 }
 
 // Carries the task's Base32 public ID on the event so it survives physical task deletion.
-async fn record_task_public_id(transaction: &DatabaseTransaction, event: &mut Event) -> Result<()> {
+async fn complete_task_event(transaction: &DatabaseTransaction, event: &mut Event) -> Result<()> {
     let Some(record) = event
         .refs
         .record
@@ -606,10 +632,12 @@ async fn record_task_public_id(transaction: &DatabaseTransaction, event: &mut Ev
     else {
         return Ok(());
     };
-    if let Some(random_id) = space_task::Entity::find_by_id(record.id)
+    if let Some((random_id, agent, person)) = space_task::Entity::find_by_id(record.id)
         .select_only()
         .column(space_task::Column::RandomId)
-        .into_tuple::<Uuid>()
+        .column(space_task::Column::AgentId)
+        .column(space_task::Column::PersonId)
+        .into_tuple::<(Uuid, Option<Uuid>, Uuid)>()
         .one(transaction)
         .await?
     {
@@ -617,6 +645,18 @@ async fn record_task_public_id(transaction: &DatabaseTransaction, event: &mut Ev
             TARGET_PUBLIC_ID.to_owned(),
             Value::String(encode_task_id(random_id)),
         );
+        if event.kind == TASK_CANCELED.name {
+            event
+                .metadata
+                .insert("agent".into(), serde_json::json!(agent));
+            if event
+                .actor
+                .as_ref()
+                .is_some_and(|actor| actor.kind == ActorKind::Person && actor.person_id != person)
+            {
+                event.recipients = vec![person];
+            }
+        }
     }
     Ok(())
 }
@@ -945,6 +985,13 @@ fn agent_subject(event: &Event) -> Option<Uuid> {
                 .as_ref()
                 .filter(|record| record.kind == "agent")
                 .map(|record| record.id)
+        })
+        .or_else(|| {
+            event
+                .metadata
+                .get("agent")
+                .and_then(Value::as_str)
+                .and_then(|id| id.parse().ok())
         })
 }
 

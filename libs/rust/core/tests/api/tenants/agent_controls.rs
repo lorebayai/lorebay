@@ -198,6 +198,7 @@ async fn remove_control_work(
     let state = &fixture.state;
     let removed = remove_agent(state, &fixture.person, SPACE, fixture.agent.agent()?, true).await?;
     assert_eq!(removed.outcome, "done");
+    assert_departure_events(fixture, &removed.effects).await?;
     assert_eq!(
         serde_json::to_value(&removed.effects)?,
         serde_json::to_value(preview)?
@@ -527,6 +528,12 @@ async fn pending_join_survives_demotion(
     let held = fixture.read(&demotion.held).await.task;
     assert_eq!(held.state, TaskState::Canceled);
     assert_eq!(held.state_reason.as_deref(), Some(reason.as_str()));
+    assert_viewer_cancellation(
+        fixture,
+        demotion,
+        held.agent_id.as_deref().context("last task agent")?,
+    )
+    .await?;
     state
         .run_write(async |write| {
             create_knowledge_entry(
@@ -741,6 +748,7 @@ async fn end_remaining_memberships(fixture: &Fixture, actor: &Caller) -> Result<
                 .await??;
             let effects = lorebay_core::end_agent_work(write, &actor.tenant_id, &input).await?;
             write.record(WriteOperation::RemoveAgent, &actor.tenant_id, Vec::new());
+            write.record_departure(&effects)?;
             Ok::<_, anyhow::Error>(effects)
         })
         .await?;
@@ -1276,4 +1284,97 @@ async fn pending_join_id(fixture: &Fixture, caller: &Caller) -> Result<String> {
         .context("pending admission")?
         .request
         .context("pending request")
+}
+
+async fn assert_departure_events(fixture: &Fixture, effects: &AgentDeparture) -> Result<()> {
+    let events =
+        lorebay_core::read_events(&fixture.database, lorebay_core::Position::START, 1_000).await?;
+    for (keys, kind, after) in [
+        (&effects.canceled_task_keys, "task.canceled", "canceled"),
+        (&effects.returned_task_keys, "task.unclaimed", "planned"),
+        (
+            &effects.withdrawn_request_keys,
+            "request.withdrawn",
+            "withdrawn",
+        ),
+    ] {
+        for key in keys {
+            let matching = events
+                .iter()
+                .filter(|event| {
+                    event.kind == kind
+                        && event.refs.space_id.map(|id| id.to_string()).as_ref()
+                            == Some(&key.space_id)
+                        && event
+                            .refs
+                            .record
+                            .as_ref()
+                            .and_then(|record| record.key.as_ref())
+                            == Some(&key.key)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(matching.len(), 1);
+            let event = matching[0];
+            assert_eq!(event.operation, "RemoveAgent");
+            let actor = event.actor.as_ref().context("departure actor")?;
+            assert_eq!(actor.person_id.to_string(), fixture.person.person_id);
+            assert_eq!(actor.channel, lorebay_core::ActorChannel::WebApi);
+            let states = event.states.as_ref().context("departure states")?;
+            if kind == "request.withdrawn" {
+                assert_eq!(states.before.as_deref(), Some("pending"));
+                assert_eq!(event.metadata["kind"], "knowledge");
+                assert_eq!(event.metadata["waits_on_after"], Value::Null);
+                assert!(event.metadata["asker_agent"].is_string());
+                assert_eq!(event.metadata["asker_sponsor"], fixture.person.person_id);
+            } else {
+                assert!(matches!(
+                    states.before.as_deref(),
+                    Some("working" | "waiting")
+                ));
+            }
+            assert_eq!(states.after.as_deref(), Some(after));
+            assert_eq!(event.metadata["cause"], "agent_removed");
+            assert!(!serde_json::to_string(event)?.contains("disconnected by"));
+            assert!(event.recipients.is_empty());
+        }
+    }
+    Ok(())
+}
+
+async fn assert_viewer_cancellation(
+    fixture: &Fixture,
+    demotion: &PendingDemotion,
+    agent: &str,
+) -> Result<()> {
+    let events =
+        lorebay_core::read_events(&fixture.database, lorebay_core::Position::START, 1_000).await?;
+    let event = events
+        .iter()
+        .find(|event| {
+            event.kind == "task.canceled"
+                && event
+                    .refs
+                    .record
+                    .as_ref()
+                    .and_then(|record| record.key.as_ref())
+                    == Some(&demotion.held.key)
+        })
+        .context("Viewer task cancellation")?;
+    assert_eq!(event.operation, "ChangeMember");
+    assert_eq!(
+        event.recipients,
+        vec![Uuid::parse_str(fixture.person.person_id())?]
+    );
+    assert_eq!(event.metadata["agent"], agent);
+    assert_eq!(
+        event
+            .actor
+            .as_ref()
+            .context("Viewer actor")?
+            .person_id
+            .to_string(),
+        demotion.owner.person_id
+    );
+    assert_eq!(event.metadata["cause"], "sponsor_role_changed");
+    Ok(())
 }

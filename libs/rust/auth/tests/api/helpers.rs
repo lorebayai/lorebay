@@ -1866,6 +1866,7 @@ impl DatabaseTransactions for RecordingTransactions {
             let owned: Vec<_> = records
                 .iter()
                 .map(|record| OperationWriteRecord {
+                    work_transitions: Vec::new(),
                     occurred_at: None,
                     operation: record.operation,
                     event_kind: record.event_kind,

@@ -81,6 +81,12 @@ impl TypeHandler for TenancyNotice {
         if *self == Self::Removed {
             let left = event.metadata.get(LEFT).and_then(Value::as_bool) == Some(true);
             fields.insert(LEFT.into(), json!(left));
+            let keys = event
+                .metadata
+                .get(super::moments::CANCELED_TASKS)
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            fields.insert(super::moments::CANCELED_TASKS.into(), keys);
         }
         Some(Fields(fields))
     }
@@ -109,10 +115,17 @@ impl TypeHandler for TenancyNotice {
             Self::Removed if left => format!("You left {org}"),
             Self::Removed => format!("You were removed from {org} by {attributed_actor}"),
         };
+        let mut line = words.clone();
+        if *self == Self::Removed {
+            let keys = super::spaces::canceled_keys(fields);
+            if !keys.is_empty() {
+                line.push_str(&format!(" · {} canceled", super::spaces::join_keys(&keys)));
+            }
+        }
         Some(RenderedText {
-            subject: words.clone(),
+            subject: words,
             preheader: None,
-            lines: vec![words],
+            lines: vec![line],
             action: None,
         })
     }

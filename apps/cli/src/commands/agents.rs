@@ -179,7 +179,7 @@ fn control_description(body: &Value) -> String {
         description.push_str(&format!("\nState: {state}"));
     }
     if let Some(effects) = body.get("effects").filter(|value| value.is_object()) {
-        description.push_str(&format!("\nWorking tasks canceled: {}\nPlanned assignments released: {}\nRequests withdrawn: {}",effects["working_tasks"],effects["planned_assignments"],effects["requests"]));
+        append_effects(&mut description, effects);
     }
     if let Some(connections) = body["connections"].as_array() {
         description.push_str(&format!(
@@ -275,4 +275,29 @@ fn connection_lines(value: &Value) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+fn append_effects(description: &mut String, effects: &Value) {
+    for (label, count, keys) in [
+        (
+            "Working tasks canceled",
+            "working_tasks",
+            "canceled_task_keys",
+        ),
+        (
+            "Planned assignments returned",
+            "planned_assignments",
+            "returned_task_keys",
+        ),
+        ("Requests withdrawn", "requests", "withdrawn_request_keys"),
+    ] {
+        description.push_str(&format!("\n{label}: {}", effects[count]));
+        if let Some(keys) = effects[keys].as_array() {
+            for key in keys {
+                if let (Some(space), Some(key)) = (key["space_id"].as_str(), key["key"].as_str()) {
+                    description.push_str(&format!("\n  {key} (space {space})"));
+                }
+            }
+        }
+    }
 }

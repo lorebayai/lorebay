@@ -11,6 +11,8 @@ use crate::{
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct OperationWriteRecord {
+    #[builder(default = Vec::new())]
+    pub work_transitions: Vec<WorkTransition>,
     pub operation: WriteOperation,
     #[builder(default = None)]
     pub event_kind: Option<EventKind>,
@@ -47,4 +49,16 @@ impl OperationWriteRecord {
             metadata: self.metadata.clone(),
         }
     }
+}
+
+/// A departure's row transition, expanded into an event under its outer operation.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct WorkTransition {
+    #[builder(default = BTreeMap::new())]
+    pub metadata: BTreeMap<String, serde_json::Value>,
+    pub kind: EventKind,
+    pub refs: Refs,
+    pub states: crate::States,
+    pub cause: String,
 }

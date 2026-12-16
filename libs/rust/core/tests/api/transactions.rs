@@ -155,6 +155,7 @@ async fn departure_rollback(fixture: &Fixture) {
                 &fixture.person.tenant_id,
                 Vec::new(),
             );
+            write.record_departure(&effects)?;
             Ok::<_, anyhow::Error>(effects)
         })
         .await
@@ -164,6 +165,7 @@ async fn departure_rollback(fixture: &Fixture) {
         serde_json::to_value(preview).unwrap()
     );
     assert_eq!(outcome.records.len(), 1);
+    assert_eq!(outcome.records[0].work_transitions.len(), 2);
     assert_eq!(
         outcome.value.withdrawn_request_keys[0].key,
         request.person_request.details.key

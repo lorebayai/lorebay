@@ -8,6 +8,15 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Agent controls report caller-readable task and request keys alongside total
+  effect counts. The CLI shows these scoped keys on confirmation.
+  Organization removal notices list canceled tasks and distinguish leaving.
+- Departures record each returned task, canceled task and withdrawn request
+  with its original operation, caller, scoped key, states and machine cause.
+- **Breaking (Library):** `OperationWriteRecord` and `AgentDeparture` include
+  transient work transitions. Hosts attach departure effects with
+  `Write::record_departure` after recording the outer operation.
+
 - **Breaking (Library):** Agent departure effects include scoped canceled-task,
   returned-task and withdrawn-request keys. Sponsor effects can be previewed
   and applied inside a Host transaction, with explicit membership handling.

@@ -136,6 +136,10 @@ async fn registered_type_fills_the_inbox_without_a_notifier() -> Result<()> {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one departure scenario covers personal delivery and populated or empty rendering"
+)]
 async fn removal_reaches_the_personal_namespace() -> Result<()> {
     with_database(async |db| {
         let account = Uuid::from_u128(1);
@@ -153,6 +157,15 @@ async fn removal_reaches_the_personal_namespace() -> Result<()> {
                 .build(),
         );
         event.metadata.insert("left".into(), json!(false));
+        event
+            .metadata
+            .insert("canceled_tasks".into(), json!(["TK-A1", "TK-B2"]));
+        let mut voluntary = event.clone();
+        voluntary.id = Uuid::now_v7();
+        voluntary.metadata.insert("left".into(), json!(true));
+        voluntary
+            .metadata
+            .insert("canceled_tasks".into(), json!([]));
         directory.personal.insert(account, personal);
         directory.memberships.insert(account, vec![personal]);
         directory.kept.insert(
@@ -164,13 +177,19 @@ async fn removal_reaches_the_personal_namespace() -> Result<()> {
         let bus = Arc::new(InProcessLiveBus::default());
         let consumer = consumer(core_types(), directory.clone(), bus.clone(), 0)?;
         db.register(consumer.clone()).await?;
-        append(&db.database, from_ref(&event)).await?;
+        append(&db.database, &[event.clone(), voluntary.clone()]).await?;
         let mut inbox = bus.subscribe().await?;
         let jobs = run(db, consumer).await?;
         let projected = hints_for(&mut inbox, "inbox", 1).await;
         jobs.stop().await;
         assert_eq!(projected?, BTreeSet::from([account]));
-        let row = only_update(&db.database, account, personal.0).await?;
+        let rows = list_inbox(
+            db.database.connection(),
+            &inbox_query(account, personal.0, 10),
+        )
+        .await?;
+        assert_eq!(rows.len(), 2, "one personal notice for each org departure");
+        let row = rows.iter().find(|row| row.event_id == event.id).unwrap();
         assert_eq!(
             (row.tenant_id, row.person_id),
             (Some(personal.0), Some(personal.1))
@@ -185,11 +204,19 @@ async fn removal_reaches_the_personal_namespace() -> Result<()> {
         );
         *directory.names.write().unwrap() =
             HashMap::from([(tenant, "Cartography".into()), (actor, "Sam".into())]);
-        let rendered = render_removal(&directory, account, &row, (tenant, actor)).await?;
+        let rendered = render_removal(&directory, account, row, (tenant, actor)).await?;
         assert_eq!(
             rendered,
-            ["You were removed from Cartography by Sam"],
+            ["You were removed from Cartography by Sam · TK-A1 and TK-B2 canceled"],
             "current names win over kept names"
+        );
+        let left = rows
+            .iter()
+            .find(|row| row.event_id == voluntary.id)
+            .unwrap();
+        assert_eq!(
+            render_removal(&directory, account, left, (tenant, actor)).await?,
+            ["You left Cartography"]
         );
         Ok(())
     })

@@ -2893,6 +2893,7 @@ async fn apply_agent_disconnect(
         &caller.tenant_id,
         Vec::new(),
     );
+    write.record_departure(&effects)?;
     Ok(effects)
 }
 
