@@ -8,6 +8,7 @@ const config = coreConfig({
 });
 export default {
   ...config,
+  globalSetup: "./src/host-pages/build.ts",
   projects: config.projects?.map((project) =>
     project.name === "host" ? { ...project, use: {} } : project,
   ),

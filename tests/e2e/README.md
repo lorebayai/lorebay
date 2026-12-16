@@ -32,6 +32,9 @@ The journeys build `lorebayd`, the CLI and `@lorebay/app` and start the
 server and the app on loopback. Keep `CARGO_TARGET_DIR` unset so they use the
 build outputs in the checkout's `target/debug`.
 
+The host-page journeys build `@lorebay/host-pages` and start its standalone
+server on loopback, once for each fixture variant.
+
 Run on SQLite with `DATABASE_URL` unset.
 
 ```bash

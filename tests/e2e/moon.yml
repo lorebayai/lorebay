@@ -22,7 +22,7 @@ tasks:
   host-pages:
     toolchains: ["javascript", "node", "typescript"]
     command: "playwright test --config host-pages.config.ts --project=host --workers=1"
-    deps: ["@lorebay/ui:tokens"]
+    deps: ["@lorebay/host-pages:build"]
     inputs:
       - project: "@lorebay/host-pages"
         filter: ["src/**/*", "next.config.ts", "tsconfig.json"]

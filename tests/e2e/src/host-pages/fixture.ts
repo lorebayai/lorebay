@@ -4,9 +4,9 @@ import { once } from "node:events";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { test as shared, type Target } from "../index";
 import { startBackend, type Variant } from "./backend";
+import { serverEntry } from "./build";
 
 type Run = Awaited<ReturnType<typeof startHost>>;
 async function startHost(variant: Variant, output: string) {
@@ -26,38 +26,24 @@ async function startHost(variant: Variant, output: string) {
   backend.setWeb(web);
   mkdirSync(output, { recursive: true });
   const log = join(output, `host-${variant}.log`);
-  const directory = fileURLToPath(
-    new URL("../../../host-pages/", import.meta.url),
-  );
-  const child = spawn(
-    process.execPath,
-    [
-      join(directory, "node_modules/next/dist/bin/next"),
-      "dev",
-      "--hostname",
-      "127.0.0.1",
-      "--port",
-      String(address.port),
-    ],
-    {
-      cwd: directory,
-      detached: true,
-      env: {
-        ...process.env,
-        NODE_ENV: "development",
-        NEXT_TELEMETRY_DISABLED: "1",
-        WEB__FIXTURE__VARIANT: variant,
-        WEB__BASES__WEB: web,
-        WEB__BASES__API: backend.origin,
-        WEB__BASES__MCP: backend.origin + "/mcp",
-        WEB__BASES__PREVIEWS: web,
-        WEB__API__URL: backend.origin,
-        WEB__PROXY__TRUSTED_HOPS: "0",
-        NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
-      },
-      stdio: ["ignore", "pipe", "pipe"],
+  const child = spawn(process.execPath, [serverEntry], {
+    env: {
+      ...process.env,
+      NODE_ENV: "production",
+      NEXT_TELEMETRY_DISABLED: "1",
+      HOSTNAME: "127.0.0.1",
+      PORT: String(address.port),
+      WEB__FIXTURE__VARIANT: variant,
+      WEB__BASES__WEB: web,
+      WEB__BASES__API: backend.origin,
+      WEB__BASES__MCP: backend.origin + "/mcp",
+      WEB__BASES__PREVIEWS: web,
+      WEB__API__URL: backend.origin,
+      WEB__PROXY__TRUSTED_HOPS: "0",
+      NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
     },
-  );
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   const exited = new Promise<void>((resolve) => {
     child.once("close", () => {
       resolve();
@@ -72,9 +58,7 @@ async function startHost(variant: Variant, output: string) {
     closed = true;
     if (child.pid && child.exitCode === null) {
       child.kill("SIGTERM");
-      const timer = setTimeout(() => {
-        if (child.pid) process.kill(-child.pid, "SIGKILL");
-      }, 15_000);
+      const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
       await exited.finally(() => {
         clearTimeout(timer);
       });
