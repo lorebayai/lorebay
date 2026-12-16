@@ -913,43 +913,29 @@ fn parse_cancel_duplicate_of(
     code: TaskCancelCode,
     value: Option<&Value>,
 ) -> Result<Option<String>, ApiProblem> {
-    let of = match value {
-        None => None,
-        Some(Value::String(of)) if !of.trim().is_empty() => Some(of.clone()),
-        Some(Value::String(_)) => {
-            return Err(ApiProblem::invalid(
-                "reason.of",
-                if code == TaskCancelCode::Duplicate {
-                    "required"
-                } else {
-                    "invalid"
-                },
-                "Name another task in this space.",
-            ));
-        }
-        Some(_) => {
-            return Err(ApiProblem::invalid(
+    if code != TaskCancelCode::Duplicate {
+        return match value {
+            None => Ok(None),
+            Some(_) => Err(ApiProblem::invalid(
                 "reason.of",
                 "invalid",
-                "Name another task in this space.",
-            ));
-        }
-    };
-    if code == TaskCancelCode::Duplicate && of.is_none() {
-        return Err(ApiProblem::invalid(
+                "Send reason.of only when code is duplicate.",
+            )),
+        };
+    }
+    match value {
+        Some(Value::String(of)) if !of.trim().is_empty() => Ok(Some(of.clone())),
+        None | Some(Value::String(_)) => Err(ApiProblem::invalid(
             "reason.of",
             "required",
             "Name another task in this space.",
-        ));
-    }
-    if code != TaskCancelCode::Duplicate && of.is_some() {
-        return Err(ApiProblem::invalid(
+        )),
+        Some(_) => Err(ApiProblem::invalid(
             "reason.of",
             "invalid",
-            "Send reason.of only when code is duplicate.",
-        ));
+            "Name another task in this space.",
+        )),
     }
-    Ok(of)
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for ListTasksQuery {
@@ -1378,7 +1364,7 @@ pub(crate) async fn list<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; task.agent_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1518,7 +1504,7 @@ pub(crate) async fn read<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1673,7 +1659,7 @@ pub(crate) async fn claim<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; task.agent_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1797,7 +1783,7 @@ pub(crate) async fn outline<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),

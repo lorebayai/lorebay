@@ -585,6 +585,7 @@ fn collect_field_error(
     let field = format!("{prefix}{name}");
     if prefix.is_empty()
         && NESTED_FIELDS.contains(&name)
+        && schema["properties"].is_object()
         && let Some(nested) = value.as_object()
     {
         errors.extend(schema_errors(&format!("{field}."), nested, schema));
@@ -613,37 +614,36 @@ fn parse_cancel_reason(object: &JsonObject) -> Result<TaskCancelReason, ToolErro
         .ok_or_else(ToolError::internal)?;
     let words = TaskReason::try_from(raw_words.to_owned())
         .map_err(|error| ToolError::task_text("reason.words", error))?;
-    let of = match object.get("of") {
-        None => None,
-        Some(Value::String(value)) if !value.trim().is_empty() => Some(value.clone()),
-        Some(Value::String(_)) => {
+    if code != TaskCancelCode::Duplicate {
+        if object.contains_key("of") {
             return Err(ToolError::validation_field(
                 "reason.of",
-                if code == TaskCancelCode::Duplicate {
-                    "required"
-                } else {
-                    "invalid"
-                },
+                "invalid",
+                "Send reason.of only when code is duplicate.",
+            ));
+        }
+        return Ok(TaskCancelReason::Agent {
+            code,
+            words,
+            of: None,
+        });
+    }
+    let of = match object.get("of") {
+        Some(Value::String(value)) if !value.trim().is_empty() => value.clone(),
+        None | Some(Value::String(_)) => {
+            return Err(ToolError::validation_field(
+                "reason.of",
+                "required",
                 "Name another task in this space.",
             ));
         }
         Some(_) => return Err(ToolError::internal()),
     };
-    if code == TaskCancelCode::Duplicate && of.is_none() {
-        return Err(ToolError::validation_field(
-            "reason.of",
-            "required",
-            "Name another task in this space.",
-        ));
-    }
-    if code != TaskCancelCode::Duplicate && of.is_some() {
-        return Err(ToolError::validation_field(
-            "reason.of",
-            "invalid",
-            "Send reason.of only when code is duplicate.",
-        ));
-    }
-    Ok(TaskCancelReason::Agent { code, words, of })
+    Ok(TaskCancelReason::Agent {
+        code,
+        words,
+        of: Some(of),
+    })
 }
 
 fn unknown_fields(prefix: &str, values: &JsonObject, properties: &JsonObject) -> Vec<InvalidField> {

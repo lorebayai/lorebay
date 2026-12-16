@@ -343,11 +343,7 @@ fn extract_retry_context(
     checkpoint: Option<(&str, DateTimeWithTimeZone)>,
     state_reason: Option<&str>,
 ) -> (String, String) {
-    let next_step = failure
-        .0
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
+    let next_step = trimmed_nonempty(failure.0)
         .or_else(|| {
             latest_labeled_section(
                 result,
@@ -356,18 +352,9 @@ fn extract_retry_context(
                 Prefer::Checkpoint,
             )
         })
-        .or_else(|| {
-            checkpoint
-                .map(|(text, _)| text.trim())
-                .filter(|trimmed| !trimmed.is_empty())
-                .map(str::to_owned)
-        })
+        .or_else(|| trimmed_nonempty(checkpoint.map(|(text, _)| text)))
         .unwrap_or_else(|| "none recorded".to_owned());
-    let what_it_needs = failure
-        .1
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
+    let what_it_needs = trimmed_nonempty(failure.1)
         .or_else(|| {
             latest_labeled_section(
                 result,
@@ -376,14 +363,15 @@ fn extract_retry_context(
                 Prefer::Result,
             )
         })
-        .or_else(|| {
-            state_reason
-                .map(str::trim)
-                .filter(|reason| !reason.is_empty())
-                .map(str::to_owned)
-        })
+        .or_else(|| trimmed_nonempty(state_reason))
         .unwrap_or_else(|| "none recorded".to_owned());
     (next_step, what_it_needs)
+}
+
+fn trimmed_nonempty(text: Option<&str>) -> Option<String> {
+    text.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 #[derive(Clone, Copy, Debug)]
