@@ -27,6 +27,7 @@ export interface BreadcrumbProps {
   label?: string;
   overflowLabel?: string;
   className?: string;
+  appearance?: "settings";
 }
 
 const separator = <Icon icon={ChevronRight} className={styles.separator} />;
@@ -38,6 +39,7 @@ export function Breadcrumb({
   label = "Breadcrumb",
   overflowLabel = "Show more folders",
   className,
+  appearance,
 }: BreadcrumbProps) {
   const navRef = useRef<HTMLElement>(null);
   const fullPathRef = useRef<HTMLDivElement>(null);
@@ -67,6 +69,7 @@ export function Breadcrumb({
       ref={navRef}
       aria-label={label}
       className={cx(styles.breadcrumb, className)}
+      data-appearance={appearance}
       data-overflow={overflows || undefined}
       data-has-parent={Boolean(parent) || undefined}
     >

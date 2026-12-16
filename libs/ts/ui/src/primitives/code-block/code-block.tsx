@@ -7,6 +7,7 @@ import {
 } from "@ui-sdk/react/primitive";
 import { Fragment, useRef } from "react";
 import { partClassName } from "../../styles/part-class-name";
+import { useOverflowProps } from "../../styles/overflow";
 import { CopyButton } from "../copy-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../tooltip";
 import styles from "./code-block.module.css";
@@ -65,7 +66,15 @@ function commandContent(text: string) {
       part.split(/(?<=[^/]\/)(?=[^/])/).map((piece, position) => (
         <Fragment key={`${String(index)}.${String(position)}`}>
           {position > 0 && <wbr />}
-          {piece}
+          {piece.split(/(\s+)/).map((token, tokenIndex) =>
+            /^\s+$/.test(token) ? (
+              token
+            ) : (
+              <span className={styles.commandSegment} key={tokenIndex}>
+                {token}
+              </span>
+            ),
+          )}
         </Fragment>
       ))
     ),
@@ -89,6 +98,7 @@ export function CodeBlock({
   ...props
 }: CodeBlockProps) {
   const selection = useRef<HTMLElement>(null);
+  const commandOverflow = useOverflowProps("inline");
   const below = variant === "prompt" && copyPlacement === "below";
   const corner = variant !== "prompt";
   const idleLabel = copyLabel ?? (below ? "Copy" : copyLabels[variant]);
@@ -139,11 +149,18 @@ export function CodeBlock({
           </div>
         )}
         <pre
+          {...(variant === "command" ? commandOverflow : {})}
           className={styles.pre}
           dir="ltr"
           role={scroll ? "region" : undefined}
           aria-label={scroll ? label : undefined}
-          tabIndex={scroll ? 0 : undefined}
+          tabIndex={
+            scroll
+              ? 0
+              : variant === "command"
+                ? commandOverflow.tabIndex
+                : undefined
+          }
         >
           <code>
             {variant === "command" && (

@@ -129,6 +129,7 @@ export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
     viewer: {
       name: profile?.name ?? "Account",
       email: profile?.email ?? "",
+      username: profile?.username,
       initial: profile ? initials(profile.name, 2) : "A",
     },
     counts,

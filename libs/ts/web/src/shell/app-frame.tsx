@@ -1,5 +1,7 @@
 "use client";
 
+import { FrameContext } from "./frame-context";
+
 import {
   AppShell,
   AppShellScopeSwitcher,
@@ -141,6 +143,7 @@ export interface AppFrameProps {
     name: string;
     initial: string;
     email: string;
+    username?: string;
   };
   area: Area | "settings" | "host";
   spaces: readonly FrameSpace[];
@@ -148,6 +151,7 @@ export interface AppFrameProps {
   section?: SpaceSection;
   breadcrumb?: {
     ancestors: readonly { label: string; href: string }[];
+    prefix?: string;
     current: string;
   };
   title?: ReactNode;
@@ -402,10 +406,12 @@ export function AppFrame({
   }>();
   const [arranging, setArranging] = useState(false);
   const [orderMessage, setOrderMessage] = useState("");
-  const [lastSpace, setLastSpace] = useState<{
+  const frameController = useContext(FrameContext);
+  const [localSpace, setLocalSpace] = useState<{
     id: string;
     section?: SpaceSection;
   }>();
+  const lastSpace = frameController ? frameController.lastSpace : localSpace;
   const frameRoot = useRef<HTMLDivElement>(null);
   const [localSearch, setLocalSearch] =
     useState<AppFrameProps["sectionSearch"]>();
@@ -483,10 +489,11 @@ export function AppFrame({
     (currentSpace?.id === spaceId ? currentSpace : undefined);
   const inSpace = area === "spaces" && space != null;
   if (
+    !frameController &&
     inSpace &&
     (lastSpace?.id !== space.id || lastSpace.section !== section)
   ) {
-    setLastSpace({ id: space.id, section });
+    setLocalSpace({ id: space.id, section });
   }
   function spaceDestination(entry: FrameSpace, preferred?: SpaceSection) {
     const available = sectionsFor(entry, released, restrictedTo);
@@ -1179,8 +1186,12 @@ export function AppFrame({
           ) : undefined)
         }
         breadcrumb={
-          inSpace && breadcrumb ? (
-            <Breadcrumb label="You are here" {...breadcrumb} />
+          (inSpace || area === "settings") && breadcrumb ? (
+            <Breadcrumb
+              label="You are here"
+              appearance={area === "settings" ? "settings" : undefined}
+              {...breadcrumb}
+            />
           ) : (
             (title ?? breadcrumb?.current)
           )

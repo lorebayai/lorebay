@@ -23,6 +23,7 @@ export type TrayHeaderProps = Omit<PartProps<"header">, "children"> & {
   icon?: LucideIcon;
   heading: ReactNode;
   actions?: ReactNode;
+  fullWidthPhoneAction?: boolean;
 };
 
 export function TrayHeader({
@@ -31,6 +32,7 @@ export function TrayHeader({
   icon,
   heading,
   actions,
+  fullWidthPhoneAction,
   ...props
 }: TrayHeaderProps) {
   return renderElement(
@@ -38,6 +40,7 @@ export function TrayHeader({
     mergeProps(
       {
         className: partClassName(styles.header, className),
+        "data-phone-action": fullWidthPhoneAction || undefined,
         children: (
           <>
             {icon && <Icon icon={icon} className={styles.icon} />}

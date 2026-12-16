@@ -1,3 +1,9 @@
+import type { ReactNode } from "react";
+import {
+  SettingsSection,
+  SettingsReadFailure,
+} from "../../shell/settings-section";
+import { settingsRouteScope } from "../../routes/settings";
 import { host } from "@host";
 import { readPageRoutes } from "../../server/page-routes";
 import { notFound, redirect } from "next/navigation";
@@ -12,7 +18,12 @@ import {
   getRequest,
   getTask,
 } from "../../api/objects";
-import { matchRoute, pageRoute, routePath } from "../../routes";
+import {
+  matchRoute,
+  pageRoute,
+  relativeWebPath,
+  routePath,
+} from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
@@ -51,9 +62,7 @@ function numberParam(query: URLSearchParams, name: string): number | undefined {
 }
 
 function relativePath(path: string): string {
-  const prefix = new URL(host.bases.web).pathname.replace(/\/+$/u, "");
-  if (path === prefix) return "/";
-  return path.startsWith(prefix + "/") ? path.slice(prefix.length) : path;
+  return relativeWebPath(host.bases.web, path);
 }
 
 function requestLink(link: string | undefined): string | undefined {
@@ -379,6 +388,14 @@ export default async function LinkNoticePage() {
   const entry = pageRoute(match.id, readPageRoutes());
   if (!entry) notFound();
   const { frame, audience } = entry;
+  const wrap = (children: ReactNode) =>
+    settingsRouteScope(entry) ? (
+      <SettingsSection title={entry.searchName ?? "Settings"}>
+        {children}
+      </SettingsSection>
+    ) : (
+      children
+    );
   const full = new URL(
     parsed.pathname + parsed.search,
     new URL(host.bases.web).origin,
@@ -397,24 +414,33 @@ export default async function LinkNoticePage() {
           );
     return { namespace, notice };
   });
-  if (page.kind === "failed")
+  if (page.kind === "failed" && settingsRouteScope(entry))
     return (
+      <SettingsReadFailure
+        detail={page.detail}
+        retryHref={full.href}
+        sectionTitle={entry.searchName ?? "Settings"}
+      />
+    );
+  if (page.kind === "failed")
+    return wrap(
       <AddressStateView
         state="error"
         outside={frame === "standalone" ? "standalone" : undefined}
         detail={page.detail}
         retryHref={full.href}
-      />
+      />,
     );
   const { namespace, notice } = page.value;
-  return (
+  return wrap(
     <>
       {namespace && <DrawnNamespace id={namespace.id} address={address} />}
       <LinkNoticeView
         {...notice}
         address={notice.address ?? full.href}
         {...(frame === "shell" ? { frame } : { frame, back: noticeWayBack() })}
+        settings={Boolean(settingsRouteScope(entry))}
       />
-    </>
+    </>,
   );
 }

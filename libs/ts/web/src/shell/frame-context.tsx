@@ -1,0 +1,13 @@
+import { createContext } from "react";
+import type { AppFrameProps, SpaceSection } from "./app-frame";
+
+export const FrameContext = createContext<
+  | {
+      frame: Omit<AppFrameProps, "children">;
+      path: string;
+      navigate?: (href: string) => void | Promise<void>;
+      scope: "person" | "namespace" | undefined;
+      lastSpace?: { id: string; section?: SpaceSection };
+    }
+  | undefined
+>(undefined);

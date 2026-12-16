@@ -30,6 +30,7 @@ export function SettingsTray({
         icon={icon}
         heading={title}
         actions={actions}
+        fullWidthPhoneAction
         style={description ? { rowGap: "var(--space-3xs)" } : undefined}
         render={
           description

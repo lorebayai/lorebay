@@ -14,13 +14,18 @@ export type Variant =
   | "permission"
   | "mode"
   | "static"
-  | "space_mode";
+  | "space_mode"
+  | "settings";
 const initial = () => ({
   page: true,
   extra: false,
   live: false,
   redirect: false,
   unknown: false,
+  settingsPermission: true,
+  settingsCore: true,
+  settingsAccess: true,
+  discoveryUnavailable: false,
 });
 async function answerSignIn(
   request: IncomingMessage,
@@ -56,12 +61,12 @@ async function answerSignIn(
 export async function startBackend(variant: Variant, login: string) {
   let web = "";
   const state = initial();
-  const counts = { payload: 0, extra: 0 };
+  const counts = { payload: 0, extra: 0, namespace: 0 };
   const streams = new Set<ServerResponse>();
   const namespace = {
     id: "tenant",
     slug: "sample-team",
-    name: "Sample team",
+    name: "Rowanfield",
     kind: "org",
   };
   const server = createServer((request, response) => {
@@ -70,6 +75,13 @@ export async function startBackend(variant: Variant, login: string) {
       response.setHeader("Content-Type", "application/json");
       return response.end(JSON.stringify(body));
     };
+    if (path === "/v1/discovery" && state.discoveryUnavailable) {
+      response.statusCode = 503;
+      return json({
+        code: "server.unavailable",
+        detail: "Discovery is unavailable.",
+      });
+    }
     if (path === "/v1/discovery")
       return json(
         discoverySchema.parse({
@@ -80,6 +92,26 @@ export async function startBackend(variant: Variant, login: string) {
             "web_api",
             "sign_in",
             "search_by_name",
+            ...(variant === "settings"
+              ? [
+                  "me_tab",
+                  "namespace_settings",
+                  ...(state.settingsCore
+                    ? [
+                        "profile",
+                        "sign_in_security",
+                        "notifications",
+                        "appearance",
+                        "tokens",
+                        "members",
+                        "audit_log",
+                        "agent_registry",
+                        "webhooks",
+                        "api_reference",
+                      ]
+                    : []),
+                ]
+              : []),
             ...(variant === "space_mode" ? ["space_pages"] : []),
             ...(state.page ? ["fixture_surface"] : []),
             ...(state.extra ? ["fixture_extra"] : []),
@@ -114,22 +146,54 @@ export async function startBackend(variant: Variant, login: string) {
           commands: [],
         }),
       );
+    if (path === "/v1/me/profile" && request.method === "GET")
+      return json({
+        id: "viewer",
+        name: "Elena Ortiz",
+        username: "elena",
+        username_confirmed: true,
+        email: "elena@rowanfield.example",
+        email_change: null,
+        time_zone: "Europe/Lisbon",
+        photo: null,
+        updated_at: "2026-12-16T00:00:00Z",
+      });
+    if (path === "/v1/me/appearance")
+      return json({
+        theme: "device",
+        motion: "device",
+        text: "standard",
+        underline_links: false,
+        single_key_shortcuts: false,
+        time_zone_offered: null,
+        revision: 1,
+      });
     if (path === "/v1/me/sessions") {
       void answerSignIn(request, response, login);
       return;
     }
-    if (path === "/v1/namespaces")
+    if (path === "/v1/namespaces") {
+      counts.namespace++;
       return json({ items: [{ ...namespace, waiting: 0 }], next_cursor: null });
-    if (path === "/v1/namespaces/sample-team")
+    }
+    if (path === "/v1/namespaces/sample-team") {
+      counts.namespace++;
       return json({
         ...namespace,
         permissions: [
           "read_tenant",
+          ...(variant === "settings" && state.settingsPermission
+            ? ["fixture_settings"]
+            : []),
+          ...(variant === "settings" && state.settingsAccess
+            ? ["fixture_access"]
+            : []),
           ...(variant === "space_mode" ? ["read_content"] : []),
           ...(state.redirect ? ["fixture_redirect"] : []),
           ...(state.unknown ? ["fixture_unknown"] : []),
         ],
       });
+    }
     if (path === "/v1/namespaces/sample-team/spaces")
       return json({
         items: ["first", "second"].map((slug) => ({
@@ -177,6 +241,7 @@ export async function startBackend(variant: Variant, login: string) {
       Object.assign(state, initial());
       counts.payload = 0;
       counts.extra = 0;
+      counts.namespace = 0;
     },
     audit() {
       for (const stream of streams)

@@ -26,13 +26,55 @@ export const host: Host = {
     },
   ],
   slots: {
+    settingsNavItems: (ctx) => {
+      if (
+        getFixtureConfig().WEB__FIXTURE__VARIANT !== "settings" ||
+        !ctx.surfaces.has("fixture_surface")
+      )
+        return [];
+      if (!ctx.namespace)
+        return [
+          {
+            id: "personal-entry",
+            label: "Working hours",
+            href:
+              getConfig().bases.web +
+              (new URL(getConfig().bases.web).pathname === "/"
+                ? "/settings/working-hours"
+                : "/settings/%77orking-hours/"),
+          },
+        ];
+      return ctx.namespace.permissions.has("fixture_settings")
+        ? [
+            ...(new URL(getConfig().bases.web).pathname !== "/"
+              ? [
+                  {
+                    id: "personal-entry",
+                    label: "Working hours",
+                    href:
+                      new URL(getConfig().bases.web).pathname +
+                      "/settings/working-hours",
+                  },
+                ]
+              : []),
+            {
+              id: "namespace-entry",
+              label: "Calendars",
+              href:
+                getConfig().bases.web +
+                `/${ctx.namespace.slug}/settings/` +
+                (new URL(getConfig().bases.web).pathname === "/"
+                  ? "calendars"
+                  : "%63alendars/"),
+            },
+          ]
+        : [];
+    },
     navItems: (ctx) => [
       {
         id: "fixture_context",
-        label: ctx.surfaces.has("fixture_extra")
-          ? "Host surface on"
-          : "Host surface off",
-        href: "#fixture",
+        label: "Reports",
+        href: ctx.surfaces.has("fixture_extra") ? "#fixture-extra" : "#fixture",
       },
     ],
   },
@@ -52,13 +94,40 @@ export const host: Host = {
   },
   get routes(): readonly HostRoute[] {
     const variant = getFixtureConfig().WEB__FIXTURE__VARIANT;
+    if (variant === "settings")
+      return [
+        {
+          id: "fixture_page",
+          path: "/help",
+          surface: "fixture_surface",
+          audience: "signed_in",
+          frame: "shell",
+          hints: [],
+        },
+        {
+          id: "fixture_person_settings",
+          path: "/settings/[section]",
+          surface: "fixture_surface",
+          audience: "signed_in",
+          frame: "shell",
+          hints: [],
+        },
+        {
+          id: "fixture_namespace_settings",
+          path: "/[namespace]/settings/calendars",
+          surface: "fixture_surface",
+          audience: { permission: "fixture_access" },
+          frame: "shell",
+          hints: [],
+        },
+      ];
     const page: HostPageRoute = {
       id: "fixture_page",
       path:
         variant === "space_mode"
           ? "/help/[namespace]/[space]/reports"
           : variant === "mode"
-            ? "/settings/fixture"
+            ? "/settings/directory"
             : variant === "static"
               ? "/settings/[section]"
               : "/help",
@@ -79,10 +148,22 @@ export const host: Host = {
             ? undefined
             : "rail",
       hints: ["audit"],
-      searchName: "Host page",
+      searchName: "Directory",
     };
     return [
       page,
+      ...(variant === "any"
+        ? [
+            {
+              id: "fixture_namespace_settings",
+              path: "/[namespace]/settings/calendars",
+              surface: "fixture_surface",
+              audience: "any" as const,
+              frame: "shell" as const,
+              hints: [],
+            },
+          ]
+        : []),
       {
         id: "fixture_handler",
         path: "/web/fixture",

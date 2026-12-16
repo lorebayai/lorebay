@@ -1,8 +1,17 @@
+import { Button } from "@lorebay/ui/button";
+import { ErrorState } from "@lorebay/ui/error-state";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { SettingsRow } from "@lorebay/ui/settings-row";
+import { SettingsTray } from "@lorebay/ui/tray";
+import { useState } from "react";
+import { LinkNoticeView } from "./link-notice/link-notice-view";
+import { SettingsSectionExample } from "../sample/settings-sections";
 import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ProfileStory } from "../sample/me-page";
 import { settingsStoryFrame } from "../sample/settings";
 import { SettingsFrame } from "./settings-frame";
+import styles from "./settings-frame.module.css";
 
 const meta = {
   title: "Shell/Settings",
@@ -33,37 +42,59 @@ export const MeOnAPhone: Story = {
 };
 
 const phone = { viewport: { value: "phone", isRotated: false } };
-const manyEntries = Array.from(
-  { length: 16 },
-  (_, index) => `‹settingsNavItems› ${String(index + 1)}`,
-);
+const manyEntries = [
+  "Working hours",
+  "Calendars",
+  "Holidays",
+  "Language and region",
+  "Templates",
+  "Saved views",
+  "Shared links",
+  "Imports",
+  "Exports",
+  "Reports",
+  "Email digests",
+  "Archive",
+  "Connected apps",
+  "Retention for files people upload to shared spaces",
+  "Workingdaysandholidaysforeveryteam",
+];
 
 function SectionsStory({
   kind,
   identity,
   entries,
   index,
+  empty = false,
+  state = "ready",
+  collectionEmpty = false,
 }: {
   kind: "person" | "org" | "personal";
   identity: { name: string; initial: string };
   entries: readonly string[];
   index?: boolean;
+  empty?: boolean;
+  state?: "ready" | "error" | "loading";
+  collectionEmpty?: boolean;
 }) {
+  const [failed, setFailed] = useState(state === "error");
   const frame = settingsStoryFrame(undefined, {
     singleKeyShortcuts: true,
     onSingleKeyShortcutsChange: () => undefined,
     onNavigate: () => undefined,
   });
   const person = kind === "person";
-  const title =
-    kind === "person"
-      ? "Profile"
-      : kind === "org"
-        ? "Members"
-        : "‹settingsNavItems›";
+  const label = empty
+    ? "Language and region"
+    : person
+      ? "Working hours"
+      : (entries.find((entry) => entry === "Calendars") ??
+        entries[0] ??
+        "Calendars");
   return (
     <SettingsFrame
       {...frame}
+      pluginCommandsHref="#plugin-commands"
       viewer={person ? { ...frame.viewer, ...identity } : frame.viewer}
       namespace={person ? frame.namespace : { ...frame.namespace, ...identity }}
       settingsNamespace={
@@ -83,14 +114,66 @@ function SectionsStory({
       settingsNavItems={entries.map((label) => ({
         id: label,
         label,
-        href: "#settingsNavItems",
+        href: `#${encodeURIComponent(label)}`,
       }))}
-      screen={person ? "profile" : "members"}
+      released={
+        empty
+          ? new Set(["web", "web_api", "namespace_settings"])
+          : frame.released
+      }
+      screen={empty ? undefined : `host:${label}`}
       composition={person ? "shell" : "organization"}
-      title={title}
-      initialIndex={index ? "namespace" : undefined}
+      title={label}
+      initialIndex={index ? (person ? "me" : "namespace") : undefined}
     >
-      <p>The section's own page.</p>
+      {failed ? (
+        <ErrorState
+          className={styles.sectionFailure}
+          variant="error"
+          appearance="shell"
+          headingLevel={2}
+          title="Calendars didn't load"
+          detail="Try again in a moment."
+          action={
+            <Button
+              variant="primary"
+              onClick={() => {
+                setFailed(false);
+              }}
+            >
+              Try again
+            </Button>
+          }
+        />
+      ) : state === "loading" ? (
+        <SettingsTray heading="Calendars">
+          <SettingsRow
+            empty
+            value={
+              <Skeleton
+                shape="block"
+                style={{ blockSize: "var(--space-control-lg)" }}
+              />
+            }
+          />
+          <SettingsRow
+            empty
+            value={
+              <Skeleton
+                shape="block"
+                style={{ blockSize: "var(--space-control-lg)" }}
+              />
+            }
+          />
+        </SettingsTray>
+      ) : (
+        <SettingsSectionExample
+          section={empty ? "language" : person ? "working-hours" : "calendars"}
+          empty={collectionEmpty}
+          personal={kind === "personal"}
+          namespaceName={identity.name}
+        />
+      )}
     </SettingsFrame>
   );
 }
@@ -99,14 +182,24 @@ const longOrg = {
   kind: "org",
   identity: world.worstCase.org,
   entries: [
-    "‹settingsNavItems› with a longer name",
-    "‹settingsNavItemsAsOneUnbrokenWord›",
+    "Calendars everyone in this organization can see and subscribe to",
+    "Sharedcalendarsforeveryteamineveryregion",
   ],
 } as const;
 const personalNamespace = {
   kind: "personal",
   identity: { name: world.me.personal, initial: world.me.initial },
   entries: manyEntries,
+} as const;
+const hostSection = {
+  kind: "person",
+  identity: { ...world.me, initial: "EO" },
+  entries: ["Working hours"],
+} as const;
+const namespaceSection = {
+  kind: "org",
+  identity: world.org,
+  entries: ["Calendars"],
 } as const;
 
 export const LongNames: Story = {
@@ -136,4 +229,80 @@ export const LongPersonName: Story = {
       entries={manyEntries}
     />
   ),
+};
+export const HostSection: Story = {
+  render: () => <SectionsStory {...hostSection} />,
+};
+export const HostSectionPhone: Story = {
+  name: "Host section on a phone",
+  render: () => <SectionsStory {...hostSection} index />,
+  globals: phone,
+};
+export const NamespaceHostSection: Story = {
+  render: () => <SectionsStory {...namespaceSection} />,
+};
+export const NamespaceHostSectionPhone: Story = {
+  name: "Namespace host section on a phone",
+  render: () => <SectionsStory {...namespaceSection} index />,
+  globals: phone,
+};
+export const EmptyFill: Story = {
+  render: () => (
+    <SectionsStory kind="org" identity={world.org} entries={[]} empty />
+  ),
+};
+export const EmptyFillPhone: Story = {
+  name: "Empty fill on a phone",
+  render: () => (
+    <SectionsStory kind="org" identity={world.org} entries={[]} empty />
+  ),
+  globals: phone,
+};
+export const SectionReadFailure: Story = {
+  render: () => <SectionsStory {...namespaceSection} state="error" />,
+};
+export const SectionReadFailurePhone: Story = {
+  render: () => <SectionsStory {...namespaceSection} state="error" />,
+  globals: phone,
+};
+export const Loading: Story = {
+  render: () => <SectionsStory {...namespaceSection} state="loading" />,
+};
+export const LoadingPhone: Story = {
+  render: () => <SectionsStory {...namespaceSection} state="loading" />,
+  globals: phone,
+};
+export const EmptyCalendars: Story = {
+  render: () => <SectionsStory {...namespaceSection} collectionEmpty />,
+};
+export const EmptyCalendarsPhone: Story = {
+  render: () => <SectionsStory {...namespaceSection} collectionEmpty />,
+  globals: phone,
+};
+
+function NoticeStory() {
+  const frame = settingsStoryFrame(undefined, {
+    singleKeyShortcuts: true,
+    onSingleKeyShortcutsChange: () => undefined,
+    onNavigate: () => undefined,
+  });
+  return (
+    <SettingsFrame
+      {...frame}
+      pluginCommandsHref="#plugin-commands"
+      title="Tokens"
+      screen="tokens"
+    >
+      <LinkNoticeView
+        address="https://lorebay.example.com/settings/tokens"
+        frame="shell"
+        settings
+      />
+    </SettingsFrame>
+  );
+}
+export const Notice: Story = { render: () => <NoticeStory /> };
+export const NoticePhone: Story = {
+  render: () => <NoticeStory />,
+  globals: phone,
 };

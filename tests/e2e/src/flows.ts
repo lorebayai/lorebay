@@ -1,3 +1,4 @@
+import { getNamespace } from "@lorebay/web/api";
 import { randomUUID } from "node:crypto";
 
 import { expect, type Page } from "@playwright/test";
@@ -498,4 +499,18 @@ export async function readNamespace(
     cursor = page.next_cursor;
   } while (cursor !== null);
   throw new Error(`The account's namespace list has no entry for "${slug}"`);
+}
+
+export async function readNamespacePermissions(
+  discovery: Discovery,
+  session: Session,
+  slug: string,
+): Promise<ReadonlySet<string>> {
+  const response = await asPerson(
+    discovery,
+    session,
+    `v1/namespaces/${encodeURIComponent(slug)}`,
+  );
+  expect(response.status).toBe(200);
+  return new Set(getNamespace.answer.parse(await response.json()).permissions);
 }

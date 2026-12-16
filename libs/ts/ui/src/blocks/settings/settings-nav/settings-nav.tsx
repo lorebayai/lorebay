@@ -20,14 +20,13 @@ import {
   Webhook,
   type LucideIcon,
 } from "lucide-react";
-import { useId, type ReactNode } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import { Icon } from "../../../icon";
 import {
-  Avatar,
-  AvatarFallback,
-  AvatarImage,
-} from "../../../primitives/avatar";
-import { Tile } from "../../../primitives/tile";
+  Tooltip,
+  TooltipTrigger,
+  TooltipContent,
+} from "../../../primitives/tooltip";
 import { partClassName } from "../../../styles/part-class-name";
 import styles from "./settings-nav.module.css";
 
@@ -120,10 +119,9 @@ export function SettingsNav({
 }: SettingsNavProps) {
   const titleId = useId();
   const developerId = useId();
+  const labels = useRef(new Map<string, HTMLSpanElement>());
 
   const isPerson = account.kind === "person";
-  const title = isPerson ? "Settings" : `${account.name} settings`;
-  const subtitle = isPerson ? account.name : account.caption;
   const visibleSections = accountSections[account.kind].filter(({ id }) =>
     sections.includes(id),
   );
@@ -144,18 +142,35 @@ export function SettingsNav({
   function renderEntry({ id, label, icon }: SettingsNavEntry, tag?: ReactNode) {
     return (
       <li key={id}>
-        <button
-          type="button"
-          aria-current={current === id ? "page" : undefined}
-          className={styles.item}
-          onClick={() => {
-            onSelect(id);
+        <Tooltip
+          onOpenChange={(open, details) => {
+            const label = labels.current.get(id);
+            if (open && (!label || label.scrollWidth <= label.clientWidth))
+              details.cancel();
           }}
         >
-          <Icon icon={icon} className={styles.leadingIcon} />
-          <span className={styles.label}>{label}</span>
-          {tag != null && <span className={styles.trailing}>{tag}</span>}
-        </button>
+          <TooltipTrigger
+            render={<button type="button" />}
+            aria-current={current === id ? "page" : undefined}
+            className={styles.item}
+            onClick={() => {
+              onSelect(id);
+            }}
+          >
+            <Icon icon={icon} className={styles.leadingIcon} />
+            <span
+              className={styles.label}
+              ref={(node) => {
+                if (node) labels.current.set(id, node);
+                else labels.current.delete(id);
+              }}
+            >
+              {label}
+            </span>
+            {tag != null && <span className={styles.trailing}>{tag}</span>}
+          </TooltipTrigger>
+          <TooltipContent>{label}</TooltipContent>
+        </Tooltip>
       </li>
     );
   }
@@ -164,25 +179,14 @@ export function SettingsNav({
     "nav",
     mergeProps(
       {
-        "aria-labelledby": titleId,
+        "aria-label": isPerson ? "Settings" : `${account.name} settings`,
         className: partClassName(styles.nav, className),
         children: (
           <>
             <div className={styles.header}>
-              {isPerson ? (
-                <Avatar aria-hidden="true">
-                  {account.photo && <AvatarImage src={account.photo} alt="" />}
-                  <AvatarFallback>{account.initial}</AvatarFallback>
-                </Avatar>
-              ) : (
-                <Tile letter={account.initial} tone="inverse" size="sm" />
-              )}
-              <div className={styles.identity}>
-                <strong className={styles.title} id={titleId}>
-                  {title}
-                </strong>
-                <span className={styles.subtitle}>{subtitle}</span>
-              </div>
+              <h2 className={styles.title} id={titleId}>
+                Settings
+              </h2>
             </div>
             {(visibleSections.length > 0 || entries.length > 0) && (
               <ul className={styles.list} role="list">

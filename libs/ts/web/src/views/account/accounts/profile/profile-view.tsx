@@ -7,10 +7,7 @@ import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence
 
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../../shell/state-view";
-import {
-  SettingsFrame,
-  settingsCompactViewport,
-} from "../../../../shell/settings-frame";
+import { settingsCompactViewport } from "../../../../shell/settings-frame";
 import { Avatar, AvatarFallback, AvatarImage } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
@@ -590,7 +587,7 @@ function ProfileDeleteSignIn(
 }
 
 export function ProfileView(props: ProfileViewProps) {
-  const { frame, state } = props;
+  const { frame, state, compact } = props;
   const profile = useRef<HTMLDivElement>(null);
   const [photoLayout, setPhotoLayout] = useState<PhotoLayout>();
   if (state === "deleted")
@@ -607,66 +604,42 @@ export function ProfileView(props: ProfileViewProps) {
   const ready = "account" in props;
   const photo =
     state === "ready" && props.panel === "photo" ? props : undefined;
-  const viewer = ready
-    ? {
-        ...frame.viewer,
-        name: props.account.name,
-        initial: profileInitial(props.account.name),
-        email: props.account.email,
-      }
-    : frame.viewer;
-  const settings = (
-    <SettingsFrame
-      {...frame}
-      viewer={viewer}
-      screen="profile"
-      title="Profile"
-      hideHeading={!ready && state !== "loading"}
-      unavailable={state === "unknown" || state === "no-access"}
-      initialIndex={props.initialIndex}
-    >
-      {({ compact }) => {
-        if (ready)
-          return (
-            <ProfileContent
-              key={props.account.id}
-              props={props}
-              compact={compact}
-              profile={profile}
-              onPhotoLayout={setPhotoLayout}
-            />
-          );
-        if (state === "loading")
-          return (
-            <ProfileLoading
-              rows={
-                compact
-                  ? 3
-                  : isReleased("account_deletion", frame.released)
-                    ? 5
-                    : 4
-              }
-            />
-          );
-        if ("onBack" in props)
-          return (
-            <AddressStateView
-              state={props.state}
-              phone={compact}
-              onBack={props.onBack}
-            />
-          );
-        return (
-          <AddressStateView
-            state="offline"
-            phone={compact}
-            onRetry={props.onRetry}
-            detail="Reconnect to load this page."
-          />
-        );
-      }}
-    </SettingsFrame>
-  );
+  const settings = (() => {
+    if (ready)
+      return (
+        <ProfileContent
+          key={props.account.id}
+          props={props}
+          compact={compact}
+          profile={profile}
+          onPhotoLayout={setPhotoLayout}
+        />
+      );
+    if (state === "loading")
+      return (
+        <ProfileLoading
+          rows={
+            compact ? 3 : isReleased("account_deletion", frame.released) ? 5 : 4
+          }
+        />
+      );
+    if ("onBack" in props)
+      return (
+        <AddressStateView
+          state={props.state}
+          phone={compact}
+          onBack={props.onBack}
+        />
+      );
+    return (
+      <AddressStateView
+        state="offline"
+        phone={compact}
+        onRetry={props.onRetry}
+        detail="Reconnect to load this page."
+      />
+    );
+  })();
   return (
     <>
       {settings}

@@ -1,3 +1,5 @@
+import { expectGenericPage, expectLinkNotice } from "../pages/notices";
+import { cliSignInNeeds, readNamespacePermissions } from "../flows";
 import { expect, test } from "../fixtures";
 import {
   browserSignInNeeds,
@@ -20,7 +22,8 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
     return;
   }
   const web = discovery.bases.web;
-  const { page: signedIn } = await signIn(org, personAt(org, 0));
+  const session = await signIn(org, personAt(org, 0));
+  const signedIn = session.page;
   const shell = new Shell(signedIn, web);
   await openInbox(signedIn, web, org.slug, org.name);
 
@@ -36,6 +39,62 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
     await expect(shell.menuItem(menu, "Sign out")).toBeVisible();
     await signedIn.keyboard.press("Escape");
     await expect(menu).toBeHidden();
+  });
+
+  await test.step("Settings addresses keep one shell and their existing notice or refusal", async () => {
+    let permissions: ReadonlySet<string> | undefined;
+    let checkedPermissionNeeds = false;
+    let canReadPermissions = false;
+    const rows = [
+      ["/settings", "profile"],
+      ["/settings/profile", "profile"],
+      ["/settings/security", "sign_in_security"],
+      ["/settings/notifications", "notifications"],
+      ["/settings/appearance", "appearance"],
+      ["/settings/tokens", "tokens"],
+      ["/settings/webhooks", "webhooks"],
+      ["/settings/export", "profile"],
+      [`/${org.slug}/settings`, "namespace_settings", "read_tenant"],
+      [`/${org.slug}/settings/members`, "members", "read_tenant"],
+      [
+        `/${org.slug}/settings/members/${personAt(org, 0).username}`,
+        "members",
+        "read_tenant",
+      ],
+      [`/${org.slug}/settings/audit-log`, "audit_log", "read_audit_log"],
+      [`/${org.slug}/settings/agents`, "agent_registry", "manage_agents"],
+    ] as const;
+    for (const [path, surface, permission] of rows) {
+      if (permission && discovery.surfaces.includes(surface)) {
+        if (!checkedPermissionNeeds) {
+          canReadPermissions = await needsWithRefusals(
+            { discovery, page, org },
+            "surface.web_api",
+            ...cliSignInNeeds,
+          );
+          checkedPermissionNeeds = true;
+          if (canReadPermissions)
+            permissions = await readNamespacePermissions(
+              discovery,
+              session,
+              org.slug,
+            );
+        }
+        if (!canReadPermissions) continue;
+      }
+      const address = discovery.bases.web + path;
+      await signedIn.goto(address);
+      await expect(signedIn).toHaveURL(address);
+      await expect(signedIn.getByRole("main")).toHaveCount(1);
+      if (
+        discovery.surfaces.includes(surface) &&
+        permission &&
+        !permissions?.has(permission)
+      )
+        await expectGenericPage(signedIn);
+      else await expectLinkNotice(signedIn);
+    }
+    await openInbox(signedIn, web, org.slug, org.name);
   });
 
   if (!test.needs("surface.single_key_shortcuts")) {

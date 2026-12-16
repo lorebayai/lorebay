@@ -36,6 +36,17 @@
   min-inline-size: 0;
 }
 
+.labelCopy {
+  min-inline-size: 0;
+}
+
+.labelCopy .labelText {
+  display: block;
+}
+.labelCopy .hint {
+  color: var(--color-on-surface-muted);
+}
+
 .leading {
   display: grid;
   flex: none;
@@ -240,6 +251,7 @@
 
   .row[data-variant="columns"] :is(.label, .value) {
     padding-block: 6px;
+    align-self: center;
   }
 
   .row[data-variant="columns"] .value {
@@ -252,7 +264,11 @@
   }
 
   .row[data-variant="columns"] .action {
-    align-self: start;
+    align-self: center;
+  }
+
+  .row[data-variant="columns"]:not([data-value], [data-empty]) .label {
+    grid-column: 1 / 3;
   }
 
   .row[data-variant="columns"][data-empty] .value {

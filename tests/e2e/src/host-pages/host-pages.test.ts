@@ -40,11 +40,11 @@ test("web/host-pages/navigation: List a host page in the rail, phone and filtere
   await page.goto(discovery.bases.web + "/help");
   const shell = new Shell(page, discovery.bases.web);
   await shell.expectNamespace(org.name);
-  await expect(shell.areaLink("Host page")).toBeVisible();
+  await expect(shell.areaLink("Directory")).toBeVisible();
   await expect(shell.areaLink("fixture_handler")).toHaveCount(0);
-  const palette = await shell.searchPages("Host page");
+  const palette = await shell.searchPages("Directory");
   await expect(
-    palette.getByRole("option", { name: /Host page/u }),
+    palette.getByRole("option", { name: /Directory/u }),
   ).toBeVisible();
   await palette.getByRole("combobox").fill("fixture_handler");
   await expect(
@@ -52,7 +52,7 @@ test("web/host-pages/navigation: List a host page in the rail, phone and filtere
   ).toHaveCount(0);
   await shell.closeSearch();
   await shell.usePhone();
-  await expect(shell.phoneLink("Host page")).toBeVisible();
+  await expect(shell.phoneLink("Directory")).toBeVisible();
   await expect(shell.phoneLink("fixture_handler")).toHaveCount(0);
 });
 
@@ -66,12 +66,12 @@ test("web/host-pages/live: Refresh a host page on its declared hint", async ({
   const org = await target.makeOrg(1);
   const { page } = await signIn(org, personAt(org, 0));
   await page.goto(discovery.bases.web + "/help");
-  const counter = page.getByText(/^Page reads: \d+$/u);
-  await expect(counter).toHaveText(/^Page reads: \d+$/u);
-  const before = await counter.textContent();
+  const counter = page.locator("#fixture");
+  await expect(counter).toHaveAttribute("data-page-reads", /^\d+$/u);
+  const before = await counter.getAttribute("data-page-reads");
   await expect.poll(() => hostRun.backend.streams.size).toBeGreaterThan(0);
   hostRun.backend.audit();
-  await expect(counter).not.toHaveText(before ?? "");
+  await expect(counter).not.toHaveAttribute("data-page-reads", before ?? "");
 });
 
 test("web/host-pages/surfaces: Expose host releases to a fill and a guarded read", async ({
@@ -84,15 +84,18 @@ test("web/host-pages/surfaces: Expose host releases to a fill and a guarded read
   const { page } = await signIn(org, personAt(org, 0));
   await page.goto(discovery.bases.web + "/help");
   await expect(
-    page.getByRole("link", { name: "Host surface off", exact: true }),
-  ).toBeVisible();
+    page.getByRole("link", { name: "Reports", exact: true }),
+  ).toHaveAttribute("href", "#fixture");
   expect(hostRun.backend.counts.extra).toBe(0);
   hostRun.backend.set({ extra: true });
   await page.reload();
   await expect(
-    page.getByRole("link", { name: "Host surface on", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByText("Extra reads: 1", { exact: true })).toBeVisible();
+    page.getByRole("link", { name: "Reports", exact: true }),
+  ).toHaveAttribute("href", "#fixture-extra");
+  await expect(page.locator("#fixture")).toHaveAttribute(
+    "data-extra-reads",
+    "1",
+  );
   expect(hostRun.backend.counts.extra).toBe(1);
 });
 
@@ -160,7 +163,7 @@ publicTest.describe("public audience", () => {
     async ({ discovery, page }) => {
       await page.goto(discovery.bases.web + "/help");
       await expect(
-        page.getByRole("heading", { name: "Host page", exact: true }),
+        page.getByRole("heading", { name: "Directory", exact: true }),
       ).toBeVisible();
     },
   );
@@ -201,17 +204,17 @@ modeTest.describe("nav mode", () => {
     async ({ target, discovery, hostRun, signIn }) => {
       const org = await target.makeOrg(1);
       const { page } = await signIn(org, personAt(org, 0));
-      await page.goto(discovery.bases.web + "/settings/fixture");
+      await page.goto(discovery.bases.web + "/settings/directory");
       const shell = new Shell(page, discovery.bases.web);
-      await expect(shell.areaLink("Host page")).toBeVisible();
-      await expect(shell.areaLink("Host surface off")).toBeVisible();
-      const palette = await shell.searchPages("Host page");
+      await expect(shell.areaLink("Directory")).toBeVisible();
+      await expect(shell.areaLink("Reports")).toBeVisible();
+      const palette = await shell.searchPages("Directory");
       await expect(
-        palette.getByRole("option", { name: /Host page/u }),
+        palette.getByRole("option", { name: /Directory/u }),
       ).toBeVisible();
       await shell.closeSearch();
       await shell.usePhone();
-      await expect(shell.phoneLink("Host page")).toBeVisible();
+      await expect(shell.phoneLink("Directory")).toBeVisible();
       hostRun.backend.set({ redirect: true });
       await page.reload();
       await expect(page).toHaveURL(discovery.bases.web + "/settings/profile");
@@ -224,9 +227,9 @@ modeTest.describe("nav mode", () => {
       const org = await target.makeOrg(1);
       const { page } = await signIn(org, personAt(org, 0));
       hostRun.backend.set({ unknown: true });
-      await page.goto(discovery.bases.web + "/settings/fixture");
+      await page.goto(discovery.bases.web + "/settings/directory");
       await expect(
-        page.getByRole("heading", { name: "Host page", exact: true }),
+        page.getByRole("heading", { name: "Directory", exact: true }),
       ).toBeVisible();
       await expect(
         page.getByRole("link", { name: "unknown_fixture", exact: true }),
@@ -234,6 +237,11 @@ modeTest.describe("nav mode", () => {
       await expect(
         page.getByRole("button", { name: "Search", exact: true }),
       ).toHaveCount(0);
+      const before = hostRun.backend.counts.payload;
+      await page.goto(discovery.bases.web + "/settings/other");
+      await expectGenericPage(page);
+      await expect(page.getByRole("main")).toHaveCount(1);
+      expect(hostRun.backend.counts.payload).toBe(before);
     },
   );
 });
@@ -252,7 +260,7 @@ spaceModeTest.describe("space nav mode", () => {
         discovery.bases.web + "/help/sample-team/first/reports",
       );
       await expect(
-        page.getByRole("heading", { name: "Host page", exact: true }),
+        page.getByRole("heading", { name: "Directory", exact: true }),
       ).toBeVisible();
       await page
         .getByRole("button", { name: "First space", exact: true })
@@ -263,6 +271,253 @@ spaceModeTest.describe("space nav mode", () => {
       await expect(page).toHaveURL(
         discovery.bases.web + "/help/sample-team/second/reports",
       );
+      await page.getByRole("link", { name: "Profile", exact: true }).click();
+      await expectLinkNotice(page);
+      await shell.areaLink("Spaces").click();
+      await expect(page).toHaveURL(
+        discovery.bases.web + "/help/sample-team/second/reports",
+      );
     },
   );
 });
+
+const settingsTest = test.extend({ variant: "settings" });
+settingsTest.describe("Settings sections", () => {
+  for (const scope of ["personal", "namespace"] as const) {
+    settingsTest(
+      `web/host-settings/navigation: Open a ${scope} section inside one Settings frame`,
+      async ({ target, discovery, hostRun, signIn }) => {
+        const org = await target.makeOrg(1);
+        const { page } = await signIn(org, personAt(org, 0));
+        const path =
+          scope === "personal"
+            ? "/settings/working-hours"
+            : `/${org.slug}/settings/calendars`;
+        const label = scope === "personal" ? "Working hours" : "Calendars";
+        const shell = new Shell(page, discovery.bases.web);
+        await page.goto(discovery.bases.web + path);
+        await expect(page.getByRole("main")).toHaveCount(1);
+        await expect(shell.settingsItem(label)).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        await expect(
+          page.getByRole("heading", { name: label, exact: true, level: 1 }),
+        ).toBeVisible();
+        if (scope === "personal") {
+          const changeHours = page.getByRole("button", {
+            name: "Change hours",
+            exact: true,
+          });
+          await changeHours.press("Enter");
+          const edit = page.getByRole("dialog", {
+            name: "Change hours",
+            exact: true,
+          });
+          await edit
+            .getByRole("button", { name: "Cancel", exact: true })
+            .click();
+          await expect(changeHours).toBeFocused();
+          await changeHours.click();
+          await edit.getByLabel("Start", { exact: true }).fill("08:30");
+          await edit.getByRole("button", { name: "Save", exact: true }).click();
+          await expect(
+            page.getByText("08:30 to 17:30", { exact: true }),
+          ).toBeVisible();
+          const away = page.getByRole("switch", {
+            name: "Show me as away outside these hours",
+          });
+          await away.press("Space");
+          await expect(away).toHaveAttribute("aria-checked", "false");
+          await page.goto(discovery.bases.web + "/settings/other");
+          await expect(
+            page.getByRole("heading", {
+              name: "Language and region",
+              exact: true,
+              level: 1,
+            }),
+          ).toBeVisible();
+          await expect(shell.currentSettingsItem()).toHaveCount(0);
+          await shell.settingsItem(label).click();
+          await expect(page).toHaveURL(discovery.bases.web + path);
+          await expect(shell.settingsItem(label)).toHaveAttribute(
+            "aria-current",
+            "page",
+          );
+          await expect(
+            page.getByRole("heading", { name: label, exact: true, level: 1 }),
+          ).toBeVisible();
+        }
+        if (scope === "namespace") {
+          const add = page
+            .getByRole("button", { name: "Add calendar", exact: true })
+            .and(page.locator('[aria-haspopup="dialog"]'));
+          await add.click();
+          const form = page.getByRole("dialog", {
+            name: "Add calendar",
+            exact: true,
+          });
+          await form
+            .getByRole("button", { name: "Add calendar", exact: true })
+            .click();
+          await expect(form.getByLabel("Calendar name")).toBeFocused();
+          await form
+            .getByRole("button", { name: "Cancel", exact: true })
+            .click();
+          await expect(add).toBeFocused();
+          await add.click();
+          await form.getByLabel("Calendar name").fill("Community events");
+          await form
+            .getByRole("button", { name: "Add calendar", exact: true })
+            .click();
+          const remove = page.getByRole("button", {
+            name: "Remove Community events",
+            exact: true,
+          });
+          await remove.click();
+          const confirm = page.getByRole("alertdialog", {
+            name: "Remove Community events?",
+            exact: true,
+          });
+          await confirm
+            .getByRole("button", { name: "Cancel", exact: true })
+            .click();
+          await expect(remove).toBeFocused();
+          await remove.click();
+          await confirm
+            .getByRole("button", { name: "Remove calendar", exact: true })
+            .click();
+          await expect(remove).toHaveCount(0);
+          await page
+            .getByRole("button", { name: "Reconnect", exact: true })
+            .press("Enter");
+          await expect(
+            page.getByRole("button", {
+              name: "Remove Release dates",
+              exact: true,
+            }),
+          ).toBeFocused();
+        }
+        await shell.usePhone();
+        await expect(page.locator("[data-compact] h1")).toHaveText(label);
+        await shell.openSettingsIndex();
+        await expect(shell.settingsIndexEntry(label)).toBeVisible();
+        await expect(shell.settingsIndexEntry(label)).toHaveAttribute(
+          "aria-current",
+          "page",
+        );
+        await shell.settingsIndexEntry(label).click();
+        if (scope === "namespace") {
+          hostRun.backend.set({ settingsPermission: false });
+          await page.setViewportSize({ width: 1280, height: 800 });
+          await page.reload();
+          await expect(
+            page.getByRole("heading", {
+              name: "Language and region",
+              exact: true,
+              level: 1,
+            }),
+          ).toBeVisible();
+          await expect(shell.settingsItem(label)).toHaveCount(0);
+          await expect(shell.currentSettingsItem()).toHaveCount(0);
+          await expect(shell.settingsItem("Members")).toBeVisible();
+          hostRun.backend.set({ settingsCore: false });
+          await page.reload();
+          await expect(page.locator("h1")).toHaveText("Language and region");
+          await expect(
+            page.getByRole("navigation", { name: "Settings", exact: true }),
+          ).toHaveCount(0);
+          hostRun.backend.set({ settingsAccess: false });
+          await page.reload();
+          await expectGenericPage(page);
+          await expect(page.getByRole("main")).toHaveCount(1);
+        } else {
+          const before = hostRun.backend.counts.payload;
+          hostRun.backend.set({ page: false });
+          await page.reload();
+          await expectLinkNotice(page);
+          await expect(page.getByRole("main")).toHaveCount(1);
+          expect(hostRun.backend.counts.payload).toBe(before);
+          await shell.openSettingsIndex();
+          await expect(shell.settingsIndexEntry(label)).toHaveCount(0);
+        }
+      },
+    );
+  }
+  settingsTest(
+    "web/host-settings/reads: Keep the frame when a Settings layout read fails",
+    async ({ target, discovery, hostRun, signIn }) => {
+      const org = await target.makeOrg(1);
+      const { page } = await signIn(org, personAt(org, 0));
+      await page.goto(discovery.bases.web + "/help");
+      await new Shell(page, discovery.bases.web).openAccountMenu();
+      await page.keyboard.press("Escape");
+      hostRun.backend.set({ discoveryUnavailable: true });
+      await page.getByRole("link", { name: "Profile", exact: true }).click();
+      await expect(
+        page.getByRole("heading", {
+          name: "Lorebay couldn't load this page",
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(page.getByRole("main")).toHaveCount(1);
+      await expect(
+        new Shell(page, discovery.bases.web).areaLink("Reports"),
+      ).toBeVisible();
+    },
+  );
+});
+
+const prefixTest = test.extend({
+  variant: "settings",
+  webPrefix: "/sample-team",
+});
+prefixTest.describe("mounted web base", () => {
+  prefixTest.use({ extraHTTPHeaders: { "x-fixture-prefix": "1" } });
+  prefixTest(
+    "web/host-settings/navigation: Match based links and decoded sections without confusing scopes",
+    async ({ target, discovery, signIn }) => {
+      const org = await target.makeOrg(1);
+      const { page } = await signIn(org, personAt(org, 0));
+      const shell = new Shell(page, discovery.bases.web);
+      await page.goto(discovery.bases.web + `/${org.slug}/settings/calendars`);
+      await expect(
+        page.getByRole("heading", { name: "Calendars", exact: true, level: 1 }),
+      ).toBeVisible();
+      await expect(shell.settingsItem("Calendars")).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      await shell.settingsItem("Working hours").click();
+      await expect(page).toHaveURL(
+        discovery.bases.web + "/settings/working-hours",
+      );
+      await expect(
+        page.getByRole("heading", {
+          name: "Working hours",
+          exact: true,
+          level: 1,
+        }),
+      ).toBeVisible();
+      await expect(shell.settingsItem("Working hours")).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+    },
+  );
+});
+
+const outsideSettingsTest = test.extend({ variant: "any", webPrefix: "/app" });
+outsideSettingsTest(
+  "web/host-settings/access: Admit a signed-out namespace page after the web prefix is stripped",
+  async ({ discovery, page, hostRun }) => {
+    await page.goto(
+      new URL(discovery.bases.web).origin + "/sample-team/settings/calendars",
+    );
+    await expect(
+      page.getByRole("heading", { name: "Directory", exact: true }),
+    ).toBeVisible();
+    await new Shell(page, discovery.bases.web).expectNone();
+    expect(hostRun.backend.counts.namespace).toBe(0);
+  },
+);

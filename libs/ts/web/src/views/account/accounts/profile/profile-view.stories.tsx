@@ -1,3 +1,5 @@
+import { useMedia } from "@lorebay/ui/goal-live-road";
+import { settingsCompactViewport } from "../../../../shell/settings-frame";
 import { sampleBases } from "../../../../sample/ways-in";
 import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
@@ -278,6 +280,8 @@ export const MeOnAPhone: Story = {
 };
 
 function DeletionScopeStory() {
+  const storyCompact = useMedia(settingsCompactViewport);
+
   const [account, setAccount] = useState(profileAccount);
   const [opening, setOpening] = useState(() =>
     deletionSample(profileAccount, true),
@@ -318,6 +322,7 @@ function DeletionScopeStory() {
       </nav>
       <output aria-label="Accepted deletion subject">{receipt}</output>
       <ProfileView
+        compact={storyCompact}
         state="fresh-sign-in"
         account={account}
         deletion={opening}

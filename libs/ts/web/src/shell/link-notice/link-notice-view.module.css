@@ -34,6 +34,12 @@
   justify-content: center;
 }
 
+.notice[data-settings] {
+  max-inline-size: 100%;
+  margin-inline: 0;
+  padding-block: 0;
+}
+
 .group,
 .command {
   display: grid;

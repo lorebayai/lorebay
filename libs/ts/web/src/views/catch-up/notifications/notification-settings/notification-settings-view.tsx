@@ -14,7 +14,6 @@ import {
 } from "../../../../shell/route-navigation";
 import {
   currentSettingsNamespace,
-  SettingsFrame,
   type SettingsFrameData,
 } from "../../../../shell/settings-frame";
 import { SettingsSheet } from "../../../../shell/settings-sheet";
@@ -48,7 +47,6 @@ import {
 } from "react";
 import { EmailPreview } from "./email-preview";
 import {
-  digestTime,
   frequencyLabels,
   type MutedItem,
   type NotificationExample,
@@ -83,7 +81,7 @@ type ViewState =
 
 export type NotificationSettingsViewProps = ViewState & {
   frame: SettingsFrameData;
-  initialIndex?: "me" | "namespace";
+  compact: boolean;
   navigation?: RouteNavigation;
   webBase?: string;
 };
@@ -495,7 +493,7 @@ function Preferences({
 }
 
 export function NotificationSettingsView(props: NotificationSettingsViewProps) {
-  const { frame, state, initialIndex } = props;
+  const { frame, state, compact } = props;
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
   const namespace = currentSettingsNamespace(frame);
@@ -520,78 +518,54 @@ export function NotificationSettingsView(props: NotificationSettingsViewProps) {
     "feed",
     { selectNamespace: true },
   );
-  const ready = "preferences" in props;
-  const summary =
-    ready && emailOffered(props.capabilities)
-      ? [
-          props.preferences.requestEmails
-            ? "Waiting on you"
-            : "Request emails off",
-          props.preferences.digest.enabled
-            ? `${props.preferences.digest.frequency === "weekly" ? "weekly" : "daily"} digest at ${digestTime(props.preferences.digest.time)}`
-            : "Digest off",
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : undefined;
   return (
     <FrameWebBase.Provider value={base}>
-      <SettingsFrame
-        {...frame}
-        screen="notifications"
-        title="Notifications"
-        hideHeading={!ready && state !== "loading"}
-        unavailable={state === "unknown" || state === "no-access"}
-        initialIndex={initialIndex}
-        phoneNotificationsSummary={summary}
-      >
-        {({ compact }) => {
-          if (state === "loading") return <LoadingSettings compact={compact} />;
-          if (props.state === "unknown" || props.state === "no-access") {
-            const backHref = allowedRouteHref(
-              base,
-              navigation,
-              props.backHref ??
-                frame.personalLinks.profile ??
-                basedRouteHref(base, "settings_profile"),
-            );
-            return (
-              <AddressStateView
-                phone={compact}
-                state={props.state}
-                backHref={backHref}
-                onNavigate={props.onBack ?? navigation.onNavigate}
-              />
-            );
-          }
-          if (state === "offline")
-            return (
-              <AddressStateView
-                phone={compact}
-                state={state}
-                onRetry={props.onRetry}
-                detail="Reconnect to load this page."
-              />
-            );
-          if (!("preferences" in props)) return null;
-          return (
-            <>
-              {state === "offline-cached" && (
-                <OfflineNotice onRetry={props.onRetry} />
-              )}
-              <Preferences
-                key={props.accountId}
-                compact={compact}
-                mutes={mutes}
-                feedHref={feedHref}
-                base={base}
-                navigation={navigation}
-                props={props}
-              />
-            </>
+      {(() => {
+        if (state === "loading") return <LoadingSettings compact={compact} />;
+        if (props.state === "unknown" || props.state === "no-access") {
+          const backHref = allowedRouteHref(
+            base,
+            navigation,
+            props.backHref ??
+              frame.personalLinks.profile ??
+              basedRouteHref(base, "settings_profile"),
           );
-        }}
-      </SettingsFrame>
+          return (
+            <AddressStateView
+              phone={compact}
+              state={props.state}
+              backHref={backHref}
+              onNavigate={props.onBack ?? navigation.onNavigate}
+            />
+          );
+        }
+        if (state === "offline")
+          return (
+            <AddressStateView
+              phone={compact}
+              state={state}
+              onRetry={props.onRetry}
+              detail="Reconnect to load this page."
+            />
+          );
+        if (!("preferences" in props)) return null;
+        return (
+          <>
+            {state === "offline-cached" && (
+              <OfflineNotice onRetry={props.onRetry} />
+            )}
+            <Preferences
+              key={props.accountId}
+              compact={compact}
+              mutes={mutes}
+              feedHref={feedHref}
+              base={base}
+              navigation={navigation}
+              props={props}
+            />
+          </>
+        );
+      })()}
     </FrameWebBase.Provider>
   );
 }

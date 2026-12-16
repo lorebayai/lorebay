@@ -1,0 +1,22 @@
+export function withinBasePath(path: string, prefix: string) {
+  return path === prefix || path.startsWith(prefix + "/");
+}
+
+export function relativeWebPath(base: string, path: string) {
+  const prefix = new URL(base).pathname.replace(/\/+$/u, "");
+  return withinBasePath(path, prefix) ? path.slice(prefix.length) || "/" : path;
+}
+
+export function navigationTarget(base: string, href: string, current: string) {
+  const configured = new URL(base);
+  const prefix = configured.pathname.replace(/\/+$/u, "");
+  const [path = ""] = href.split(/[?#]/u, 1);
+  const packagePath = path.startsWith("/") && !path.startsWith("//");
+  const origin = withinBasePath(path, prefix)
+    ? configured.origin
+    : base.replace(/\/+$/u, "");
+  const target = URL.parse(packagePath ? origin + href : href, current);
+  return target && (target.protocol === "http:" || target.protocol === "https:")
+    ? target
+    : undefined;
+}

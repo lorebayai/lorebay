@@ -1,12 +1,25 @@
 import { matchRoute, routePath, routes } from "../routes";
 
-import type { SettingsFrameData } from "../shell/settings-frame";
+import {
+  SettingsFrame,
+  type SettingsFrameData,
+  type SettingsFrameProps,
+} from "../shell/settings-frame";
+import { CachedAccountContext } from "../shell/cached-account";
+import type { GuardChange } from "../views/account/accounts/account-page";
+import { KeyRound } from "lucide-react";
 import { FrameWebBase } from "../shell/app-frame";
 import { Button } from "@lorebay/ui/button";
 import { FocusedPage } from "@lorebay/ui/focused-page";
 import { Logo } from "@lorebay/ui/logo";
 import { world } from "@lorebay/ui/story-data";
-import { createContext, useContext, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  useRef,
+  type ReactNode,
+} from "react";
 import { everySurface, sharedFrame } from "./frame";
 import { mountedStoryFrame, withStorySearch } from "./frame-search";
 import {
@@ -135,6 +148,11 @@ export function settingsStoryData(
 ): SettingsFrameData {
   return {
     ...sharedFrame,
+    viewer: {
+      ...sharedFrame.viewer,
+      initial: "EO",
+      username: world.me.personal,
+    },
     ...callbacks,
     spaces: sharedFrame.spaces.map((space) => ({ ...space, changed: false })),
     released: released ?? everySurface,
@@ -189,4 +207,58 @@ export function useMountedSettingsStoryFrame(
     frame,
     mountedFrame: { ...mountedFrame, personalLinks: accountLinks.personal },
   };
+}
+
+export function SettingsStorySection({
+  state = "ready",
+  children,
+  onRetry,
+  guarded = false,
+  ...frame
+}: Omit<SettingsFrameProps, "children"> & {
+  state?: string;
+  guarded?: boolean;
+  onRetry?: () => void;
+  children: (compact: boolean, guard: GuardChange) => ReactNode;
+}) {
+  const notice = useRef<HTMLDivElement>(null);
+  const inherited = useContext(CachedAccountContext);
+  const offline = state === "offline";
+  const guard: GuardChange =
+    (change) =>
+    (...args) => {
+      if (guarded && offline) notice.current?.focus();
+      else change(...args);
+    };
+  return (
+    <CachedAccountContext value={guarded ? { offline, notice } : inherited}>
+      <SettingsFrame
+        {...frame}
+        appearance={
+          guarded && frame.appearance
+            ? {
+                ...frame.appearance,
+                onValueChange: guard(frame.appearance.onValueChange),
+              }
+            : frame.appearance
+        }
+        hideHeading={frame.hideHeading ?? state === "offline-empty"}
+        unavailable={
+          frame.unavailable ?? (state === "unknown" || state === "no-access")
+        }
+        handoff={
+          frame.handoff ??
+          (frame.screen === "tokens" && (state === "ready" || offline)
+            ? {
+                icon: KeyRound,
+                message: "Open Tokens in Settings on a computer.",
+                offline: offline && onRetry ? { onRetry } : undefined,
+              }
+            : undefined)
+        }
+      >
+        {({ compact }) => children(compact, guard)}
+      </SettingsFrame>
+    </CachedAccountContext>
+  );
 }

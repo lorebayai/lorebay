@@ -1,1 +1,8 @@
-export { default } from "../../../../fixture-page";
+import { readFixturePage } from "../../../../fixture-page";
+export default function Page({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  return readFixturePage(searchParams);
+}

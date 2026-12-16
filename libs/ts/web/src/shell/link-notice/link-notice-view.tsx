@@ -59,6 +59,7 @@ export type LinkNoticeViewProps = {
   decide?: { verb?: string; commands: readonly string[] };
   change?: NoticeChange;
   join?: string;
+  settings?: boolean;
 } & (
   | { frame: "shell"; back?: never }
   | { frame: "standalone"; back?: NoticeWayBack }
@@ -105,6 +106,7 @@ export function LinkNoticeView({
   join,
   frame,
   back,
+  settings = false,
 }: LinkNoticeViewProps) {
   const [refused, setRefused] = useState<symbol>();
   const record = object?.kind === "namespace" ? undefined : object;
@@ -117,11 +119,11 @@ export function LinkNoticeView({
     sentence: string;
     commands: readonly string[];
   }[] = [];
-  if (object) {
+  if (object || settings) {
     groups.push({
       id: "read",
       sentence:
-        object.kind === "namespace"
+        object?.kind === "namespace"
           ? "Read its spaces through your agent, or with the Lorebay CLI:"
           : "Read it through your agent, or with the Lorebay CLI:",
       commands: [`lorebay open ${quoteCliArgument(address)}`],
@@ -246,16 +248,18 @@ export function LinkNoticeView({
   }
 
   return (
-    <section className={styles.notice}>
+    <section className={styles.notice} data-settings={settings || undefined}>
       {banner}
-      <PageHeader
-        variant="record"
-        recordKey={recordKey}
-        status={status}
-        title={title}
-        metadataLeading={kindIcon}
-        metadata={metadata}
-      />
+      {!settings && (
+        <PageHeader
+          variant="record"
+          recordKey={recordKey}
+          status={status}
+          title={title}
+          metadataLeading={kindIcon}
+          metadata={metadata}
+        />
+      )}
       {body}
     </section>
   );
