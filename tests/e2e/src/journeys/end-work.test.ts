@@ -13,6 +13,8 @@ import {
   toolWrite,
   type TaskRecord,
 } from "../flows";
+import { expectLinkNotice } from "../pages/notices";
+import { TaskPage } from "../pages/tasks";
 
 test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
   target,
@@ -216,5 +218,55 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       of: null,
     });
     expect(canceledTask.side_effects).toBe(canceled.sideEffects);
+  });
+
+  const [working, ending] =
+    await test.step("the agent leaves two more tasks working", async () => [
+      await start("Review the vendor contract"),
+      await start("Rebuild the search index"),
+    ]);
+
+  const taskPage = new TaskPage(session.page, org.web ?? discovery.bases.web);
+  if (!test.needs("surface.space_pages")) {
+    await test.step("the unreleased task page shows the link notice", async () => {
+      await taskPage.open(org.slug, space.slug, working.key);
+      await expectLinkNotice(session.page);
+    });
+    return;
+  }
+
+  await test.step("the person cancels a working task from its page with a reason", async () => {
+    const reason = "The vendor dropped out";
+    await taskPage.open(org.slug, space.slug, working.key);
+    await taskPage.expectState("Working");
+    const dialog = await taskPage.openCancel("Review the vendor contract");
+    await expect(taskPage.blockedCancel(dialog)).toBeDisabled();
+    await taskPage.cancelReason(dialog).fill(reason);
+    await taskPage.confirmCancel(dialog).click();
+    await taskPage.expectState("Canceled");
+    await taskPage.expectText(reason);
+    expect(
+      toolRecord<TaskRecord>(
+        await agent.call("get_task", { task_id: working.task_id }),
+      ).state,
+    ).toBe("canceled");
+  });
+
+  await test.step("a cancel of a task that ended meanwhile is refused and keeps the reason", async () => {
+    const reason = "No longer needed";
+    await taskPage.open(org.slug, space.slug, ending.key);
+    const dialog = await taskPage.openCancel("Rebuild the search index");
+    await taskPage.cancelReason(dialog).fill(reason);
+    toolRecord(
+      await toolWrite(agent, "update_task", {
+        task_id: ending.task_id,
+        state: "failed",
+        state_reason: "The index build ran out of disk",
+      }),
+    );
+    await taskPage.confirmCancel(dialog).click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(taskPage.cancelReason(dialog)).toHaveValue(reason);
+    await taskPage.expectState("Failed");
   });
 });

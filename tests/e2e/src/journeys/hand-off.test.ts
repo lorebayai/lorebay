@@ -13,6 +13,8 @@ import {
   type TaskRecord,
   type TaskResultRecord,
 } from "../flows";
+import { expectLinkNotice } from "../pages/notices";
+import { TaskPage } from "../pages/tasks";
 
 interface Results {
   readonly results: {
@@ -74,6 +76,17 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
           state: "done",
         }),
       );
+      const themes = "Dark mode: 14\nSearch: 11\n";
+      toolRecord(
+        await toolWrite(agent, "upload_file", {
+          task_id: task.task_id,
+          name: "themes.md",
+          description: "Survey answers by theme",
+          size: Buffer.byteLength(themes),
+          content: themes,
+          encoding: "utf-8",
+        }),
+      );
       expect(
         toolRecord<TaskRecord>(
           await toolWrite(agent, "update_task", {
@@ -97,6 +110,23 @@ test("core/spaces/tasks: Hand off my work as a result", async ({
       result_version: 1,
     });
   });
+
+  const taskPage = new TaskPage(session.page, org.web ?? discovery.bases.web);
+  if (!test.needs("surface.space_pages")) {
+    await test.step("the unreleased task page shows the link notice", async () => {
+      await taskPage.open(org.slug, space.slug, key);
+      await expectLinkNotice(session.page);
+    });
+  } else {
+    await test.step("the person reads the result and its file on the task's page", async () => {
+      await taskPage.open(org.slug, space.slug, key);
+      await taskPage.expectTitle("Summarize the survey");
+      await taskPage.expectState("Done");
+      await taskPage.expectText(result);
+      await taskPage.openFiles();
+      await taskPage.expectFile("themes.md", "Survey answers by theme");
+    });
+  }
 
   await test.step("the agent reads the result back", async () => {
     const read = toolRecord<Results>(

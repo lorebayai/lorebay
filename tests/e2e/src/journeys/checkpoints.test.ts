@@ -13,6 +13,8 @@ import {
   toolWrite,
   type TaskRecord,
 } from "../flows";
+import { expectLinkNotice } from "../pages/notices";
+import { TaskPage } from "../pages/tasks";
 
 interface Shown extends TaskRecord {
   readonly latest_checkpoint: {
@@ -126,5 +128,44 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
     expect(
       shown.files.map(({ file_name, agent_name }) => [file_name, agent_name]),
     ).toEqual([["progress.md", "Laptop agent"]]);
+  });
+
+  await test.step("the agent goes on past twenty checkpoints and finishes", async () => {
+    for (let number = 3; number <= 21; number += 1) {
+      toolRecord(
+        await toolWrite(laptop, "add_checkpoint", {
+          task_id,
+          headline: `Moved checkpoint ${String(number)}`,
+        }),
+      );
+    }
+    toolRecord(
+      await toolWrite(laptop, "update_task", {
+        task_id,
+        result: "Docs moved.",
+        state: "done",
+      }),
+    );
+  });
+
+  const task = new TaskPage(session.page, org.web ?? discovery.bases.web);
+  if (!test.needs("surface.space_pages")) {
+    await test.step("the unreleased task page shows the link notice", async () => {
+      await task.open(org.slug, space.slug, key);
+      await expectLinkNotice(session.page);
+    });
+    return;
+  }
+
+  await test.step("the person reads the task's history on its page", async () => {
+    await task.open(org.slug, space.slug, key);
+    await task.expectTitle("Migrate the docs");
+    await task.expectState("Done");
+    await task.expectCheckpointCount(21);
+    await task.openHistory();
+    await task.expectCurrentChapter("Moved checkpoint 20");
+    await expect(task.chapter("Moved checkpoint 21")).toHaveCount(0);
+    await task.nextChapter();
+    await task.expectCurrentChapter("Moved checkpoint 21");
   });
 });
