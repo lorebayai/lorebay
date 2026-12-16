@@ -21,10 +21,12 @@ pub(crate) enum ToolName {
     ClaimTask,
     CreateTask,
     GetAgentFileUrl,
+    GetFile,
     GetKnowledge,
     GetPersonRequest,
     GetSpace,
     GetTask,
+    ListFiles,
     ListKnowledge,
     ListMembers,
     ListPeople,
@@ -47,10 +49,12 @@ impl ToolName {
             Self::ClaimTask => "claim_task",
             Self::CreateTask => "create_task",
             Self::GetAgentFileUrl => "get_file_url",
+            Self::GetFile => "get_file",
             Self::GetKnowledge => "get_knowledge",
             Self::GetPersonRequest => "get_request",
             Self::GetSpace => "get_space",
             Self::GetTask => "get_task",
+            Self::ListFiles => "list_files",
             Self::ListKnowledge => "list_knowledge",
             Self::ListMembers => "list_members",
             Self::ListPeople => "list_people",
@@ -111,6 +115,8 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
             false,
         ),
         upload_agent_file(),
+        list_files(),
+        get_file(),
         get_agent_file_url(),
         knowledge::list_knowledge(),
         knowledge::get_knowledge(),
@@ -252,7 +258,33 @@ fn get_agent_file_url() -> (ToolName, Tool) {
     tool(
         ToolName::GetAgentFileUrl,
         "Get the authenticated download address of a completed file using file_id, the file's id. Everyone in the space can read its files. GET download with the MCP bearer token; file bytes never pass through this tool.",
-        json!({"file_id":{"type":"string", "description":"File ID from get_task or upload_file."}}),
+        json!({"file_id":{"type":"string", "description":"File ID from list_files, get_task or upload_file."}}),
+        &["file_id"],
+        true,
+    )
+}
+
+fn list_files() -> (ToolName, Tool) {
+    tool(
+        ToolName::ListFiles,
+        "List completed files in a space's library, grouped by task, or pass task_id to list one task's files (requested first) with role, version, size and scanned. Pass space_id from list_spaces, and follow next_cursor with cursor and the same arguments.",
+        paged(json!({
+            "space_id": space_id(),
+            "task_id": {"type":"string", "description":"Optional task ID from list_tasks or get_task to list one task's files."}
+        })),
+        &["space_id"],
+        true,
+    )
+}
+
+fn get_file() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetFile,
+        "Read a completed file by file_id and optional version v (defaults to the latest version). For text and PDF files, returns extracted text with hidden runs omitted, hidden_runs count and text_cut past 1 MB. For other kinds, returns description, kind, size and any image text rendition. Also returns download, the authenticated content address.",
+        json!({
+            "file_id": {"type":"string", "description":"File ID from list_files, get_task or upload_file."},
+            "v": {"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Version number to read; defaults to the latest version."}
+        }),
         &["file_id"],
         true,
     )

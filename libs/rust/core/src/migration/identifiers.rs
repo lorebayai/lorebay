@@ -24,6 +24,7 @@ pub(super) enum SpaceAgentFile {
     EndDetail,
     ExpiresAt,
     FileName,
+    HiddenRuns,
     Id,
     Multipart,
     Number,
@@ -38,6 +39,8 @@ pub(super) enum SpaceAgentFile {
     Table,
     TaskId,
     Text,
+    TextSize,
+    TextStorageKey,
 }
 
 #[derive(DeriveIden)]

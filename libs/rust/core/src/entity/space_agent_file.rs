@@ -28,6 +28,10 @@ pub struct Model {
     pub completed_at: Option<DateTimeWithTimeZone>,
     pub refused_at: Option<DateTimeWithTimeZone>,
     pub scanned: bool,
+    #[sea_orm(column_type = "Text", nullable, unique)]
+    pub text_storage_key: Option<String>,
+    pub text_size: Option<i64>,
+    pub hidden_runs: Option<i64>,
     pub declared_size: i64,
     pub received: i64,
     #[sea_orm(column_type = "JsonBinary", nullable)]

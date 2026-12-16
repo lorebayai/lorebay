@@ -8,6 +8,20 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- MCP `list_files` and `get_file` let agents list a space's library or one
+  task's files (requested first) and read completed text and PDF files up to
+  1 MB with hidden runs omitted and counted, or metadata and download addresses
+  for other kinds. Scanned text and PDF uploads store sealed `texts` objects
+  with their hidden-run counts and purge them on file, task or tenant deletion.
+- **Breaking (schema):** The files create migration adds `text_storage_key`,
+  `text_size` and `hidden_runs` to `space_agent_file`, requiring every
+  completed scanned row to hold its `texts` object. Recreate development
+  databases (which also drops earlier scanned rows that stored no extracted
+  text).
+- **Breaking (Library):** `SpaceFileSummary` adds `version: u64`. `lorebay-core`
+  adds `list_task_files`, `read_agent_file` and `AgentFileRead`, and
+  `lorebay-types` adds `character_hidden_runs`, `TextHiddenRun` and
+  `TextHiddenKind`.
 - `get_session_start` selects the session's space from `space` (`space_id` on
   MCP) or the agent's sole space, or asks which space when the agent works in
   multiple spaces without giving Rules or a map. Selected spaces, `create_space`

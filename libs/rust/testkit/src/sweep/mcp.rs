@@ -15,6 +15,7 @@ pub const TOOLS: &[&str] = &[
     "propose_knowledge",
     "create_space",
     "create_task",
+    "get_file",
     "get_file_url",
     "get_knowledge",
     "get_request",
@@ -22,6 +23,7 @@ pub const TOOLS: &[&str] = &[
     "get_space",
     "get_task",
     "join_space",
+    "list_files",
     "list_knowledge",
     "list_members",
     "list_people",
@@ -167,7 +169,8 @@ fn arguments(name: &str, target: &Target) -> Value {
         "create_task" => {
             json!({"space_id":target.space["id"], "parent":target.task["task_id"], "title":"foreign write"})
         }
-        "get_space" | "list_members" | "list_tasks" | "list_knowledge" | "list_requests" => {
+        "get_space" | "list_members" | "list_tasks" | "list_files" | "list_knowledge"
+        | "list_requests" => {
             json!({"space_id":target.space["id"]})
         }
         "update_task" => json!({"task_id":target.task["task_id"], "title":"foreign write"}),
@@ -175,7 +178,7 @@ fn arguments(name: &str, target: &Target) -> Value {
             json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
         }
         "get_knowledge" => json!({"entry_id":target.entry["id"]}),
-        "get_file_url" => json!({"file_id":target.file["id"]}),
+        "get_file" | "get_file_url" => json!({"file_id":target.file["id"]}),
         "propose_knowledge" => {
             json!({"rationale":"Improve the guide","task_id":target.task["task_id"], "action":"create",
             "path":"foreign.md", "summary":"foreign proposal", "content":"foreign proposal"})

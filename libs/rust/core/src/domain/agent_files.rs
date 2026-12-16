@@ -1,14 +1,14 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
-use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError, record_bytes};
+use lorebay_storage::{PurgeClass, Scope, ScopeKind, StorageError};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_file_stores::version_location;
+use super::agent_file_stores::schedule_deleted_file_purge;
 use super::agent_names::{agent_name, agent_names};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
@@ -216,15 +216,13 @@ pub async fn delete_agent_file(
         .await?
         .ok_or(AgentFileError::NotFound)?;
     let refs = agent_file_refs(&file);
-    if let Some(location) = version_location(&file.storage_key)? {
-        record_bytes(
-            write.transaction(),
-            &location,
-            PurgeClass::Hour,
-            SystemTime::now(),
-        )
-        .await?;
-    }
+    schedule_deleted_file_purge(
+        write.transaction(),
+        &file,
+        PurgeClass::Hour,
+        SystemTime::now(),
+    )
+    .await?;
     let fact_names = deleted_file_names(&file, &task);
     write.record_with_names(
         WriteOperation::DeleteAgentFile,

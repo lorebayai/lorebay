@@ -47,9 +47,9 @@ before operations. The runner owns locking, commit and rollback.
 `run_write` forwards ordered records. Handed transactions call `finish_write`
 with records and reservation, or empty records and `None` without Core changes.
 Reservations release on drop unless committed. File/task deletions leave durable
-bytes rows for storage jobs. Agent uploads scan raw UTF-8 and PDF text in memory
-before commit; refusals release reservations and bytes. Office and other kinds
-stay unscanned. Reads return `scanned`, keeping false for historical versions.
+bytes rows for storage jobs. Agent uploads scan UTF-8 and PDF text in memory,
+seal extracted text and hidden runs under the version scope, and purge both on
+delete/erase; `read_agent_file` returns stripped text (1 MB max) or metadata.
 
 Removal keeps historical names; rejoining resets `created_at` and clears `left`.
 Active usernames are unique per tenant. Rejoining with the same ID and name

@@ -88,8 +88,13 @@ fn agent_file() -> TableCreateStatement {
 }
 
 fn store_columns(table: &mut TableCreateStatement) {
+    let mut text_storage_key = text_null(SpaceAgentFile::TextStorageKey);
+    text_storage_key.unique_key();
     table
         .col(boolean(SpaceAgentFile::Scanned).default(false))
+        .col(text_storage_key)
+        .col(big_integer_null(SpaceAgentFile::TextSize))
+        .col(big_integer_null(SpaceAgentFile::HiddenRuns))
         .col(big_integer(SpaceAgentFile::DeclaredSize))
         .col(big_integer(SpaceAgentFile::Received).default(0))
         .col(json_binary_null(SpaceAgentFile::Multipart))
@@ -128,5 +133,41 @@ fn store_columns(table: &mut TableCreateStatement) {
         .check((
             "space_agent_file_declared_size_check",
             Expr::col(SpaceAgentFile::DeclaredSize).gte(0),
+        ));
+    text_checks(table);
+}
+
+fn text_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_agent_file_text_columns_check",
+            Expr::col(SpaceAgentFile::TextStorageKey)
+                .is_null()
+                .eq(Expr::col(SpaceAgentFile::TextSize).is_null())
+                .and(
+                    Expr::col(SpaceAgentFile::TextStorageKey)
+                        .is_null()
+                        .eq(Expr::col(SpaceAgentFile::HiddenRuns).is_null()),
+                ),
+        ))
+        .check((
+            "space_agent_file_text_state_check",
+            Expr::col(SpaceAgentFile::TextStorageKey)
+                .is_not_null()
+                .eq(Expr::col(SpaceAgentFile::CompletedAt)
+                    .is_not_null()
+                    .and(Expr::col(SpaceAgentFile::Scanned).eq(true))),
+        ))
+        .check((
+            "space_agent_file_text_size_check",
+            Expr::col(SpaceAgentFile::TextSize)
+                .is_null()
+                .or(Expr::col(SpaceAgentFile::TextSize).gte(0)),
+        ))
+        .check((
+            "space_agent_file_hidden_runs_check",
+            Expr::col(SpaceAgentFile::HiddenRuns)
+                .is_null()
+                .or(Expr::col(SpaceAgentFile::HiddenRuns).gte(0)),
         ));
 }

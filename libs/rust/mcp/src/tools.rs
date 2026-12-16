@@ -56,6 +56,8 @@ pub(super) async fn call(
         ),
         ToolName::AddCheckpoint => append(state, caller, &arguments).await,
         ToolName::UploadAgentFile => files::upload(state, streams, caller, &arguments).await,
+        ToolName::ListFiles => files::list(state, caller, &arguments).await,
+        ToolName::GetFile => files::read(state, streams, caller, &arguments).await,
         ToolName::GetAgentFileUrl => {
             value(get_agent_file_download(state, caller, &arguments.string("file_id")?).await?)
         }

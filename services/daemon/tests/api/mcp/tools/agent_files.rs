@@ -519,3 +519,399 @@ async fn assert_mcp_scan_refusals(server: &Server, agent: &Value) {
         assert!(error["detail"].as_str().unwrap().contains("line 4"));
     }
 }
+
+#[tokio::test]
+async fn call_list_files_pages_library_and_task_for_viewer_and_refuses_other_space() {
+    let (server, person, agent) = tasks::setup().await;
+    let (first, second, supporting, requested, second_file) =
+        setup_list_files_data(&server, &agent).await;
+    let bob = login(&server, "bob").await;
+    tasks::space_member(&server, &person, Method::POST, "viewer").await;
+    let viewer = authorize_for(&server, &bob, "Viewer reader").await;
+    assert_list_files_library(&server, &viewer, &first, &second, &second_file).await;
+    assert_list_files_task(&server, &viewer, &first, &requested, &supporting).await;
+    assert_list_files_refusals(&server, &person, &viewer).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn call_get_file_returns_text_or_metadata_and_enforces_versions_and_access() {
+    let (server, person, agent) = tasks::setup().await;
+    let (raw_md, text_file, image_file, bin_file, incomplete) =
+        upload_get_file_fixtures(&server, &agent).await;
+    let bob = login(&server, "bob").await;
+    tasks::space_member(&server, &person, Method::POST, "viewer").await;
+    let viewer = authorize_for(&server, &bob, "Viewer reader").await;
+    assert_get_file_versions(&server, &viewer, &text_file, raw_md).await;
+    assert_get_file_nontext(&server, &viewer, &image_file, &bin_file).await;
+    assert_get_file_refusals(&server, &person, &viewer, (&text_file, &incomplete)).await;
+    server.stop().await;
+}
+
+async fn setup_list_files_data(
+    server: &Server,
+    agent: &Value,
+) -> (Value, Value, Value, Value, Value) {
+    let first = tasks::create(server, agent, SPACE, "First task").await;
+    let supporting = upload_inline_text(
+        server,
+        agent,
+        &first,
+        (
+            "notes.txt",
+            "Supporting notes",
+            "supporting",
+            "Supporting body",
+        ),
+    )
+    .await;
+    let requested = upload_inline_text(
+        server,
+        agent,
+        &first,
+        ("summary.md", "Requested summary", "requested", "# Summary"),
+    )
+    .await;
+    register(server, agent, &first, 8).await;
+    let secret = "password=secret12";
+    let _ = call_error(
+        server,
+        agent,
+        "upload_file",
+        json!({
+            "task_id": first["task_id"],
+            "name": "secret.env",
+            "description": "Secret",
+            "content": secret,
+            "encoding": "utf-8",
+            "size": secret.len(),
+        }),
+    )
+    .await;
+    let second = tasks::create(server, agent, SPACE, "Second task").await;
+    let second_file = upload_inline_text(
+        server,
+        agent,
+        &second,
+        ("report.md", "Second report", "requested", "Report body"),
+    )
+    .await;
+    (first, second, supporting, requested, second_file)
+}
+
+async fn upload_inline_text(
+    server: &Server,
+    agent: &Value,
+    task: &Value,
+    (name, description, role, content): (&str, &str, &str, &str),
+) -> Value {
+    call(
+        server,
+        agent,
+        "upload_file",
+        json!({
+            "task_id": task["task_id"],
+            "name": name,
+            "description": description,
+            "role": role,
+            "content": content,
+            "encoding": "utf-8",
+            "size": content.len(),
+        }),
+    )
+    .await
+}
+
+async fn assert_list_files_library(
+    server: &Server,
+    viewer: &Value,
+    first: &Value,
+    second: &Value,
+    second_file: &Value,
+) {
+    let lib_page_1 = call(
+        server,
+        viewer,
+        "list_files",
+        json!({"space_id": server.space_id(), "limit": 1}),
+    )
+    .await;
+    assert_eq!(lib_page_1["items"].as_array().unwrap().len(), 1);
+    assert_eq!(lib_page_1["items"][0]["task"]["task_id"], second["task_id"]);
+    assert_eq!(lib_page_1["items"][0]["files"][0]["id"], second_file["id"]);
+    assert_eq!(lib_page_1["items"][0]["files"][0]["version"], 1);
+    let lib_page_2 = call(
+        server,
+        viewer,
+        "list_files",
+        json!({
+            "space_id": server.space_id(),
+            "limit": 1,
+            "cursor": lib_page_1["next_cursor"],
+        }),
+    )
+    .await;
+    assert_eq!(lib_page_2["items"].as_array().unwrap().len(), 1);
+    assert_eq!(lib_page_2["items"][0]["task"]["task_id"], first["task_id"]);
+    assert_eq!(lib_page_2["items"][0]["files"].as_array().unwrap().len(), 2);
+    assert_eq!(lib_page_2["next_cursor"], Value::Null);
+}
+
+async fn assert_list_files_task(
+    server: &Server,
+    viewer: &Value,
+    first: &Value,
+    requested: &Value,
+    supporting: &Value,
+) {
+    let task_page_1 = call(
+        server,
+        viewer,
+        "list_files",
+        json!({
+            "space_id": server.space_id(),
+            "task_id": first["task_id"],
+            "limit": 1,
+        }),
+    )
+    .await;
+    assert_eq!(task_page_1["items"].as_array().unwrap().len(), 1);
+    assert_eq!(task_page_1["items"][0]["id"], requested["id"]);
+    assert_eq!(task_page_1["items"][0]["role"], "requested");
+    assert_eq!(task_page_1["items"][0]["version"], 1);
+    assert_eq!(task_page_1["items"][0]["size"], 9);
+    assert_eq!(task_page_1["items"][0]["scanned"], true);
+    let task_page_2 = call(
+        server,
+        viewer,
+        "list_files",
+        json!({
+            "space_id": server.space_id(),
+            "task_id": first["task_id"],
+            "limit": 1,
+            "cursor": task_page_1["next_cursor"],
+        }),
+    )
+    .await;
+    assert_eq!(task_page_2["items"].as_array().unwrap().len(), 1);
+    assert_eq!(task_page_2["items"][0]["id"], supporting["id"]);
+    assert_eq!(task_page_2["items"][0]["role"], "supporting");
+    assert_eq!(task_page_2["next_cursor"], Value::Null);
+}
+
+async fn create_other_space_task(server: &Server, person: &Value) -> (Value, Value, Value) {
+    let other_space = create_space(server, person, "Other").await;
+    let other_agent = authorize_for(server, person, "Other agent").await;
+    let other_task = call(
+        server,
+        &other_agent,
+        "create_task",
+        json!({"space_id": other_space["id"], "title": "Other task"}),
+    )
+    .await;
+    (other_space, other_agent, other_task)
+}
+
+async fn assert_list_files_refusals(server: &Server, person: &Value, viewer: &Value) {
+    let (other_space, _, other_task) = create_other_space_task(server, person).await;
+    let other_space_id = other_space["id"].as_str().unwrap();
+    for args in [
+        json!({"space_id": other_space_id}),
+        json!({"space_id": server.space_id(), "task_id": other_task["task_id"]}),
+        json!({"space_id": SPACE}),
+        json!({"space_id": server.space_id(), "task_id": task_key(1)}),
+        json!({"space_id": server.space_id(), "task_id": "unknown"}),
+    ] {
+        assert_eq!(
+            call_error(server, viewer, "list_files", args).await["code"],
+            "not_found.generic"
+        );
+    }
+    let bad_cursor = call_error(
+        server,
+        viewer,
+        "list_files",
+        json!({"space_id": server.space_id(), "cursor": "bad-cursor"}),
+    )
+    .await;
+    assert_eq!(bad_cursor["code"], "validation.failed");
+    assert_eq!(bad_cursor["errors"][0]["field"], "cursor");
+    assert_eq!(
+        call_error(
+            server,
+            viewer,
+            "list_files",
+            json!({"space_id": server.space_id(), "limit": 0}),
+        )
+        .await["code"],
+        "validation.failed"
+    );
+}
+
+async fn upload_get_file_fixtures(
+    server: &Server,
+    agent: &Value,
+) -> (&'static str, Value, Value, Value, Value) {
+    let task = tasks::create(server, agent, SPACE, "Read files").await;
+    let raw_md = "Lead <!--secret-->\u{200B}mid\u{202E}end";
+    let text_file = upload_inline_text(
+        server,
+        agent,
+        &task,
+        ("notes.md", "Markdown with hidden runs", "requested", raw_md),
+    )
+    .await;
+    let png_bytes = vec![137_u8, 80, 78, 71, 13, 10, 26, 10];
+    let image_file = call(
+        server,
+        agent,
+        "upload_file",
+        json!({
+            "task_id": task["task_id"],
+            "name": "chart.png",
+            "description": "Quarterly revenue chart",
+            "text": "Q1 1.2M, Q2 1.5M",
+            "content": BASE64_STANDARD.encode(&png_bytes),
+            "encoding": "base64",
+            "size": png_bytes.len(),
+        }),
+    )
+    .await;
+    let bin_bytes = vec![0_u8, 1, 2, 3];
+    let bin_file = call(
+        server,
+        agent,
+        "upload_file",
+        json!({
+            "task_id": task["task_id"],
+            "name": "data.bin",
+            "description": "Raw binary data",
+            "content": BASE64_STANDARD.encode(&bin_bytes),
+            "encoding": "base64",
+            "size": bin_bytes.len(),
+        }),
+    )
+    .await;
+    let incomplete = register(server, agent, &task, 4).await;
+    (raw_md, text_file, image_file, bin_file, incomplete)
+}
+
+async fn assert_get_file_versions(
+    server: &Server,
+    viewer: &Value,
+    text_file: &Value,
+    raw_md: &str,
+) {
+    for version in [NEWEST_VERSION, "2025-03-26", "2025-06-18", "2025-11-25"] {
+        if version != NEWEST_VERSION {
+            initialize(server, viewer, version).await;
+        }
+        let read_md = call_version(
+            server,
+            viewer,
+            "get_file",
+            json!({"file_id": text_file["id"]}),
+            version,
+        )
+        .await;
+        assert_eq!(read_md["text"], "Lead midend");
+        assert_eq!(read_md["hidden_runs"], 3);
+        assert!(read_md.get("text_cut").is_none());
+        assert_eq!(read_md["version"], 1);
+        assert_eq!(read_md["kind"], "markdown");
+        assert_eq!(read_md["scanned"], true);
+        let download_response = server
+            .client
+            .get(read_md["download"].as_str().unwrap())
+            .bearer_auth(viewer["access_token"].as_str().unwrap())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(download_response.status(), StatusCode::OK);
+        assert_eq!(download_response.bytes().await.unwrap(), raw_md);
+    }
+    let read_md_v1 = call(
+        server,
+        viewer,
+        "get_file",
+        json!({"file_id": text_file["id"], "v": 1}),
+    )
+    .await;
+    assert_eq!(read_md_v1["text"], "Lead midend");
+}
+
+async fn assert_get_file_nontext(
+    server: &Server,
+    viewer: &Value,
+    image_file: &Value,
+    bin_file: &Value,
+) {
+    let read_img = call(
+        server,
+        viewer,
+        "get_file",
+        json!({"file_id": image_file["id"]}),
+    )
+    .await;
+    assert_eq!(read_img["text"], "Q1 1.2M, Q2 1.5M");
+    assert_eq!(read_img["summary"], "Quarterly revenue chart");
+    assert_eq!(read_img["kind"], "image");
+    assert_eq!(read_img["size"], 8);
+    assert_eq!(read_img["scanned"], false);
+    assert!(read_img.get("hidden_runs").is_none());
+    assert!(read_img.get("text_cut").is_none());
+    assert!(read_img["download"].as_str().unwrap().ends_with("/content"));
+    let read_bin = call(
+        server,
+        viewer,
+        "get_file",
+        json!({"file_id": bin_file["id"]}),
+    )
+    .await;
+    assert_eq!(read_bin["text"], Value::Null);
+    assert_eq!(read_bin["summary"], "Raw binary data");
+    assert_eq!(read_bin["kind"], "other");
+    assert_eq!(read_bin["scanned"], false);
+    assert!(read_bin.get("hidden_runs").is_none());
+    assert!(read_bin.get("text_cut").is_none());
+}
+
+async fn assert_get_file_refusals(
+    server: &Server,
+    person: &Value,
+    viewer: &Value,
+    (text_file, incomplete): (&Value, &Value),
+) {
+    let (_, other_agent, other_task) = create_other_space_task(server, person).await;
+    let other_file = upload_inline_text(
+        server,
+        &other_agent,
+        &other_task,
+        ("secret.txt", "Private", "requested", "private"),
+    )
+    .await;
+    for args in [
+        json!({"file_id": text_file["id"], "v": 2}),
+        json!({"file_id": other_file["id"]}),
+        json!({"file_id": incomplete["id"]}),
+        json!({"file_id": file_key(1)}),
+        json!({"file_id": "unknown"}),
+    ] {
+        assert_eq!(
+            call_error(server, viewer, "get_file", args).await["code"],
+            "not_found.generic"
+        );
+    }
+    for args in [
+        json!({"file_id": text_file["id"], "v": 0}),
+        json!({"file_id": text_file["id"], "v": -1}),
+        json!({"file_id": text_file["id"], "v": "1"}),
+        json!({"file_id": text_file["id"], "v": null}),
+        json!({}),
+        json!({"file_id": text_file["id"], "extra": true}),
+    ] {
+        let error = call_error(server, viewer, "get_file", args).await;
+        assert_eq!(error["code"], "validation.failed");
+        assert!(!error["errors"].as_array().unwrap().is_empty());
+    }
+}

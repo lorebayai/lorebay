@@ -1,11 +1,29 @@
 use std::ops::{Range, RangeInclusive};
 
+use serde::{Deserialize, Serialize};
+use typed_builder::TypedBuilder;
 use unicode_general_category::{GeneralCategory, get_general_category};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HiddenTextKind {
     BidiControl,
     ZeroWidth,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextHiddenKind {
+    BidiControl,
+    HtmlComment,
+    ZeroWidth,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TextHiddenRun {
+    pub start: u64,
+    pub end: u64,
+    pub kind: TextHiddenKind,
 }
 
 /// UTF-8 byte ranges of hidden characters; direction marks and joiners within words or emoji stay intact.
@@ -47,16 +65,75 @@ pub fn html_comment_length(body: &str) -> usize {
         .unwrap_or(body.len())
 }
 
+/// The bidi controls, zero-width characters and HTML comments in `text`, as runs sorted by start, then end.
+pub fn character_hidden_runs(text: &str) -> Vec<TextHiddenRun> {
+    let mut runs = class_runs(text);
+    runs.extend(comment_runs(text));
+    runs.sort_by_key(|run| (run.start, run.end));
+    runs
+}
+
 // An HTML parser ends a comment at a `>` or `->` right after its `<!--`.
 const COMMENT_ABRUPT_CLOSES: [&str; 2] = [">", "->"];
 const COMMENT_CLOSE_END: char = '>';
 const COMMENT_CLOSES: [&str; 2] = ["-->", "--!>"];
+const COMMENT_OPEN: &str = "<!--";
 const EMOJI: [RangeInclusive<char>; 3] = [
     '\u{1F000}'..='\u{1FAFF}',
     '\u{2600}'..='\u{27BF}',
     '\u{FE0F}'..='\u{FE0F}',
 ];
 const HIDDEN_CHAR_BYTES: usize = 3;
+
+fn byte_offset(length: usize) -> u64 {
+    u64::try_from(length).unwrap_or(u64::MAX)
+}
+
+fn class_runs(text: &str) -> Vec<TextHiddenRun> {
+    let mut runs = Vec::new();
+    for (range, kind) in hidden_chars(text) {
+        let kind = match kind {
+            HiddenTextKind::BidiControl => TextHiddenKind::BidiControl,
+            HiddenTextKind::ZeroWidth => TextHiddenKind::ZeroWidth,
+        };
+        push_merged(
+            &mut runs,
+            byte_offset(range.start),
+            byte_offset(range.end),
+            kind,
+        );
+    }
+    runs
+}
+
+fn comment_runs(text: &str) -> Vec<TextHiddenRun> {
+    let mut runs = Vec::new();
+    let mut from = 0;
+    while let Some(open) = text.get(from..).and_then(|rest| rest.find(COMMENT_OPEN)) {
+        let start = from + open;
+        let body_start = start + COMMENT_OPEN.len();
+        let end = body_start + html_comment_length(text.get(body_start..).unwrap_or_default());
+        push_merged(
+            &mut runs,
+            byte_offset(start),
+            byte_offset(end),
+            TextHiddenKind::HtmlComment,
+        );
+        from = end;
+    }
+    runs
+}
+
+fn push_merged(runs: &mut Vec<TextHiddenRun>, start: u64, end: u64, kind: TextHiddenKind) {
+    if let Some(last) = runs.last_mut()
+        && last.kind == kind
+        && last.end == start
+    {
+        last.end = end;
+        return;
+    }
+    runs.push(TextHiddenRun { start, end, kind });
+}
 
 fn joins(text: &str, start: usize) -> bool {
     let before = &text[..start];

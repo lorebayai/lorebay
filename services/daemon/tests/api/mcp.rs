@@ -573,6 +573,8 @@ async fn assert_tools(version: &str, response: Response) {
         ("add_checkpoint", false),
         ("claim_task", false),
         ("upload_file", false),
+        ("list_files", true),
+        ("get_file", true),
         ("get_file_url", true),
         ("list_knowledge", true),
         ("get_knowledge", true),
@@ -684,6 +686,7 @@ fn assert_paged_tool(tool: &Value, name: &str) {
             | "list_people"
             | "list_spaces"
             | "list_tasks"
+            | "list_files"
             | "list_knowledge"
             | "list_requests"
             | "get_task"

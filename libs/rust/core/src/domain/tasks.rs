@@ -5,7 +5,7 @@ use std::iter::empty;
 use std::slice::from_ref;
 
 use lorebay_http::ApiTime;
-use lorebay_storage::{PurgeClass, record_bytes, take_bytes};
+use lorebay_storage::PurgeClass;
 use lorebay_types::{CursorBinding, Secret, SortKey, sha256_hex};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::ser::SerializeMap;
@@ -644,22 +644,14 @@ pub async fn delete_task(
             &caller.tenant_id,
             vec![agent_file_refs(&file)],
         );
-        if let Some(location) = super::agent_file_stores::version_location(&file.storage_key)
-            .map_err(anyhow::Error::from)?
-        {
-            // Storage retention APIs take one location at a time; no bulk form exists.
-            take_bytes(write.transaction(), &location)
-                .await
-                .map_err(anyhow::Error::from)?;
-            record_bytes(
-                write.transaction(),
-                &location,
-                PurgeClass::Hour,
-                SystemTime::now(),
-            )
-            .await
-            .map_err(anyhow::Error::from)?;
-        }
+        super::agent_file_stores::schedule_deleted_file_purge(
+            write.transaction(),
+            &file,
+            PurgeClass::Hour,
+            SystemTime::now(),
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
     }
     Ok(())
 }
