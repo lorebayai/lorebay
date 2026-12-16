@@ -265,7 +265,9 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
       }),
     );
     await taskPage.confirmCancel(dialog).click();
-    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Operation is not allowed while the task is failed",
+    );
     await expect(taskPage.cancelReason(dialog)).toHaveValue(reason);
     await taskPage.expectState("Failed");
   });

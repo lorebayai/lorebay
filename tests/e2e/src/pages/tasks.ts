@@ -42,7 +42,7 @@ export class TaskPage {
     ).toBeVisible();
   }
 
-  chapters(): Locator {
+  private chapters(): Locator {
     return this.page.getByRole("group", { name: "Chapters", exact: true });
   }
 
@@ -51,6 +51,14 @@ export class TaskPage {
       name: headline,
       exact: true,
     });
+  }
+
+  /** Expects the page to lead with the checkpoint's headline and the agent who recorded it. */
+  async expectLatestCheckpoint(agent: string, headline: string): Promise<void> {
+    await expect(
+      this.page.getByText(`${agent} says`, { exact: true }),
+    ).toBeVisible();
+    await expect(this.page.getByText(headline, { exact: true })).toBeVisible();
   }
 
   async expectCurrentChapter(headline: string): Promise<void> {
@@ -96,7 +104,7 @@ export class TaskPage {
     return dialog;
   }
 
-  cancelDialog(): Locator {
+  private cancelDialog(): Locator {
     return this.page.getByRole("alertdialog").or(this.page.getByRole("dialog"));
   }
 
