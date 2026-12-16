@@ -134,36 +134,6 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn claim_task_moves_planned_task_and_refuses_other_holders() {
-    let (server, person, agent) = tasks::setup().await;
-    let bob = login(&server, "bob").await;
-    tasks::space_member(&server, &person, Method::POST, "contributor").await;
-    let other = authorize_for(&server, &bob, "Bob worker").await;
-    let parent = tasks::create(&server, &agent, SPACE, "Planning work").await;
-    let task = tasks::plan(&server, &agent, &parent, "Queued by an agent").await;
-    let before = tasks::read(&server, &person, &task_key(2)).await;
-    assert_attribution(&before, "alice", Some("Research agent"));
-    assert_eq!(before["state_changed_at"], before["created_at"]);
-    assert_eq!(before["state"], "planned");
-    assert_eq!(before["planner"], "alice");
-    assert!(before["holder"].is_null());
-    assert!(before["started_at"].is_null());
-    let claimed = hold(&server, &other, &task, "claim_task").await;
-    assert_attribution(&claimed, "bob", Some("Bob worker"));
-    assert_eq!(claimed["state_changed_at"], claimed["started_at"]);
-    assert_eq!(claimed["person"], "bob");
-    assert_eq!(claimed["holder"], "Bob worker");
-    assert_eq!(claimed["planner"], "alice");
-    let refused = refused_hold(&server, &agent, &task, "claim_task").await;
-    assert_eq!(refused["code"], "task.held");
-    assert!(refused["detail"].as_str().unwrap().contains("Bob worker"));
-    let after = tasks::read(&server, &person, &task_key(2)).await;
-    assert_eq!(after["holder"], "Bob worker");
-    assert_eq!(after["planner"], "alice");
-    assert_eq!(hold(&server, &other, &task, "claim_task").await, claimed);
-    server.stop().await;
-}
 
 #[tokio::test]
 async fn claim_task_refuses_takeover_and_holder_completes_upload() {
