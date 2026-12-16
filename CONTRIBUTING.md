@@ -114,7 +114,8 @@ root is `$HOME/.cache/lorebay/entity-tools-postgres`; its build directory is
   template lays out the body.
 - A pull request lands once CI passes, a maintainer approves it, and every
   review comment is answered. Codex reviews it automatically.
-- Pull requests are squash-merged.
+- Pull requests are squash-merged through a merge queue, which runs CI again on
+  the latest `main`.
 
 ## License
 

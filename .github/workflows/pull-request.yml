@@ -3,6 +3,7 @@ name: Pull Request
 on:
   pull_request:
     branches: [main]
+  merge_group:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -15,6 +16,9 @@ env:
   # Backtraces keep file and line; rust-cache hashes CARGO* variables, so every workflow sharing its key sets the same values.
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # A merge group has no base branch, so moon compares it with its parent commit: main, or the queue entry ahead.
+  # On a pull request this is empty, which moon ignores to find the base itself.
+  MOON_BASE: ${{ github.event.merge_group.base_sha }}
 
 jobs:
   deny:
@@ -32,6 +36,8 @@ jobs:
         env:
           # moon refuses runInCI: false tasks while CI is set.
           CI: ""
+          # This checkout has no history, and moon fails on a base commit it can't find.
+          MOON_BASE: ""
         run: moon run services/daemon:deny apps/cli:deny
       - name: Check Ring Ban
         run: bash ci/check-ring-ban.sh

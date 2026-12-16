@@ -45,7 +45,7 @@ Install the skill and connect each person's agent as
 To change Lorebay, set up the tools as
 [CONTRIBUTING.md](CONTRIBUTING.md#set-up-the-tools) describes.
 
-Every pull request must pass these jobs:
+Every pull request must pass these jobs, then pass them again in the merge queue:
 
 - `format` `:format`; `typecheck` `:typecheck`; `build` `:build`, plus the action lockfile check; `unit` `:test`.
 - `lint`: passes when `lint-crates` (`:lint :check :plugin` outside the root

@@ -64,9 +64,10 @@ cleanup. Applies to every change in the repo. Issues follow
 - Before pushing, run only the fast checks for what the change touches:
   format, lint (Clippy with `-D warnings`), type checks, and tests the change
   adds or edits, run by name.
-- On each pull request push, CI runs `format`, `lint`, `typecheck`, `build`,
-  `unit`, `deny`, and integration suites on SQLite and Postgres. Run those
-  full checks locally only when changing the check or reproducing a CI failure.
+- On each pull request push and queued merge, CI runs `format`, `lint`,
+  `typecheck`, `build`, `unit`, `deny`, and integration suites on SQLite and
+  Postgres. Run those full checks locally only when changing the check or
+  reproducing a CI failure.
 - Nightly runs E2E journeys and the Storybook sweep. Deployment images build
   and smoke in the manual `image-smoke.yml` workflow and releases.
 - For changes covered only by nightly or manual workflows (Storybook stories,
@@ -120,8 +121,10 @@ A PR lands when:
 gh pr merge <N> --squash --body 'See the PR for scope and validation.'
 ```
 
-- Leave out `--delete-branch` while a worktree uses the branch; cleanup
-  deletes it.
+- This queues the PR: CI tests it on the latest `main` and the PRs ahead of
+  it, then GitHub merges it. Rebase only to resolve a conflict. Fix a PR that
+  fails in the queue, then queue it again.
+- Leave out `--delete-branch`, which the queue refuses.
 - `--admin` needs the user's grant for that PR. A grant never carries over
   to another PR.
 
