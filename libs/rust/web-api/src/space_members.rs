@@ -4,14 +4,15 @@ use axum::routing::{get, patch};
 use axum::{Json, Router};
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{
-    SpaceMember, SpaceMemberKind, SpaceRole, add_space_member_in, change_space_member_role_in,
-    check_space_member_add_role, list_space_members_by_kind, read_space_member,
-    remove_space_member_in, resolve_tenant_person_id,
+    SpaceMember, SpaceMemberAgent, SpaceMemberAgentState, SpaceMemberCounts, SpaceMemberFilters,
+    SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind, SpaceRole, TaskKeyword,
+    add_space_member_in, change_space_member_role_in, check_space_member_add_role,
+    list_space_members, read_space_member, remove_space_member_in, resolve_tenant_person_id,
 };
 use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteResult;
+use lorebay_http::{ApiTime, PageQuery};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
-use lorebay_http::{Page, PageQuery};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -23,7 +24,9 @@ use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space, resolve_write_space_with_role};
 use crate::pagination::page_options;
 use crate::problems::ApiProblem;
-use crate::spaces::SpacePath;
+use crate::problems::text_problem;
+use crate::spaces::{SpacePath, SpaceRoleCountsResponse};
+use crate::times::{api_time, optional_time};
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
@@ -53,6 +56,10 @@ pub(crate) struct MemberPath {
 pub(crate) struct ListMembersQuery {
     /// The membership kind, `person` or `agent`.
     kind: Option<String>,
+    role: Option<String>,
+    q: Option<String>,
+    #[param(value_type = Option<bool>)]
+    former: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -69,6 +76,72 @@ pub(crate) struct SpaceMemberResponse {
     agent_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SpaceMembersResponse {
+    items: Vec<SpaceMemberGroupResponse>,
+    counts: SpaceMemberCountsResponse,
+    next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct SpaceMemberCountsResponse {
+    people: u64,
+    agents: u64,
+    by_role: SpaceRoleCountsResponse,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct SpaceMemberPersonResponse {
+    id: String,
+    username: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct SpaceMemberAgentIdentityResponse {
+    id: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct SpaceMemberFormerResponse {
+    joined_at: ApiTime,
+    left_at: ApiTime,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct SpaceMemberGroupResponse {
+    kind: &'static str,
+    person: SpaceMemberPersonResponse,
+    role: &'static str,
+    joined_at: ApiTime,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    former: Option<SpaceMemberFormerResponse>,
+    agents: Vec<SpaceMemberAgentResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct SpaceMemberAgentResponse {
+    kind: &'static str,
+    agent: SpaceMemberAgentIdentityResponse,
+    role: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    state: Option<&'static str>,
+    joined_at: Option<ApiTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    former: Option<SpaceMemberFormerResponse>,
 }
 
 impl From<SpaceMember> for SpaceMemberResponse {
@@ -99,7 +172,7 @@ impl From<SpaceMember> for SpaceMemberResponse {
         ListMembersQuery,
     ),
     responses(
-        (status = 200, body = Page<SpaceMemberResponse>),
+        (status = 200, body = SpaceMembersResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -119,7 +192,7 @@ pub(crate) async fn list<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
     page: PageQuery,
     ApiQuery(query): ApiQuery<ListMembersQuery>,
-) -> Result<Json<Page<SpaceMemberResponse>>, ApiProblem> {
+) -> Result<Json<SpaceMembersResponse>, ApiProblem> {
     let kind = match query.kind.as_deref() {
         Some("person") => Some(SpaceMemberKind::Person),
         Some("agent") => Some(SpaceMemberKind::Agent),
@@ -132,25 +205,100 @@ pub(crate) async fn list<S: WebApiState>(
         }
         None => None,
     };
-    let page = list_space_members_by_kind(
+    let former = match query.former.as_deref() {
+        None | Some("false") => false,
+        Some("true") => true,
+        Some(_) => {
+            return Err(ApiProblem::invalid(
+                "former",
+                "invalid",
+                "Send `true` or `false`.",
+            ));
+        }
+    };
+    let filters = SpaceMemberFilters {
+        kind,
+        former,
+        role: query.role.as_deref().map(parse_role).transpose()?,
+        q: query
+            .q
+            .map(TaskKeyword::try_from)
+            .transpose()
+            .map_err(|error| text_problem("q", error))?,
+    };
+    let page = list_space_members(
         state.library(),
         &caller,
         &path.space,
         page_options(&page),
-        kind,
+        filters,
     )
     .await?;
-    Ok(Json(
-        Page::builder()
-            .items(
-                page.items
-                    .into_iter()
-                    .map(SpaceMemberResponse::from)
-                    .collect::<Vec<_>>(),
-            )
-            .next_cursor(page.next_cursor)
+    Ok(Json(SpaceMembersResponse {
+        items: page
+            .items
+            .into_iter()
+            .map(group_response)
+            .collect::<Result<Vec<_>, _>>()?,
+        counts: counts_response(page.counts),
+        next_cursor: page.next_cursor,
+    }))
+}
+
+fn counts_response(counts: SpaceMemberCounts) -> SpaceMemberCountsResponse {
+    SpaceMemberCountsResponse {
+        people: counts.people,
+        agents: counts.agents,
+        by_role: SpaceRoleCountsResponse::builder()
+            .owner(counts.by_role.owner)
+            .admin(counts.by_role.admin)
+            .contributor(counts.by_role.contributor)
+            .viewer(counts.by_role.viewer)
             .build(),
-    ))
+    }
+}
+
+fn group_response(group: SpaceMemberGroup) -> Result<SpaceMemberGroupResponse, ApiProblem> {
+    Ok(SpaceMemberGroupResponse {
+        kind: group.kind,
+        person: SpaceMemberPersonResponse {
+            id: group.person.id,
+            username: group.person.username,
+            name: group.person.name,
+        },
+        role: group.role.as_str(),
+        joined_at: api_time(group.joined_at)?,
+        former: group.former.map(former_response).transpose()?,
+        agents: group
+            .agents
+            .into_iter()
+            .map(agent_response)
+            .collect::<Result<Vec<_>, _>>()?,
+    })
+}
+
+fn agent_response(agent: SpaceMemberAgent) -> Result<SpaceMemberAgentResponse, ApiProblem> {
+    Ok(SpaceMemberAgentResponse {
+        kind: agent.kind,
+        agent: SpaceMemberAgentIdentityResponse {
+            id: agent.agent.id,
+            name: agent.agent.name,
+        },
+        role: agent.role.as_str(),
+        joined_at: optional_time(agent.joined_at)?,
+        state: agent.state.map(|state| match state {
+            SpaceMemberAgentState::Active => "active",
+            SpaceMemberAgentState::Pending => "pending",
+        }),
+        former: agent.former.map(former_response).transpose()?,
+    })
+}
+
+fn former_response(former: SpaceMemberFormer) -> Result<SpaceMemberFormerResponse, ApiProblem> {
+    Ok(SpaceMemberFormerResponse {
+        joined_at: api_time(former.joined_at)?,
+        left_at: api_time(former.left_at)?,
+    })
 }
 
 #[utoipa::path(

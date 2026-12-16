@@ -213,21 +213,52 @@ async fn create_space_refuses_taken_slug_when_creates_race_in_tenant() {
 )]
 async fn assert_agent_roster(fixture: &Fixture) {
     let named = fixture.agent.agent.as_ref().unwrap();
-    let roster = lorebay_core::list_space_members(&fixture.state, &fixture.person, SPACE, page())
-        .await
-        .unwrap();
+    let roster = lorebay_core::list_space_members(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        page(),
+        lorebay_core::SpaceMemberFilters::default(),
+    )
+    .await
+    .unwrap();
     let agent = roster
         .items
         .iter()
-        .find(|row| row.agent_id.as_deref() == Some(&named.id))
+        .flat_map(|row| &row.agents)
+        .find(|row| row.agent.id == named.id)
         .unwrap();
-    assert_eq!(agent.agent_name.as_deref(), Some(named.name.as_str()));
-    assert_eq!(agent.username, "alice");
+    assert_eq!(agent.agent.name, named.name);
+    assert_eq!(roster.items[0].person.username, "alice");
     assert_eq!(agent.role, SpaceRole::Contributor);
     let renamed = lorebay_core::AgentIdentity {
         id: named.id.clone(),
         name: "Renamed agent".into(),
     };
+    rename_roster_agent(fixture, renamed).await.unwrap();
+    let roster = lorebay_core::list_space_members(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        page(),
+        lorebay_core::SpaceMemberFilters::default(),
+    )
+    .await
+    .unwrap();
+    let agent = roster
+        .items
+        .iter()
+        .flat_map(|row| &row.agents)
+        .find(|row| row.agent.id == named.id)
+        .unwrap();
+    assert_eq!(agent.agent.name, "Renamed agent");
+    assert_eq!(agent.role, SpaceRole::Contributor);
+}
+
+async fn rename_roster_agent(
+    fixture: &Fixture,
+    renamed: lorebay_core::AgentIdentity,
+) -> anyhow::Result<()> {
     fixture
         .state
         .run_write(async |write| {
@@ -255,18 +286,8 @@ async fn assert_agent_roster(fixture: &Fixture) {
             .await?;
             Ok::<_, anyhow::Error>(())
         })
-        .await
-        .unwrap();
-    let roster = lorebay_core::list_space_members(&fixture.state, &fixture.person, SPACE, page())
-        .await
-        .unwrap();
-    let agent = roster
-        .items
-        .iter()
-        .find(|row| row.agent_id.as_deref() == Some(&named.id))
-        .unwrap();
-    assert_eq!(agent.agent_name.as_deref(), Some("Renamed agent"));
-    assert_eq!(agent.role, SpaceRole::Contributor);
+        .await?;
+    Ok(())
 }
 
 #[test]

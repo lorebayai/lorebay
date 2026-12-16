@@ -26,8 +26,9 @@ pub(super) async fn run(command: MemberCommand, store: &Store) -> Result<Outcome
                 Listing::builder()
                     .path(space.path(&[SPACE_MEMBERS])?)
                     .command(format!("member list --space {}", space.argument()))
-                    .columns(COLUMNS.to_vec())
-                    .fields(FIELDS.to_vec())
+                    .columns(vec!["Name", "Username", "Role", "Agents"])
+                    .fields(vec!["name", "username", "role", "agents"])
+                    .display_field(member_field as fn(&Value, &str) -> String)
                     .build(),
             )
             .await
@@ -98,4 +99,31 @@ fn space_member_output(body: Value) -> Outcome {
             .rows(vec![row])
             .build(),
     )
+}
+
+fn member_field(item: &Value, field: &str) -> String {
+    match field {
+        "name" | "username" => item["person"][field]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        "agents" => item["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|agent| {
+                let state = if agent.get("former").is_some() {
+                    "former"
+                } else {
+                    agent["state"].as_str().unwrap_or_default()
+                };
+                format!(
+                    "{} ({state})",
+                    agent["agent"]["name"].as_str().unwrap_or_default()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => item[field].as_str().unwrap_or_default().to_owned(),
+    }
 }

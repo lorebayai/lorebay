@@ -90,10 +90,51 @@ pub async fn assert_target_role(server: &Server, tokens: &Value, username: &str,
         .as_array()
         .unwrap()
         .iter()
-        .find(|row| row["username"] == username && row["type"] == "human")
+        .find(|row| row["person"]["username"] == username)
         .unwrap();
-    assert_eq!(
+    assert_eq!(person["kind"], "person");
+    assert_eq!(person["person"]["name"], username);
+    assert_eq!(person["role"], role);
+}
+
+pub async fn pending_agent(server: &Server, person: &Value, name: &str) -> Value {
+    use super::super::helpers::{
+        REDIRECT_URI, exchange_client_with, list_page, namespace_space_path,
+    };
+    let response = request(
+        server,
         person,
-        &json!({"username":username, "name":username, "type":"human", "role":role})
-    );
+        Method::PATCH,
+        &namespace_space_path("team"),
+        json!({"agent_ok":true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let client = server.register_client(name).await;
+    let tokens = exchange_client_with(server, &client, person, REDIRECT_URI, Some(false)).await;
+    let prompt = list_page(
+        server,
+        person,
+        &format!("{}/join-prompt?tool=other", namespace_space_path("team")),
+        &[],
+    )
+    .await;
+    let response = request(
+        server,
+        &tokens,
+        Method::POST,
+        &format!("{}/join", namespace_space_path("team")),
+        json!({"name":name,"code":prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    tokens
+}
+
+pub async fn assert_only_owner(server: &Server, owner: &Value, path: &str) {
+    let rows = list(server, owner, path).await;
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["person"]["username"], "alice");
+    assert_eq!(rows[0]["role"], "owner");
+    assert_eq!(rows[0]["agents"], json!([]));
 }

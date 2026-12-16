@@ -221,14 +221,16 @@ async fn departure_snapshot(
     request: &str,
 ) -> serde_json::Value {
     use lorebay_core::{list_space_members, read_person_request_by_id};
-    let members = list_space_members(&fixture.state, &fixture.person, SPACE, page())
-        .await
-        .unwrap();
-    let roster = members
-        .items
-        .into_iter()
-        .map(|member| (member.username, member.role.as_str(), member.agent_id))
-        .collect::<Vec<_>>();
+    let members = list_space_members(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        page(),
+        lorebay_core::SpaceMemberFilters::default(),
+    )
+    .await
+    .unwrap();
+    let roster = members.items;
     serde_json::json!({
         "task": fixture.read(task).await.task,
         "request": read_person_request_by_id(&fixture.state, &fixture.person, request).await.unwrap(),

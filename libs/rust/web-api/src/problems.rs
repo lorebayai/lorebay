@@ -285,6 +285,7 @@ impl From<SpaceMemberError> for ApiProblem {
             SpaceMemberError::Access(error) => error.into(),
             SpaceMemberError::Caller(error) => error.into(),
             SpaceMemberError::InvalidCursor => invalid_cursor().into(),
+            SpaceMemberError::InvalidPageSize(_) => invalid_limit().into(),
             SpaceMemberError::LastOwner => Self::new(SPACE_LAST_OWNER, error.to_string()),
             SpaceMemberError::NotFound => Self::not_found(),
             SpaceMemberError::UserNotFound => Self::new(MEMBER_NOT_IN_TENANT, error.to_string()),

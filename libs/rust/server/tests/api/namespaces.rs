@@ -1142,7 +1142,9 @@ fn schema_requires(document: &Value, schema: &Value, field: &str) -> bool {
 
 fn assert_write_outcome_openapi(document: &Value) {
     let schemas = &document["components"]["schemas"];
-    let member = &schemas["Page_SpaceMemberResponse"]["properties"]["items"]["items"];
+    let member = &schemas["SpaceMembersResponse"]["properties"]["items"]["items"];
+    assert!(schemas["SpaceMembersResponse"]["properties"]["counts"].is_object());
+    assert!(schemas["SpaceMembersResponse"]["properties"]["next_cursor"].is_object());
     assert!(member.is_object());
     assert!(!schema_requires(document, member, "outcome"));
     if let Some(schema) = schemas.get("AdmissionResponse") {

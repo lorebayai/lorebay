@@ -2,8 +2,8 @@ use lorebay_core::{
     CallTarget, Caller, CreatedTask, DEFAULT_PAGE_SIZE, FileStreams, LibraryState,
     ListedDirectoryPerson, Page, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle, TaskWrite,
     Write, WriteOperation, add_checkpoint, change_task, claim_task, create_task, decode_task_id,
-    encode_task_id, get_agent_file_download, list_directory_people, list_spaces, list_task_groups,
-    plan_task, read_checkpoint, read_task_by_id,
+    encode_task_id, get_agent_file_download, list_directory_people, list_space_members,
+    list_spaces, list_task_groups, plan_task, read_checkpoint, read_space, read_task_by_id,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
@@ -29,6 +29,8 @@ pub(super) async fn call(
 ) -> Result<CallToolResult, ToolError> {
     let result = match name {
         ToolName::ListSpaces => spaces(state, caller, &arguments).await,
+        ToolName::GetSpace => space(state, caller, &arguments).await,
+        ToolName::ListMembers => members(state, caller, &arguments).await,
         ToolName::ListPeople => people(state, caller, &arguments).await,
         ToolName::AskApproval | ToolName::AskQuestion => {
             return knowledge::ask(state, caller, name, &arguments).await;
@@ -145,6 +147,33 @@ async fn spaces(
         }
     }
     Ok(page)
+}
+
+async fn members(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    value(
+        list_space_members(
+            state,
+            caller,
+            &arguments.id("space_id")?,
+            arguments.page()?,
+            arguments.member_filters()?,
+        )
+        .await?,
+    )
+}
+
+async fn space(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let mut result = value(read_space(state, caller, &arguments.id("space_id")?).await?)?;
+    result["caller_person_id"] = json!(caller.person_id());
+    Ok(result)
 }
 
 async fn create(

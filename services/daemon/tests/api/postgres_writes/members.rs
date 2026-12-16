@@ -80,7 +80,7 @@ async fn change_space_member_returns_not_found_when_removal_commits_first() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|row| row["username"] == "bob")
+            .any(|row| row["person"]["username"] == "bob")
     );
     server.stop().await;
 }
@@ -121,7 +121,7 @@ async fn remove_space_member_returns_not_found_when_removal_is_repeated_concurre
             .as_array()
             .unwrap()
             .iter()
-            .any(|row| row["username"] == "bob")
+            .any(|row| row["person"]["username"] == "bob")
     );
     server.stop().await;
 }

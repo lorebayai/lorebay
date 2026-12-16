@@ -1120,12 +1120,20 @@ async fn assert_reclaimed_slug_outcome(
     assert_eq!(removal.space.slug, "reclaim-a-current");
     assert_eq!(removal.effects.spaces, 1);
     for space_id in [space_a_id, space_b_id] {
-        let members = list_space_members(&fixture.state, &fixture.person, space_id, page()).await?;
+        let members = list_space_members(
+            &fixture.state,
+            &fixture.person,
+            space_id,
+            page(),
+            lorebay_core::SpaceMemberFilters::default(),
+        )
+        .await?;
         assert!(
             members
                 .items
                 .iter()
-                .all(|m| m.agent_id.as_deref() != Some(agent_id))
+                .flat_map(|m| &m.agents)
+                .all(|m| m.agent.id != agent_id)
         );
     }
     let recorded = records

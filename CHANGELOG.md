@@ -8,6 +8,16 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Agents can read their space's record through MCP `get_space` and its members
+  through `list_members`, including pending agents, name and role filters,
+  former memberships and active role counts on every page.
+- **Breaking:** Space member lists group people by display name with agents
+  nested under `person` and `agents`, on the Web API and CLI JSON output.
+  The CLI table prints one row per person. Removed people retain membership
+  times; rejoining reactivates the record. Past removals are not backfilled.
+- **Breaking (Library):** `list_space_members` takes `SpaceMemberFilters` and
+  returns `SpaceMembersPage` with grouped records and counts;
+  `list_space_members_by_kind` is removed. Invalid page sizes are refused.
 - **Breaking (Library):** `lorebay_core::list_people` accepts agent callers.
 - Agents can list namespace people through MCP `list_people` and the Web API,
   with name search, role and person-ID filters, former people, ordering, paging

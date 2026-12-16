@@ -23,8 +23,10 @@ pub(crate) enum ToolName {
     GetAgentFileUrl,
     GetKnowledge,
     GetPersonRequest,
+    GetSpace,
     GetTask,
     ListKnowledge,
+    ListMembers,
     ListPeople,
     ListPersonRequests,
     ListSpaces,
@@ -47,8 +49,10 @@ impl ToolName {
             Self::GetAgentFileUrl => "get_file_url",
             Self::GetKnowledge => "get_knowledge",
             Self::GetPersonRequest => "get_request",
+            Self::GetSpace => "get_space",
             Self::GetTask => "get_task",
             Self::ListKnowledge => "list_knowledge",
+            Self::ListMembers => "list_members",
             Self::ListPeople => "list_people",
             Self::ListPersonRequests => "list_requests",
             Self::ListSpaces => "list_spaces",
@@ -73,6 +77,8 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
             &[],
             true,
         ),
+        get_space(),
+        list_members(),
         list_people(),
         knowledge::ask_approval(),
         knowledge::ask_question(),
@@ -118,6 +124,30 @@ pub(crate) fn core_tools() -> Vec<(ToolName, Tool)> {
 
 const KEY_DESCRIPTION: &str =
     " Pass a new UUID as idempotency_key: the same call with the same key writes once.";
+
+fn get_space() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetSpace,
+        "Read a space by space_id with your role, caller_person, caller_person_id and counts.",
+        json!({"space_id":space_id()}),
+        &["space_id"],
+        true,
+    )
+}
+
+fn list_members() -> (ToolName, Tool) {
+    tool(
+        ToolName::ListMembers,
+        "List people by name with their agents, pending state and whole-space role counts. Filter by stored role, kind, words in names with q, or former membership. Pages count people; follow next_cursor with the same filters.",
+        paged(json!({
+            "space_id": space_id(), "role":{"type":"string","enum":["owner","admin","contributor","viewer"]},
+            "kind":{"type":"string","enum":["person","agent"]}, "q":{"type":"string","minLength":1,"maxLength":KEYWORD_MAX_CHARACTERS},
+            "former":{"type":"boolean","default":false}
+        })),
+        &["space_id"],
+        true,
+    )
+}
 
 fn tool(
     name: ToolName,

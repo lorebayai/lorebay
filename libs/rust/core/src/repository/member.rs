@@ -2,13 +2,14 @@ use std::collections::HashMap;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    CaseStatement, Cond, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LockType, Order, Query,
-    SelectStatement,
+    CaseStatement, Cond, Expr, ExprTrait, Func, IntoColumnRef, IntoIden, JoinType, LockType, Order,
+    Query, SelectStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveIden,
     EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait,
 };
+use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -16,10 +17,14 @@ use super::knowledge::{collated, keyword_condition};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::member::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::space;
-use crate::{MembershipPage, MembershipPosition, SpaceRoleCounts, TaskKeyword};
+use crate::{
+    MembershipPage, MembershipPosition, SpaceMemberFilters, SpaceMemberKind, SpaceRoleCounts,
+    TaskKeyword, person_name_search_key,
+};
 
-#[derive(Clone, Debug, Default)]
-pub(crate) struct SpaceMemberCounts {
+#[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceMemberCounts {
     pub people: u64,
     pub agents: u64,
     pub by_role: SpaceRoleCounts,
@@ -35,13 +40,14 @@ struct SpaceMemberCountRow {
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct MemberRecord {
+pub(crate) struct GroupedPersonRecord {
+    pub id: Uuid,
     pub username: String,
     pub name: String,
     pub role: String,
-    pub agent_name: Option<String>,
-    pub kind: String,
-    pub agent_id: Option<Uuid>,
+    pub state: String,
+    pub created_at: DateTimeWithTimeZone,
+    pub removed_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -52,19 +58,18 @@ pub(crate) struct MemberRepository<'a, C> {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct RosterAfter {
-    pub username: String,
-    pub kind: String,
-    pub agent_name: String,
+pub(crate) struct GroupedRosterAfter {
+    pub name: String,
+    pub id: Uuid,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct RosterQuery<'a> {
+pub(crate) struct GroupedRosterQuery<'a> {
     pub tenant: &'a str,
     pub space_id: &'a str,
-    pub kind: Option<&'a str>,
-    pub after: Option<&'a RosterAfter>,
+    pub filters: &'a SpaceMemberFilters,
+    pub after: Option<&'a GroupedRosterAfter>,
     pub limit: u64,
 }
 
@@ -129,44 +134,53 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
-    pub async fn list(&self, roster: RosterQuery<'_>) -> Result<Vec<MemberRecord>, DbErr> {
-        let mut query = Query::select();
-        query
-            .columns([
-                Roster::Username,
-                Roster::Name,
-                Roster::Role,
-                Roster::AgentName,
-                Roster::AgentId,
-                Roster::Kind,
-            ])
-            .from_subquery(roster_query(roster.tenant, roster.space_id), Roster::Table);
-        if let Some(kind) = roster.kind {
-            query.and_where(Expr::col(Roster::Kind).eq(kind));
-        }
-        if let Some(position) = roster.after {
+    pub async fn list_grouped_people(
+        &self,
+        roster: GroupedRosterQuery<'_>,
+    ) -> Result<Vec<GroupedPersonRecord>, DbErr> {
+        let backend = self.connection.get_database_backend();
+        let mut query = grouped_people_query(backend, &roster);
+        let name = collated(backend, Expr::col((SpacePerson::Table, SpacePerson::Name)));
+        if let Some(after) = roster.after {
             query.cond_where(
-                Cond::any()
-                    .add(Expr::col(Roster::Username).gt(&position.username))
-                    .add(
-                        Cond::all()
-                            .add(Expr::col(Roster::Username).eq(&position.username))
-                            .add(Expr::col(Roster::Kind).lt(&position.kind)),
-                    )
-                    .add(
-                        Cond::all()
-                            .add(Expr::col(Roster::Username).eq(&position.username))
-                            .add(Expr::col(Roster::Kind).eq(&position.kind))
-                            .add(Expr::col(Roster::AgentName).gt(&position.agent_name)),
-                    ),
+                Cond::any().add(name.clone().gt(&after.name)).add(
+                    Cond::all()
+                        .add(name.clone().eq(&after.name))
+                        .add(Expr::col((SpacePerson::Table, SpacePerson::Id)).gt(after.id)),
+                ),
             );
         }
         query
-            .order_by(Roster::Username, Order::Asc)
-            .order_by(Roster::Kind, Order::Desc)
-            .order_by(Roster::AgentName, Order::Asc)
+            .order_by_expr(name, Order::Asc)
+            .order_by((SpacePerson::Table, SpacePerson::Id), Order::Asc)
             .limit(roster.limit);
-        MemberRecord::find_by_statement(self.connection.get_database_backend().build(&query))
+        GroupedPersonRecord::find_by_statement(backend.build(&query))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn agents_for_people(
+        &self,
+        space_id: &str,
+        people: &[Uuid],
+        former: bool,
+    ) -> Result<Vec<Model>, DbErr> {
+        if people.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::SpaceId.eq(stored_id(space_id)))
+            .filter(Column::AccountId.is_in(people.iter().copied()))
+            .filter(Column::AgentId.is_not_null())
+            .filter(agent_states(former, Entity))
+            .order_by(
+                collated(
+                    self.connection.get_database_backend(),
+                    Expr::col(Column::AgentName),
+                ),
+                Order::Asc,
+            )
+            .order_by_asc(Column::AgentId)
             .all(self.connection)
             .await
     }
@@ -353,8 +367,54 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
-        Entity::delete_by_id(id).exec(self.connection).await?;
+    pub async fn remove_person(&self, id: Uuid, now: i64) -> Result<(), DbErr> {
+        self.remove_people(Cond::all().add(Column::Id.eq(id)), now)
+            .await
+    }
+
+    pub async fn any_by_space_and_account(
+        &self,
+        space: &str,
+        person: &str,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::SpaceId.eq(stored_id(space)))
+            .filter(Column::AccountId.eq(stored_id(person)))
+            .filter(Column::AgentId.is_null())
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn removed_people_in_spaces(
+        &self,
+        spaces: &[Uuid],
+        accounts: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        if spaces.is_empty() || accounts.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::AccountId.is_in(accounts.iter().copied()))
+            .filter(Column::AgentId.is_null())
+            .filter(Column::State.eq("removed"))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn reactivate_owners(&self, ids: &[Uuid], now: i64) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        Entity::update_many()
+            .col_expr(Column::State, Expr::value("active"))
+            .col_expr(Column::Role, Expr::value("owner"))
+            .col_expr(Column::CreatedAt, Expr::value(stored_time(now)?))
+            .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
+            .col_expr(Column::RemovedAt, Expr::value(None::<DateTimeWithTimeZone>))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
         Ok(())
     }
 
@@ -497,13 +557,12 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         model.insert(self.connection).await
     }
 
-    pub async fn delete_by_accounts(&self, ids: &[String]) -> Result<(), DbErr> {
-        Entity::delete_many()
-            .filter(Column::AgentId.is_null())
-            .filter(Column::AccountId.is_in(ids.iter().filter_map(|id| stored_id(id))))
-            .exec(self.connection)
-            .await?;
-        Ok(())
+    pub async fn remove_people_by_accounts(&self, ids: &[String], now: i64) -> Result<(), DbErr> {
+        self.remove_people(
+            Cond::all().add(Column::AccountId.is_in(ids.iter().filter_map(|id| stored_id(id)))),
+            now,
+        )
+        .await
     }
 
     pub async fn latest_agent_space(
@@ -536,6 +595,18 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .one(self.connection)
             .await?;
         Ok(row.and_then(|(_, space)| space))
+    }
+    async fn remove_people(&self, condition: Condition, now: i64) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::State, Expr::value("removed"))
+            .col_expr(Column::RemovedAt, Expr::value(stored_time(now)?))
+            .col_expr(Column::UpdatedAt, Expr::value(stored_time(now)?))
+            .filter(condition)
+            .filter(Column::AgentId.is_null())
+            .filter(Column::State.eq("active"))
+            .exec(self.connection)
+            .await?;
+        Ok(())
     }
 }
 
@@ -589,43 +660,137 @@ async fn finish_membership_page<C: ConnectionTrait>(
 
 #[derive(DeriveIden)]
 enum Roster {
-    AgentId,
-    AgentName,
     Kind,
-    Name,
-    Role,
-    Table,
     Total,
-    Username,
 }
 
-fn roster_query(tenant: &str, space_id: &str) -> SelectStatement {
-    let mut query = active_roster_base(tenant);
+fn grouped_people_query(backend: DbBackend, roster: &GroupedRosterQuery<'_>) -> SelectStatement {
+    let mut query = Query::select();
     query
+        .from(Entity)
+        .inner_join(
+            SpacePerson::Table,
+            Expr::col((Entity, Column::AccountId)).equals((SpacePerson::Table, SpacePerson::Id)),
+        )
+        .column((SpacePerson::Table, SpacePerson::Id))
         .column((SpacePerson::Table, SpacePerson::Username))
         .column((SpacePerson::Table, SpacePerson::Name))
-        .expr_as(
-            CaseStatement::new()
-                .case(
-                    Expr::col((SponsorMember::Table, Column::Role)).eq("viewer"),
-                    Expr::val("viewer"),
-                )
-                .finally(Expr::col((Entity, Column::Role))),
-            Roster::Role,
+        .columns(
+            [
+                Column::Role,
+                Column::State,
+                Column::CreatedAt,
+                Column::RemovedAt,
+            ]
+            .map(|column| (Entity, column)),
         )
-        .expr_as(Expr::col((Entity, Column::AgentName)), Roster::AgentName)
-        .expr_as(Expr::col((Entity, Column::AgentId)), Roster::AgentId)
-        .expr_as(
-            CaseStatement::new()
-                .case(
-                    Expr::col((Entity, Column::AgentId)).is_null(),
-                    Expr::val("human"),
-                )
-                .finally(Expr::val("agent")),
-            Roster::Kind,
+        .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(roster.space_id)))
+        .and_where(Expr::col((Entity, Column::AgentId)).is_null())
+        .and_where(
+            Expr::col((SpacePerson::Table, SpacePerson::TenantId)).eq(stored_id(roster.tenant)),
         )
-        .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(space_id)));
+        .cond_where(grouped_match(backend, roster));
     query
+}
+
+fn grouped_match(backend: DbBackend, roster: &GroupedRosterQuery<'_>) -> Condition {
+    let filters = roster.filters;
+    let mut names = Cond::all();
+    if let Some(q) = &filters.q {
+        for word in person_name_search_key(q.as_str()).split_whitespace() {
+            names = names.add(keyword_condition(
+                backend,
+                word,
+                [(SpacePerson::Table, SpacePerson::NameFolded).into_column_ref()],
+            ));
+        }
+    }
+    let mut person = Cond::all()
+        .add(Expr::col((Entity, Column::State)).is_in(["active", "removed"]))
+        .add(names.clone());
+    if filters.former {
+        person = person.add(Expr::col((Entity, Column::State)).eq("removed"));
+    }
+    if let Some(role) = filters.role {
+        person = person.add(Expr::col((Entity, Column::Role)).eq(role.as_str()));
+    }
+    let agents = agent_match_query(backend, roster, names);
+    let matches = match filters.kind {
+        Some(SpaceMemberKind::Person) => person,
+        Some(SpaceMemberKind::Agent) => Cond::all().add(Expr::exists(agents)),
+        None => Cond::any().add(person).add(Expr::exists(agents)),
+    };
+    let mut allowed = Cond::all()
+        .add(Expr::col((Entity, Column::State)).is_in(["active", "removed"]))
+        .add(matches);
+    if !filters.former {
+        allowed = allowed
+            .add(Expr::col((Entity, Column::State)).eq("active"))
+            .add(Expr::col((SpacePerson::Table, SpacePerson::RemovedAt)).is_null());
+    }
+    allowed
+}
+
+fn agent_match_query(
+    backend: DbBackend,
+    roster: &GroupedRosterQuery<'_>,
+    names: Condition,
+) -> SelectStatement {
+    let filters = roster.filters;
+    let mut agents = roster_agents(filters.former);
+    if let Some(role) = filters.role {
+        agents.and_where(Expr::col((RosterAgents::Table, Column::Role)).eq(role.as_str()));
+    }
+    if let Some(q) = &filters.q {
+        // A matching person includes all role-matching agents when kind is unset.
+        let mut agent_names = Cond::all();
+        for word in q.as_str().split_whitespace() {
+            agent_names = agent_names.add(keyword_condition(
+                backend,
+                word,
+                [(RosterAgents::Table, Column::AgentName).into_column_ref()],
+            ));
+        }
+        agents.cond_where(if filters.kind.is_none() {
+            Cond::any().add(names).add(agent_names)
+        } else {
+            agent_names
+        });
+    }
+    agents
+}
+
+fn roster_agents(former: bool) -> SelectStatement {
+    let mut agents = Query::select();
+    agents
+        .expr(Expr::val(1))
+        .from_as(Entity, RosterAgents::Table)
+        .and_where(
+            Expr::col((RosterAgents::Table, Column::SpaceId)).equals((Entity, Column::SpaceId)),
+        )
+        .and_where(
+            Expr::col((RosterAgents::Table, Column::AccountId)).equals((Entity, Column::AccountId)),
+        )
+        .and_where(Expr::col((RosterAgents::Table, Column::AgentId)).is_not_null())
+        .cond_where(agent_states(former, RosterAgents::Table));
+    agents
+}
+
+fn agent_states(table_former: bool, table: impl IntoIden) -> Condition {
+    let table = table.into_iden();
+    if table_former {
+        Cond::all()
+            .add(Expr::col((table.clone(), Column::State)).eq("removed"))
+            .add(Expr::col((table.clone(), Column::AdmittedAt)).is_not_null())
+            .add(Expr::col((table, Column::RemovedAt)).is_not_null())
+    } else {
+        Cond::all().add(Expr::col((table, Column::State)).is_in(["active", "pending"]))
+    }
+}
+
+#[derive(DeriveIden)]
+enum RosterAgents {
+    Table,
 }
 
 fn active_roster_base(tenant: &str) -> SelectStatement {
@@ -662,6 +827,7 @@ fn active_roster_base(tenant: &str) -> SelectStatement {
 enum SpacePerson {
     Id,
     Name,
+    NameFolded,
     RemovedAt,
     Table,
     TenantId,

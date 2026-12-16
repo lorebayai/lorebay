@@ -1400,7 +1400,8 @@ async fn assert_select_and_create_races(
         .as_array()
         .unwrap()
         .iter()
-        .filter_map(|m| m["agent_name"].as_str())
+        .flat_map(|m| m["agents"].as_array().unwrap())
+        .filter_map(|a| a["agent"]["name"].as_str())
         .collect();
     assert_eq!(names, ["Racer renamed"]);
     assert_disconnect_creation_races(addresses, alice, (&token, id, prompt), policy).await;

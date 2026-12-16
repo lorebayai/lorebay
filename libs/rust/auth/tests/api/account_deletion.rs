@@ -2169,11 +2169,12 @@ async fn assert_alice_removed_state(
         bob_caller,
         "shared",
         PageOptions::new(None, None)?,
+        lorebay_core::SpaceMemberFilters::default(),
     )
     .await?;
     anyhow::ensure!(
-        !members.items.iter().any(|m| m.username == "alice")
-            && members.items.iter().any(|m| m.username == "bob")
+        !members.items.iter().any(|m| m.person.username == "alice")
+            && members.items.iter().any(|m| m.person.username == "bob")
     );
     Ok(())
 }

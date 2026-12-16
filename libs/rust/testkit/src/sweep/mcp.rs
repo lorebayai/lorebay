@@ -19,9 +19,11 @@ pub const TOOLS: &[&str] = &[
     "get_knowledge",
     "get_request",
     "get_session_start",
+    "get_space",
     "get_task",
     "join_space",
     "list_knowledge",
+    "list_members",
     "list_people",
     "list_requests",
     "list_spaces",
@@ -165,7 +167,9 @@ fn arguments(name: &str, target: &Target) -> Value {
         "create_task" => {
             json!({"space_id":target.space["id"], "parent":target.task["task_id"], "title":"foreign write"})
         }
-        "list_tasks" | "list_knowledge" | "list_requests" => json!({"space_id":target.space["id"]}),
+        "get_space" | "list_members" | "list_tasks" | "list_knowledge" | "list_requests" => {
+            json!({"space_id":target.space["id"]})
+        }
         "update_task" => json!({"task_id":target.task["task_id"], "title":"foreign write"}),
         "add_checkpoint" => {
             json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})

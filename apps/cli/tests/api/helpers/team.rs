@@ -60,6 +60,9 @@ pub async fn pages(
             next_command(&output).unwrap()
         } else {
             let human = String::from_utf8_lossy(&output.stdout);
+            if command[0] == "member" {
+                assert!(human.starts_with("Name\tUsername\tRole\tAgents\n"));
+            }
             assert_eq!(human.lines().count(), 26);
             for expected in &expected[..25] {
                 assert!(human.contains(expected));
@@ -84,7 +87,13 @@ pub async fn pages(
             items.extend(list_items(&last));
             let values: Vec<_> = items
                 .iter()
-                .map(|item| item[field].as_str().unwrap())
+                .map(|item| {
+                    if command[0] == "member" {
+                        item["person"][field].as_str().unwrap()
+                    } else {
+                        item[field].as_str().unwrap()
+                    }
+                })
                 .collect();
             assert_eq!(values, expected);
             return items;
@@ -103,12 +112,11 @@ pub async fn assert_removed(server: &Server, space: &str) {
         .run(&["member", "list", "--space", space, "--json"])
         .await;
     assert_success(&roster);
-    assert_eq!(
-        list_items(&roster),
-        vec![
-            json!({"type": "human", "username": server.username, "name":server.username, "role": "owner"})
-        ]
-    );
+    let items = list_items(&roster);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["person"]["username"], server.username);
+    assert_eq!(items[0]["role"], "owner");
+    assert_eq!(items[0]["agents"], json!([]));
     let spaces = server
         .run_as(SECOND_USERNAME, &["space", "list", "--json"])
         .await;
