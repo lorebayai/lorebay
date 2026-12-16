@@ -13,9 +13,10 @@ use crate::helpers::{
     assert_person_request_sources, assert_person_request_usage, assert_request_command_failure,
     assert_request_decision_failure, assert_request_opened, assert_success, assert_usage, body,
     contributor, create, create_contributor_request, create_entry, create_person_request,
-    create_task, knowledge_context, knowledge_json, knowledge_key, output_args, parent_submission,
-    person_request_json, propose_rollback, read_entry_version, request_key, request_proposal_id,
-    show_entry, show_person_request, space_path, submit_agent_person_request, team, update_task,
+    create_task, knowledge_context, knowledge_json, knowledge_key, list_items, output_args,
+    parent_submission, person_request_json, propose_rollback, read_entry_version, request_key,
+    request_proposal_id, show_entry, show_person_request, space_path, submit_agent_person_request,
+    team, update_task,
 };
 use tokio::time::timeout;
 
@@ -1349,12 +1350,7 @@ async fn request_approve_hands_off_agent_join_without_wait_and_refuses_non_lead(
     assert_eq!(refused.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&refused.stderr).contains("access.role_not_allowed"));
     server.web_decide_agent(&agent_id, &space, "ok").await;
-    let already = server
-        .run(&["request", "approve", &key, "--space", &space, "--json"])
-        .await;
-    assert_success(&already);
-    assert_eq!(body(&already)["outcome"], "done");
-    assert_eq!(body(&already)["state"], "active");
+    assert_already_approved_join(&server, &space, &key).await;
     let approval = ask_approval_request(&server, &space, &writer, None).await;
     let approval_key = approval["key"].as_str().unwrap_or_default();
     let approved = server
@@ -1433,4 +1429,190 @@ async fn request_approve_agent_join_exits_five_when_no_browser_is_available() {
         show_person_request(&server, &space, &key).await["status"],
         "pending"
     );
+}
+
+async fn assert_already_approved_join(server: &Server, space: &str, key: &str) {
+    let shown = show_person_request(server, space, key).await;
+    let already = server
+        .run(&["request", "approve", key, "--space", space, "--json"])
+        .await;
+    assert_success(&already);
+    assert_eq!(body(&already), shown);
+    assert_eq!(body(&already)["status"], "resolved");
+    assert_eq!(body(&already)["resolution"]["decision"], "ok_agent");
+    let already_human = server
+        .run(&["request", "approve", key, "--space", space])
+        .await;
+    assert_decision_receipt(&already_human, &shown, "approved", "");
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "Fixture helper reads the pending join request JSON fields."
+)]
+async fn latest_pending_agent_join(server: &Server, space: &str) -> Value {
+    let list = server
+        .run(&[
+            "request", "list", "--space", space, "--status", "pending", "--json",
+        ])
+        .await;
+    assert_success(&list);
+    list_items(&list)
+        .into_iter()
+        .find(|row| row["kind"] == "agent_join")
+        .unwrap()
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "Fixture helper reads join-prompt code from JSON."
+)]
+async fn rejoin_agent(server: &Server, space: &str, name: &str, tokens: &Value) -> Value {
+    let prompt = server.run(&["space", "join-prompt", space, "--json"]).await;
+    assert_success(&prompt);
+    let join_code = body(&prompt)["join_code"].as_str().unwrap().to_owned();
+    let joined = server
+        .json(
+            Method::POST,
+            &format!("{}/join", space_path(space)),
+            json!({"name": name, "code": join_code}),
+            tokens["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(joined["outcome"], "waiting");
+    latest_pending_agent_join(server, space).await
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "Fixture helper extracts request key and ID from JSON."
+)]
+async fn assert_withdrawn_rejoin_refused(
+    server: &Server,
+    space: &str,
+    tokens: &Value,
+    first: &Value,
+) -> Value {
+    let first_key = first["key"].as_str().unwrap();
+    let first_id = first["id"].as_str().unwrap();
+    server
+        .json(
+            Method::POST,
+            &format!("{}/requests/{first_key}/withdraw", space_path(space)),
+            json!({}),
+            tokens["access_token"].as_str(),
+        )
+        .await;
+    let second = rejoin_agent(server, space, "Rejoin agent", tokens).await;
+    let second_key = second["key"].as_str().unwrap();
+    let second_id = second["id"].as_str().unwrap();
+    assert_ne!(second_id, first_id);
+    for args in [
+        vec![
+            "request",
+            "approve",
+            first_key,
+            "--space",
+            space,
+            "--no-wait",
+        ],
+        vec!["request", "approve", first_id, "--no-wait"],
+    ] {
+        let problem =
+            assert_request_command_failure(server, &args, "request.already_withdrawn").await;
+        assert!(
+            !problem.to_string().contains(second_key) && !problem.to_string().contains(second_id),
+            "{problem}"
+        );
+    }
+    assert_eq!(
+        show_person_request(server, space, second_key).await["status"],
+        "pending"
+    );
+    second
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "Fixture helper reads request key and error detail."
+)]
+async fn assert_declined_rejoin_refused(
+    server: &Server,
+    space: &str,
+    tokens: &Value,
+    agent_id: &str,
+    second_key: &str,
+) -> Value {
+    server.web_decide_agent(agent_id, space, "decline").await;
+    let third = rejoin_agent(server, space, "Rejoin agent", tokens).await;
+    let third_key = third["key"].as_str().unwrap();
+    let declined_problem = assert_request_command_failure(
+        server,
+        &[
+            "request",
+            "approve",
+            second_key,
+            "--space",
+            space,
+            "--no-wait",
+        ],
+        "request.already_decided",
+    )
+    .await;
+    assert!(
+        declined_problem["detail"]
+            .as_str()
+            .unwrap()
+            .contains("declined"),
+        "{declined_problem}"
+    );
+    assert_eq!(
+        show_person_request(server, space, third_key).await["status"],
+        "pending"
+    );
+    third
+}
+
+#[tokio::test]
+async fn request_approve_reports_closed_agent_join_after_rejoin_without_handoff() {
+    let server = team().await;
+    let space = create(&server, "Rejoin approve").await;
+    assert_success(
+        &server
+            .run(&["space", "change", &space, "--agent-ok", "true"])
+            .await,
+    );
+    let agent_tokens = server.agent("Rejoin agent").await;
+    let first = latest_pending_agent_join(&server, &space).await;
+    let agent_id = first["requester_agent_id"].as_str().unwrap().to_owned();
+    let second = assert_withdrawn_rejoin_refused(&server, &space, &agent_tokens, &first).await;
+    let second_key = second["key"].as_str().unwrap().to_owned();
+    let third =
+        assert_declined_rejoin_refused(&server, &space, &agent_tokens, &agent_id, &second_key)
+            .await;
+    let third_key = third["key"].as_str().unwrap().to_owned();
+
+    server.web_decide_agent(&agent_id, &space, "ok").await;
+    assert_success(
+        &server
+            .run(&["agent", "remove", &agent_id, "--space", &space, "--yes"])
+            .await,
+    );
+    let fourth = rejoin_agent(&server, &space, "Rejoin agent", &agent_tokens).await;
+    let fourth_id = fourth["id"].as_str().unwrap().to_owned();
+    assert_already_approved_join(&server, &space, &third_key).await;
+
+    let current = server
+        .run(&[
+            "request",
+            "approve",
+            fourth["key"].as_str().unwrap(),
+            "--space",
+            &space,
+            "--no-wait",
+            "--json",
+        ])
+        .await;
+    assert_eq!(current.status.code(), Some(5));
+    assert_eq!(body(&current)["request_id"], fourth_id);
 }

@@ -14,7 +14,8 @@ use crate::args::{
     PersonRequestStatus,
 };
 use crate::constants::{
-    AGENT_NOT_WAITING, CLI_CANCELLED, CODE, REQUEST_ALREADY_WITHDRAWN, REQUEST_GROUP,
+    AGENT_NOT_WAITING, CLI_CANCELLED, CODE, OUTCOME_WAITING, REQUEST_ALREADY_DECIDED,
+    REQUEST_ALREADY_STALE, REQUEST_ALREADY_WITHDRAWN, REQUEST_GROUP,
 };
 use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
 use crate::error::{Failure, Result};
@@ -571,14 +572,105 @@ async fn approve(
         (space.session, current)
     };
     if current["kind"] == "agent_join" {
-        let (agent, space_id, label) = agent_join_target(&current)?;
-        return super::agents::ok_resolved(&session, (agent, label), Some(space_id), no_wait).await;
+        return approve_agent_join(&session, current, no_wait).await;
     }
     decide_request(store, (supplied, key), "approve", json!({}), Some(current)).await
 }
 
-fn agent_join_target(current: &Value) -> Result<(&str, &str, Option<&str>)> {
-    let label = current["requester_agent_name"].as_str();
+async fn approve_agent_join(session: &Session, current: Value, no_wait: bool) -> Result<Outcome> {
+    let request_id = current["id"]
+        .as_str()
+        .ok_or_else(invalid_response)?
+        .to_owned();
+    if current["status"] != "pending" {
+        return closed_agent_join_outcome(current);
+    }
+    let (agent, space_id) = agent_join_target(&current)?;
+    let response = super::agents::post_ok(session, agent, Some(space_id)).await?;
+    if response["outcome"].as_str() == Some(OUTCOME_WAITING)
+        && response["request_id"].as_str() == Some(request_id.as_str())
+    {
+        return hand_off_browser_approval(session, response, no_wait).await;
+    }
+    let path = api_path(&[
+        "namespaces",
+        &session.sign_in.namespace,
+        PERSON_REQUESTS,
+        &request_id,
+    ])?;
+    let latest = Http::new()?
+        .authorized(session, Method::GET, &path, None)
+        .await?;
+    if latest["status"] != "pending" {
+        return closed_agent_join_outcome(latest);
+    }
+    Err(Failure::local(
+        AGENT_NOT_WAITING,
+        "This agent is no longer waiting for an OK.",
+    ))
+}
+
+fn closed_agent_join_outcome(current: Value) -> Result<Outcome> {
+    let label = current["key"].as_str().unwrap_or("the request");
+    match current["status"].as_str() {
+        Some("withdrawn") => {
+            let detail = match current["cause"].as_str() {
+                Some(cause) => format!(
+                    "Nothing was recorded. {label} was withdrawn: {}.",
+                    cause.replace('_', " ")
+                ),
+                None => format!("Nothing was recorded. {label} was already withdrawn."),
+            };
+            Err(Failure::local(REQUEST_ALREADY_WITHDRAWN, detail))
+        }
+        Some("stale") => Err(Failure::local(
+            REQUEST_ALREADY_STALE,
+            format!("Nothing was recorded. {label} is already stale."),
+        )),
+        Some("resolved") => {
+            if current["resolution"]["decision"].as_str() == Some("ok_agent")
+                || (current["resolution"].is_null()
+                    && current["agent_join"]["state"].as_str() == Some("active"))
+            {
+                let text = receipt_line(&current, "approve");
+                Ok(Outcome::sentence(current, text))
+            } else {
+                Err(Failure::local(
+                    REQUEST_ALREADY_DECIDED,
+                    already_decided_detail(&current),
+                ))
+            }
+        }
+        _ => Err(Failure::local(
+            AGENT_NOT_WAITING,
+            "This agent is no longer waiting for an OK.",
+        )),
+    }
+}
+
+fn already_decided_detail(current: &Value) -> String {
+    let label = current["key"].as_str().unwrap_or("the request");
+    let resolution = &current["resolution"];
+    let verb = match resolution["decision"].as_str() {
+        Some("ok_agent" | "approve_request") => "approved",
+        Some("answer_request") => "answered",
+        _ => "declined",
+    };
+    if let (Some(by), Some(channel), Some(at), Some(outcome)) = (
+        resolution["by"]["name"].as_str(),
+        resolution["channel"].as_str(),
+        resolution["resolved_at"].as_str().and_then(utc_hh_mm),
+        resolution["outcome"].as_str(),
+    ) {
+        format!(
+            "Nothing new was recorded. {label} was already {verb} by {by} {channel} at {at}: '{outcome}'."
+        )
+    } else {
+        format!("Nothing new was recorded. {label} was already {verb}.")
+    }
+}
+
+fn agent_join_target(current: &Value) -> Result<(&str, &str)> {
     if let Some((agent, space)) = current["decisions"]
         .as_array()
         .into_iter()
@@ -589,7 +681,7 @@ fn agent_join_target(current: &Value) -> Result<(&str, &str, Option<&str>)> {
             Some((agent, space))
         })
     {
-        return Ok((agent, space, label));
+        return Ok((agent, space));
     }
     let agent = current["agent_join"]["agent_id"]
         .as_str()
@@ -597,7 +689,7 @@ fn agent_join_target(current: &Value) -> Result<(&str, &str, Option<&str>)> {
     let space = current["agent_join"]["space_id"]
         .as_str()
         .ok_or_else(invalid_response)?;
-    Ok((agent, space, label))
+    Ok((agent, space))
 }
 
 fn decline_input(

@@ -69,12 +69,7 @@ pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome>
     }
 }
 
-pub(super) async fn ok_resolved(
-    session: &Session,
-    (agent, label): (&str, Option<&str>),
-    space: Option<&str>,
-    no_wait: bool,
-) -> Result<Outcome> {
+pub(super) async fn post_ok(session: &Session, agent: &str, space: Option<&str>) -> Result<Value> {
     let path = api_path(&[
         NAMESPACES,
         &session.sign_in.namespace,
@@ -86,17 +81,9 @@ pub(super) async fn ok_resolved(
         Some(space) => json!({"space": space}),
         None => json!({}),
     };
-    let body = Http::new()?
+    Http::new()?
         .authorized(session, Method::POST, &path, Some(&input))
-        .await?;
-    if body["outcome"].as_str() == Some(OUTCOME_WAITING) {
-        return super::person_requests::hand_off_browser_approval(session, body, no_wait).await;
-    }
-    let name = label.unwrap_or(agent);
-    Ok(Outcome::sentence(
-        body,
-        format!("{name} is already admitted."),
-    ))
+        .await
 }
 
 async fn ok(store: &Store, agent: &str, space: Option<&str>, no_wait: bool) -> Result<Outcome> {
@@ -107,7 +94,14 @@ async fn ok(store: &Store, agent: &str, space: Option<&str>, no_wait: bool) -> R
         }
         None => (addressing::resolve_sign_in(store, AGENT_GROUP)?, None),
     };
-    ok_resolved(&session, (agent, None), slug.as_deref(), no_wait).await
+    let body = post_ok(&session, agent, slug.as_deref()).await?;
+    if body["outcome"].as_str() == Some(OUTCOME_WAITING) {
+        return super::person_requests::hand_off_browser_approval(&session, body, no_wait).await;
+    }
+    Ok(Outcome::sentence(
+        body,
+        format!("{agent} is already admitted."),
+    ))
 }
 
 async fn decline(store: &Store, agent: &str, space: &str) -> Result<Outcome> {
