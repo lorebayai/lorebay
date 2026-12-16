@@ -8,11 +8,12 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use lorebay_core::{
-    CallTarget, Caller, CheckpointBody, CheckpointHeadline, CheckpointSteps, MAX_PEOPLE_FILTER_IDS,
-    NewCheckpoint, OrgRole, PageOptions, PeopleListOptions, PeopleSort, SpaceMemberFilters,
-    SpaceMemberKind, SpaceRole, TaskChanges, TaskFilters, TaskGroup, TaskGroupError,
-    TaskGroupQuery, TaskInclude, TaskKeyword, TaskResult, TaskState, TaskStateError, TaskTitle,
-    WriteOperation,
+    CallTarget, Caller, CancelTaskInput, CheckpointBody, CheckpointHeadline, CheckpointSteps,
+    MAX_PEOPLE_FILTER_IDS, NewCheckpoint, OrgRole, PageOptions, PeopleListOptions, PeopleSort,
+    SpaceMemberFilters, SpaceMemberKind, SpaceRole, TaskCancelCode, TaskCancelReason, TaskChanges,
+    TaskEnding, TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup, TaskGroupError,
+    TaskGroupQuery, TaskInclude, TaskKeyword, TaskNote, TaskReason, TaskResult, TaskState,
+    TaskStateError, TaskTitle, WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -25,7 +26,15 @@ mod knowledge;
 
 const MAX_UNKNOWN_FIELDS: usize = 16;
 const MAX_UNKNOWN_FIELD_NAME_BYTES: usize = 64;
+const NESTED_FIELDS: &[&str] = &["reason", "result"];
 const UNKNOWN_FIELD_ELLIPSIS: &str = "...";
+
+#[derive(Debug)]
+pub(crate) enum TaskUpdate {
+    Cancel(CancelTaskInput),
+    Change(TaskChanges),
+    Finish(TaskFinishInput),
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -181,12 +190,7 @@ impl Arguments {
         })
     }
 
-    pub fn changes(&self) -> Result<TaskChanges, ToolError> {
-        let title = self
-            .optional_string("title")
-            .map(TaskTitle::try_from)
-            .transpose()
-            .map_err(|error| ToolError::task_text("title", error))?;
+    pub fn task_update(&self) -> Result<TaskUpdate, ToolError> {
         let state = self.state().map_err(|error| {
             ToolError::validation_field(
                 TaskStateError::FIELD,
@@ -194,20 +198,129 @@ impl Arguments {
                 &error.to_string(),
             )
         })?;
-        let result = self
-            .optional_string("result")
-            .map(TaskResult::try_from)
-            .transpose()
-            .map_err(|error| ToolError::task_text("result", error))?;
-        let changes = TaskChanges {
-            title,
-            state,
-            state_reason: self.optional_string("state_reason"),
-            result,
-            result_version: self.values.get("result_version").and_then(Value::as_i64),
-        };
+        match state {
+            Some(TaskState::Canceled) => self.cancel_update().map(TaskUpdate::Cancel),
+            Some(TaskState::Done) => self.done_update().map(TaskUpdate::Finish),
+            Some(TaskState::Failed) => self.failed_update().map(TaskUpdate::Finish),
+            None | Some(TaskState::Planned | TaskState::Working) => {
+                self.draft_update(state).map(TaskUpdate::Change)
+            }
+            Some(TaskState::Waiting) => Err(ToolError::validation_field(
+                TaskStateError::FIELD,
+                TaskStateError::FIELD_CODE,
+                &TaskStateError.to_string(),
+            )),
+        }
+    }
+
+    fn draft_update(&self, state: Option<TaskState>) -> Result<TaskChanges, ToolError> {
+        self.refuse_fields(&["reason", "tried", "needs", "next", "side_effects"])?;
+        let changes = TaskChanges::builder()
+            .title(self.optional_task_title()?)
+            .state(state)
+            .result(self.optional_task_result()?)
+            .build();
         changes.validate()?;
         Ok(changes)
+    }
+
+    fn done_update(&self) -> Result<TaskFinishInput, ToolError> {
+        self.refuse_fields(&["reason", "tried", "needs", "next", "side_effects"])?;
+        Ok(TaskFinishInput::builder()
+            .title(self.optional_task_title()?)
+            .result(self.optional_task_result()?)
+            .ending(TaskEnding::Done)
+            .build())
+    }
+
+    fn failed_update(&self) -> Result<TaskFinishInput, ToolError> {
+        self.refuse_fields(&["side_effects"])?;
+        let reason = match self.values.get("reason") {
+            None => {
+                return Err(ToolError::validation_field(
+                    "reason",
+                    "required",
+                    "Send a reason.",
+                ));
+            }
+            Some(Value::String(reason)) => TaskReason::try_from(reason.clone())
+                .map_err(|error| ToolError::task_text("reason", error))?,
+            Some(_) => {
+                return Err(ToolError::validation_field(
+                    "reason",
+                    "invalid",
+                    "Send a one-line string reason.",
+                ));
+            }
+        };
+        let failure = TaskFailureInput::builder()
+            .reason(reason)
+            .tried(self.optional_task_note("tried")?)
+            .needs(self.optional_task_note("needs")?)
+            .next(self.optional_task_note("next")?)
+            .build();
+        Ok(TaskFinishInput::builder()
+            .title(self.optional_task_title()?)
+            .result(self.optional_task_result()?)
+            .ending(TaskEnding::Failed(failure))
+            .build())
+    }
+
+    fn cancel_update(&self) -> Result<CancelTaskInput, ToolError> {
+        self.refuse_fields(&["title", "result", "tried", "needs", "next"])?;
+        let reason = match self.values.get("reason") {
+            None => {
+                return Err(ToolError::validation_field(
+                    "reason",
+                    "required",
+                    "Send a reason.",
+                ));
+            }
+            Some(Value::Object(object)) => parse_cancel_reason(object)?,
+            Some(_) => {
+                return Err(ToolError::validation_field(
+                    "reason",
+                    "invalid",
+                    "Send an agent cancel reason with code and words.",
+                ));
+            }
+        };
+        Ok(CancelTaskInput::builder()
+            .reason(reason)
+            .side_effects(self.optional_task_note("side_effects")?)
+            .build())
+    }
+
+    fn optional_task_title(&self) -> Result<Option<TaskTitle>, ToolError> {
+        self.optional_string("title")
+            .map(TaskTitle::try_from)
+            .transpose()
+            .map_err(|error| ToolError::task_text("title", error))
+    }
+
+    fn optional_task_note(&self, name: &str) -> Result<Option<TaskNote>, ToolError> {
+        self.optional_string(name)
+            .map(TaskNote::try_from)
+            .transpose()
+            .map_err(|error| ToolError::task_text(name, error))
+    }
+
+    fn optional_task_result(&self) -> Result<Option<TaskResult>, ToolError> {
+        self.values
+            .get("result")
+            .map(|value| {
+                let object = value.as_object().ok_or_else(ToolError::internal)?;
+                let headline = object
+                    .get("headline")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let body = object
+                    .get("body")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                TaskResult::try_new(headline, body).map_err(ToolError::from)
+            })
+            .transpose()
     }
 
     pub fn people(&self) -> Result<PeopleListOptions, ToolError> {
@@ -421,48 +534,129 @@ impl Arguments {
 pub(crate) fn validate_schema(tool: &Tool, values: Option<&JsonObject>) -> Result<(), ToolError> {
     let empty = JsonObject::new();
     let values = values.unwrap_or(&empty);
-    let properties = tool.input_schema["properties"]
-        .as_object()
-        .ok_or_else(ToolError::internal)?;
-    let mut errors = unknown_fields(values, properties);
-    for (name, value) in values {
-        if let Some(schema) = properties.get(name)
-            && let Some(detail) = argument_error(name, value, schema)
-        {
-            errors.push(
-                InvalidField::builder()
-                    .field(name)
-                    .code("invalid")
-                    .detail(detail)
-                    .build(),
-            );
-        }
+    if !tool
+        .input_schema
+        .get("properties")
+        .is_some_and(Value::is_object)
+    {
+        return Err(ToolError::internal());
     }
-    if let Some(required) = tool.input_schema.get("required").and_then(Value::as_array) {
-        errors.extend(
-            required
-                .iter()
-                .filter_map(Value::as_str)
-                .filter(|name| !values.contains_key(*name))
-                .map(required_field),
-        );
-    }
+    let schema = Value::Object((*tool.input_schema).clone());
+    let errors = schema_errors("", values, &schema);
     if !errors.is_empty() {
         return Err(ToolError::validation_fields(errors));
     }
     Ok(())
 }
 
-fn unknown_fields(values: &JsonObject, properties: &JsonObject) -> Vec<InvalidField> {
+fn schema_errors(prefix: &str, values: &JsonObject, schema: &Value) -> Vec<InvalidField> {
+    let Some(properties) = schema["properties"].as_object() else {
+        return Vec::new();
+    };
+    let mut errors = if schema["additionalProperties"] == false {
+        unknown_fields(prefix, values, properties)
+    } else {
+        Vec::new()
+    };
+    for (name, value) in values {
+        if let Some(field_schema) = properties.get(name) {
+            collect_field_error(prefix, name, value, field_schema, &mut errors);
+        }
+    }
+    if let Some(required) = schema.get("required").and_then(Value::as_array) {
+        errors.extend(
+            required
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|name| !values.contains_key(*name))
+                .map(|name| required_field(&format!("{prefix}{name}"))),
+        );
+    }
+    errors
+}
+
+fn collect_field_error(
+    prefix: &str,
+    name: &str,
+    value: &Value,
+    schema: &Value,
+    errors: &mut Vec<InvalidField>,
+) {
+    let field = format!("{prefix}{name}");
+    if prefix.is_empty()
+        && NESTED_FIELDS.contains(&name)
+        && let Some(nested) = value.as_object()
+    {
+        errors.extend(schema_errors(&format!("{field}."), nested, schema));
+        return;
+    }
+    if let Some(detail) = argument_error(&field, value, schema) {
+        errors.push(
+            InvalidField::builder()
+                .field(field)
+                .code("invalid")
+                .detail(detail)
+                .build(),
+        );
+    }
+}
+
+fn parse_cancel_reason(object: &JsonObject) -> Result<TaskCancelReason, ToolError> {
+    let raw_code = object
+        .get("code")
+        .and_then(Value::as_str)
+        .ok_or_else(ToolError::internal)?;
+    let code = TaskCancelCode::try_from(raw_code)?;
+    let raw_words = object
+        .get("words")
+        .and_then(Value::as_str)
+        .ok_or_else(ToolError::internal)?;
+    let words = TaskReason::try_from(raw_words.to_owned())
+        .map_err(|error| ToolError::task_text("reason.words", error))?;
+    let of = match object.get("of") {
+        None => None,
+        Some(Value::String(value)) if !value.trim().is_empty() => Some(value.clone()),
+        Some(Value::String(_)) => {
+            return Err(ToolError::validation_field(
+                "reason.of",
+                if code == TaskCancelCode::Duplicate {
+                    "required"
+                } else {
+                    "invalid"
+                },
+                "Name another task in this space.",
+            ));
+        }
+        Some(_) => return Err(ToolError::internal()),
+    };
+    if code == TaskCancelCode::Duplicate && of.is_none() {
+        return Err(ToolError::validation_field(
+            "reason.of",
+            "required",
+            "Name another task in this space.",
+        ));
+    }
+    if code != TaskCancelCode::Duplicate && of.is_some() {
+        return Err(ToolError::validation_field(
+            "reason.of",
+            "invalid",
+            "Send reason.of only when code is duplicate.",
+        ));
+    }
+    Ok(TaskCancelReason::Agent { code, words, of })
+}
+
+fn unknown_fields(prefix: &str, values: &JsonObject, properties: &JsonObject) -> Vec<InvalidField> {
     let mut errors = Vec::new();
     let mut omitted = 0usize;
     for key in values.keys().filter(|key| !properties.contains_key(*key)) {
         if errors.len() < MAX_UNKNOWN_FIELDS {
             let truncated = truncate_field_name(key);
-            let detail = format!("Unknown argument `{truncated}`.");
+            let field = format!("{prefix}{truncated}");
+            let detail = format!("Unknown argument `{field}`.");
             errors.push(
                 InvalidField::builder()
-                    .field(truncated)
+                    .field(field)
                     .code("invalid")
                     .detail(detail)
                     .build(),
@@ -494,29 +688,21 @@ fn truncate_field_name(name: &str) -> Cow<'_, str> {
 }
 
 fn argument_error(name: &str, value: &Value, schema: &Value) -> Option<String> {
-    let nullable = schema["type"]
-        .as_array()
-        .is_some_and(|types| types.contains(&json!("null")));
+    let (types, nullable) = schema_types(schema);
     if nullable && value.is_null() {
         return None;
     }
-    let kind = schema["type"]
-        .as_str()
-        .or_else(|| schema["type"][0].as_str());
-    let (valid, expected) = match kind {
-        Some("string") => (value.is_string(), "a string"),
-        Some("boolean") => (value.is_boolean(), "a boolean"),
-        Some("integer") => (value.is_i64() || value.is_u64(), "an integer"),
-        Some("array") => (array_matches(value, schema), "an array of valid items"),
-        Some("object") => (
-            object_matches(value, schema),
-            "an object with the required fields",
-        ),
-        _ => (false, "a valid value"),
-    };
+    let kind = matching_type(value, &types);
     let range_error = integer_error(name, value, schema, nullable);
+    let valid = match kind {
+        Some("string" | "boolean" | "integer") => true,
+        Some("array") => array_matches(value, schema),
+        Some("object") => object_matches(value, schema),
+        _ => false,
+    };
     if !valid {
         let suffix = if nullable { " or null" } else { "" };
+        let expected = expected_types(&types);
         return Some(
             range_error.unwrap_or_else(|| format!("`{name}` must be {expected}{suffix}.")),
         );
@@ -544,6 +730,52 @@ fn argument_error(name: &str, value: &Value, schema: &Value) -> Option<String> {
     None
 }
 
+fn schema_types(schema: &Value) -> (Vec<&str>, bool) {
+    if let Some(kind) = schema["type"].as_str() {
+        return (vec![kind], false);
+    }
+    let Some(types) = schema["type"].as_array() else {
+        return (Vec::new(), false);
+    };
+    let nullable = types.iter().any(|kind| kind.as_str() == Some("null"));
+    let non_null = types
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|kind| *kind != "null")
+        .collect();
+    (non_null, nullable)
+}
+
+fn matching_type<'a>(value: &Value, types: &[&'a str]) -> Option<&'a str> {
+    types.iter().copied().find(|kind| match *kind {
+        "string" => value.is_string(),
+        "boolean" => value.is_boolean(),
+        "integer" => value.is_i64() || value.is_u64(),
+        "array" => value.is_array(),
+        "object" => value.is_object(),
+        _ => false,
+    })
+}
+
+fn expected_types(types: &[&str]) -> String {
+    let labels: Vec<_> = types
+        .iter()
+        .map(|kind| match *kind {
+            "string" => "a string",
+            "boolean" => "a boolean",
+            "integer" => "an integer",
+            "array" => "an array of valid items",
+            "object" => "an object with the required fields",
+            _ => "a valid value",
+        })
+        .collect();
+    if labels.is_empty() {
+        "a valid value".to_owned()
+    } else {
+        labels.join(" or ")
+    }
+}
+
 fn array_matches(value: &Value, schema: &Value) -> bool {
     value.as_array().is_some_and(|items| {
         items
@@ -553,25 +785,9 @@ fn array_matches(value: &Value, schema: &Value) -> bool {
 }
 
 fn object_matches(value: &Value, schema: &Value) -> bool {
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    let Some(properties) = schema["properties"].as_object() else {
-        return false;
-    };
-    let required = schema["required"].as_array().is_none_or(|required| {
-        required
-            .iter()
-            .filter_map(Value::as_str)
-            .all(|name| object.contains_key(name))
-    });
-    required
-        && object.iter().all(|(name, value)| {
-            properties.get(name).map_or_else(
-                || schema["additionalProperties"] != false,
-                |schema| argument_error(name, value, schema).is_none(),
-            )
-        })
+    value.as_object().is_some_and(|object| {
+        schema["properties"].is_object() && schema_errors("", object, schema).is_empty()
+    })
 }
 
 fn integer_error(name: &str, value: &Value, schema: &Value, nullable: bool) -> Option<String> {

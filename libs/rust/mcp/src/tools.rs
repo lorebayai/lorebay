@@ -1,8 +1,8 @@
 use lorebay_core::{
     CallTarget, Caller, CreatedTask, DEFAULT_PAGE_SIZE, FileStreams, LibraryState,
-    ListedDirectoryPerson, Page, TaskError, TaskGroups, TaskRead, TaskState, TaskTarget, TaskTitle,
-    TaskWrite, Write, WriteOperation, add_checkpoint, change_task, claim_task, create_task,
-    decode_task_id, encode_task_id, get_agent_file_download, list_directory_people,
+    ListedDirectoryPerson, Page, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle, TaskWrite,
+    Write, WriteOperation, add_checkpoint, cancel_task, change_task, claim_task, create_task,
+    decode_task_id, encode_task_id, finish_task, get_agent_file_download, list_directory_people,
     list_space_members, list_spaces, list_task_groups, plan_task, read_checkpoint, read_space,
     read_task_by_id,
 };
@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::arguments::Arguments;
+use super::arguments::{Arguments, TaskUpdate};
 use super::catalog::ToolName;
 use super::error::ToolError;
 use super::idempotency::{Written, first_id, record_id, recorded, write_once};
@@ -228,19 +228,21 @@ async fn update(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    let changes = arguments.changes()?;
-    let operation = if changes.state == Some(TaskState::Canceled) {
-        WriteOperation::CancelTask
-    } else {
-        WriteOperation::ChangeTask
+    let update = arguments.task_update()?;
+    let operation = match &update {
+        TaskUpdate::Cancel(_) => WriteOperation::CancelTask,
+        TaskUpdate::Change(_) => WriteOperation::ChangeTask,
+        TaskUpdate::Finish(_) => WriteOperation::FinishTask,
     };
     let read = write_task(
         state,
         caller,
         arguments,
         operation,
-        async |write: &mut Write<'_>, target: TaskTarget<'_>| {
-            change_task(write, caller, target, changes).await
+        async |write: &mut Write<'_>, target: TaskTarget<'_>| match update {
+            TaskUpdate::Cancel(input) => cancel_task(write, caller, target, input).await,
+            TaskUpdate::Change(changes) => change_task(write, caller, target, changes).await,
+            TaskUpdate::Finish(input) => finish_task(write, caller, target, input).await,
         },
     )
     .await?;
