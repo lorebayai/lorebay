@@ -98,6 +98,7 @@ import {
   decisionStory,
   inboxPreset,
   ownAgentApproval,
+  ownAgentApprove,
   ownAgentOutcome,
   ownAgentRequest,
   ownAgentViewer,
@@ -1701,16 +1702,6 @@ export function OwnAgentInbox({
         [request, otherRequest].map((item) => {
           const actions = decisionActions(item);
           const approved = actions.inline.Approved;
-          const items =
-            item.id === other.id
-              ? 3
-              : kind === "three"
-                ? 3
-                : kind === "twelve"
-                  ? 12
-                  : 1;
-          const label =
-            items > 1 ? `Approve ${String(items)} items` : "Approve";
           return [
             item.id,
             {
@@ -1719,8 +1710,10 @@ export function OwnAgentInbox({
                 ...actions.inline,
                 Approved: approved && {
                   ...approved,
-                  label,
-                  accessibleName: `${label}: ${item.question}`,
+                  ...ownAgentApprove(
+                    item.id === other.id ? "three" : kind,
+                    item.question,
+                  ),
                 },
               },
               approveBlocked:

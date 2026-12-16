@@ -285,6 +285,10 @@
   justify-self: center;
 }
 
+.ownAgentColumn > a svg {
+  transform: scaleX(var(--inline-direction-sign));
+}
+
 .ownAgentHead {
   display: grid;
   min-inline-size: 0;
@@ -310,8 +314,22 @@
   gap: 0;
 }
 
+.ownAgent[data-phone] .ownAgentHead {
+  padding-block-start: env(safe-area-inset-top);
+}
+
+.ownAgent[data-phone] .ownAgentHead > :not(.ownAgentBrand) {
+  padding-right: max(var(--space-gutter-phone), env(safe-area-inset-right));
+  padding-block-end: var(--space-md);
+  padding-left: max(var(--space-gutter-phone), env(safe-area-inset-left));
+}
+
 .ownAgent[data-phone] .ownAgentColumn > a {
   justify-self: stretch;
   min-block-size: var(--request-pane-action-phone-height);
   margin-block-end: env(safe-area-inset-bottom);
+}
+
+.ownAgent[data-phone] .ownAgentColumn > a:focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
 }

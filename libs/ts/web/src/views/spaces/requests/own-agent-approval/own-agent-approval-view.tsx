@@ -25,7 +25,11 @@ export type OwnAgentApprovalViewProps = {
   /** Takes the place of the actions while the approval itself is open. */
   resolution?: ReactNode;
   disabled?: boolean;
+  /** A decision is being sent: both actions ignore presses and keep keyboard focus. */
+  deciding?: boolean;
   error?: string;
+  /** Redraws the error, so a repeated one is announced again. */
+  errorKey?: number;
   approveLabel?: string;
   contextLabel?: string;
   approveAccessibleName?: string;
@@ -189,7 +193,9 @@ export function OwnAgentApprovalView({
   phone,
   resolution,
   disabled = false,
+  deciding = false,
   error,
+  errorKey,
   approveLabel,
   contextLabel,
   approveAccessibleName,
@@ -224,8 +230,8 @@ export function OwnAgentApprovalView({
       data-phone={phone || undefined}
       footer={
         <>
-          {error && (
-            <Notice tone="danger" role="alert">
+          {!settled && error && (
+            <Notice key={errorKey} tone="danger" role="alert">
               {error}
             </Notice>
           )}
@@ -239,7 +245,8 @@ export function OwnAgentApprovalView({
                   <Button
                     size="page-action"
                     variant="primary"
-                    disabled={disabled || !!approveBlocked}
+                    disabled={disabled || deciding || !!approveBlocked}
+                    focusableWhenDisabled={deciding}
                     aria-label={approveAccessibleName}
                     onClick={() => {
                       decided.current = true;
@@ -256,7 +263,8 @@ export function OwnAgentApprovalView({
                     ref={declineButton}
                     size="page-action"
                     variant="ghost"
-                    disabled={disabled}
+                    disabled={disabled || deciding}
+                    focusableWhenDisabled={deciding}
                     onClick={() => {
                       setDeclining(true);
                     }}
