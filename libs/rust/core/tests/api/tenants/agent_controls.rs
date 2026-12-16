@@ -1375,10 +1375,7 @@ async fn assert_departure_events(fixture: &Fixture, effects: &AgentDeparture) ->
             let states = event.states.as_ref().context("departure states")?;
             if kind == "request.withdrawn" {
                 assert_eq!(states.before.as_deref(), Some("pending"));
-                assert_eq!(event.metadata["kind"], "knowledge");
-                assert_eq!(event.metadata["waits_on_after"], Value::Null);
-                assert!(event.metadata["asker_agent"].is_string());
-                assert_eq!(event.metadata["asker_sponsor"], fixture.person.person_id);
+                assert_withdrawal_metadata(fixture, event).await?;
             } else {
                 assert!(matches!(
                     states.before.as_deref(),
@@ -1391,6 +1388,23 @@ async fn assert_departure_events(fixture: &Fixture, effects: &AgentDeparture) ->
             assert!(event.recipients.is_empty());
         }
     }
+    Ok(())
+}
+
+async fn assert_withdrawal_metadata(fixture: &Fixture, event: &lorebay_core::Event) -> Result<()> {
+    let id = event.refs.record.as_ref().context("request reference")?.id;
+    let (request, _) =
+        read_person_request_by_id(&fixture.state, &fixture.person, &id.to_string()).await?;
+    assert_eq!(
+        event.metadata["kind"],
+        match request.details.kind.as_str() {
+            "proposal" => "knowledge",
+            kind => kind,
+        }
+    );
+    assert_eq!(event.metadata["waits_on_after"], Value::Null);
+    assert!(event.metadata["asker_agent"].is_string());
+    assert_eq!(event.metadata["asker_sponsor"], fixture.person.person_id);
     Ok(())
 }
 

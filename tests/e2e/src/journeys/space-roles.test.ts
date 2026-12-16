@@ -153,6 +153,18 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
     toolRecord(
       await toolWrite(reviewer, "claim_task", { task_id: child.task_id }),
     );
+    const spaces = toolRecord<{
+      items: readonly { id: string; caller_person_id: string }[];
+    }>(await reviewer.call("list_spaces", {}));
+    toolRecord(
+      await toolWrite(reviewer, "ask_question", {
+        space_id: space.id,
+        task_id: child.task_id,
+        to: spaces.items.find(({ id }) => id === space.id)?.caller_person_id,
+        question: `Continue ${label}?`,
+        wait: true,
+      }),
+    );
     const request = toolRecord<RequestRecord>(
       await toolWrite(reviewer, "create_request", {
         task_id: child.task_id,
@@ -160,7 +172,6 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
         path: `${label}.md`,
         summary: label,
         content: `# ${label}`,
-        wait: true,
       }),
     );
     const started = toolRecord<TaskRecord>(

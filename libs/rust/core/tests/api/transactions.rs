@@ -187,7 +187,11 @@ async fn departure_rollback(fixture: &Fixture) {
         serde_json::to_value(preview).unwrap()
     );
     assert_eq!(outcome.records.len(), 1);
-    assert_eq!(outcome.records[0].work_transitions.len(), 2);
+    assert_eq!(outcome.records[0].work_transitions.len(), 3);
+    assert_eq!(
+        (outcome.value.working_tasks, outcome.value.requests),
+        (1, 2)
+    );
     assert_eq!(
         outcome.value.withdrawn_request_keys[0].key,
         request.person_request.details.key
