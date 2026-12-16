@@ -19,9 +19,9 @@ export const host: Host = {
   roles: [
     ...coreRoles,
     {
-      id: "helper",
-      label: "Helper",
-      description: "Helps the team",
+      id: "reader",
+      label: "Reader",
+      description: "Reads in every space",
       surface: "fixture_extra",
     },
   ],

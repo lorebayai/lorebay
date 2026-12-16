@@ -57,6 +57,18 @@ Each agent is one entry, with what stops for it under its name.
 
 Storybook: Remove a member with many effects.
 
+## A server's own role
+
+A server can offer its own roles after Admin and Member, in the role picker
+and the role filter. When it stops offering one, a person who holds it keeps
+its name in the list and the record (shown as plain text where the reader
+cannot change it), and nobody else can be given it.
+
+Storybook: A server's role in the role picker · A server's role that's no
+longer offered · A server's role that's no longer offered on a phone ·
+Members filtered by a server's role · Members filtered by a server's role on
+a phone.
+
 ## A change and its answer
 
 A role change keeps its answer beside the role: on its way, saved, refused

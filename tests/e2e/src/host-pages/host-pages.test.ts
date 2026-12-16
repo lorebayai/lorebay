@@ -115,31 +115,31 @@ test("web/host-pages/roles: Offer a host role only while released", async ({
       page.getByRole("menuitemradio", { name: /^Member/u }),
     ).toBeVisible();
     await expect(
-      page.getByRole("menuitemradio", { name: /^Helper/u }),
+      page.getByRole("menuitemradio", { name: /^Reader/u }),
     ).toHaveCount(released ? 1 : 0);
     await page.keyboard.press("Escape");
   }
   hostRun.backend.set({ extra: false });
   await page.goto(discovery.bases.web + "/help?roles=filter");
   const roleFilter = page.getByRole("combobox", {
-    name: "Filter by role, Helper",
+    name: "Filter by role, Reader",
     exact: true,
   });
-  await expect(roleFilter).toHaveText("Helper");
+  await expect(roleFilter).toHaveText("Reader");
   await roleFilter.click();
   await page.getByRole("option", { name: "All roles", exact: true }).click();
   await page
     .getByRole("combobox", { name: "Filter by role, All roles", exact: true })
     .click();
   await expect(
-    page.getByRole("option", { name: "Helper", exact: true }),
+    page.getByRole("option", { name: "Reader", exact: true }),
   ).toHaveCount(0);
   await page.keyboard.press("Escape");
   await new Shell(page, discovery.bases.web).usePhone();
   await page.goto(discovery.bases.web + "/help?roles=filter&phone=1");
   await page.getByRole("button", { name: "Filters · 1", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Remove Role: Helper", exact: true }),
+    page.getByRole("button", { name: "Remove Role: Reader", exact: true }),
   ).toBeVisible();
 });
 
@@ -263,10 +263,10 @@ spaceModeTest.describe("space nav mode", () => {
         page.getByRole("heading", { name: "Directory", exact: true }),
       ).toBeVisible();
       await page
-        .getByRole("button", { name: "First space", exact: true })
+        .getByRole("button", { name: "Customer research", exact: true })
         .click();
       await page
-        .getByRole("menuitemradio", { name: "Second space", exact: true })
+        .getByRole("menuitemradio", { name: "Crew launch", exact: true })
         .click();
       await expect(page).toHaveURL(
         discovery.bases.web + "/help/sample-team/second/reports",

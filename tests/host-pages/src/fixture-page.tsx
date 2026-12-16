@@ -82,7 +82,7 @@ export async function readFixturePage(
       notice
     );
   }
-  if (!access.viewer) return <h1>Directory</h1>;
+  if (!access.viewer) return <FixtureDirectory />;
   const namespace = await pageNamespace();
   const discovery = await readDiscovery();
   const answer = await call(payload, {});
