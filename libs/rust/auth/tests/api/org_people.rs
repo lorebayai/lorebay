@@ -1,4 +1,4 @@
-use std::mem::take;
+use std::cell::RefCell;
 use std::pin::pin;
 use std::slice::from_ref;
 use std::sync::Arc;
@@ -7,6 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use chrono::Utc;
+use futures_util::TryFutureExt;
 use lorebay_auth::{
     AccountInbound, AuthState, ChangedOrgPerson, CheckedOrgPerson, CreatedOrg, NewOrg,
     OrgPersonChange, OrgPersonError, OrgPersonTarget, PersonCaller, ProfileChange, VerifiedCaller,
@@ -27,9 +28,9 @@ use lorebay_problem::ExitCodes;
 use sea_orm::sea_query::Query;
 use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction, SqlErr};
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::oneshot;
 use tokio::time::sleep;
-use tokio::{join, select};
+use tokio::{select, try_join};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -189,9 +190,9 @@ async fn org_role_change_records_person_changed_with_roles_before_and_after() ->
     with_database(async |db| {
         let f = RoleFixture::new(db, None, &["alice", "bob"]).await?;
         let both = [ChangePerson, ChangePersonGrants];
-        f.joint_write(Some("first"), (Member, "bob", 0), &both)
+        f.joint_write([None, Some("first")], (Member, "bob", 0), &both)
             .await?;
-        f.joint_write(None, (Admin, "Changed", 1), &both[1..])
+        f.joint_write([Some("first"), None], (Admin, "Changed", 1), &both[1..])
             .await?;
         let events = f.assert_state(Some(Admin), "Changed", 1).await?;
         let event = &events[0];
@@ -207,7 +208,7 @@ async fn org_role_change_records_person_changed_with_roles_before_and_after() ->
         for records in [1, 0] {
             let rename = patch(Some("Rename only"), Some(Admin));
             f.check(rename, async |_| Ok(())).await?;
-            assert_eq!(f.seen().await, [(Admin, Admin)]);
+            assert_eq!(f.checks.take(), [(Admin, Admin)]);
             assert_eq!(f.port.asks().last().unwrap().role, Unchanged);
             assert_eq!(f.h.snapshot_records().last().unwrap().len(), records);
             let events = f.assert_state(Some(Admin), "Rename only", 2).await?;
@@ -302,30 +303,22 @@ async fn org_role_change_check_holds_locks_until_commit_when_changes_race() -> R
     with_database(async |db| {
         let mut f = RoleFixture::new(db, None, ROLE_PEOPLE).await?;
         f.change(patch(None, Some(Admin))).await?;
-        let tenant = Uuid::parse_str(&f.org.id)?;
+        let (tenant, bob) = (Uuid::parse_str(&f.org.id)?, f.target);
         f.bearer = token(&create_browser_session(&f.state, "bob").await?)?.to_owned();
         f.caller = org_person_identity(&f.state, &f.bearer, &f.org.slug).await?;
-        let alice = person_id_in(&f.h, tenant, "alice").await?;
-        let charlie = person_id_in(&f.h, tenant, "charlie").await?;
-        assert!(alice < f.target && f.target < charlie);
-        for (target, held, role) in [(alice, Admin, Member), (charlie, Member, Admin)] {
-            f.target = target;
+        for (name, held, changes) in [("alice", Admin, 4), ("charlie", Member, 7)] {
+            let role = if held == Admin { Member } else { Admin };
+            f.target = person_id_in(&f.h, tenant, name).await?;
+            assert_eq!(f.target < bob, name == "alice");
             let back = f.check(patch(None, Some(held)), async |_| Ok(()));
-            f.race(db, role, async { Ok(back.await?) }).await?;
-            assert_eq!(f.seen().await, [(held, role), (role, held)]);
+            f.race(db, role, back.err_into()).await?;
+            assert_eq!(f.checks.take(), [(held, role), (role, held)]);
             let removal = f.request(Method::DELETE, json!({}), StatusCode::OK);
             f.race(db, role, removal).await?;
-            assert_eq!(f.seen().await, [(held, role)]);
-            let database = f.state.database.connection();
-            let events = wait_for_events(database, 4, |event| {
-                let record = event.refs.record.as_ref();
-                record.is_some_and(|record| record.id == target) && event.kind != "person.added"
-            })
-            .await?;
-            assert_eq!(events[2].metadata["after"], json!({"role": role.as_str()}));
-            assert_eq!(events[3].kind, "person.removed");
-            let left = org_role_in(database, &f.org.id, &target.to_string()).await?;
-            assert!(!left.active);
+            assert_eq!(f.checks.take(), [(held, role)]);
+            let events = f.assert_state(None, name, changes).await?;
+            let after = &events[changes - 1].metadata["after"];
+            assert_eq!(after, &json!({"role": role.as_str()}));
         }
         Ok(())
     })
@@ -404,7 +397,7 @@ struct RoleFixture {
     foreign: Uuid,
     bearer: String,
     port: Arc<PeopleEntitlements>,
-    checks: Arc<Mutex<Vec<(OrgRole, OrgRole)>>>,
+    checks: RefCell<Vec<(OrgRole, OrgRole)>>,
 }
 
 impl RoleFixture {
@@ -433,19 +426,18 @@ impl RoleFixture {
             foreign: Uuid::parse_str(&other.person.id)?,
             bearer,
             port,
-            checks: Arc::default(),
+            checks: RefCell::default(),
         })
     }
 
     async fn joint_write(
         &self,
-        grant: Option<&str>,
+        [stored, grant]: [Option<&str>; 2],
         (role, name, events): (OrgRole, &str, usize),
         operations: &[WriteOperation],
     ) -> Result<()> {
         let state = &self.state;
         let rows = host_row_count(state).await?;
-        let stored = self.person().await?.grants.takes_ownerless;
         for fails in [true, false] {
             let (key, id, tenant) = (Uuid::now_v7(), self.target.to_string(), &self.org.id);
             let grants = PersonGrantChanges::new(Some(grant.map(str::to_owned)))?;
@@ -467,7 +459,7 @@ impl RoleFixture {
                     Ok::<_, OrgPersonError>(changed)
                 })
                 .await;
-            assert_eq!(self.seen().await, [(role, Admin)]);
+            assert_eq!(self.checks.take(), [(role, Admin)]);
             match (fails, result) {
                 (true, Err(OrgPersonError::Database(error))) => {
                     assert!(matches!(
@@ -476,7 +468,6 @@ impl RoleFixture {
                     ));
                     tx.rollback().await?;
                     assert_eq!(host_row_count(&self.state).await?, rows);
-                    assert_eq!(self.person().await?.grants.takes_ownerless, stored);
                     self.assert_state(Some(role), name, events).await?;
                 }
                 (false, Ok(outcome)) => {
@@ -493,6 +484,8 @@ impl RoleFixture {
                 }
                 (_, other) => anyhow::bail!("unexpected host write: {other:?}"),
             }
+            let held = self.person().await?.grants.takes_ownerless;
+            assert_eq!(held.as_deref(), if fails { stored } else { grant });
             let ask = self.port.asks().pop().context("role ask")?;
             assert_eq!(
                 ask.caller,
@@ -511,12 +504,13 @@ impl RoleFixture {
             .to_string();
         bob.person_id = self.target.to_string();
         let promote = || patch(None, Some(Admin));
+        let mut f = self.clone();
         for (caller, target, code) in [
             (&self.caller, self.foreign, "not_found.generic"),
             (&bob, self.target, "access.role_not_allowed"),
         ] {
-            let error = self.refuse_as(caller, target, promote()).await?;
-            assert_eq!(error.code(), code);
+            (f.caller, f.target) = (caller.clone(), target);
+            assert_eq!(f.refuse(promote()).await?.code(), code);
         }
         self.request(Method::DELETE, json!({}), StatusCode::OK)
             .await?;
@@ -524,8 +518,8 @@ impl RoleFixture {
             (&self.caller, self.target),
             (&bob, Uuid::parse_str(&self.caller.person_id)?),
         ] {
-            let error = self.refuse_as(caller, target, promote()).await?;
-            assert_eq!(error.code(), "not_found.generic");
+            (f.caller, f.target) = (caller.clone(), target);
+            assert_eq!(f.refuse(promote()).await?.code(), "not_found.generic");
         }
         self.h
             .apply_users(Uuid::parse_str(&self.org.id)?, &self.org.slug, ROLE_PEOPLE)
@@ -549,19 +543,16 @@ impl RoleFixture {
             response_json(response, StatusCode::FORBIDDEN).await?["code"],
             "access.role_not_allowed"
         );
-        assert!(matches!(
-            self.refuse(patch(None, Some(Member))).await?,
-            OrgPersonError::NotFound
-        ));
+        let error = self.refuse(patch(None, Some(Member))).await?;
+        assert!(matches!(error, OrgPersonError::NotFound));
         self.check(patch(Some("Deleting"), None), async |_| Ok(()))
             .await?;
-        assert_eq!(self.seen().await, [(Member, Member)]);
+        assert_eq!(self.checks.take(), [(Member, Member)]);
         self.assert_state(Some(Member), "Deleting", 1).await?;
-        assert!(matches!(
-            self.refuse_as(bob, self.target, patch(None, Some(Admin)))
-                .await?,
-            OrgPersonError::AccountDeleted
-        ));
+        let mut f = self.clone();
+        f.caller = bob.clone();
+        let error = f.refuse(patch(None, Some(Admin))).await?;
+        assert!(matches!(error, OrgPersonError::AccountDeleted));
         self.request(Method::DELETE, json!({}), StatusCode::OK)
             .await?;
         self.assert_state(None, "Deleting", 1).await?;
@@ -579,17 +570,11 @@ impl RoleFixture {
         let target = target.person_id(self.target).build();
         change_org_person_checked_in(write, &self.caller, target, change, async |tx, ask| {
             assert_eq!(ask.caller, &caller);
-            self.checks
-                .lock()
-                .await
-                .push((ask.held.role, ask.proposed_role));
+            let saw = (ask.held.role, ask.proposed_role);
+            self.checks.borrow_mut().push(saw);
             check(tx).await
         })
         .await
-    }
-
-    async fn seen(&self) -> Vec<(OrgRole, OrgRole)> {
-        take(&mut *self.checks.lock().await)
     }
 
     async fn check(
@@ -625,20 +610,9 @@ impl RoleFixture {
     }
 
     async fn refuse(&self, change: OrgPersonChange) -> Result<OrgPersonError> {
-        self.refuse_as(&self.caller, self.target, change).await
-    }
-
-    async fn refuse_as(
-        &self,
-        caller: &PersonCaller,
-        target: Uuid,
-        change: OrgPersonChange,
-    ) -> Result<OrgPersonError> {
-        let mut f = self.clone();
-        (f.caller, f.target) = (caller.clone(), target);
-        let checked = f.check(change.clone(), async |_| Ok(())).await.err();
-        assert!(f.seen().await.is_empty());
-        let error = f.change(change).await.err().context("refusal")?;
+        let checked = self.check(change.clone(), async |_| Ok(())).await.err();
+        assert!(self.checks.take().is_empty());
+        let error = self.change(change).await.err().context("refusal")?;
         assert_eq!(checked.map(|checked| checked.code()), Some(error.code()));
         Ok(error)
     }
@@ -659,15 +633,14 @@ impl RoleFixture {
             reached.await?;
             let mut rival = pin!(rival);
             select! {
-                _ = &mut rival => anyhow::bail!("the rival did not wait"),
+                ended = &mut rival => anyhow::bail!("the rival did not wait: {:?}", ended.err()),
                 waited = rival_waits(db) => waited?,
             }
             release.send(()).ok().context("first change ended")?;
             rival.await
         };
-        let (first, rival) = join!(first, second);
-        first?;
-        rival.map(drop)
+        try_join!(first.err_into(), second)?;
+        Ok(())
     }
 
     async fn change(&self, patch: OrgPersonChange) -> Result<ChangedOrgPerson, OrgPersonError> {
