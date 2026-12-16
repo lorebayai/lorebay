@@ -137,26 +137,26 @@ fn build_knowledge_map(entries: &[MapEntryInput], line_limit: usize) -> Knowledg
     }
     let tree = collect_map_tree(entries);
     let expanded = render_expanded_items(&tree);
-    if expanded.len() <= line_limit {
-        let text = render_map_text(&expanded, None);
+    let expanded_text = render_map_text(&expanded, None);
+    if rendered_line_count(&expanded_text) <= line_limit {
         return KnowledgeMap {
             items: expanded,
             more: 0,
             more_line: None,
-            text,
+            text: expanded_text,
         };
     }
     let mut top_items = render_top_level_items(&tree);
-    if top_items.len() <= line_limit {
-        let text = render_map_text(&top_items, None);
+    let top_text = render_map_text(&top_items, None);
+    if rendered_line_count(&top_text) <= line_limit {
         return KnowledgeMap {
             items: top_items,
             more: 0,
             more_line: None,
-            text,
+            text: top_text,
         };
     }
-    let kept = line_limit.saturating_sub(1);
+    let kept = fit_item_count(&top_items, line_limit.saturating_sub(1));
     let more = top_items.len() - kept;
     top_items.truncate(kept);
     let more_line = format!(
@@ -315,17 +315,51 @@ fn entry_item(entry: &MapEntryInput) -> KnowledgeMapItem {
     }
 }
 
+fn single_line_summary(summary: &str) -> String {
+    summary
+        .split(['\r', '\n', '\u{0085}', '\u{2028}', '\u{2029}'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn rendered_line_count(text: &str) -> usize {
+    if text.is_empty() {
+        0
+    } else {
+        text.split('\n').count()
+    }
+}
+
+fn fit_item_count(items: &[KnowledgeMapItem], max_lines: usize) -> usize {
+    let mut used = 0;
+    let mut count = 0;
+    for item in items {
+        let lines = rendered_line_count(&render_map_line(item));
+        if used + lines > max_lines {
+            break;
+        }
+        used += lines;
+        count += 1;
+    }
+    count
+}
+
+fn render_map_line(item: &KnowledgeMapItem) -> String {
+    match item {
+        KnowledgeMapItem::Entry { path, summary, .. } => {
+            format!("{path} — {}", single_line_summary(summary))
+        }
+        KnowledgeMapItem::Folder { path, name, count } => format!(
+            "{path} · {name} · {count} {}",
+            if *count == 1 { "entry" } else { "entries" }
+        ),
+    }
+}
+
 fn render_map_text(items: &[KnowledgeMapItem], more_line: Option<&str>) -> String {
-    let mut lines = items
-        .iter()
-        .map(|item| match item {
-            KnowledgeMapItem::Entry { path, summary, .. } => format!("{path} — {summary}"),
-            KnowledgeMapItem::Folder { path, name, count } => format!(
-                "{path} · {name} · {count} {}",
-                if *count == 1 { "entry" } else { "entries" }
-            ),
-        })
-        .collect::<Vec<_>>();
+    let mut lines = items.iter().map(render_map_line).collect::<Vec<_>>();
     if let Some(more_line) = more_line {
         lines.push(more_line.to_owned());
     }
@@ -371,9 +405,9 @@ mod tests {
         }
     }
 
-    fn numbered_entries(prefix: &str, count: usize) -> Vec<MapEntryInput> {
+    fn numbered_entries(prefix: &str, count: usize, summary: &str) -> Vec<MapEntryInput> {
         (0..count)
-            .map(|index| entry(&format!("{prefix}{index:03}"), "Summary"))
+            .map(|index| entry(&format!("{prefix}{index:03}"), summary))
             .collect()
     }
 
@@ -401,7 +435,7 @@ mod tests {
             ),
             case(
                 "exact 200 expanded lines stays expanded",
-                numbered_entries("f/item-", 199),
+                numbered_entries("f/item-", 199, "Summary"),
                 once("f/ · F · 199 entries".to_owned())
                     .chain((0..199).map(|index| format!("f/item-{index:03} — Summary")))
                     .collect(),
@@ -410,14 +444,14 @@ mod tests {
             ),
             case(
                 "201 expanded lines collapses to top-level lines",
-                numbered_entries("f/item-", 200),
+                numbered_entries("f/item-", 200, "Summary"),
                 vec!["f/ · F · 200 entries".into()],
                 0,
                 None,
             ),
             case(
                 "200 top-level items keeps all without footer",
-                numbered_entries("doc-", 200),
+                numbered_entries("doc-", 200, "Summary"),
                 (0..200)
                     .map(|index| format!("doc-{index:03} — Summary"))
                     .collect(),
@@ -426,7 +460,7 @@ mod tests {
             ),
             case(
                 "201 top-level items caps at 199 plus footer",
-                numbered_entries("doc-", 201),
+                numbered_entries("doc-", 201, "Summary"),
                 (0..199)
                     .map(|index| format!("doc-{index:03} — Summary"))
                     .chain(once("2 more entries · list the root folder".to_owned()))
@@ -437,10 +471,48 @@ mod tests {
         ]
     }
 
+    fn multiline_map_cases() -> Vec<MapCase> {
+        vec![
+            case(
+                "200 expanded items with multiline summaries render 200 lines",
+                numbered_entries("f/item-", 199, "Line one\nLine two"),
+                once("f/ · F · 199 entries".to_owned())
+                    .chain((0..199).map(|index| format!("f/item-{index:03} — Line one Line two")))
+                    .collect(),
+                0,
+                None,
+            ),
+            case(
+                "200 top-level items with multiline summaries render 200 lines without footer",
+                numbered_entries("doc-", 200, "Line one\r\nLine two"),
+                (0..200)
+                    .map(|index| format!("doc-{index:03} — Line one Line two"))
+                    .collect(),
+                0,
+                None,
+            ),
+            case(
+                "201 top-level items with multiline summaries cap at 199 plus footer on 200 lines",
+                numbered_entries("doc-", 201, "Line one\r\nLine two\rLine three\n\nLine four"),
+                (0..199)
+                    .map(|index| format!("doc-{index:03} — Line one Line two Line three Line four"))
+                    .chain(once("2 more entries · list the root folder".to_owned()))
+                    .collect(),
+                2,
+                Some("2 more entries · list the root folder"),
+            ),
+        ]
+    }
+
     #[test]
     fn build_knowledge_map_covers_folder_collapse_and_top_level_cap_cases() {
-        for case in map_cases() {
+        for case in map_cases().into_iter().chain(multiline_map_cases()) {
             let map = build_knowledge_map(&case.entries, MAP_LINE_LIMIT);
+            assert!(
+                map.text.lines().count() <= MAP_LINE_LIMIT,
+                "case: {}",
+                case.name
+            );
             let expected_text = case.expected_lines.join("\n");
             assert_eq!(map.text, expected_text, "case: {}", case.name);
             assert_eq!(map.more, case.expected_more, "case: {}", case.name);
