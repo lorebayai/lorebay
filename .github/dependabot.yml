@@ -20,6 +20,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 1
+    ignore:
+      # typescript-eslint refuses to load under TypeScript 7.
+      - dependency-name: typescript
+        versions: [">=7"]
     groups:
       npm:
         patterns: ["*"]
