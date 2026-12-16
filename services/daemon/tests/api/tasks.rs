@@ -385,7 +385,6 @@ async fn create_task_fails_when_person_is_viewer() {
     server.stop().await;
 }
 
-
 #[tokio::test]
 async fn add_checkpoint_gives_each_checkpoint_a_distinct_increasing_time() {
     let (server, person, agent) = setup().await;
@@ -1184,7 +1183,6 @@ async fn assert_keyed_task_writes(
     )
     .await;
 }
-
 
 async fn task_time_groups(server: &Server, person: &Value, agent: &Value, task: &Value) {
     let current = read(server, person, task["key"].as_str().unwrap()).await;

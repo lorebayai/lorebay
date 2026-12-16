@@ -1,9 +1,8 @@
-use reqwest::{Method, StatusCode};
+use reqwest::Method;
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, authorize_for, call, call_error, login, request, task_key};
-use crate::person_requests::helpers::approve;
-use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
+use crate::helpers::{Server, authorize_for, call, call_error, login, task_key};
+use crate::tasks::helpers::{self as tasks, SPACE};
 
 #[tokio::test]
 async fn claim_task_names_other_party_and_explains_final_states() {
@@ -60,8 +59,6 @@ async fn claim_task_names_other_party_and_explains_final_states() {
     server.stop().await;
 }
 
-
-
 #[tokio::test]
 async fn update_task_to_planned_refuses_before_and_after_work() {
     let (server, person, agent) = tasks::setup().await;
@@ -116,7 +113,6 @@ async fn update_task_to_planned_refuses_before_and_after_work() {
     assert_eq!(ended["state"], "done");
     server.stop().await;
 }
-
 
 #[tokio::test]
 async fn planned_task_keeps_planner_after_cross_party_claim() {

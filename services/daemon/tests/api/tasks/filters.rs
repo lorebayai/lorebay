@@ -1,14 +1,13 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
+use crate::helpers::named_agent_id;
 use crate::helpers::{
-    Server, agent_path, assert_problem, authorize_for, call as call_tool, create_space,
-    done_result, list_page, list_response, login, millis, request, task_key,
+    Server, agent_path, assert_problem, authorize_for, done_result, list_page, list_response,
+    login, request, task_key,
 };
-use crate::helpers::{join_agent_in_space, named_agent_id};
 
-use super::helpers::{SPACE, append, create, read, setup, space_member, tasks_path};
-
+use super::helpers::{SPACE, create, read, setup, space_member, tasks_path};
 
 #[tokio::test]
 async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
@@ -29,8 +28,6 @@ async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
     assert_eq!(page["items"][0]["agent_name"], "Bob agent");
     server.stop().await;
 }
-
-
 
 #[tokio::test]
 async fn list_tasks_matches_keyword_in_title_literally() {
@@ -309,7 +306,6 @@ async fn change(server: &Server, tokens: &Value, task: &Value, changes: Value) -
     );
     changed
 }
-
 
 fn keys(page: &Value) -> Vec<&str> {
     page["items"]

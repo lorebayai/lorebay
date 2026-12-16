@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 
 use api_helpers::{
-    Server, TEST_PASSWORD, assert_problem, authorize_for, call, create_space, decode_claims,
-    list_page, login, millis, namespace_space_path, request, task_key,
+    Server, TEST_PASSWORD, assert_problem, authorize_for, call, create_space, decode_claims, login,
+    millis, namespace_space_path, request, task_key,
 };
 
 use super::helpers::{
@@ -67,7 +67,6 @@ async fn change_task_sets_end_time_and_persists_done() {
     server.stop().await;
 }
 
-
 #[tokio::test]
 async fn add_checkpoint_refuses_when_task_is_done() {
     let (server, person, agent) = setup().await;
@@ -96,7 +95,6 @@ async fn add_checkpoint_refuses_when_task_is_done() {
     assert_eq!(read(&server, &person, &task_key(1)).await, ended);
     server.stop().await;
 }
-
 
 #[tokio::test]
 async fn add_checkpoint_fails_with_state_hint_for_planned_and_final_tasks() {
@@ -434,7 +432,6 @@ async fn cancel_task_requires_abandonment_and_confirmation_for_admin() {
     space_member(&server, &person, Method::DELETE, "").await;
     server.stop().await;
 }
-
 
 #[tokio::test]
 async fn change_task_fails_when_person_became_viewer() {

@@ -1,8 +1,6 @@
-use crate::helpers::done_body;
-use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -20,10 +18,8 @@ use url::{Url, form_urlencoded};
 
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
-    agents_path, api, ask_approval_request, ask_request, assert_success, assert_usage, body,
-    create, create_person_request, create_task, knowledge_json, list_items, next_command, oauth,
-    output_args, path_commands, person_request_json, promote_admin, run_list_hint,
-    show_person_request, update_task,
+    agents_path, api, assert_success, assert_usage, body, create, create_task, knowledge_json,
+    list_items, next_command, oauth, output_args, path_commands, promote_admin, run_list_hint,
 };
 
 #[tokio::test]
@@ -163,7 +159,6 @@ pub(super) async fn assert_rule_continuation(proxy: &Proxy, space: &str, keys: &
     assert_eq!(list_items(&last).len(), 2);
     proxy.fault.store(0, Ordering::SeqCst);
 }
-
 
 #[tokio::test]
 async fn space_create_retries_in_progress_write_until_deadline() {
@@ -550,64 +545,6 @@ const LOSE_REQUEST_WRITE: u8 = 55;
 const LOSE_MEMBER_REMOVE: u8 = 56;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
-
-const KNOWLEDGE_WRITES: &[(&str, &str, &str)] = &[
-    (
-        "knowledge write keys.md --space retry-team --summary Keys --content Original",
-        "POST",
-        "knowledge",
-    ),
-    (
-        "knowledge edit K-1 --space retry-team --version 1 --content Changed",
-        "PATCH",
-        "knowledge/K-1",
-    ),
-    (
-        "knowledge restore K-1 --space retry-team --version 1",
-        "POST",
-        "knowledge/$K-1/restore",
-    ),
-    (
-        "request change K-1 --space retry-team --version 1 --content Proposed",
-        "POST",
-        "knowledge/propose",
-    ),
-    (
-        "request delete K-1 --space retry-team --version 1",
-        "POST",
-        "knowledge/propose",
-    ),
-    (
-        "request create proposal.md --space retry-team --summary Proposal --content Draft",
-        "POST",
-        "knowledge/propose",
-    ),
-    (
-        "request revise R-3 --proposal-id $R-3 --space retry-team --content Revised",
-        "POST",
-        "requests/R-3/revisions",
-    ),
-    (
-        "knowledge approve $R-3 --space retry-team --hash $hash-R-3",
-        "POST",
-        "knowledge/proposals/$R-3/approve",
-    ),
-    (
-        "knowledge decline $R-1 --space retry-team --hash $hash-R-1 --text Withdrawn",
-        "POST",
-        "knowledge/proposals/$R-1/decline",
-    ),
-    (
-        "knowledge decline $R-2 --space retry-team --hash $hash-R-2 --text Withdrawn",
-        "POST",
-        "knowledge/proposals/$R-2/decline",
-    ),
-    (
-        "knowledge remove K-1 --space retry-team --version 3 --yes",
-        "DELETE",
-        "knowledge/K-1?version=3",
-    ),
-];
 
 pub(super) struct Proxy {
     pub(super) server: Server,
@@ -1457,7 +1394,6 @@ async fn assert_qualified_context(proxy: &Proxy, space: &str) {
     }
 }
 
-
 #[expect(
     clippy::unwrap_used,
     reason = "The scenario validates the complete CLI problem."
@@ -1607,8 +1543,6 @@ async fn assert_space_write_keys(proxy: &Proxy) {
     }
 }
 
-
-
 #[expect(
     clippy::unwrap_used,
     reason = "The scenario inspects its pending writes."
@@ -1653,10 +1587,6 @@ fn file_response(state: &ProxyState) -> Option<Vec<u8>> {
     let length = body.len() + usize::from(mode == 25);
     Some(format!("HTTP/1.1 200 OK\r\nContent-Disposition: {disposition}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}").into_bytes())
 }
-
-
-
-
 
 async fn assert_record_reference_refusals(proxy: &Proxy, space: &str) {
     for (group, verb, key) in [
@@ -1703,7 +1633,6 @@ async fn assert_record_reference_refusals(proxy: &Proxy, space: &str) {
         );
     }
 }
-
 
 #[tokio::test]
 async fn write_takes_exit_code_from_outcome() {

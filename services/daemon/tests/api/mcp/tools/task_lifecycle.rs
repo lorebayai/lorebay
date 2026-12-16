@@ -134,7 +134,6 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
     server.stop().await;
 }
 
-
 #[tokio::test]
 async fn claim_task_refuses_takeover_and_holder_completes_upload() {
     let (server, person, agent) = tasks::setup().await;
@@ -322,10 +321,6 @@ async fn assert_waiting_refusals(server: &Server, agent: &Value, task: &Value, w
         .await["state"],
         "waiting"
     );
-}
-
-async fn hold(server: &Server, agent: &Value, task: &Value, tool: &str) -> Value {
-    call(server, agent, tool, json!({"task_id":task["task_id"]})).await
 }
 
 async fn refused_hold(server: &Server, agent: &Value, task: &Value, tool: &str) -> Value {

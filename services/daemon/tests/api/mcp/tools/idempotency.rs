@@ -1,11 +1,8 @@
-use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::helpers::{NEWEST_VERSION, invoke, join_authorized_agent, named_agent_id};
-use crate::helpers::{
-    Server, authorize_for, authorize_for_client, call, call_error, login, upload_ok,
-};
+use crate::helpers::{NEWEST_VERSION, invoke};
+use crate::helpers::{Server, call, call_error, upload_ok};
 use crate::person_requests::helpers as person_requests;
 use crate::tasks::helpers as tasks;
 
@@ -129,7 +126,6 @@ async fn write_tools_write_nothing_when_key_is_refused() {
     assert_eq!(page["items"].as_array().unwrap().len(), 1);
     server.stop().await;
 }
-
 
 #[tokio::test]
 async fn upload_file_keeps_one_file_when_call_is_resent() {
