@@ -74,7 +74,27 @@ pub(crate) struct JoinRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct JoinDecision {
+    #[serde(default)]
+    space: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OkAgentWaitingResponse {
+    outcome: WriteOutcome,
+    waiting_on: String,
+    destination: String,
+    request_id: String,
+    key: String,
     space: String,
+    agent: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub(crate) enum OkAgentResponse {
+    Done(WriteResult<AdmissionResponse>),
+    Waiting(OkAgentWaitingResponse),
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -131,6 +151,12 @@ pub(crate) struct JoinResponse {
     rules: Option<Vec<SessionRuleResponse>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     map: Option<KnowledgeMapResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waiting_on: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    destination: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    request_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -400,6 +426,9 @@ impl From<NamedJoin> for JoinResponse {
                 .rules
                 .map(|rules| rules.into_iter().map(Into::into).collect()),
             map: value.map.map(Into::into),
+            waiting_on: value.waiting_on,
+            destination: value.destination,
+            request_id: value.request_id,
         }
     }
 }
@@ -749,7 +778,7 @@ pub(crate) async fn join(
         })
         .transpose()
         .map_err(named_problem)?;
-    let answer = named_agents::join_space(&state, agent, input, keyed)
+    let answer = Box::pin(named_agents::join_space(&state, agent, input, keyed))
         .await
         .map_err(named_problem)?;
     let status = if answer.outcome == "waiting" {
@@ -760,16 +789,43 @@ pub(crate) async fn join(
     Ok((status, Json(answer.into())))
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/ok",operation_id="ok_agent",extensions(("x-internal" = json!(true))),params(("namespace"=String,Path),("agent"=String,Path)),request_body=JoinDecision,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=409,description="request.already_withdrawn",body=ProblemDocument,content_type="application/problem+json"),(status=200,body=WriteResult<AdmissionResponse>),(status=403,description="caller.browser_only",body=ProblemDocument)))]
+#[utoipa::path(
+    post,
+    path = "/v1/namespaces/{namespace}/agents/{agent}/ok",
+    operation_id = "ok_agent",
+    params(("namespace" = String, Path), ("agent" = String, Path)),
+    request_body = JoinDecision,
+    responses(
+        (status = 503, description = "idempotency.in_progress", body = ProblemDocument, headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 200, body = WriteResult<AdmissionResponse>),
+        (status = 202, body = OkAgentWaitingResponse),
+        (status = 403, description = "caller.person_only or access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "agent.not_waiting; request.already_withdrawn", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+    ),
+)]
 pub(crate) async fn approve(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     Path(path): Path<AgentPath>,
     key: Option<IdempotencyKey>,
     Json(input): Json<JoinDecision>,
-) -> Result<Json<WriteResult<AdmissionResponse>>, AuthProblem> {
-    let Json(admission) = decide_join(&state, &caller, path, (input, key), true).await?;
-    Ok(Json(WriteResult::done(admission)))
+) -> Result<(StatusCode, Json<OkAgentResponse>), AuthProblem> {
+    caller.person()?;
+    let library = caller.library_caller();
+    read_namespace(&state.library, &library, &path.namespace).await?;
+    let pending = lorebay_core::resolve_waiting_agent_join(
+        &state.library,
+        &library,
+        &path.agent,
+        input.space.as_deref(),
+    )
+    .await;
+    match pending {
+        Ok(pending) => Box::pin(ok_pending(&state, &caller, pending, (input, key))).await,
+        Err(error) => Box::pin(ok_recorded(&state, &caller, (&path, &input), (key, error))).await,
+    }
 }
 
 #[utoipa::path(
@@ -814,66 +870,6 @@ pub(crate) async fn decline(
         outcome: WriteOutcome::Done,
         agent,
     }))
-}
-
-async fn decide_join(
-    state: &AuthState,
-    caller: &VerifiedCaller,
-    path: AgentPath,
-    (input, key): (JoinDecision, Option<IdempotencyKey>),
-    approve: bool,
-) -> Result<Json<AdmissionResponse>, AuthProblem> {
-    caller.web_session(&state.bases.web)?;
-    let verified = caller;
-    let caller = caller.library_caller();
-    read_namespace(&state.library, &caller, &path.namespace).await?;
-    let pending = lorebay_core::read_agent_admissions(&state.library, &caller, &path.agent)
-        .await
-        .map_err(|error| named_problem(error.into()))?
-        .into_iter()
-        .find(|row| row.space_id == input.space)
-        .and_then(|row| row.request)
-        .ok_or_else(not_found_problem)?;
-    let keyed = agent_write_key(
-        state,
-        verified,
-        key,
-        RouteCall::builder()
-            .method("POST")
-            .route("/v1/namespaces/{namespace}/agents/{agent}/ok")
-            .tenant_id(Uuid::parse_str(&caller.tenant_id).map_err(anyhow::Error::from)?)
-            .object_ids([
-                Uuid::parse_str(&path.agent).map_err(anyhow::Error::from)?,
-                Uuid::parse_str(&input.space).map_err(anyhow::Error::from)?,
-            ])
-            .build(),
-        &input,
-    )?;
-    let call = WriteCall {
-        caller: &caller,
-        keyed: keyed.as_ref(),
-        operation: WriteOperation::OkAgent,
-        target: CallTarget::Object(lorebay_core::TargetKind::Request, &pending),
-    };
-    let result = match write_once(&state.library, call, async |write| {
-        let admission = lorebay_core::decide_agent_join_in(write, &caller, &pending, approve)
-            .await
-            .map_err(|error| named_problem(error.into()))?;
-        let outcome = RecordedOutcome {
-            status: 200_u16,
-            result_ids: vec![
-                Uuid::parse_str(&admission.agent_id).map_err(anyhow::Error::from)?,
-                Uuid::parse_str(&admission.space_id).map_err(anyhow::Error::from)?,
-            ],
-        };
-        Ok::<_, AuthProblem>((admission, outcome))
-    })
-    .await?
-    {
-        Written::First(admission) => admission,
-        Written::Repeated(outcome) => read_join_replay(state, &caller.tenant_id, &outcome).await?,
-    };
-    Ok(Json(result.into()))
 }
 
 impl From<SpaceError> for AuthProblem {
@@ -1261,12 +1257,11 @@ fn agent_write_key(
     .transpose()
 }
 
-fn decline_key(
+fn decision_key(
     state: &AuthState,
     caller: &VerifiedCaller,
     key: Option<IdempotencyKey>,
-    (agent, space): (&str, &str),
-    scoped: bool,
+    (route, (agent, space), scoped): (&'static str, (&str, &str), bool),
 ) -> Result<Option<KeyedWrite>, AuthProblem> {
     key.map(|key| {
         let mut ids = vec![Uuid::parse_str(agent).map_err(anyhow::Error::from)?];
@@ -1275,7 +1270,7 @@ fn decline_key(
         }
         let call = RouteCall::builder()
             .method("POST")
-            .route("/v1/namespaces/{namespace}/agents/{agent}/decline")
+            .route(route)
             .tenant_id(
                 Uuid::parse_str(&caller.library_caller().tenant_id).map_err(anyhow::Error::from)?,
             )
@@ -1295,22 +1290,214 @@ fn decline_key(
     .transpose()
 }
 
-async fn authorize_decline_replay(
+async fn authorize_decision_replay(
     state: &AuthState,
     caller: &lorebay_core::Caller,
-    outcome: &RecordedOutcome,
+    operation: WriteOperation,
+    request_id: Uuid,
 ) -> Result<(), AuthProblem> {
     lorebay_core::authorize_repeat(
         &state.library,
         caller,
-        WriteOperation::DeclineAgent,
-        CallTarget::Object(
-            lorebay_core::TargetKind::Request,
-            &outcome.result_ids[1].to_string(),
-        ),
+        operation,
+        CallTarget::Object(lorebay_core::TargetKind::Request, &request_id.to_string()),
     )
     .await?;
     Ok(())
+}
+
+fn map_join_decision_error(
+    error: AgentMembershipError,
+    agent_name: &str,
+    scoped: bool,
+) -> AuthProblem {
+    let error = match error {
+        AgentMembershipError::NotWaiting(_) if !scoped => {
+            AgentMembershipError::NotWaiting(format!("{agent_name} isn't waiting for an OK."))
+        }
+        error => error,
+    };
+    named_problem(error.into())
+}
+
+async fn ok_pending(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    pending: lorebay_core::PendingAgentJoin,
+    (input, key): (JoinDecision, Option<IdempotencyKey>),
+) -> Result<(StatusCode, Json<OkAgentResponse>), AuthProblem> {
+    let library = caller.library_caller();
+    if caller.web_session(&state.bases.web).is_err() {
+        let handoff = lorebay_core::read_pending_join_handoff(&state.library, &library, &pending)
+            .await
+            .map_err(|error| named_problem(error.into()))?;
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(OkAgentResponse::Waiting(OkAgentWaitingResponse {
+                outcome: WriteOutcome::Waiting,
+                waiting_on: handoff.waiting_on,
+                destination: handoff.destination,
+                request_id: pending.request,
+                key: handoff.key,
+                space: handoff.space,
+                agent: pending.agent.name,
+            })),
+        ));
+    }
+    Box::pin(commit_ok_pending(state, caller, pending, (input, key))).await
+}
+
+async fn commit_ok_pending(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    pending: lorebay_core::PendingAgentJoin,
+    (input, key): (JoinDecision, Option<IdempotencyKey>),
+) -> Result<(StatusCode, Json<OkAgentResponse>), AuthProblem> {
+    let library = caller.library_caller();
+    let keyed = decision_key(
+        state,
+        caller,
+        key,
+        (
+            "/v1/namespaces/{namespace}/agents/{agent}/ok",
+            (&pending.agent.id, &pending.space_id),
+            input.space.is_some(),
+        ),
+    )?;
+    let call = WriteCall {
+        caller: &library,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::OkAgent,
+        target: CallTarget::Object(lorebay_core::TargetKind::Request, &pending.request),
+    };
+    let admission = match write_once(&state.library, call, async |write| {
+        let admission = Box::pin(lorebay_core::decide_agent_join_in(
+            write,
+            &library,
+            &pending.request,
+            true,
+        ))
+        .await
+        .map_err(|error| {
+            map_join_decision_error(error, &pending.agent.name, input.space.is_some())
+        })?;
+        let outcome = RecordedOutcome {
+            status: 200_u16,
+            result_ids: vec![
+                Uuid::parse_str(&admission.agent_id).map_err(anyhow::Error::from)?,
+                Uuid::parse_str(&admission.space_id).map_err(anyhow::Error::from)?,
+                Uuid::parse_str(&pending.request).map_err(anyhow::Error::from)?,
+            ],
+        };
+        Ok::<_, AuthProblem>((admission, outcome))
+    })
+    .await?
+    {
+        Written::First(admission) => admission,
+        Written::Repeated(outcome) => replay_ok_outcome(state, &library, &outcome).await?,
+    };
+    Ok((
+        StatusCode::OK,
+        Json(OkAgentResponse::Done(WriteResult::done(admission.into()))),
+    ))
+}
+
+async fn ok_recorded(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    (path, input): (&AgentPath, &JoinDecision),
+    (key, first_err): (Option<IdempotencyKey>, AgentMembershipError),
+) -> Result<(StatusCode, Json<OkAgentResponse>), AuthProblem> {
+    let library = caller.library_caller();
+    let may_check_active = matches!(
+        first_err,
+        AgentMembershipError::NotWaiting(_) | AgentMembershipError::NotFound
+    );
+    if key.is_none() && !may_check_active {
+        return Err(named_problem(first_err.into()));
+    }
+    let Some(target) = lorebay_core::resolve_agent_join_replay_target(
+        &state.library,
+        &library,
+        &path.agent,
+        input.space.as_deref(),
+    )
+    .await
+    .map_err(|error| named_problem(error.into()))?
+    else {
+        return Err(named_problem(first_err.into()));
+    };
+    if let Some(key) = key
+        && let Some(admission) =
+            ok_replay(state, caller, &target, (key, input.space.is_some())).await?
+    {
+        return Ok((
+            StatusCode::OK,
+            Json(OkAgentResponse::Done(WriteResult::done(admission.into()))),
+        ));
+    }
+    if may_check_active {
+        let admission = read_join_admission(
+            state,
+            &library.tenant_id,
+            &target.agent_id,
+            &target.space_id,
+        )
+        .await?;
+        if admission.state == "active" {
+            return Ok((
+                StatusCode::OK,
+                Json(OkAgentResponse::Done(WriteResult::done(admission.into()))),
+            ));
+        }
+    }
+    Err(named_problem(first_err.into()))
+}
+
+async fn ok_replay(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    target: &lorebay_core::AgentJoinReplayTarget,
+    (key, scoped): (IdempotencyKey, bool),
+) -> Result<Option<lorebay_core::AgentAdmission>, AuthProblem> {
+    let library = caller.library_caller();
+    let keyed = decision_key(
+        state,
+        caller,
+        Some(key),
+        (
+            "/v1/namespaces/{namespace}/agents/{agent}/ok",
+            (&target.agent_id, &target.space_id),
+            scoped,
+        ),
+    )?
+    .ok_or_else(|| anyhow::anyhow!("Missing ok claim"))?;
+    let Some(outcome) = find_outcome(state.database.connection(), &keyed).await? else {
+        return Ok(None);
+    };
+    let admission = replay_ok_outcome(state, &library, &outcome).await?;
+    Ok(Some(admission))
+}
+
+async fn replay_ok_outcome(
+    state: &AuthState,
+    library: &lorebay_core::Caller,
+    outcome: &RecordedOutcome,
+) -> Result<lorebay_core::AgentAdmission, AuthProblem> {
+    authorize_decision_replay(
+        state,
+        library,
+        WriteOperation::OkAgent,
+        outcome.result_ids[2],
+    )
+    .await?;
+    read_join_admission(
+        state,
+        &library.tenant_id,
+        &outcome.result_ids[0].to_string(),
+        &outcome.result_ids[1].to_string(),
+    )
+    .await
 }
 
 async fn decline_pending(
@@ -1320,12 +1507,15 @@ async fn decline_pending(
     (input, key): (AgentDeclineRequest, Option<IdempotencyKey>),
 ) -> Result<String, AuthProblem> {
     let library = caller.library_caller();
-    let keyed = decline_key(
+    let keyed = decision_key(
         state,
         caller,
         key,
-        (&pending.agent.id, &pending.space_id),
-        input.space.is_some(),
+        (
+            "/v1/namespaces/{namespace}/agents/{agent}/decline",
+            (&pending.agent.id, &pending.space_id),
+            input.space.is_some(),
+        ),
     )?;
     let call = WriteCall {
         caller: &library,
@@ -1337,16 +1527,7 @@ async fn decline_pending(
         lorebay_core::decide_agent_join_in(write, &library, &pending.request, false)
             .await
             .map_err(|error| {
-                let error = match error {
-                    AgentMembershipError::NotWaiting(_) if input.space.is_none() => {
-                        AgentMembershipError::NotWaiting(format!(
-                            "{} isn't waiting for an OK.",
-                            pending.agent.name
-                        ))
-                    }
-                    error => error,
-                };
-                named_problem(error.into())
+                map_join_decision_error(error, &pending.agent.name, input.space.is_some())
             })?;
         let outcome = RecordedOutcome {
             status: 200_u16,
@@ -1361,7 +1542,13 @@ async fn decline_pending(
     {
         Written::First(()) => Ok(pending.agent.id),
         Written::Repeated(outcome) => {
-            authorize_decline_replay(state, &library, &outcome).await?;
+            authorize_decision_replay(
+                state,
+                &library,
+                WriteOperation::DeclineAgent,
+                outcome.result_ids[1],
+            )
+            .await?;
             Ok(outcome.result_ids[0].to_string())
         }
     }
@@ -1386,38 +1573,43 @@ async fn decline_recorded(
     let Some(target) = target else {
         return Err(named_problem(first_err.into()));
     };
-    let keyed = decline_key(
+    let keyed = decision_key(
         state,
         caller,
         Some(key),
-        (&target.agent_id, &target.space_id),
-        input.space.is_some(),
+        (
+            "/v1/namespaces/{namespace}/agents/{agent}/decline",
+            (&target.agent_id, &target.space_id),
+            input.space.is_some(),
+        ),
     )?
     .ok_or_else(|| anyhow::anyhow!("Missing decline claim"))?;
     let outcome = find_outcome(state.database.connection(), &keyed).await?;
     let Some(outcome) = outcome else {
         return Err(named_problem(first_err.into()));
     };
-    authorize_decline_replay(state, &caller.library_caller(), &outcome).await?;
+    authorize_decision_replay(
+        state,
+        &caller.library_caller(),
+        WriteOperation::DeclineAgent,
+        outcome.result_ids[1],
+    )
+    .await?;
     Ok(outcome.result_ids[0].to_string())
 }
 
-async fn read_join_replay(
+async fn read_join_admission(
     state: &AuthState,
     tenant: &str,
-    outcome: &RecordedOutcome,
+    agent_id: &str,
+    space_id: &str,
 ) -> Result<lorebay_core::AgentAdmission, AuthProblem> {
     let tx = lorebay_database::begin_read(state.database.connection())
         .await
         .map_err(anyhow::Error::from)?;
-    let admission = lorebay_core::read_agent_admission(
-        &tx,
-        tenant,
-        &outcome.result_ids[0].to_string(),
-        &outcome.result_ids[1].to_string(),
-    )
-    .await
-    .map_err(|error| named_problem(error.into()))?;
+    let admission = lorebay_core::read_agent_admission(&tx, tenant, agent_id, space_id)
+        .await
+        .map_err(|error| named_problem(error.into()))?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(admission)
 }

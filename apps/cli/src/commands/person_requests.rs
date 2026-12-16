@@ -1,6 +1,11 @@
+use std::time::Duration;
+
 use clap::ValueEnum;
 use reqwest::Method;
 use serde_json::{Value, json};
+use tokio::signal::ctrl_c;
+use tokio::sync::oneshot;
+use tokio::time::sleep;
 use uuid::Uuid;
 
 use crate::addressing::{Space, is_knowledge_key, resolve_sign_in};
@@ -8,10 +13,14 @@ use crate::args::{
     ContentOptions, DeclineReason, KnowledgeChanges, Page, PersonRequestCommand,
     PersonRequestStatus,
 };
-use crate::constants::{CODE, REQUEST_GROUP};
+use crate::constants::{
+    AGENT_NOT_WAITING, CLI_CANCELLED, CODE, OUTCOME_WAITING, REQUEST_ALREADY_DECIDED,
+    REQUEST_ALREADY_STALE, REQUEST_ALREADY_WITHDRAWN, REQUEST_GROUP,
+};
 use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
 use crate::error::{Failure, Result};
-use crate::http::{Http, invalid_response};
+use crate::http::{Http, invalid_response, on_bases};
+use crate::login::launch_browser;
 use crate::output::{self, Field, Fields, Outcome};
 use crate::writes::WriteKey;
 
@@ -28,7 +37,8 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
         PersonRequestCommand::Approve {
             space,
             person_request,
-        } => decide_request(store, (space, person_request), "approve", json!({}), None).await,
+            no_wait,
+        } => approve(store, (space, person_request), no_wait).await,
         PersonRequestCommand::Decline {
             space,
             person_request,
@@ -424,6 +434,264 @@ fn target(action: &str, entry: &str, version: i64) -> Value {
     json!({"action": action, (field): entry, "version":version})
 }
 
+pub(super) async fn hand_off_browser_approval(
+    session: &Session,
+    waiting_body: Value,
+    no_wait: bool,
+) -> Result<Outcome> {
+    let key = waiting_body["key"].as_str().ok_or_else(invalid_response)?;
+    let agent = waiting_body["agent"]
+        .as_str()
+        .ok_or_else(invalid_response)?;
+    let space = waiting_body["space"]
+        .as_str()
+        .ok_or_else(invalid_response)?;
+    let destination = waiting_body["destination"]
+        .as_str()
+        .ok_or_else(invalid_response)?
+        .to_owned();
+    on_bases(&session.sign_in.bases, &destination)?;
+    let request_id = waiting_body["request_id"]
+        .as_str()
+        .ok_or_else(invalid_response)?;
+    output::hint(&format!(
+        "{key} lets {agent} work in {space}; a lead confirms in the browser. Open: {destination}"
+    ))?;
+    if no_wait {
+        return Ok(Outcome::sentence(waiting_body, String::new()));
+    }
+    let path = api_path(&[
+        "namespaces",
+        &session.sign_in.namespace,
+        PERSON_REQUESTS,
+        request_id,
+    ])?;
+    poll_browser_approval(session, waiting_body, destination, &path).await
+}
+
+enum ApprovalPoll {
+    Done(Outcome),
+    NoBrowser,
+    Pending,
+}
+
+async fn poll_browser_approval(
+    session: &Session,
+    waiting_body: Value,
+    destination: String,
+    path: &str,
+) -> Result<Outcome> {
+    let http = Http::new()?;
+    let mut browser = Some(launch_browser(destination));
+    loop {
+        match next_approval_poll(&http, session, path, &mut browser).await? {
+            ApprovalPoll::Pending => {}
+            ApprovalPoll::NoBrowser => return Ok(Outcome::sentence(waiting_body, String::new())),
+            ApprovalPoll::Done(outcome) => return Ok(outcome),
+        }
+    }
+}
+
+async fn next_approval_poll(
+    http: &Http,
+    session: &Session,
+    path: &str,
+    browser: &mut Option<oneshot::Receiver<bool>>,
+) -> Result<ApprovalPoll> {
+    let poll = poll_approval_status(http, session, path);
+    tokio::pin!(poll);
+    match browser {
+        Some(receiver) => tokio::select! {
+            _ = ctrl_c() => Err(Failure::local(CLI_CANCELLED, "Approval cancelled.")),
+            opened = receiver => {
+                *browser = None;
+                if opened == Ok(true) {
+                    Ok(ApprovalPoll::Pending)
+                } else {
+                    Ok(ApprovalPoll::NoBrowser)
+                }
+            }
+            result = &mut poll => result,
+        },
+        None => tokio::select! {
+            _ = ctrl_c() => Err(Failure::local(CLI_CANCELLED, "Approval cancelled.")),
+            result = &mut poll => result,
+        },
+    }
+}
+
+async fn poll_approval_status(http: &Http, session: &Session, path: &str) -> Result<ApprovalPoll> {
+    sleep(Duration::from_secs(1)).await;
+    let body = http.authorized(session, Method::GET, path, None).await?;
+    match body["status"].as_str() {
+        Some("pending") => Ok(ApprovalPoll::Pending),
+        Some("resolved") => {
+            let text = receipt_line(&body, "approve");
+            Ok(ApprovalPoll::Done(Outcome::sentence(body, text)))
+        }
+        Some("withdrawn") => Err(Failure::local(
+            REQUEST_ALREADY_WITHDRAWN,
+            "This request was already withdrawn.",
+        )),
+        _ => Err(Failure::local(
+            AGENT_NOT_WAITING,
+            "This agent is no longer waiting for an OK.",
+        )),
+    }
+}
+
+async fn approve(
+    store: &Store,
+    (mut supplied, key): (Option<String>, String),
+    no_wait: bool,
+) -> Result<Outcome> {
+    let (session, current) = if supplied.is_none() && Uuid::parse_str(&key).is_ok() {
+        let session = resolve_sign_in(store, REQUEST_GROUP)?;
+        let path = api_path(&[
+            "namespaces",
+            &session.sign_in.namespace,
+            PERSON_REQUESTS,
+            &key,
+        ])?;
+        let current = Http::new()?
+            .authorized(&session, Method::GET, &path, None)
+            .await?;
+        if current["kind"] != "agent_join" {
+            let slug = current["space"]["slug"]
+                .as_str()
+                .ok_or_else(invalid_response)?;
+            supplied = Some(format!("{}/{slug}", session.sign_in.namespace));
+        }
+        (session, current)
+    } else {
+        let (space, resolved_key) = Space::item(store, supplied.as_deref(), &key, REQUEST_GROUP)?;
+        let path = space.path(&[PERSON_REQUESTS, &resolved_key])?;
+        let current = Http::new()?
+            .authorized(&space.session, Method::GET, &path, None)
+            .await?;
+        (space.session, current)
+    };
+    if current["kind"] == "agent_join" {
+        return approve_agent_join(&session, current, no_wait).await;
+    }
+    decide_request(store, (supplied, key), "approve", json!({}), Some(current)).await
+}
+
+async fn approve_agent_join(session: &Session, current: Value, no_wait: bool) -> Result<Outcome> {
+    let request_id = current["id"]
+        .as_str()
+        .ok_or_else(invalid_response)?
+        .to_owned();
+    if current["status"] != "pending" {
+        return closed_agent_join_outcome(current);
+    }
+    let (agent, space_id) = agent_join_target(&current)?;
+    let response = super::agents::post_ok(session, agent, Some(space_id)).await?;
+    if response["outcome"].as_str() == Some(OUTCOME_WAITING)
+        && response["request_id"].as_str() == Some(request_id.as_str())
+    {
+        return hand_off_browser_approval(session, response, no_wait).await;
+    }
+    let path = api_path(&[
+        "namespaces",
+        &session.sign_in.namespace,
+        PERSON_REQUESTS,
+        &request_id,
+    ])?;
+    let latest = Http::new()?
+        .authorized(session, Method::GET, &path, None)
+        .await?;
+    if latest["status"] != "pending" {
+        return closed_agent_join_outcome(latest);
+    }
+    Err(Failure::local(
+        AGENT_NOT_WAITING,
+        "This agent is no longer waiting for an OK.",
+    ))
+}
+
+fn closed_agent_join_outcome(current: Value) -> Result<Outcome> {
+    let label = current["key"].as_str().unwrap_or("the request");
+    match current["status"].as_str() {
+        Some("withdrawn") => {
+            let detail = match current["cause"].as_str() {
+                Some(cause) => format!(
+                    "Nothing was recorded. {label} was withdrawn: {}.",
+                    cause.replace('_', " ")
+                ),
+                None => format!("Nothing was recorded. {label} was already withdrawn."),
+            };
+            Err(Failure::local(REQUEST_ALREADY_WITHDRAWN, detail))
+        }
+        Some("stale") => Err(Failure::local(
+            REQUEST_ALREADY_STALE,
+            format!("Nothing was recorded. {label} is already stale."),
+        )),
+        Some("resolved") => {
+            if current["resolution"]["decision"].as_str() == Some("ok_agent")
+                || (current["resolution"].is_null()
+                    && current["agent_join"]["state"].as_str() == Some("active"))
+            {
+                let text = receipt_line(&current, "approve");
+                Ok(Outcome::sentence(current, text))
+            } else {
+                Err(Failure::local(
+                    REQUEST_ALREADY_DECIDED,
+                    already_decided_detail(&current),
+                ))
+            }
+        }
+        _ => Err(Failure::local(
+            AGENT_NOT_WAITING,
+            "This agent is no longer waiting for an OK.",
+        )),
+    }
+}
+
+fn already_decided_detail(current: &Value) -> String {
+    let label = current["key"].as_str().unwrap_or("the request");
+    let resolution = &current["resolution"];
+    let verb = match resolution["decision"].as_str() {
+        Some("ok_agent" | "approve_request") => "approved",
+        Some("answer_request") => "answered",
+        _ => "declined",
+    };
+    if let (Some(by), Some(channel), Some(at), Some(outcome)) = (
+        resolution["by"]["name"].as_str(),
+        resolution["channel"].as_str(),
+        resolution["resolved_at"].as_str().and_then(utc_hh_mm),
+        resolution["outcome"].as_str(),
+    ) {
+        format!(
+            "Nothing new was recorded. {label} was already {verb} by {by} {channel} at {at}: '{outcome}'."
+        )
+    } else {
+        format!("Nothing new was recorded. {label} was already {verb}.")
+    }
+}
+
+fn agent_join_target(current: &Value) -> Result<(&str, &str)> {
+    if let Some((agent, space)) = current["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|decision| {
+            let agent = decision["bound"]["agent"].as_str()?;
+            let space = decision["bound"]["space"].as_str()?;
+            Some((agent, space))
+        })
+    {
+        return Ok((agent, space));
+    }
+    let agent = current["agent_join"]["agent_id"]
+        .as_str()
+        .ok_or_else(invalid_response)?;
+    let space = current["agent_join"]["space_id"]
+        .as_str()
+        .ok_or_else(invalid_response)?;
+    Ok((agent, space))
+}
+
 fn decline_input(
     reason: Option<String>,
     duplicate_of: Option<String>,
@@ -589,10 +857,14 @@ fn decision_call(
 }
 
 fn receipt_line(body: &Value, action: &str) -> String {
-    let verb = match action {
-        "answer" => "answered",
-        "approve" => "approved",
-        _ => "declined",
+    let verb = match body["resolution"]["decision"].as_str() {
+        Some("ok_agent") => "approved",
+        Some("decline_agent") => "declined",
+        _ => match action {
+            "answer" => "answered",
+            "approve" => "approved",
+            _ => "declined",
+        },
     };
     let mut line = format!("{} {verb}", body["key"].as_str().unwrap_or_default());
     let resolution = &body["resolution"];

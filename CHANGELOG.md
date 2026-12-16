@@ -8,6 +8,27 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- `lorebay agent ok <agent> [--space <space>] [--no-wait]` and
+  `lorebay request approve <request> [--no-wait]` open the namespace's Inbox in
+  the browser for pending lead agent-join OKs and poll until decided, or print
+  the Inbox destination and exit 5 with `--no-wait` or when no browser is
+  available.
+- **Breaking (Web API, OpenAPI):** `ok_agent`
+  (`POST /v1/namespaces/{namespace}/agents/{agent}/ok`) is public in OpenAPI,
+  accepts agent names and optional space slugs or IDs, refuses agents with
+  `403 caller.person_only` and non-leads with `403 access.role_not_allowed`, and
+  answers `202` `waiting` with `waiting_on`, Inbox `destination`, `request_id`,
+  `key`, `space` and `agent` for non-web person callers without recording a
+  decision or claiming an idempotency key.
+- Pending `join_space` `202` `waiting` responses (Web API and MCP) include
+  `waiting_on`, canonical web `destination` and `request_id`. Resolved
+  `agent_join` requests carry `resolution` with `ok_agent` or `decline_agent`
+  and `bound: { agent, space }`.
+- **Breaking (schema):** `space_person_request_resolution_decision_check` allows
+  `ok_agent` and `decline_agent`. Recreate development databases.
+- **Breaking (Library):** `lorebay_core` adds `agent_join_destination`,
+  `read_pending_join_handoff` and `PendingJoinHandoff`; `NamedJoin` adds
+  `waiting_on`, `destination` and `request_id`.
 - Agents holding a Working or Waiting task can record external links through
   MCP `link_file` and Web API
   `POST /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/link`

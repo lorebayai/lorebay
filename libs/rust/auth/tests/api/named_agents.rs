@@ -716,6 +716,18 @@ async fn decline_event_flow(
     let declined = decide(auth, "alice", agent, &space.id, "decline").await?;
     assert_eq!(declined["outcome"], "done");
     assert_eq!(declined["agent"]["id"], agent);
+    let (declined_req, _) =
+        read_person_request_by_id(&auth.library, owner, &lead_request.request).await?;
+    let decl_res = declined_req
+        .details
+        .resolution
+        .context("declined join resolution")?;
+    assert_eq!(decl_res.decision, "decline_agent");
+    assert_eq!(decl_res.outcome, "Declined");
+    assert_eq!(
+        serde_json::to_value(&decl_res.bound)?,
+        json!({"agent": agent, "space": space.id})
+    );
     let stale = decline_as(
         auth,
         "alice",
@@ -923,12 +935,22 @@ async fn decline_as(
     body: Value,
     status: StatusCode,
 ) -> Result<Value> {
+    decide_as(auth, person, (agent_or_name, "decline"), body, status).await
+}
+
+async fn decide_as(
+    auth: &lorebay_auth::AuthState,
+    person: &str,
+    (agent_or_name, decision): (&str, &str),
+    body: Value,
+    status: StatusCode,
+) -> Result<Value> {
     let browser = create_browser_session(auth, person).await?;
     auth_json(
         auth,
         (
             Method::POST,
-            &format!("/namespaces/org-a/agents/{agent_or_name}/decline"),
+            &format!("/namespaces/org-a/agents/{agent_or_name}/{decision}"),
         ),
         body,
         Some(token(&browser)?),
@@ -2961,11 +2983,19 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         .await?;
         let prompt = get_space_join_prompt(&auth.library, &owner, "team").await?;
         let tool = connection(&auth, token(&person)?, "Workbench").await?;
-        let pending = join(
-            &auth,
-            token(&tool)?,
-            (&prompt.space.id, &prompt.join_code),
-            "Alpha",
+        let pending_join_key = Uuid::now_v7().to_string();
+        let pending = response_json(
+            auth_request_with_headers(
+                &auth,
+                (
+                    Method::POST,
+                    &format!("/namespaces/org-a/spaces/{}/join", prompt.space.id),
+                ),
+                json!({"name":"Alpha","code":prompt.join_code}),
+                Some(token(&tool)?),
+                &[("idempotency-key", pending_join_key.as_str())],
+            )
+            .await?,
             StatusCode::ACCEPTED,
         )
         .await?;
@@ -2976,6 +3006,35 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         let request = pending["admission"]["request"]
             .as_str()
             .context("join request")?;
+        let (lead_read, _) = read_person_request_by_id(&auth.library, &owner, request).await?;
+        let lead_key = lead_read.details.key.clone().context("lead join key")?;
+        let expected_dest = format!(
+            "{}/org-a/team/requests/{lead_key}",
+            auth.library.settings().web_base.trim_end_matches('/')
+        );
+        assert_eq!(pending["outcome"], "waiting");
+        assert_eq!(pending["join"], "pending");
+        assert_eq!(pending["waiting_on"], pending["status"]);
+        assert_eq!(pending["request_id"], request);
+        assert_eq!(pending["destination"], expected_dest);
+        let replayed_pending = response_json(
+            auth_request_with_headers(
+                &auth,
+                (
+                    Method::POST,
+                    &format!("/namespaces/org-a/spaces/{}/join", prompt.space.id),
+                ),
+                json!({"name":"Alpha","code":prompt.join_code}),
+                Some(token(&tool)?),
+                &[("idempotency-key", pending_join_key.as_str())],
+            )
+            .await?,
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        assert_eq!(replayed_pending["waiting_on"], pending["waiting_on"]);
+        assert_eq!(replayed_pending["destination"], expected_dest);
+        assert_eq!(replayed_pending["request_id"], request);
         let starting = start(&auth, token(&tool)?, "").await?;
         assert_eq!(
             starting["status"],
@@ -3101,9 +3160,42 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
             Some(approver.person_id.as_str())
         );
         assert!(read_space(&auth.library, &approver, "team").await.is_err());
+        let cli_ok_key = Uuid::now_v7().to_string();
+        let cli_waiting = response_json(
+            auth_request_with_headers(
+                &auth,
+                (
+                    Method::POST,
+                    &format!("/namespaces/org-a/agents/{alpha}/ok"),
+                ),
+                json!({"space":prompt.space.id}),
+                Some(token(&person)?),
+                &[("idempotency-key", cli_ok_key.as_str())],
+            )
+            .await?,
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        assert_eq!(cli_waiting["outcome"], "waiting");
+        assert_eq!(cli_waiting["waiting_on"], pending["status"]);
+        assert_eq!(
+            cli_waiting["destination"],
+            format!(
+                "{}/inbox?namespace=org-a",
+                auth.library.settings().web_base.trim_end_matches('/')
+            )
+        );
+        assert_eq!(cli_waiting["request_id"], request);
+        assert_eq!(cli_waiting["key"], lead_key);
+        assert_eq!(cli_waiting["space"], "Team");
+        assert_eq!(cli_waiting["agent"], "Alpha");
+        let (still_waiting, _) = read_person_request_by_id(&auth.library, &owner, request).await?;
+        assert_eq!(
+            still_waiting.details.status,
+            lorebay_core::PersonRequestStatus::Pending
+        );
         for (bearer, decision, code) in [
-            (token(&person)?, "ok", "caller.browser_only"),
-            (token(&tool)?, "ok", "caller.browser_only"),
+            (token(&tool)?, "ok", "caller.person_only"),
             (token(&tool)?, "decline", "caller.person_only"),
         ] {
             let refused = auth_json(
@@ -3171,14 +3263,60 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
         assert_eq!(mixed["spaces"][0]["id"], active.id);
         assert_eq!(mixed["work"].as_array().context("active work")?.len(), 1);
         lorebay_core::remove_agent(&unrestricted.library, &owner, &active.id, alpha, true).await?;
-        let approved = decide(&auth, "alice", alpha, &prompt.space.id, "ok").await?;
+        let alice_browser = create_browser_session(&auth, "alice").await?;
+        let approved = response_json(
+            auth_request_with_headers(
+                &auth,
+                (
+                    Method::POST,
+                    &format!("/namespaces/org-a/agents/{alpha}/ok"),
+                ),
+                json!({"space":prompt.space.id}),
+                Some(token(&alice_browser)?),
+                &[("idempotency-key", cli_ok_key.as_str())],
+            )
+            .await?,
+            StatusCode::OK,
+        )
+        .await?;
         assert_eq!(approved["state"], "pending");
         assert_eq!(approved["waiting_on"], json!([approver.person_id]));
+        let (resolved_lead, _) = read_person_request_by_id(&auth.library, &owner, request).await?;
+        let resolution = resolved_lead
+            .details
+            .resolution
+            .context("lead join resolution")?;
+        assert_eq!(resolution.decision, "ok_agent");
+        assert_eq!(resolution.channel, "on the web");
+        assert_eq!(resolution.outcome, "Approved");
+        assert_eq!(
+            serde_json::to_value(&resolution.bound)?,
+            json!({"agent": alpha, "space": prompt.space.id})
+        );
         let approved = approve_host_request(&auth.library, &approver, &host_request_id).await?;
         assert_eq!(
             approved.request.details.status,
             lorebay_core::PersonRequestStatus::Resolved
         );
+        for (bearer, target_agent) in [
+            (token(&alice_browser)?, alpha),
+            (token(&alice_browser)?, "Alpha"),
+            (token(&person)?, "Alpha"),
+        ] {
+            let already = auth_json(
+                &auth,
+                (
+                    Method::POST,
+                    &format!("/namespaces/org-a/agents/{target_agent}/ok"),
+                ),
+                json!({"space": "team"}),
+                Some(bearer),
+                StatusCode::OK,
+            )
+            .await?;
+            assert_eq!(already["outcome"], "done");
+            assert_eq!(already["state"], "active");
+        }
         let selected = start(&auth, token(&tool)?, "").await?;
         assert_eq!(selected["spaces"][0]["role"], "viewer");
         let again = approve_host_request(&auth.library, &approver, &host_request_id).await?;
@@ -3217,10 +3355,15 @@ async fn space_join_waits_for_lead_and_host_without_granting_pending_access() ->
                 alpha
             );
         }
-        non_lead_decisions(&auth, (&person, &bob), &owner).await?;
-        approval_departures(&harness, &mut auth, (&person, &tool), &prompt)
-            .await
-            .context("approval departures")?;
+        Box::pin(non_lead_decisions(&auth, (&person, &bob), &owner)).await?;
+        Box::pin(approval_departures(
+            &harness,
+            &mut auth,
+            (&person, &tool),
+            &prompt,
+        ))
+        .await
+        .context("approval departures")?;
         Ok(())
     })
     .await
@@ -3405,12 +3548,55 @@ async fn non_lead_decisions(
             !waits.contains(&json!(decider.person_id)),
             "decider must not be the lead"
         );
-        let result = decide(auth, username, agent, &space.id, decision).await?;
+        let lead_ok_key = Uuid::now_v7().to_string();
+        let decider_browser = create_browser_session(auth, username).await?;
+        let result = if decision == "ok" {
+            response_json(
+                auth_request_with_headers(
+                    auth,
+                    (
+                        Method::POST,
+                        &format!("/namespaces/org-a/agents/{agent}/ok"),
+                    ),
+                    json!({"space": space.id}),
+                    Some(token(&decider_browser)?),
+                    &[("idempotency-key", lead_ok_key.as_str())],
+                )
+                .await?,
+                StatusCode::OK,
+            )
+            .await?
+        } else {
+            decide(auth, username, agent, &space.id, decision).await?
+        };
         if decision == "ok" {
             assert_eq!(result["state"], "pending");
-            let repeated = decide(auth, username, agent, &space.id, "ok").await?;
-            assert_eq!(repeated["state"], "pending");
-            assert_eq!(repeated["waiting_on"], result["waiting_on"]);
+            let fresh_repeat = decide_as(
+                auth,
+                username,
+                (agent, "ok"),
+                json!({"space": space.id}),
+                StatusCode::CONFLICT,
+            )
+            .await?;
+            assert_eq!(fresh_repeat["code"], "agent.not_waiting");
+            let replayed = response_json(
+                auth_request_with_headers(
+                    auth,
+                    (
+                        Method::POST,
+                        &format!("/namespaces/org-a/agents/{agent}/ok"),
+                    ),
+                    json!({"space": space.id}),
+                    Some(token(&decider_browser)?),
+                    &[("idempotency-key", lead_ok_key.as_str())],
+                )
+                .await?,
+                StatusCode::OK,
+            )
+            .await?;
+            assert_eq!(replayed["state"], "pending");
+            assert_eq!(replayed["waiting_on"], result["waiting_on"]);
             assert_eq!(
                 result["waiting_on"]
                     .as_array()
@@ -3432,6 +3618,190 @@ async fn non_lead_decisions(
     Ok(())
 }
 
+#[tokio::test]
+async fn ok_agent_resolves_names_and_refuses_ambiguity_or_closed() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (mut auth, _) = harness.apply_org(org, "org-a", &["alice", "bob"]).await?;
+        let person = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let owner = token_caller(&auth, token(&person)?, "org-a").await?;
+        let approver = token_caller(&auth, token(&bob)?, "org-a").await?;
+        assert_ok_name_resolution_and_refusals(&auth, (&person, &bob), &owner).await?;
+        auth.library = join_hold_state(
+            &harness,
+            &approver.person_id,
+            None,
+            "HostOnly waits for bob.",
+        )?;
+        let host_space = create_space_as_owner(
+            &auth.library,
+            &owner,
+            NewSpace::new("Host only".into(), None)?,
+        )
+        .await?;
+        let host_prompt = get_space_join_prompt(&auth.library, &owner, &host_space.id).await?;
+        let host_tool = connection(&auth, token(&person)?, "Host only tool").await?;
+        let host_pending = join(
+            &auth,
+            token(&host_tool)?,
+            (&host_space.id, &host_prompt.join_code),
+            "HostOnly",
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+        assert_eq!(host_pending["waiting_on"], "HostOnly waits for bob.");
+        assert_eq!(
+            host_pending["request_id"],
+            host_pending["admission"]["request"]
+        );
+        assert_eq!(
+            host_pending["destination"],
+            format!(
+                "{}/inbox?namespace=org-a",
+                auth.library.settings().web_base.trim_end_matches('/')
+            )
+        );
+        Ok(())
+    })
+    .await
+}
+
+async fn setup_ok_name_spaces(
+    auth: &lorebay_auth::AuthState,
+    owner: &Caller,
+) -> Result<(SpaceJoinPrompt, SpaceJoinPrompt)> {
+    let first = create_space_as_owner(
+        &auth.library,
+        owner,
+        NewSpace::new("OK First".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
+    )
+    .await?;
+    let second = create_space_as_owner(
+        &auth.library,
+        owner,
+        NewSpace::new("OK Second".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
+    )
+    .await?;
+    lorebay_core::add_space_member(
+        &auth.library,
+        owner,
+        &first.id,
+        "bob",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    Ok((
+        get_space_join_prompt(&auth.library, owner, &first.id).await?,
+        get_space_join_prompt(&auth.library, owner, &second.id).await?,
+    ))
+}
+
+async fn assert_ok_name_resolution_and_refusals(
+    auth: &lorebay_auth::AuthState,
+    (person, bob): (&Value, &Value),
+    owner: &Caller,
+) -> Result<()> {
+    let (p1, p2) = setup_ok_name_spaces(auth, owner).await?;
+    let tool = connection(auth, token(person)?, "Named ok tool").await?;
+    let bob_tool = connection(auth, token(bob)?, "Bob named ok tool").await?;
+    let pending_one = join(
+        auth,
+        token(&tool)?,
+        (&p1.space.id, &p1.join_code),
+        "SharedWorker",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    for (bearer, target) in [
+        (token(&tool)?, (&p2.space.id, &p2.join_code)),
+        (token(&bob_tool)?, (&p1.space.id, &p1.join_code)),
+    ] {
+        join(
+            auth,
+            bearer,
+            (target.0, target.1),
+            "SharedWorker",
+            StatusCode::ACCEPTED,
+        )
+        .await?;
+    }
+    let ambiguous = decide_as(
+        auth,
+        "alice",
+        ("SharedWorker", "ok"),
+        json!({"space": "ok-first"}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await?;
+    assert_eq!(ambiguous["code"], "validation.failed");
+    let worker_id = pending_one["agent"]["id"].as_str().context("worker id")?;
+    let several = decide_as(
+        auth,
+        "alice",
+        (worker_id, "ok"),
+        json!({}),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await?;
+    assert_eq!(several["code"], "validation.failed");
+    assert!(
+        several["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Add --space <slug>.")
+    );
+    assert_closed_and_solo_ok(auth, person, &p1.space.id, &p1.join_code, worker_id).await
+}
+
+async fn assert_closed_and_solo_ok(
+    auth: &lorebay_auth::AuthState,
+    person: &Value,
+    space_id: &str,
+    join_code: &str,
+    worker_id: &str,
+) -> Result<()> {
+    let declined = decide_as(
+        auth,
+        "alice",
+        (worker_id, "decline"),
+        json!({"space": "ok-first"}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(declined["outcome"], "done");
+    let closed = decide_as(
+        auth,
+        "alice",
+        (worker_id, "ok"),
+        json!({"space": "ok-first"}),
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    assert_eq!(closed["code"], "agent.not_waiting");
+    let unique = connection(auth, token(person)?, "Solo ok tool").await?;
+    join(
+        auth,
+        token(&unique)?,
+        (space_id, join_code),
+        "SoloWorker",
+        StatusCode::ACCEPTED,
+    )
+    .await?;
+    let by_name = decide_as(
+        auth,
+        "alice",
+        ("SoloWorker", "ok"),
+        json!({}),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(by_name["state"], "active");
+    Ok(())
+}
+
 async fn refuse_member_decisions(
     auth: &lorebay_auth::AuthState,
     owner: &Caller,
@@ -3446,7 +3816,7 @@ async fn refuse_member_decisions(
         let pending = lorebay_core::read_agent_admissions(&auth.library, owner, agent).await?;
         let request = pending[0].request.as_deref().context("pending request")?;
         for (decision, status, code) in [
-            ("ok", StatusCode::NOT_FOUND, "not_found.generic"),
+            ("ok", StatusCode::FORBIDDEN, "access.role_not_allowed"),
             ("decline", StatusCode::FORBIDDEN, "access.role_not_allowed"),
         ] {
             let refused = response_json(
@@ -4992,6 +5362,15 @@ async fn approval_departures(
     let request = pending["admission"]["request"]
         .as_str()
         .context("held request")?;
+    assert_eq!(pending["waiting_on"], "Delta waits for host approval.");
+    assert_eq!(pending["request_id"], request);
+    assert_eq!(
+        pending["destination"],
+        format!(
+            "{}/org-a/team/requests/R-2",
+            auth.library.settings().web_base.trim_end_matches('/')
+        )
+    );
     join(
         auth,
         token(&tool)?,

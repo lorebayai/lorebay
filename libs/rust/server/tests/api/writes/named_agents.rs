@@ -427,6 +427,15 @@ async fn required_approvals(
     let token = connection(addresses, alice, prompt, "Held tool").await;
     let pending = join(public, &token, prompt, "Pending worker", 202).await;
     let id = pending["agent"]["id"].as_str().unwrap();
+    let request_id = pending["admission"]["request"].as_str().unwrap();
+    assert_eq!(pending["waiting_on"], pending["status"]);
+    assert_eq!(pending["request_id"], request_id);
+    assert!(
+        pending["destination"]
+            .as_str()
+            .unwrap()
+            .contains("/team/admission/requests/R-")
+    );
     assert_eq!(
         pending["admission"]["waiting_on"].as_array().unwrap().len(),
         2
@@ -443,10 +452,26 @@ async fn required_approvals(
         assert_eq!(waiting["code"], "agent.join_waiting");
     }
     let decision = format!("/v1/namespaces/team/agents/{id}/ok");
+    let cli_waiting = json_call(
+        internal,
+        ("POST", &decision),
+        alice,
+        json!({"space":prompt["space"]["id"]}),
+        202,
+    )
+    .await;
+    assert_eq!(cli_waiting["outcome"], "waiting");
+    assert_eq!(cli_waiting["waiting_on"], pending["status"]);
+    assert_eq!(cli_waiting["request_id"], request_id);
+    assert!(
+        cli_waiting["destination"]
+            .as_str()
+            .unwrap()
+            .ends_with("/inbox?namespace=team")
+    );
     for (person, status, code) in [
         (carol_browser.as_str(), 404, "not_found.generic"),
-        (alice, 403, "caller.browser_only"),
-        (token.as_str(), 403, "caller.browser_only"),
+        (token.as_str(), 403, "caller.person_only"),
     ] {
         let refused = json_call(
             internal,
@@ -468,6 +493,20 @@ async fn required_approvals(
     .await;
     assert_eq!(first["state"], "pending");
     assert_eq!(first["waiting_on"], json!([host]));
+    let resolved = json_call(
+        internal,
+        ("GET", &format!("/v1/namespaces/team/requests/{request_id}")),
+        &alice_browser,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(resolved["resolution"]["decision"], "ok_agent");
+    assert_eq!(resolved["resolution"]["outcome"], "Approved");
+    assert_eq!(
+        resolved["resolution"]["bound"],
+        json!({"agent": id, "space": prompt["space"]["id"]})
+    );
     assert_host_waiter_wording(public, &path, &token, "bob").await;
     let (_, ordinary_b_code) = admit_intervening_space(
         addresses,
@@ -1159,7 +1198,9 @@ async fn approval_disconnect_race(
         ),
     );
     assert!(
-        approved.starts_with("HTTP/1.1 200 ") || approved.starts_with("HTTP/1.1 404 "),
+        approved.starts_with("HTTP/1.1 200 ")
+            || approved.starts_with("HTTP/1.1 404 ")
+            || approved.starts_with("HTTP/1.1 409 "),
         "{approved}"
     );
     assert_eq!(

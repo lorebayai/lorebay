@@ -41,6 +41,15 @@ pub(crate) enum AgentCommand {
     },
     /// List one page of your named agents and their retained connection metadata.
     List(Page),
+    /// Confirm an agent's pending join to a space in the browser.
+    Ok {
+        #[arg(help = "Agent ID, or its name among agents waiting for an OK")]
+        agent: String,
+        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        space: Option<String>,
+        #[arg(long, help = "Print the destination and exit without waiting")]
+        no_wait: bool,
+    },
     /// Remove an agent from one space.
     Remove {
         #[arg(help = "Stable named agent ID")]
@@ -412,12 +421,17 @@ pub(crate) enum PersonRequestCommand {
         #[arg(long, value_name = "ID", help = "ID of the chosen Question option")]
         option: Option<String>,
     },
-    /// Approve an Approval or single Knowledge proposal request by its key or ID.
+    /// Approve an Approval, single Knowledge proposal, or agent join request by its key or ID.
     Approve {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,
         #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
         person_request: String,
+        #[arg(
+            long,
+            help = "Print the destination and exit without waiting for a browser OK"
+        )]
+        no_wait: bool,
     },
     /// Propose changes to an entry's name, summary or content.
     #[command(group(ArgGroup::new("changes").required(true).multiple(true)

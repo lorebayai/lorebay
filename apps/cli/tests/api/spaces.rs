@@ -1,6 +1,7 @@
 use crate::helpers::WAIT;
 use crate::helpers::{create_task, done_body};
 use std::ffi::OsStr;
+use std::fs;
 use std::iter::once;
 use std::process::Output;
 use tokio::time::timeout;
@@ -8,8 +9,9 @@ use tokio::time::timeout;
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, assert_removal, assert_removed, assert_space_member, assert_success,
-    assert_task_error, assert_usage, body, create, list_items, output_args, pages, team,
+    SECOND_USERNAME, Server, assert_ok_destination_outside_bases, assert_removal, assert_removed,
+    assert_space_member, assert_success, assert_task_error, assert_usage, body, create, list_items,
+    output_args, pages, team,
 };
 
 #[tokio::test]
@@ -557,6 +559,172 @@ async fn assert_pending_decline(server: &Server, space: &str) {
     let stale = server.run(&command).await;
     assert_eq!(stale.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&stale.stderr).contains("agent.not_waiting"));
+}
+
+#[tokio::test]
+async fn agent_ok_hands_off_without_wait_and_refuses_multi_space_or_non_lead() {
+    let server = team().await;
+    let space = create(&server, "Agent ok").await;
+    assert_success(
+        &server
+            .run(&["space", "change", &space, "--agent-ok", "true"])
+            .await,
+    );
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--space",
+                &space,
+                "--role",
+                "contributor",
+            ])
+            .await,
+    );
+    let (agent_id, _, req_id) = server.pending_agent_join(&space, "Pending ok").await;
+    let inbox = format!("{}/inbox?namespace=team", server.url);
+    assert_agent_ok_no_wait(&server, &space, "Pending ok", &req_id, &inbox).await;
+    let non_lead = server
+        .run_as(
+            SECOND_USERNAME,
+            &["agent", "ok", "Pending ok", "--space", &space, "--json"],
+        )
+        .await;
+    assert_eq!(non_lead.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&non_lead.stderr).contains("access.role_not_allowed"));
+    server.web_decide_agent(&agent_id, &space, "ok").await;
+    let admitted = server
+        .run(&["agent", "ok", "Pending ok", "--space", &space, "--json"])
+        .await;
+    assert_success(&admitted);
+    assert_eq!(body(&admitted)["outcome"], "done");
+    assert_eq!(body(&admitted)["state"], "active");
+    let second = create(&server, "Second ok").await;
+    assert_success(
+        &server
+            .run(&["space", "change", &second, "--agent-ok", "true"])
+            .await,
+    );
+    server.agent("Multi ok").await;
+    let multi = server.run(&["agent", "ok", "Multi ok"]).await;
+    assert_eq!(multi.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&multi.stderr).contains("Add --space <slug>."));
+    assert_ok_destination_outside_bases(&server).await;
+}
+
+async fn assert_agent_ok_no_wait(
+    server: &Server,
+    space: &str,
+    name: &str,
+    req_id: &str,
+    inbox: &str,
+) {
+    let human = server
+        .run(&["agent", "ok", name, "--space", space, "--no-wait"])
+        .await;
+    assert_eq!(human.status.code(), Some(5));
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(
+        stderr.contains("a lead confirms in the browser. Open:"),
+        "{stderr}"
+    );
+    assert!(stderr.contains(inbox), "{stderr}");
+    let stdout = String::from_utf8_lossy(&human.stdout);
+    assert!(stdout.contains("Waiting on:"), "{stdout}");
+    assert!(
+        stdout.contains(&format!("Destination: {inbox}")),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("Request ID: {req_id}")),
+        "{stdout}"
+    );
+    let json_out = server
+        .run(&["agent", "ok", name, "--space", space, "--no-wait", "--json"])
+        .await;
+    assert_eq!(json_out.status.code(), Some(5));
+    assert_eq!(body(&json_out)["outcome"], "waiting");
+    assert_eq!(body(&json_out)["destination"], inbox);
+    assert_eq!(body(&json_out)["request_id"], req_id);
+    let shown = server
+        .run(&["request", "show", req_id, "--space", space, "--json"])
+        .await;
+    assert_success(&shown);
+    assert_eq!(body(&shown)["status"], "pending");
+}
+
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "webbrowser opens the real default browser on macOS and ignores BROWSER"
+)]
+#[tokio::test]
+async fn agent_ok_opens_inbox_and_polls_until_web_decision() {
+    let server = team().await;
+    let space = create(&server, "Browser ok").await;
+    assert_success(
+        &server
+            .run(&["space", "change", &space, "--agent-ok", "true"])
+            .await,
+    );
+    let (opener, marker) = server.browser_opener();
+    let inbox = format!("{}/inbox?namespace=team", server.url);
+    for (name, decision, expected_verb) in [
+        ("Web approve", "ok", "approved"),
+        ("Web decline", "decline", "declined"),
+    ] {
+        let _ = fs::remove_file(&marker);
+        let (agent_id, key, _) = server.pending_agent_join(&space, name).await;
+        let child = server
+            .cli(&["agent", "ok", name, "--space", &space])
+            .env("BROWSER", &opener)
+            .spawn()
+            .unwrap();
+        assert_eq!(server.wait_for_browser_url(&marker).await, inbox);
+        server.web_decide_agent(&agent_id, &space, decision).await;
+        let output = timeout(WAIT, child.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_success(&output);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains(&format!("{key} {expected_verb} by "))
+                && stdout.contains(" · on the web · "),
+            "{stdout}"
+        );
+    }
+}
+
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "webbrowser opens the real default browser on macOS and ignores BROWSER"
+)]
+#[tokio::test]
+async fn agent_ok_exits_five_when_no_browser_is_available() {
+    let server = team().await;
+    let space = create(&server, "No browser ok").await;
+    assert_success(
+        &server
+            .run(&["space", "change", &space, "--agent-ok", "true"])
+            .await,
+    );
+    let (_, _, req_id) = server.pending_agent_join(&space, "No browser").await;
+    let output = server
+        .run(&["agent", "ok", "No browser", "--space", &space])
+        .await;
+    assert_eq!(output.status.code(), Some(5));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(&format!("Request ID: {req_id}")),
+        "{stdout}"
+    );
+    let shown = server
+        .run(&["request", "show", &req_id, "--space", &space, "--json"])
+        .await;
+    assert_success(&shown);
+    assert_eq!(body(&shown)["status"], "pending");
 }
 
 #[expect(

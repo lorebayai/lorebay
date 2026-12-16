@@ -194,6 +194,58 @@ pub async fn assert_write_retries(server: &Server) {
     restore_sign_in(server, original);
 }
 
+pub async fn assert_ok_destination_outside_bases(server: &Server) {
+    let original = server.credentials();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut saved = original.clone();
+    saved["bases"]["api"] = json!(format!("http://{}/api", listener.local_addr().unwrap()));
+    let path = server.home().join(CREDENTIALS_FILE);
+    let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    document["current_server"] = saved["bases"]["api"].clone();
+    document["sign_ins"][0] = saved;
+    fs::write(&path, document.to_string()).unwrap();
+    let (opener, marker) = server.browser_opener();
+    let waiting = json!({
+        "outcome": "waiting", "waiting_on": "lead",
+        "destination": "https://evil.example/inbox?namespace=team",
+        "request_id": Uuid::now_v7(), "key": "R-1", "space": "team", "agent": "Pending",
+    });
+    for no_wait in [true, false] {
+        let reply = async {
+            let (socket, _) = listener.accept().await.unwrap();
+            respond(
+                socket,
+                "POST /api/v1/namespaces/team/agents/Pending/ok ",
+                "202 Accepted",
+                waiting.clone(),
+            )
+            .await;
+        };
+        let mut command = if no_wait {
+            server.cli(&["agent", "ok", "Pending", "--no-wait", "--json"])
+        } else {
+            let mut command = server.cli(&["agent", "ok", "Pending", "--json"]);
+            command.env("BROWSER", &opener);
+            command
+        };
+        let (output, ()) = tokio::join!(
+            async { timeout(WAIT, command.output()).await.unwrap().unwrap() },
+            reply
+        );
+        assert_eq!(output.status.code(), Some(8));
+        assert!(output.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "cli.connection");
+        assert!(!marker.exists());
+        assert!(
+            timeout(Duration::from_millis(100), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+    restore_sign_in(server, original);
+}
+
 pub async fn assert_namespace_refusals(server: &Server) {
     let path = server.home().join(CREDENTIALS_FILE);
     let original = fs::read(&path).unwrap();

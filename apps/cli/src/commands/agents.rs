@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::addressing::{self, Space};
 use crate::args::AgentCommand;
-use crate::constants::{AGENT_GROUP, NAMESPACES};
+use crate::constants::{AGENT_GROUP, NAMESPACES, OUTCOME_WAITING};
 use crate::credentials::{Session, Store};
 use crate::error::Result;
 use crate::http::Http;
@@ -43,6 +43,11 @@ pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome>
             )
             .await
         }
+        AgentCommand::Ok {
+            agent,
+            space,
+            no_wait,
+        } => ok(store, &agent, space.as_deref(), no_wait).await,
         AgentCommand::Remove {
             agent,
             sponsor,
@@ -62,6 +67,41 @@ pub(super) async fn run(command: AgentCommand, store: &Store) -> Result<Outcome>
             Ok(agent_output(body))
         }
     }
+}
+
+pub(super) async fn post_ok(session: &Session, agent: &str, space: Option<&str>) -> Result<Value> {
+    let path = api_path(&[
+        NAMESPACES,
+        &session.sign_in.namespace,
+        "agents",
+        agent,
+        "ok",
+    ])?;
+    let input = match space {
+        Some(space) => json!({"space": space}),
+        None => json!({}),
+    };
+    Http::new()?
+        .authorized(session, Method::POST, &path, Some(&input))
+        .await
+}
+
+async fn ok(store: &Store, agent: &str, space: Option<&str>, no_wait: bool) -> Result<Outcome> {
+    let (session, slug) = match space {
+        Some(space) => {
+            let resolved = Space::resolve(store, space, AGENT_GROUP)?;
+            (resolved.session, Some(resolved.slug))
+        }
+        None => (addressing::resolve_sign_in(store, AGENT_GROUP)?, None),
+    };
+    let body = post_ok(&session, agent, slug.as_deref()).await?;
+    if body["outcome"].as_str() == Some(OUTCOME_WAITING) {
+        return super::person_requests::hand_off_browser_approval(&session, body, no_wait).await;
+    }
+    Ok(Outcome::sentence(
+        body,
+        format!("{agent} is already admitted."),
+    ))
 }
 
 async fn decline(store: &Store, agent: &str, space: &str) -> Result<Outcome> {
