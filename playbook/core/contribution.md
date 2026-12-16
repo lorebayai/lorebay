@@ -1,8 +1,7 @@
 # Contribution
 
-How a change lands: worktrees, pull requests, CI, reviews, landing and
-cleanup. Applies to every change in the repo. Issues follow
-[issues.md](issues.md).
+How a change lands: worktrees, pull requests, CI, reviews, landing and cleanup.
+Applies to every change in the repo. Issues follow [issues.md](issues.md).
 
 ## Worktrees
 
@@ -86,8 +85,7 @@ cleanup. Applies to every change in the repo. Issues follow
 
 - Codex reviews a PR when it is opened ready for review. A 👍 reaction with
   no new comments on the latest commit is its clean pass.
-- Watch CI, Codex and human reviews until the PR lands, or the user parks
-  it.
+- Watch CI, Codex and human reviews until the PR lands or the user parks it.
 - Before each follow-up push, read every new comment and the latest CI run,
   and fold the fixes you accept into that push.
 - Verify a reviewer's claim before acting on it. Every comment ends in a
@@ -121,10 +119,12 @@ A PR lands when:
 gh pr merge <N> --squash --body 'See the PR for scope and validation.'
 ```
 
-- This queues the PR: CI tests it on the latest `main` and the PRs ahead of
-  it, then GitHub merges it. Rebase only to resolve a conflict. Fix a PR that
-  fails in the queue, then queue it again.
-- Leave out `--delete-branch`, which the queue refuses.
+- Rebase only to resolve a conflict. A PR merely behind `main` merges as it is.
+- With a merge queue, the command queues the PR: CI tests it on the latest
+  `main` and the PRs ahead of it, then GitHub merges it. Fix a PR that fails
+  in the queue, then queue it again. The queue refuses `--delete-branch`.
+- Without a queue, the command merges at once. Leave out `--delete-branch`
+  while a worktree uses the branch; cleanup deletes it.
 - `--admin` needs the user's grant for that PR. A grant never carries over
   to another PR.
 
