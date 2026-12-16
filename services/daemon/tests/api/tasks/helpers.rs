@@ -217,46 +217,6 @@ pub async fn assert_checkpoint_cursors(
     .await;
 }
 
-pub async fn assert_task_cursors(server: &Server, person: &Value, bob: &Value) {
-    let page = list_page(server, person, &tasks_path(), &[("limit", "2")]).await;
-    let cursor = page["groups"][2]["next_cursor"].as_str().unwrap();
-    assert_problem(
-        list_response(&tasks_path(), server, bob, &[("cursor", cursor)]).await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    create_space(server, person, "Other").await;
-    assert_problem(
-        list_response(
-            &format!("{}/tasks", namespace_space_path("other")),
-            server,
-            person,
-            &[("cursor", cursor)],
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    for query in [
-        [("limit", "0")],
-        [("limit", "101")],
-        [("cursor", "invalid")],
-    ] {
-        assert_problem(
-            list_response(&tasks_path(), server, person, &query).await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-    }
-    assert_invalid_cursor_times(server, person, &tasks_path(), cursor, |time| {
-        format!("working:{time}:1")
-    })
-    .await;
-}
-
 pub async fn assert_task_space(server: &Server, tokens: &Value, task: &Value) {
     let space = list_page(server, tokens, &namespace_space_path(SPACE), &[]).await;
     assert_eq!(

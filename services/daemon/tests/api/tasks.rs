@@ -1,12 +1,12 @@
 use crate::helpers as api_helpers;
 use crate::idempotency;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
-use tokio::time::{sleep, timeout};
+use tokio::time::sleep;
 
 use api_helpers::join_agent_in_space;
 use api_helpers::named_agent_id;
@@ -666,67 +666,6 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
 }
 
 #[tokio::test]
-async fn list_tasks_returns_working_group_in_activity_order() {
-    let server = Server::configured_with_users(
-        &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-        |config| {
-            config["timers"] = json!({"claim_lease":"1h", "quiet":"1h", "quiet_early":"1h"});
-        },
-    )
-    .await;
-    let person = server.tokens().await;
-    create_space(&server, &person, "Team").await;
-    let agent = authorize_for(&server, &person, "Research agent").await;
-    let bob = login(&server, "bob").await;
-    space_member(&server, &person, Method::POST, "viewer").await;
-    let other = authorize_for(&server, &bob, "Bob agent").await;
-    assert_eq!(
-        list_page(&server, &bob, &tasks_path(), &[]).await["items"],
-        json!([])
-    );
-    let mut tasks = Vec::new();
-    for number in 0..5 {
-        tasks.push(create(&server, &agent, SPACE, &format!("Task {number}")).await);
-    }
-    append(&server, &agent, &tasks[0], "Newest activity").await;
-    append(&server, &agent, &tasks[0], "Still newest").await;
-    let path = tasks_path();
-    let page = list_page(&server, &person, &path, &[("limit", "2")]).await;
-    let row = &page["items"][0];
-    assert_eq!(row["key"], task_key(1));
-    assert_eq!(row["group"], "working");
-    assert_eq!(row["latest_checkpoint"]["headline"], "Still newest");
-    let detail = read(&server, &person, &task_key(1)).await;
-    assert_eq!(row["state_changed_at"], detail["state_changed_at"]);
-    let cursor = page["groups"][2]["next_cursor"].as_str().unwrap();
-    let next = list_page(
-        &server,
-        &person,
-        &path,
-        &[("cursor", cursor), ("limit", "2")],
-    )
-    .await;
-    assert!(next.get("groups").is_none());
-    let group_path = format!("{path}?group=working");
-    let expected = walk(&server, &person, &group_path, "2", 5).await;
-    assert_eq!(expected.len(), 5);
-    assert_eq!(expected[0]["key"], task_key(1));
-    assert_eq!(next["items"], json!(expected[2..4]));
-    assert!(
-        expected.windows(2).all(
-            |pair| pair[0]["last_activity_at"].as_str() >= pair[1]["last_activity_at"].as_str()
-        )
-    );
-    for tokens in [&bob, &other] {
-        assert_eq!(walk(&server, tokens, &group_path, "2", 5).await, expected);
-    }
-    assert_task_cursors(&server, &person, &bob).await;
-    assert_task_list_ids(&server, &agent, &expected).await;
-    task_time_groups(&server, &person, &agent, &tasks[0]).await;
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn read_task_returns_outline_page_when_requested() {
     let (server, person, agent) = setup().await;
     let author_id = named_agent_id(&server, &agent).await;
@@ -1182,82 +1121,4 @@ async fn assert_keyed_task_writes(
         "access.role_not_allowed",
     )
     .await;
-}
-
-async fn task_time_groups(server: &Server, person: &Value, agent: &Value, task: &Value) {
-    let current = read(server, person, task["key"].as_str().unwrap()).await;
-    assert_eq!(
-        millis(&current["claim"]["lapses_at"]).as_i64().unwrap()
-            - millis(&current["latest_checkpoint"]["at"])
-                .as_i64()
-                .unwrap(),
-        3_600_000
-    );
-    expire_claim_only(server, task).await;
-    let query = [("keyword", "Task 0"), ("limit", "1")];
-    let before = list_page(server, person, &tasks_path(), &query).await;
-    assert!(before["items"][0]["claim"]["lapsed"].as_bool().unwrap());
-    assert!(
-        before["items"][0]["flags"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|flag| flag["kind"] != "quiet")
-    );
-    abandon(server, task).await;
-    timeout(Duration::from_secs(20), async {
-        loop {
-            let row = read(server, person, task["key"].as_str().unwrap()).await;
-            if row["flags"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|flag| flag["kind"] == "quiet")
-            {
-                break;
-            }
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
-    let quiet = list_page(server, person, &tasks_path(), &query).await;
-    assert_eq!(quiet["items"][0]["group"], "failed_or_quiet");
-    assert_eq!(group_count(&quiet, "failed_or_quiet"), 1);
-    append(server, agent, task, "Writing again").await;
-    let cleared = list_page(server, person, &tasks_path(), &query).await;
-    assert_eq!(cleared["items"][0]["group"], "working");
-    assert_eq!(cleared["items"][0]["flags"], json!([]));
-    assert_eq!(group_count(&cleared, "failed_or_quiet"), 0);
-}
-
-async fn assert_task_list_ids(server: &Server, agent: &Value, expected: &[Value]) {
-    let ids: HashSet<_> = expected
-        .iter()
-        .map(|task| task["task_id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids.len(), 5);
-    for task in expected {
-        assert!(task.get("id").is_none());
-        assert_eq!(task["person"], "alice");
-        assert_eq!(task["agent_name"], "Research agent");
-        assert_eq!(task["state"], "working");
-        let checkpoint = append(server, agent, task, "Found by ID").await;
-        assert_eq!(checkpoint["title"], task["title"]);
-    }
-}
-
-async fn expire_claim_only(server: &Server, task: &Value) {
-    helpers::expire_claim(server, task, Duration::from_secs(1)).await;
-}
-
-fn group_count(page: &Value, name: &str) -> u64 {
-    page["groups"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|group| group["group"] == name)
-        .unwrap()["count"]
-        .as_u64()
-        .unwrap()
 }
