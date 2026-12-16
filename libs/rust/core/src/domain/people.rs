@@ -788,7 +788,7 @@ async fn change_person_in_tenant(
         person.username == change.details.username && person.name == change.details.name;
     let model = if details_unchanged {
         if change.role == RoleChange::Unchanged {
-            write.finish_without_record();
+            write.finish_person_unchanged(tenant, id);
             return Ok(person.into());
         }
         person

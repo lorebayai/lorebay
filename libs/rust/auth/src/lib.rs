@@ -19,7 +19,7 @@ pub use domain::{
         disconnect_agent_for_sponsor, disconnect_sign_in, join_space, join_space_key,
     },
     password::hash_password,
-    people_admin::{OrgPersonChange, change_org_person_in},
+    people_admin::{OrgPersonChange, change_org_person_checked_in, change_org_person_in},
     person_sign_in::Identity,
     profile::{ProfileChange, ProfileError, change_profile, person_time_zone},
     tenant_deletion::{TenantDeletionError, delete_org_tenant},
