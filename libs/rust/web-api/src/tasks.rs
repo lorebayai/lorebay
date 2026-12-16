@@ -1,3 +1,5 @@
+use std::fmt::{self, Formatter};
+
 use axum::extract::{FromRequestParts, Query, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
@@ -22,8 +24,10 @@ use lorebay_http::{ApiTime, Page, PageQuery, malformed, validation_failed};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::{InvalidField, ProblemDocument};
 use lorebay_types::Secret;
+use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
+use serde::de::{Error as DeError, MapAccess, SeqAccess, Unexpected, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Number, Value};
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -158,11 +162,27 @@ pub(crate) enum ApiTaskCancelCode {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AgentCancelReasonRequest {
-    code: ApiTaskCancelCode,
-    words: String,
-    #[serde(default, deserialize_with = "present")]
-    #[schema(nullable = false)]
-    of: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(required = true, nullable = false, value_type = ApiTaskCancelCode)]
+    code: Option<Value>,
+    #[serde(
+        default,
+        deserialize_with = "present_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(required = true, nullable = false, value_type = String)]
+    words: Option<Value>,
+    #[serde(
+        default,
+        deserialize_with = "present_non_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false, value_type = Option<String>)]
+    of: Option<Value>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
@@ -172,15 +192,23 @@ pub(crate) enum CancelReasonSchema {
     Person(String),
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged)]
+pub(crate) enum CancelReasonInput {
+    Agent(AgentCancelReasonRequest),
+    Other(Value),
+    Person(String),
+}
+
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CancelTaskRequest {
     #[serde(default)]
     confirm: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "present")]
     #[schema(required = true, inline, value_type = CancelReasonSchema)]
-    reason: Option<Value>,
+    reason: Option<CancelReasonInput>,
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     side_effects: Option<String>,
@@ -733,6 +761,58 @@ fn parse_optional_note(field: &str, value: Option<String>) -> Result<Option<Task
         .map_err(|error| text_problem(field, error))
 }
 
+struct CancelReasonVisitor;
+
+impl<'de> Visitor<'de> for CancelReasonVisitor {
+    type Value = CancelReasonInput;
+
+    fn expecting(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a string or cancel reason object")
+    }
+
+    fn visit_bool<E: DeError>(self, value: bool) -> Result<Self::Value, E> {
+        Ok(CancelReasonInput::Other(Value::Bool(value)))
+    }
+
+    fn visit_i64<E: DeError>(self, value: i64) -> Result<Self::Value, E> {
+        Ok(CancelReasonInput::Other(Value::Number(value.into())))
+    }
+
+    fn visit_u64<E: DeError>(self, value: u64) -> Result<Self::Value, E> {
+        Ok(CancelReasonInput::Other(Value::Number(value.into())))
+    }
+
+    fn visit_f64<E: DeError>(self, value: f64) -> Result<Self::Value, E> {
+        let number =
+            Number::from_f64(value).ok_or_else(|| DeError::custom("invalid JSON number"))?;
+        Ok(CancelReasonInput::Other(Value::Number(number)))
+    }
+
+    fn visit_str<E: DeError>(self, value: &str) -> Result<Self::Value, E> {
+        Ok(CancelReasonInput::Person(value.to_owned()))
+    }
+
+    fn visit_string<E: DeError>(self, value: String) -> Result<Self::Value, E> {
+        Ok(CancelReasonInput::Person(value))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        Vec::<Value>::deserialize(SeqAccessDeserializer::new(seq))
+            .map(|items| CancelReasonInput::Other(Value::Array(items)))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        AgentCancelReasonRequest::deserialize(MapAccessDeserializer::new(map))
+            .map(CancelReasonInput::Agent)
+    }
+}
+
+impl<'de> Deserialize<'de> for CancelReasonInput {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(CancelReasonVisitor)
+    }
+}
+
 fn parse_cancel_input(
     caller: &Caller,
     request: &CancelTaskRequest,
@@ -742,8 +822,8 @@ fn parse_cancel_input(
     }
     let reason = match request.reason.as_ref() {
         None => return Err(ApiProblem::invalid("reason", "required", "Send a reason.")),
-        Some(Value::Object(map)) => parse_agent_cancel_reason(map)?,
-        Some(_) => {
+        Some(CancelReasonInput::Agent(reason)) => parse_agent_cancel_reason(reason)?,
+        Some(CancelReasonInput::Person(_) | CancelReasonInput::Other(_)) => {
             return Err(ApiProblem::invalid(
                 "reason",
                 "invalid",
@@ -762,10 +842,10 @@ fn parse_cancel_input(
 fn parse_person_cancel_input(request: &CancelTaskRequest) -> Result<CancelTaskInput, ApiProblem> {
     let reason = match request.reason.as_ref() {
         None => return Err(ApiProblem::invalid("reason", "required", "Send a reason.")),
-        Some(Value::String(words)) => {
+        Some(CancelReasonInput::Person(words)) => {
             TaskReason::try_from(words.clone()).map_err(|error| text_problem("reason", error))?
         }
-        Some(_) => {
+        Some(CancelReasonInput::Agent(_) | CancelReasonInput::Other(_)) => {
             return Err(ApiProblem::invalid(
                 "reason",
                 "invalid",
@@ -786,20 +866,12 @@ fn parse_person_cancel_input(request: &CancelTaskRequest) -> Result<CancelTaskIn
         .build())
 }
 
-fn parse_agent_cancel_reason(map: &Map<String, Value>) -> Result<TaskCancelReason, ApiProblem> {
-    if let Some(key) = map
-        .keys()
-        .find(|key| !matches!(key.as_str(), "code" | "words" | "of"))
-    {
-        return Err(ApiProblem::invalid(
-            "reason",
-            "invalid",
-            format!("Unknown field `reason.{key}`."),
-        ));
-    }
-    let code = parse_cancel_code(map.get("code"))?;
-    let words = parse_cancel_words(map.get("words"))?;
-    let of = parse_cancel_duplicate_of(code, map.get("of"))?;
+fn parse_agent_cancel_reason(
+    reason: &AgentCancelReasonRequest,
+) -> Result<TaskCancelReason, ApiProblem> {
+    let code = parse_cancel_code(reason.code.as_ref())?;
+    let words = parse_cancel_words(reason.words.as_ref())?;
+    let of = parse_cancel_duplicate_of(code, reason.of.as_ref())?;
     Ok(TaskCancelReason::Agent { code, words, of })
 }
 
@@ -1902,6 +1974,14 @@ fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
+}
+
+fn present_non_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Err(DeError::invalid_type(Unexpected::Unit, &"a non-null value"));
+    }
+    Ok(Some(value))
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
