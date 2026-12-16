@@ -1279,6 +1279,7 @@ impl Write<'_> {
         parts: (Vec<Refs>, BTreeMap<String, serde_json::Value>),
         at: i64,
     ) -> InterfaceResult<()> {
+        // A finish is its own operation's fact, even when a hold settles at the same millisecond.
         let source = self
             .records
             .last()
@@ -1286,6 +1287,7 @@ impl Write<'_> {
                 record
                     .occurred_at
                     .is_some_and(|time| time.timestamp_millis() == at)
+                    && kind != crate::TASK_FINISHED
                     && (kind != crate::TASK_FLAGS_CHANGED || self.task_operation.is_none())
             })
             .cloned();
