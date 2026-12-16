@@ -369,8 +369,10 @@ async fn withdraw_pending_host_approvals(
         .connection(transaction)
         .build();
     for approval in repo.for_members(member_ids).await? {
-        if approval.origin == "host" && approval.state == "pending" {
-            check_requests.insert(approval.request_id);
+        if approval.state == "pending" {
+            if approval.origin == "host" {
+                check_requests.insert(approval.request_id);
+            }
             let mut active = approval.into_active_model();
             active.state = Set("withdrawn".into());
             active.decided_by = Set(actor);
@@ -431,7 +433,6 @@ async fn close_unblocked_host_requests(
         host_req.status = "withdrawn".into();
         host_req.cause = Some(input.cause.clone());
         host_req.reason = Some(input.reason.clone());
-        host_req.waits_on = None;
         let (refs, mut metadata) = super::request_decide::event_parts(&host_req, "pending");
         metadata.insert("cause".into(), serde_json::json!(input.cause));
         metadata.insert("recipients".into(), serde_json::json!([]));

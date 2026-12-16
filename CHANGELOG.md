@@ -64,7 +64,9 @@ that depends on a crate under `libs/rust/` can observe.
   `space` and `key` are nullable; `read_person_request_by_id` returns
   `Option<SpaceIdentity>`, `AskHostRequest.space` is `Option<String>`,
   `HostRequestKind::route` is required, `Allowance::Hold` takes `HeldJoin`,
-  and `Write::begin_agent_join` and `begin_agent_join_repeat` take
+  `AgentAdmissionInput.held` replaces `approvals`,
+  `SpaceAccessError::AgentJoinWaiting` carries `detail`, and
+  `Write::begin_agent_join` and `begin_agent_join_repeat` take
   `new_agent: bool`.
 - **Breaking (schema):** Requests add non-null `tenant_id` and nullable
   `space_id`, `number`, `host_kind`, `host_target`, and relax

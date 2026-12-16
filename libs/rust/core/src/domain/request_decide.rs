@@ -482,7 +482,7 @@ pub(super) async fn lock_request_in_tenant(
         .read_in_tenant(tenant, request)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    lock_attached_join_spaces(write, &discovered).await?;
+    let locked_spaces = lock_attached_join_spaces(write, &discovered, &BTreeSet::new()).await?;
     if let Some(task) = discovered.from_task_id {
         TaskRepository::builder()
             .connection(write.transaction())
@@ -497,20 +497,24 @@ pub(super) async fn lock_request_in_tenant(
     if row.from_task_id != discovered.from_task_id {
         return Err(PersonRequestError::NotFound);
     }
+    if row.space_id.is_none() {
+        lock_attached_join_spaces(write, &row, &locked_spaces).await?;
+    }
     Ok(row)
 }
 
 pub(super) async fn lock_attached_join_spaces(
     write: &Write<'_>,
     observed: &space_person_request::Model,
-) -> Result<(), PersonRequestError> {
+    already_locked: &BTreeSet<Uuid>,
+) -> Result<BTreeSet<Uuid>, PersonRequestError> {
     let approvals = AgentApprovalRepository::builder()
         .connection(write.transaction())
         .build()
         .in_request(observed.id)
         .await?;
     if approvals.is_empty() {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
     let member_ids: Vec<Uuid> = approvals.iter().map(|row| row.member_id).collect();
     let members = MemberRepository::builder()
@@ -522,16 +526,19 @@ pub(super) async fn lock_attached_join_spaces(
     if let Some(space_id) = observed.space_id {
         space_ids.remove(&space_id);
     }
-    if space_ids.is_empty() {
-        return Ok(());
+    for locked in already_locked {
+        space_ids.remove(locked);
     }
-    let space_ids: Vec<Uuid> = space_ids.into_iter().collect();
+    if space_ids.is_empty() {
+        return Ok(space_ids);
+    }
+    let to_lock: Vec<Uuid> = space_ids.iter().copied().collect();
     MemberRepository::builder()
         .connection(write.transaction())
         .build()
-        .lock_spaces(&space_ids)
+        .lock_spaces(&to_lock)
         .await?;
-    Ok(())
+    Ok(space_ids)
 }
 
 async fn lock_decision_target(
@@ -973,15 +980,16 @@ async fn settle_attached_joins(
     let mut pending_member_ids = Vec::new();
     for approval in approvals {
         if approval.state == "pending" {
+            let member_id = approval.member_id;
             let mut active = approval.clone().into_active_model();
             active.state = Set(new_state.into());
             active.decided_by = Set(Some(decider));
             active.decided_at = Set(Some(fixed_now));
             active.updated_at = Set(fixed_now);
             approval_repo.update(active).await?;
-        }
-        if !pending_member_ids.contains(&approval.member_id) {
-            pending_member_ids.push(approval.member_id);
+            if !pending_member_ids.contains(&member_id) {
+                pending_member_ids.push(member_id);
+            }
         }
     }
     if approved {
@@ -1172,6 +1180,7 @@ async fn close_single_sibling_join(
                 .await?;
         }
     }
+    let prior_waits_on = sibling.waits_on;
     sibling.status = "withdrawn".into();
     sibling.cause = cause.map(str::to_owned);
     sibling.open_task_id = None;
@@ -1179,6 +1188,7 @@ async fn close_single_sibling_join(
     sibling.decided_by = actor;
     sibling.decided_at = Some(fixed_now);
     save_request(write, &sibling).await?;
+    sibling.waits_on = prior_waits_on;
     let (refs, mut metadata) = event_parts(&sibling, "pending");
     if let Some(cause) = cause {
         metadata.insert("cause".into(), serde_json::json!(cause));

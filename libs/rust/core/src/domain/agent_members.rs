@@ -355,6 +355,7 @@ async fn lock_held_request(
                 .next()
                 .filter(|row| {
                     row.tenant_id == observed.tenant_id
+                        && row.space_id.is_none()
                         && row.status == "pending"
                         && row.host_kind.as_deref() == Some(&held.kind)
                         && row.requester_agent_id == Some(agent)
@@ -407,7 +408,8 @@ async fn prepare_held_join(
             .read_in_tenant(&caller.tenant_id, &request_id.to_string())
             .await?
             .filter(|row| {
-                row.status == "pending"
+                row.space_id.is_none()
+                    && row.status == "pending"
                     && row.host_kind.as_deref() == Some(held.kind.as_str())
                     && row.requester_agent_id == Some(agent)
             })
@@ -1292,16 +1294,30 @@ async fn attach_or_open_host_request(
             .await?
         }
     };
-    let row = join_approval(
-        (request_id, member_id, host_waiter),
-        ("host", Some(held.line)),
-        time,
-    );
-    AgentApprovalRepository::builder()
+    let repo = AgentApprovalRepository::builder()
         .connection(write.transaction())
-        .build()
-        .insert_many(vec![row])
-        .await?;
+        .build();
+    if let Some(existing) = repo
+        .in_request(request_id)
+        .await?
+        .into_iter()
+        .find(|row| row.member_id == member_id && row.person_id == host_waiter)
+    {
+        let mut active = existing.into_active_model();
+        active.state = Set("pending".into());
+        active.line = Set(Some(held.line));
+        active.decided_by = Set(None);
+        active.decided_at = Set(None);
+        active.updated_at = Set(time);
+        repo.update(active).await?;
+    } else {
+        let row = join_approval(
+            (request_id, member_id, host_waiter),
+            ("host", Some(held.line)),
+            time,
+        );
+        repo.insert_many(vec![row]).await?;
+    }
     Ok(())
 }
 

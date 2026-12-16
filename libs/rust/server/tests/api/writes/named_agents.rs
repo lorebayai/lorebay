@@ -890,6 +890,179 @@ async fn assert_host_only_waiter_case(
         200,
     )
     .await;
+    assert_declined_agent_rejoins_as_new_agent(addresses, (alice, bob_browser)).await;
+}
+
+async fn assert_declined_agent_rejoins_as_new_agent(
+    addresses: (SocketAddr, SocketAddr),
+    (alice, bob_browser): (&str, &str),
+) {
+    let (public, internal) = addresses;
+    let (prompt_a, space_a_id) = open_host_only_prompt(addresses, alice, "DeclineRejoinA").await;
+    let (prompt_b, space_b_id) = open_host_only_prompt(addresses, alice, "DeclineRejoinB").await;
+    let tok = connection(addresses, alice, &prompt_a, "DeclineRejoin tool").await;
+    let pending_a = join(public, &tok, &prompt_a, "HostDeclined worker", 202).await;
+    let agent_id = pending_a["agent"]["id"].as_str().unwrap();
+    let r1 = pending_host_join_request_id(internal, bob_browser, agent_id).await;
+    let declined = json_call(
+        internal,
+        (
+            "POST",
+            &format!("/v1/namespaces/team/requests/{r1}/decline"),
+        ),
+        bob_browser,
+        json!({}),
+        200,
+    )
+    .await;
+    assert_eq!(declined["status"], "resolved");
+    let path_a = format!("/api/v1/namespaces/team/spaces/{space_a_id}");
+    let refused_a = json_call(
+        public,
+        ("GET", &format!("{path_a}/tasks")),
+        &tok,
+        Value::Null,
+        403,
+    )
+    .await;
+    assert_eq!(refused_a["code"], "agent.declined", "{refused_a}");
+    let start_refused = json_call(
+        public,
+        ("GET", "/api/v1/namespaces/team/session-start"),
+        &tok,
+        Value::Null,
+        403,
+    )
+    .await;
+    assert_eq!(start_refused["code"], "agent.declined", "{start_refused}");
+    assert!(
+        start_refused["detail"]
+            .as_str()
+            .unwrap()
+            .contains("DeclineRejoinA"),
+        "{start_refused}"
+    );
+    assert_rejoin_after_host_decline(
+        addresses,
+        (bob_browser, &tok, agent_id),
+        (&prompt_a, &space_a_id),
+        (&prompt_b, &space_b_id),
+    )
+    .await;
+}
+
+async fn assert_rejoin_after_host_decline(
+    (public, internal): (SocketAddr, SocketAddr),
+    (bob_browser, tok, agent_id): (&str, &str, &str),
+    (prompt_a, space_a_id): (&Value, &str),
+    (prompt_b, space_b_id): (&Value, &str),
+) {
+    let path_a = format!("/api/v1/namespaces/team/spaces/{space_a_id}");
+    let path_b = format!("/api/v1/namespaces/team/spaces/{space_b_id}");
+    let pending_b = join(public, tok, prompt_b, "HostDeclined worker", 202).await;
+    assert_eq!(pending_b["admission"]["state"], "pending", "{pending_b}");
+    let waiting_b = json_call(
+        public,
+        ("GET", &format!("{path_b}/tasks")),
+        tok,
+        Value::Null,
+        403,
+    )
+    .await;
+    assert_eq!(waiting_b["code"], "agent.join_waiting", "{waiting_b}");
+    let still_declined_a = json_call(
+        public,
+        ("GET", &format!("{path_a}/tasks")),
+        tok,
+        Value::Null,
+        403,
+    )
+    .await;
+    assert_eq!(
+        still_declined_a["code"], "agent.declined",
+        "{still_declined_a}"
+    );
+    let r2 = pending_host_join_request_id(internal, bob_browser, agent_id).await;
+    let withdrawn = json_call(
+        public,
+        (
+            "POST",
+            &format!("/api/v1/namespaces/team/requests/{r2}/withdraw"),
+        ),
+        tok,
+        json!({}),
+        200,
+    )
+    .await;
+    assert_eq!(withdrawn["status"], "withdrawn");
+    let rejoined_a = join(public, tok, prompt_a, "HostDeclined worker", 202).await;
+    assert_eq!(rejoined_a["admission"]["state"], "pending", "{rejoined_a}");
+    approve_host_join_request(internal, bob_browser, agent_id).await;
+    json_call(
+        public,
+        ("GET", &format!("{path_a}/tasks")),
+        tok,
+        Value::Null,
+        200,
+    )
+    .await;
+}
+
+async fn open_host_only_prompt(
+    (public, internal): (SocketAddr, SocketAddr),
+    sponsor: &str,
+    name: &str,
+) -> (Value, String) {
+    let space = json_call(
+        public,
+        ("POST", "/api/v1/namespaces/team/spaces"),
+        sponsor,
+        json!({"name": name}),
+        201,
+    )
+    .await;
+    let space_id = space["id"].as_str().unwrap().to_owned();
+    let slug = space["slug"].as_str().unwrap().to_owned();
+    let prompt = json_call(
+        internal,
+        (
+            "GET",
+            &format!("/v1/namespaces/team/spaces/{slug}/join-prompt?tool=claude-app"),
+        ),
+        sponsor,
+        Value::Null,
+        200,
+    )
+    .await;
+    (prompt, space_id)
+}
+
+async fn pending_host_join_request_id(
+    internal: SocketAddr,
+    decider_browser: &str,
+    agent_id: &str,
+) -> String {
+    let waiting = json_call(
+        internal,
+        ("GET", "/v1/namespaces/team/requests"),
+        decider_browser,
+        Value::Null,
+        200,
+    )
+    .await;
+    waiting["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| {
+            item["target"]["id"] == agent_id
+                && item["space"].is_null()
+                && item["status"] == "pending"
+        })
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 fn host_hold(line: &str) -> Allowance {

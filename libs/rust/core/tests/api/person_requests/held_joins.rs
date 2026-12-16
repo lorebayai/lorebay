@@ -16,9 +16,13 @@ use lorebay_core::{
 };
 use sea_orm::DatabaseTransaction;
 use serde_json::json;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use super::super::helpers::{Fixture, Gates, SPACE, with_postgres, with_sqlite};
+use super::super::helpers::{
+    Fixture, Gate, Gates, Pause, SPACE, next_pid, with_postgres, with_sqlite,
+};
 use super::questions::request_events;
 use super::writes::{member, person};
 
@@ -656,8 +660,12 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
     let host = web_host(fixture, "bob").await?;
     let host_id = Uuid::parse_str(&host.person_id)?;
     let (state, policy, _) = held_state(fixture, host_id, false, None);
-    let space_one =
-        create_space_as_owner(&state, &fixture.person, NewSpace::new("One".into(), None)?).await?;
+    let space_one = create_space_as_owner(
+        &state,
+        &fixture.person,
+        NewSpace::new("One".into(), None)?.agent_joining(false, SpaceRole::Contributor)?,
+    )
+    .await?;
     let space_two =
         create_space_as_owner(&state, &fixture.person, NewSpace::new("Two".into(), None)?).await?;
 
@@ -713,6 +721,67 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
     let admissions_a = read_agent_admissions(&state, &fixture.person, &agent_a).await?;
     assert!(admissions_a.iter().all(|row| row.state == "active"));
 
+    lorebay_core::add_space_member(
+        &state,
+        &fixture.person,
+        &space_one.id,
+        "bob",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    let in_space = state
+        .run_write(async |write| {
+            ask_request(
+                write,
+                &caller_a_from_space(&fixture.person, &agent_a),
+                AskHostRequest {
+                    kind: KIND_NAME.into(),
+                    space: Some(space_one.id.clone()),
+                    to: host.person_id.clone(),
+                    target: None,
+                    words: HostRequestWords::Approval {
+                        action: "In-space host check".into(),
+                        values: Vec::new(),
+                        meanwhile: None,
+                    },
+                    task_id: None,
+                    blocking: None,
+                },
+            )
+            .await
+        })
+        .await?;
+    let in_space_id = Uuid::parse_str(&in_space.request.details.id)?;
+    let space_three = create_space_as_owner(
+        &state,
+        &fixture.person,
+        NewSpace::new("Three".into(), None)?,
+    )
+    .await?;
+    *policy.hold.lock().unwrap() = Some(HeldJoin {
+        kind: KIND_NAME.into(),
+        line: HOST_LINE.into(),
+        request: Some(in_space_id),
+    });
+    let in_space_err = join_held_agent(
+        &state,
+        &fixture.person,
+        &space_three.id,
+        (&agent_a, "Attach Approve", false),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        in_space_err.downcast_ref::<lorebay_core::AgentMembershipError>(),
+        Some(lorebay_core::AgentMembershipError::Internal(_))
+    ));
+
+    let ok_space = create_space_as_owner(
+        &state,
+        &fixture.person,
+        NewSpace::new("Ok After Depart".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
+    )
+    .await?;
     *policy.hold.lock().unwrap() = Some(HeldJoin {
         kind: KIND_NAME.into(),
         line: HOST_LINE.into(),
@@ -722,11 +791,26 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
     let (caller_b, first_b) = join_held_agent(
         &state,
         &fixture.person,
-        &space_one.id,
+        &ok_space.id,
         (&agent_b, "Attach Decline", true),
     )
     .await?;
-    let r_decline = Uuid::parse_str(first_b.request.as_deref().unwrap())?;
+    let j_decline = first_b.request.unwrap();
+    let r_decline = Uuid::parse_str(
+        &list_waiting_requests(
+            &state,
+            &host,
+            PageOptions::new(None, None)?,
+            WaitingRequestFilters::default(),
+            None,
+        )
+        .await?
+        .items
+        .into_iter()
+        .find(|item| item.target.as_ref().map(|target| target.id.as_str()) == Some(&agent_b))
+        .unwrap()
+        .id,
+    )?;
     *policy.hold.lock().unwrap() = Some(HeldJoin {
         kind: KIND_NAME.into(),
         line: HOST_LINE.into(),
@@ -739,6 +823,82 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
         (&agent_b, "Attach Decline", false),
     )
     .await?;
+    state
+        .run_write(async |write| {
+            decide_agent_join_in(write, &fixture.person, &j_decline, true).await
+        })
+        .await?;
+
+    *policy.hold.lock().unwrap() = Some(HeldJoin {
+        kind: KIND_NAME.into(),
+        line: HOST_LINE.into(),
+        request: None,
+    });
+    let agent_c = Uuid::now_v7().to_string();
+    let (_, _) = join_held_agent(
+        &state,
+        &fixture.person,
+        &ok_space.id,
+        (&agent_c, "Depart Rejoin Unrelated", true),
+    )
+    .await?;
+    let r_c = Uuid::parse_str(
+        &list_waiting_requests(
+            &state,
+            &host,
+            PageOptions::new(None, None)?,
+            WaitingRequestFilters::default(),
+            None,
+        )
+        .await?
+        .items
+        .into_iter()
+        .find(|item| item.target.as_ref().map(|target| target.id.as_str()) == Some(&agent_c))
+        .unwrap()
+        .id,
+    )?;
+    *policy.hold.lock().unwrap() = Some(HeldJoin {
+        kind: KIND_NAME.into(),
+        line: HOST_LINE.into(),
+        request: Some(r_c),
+    });
+    join_held_agent(
+        &state,
+        &fixture.person,
+        &space_two.id,
+        (&agent_c, "Depart Rejoin Unrelated", false),
+    )
+    .await?;
+    remove_agent(&state, &fixture.person, &ok_space.id, &agent_c, true).await?;
+    *policy.hold.lock().unwrap() = None;
+    let (_, unrelated_join) = join_held_agent(
+        &state,
+        &fixture.person,
+        &ok_space.id,
+        (&agent_c, "Depart Rejoin Unrelated", false),
+    )
+    .await?;
+    let unrelated_j = unrelated_join.request.unwrap();
+
+    state
+        .run_write(async |write| {
+            decline_request_in_namespace(write, &host, &r_c.to_string(), RequestDecline::default())
+                .await
+        })
+        .await?;
+    let unrelated_after = read_agent_admissions(&state, &fixture.person, &agent_c)
+        .await?
+        .into_iter()
+        .find(|row| row.space_id == ok_space.id)
+        .unwrap();
+    assert_eq!(unrelated_after.state, "pending");
+    let admitted_unrelated = state
+        .run_write(async |write| {
+            decide_agent_join_in(write, &fixture.person, &unrelated_j, true).await
+        })
+        .await?;
+    assert_eq!(admitted_unrelated.state, "active");
+
     state
         .run_write(async |write| {
             decline_request_in_namespace(
@@ -762,7 +922,7 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
             .filter_map(|event| event.refs.space_id.map(|id| id.to_string()))
             .collect::<Vec<_>>();
     assert_eq!(decline_spaces.len(), 2);
-    assert!(decline_spaces.contains(&space_one.id));
+    assert!(decline_spaces.contains(&ok_space.id));
     assert!(decline_spaces.contains(&space_two.id));
     let start_refused =
         read_agent_session_start_spaces(&state, &caller_b, PageOptions::new(None, None)?)
@@ -770,10 +930,21 @@ async fn attach_existing_request(fixture: &Fixture) -> anyhow::Result<()> {
             .unwrap_err();
     assert_eq!(start_refused.code(), "agent.declined");
     assert!(
-        start_refused.to_string().contains(&space_one.name),
+        start_refused.to_string().contains(&ok_space.name),
         "{start_refused}"
     );
     Ok(())
+}
+
+fn caller_a_from_space(sponsor: &Caller, agent_id: &str) -> Caller {
+    Caller {
+        agent: Some(AgentIdentity {
+            id: agent_id.into(),
+            name: "Attach Approve".into(),
+        }),
+        agent_sign_in_id: Some(Uuid::now_v7().to_string()),
+        ..sponsor.clone()
+    }
 }
 
 #[tokio::test]
@@ -833,11 +1004,7 @@ async fn departure_closes_shared_host_request(
     let (caller_b, pending_b) =
         join_held_agent(state, &fixture.person, SPACE, (&agent_b, "DepartB", true)).await?;
     let r_b = Uuid::parse_str(pending_b.request.as_deref().unwrap())?;
-    *policy.hold.lock().unwrap() = Some(HeldJoin {
-        kind: KIND_NAME.into(),
-        line: HOST_LINE.into(),
-        request: Some(r_b),
-    });
+    set_hold(policy, Some(r_b));
     join_held_agent(
         state,
         &fixture.person,
@@ -847,28 +1014,321 @@ async fn departure_closes_shared_host_request(
     .await?;
     let removed_one = remove_agent(state, &fixture.person, SPACE, &agent_b, true).await?;
     assert_eq!(removed_one.effects.requests, 0);
+    let pending_r = read_person_request_by_id(state, host, &r_b.to_string())
+        .await?
+        .0;
+    assert_eq!(pending_r.details.status, PersonRequestStatus::Pending);
+    let (_, rejoined_b) =
+        join_held_agent(state, &fixture.person, SPACE, (&agent_b, "DepartB", false)).await?;
     assert_eq!(
-        read_person_request_by_id(state, host, &r_b.to_string())
-            .await?
-            .0
-            .details
-            .status,
-        PersonRequestStatus::Pending
+        rejoined_b.request.as_deref(),
+        Some(r_b.to_string().as_str())
     );
+    remove_agent(state, &fixture.person, SPACE, &agent_b, true).await?;
     let removed_two = remove_agent(state, &fixture.person, &space_two.id, &agent_b, true).await?;
     assert_eq!(removed_two.effects.requests, 0);
     let (r_after, _) = read_person_request_by_id(state, host, &r_b.to_string()).await?;
     assert_eq!(r_after.details.status, PersonRequestStatus::Withdrawn);
-    let withdrawn_events = request_events(fixture)
+    let withdrawn_events: Vec<_> = request_events(fixture)
         .await?
         .into_iter()
-        .filter(|event| {
-            event.kind == "request.withdrawn"
-                && event.refs.record.as_ref().is_some_and(|rec| rec.id == r_b)
+        .filter(|e| {
+            e.kind == "request.withdrawn" && e.refs.record.as_ref().is_some_and(|r| r.id == r_b)
         })
-        .collect::<Vec<_>>();
+        .collect();
     assert_eq!(withdrawn_events.len(), 1);
     assert!(withdrawn_events[0].refs.space_id.is_none());
+    assert_eq!(
+        withdrawn_events[0]
+            .metadata
+            .get("waits_on_before")
+            .and_then(|v| v.as_str()),
+        Some(host.person_id.as_str())
+    );
+    asker_withdrawal_keeps_unrelated_rejoin_pending(fixture, state, policy, host, &space_two.id)
+        .await?;
     let _ = caller_b;
+    Ok(())
+}
+
+fn set_hold(policy: &HoldPolicy, request: Option<Uuid>) {
+    *policy.hold.lock().unwrap() = Some(HeldJoin {
+        kind: KIND_NAME.into(),
+        line: HOST_LINE.into(),
+        request,
+    });
+}
+
+async fn asker_withdrawal_keeps_unrelated_rejoin_pending(
+    fixture: &Fixture,
+    state: &LibraryState,
+    policy: &HoldPolicy,
+    host: &Caller,
+    space_two_id: &str,
+) -> anyhow::Result<()> {
+    let ok_space = create_space_as_owner(
+        state,
+        &fixture.person,
+        NewSpace::new("Withdraw Unrelated".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
+    )
+    .await?;
+    set_hold(policy, None);
+    let agent_c = Uuid::now_v7().to_string();
+    let (caller_c, _) = join_held_agent(
+        state,
+        &fixture.person,
+        &ok_space.id,
+        (&agent_c, "WithdrawC", true),
+    )
+    .await?;
+    let r_c = host_waiting_request_id(state, host, &agent_c).await?;
+    set_hold(policy, Some(Uuid::parse_str(&r_c)?));
+    join_held_agent(
+        state,
+        &fixture.person,
+        space_two_id,
+        (&agent_c, "WithdrawC", false),
+    )
+    .await?;
+    remove_agent(state, &fixture.person, &ok_space.id, &agent_c, true).await?;
+    *policy.hold.lock().unwrap() = None;
+    let (_, unrelated_c) = join_held_agent(
+        state,
+        &fixture.person,
+        &ok_space.id,
+        (&agent_c, "WithdrawC", false),
+    )
+    .await?;
+    let j_unrelated_c = unrelated_c.request.unwrap();
+    state
+        .run_write(async |write| {
+            withdraw_person_request(write, &caller_c, PersonRequestTarget::Id(&r_c), None).await
+        })
+        .await?;
+    let admissions = read_agent_admissions(state, &fixture.person, &agent_c).await?;
+    let space_row = admissions
+        .into_iter()
+        .find(|r| r.space_id == ok_space.id)
+        .unwrap();
+    assert_eq!(space_row.state, "pending");
+    let admitted_c = state
+        .run_write(async |write| {
+            decide_agent_join_in(write, &fixture.person, &j_unrelated_c, true).await
+        })
+        .await?;
+    assert_eq!(admitted_c.state, "active");
+    Ok(())
+}
+
+async fn host_waiting_request_id(
+    state: &LibraryState,
+    host: &Caller,
+    agent_id: &str,
+) -> anyhow::Result<String> {
+    Ok(list_waiting_requests(
+        state,
+        host,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?
+    .items
+    .into_iter()
+    .find(|item| item.target.as_ref().map(|target| target.id.as_str()) == Some(agent_id))
+    .unwrap()
+    .id)
+}
+
+#[tokio::test]
+async fn approve_and_withdraw_lock_spaces_attached_while_waiting_on_request() {
+    for withdraw_instead in [false, true] {
+        with_postgres(async |fixture| {
+            concurrent_attach_locks_after_request(fixture, withdraw_instead)
+                .await
+                .unwrap();
+        })
+        .await;
+    }
+}
+
+async fn concurrent_attach_locks_after_request(
+    fixture: &Fixture,
+    withdraw_instead: bool,
+) -> anyhow::Result<()> {
+    fixture.space().await;
+    let host = web_host(fixture, "bob").await?;
+    let host_id = Uuid::parse_str(&host.person_id)?;
+    let (state, policy, kind) = held_state(fixture, host_id, false, None);
+    let ok_space = create_space_as_owner(
+        &state,
+        &fixture.person,
+        NewSpace::new("LateAttach".into(), None)?.agent_joining(true, SpaceRole::Viewer)?,
+    )
+    .await?;
+    let agent_id = Uuid::now_v7().to_string();
+    let (agent_caller, pending_a) = join_held_agent(
+        &state,
+        &fixture.person,
+        SPACE,
+        (&agent_id, "ConcurrentAttach", true),
+    )
+    .await?;
+    let r_id = pending_a.request.unwrap();
+    *policy.hold.lock().unwrap() = Some(HeldJoin {
+        kind: KIND_NAME.into(),
+        line: HOST_LINE.into(),
+        request: Some(Uuid::parse_str(&r_id)?),
+    });
+    drive_concurrent_attach_race(
+        fixture,
+        (&state, &policy, &kind),
+        (&host, &agent_caller, &ok_space.id, &agent_id, &r_id),
+        withdraw_instead,
+    )
+    .await
+}
+
+async fn drive_concurrent_attach_race(
+    fixture: &Fixture,
+    (state, policy, kind): (&LibraryState, &Arc<HoldPolicy>, &Arc<TestHeldJoinKind>),
+    (host, agent_caller, ok_space_id, agent_id, r_id): (&Caller, &Caller, &str, &str, &str),
+    withdraw_instead: bool,
+) -> anyhow::Result<()> {
+    let pause_attach = Pause::default();
+    let pause_parent = Pause::default();
+    let (tx_parent_pid, mut rx_parent_pid) = mpsc::unbounded_channel();
+    let (tx_decide_pid, mut rx_decide_pid) = mpsc::unbounded_channel();
+    let state_attach = race_state(fixture, policy, kind, Some(pause_attach.gate()), None);
+    let state_parent = race_state(
+        fixture,
+        policy,
+        kind,
+        Some(pause_parent.gate()),
+        Some(tx_parent_pid),
+    );
+    let state_decide = race_state(fixture, policy, kind, None, Some(tx_decide_pid));
+    let (sponsor, ok_space_owned, agent_owned) = (
+        fixture.person.clone(),
+        ok_space_id.to_owned(),
+        agent_id.to_owned(),
+    );
+    let attaching = tokio::spawn(async move {
+        join_held_agent(
+            &state_attach,
+            &sponsor,
+            &ok_space_owned,
+            (&agent_owned, "ConcurrentAttach", false),
+        )
+        .await
+    });
+    pause_attach.reached().await;
+    let parent_pid = next_pid(&mut rx_parent_pid);
+    let (parent_host, parent_caller, parent_req) =
+        (host.clone(), agent_caller.clone(), r_id.to_owned());
+    let parent_op = tokio::spawn(async move {
+        run_parent_lock_target(
+            &state_parent,
+            &parent_host,
+            &parent_caller,
+            &parent_req,
+            withdraw_instead,
+        )
+        .await
+    });
+    fixture.wait_for_lock(parent_pid.await).await;
+    pause_attach.release();
+    let j_b = attaching.await??.1.request.unwrap();
+    pause_parent.reached().await;
+    verify_decide_waits_for_post_lock(
+        fixture,
+        (state, &state_decide),
+        (&pause_parent, parent_op, &mut rx_decide_pid),
+        (agent_id, &j_b, withdraw_instead),
+    )
+    .await
+}
+
+fn race_state(
+    fixture: &Fixture,
+    policy: &Arc<HoldPolicy>,
+    kind: &Arc<TestHeldJoinKind>,
+    before_commit: Option<Arc<Gate>>,
+    report_pid: Option<mpsc::UnboundedSender<i32>>,
+) -> LibraryState {
+    fixture.state_with(Gates {
+        caller_policy: Some(policy.clone()),
+        request_kinds: RequestKinds::from(vec![kind.clone() as Arc<dyn HostRequestKind>]),
+        before_commit,
+        report_pid,
+        ..Gates::default()
+    })
+}
+
+async fn run_parent_lock_target(
+    state: &LibraryState,
+    host: &Caller,
+    agent_caller: &Caller,
+    r_id: &str,
+    withdraw_instead: bool,
+) -> anyhow::Result<()> {
+    if withdraw_instead {
+        state
+            .run_write(async |write| {
+                withdraw_person_request(write, agent_caller, PersonRequestTarget::Id(r_id), None)
+                    .await
+            })
+            .await?;
+    } else {
+        state
+            .run_write(async |write| {
+                approve_request_in_namespace(write, host, r_id, RequestApproval::default()).await
+            })
+            .await?;
+    }
+    Ok(())
+}
+
+async fn verify_decide_waits_for_post_lock(
+    fixture: &Fixture,
+    (state, state_decide): (&LibraryState, &LibraryState),
+    (pause_parent, parent_op, rx_decide_pid): (
+        &Pause,
+        JoinHandle<anyhow::Result<()>>,
+        &mut mpsc::UnboundedReceiver<i32>,
+    ),
+    (agent_id, j_b, withdraw_instead): (&str, &str, bool),
+) -> anyhow::Result<()> {
+    let decide_pid = next_pid(rx_decide_pid);
+    let (state_decide, sponsor_ok, j_b) =
+        (state_decide.clone(), fixture.person.clone(), j_b.to_owned());
+    let mut deciding = tokio::spawn(async move {
+        state_decide
+            .run_write(async |write| decide_agent_join_in(write, &sponsor_ok, &j_b, true).await)
+            .await
+    });
+    tokio::select! {
+        _ = fixture.wait_for_lock(decide_pid.await) => {}
+        res = &mut deciding => {
+            pause_parent.release();
+            let _ = parent_op.await;
+            anyhow::bail!(
+                "decide_agent_join_in ran without waiting on post-lock Space B member lock: {res:?}"
+            );
+        }
+    }
+    pause_parent.release();
+    parent_op.await??;
+    if withdraw_instead {
+        let err = deciding.await?.unwrap_err();
+        assert!(
+            matches!(err, lorebay_core::AgentMembershipError::Withdrawn(_)),
+            "{err}"
+        );
+        let admissions = read_agent_admissions(state, &fixture.person, agent_id).await?;
+        assert!(admissions.iter().all(|row| row.state == "removed"));
+    } else {
+        assert_eq!(deciding.await??.state, "active");
+    }
     Ok(())
 }

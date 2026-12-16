@@ -10,6 +10,21 @@ use crate::{
     RefusalKind, ServerWordPlace, ServerWordsInput, WriteOperation, space_of_target,
 };
 
+/// Reports whether an agent has a host-declined join and no active membership in `tenant_id`.
+pub async fn is_host_declined_agent(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    agent_id: uuid::Uuid,
+) -> anyhow::Result<bool> {
+    let memberships = agent_memberships_in_tenant(transaction, tenant_id, agent_id).await?;
+    if memberships.iter().any(|row| row.state == "active") {
+        return Ok(false);
+    }
+    Ok(declined_host_space(transaction, &memberships)
+        .await?
+        .is_some())
+}
+
 pub(crate) fn no_space_exempt(operation: CallOperation) -> bool {
     matches!(
         operation,
@@ -34,16 +49,29 @@ pub(crate) async fn agent_memberships(
     if caller.agent.is_none() {
         return Ok(Vec::new());
     }
+    agent_memberships_in_tenant(
+        transaction,
+        &caller.tenant_id,
+        require_stored_id(caller.agent()?)?,
+    )
+    .await
+}
+
+async fn agent_memberships_in_tenant(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    agent_id: uuid::Uuid,
+) -> anyhow::Result<Vec<member::Model>> {
     let spaces = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .in_tenant(&caller.tenant_id)
+        .in_tenant(tenant_id)
         .await?;
     Ok(MemberRepository::builder()
         .connection(transaction)
         .build()
         .agent_memberships(
-            require_stored_id(caller.agent()?)?,
+            agent_id,
             &spaces.into_iter().map(|space| space.id).collect::<Vec<_>>(),
         )
         .await?)
@@ -85,15 +113,13 @@ async fn declined_host_join_refusal(
         return Ok(None);
     }
     let memberships = agent_memberships(transaction, caller).await?;
-    if memberships.iter().any(|row| row.state == "active") {
+    if memberships
+        .iter()
+        .any(|row| matches!(row.state.as_str(), "active" | "pending"))
+    {
         return Ok(None);
     }
-    let declined_ids: Vec<_> = memberships
-        .iter()
-        .filter(|row| row.state == "declined")
-        .map(|row| row.id)
-        .collect();
-    let Some(space) = earliest_declined_host_space(transaction, &declined_ids).await? else {
+    let Some(space) = declined_host_space(transaction, &memberships).await? else {
         return Ok(None);
     };
     let agent = caller
@@ -106,6 +132,18 @@ async fn declined_host_join_refusal(
         code: "agent.declined",
         sentence: format!("{agent}'s join to {} was declined.", space.name),
     }))
+}
+
+async fn declined_host_space(
+    transaction: &DatabaseTransaction,
+    memberships: &[member::Model],
+) -> anyhow::Result<Option<space::Model>> {
+    let declined_ids: Vec<_> = memberships
+        .iter()
+        .filter(|row| row.state == "declined")
+        .map(|row| row.id)
+        .collect();
+    earliest_declined_host_space(transaction, &declined_ids).await
 }
 
 async fn earliest_declined_host_space(

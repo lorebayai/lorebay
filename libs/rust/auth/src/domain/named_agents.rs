@@ -6,7 +6,7 @@ use aws_lc_rs::rand;
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, Allowance, Caller,
     CallerError, CreatedAgentSpace, NewSpace, SpaceError, TenantError, Write, WriteOperation,
-    admit_named_agent, and_list, create_begun_space_for_agent, read_space,
+    admit_named_agent, and_list, create_begun_space_for_agent, is_host_declined_agent, read_space,
     rename_agent_memberships, space_address, space_for_join,
 };
 use lorebay_http::{
@@ -1201,14 +1201,19 @@ async fn hand_off_allowance(
     }
     let new_agent = if let Some(agent_id) = discovered.agent_id {
         let tenant = require_stored_id(&library_caller.tenant_id).map_err(NamedAgentError::from)?;
-        AgentRepository::builder()
+        let existing = AgentRepository::builder()
             .connection(write.transaction())
             .build()
             .by_ids(tenant, &[agent_id])
             .await?
             .into_iter()
-            .next()
-            .is_none_or(|row| row.refusal_code.is_some())
+            .next();
+        agent_counts_as_new(
+            write.transaction(),
+            &library_caller.tenant_id,
+            existing.as_ref(),
+        )
+        .await?
     } else {
         join_new_agent(write.transaction(), &library_caller, &join_input.name, None).await?
     };
@@ -1353,7 +1358,8 @@ async fn replay_hand_off_connect(
     let library_caller =
         VerifiedCaller::Agent(hand_off_agent_caller(person, sign_in_id, fresh_role))
             .library_caller();
-    let new_agent = named.refusal_code.is_some();
+    let new_agent =
+        agent_counts_as_new(write.transaction(), &person.tenant_id, Some(&named)).await?;
     let allowance = write
         .begin_agent_join_repeat(
             &library_caller,
@@ -1595,6 +1601,20 @@ async fn refreshed_carried_name(
     Ok((named.name != inferred.name).then(|| named.name.clone()))
 }
 
+async fn agent_counts_as_new(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+    existing: Option<&agent::Model>,
+) -> Result<bool, NamedAgentError> {
+    let Some(row) = existing else {
+        return Ok(true);
+    };
+    if row.refusal_code.is_some() {
+        return Ok(true);
+    }
+    Ok(is_host_declined_agent(transaction, tenant_id, row.id).await?)
+}
+
 async fn join_new_agent(
     transaction: &DatabaseTransaction,
     caller: &Caller,
@@ -1609,7 +1629,7 @@ async fn join_new_agent(
     } else {
         repo.by_name(tenant, sponsor, &name.to_lowercase()).await?
     };
-    Ok(existing.is_none_or(|row| row.refusal_code.is_some()))
+    agent_counts_as_new(transaction, &caller.tenant_id, existing.as_ref()).await
 }
 
 async fn prepare_join(

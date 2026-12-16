@@ -148,6 +148,7 @@ async fn apply_host_withdrawal(
     (code, words): (&str, &str),
     now: chrono::DateTime<Utc>,
 ) -> Result<(), PersonRequestError> {
+    let prior_waits_on = row.waits_on;
     let fixed_now = now.fixed_offset();
     let mut updated = row.clone().into_active_model();
     updated.status = Set("withdrawn".into());
@@ -157,11 +158,12 @@ async fn apply_host_withdrawal(
     updated.waits_on = Set(None);
     updated.decided_by = Set(None);
     updated.decided_at = Set(Some(fixed_now));
-    let row = PersonRequestRepository::builder()
+    let mut row = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .update(updated)
         .await?;
+    row.waits_on = prior_waits_on;
     let (refs, mut metadata) = event_parts(&row, "pending");
     metadata.insert("cause".into(), json!(code));
     metadata.insert(
@@ -517,7 +519,7 @@ async fn withdrawal_parent(
     }
     .ok_or(PersonRequestError::NotFound)?;
     check_withdrawal_access(write.access(), caller, &observed).await?;
-    lock_attached_join_spaces(write, &observed).await?;
+    let locked_spaces = lock_attached_join_spaces(write, &observed, &BTreeSet::new()).await?;
     if let Some(task) = observed.from_task_id {
         TaskRepository::builder()
             .connection(write.transaction())
@@ -525,7 +527,7 @@ async fn withdrawal_parent(
             .lock_by_id(&task.to_string())
             .await?;
     }
-    match space.as_deref() {
+    let parent = match space.as_deref() {
         Some(space) => requests.locked(space, item).await?,
         None => {
             requests
@@ -533,7 +535,11 @@ async fn withdrawal_parent(
                 .await?
         }
     }
-    .ok_or(PersonRequestError::NotFound)
+    .ok_or(PersonRequestError::NotFound)?;
+    if space.is_none() {
+        lock_attached_join_spaces(write, &parent, &locked_spaces).await?;
+    }
+    Ok(parent)
 }
 
 async fn check_withdrawal_access(
@@ -641,12 +647,14 @@ async fn withdraw_join_approvals_on_withdraw(
             .await?
             .filter(|row| row.state == "pending")
         {
+            let fixed_now = stored_time(now)?;
             members.end_agents(&[member.id], now).await?;
+            withdraw_request_approvals(write, parent.id, Some(actor), fixed_now).await?;
             withdraw_member_host_approvals(
                 write,
                 &caller.tenant_id,
                 member.id,
-                (Some(actor), None, stored_time(now)?),
+                (Some(actor), None, fixed_now),
             )
             .await?;
         }
@@ -696,15 +704,16 @@ async fn withdraw_request_approvals(
     let mut attached_members = Vec::new();
     for approval in approvals {
         if approval.state == "pending" {
+            let member_id = approval.member_id;
             let mut active = approval.clone().into_active_model();
             active.state = Set("withdrawn".into());
             active.decided_by = Set(decided_by);
             active.decided_at = Set(Some(fixed_now));
             active.updated_at = Set(fixed_now);
             approval_repo.update(active).await?;
-        }
-        if !attached_members.contains(&approval.member_id) {
-            attached_members.push(approval.member_id);
+            if !attached_members.contains(&member_id) {
+                attached_members.push(member_id);
+            }
         }
     }
     Ok(attached_members)
@@ -768,17 +777,19 @@ async fn close_empty_host_requests(
         if remaining.iter().any(|row| row.state == "pending") {
             continue;
         }
+        let prior_waits_on = host_req.waits_on;
         host_req.status = "withdrawn".into();
         host_req.cause = cause.map(str::to_owned);
         host_req.open_task_id = None;
         host_req.waits_on = None;
         host_req.decided_by = actor;
         host_req.decided_at = Some(now);
-        let saved = PersonRequestRepository::builder()
+        let mut saved = PersonRequestRepository::builder()
             .connection(write.transaction())
             .build()
             .update(host_req.into_active_model().reset_all())
             .await?;
+        saved.waits_on = prior_waits_on;
         let (refs, mut metadata) = event_parts(&saved, "pending");
         if let Some(cause) = cause {
             metadata.insert("cause".into(), json!(cause));

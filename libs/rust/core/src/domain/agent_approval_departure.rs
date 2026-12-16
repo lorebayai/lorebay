@@ -118,7 +118,6 @@ async fn withdraw_host_join_records(
     let mut closed = parent.clone();
     closed.status = "withdrawn".into();
     closed.cause = Some(cause.into());
-    closed.waits_on = None;
     let (refs, mut metadata) = super::request_decide::event_parts(&closed, "pending");
     metadata.insert("cause".into(), json!(cause));
     metadata.insert("recipients".into(), json!([]));
