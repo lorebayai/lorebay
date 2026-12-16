@@ -1120,6 +1120,19 @@ that depends on a crate under `libs/rust/` can observe.
   and DELETE policies and consumers receive the caller's account and original
   channel, including removal's agent cleanup events. Authorized role PATCHes
   against a deleting target return 404; unauthorized callers retain 403.
+- `lorebay-auth::change_org_person_checked_in` changes an org person as
+  `change_org_person_in` does, and runs a host's async check once under the
+  change's account, tenant and link locks, before anything changes. The
+  check gets the write transaction, the caller with its channel, the
+  namespace, the person and the current and proposed org roles. Its typed
+  refusal reaches the caller unchanged, and the result carries the person
+  and role from before the change.
+- **Breaking:** `lorebay-core::change_person_grants` joins a person change in
+  the same write that left that person as they were, instead of starting
+  its own operation. In an existing tenant the write now succeeds where it
+  failed; in a tenant the write created, the grant change now carries the
+  person change's caller. It records `person.grants_changed` only where a
+  grant changes.
 - **Breaking:** `lorebay-core::RefusalKind` adds `Conflict`, which returns
   409 with the host's problem code and sentence for writes and previews.
 - `lorebay-auth` exposes `org_role_in`, `active_org_admins_in` and

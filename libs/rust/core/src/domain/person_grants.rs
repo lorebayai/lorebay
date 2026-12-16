@@ -33,7 +33,7 @@ impl PersonGrantChanges {
     }
 }
 
-/// The host sets grants in its own entry or on the person its AddPerson/ChangePerson write changes; omitted grants stay unchanged.
+/// The host sets grants in its own entry, or on the person its AddPerson or ChangePerson write names, even one that changed nothing; omitted grants stay unchanged.
 pub async fn change_person_grants(
     write: &mut Write<'_>,
     tenant: &str,

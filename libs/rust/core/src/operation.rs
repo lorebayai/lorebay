@@ -449,6 +449,7 @@ impl LibraryState {
             first_authorized_caller: None,
             records: Vec::new(),
             rate_limit_reservation: None,
+            unchanged_person: None,
             write_limit_charged: false,
         };
         // Domain callbacks must not inflate every enclosing transaction future.
@@ -774,6 +775,7 @@ pub struct Write<'a> {
     caller: Option<Caller>,
     caller_policy_asked: Option<AskedCall>,
     first_authorized_caller: Option<Caller>,
+    unchanged_person: Option<(String, String)>,
 }
 
 impl Write<'_> {
@@ -985,6 +987,7 @@ impl Write<'_> {
 
     fn begin(&mut self, caller: Option<&Caller>) -> InterfaceResult<()> {
         self.caller_policy_asked = None;
+        self.unchanged_person = None;
         let can_begin = !matches!(self.progress, WriteProgress::Pending);
         self.progress = WriteProgress::Pending;
         anyhow::ensure!(can_begin, "A write cannot start another library operation");
@@ -1189,6 +1192,10 @@ impl Write<'_> {
         tenant: &str,
         person: &str,
     ) -> InterfaceResult<()> {
+        let unchanged = self
+            .unchanged_person
+            .as_ref()
+            .is_some_and(|(held_tenant, held)| held_tenant == tenant && held == person);
         let joint = self.records.last().is_some_and(|record| {
             matches!(
                 record.operation,
@@ -1202,7 +1209,7 @@ impl Write<'_> {
                     })
                 })
         });
-        if joint {
+        if joint || unchanged {
             Ok(())
         } else {
             self.begin_server_operation()?;
@@ -1295,6 +1302,12 @@ impl Write<'_> {
 
     pub fn finish_without_record(&mut self) {
         self.progress = WriteProgress::Completed;
+    }
+
+    /// Completes a person change that changes nothing, which `change_person_grants` may still join.
+    pub(crate) fn finish_person_unchanged(&mut self, tenant: &str, person: &str) {
+        self.unchanged_person = Some((tenant.to_owned(), person.to_owned()));
+        self.finish_without_record();
     }
 
     pub(crate) fn state(&self) -> &LibraryState {

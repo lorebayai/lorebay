@@ -1,8 +1,11 @@
-use lorebay_core::{CallerError, OrgRole, Person, PersonError, TenantError, require_live_tenant};
+use lorebay_core::{
+    Caller, CallerError, Namespace, OrgRole, Person, PersonError, TenantError, require_live_tenant,
+};
 use lorebay_http::{CALLER_ACCOUNT_DELETED, NOT_FOUND_GENERIC, SERVER_INTERNAL, VALIDATION_FAILED};
 use sea_orm::{ConnectionTrait, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_id};
 use crate::repository::account_person::AccountPersonRepository;
@@ -38,6 +41,42 @@ pub enum OrgPersonError {
 pub struct ChangedOrgPerson {
     pub person: Person,
     pub role: Option<OrgRole>,
+}
+
+/// An accepted checked change, with the facts its locks held before it.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct CheckedOrgPerson {
+    pub changed: ChangedOrgPerson,
+    pub before: HeldOrgPerson,
+}
+
+/// A person and their org role, read under the change's locks.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct HeldOrgPerson {
+    pub person: Person,
+    pub role: OrgRole,
+}
+
+/// What a host's check rules on; it refuses with `CallerError::Refused` and may lock host rows, but never an account, tenant or link row.
+/// Entitlements reads the same transaction next, so write what it reads, such as the person's host role, only after the entry returns.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct OrgPersonCheck<'a> {
+    pub caller: &'a Caller,
+    pub namespace: &'a Namespace,
+    pub held: &'a HeldOrgPerson,
+    /// The requested role, or the held one where the request names none.
+    pub proposed_role: OrgRole,
+}
+
+/// The person a checked change targets, in the caller's namespace.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct OrgPersonTarget<'a> {
+    pub namespace: &'a Namespace,
+    pub person_id: Uuid,
 }
 
 /// Active membership facts for a host; only verified addresses are returned.

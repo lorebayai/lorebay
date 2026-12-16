@@ -25,7 +25,10 @@ use crate::entity::account_person;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::AccountChangeRepository;
 use crate::repository::account_person::AccountPersonRepository;
-use crate::{AuthState, ChangedOrgPerson, OrgPersonError, PeopleSource, VerifiedCaller};
+use crate::{
+    AuthState, ChangedOrgPerson, CheckedOrgPerson, HeldOrgPerson, OrgPersonCheck, OrgPersonError,
+    OrgPersonTarget, PeopleSource, VerifiedCaller,
+};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -44,6 +47,25 @@ pub async fn change_org_person_in(
     person: Uuid,
     change: OrgPersonChange,
 ) -> Result<ChangedOrgPerson, OrgPersonError> {
+    let target = OrgPersonTarget {
+        namespace,
+        person_id: person,
+    };
+    change_org_person_checked_in(write, caller, target, change, async |_, _| Ok(()))
+        .await
+        .map(|checked| checked.changed)
+}
+
+/// As `change_org_person_in`, and runs `check` once after this entry's own refusals, under its account, tenant and link locks, before Entitlements and any change.
+/// Then write only held rows, or new rows that wait on no earlier lock, and this person's grants with `change_person_grants`; take no lock, a host's own included, that orders before Core's person lock.
+pub async fn change_org_person_checked_in(
+    write: &mut Write<'_>,
+    caller: &PersonCaller,
+    target: OrgPersonTarget<'_>,
+    change: OrgPersonChange,
+    check: impl AsyncFnOnce(&DatabaseTransaction, OrgPersonCheck<'_>) -> Result<(), OrgPersonError>,
+) -> Result<CheckedOrgPerson, OrgPersonError> {
+    let namespace = target.namespace;
     if namespace.id != caller.tenant_id || namespace.kind != caller.tenant_kind {
         return Err(OrgPersonError::NotFound);
     }
@@ -63,12 +85,12 @@ pub async fn change_org_person_in(
         caller,
         PeopleTarget {
             namespace: namespace.clone(),
-            person_id: person,
+            person_id: target.person_id,
             key: None,
         },
     )?;
     context.requested_role = change.role;
-    run_person_change(write, &context, change).await
+    run_person_change(write, &context, change, check).await
 }
 
 pub(crate) fn validate_person_name(name: &str) -> Result<(), OrgPersonError> {
@@ -394,21 +416,33 @@ async fn run_person_change(
     write: &mut Write<'_>,
     context: &WriteContext,
     body: OrgPersonChange,
-) -> Result<ChangedOrgPerson, OrgPersonError> {
+    check: impl AsyncFnOnce(&DatabaseTransaction, OrgPersonCheck<'_>) -> Result<(), OrgPersonError>,
+) -> Result<CheckedOrgPerson, OrgPersonError> {
     let (target_link, target_person) =
         lock_and_authorize(write, context, WriteMode::Change).await?;
     if target_person.removed_at.is_some() {
         return Err(OrgPersonError::NotFound);
     }
-    let current =
-        link_org_role(&target_link, context.namespace.kind).map_err(anyhow::Error::from)?;
-    let role_change = current.map_or(RoleChange::Unchanged, |role| {
-        RoleChange::between(role, body.role)
-    });
+    let role = link_org_role(&target_link, context.namespace.kind)
+        .map_err(anyhow::Error::from)?
+        .ok_or(OrgPersonError::PersonalNamespaceRole)?;
+    let role_change = RoleChange::between(role, body.role);
     let details = PersonDetails::new(
-        target_person.username,
-        body.name.unwrap_or(target_person.name),
+        target_person.username.clone(),
+        body.name.unwrap_or_else(|| target_person.name.clone()),
     )?;
+    let before = HeldOrgPerson {
+        person: target_person,
+        role,
+    };
+    let proposed_role = body.role.unwrap_or(role);
+    let asked = OrgPersonCheck {
+        caller: &context.library_caller,
+        namespace: &context.namespace,
+        held: &before,
+        proposed_role,
+    };
+    check(write.transaction(), asked).await?;
     let person = change_person_as(
         write,
         &context.library_caller,
@@ -426,9 +460,12 @@ async fn run_person_change(
         .set_role(target_link.account_id, context.tenant_uuid, after.as_str())
         .await?;
     }
-    Ok(ChangedOrgPerson {
-        person,
-        role: body.role.or(current),
+    Ok(CheckedOrgPerson {
+        changed: ChangedOrgPerson {
+            person,
+            role: Some(proposed_role),
+        },
+        before,
     })
 }
 
