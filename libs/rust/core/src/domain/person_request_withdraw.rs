@@ -1,8 +1,13 @@
+use std::collections::BTreeMap;
+
 use chrono::Utc;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
+use serde_json::json;
+use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind};
+use super::person_request_events::request_event_metadata;
 use super::person_requests::{person_request_result, unknown_request};
 use super::request_decide::{
     HoldAction, database_now, settle_or_take_back, sync_task_waiting_state,
@@ -91,8 +96,7 @@ pub async fn withdraw_person_request(
             "Request is already decided".into(),
         ));
     }
-    let kind = withdraw_open_proposals(write, caller, &parent, proposal_id).await?;
-    let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
+    let (kind, decision) = withdraw_open_proposals(write, caller, &parent, proposal_id).await?;
     if kind != REQUEST_REVISED
         && parent.blocking
         && let Some(task_id) = parent.from_task_id
@@ -106,11 +110,19 @@ pub async fn withdraw_person_request(
         )
         .await?;
     }
-    write.record_kind(
+    let metadata = if kind == REQUEST_RESOLVED {
+        let mut metadata = request_event_metadata(&parent, kind, false);
+        metadata.extend(decision.map(|id| ("decision".into(), json!(id))));
+        metadata
+    } else {
+        BTreeMap::new()
+    };
+    let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
+    write.record_kind_metadata(
         WriteOperation::WithdrawRequest,
         kind,
         &caller.tenant_id,
-        refs,
+        (refs, metadata),
     );
     person_request_result(caller, write.handle(), &parent.space_id.to_string(), item).await
 }
@@ -219,7 +231,7 @@ async fn withdraw_open_proposals(
     caller: &Caller,
     parent: &request::Model,
     proposal_id: Option<&str>,
-) -> Result<EventKind, PersonRequestError> {
+) -> Result<(EventKind, Option<Uuid>), PersonRequestError> {
     let children = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
@@ -244,8 +256,8 @@ async fn withdraw_open_proposals(
     let open = children.iter().any(|child| {
         child.status == "pending" && !selected.iter().any(|selected| selected.id == child.id)
     });
-    let kind = if proposal_id.is_some() && open {
-        REQUEST_REVISED
+    let (kind, decision) = if proposal_id.is_some() && open {
+        (REQUEST_REVISED, None)
     } else {
         close_request(
             write,
@@ -256,7 +268,7 @@ async fn withdraw_open_proposals(
         )
         .await?
     };
-    Ok(kind)
+    Ok((kind, decision))
 }
 
 async fn withdrawal_target<'a>(
@@ -408,7 +420,7 @@ async fn close_request(
     (parent, children): (request::Model, &[proposal::Model]),
     whole: bool,
     now: i64,
-) -> Result<EventKind, PersonRequestError> {
+) -> Result<(EventKind, Option<Uuid>), PersonRequestError> {
     let decision = children
         .iter()
         .filter(|child| matches!(child.status.as_str(), "approved" | "rejected"))
@@ -436,9 +448,12 @@ async fn close_request(
         .build()
         .update(model)
         .await?;
-    Ok(if decision.is_some() {
-        REQUEST_RESOLVED
-    } else {
-        REQUEST_WITHDRAWN
-    })
+    Ok((
+        if decision.is_some() {
+            REQUEST_RESOLVED
+        } else {
+            REQUEST_WITHDRAWN
+        },
+        decision.and_then(|child| child.decision_id),
+    ))
 }

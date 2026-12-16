@@ -11,8 +11,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::{
-    Actor, ActorChannel, ActorKind, Event, FactName, OWNER_AUTHORIZED, TARGET_PUBLIC_ID,
-    keep_moment_facts, target_scope_kind,
+    Actor, ActorChannel, ActorKind, Event, FactName, OWNER_AUTHORIZED, REQUEST_ASKER,
+    REQUEST_ASKER_AGENT, REQUEST_WAITS_ON_AFTER, TARGET_PUBLIC_ID, keep_moment_facts,
+    target_scope_kind,
 };
 use crate::domain::display_name_or_derived;
 use crate::domain::id::encode_task_id;
@@ -151,12 +152,12 @@ pub const REQUEST_PASSED_ON: EventKind = EventKind {
     name: "request.passed_on",
     version: 1,
 };
-/// `SubmitPersonRequest`.
+/// `SubmitPersonRequest`: a moment for its waiter, with immutable request routing facts.
 pub const REQUEST_CREATED: EventKind = EventKind {
     name: "request.created",
     version: 1,
 };
-/// `ApprovePersonRequest`, `RejectPersonRequest` and `WithdrawRequest`.
+/// A request's resolution: a moment for its personal asker, naming the recorded decision when present.
 pub const REQUEST_RESOLVED: EventKind = EventKind {
     name: "request.resolved",
     version: 1,
@@ -948,26 +949,46 @@ fn agent_subject(event: &Event) -> Option<Uuid> {
 }
 
 fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
-    if matches!(
+    if !matches!(
         kind,
         REQUEST_CREATED | REQUEST_RESOLVED | REQUEST_WITHDRAWN | REQUEST_STALE
     ) {
-        if let Some(value) = event.metadata.remove("recipients") {
-            event.recipients = serde_json::from_value(value)?;
+        return Ok(());
+    }
+    if let Some(value) = event.metadata.remove("recipients") {
+        event
+            .recipients
+            .extend(serde_json::from_value::<Vec<Uuid>>(value)?);
+    }
+    let recipient = match kind {
+        REQUEST_CREATED => event.metadata.get(REQUEST_WAITS_ON_AFTER),
+        REQUEST_RESOLVED
+            if event
+                .metadata
+                .get(REQUEST_ASKER_AGENT)
+                .is_some_and(Value::is_null) =>
+        {
+            event.metadata.get(REQUEST_ASKER)
         }
-        if let (Some(before), Some(after)) = (
-            event.metadata.remove("before"),
-            event.metadata.remove("after"),
-        ) {
-            event.states = Some(crate::States {
-                before: before
-                    .as_str()
-                    .filter(|value| !value.is_empty())
-                    .map(str::to_owned),
-                after: after.as_str().map(str::to_owned),
-            });
+        _ => None,
+    };
+    if let Some(person) = recipient.and_then(Value::as_str) {
+        let person = Uuid::parse_str(person)?;
+        if !event.recipients.contains(&person) {
+            event.recipients.push(person);
         }
     }
-
+    if let (Some(before), Some(after)) = (
+        event.metadata.remove("before"),
+        event.metadata.remove("after"),
+    ) {
+        event.states = Some(crate::States {
+            before: before
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned),
+            after: after.as_str().map(str::to_owned),
+        });
+    }
     Ok(())
 }

@@ -223,6 +223,7 @@ fn knowledge_proposal() -> TableCreateStatement {
         .col(uuid(SpaceKnowledgeProposal::RequestedBy))
         .col(uuid_null(SpaceKnowledgeProposal::RequesterAgentId))
         .col(text(SpaceKnowledgeProposal::Status))
+        .col(uuid_null(SpaceKnowledgeProposal::DecisionId))
         .col(uuid_null(SpaceKnowledgeProposal::DecidedBy))
         .col(timestamp_with_time_zone_null(
             SpaceKnowledgeProposal::DecidedAt,

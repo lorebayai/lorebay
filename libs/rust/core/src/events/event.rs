@@ -10,6 +10,12 @@ use super::Position;
 pub const CREATOR_ACCOUNT_ID: &str = "creator_account_id";
 /// Metadata key of a `file.version_deleted` event: `true` when Core authorized the actor as the space's Owner in that write.
 pub const OWNER_AUTHORIZED: &str = "owner_authorized";
+/// A request's personal asker, or null for an agent's request.
+pub(crate) const REQUEST_ASKER: &str = "asker";
+/// The request's asking agent, or null for a person's request.
+pub(crate) const REQUEST_ASKER_AGENT: &str = "asker_agent";
+/// The person a request waits on after this event, or null when it no longer waits.
+pub(crate) const REQUEST_WAITS_ON_AFTER: &str = "waits_on_after";
 /// Metadata key holding a task target's public ID so deleted tasks retain their public identity in audit views.
 pub const TARGET_PUBLIC_ID: &str = "target_public_id";
 /// Metadata key naming the created tenant's kind: `org` or `personal`.

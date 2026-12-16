@@ -34,6 +34,7 @@ pub struct Model {
     pub requester_agent_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub status: String,
+    pub decision_id: Option<Uuid>,
     pub decided_by: Option<Uuid>,
     pub decided_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]

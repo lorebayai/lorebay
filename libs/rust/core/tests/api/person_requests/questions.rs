@@ -3,13 +3,13 @@ use std::sync::Arc;
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
     ActorChannel, AskApproval, AskQuestion, AskedRequest, Caller, CreatedTask, DecidedRequest,
-    PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
-    PersonRequestTarget, Position, RequestAnswer, RequestApproval, RequestDecline,
-    SettleHeldDecisionsJob, SpaceRole, TaskChanges, WaitingRequestFilters, answer_request,
-    approve_request, ask_approval, ask_question, change_space_member_role, change_task,
-    decline_request, list_agent_waiting_requests, list_person_requests, list_waiting_requests,
-    plan_task, read_agent_waiting, read_events, read_person_request, record_pickup_if_needed,
-    record_request_pickup, withdraw_person_request,
+    Event, PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters,
+    PersonRequestStatus, PersonRequestTarget, Position, RequestAnswer, RequestApproval,
+    RequestDecline, SettleHeldDecisionsJob, SpaceRole, TaskChanges, WaitingRequestFilters,
+    answer_request, approve_request, ask_approval, ask_question, change_space_member_role,
+    change_task, decline_request, list_agent_waiting_requests, list_person_requests,
+    list_waiting_requests, plan_task, read_agent_waiting, read_events, read_person_request,
+    record_pickup_if_needed, record_request_pickup, withdraw_person_request,
 };
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, RunningJobs,
@@ -20,8 +20,8 @@ use sea_orm::{
     sea_query::{Alias, Expr, ExprTrait, Query},
 };
 use serde_json::{Value, json};
+use uuid::Uuid;
 
-use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
     Fixture, SPACE, target, title, wait_for_events, with_postgres, with_sqlite,
 };
@@ -558,29 +558,60 @@ async fn decisions_and_stale(fixture: &Fixture) -> anyhow::Result<()> {
     decision_refusals(fixture, &bob).await?;
     approval_decisions(fixture, &bob).await?;
     stale_requests(fixture, &bob).await?;
-    let events = wait_for_events(&fixture.database, 1, |event| {
-        event.kind == "request.resolved"
-            && event
-                .refs
-                .record
-                .as_ref()
-                .is_some_and(|record| record.id.to_string() == id)
-    })
-    .await?;
-    assert_eq!(
-        events
-            .iter()
-            .filter(|event| event.kind == "request.resolved"
-                && event
-                    .refs
-                    .record
-                    .as_ref()
-                    .is_some_and(|record| record.id.to_string() == id))
-            .count(),
-        1
-    );
+    let events = resolved_request_events(fixture, &id).await?;
+    assert_routing_and_decision(&events, (&id, "question", true), (&fixture.agent, &bob))?;
     assert!(events.iter().all(|event| event.kind != "request.picked_up"));
     viewer_pickup(fixture, &bob).await
+}
+
+fn assert_routing_and_decision<'a>(
+    events: &'a [Event],
+    (id, kind, blocking): (&str, &str, bool),
+    (asker, waiter): (&Caller, &Caller),
+) -> anyhow::Result<&'a Event> {
+    let id = Uuid::parse_str(id)?;
+    let matches = |event: &&Event| {
+        event
+            .refs
+            .record
+            .as_ref()
+            .is_some_and(|record| record.id == id)
+    };
+    let events = events.iter().filter(matches).collect::<Vec<_>>();
+    let kinds = events
+        .iter()
+        .map(|event| event.kind.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(kinds, ["request.created", "request.resolved"]);
+    for event in &events {
+        let created = event.kind == "request.created";
+        assert_eq!(
+            json!(event.metadata),
+            json!({
+                "kind": kind, "blocking": blocking,
+                "asker": (!asker.is_agent()).then_some(&asker.person_id),
+                "asker_agent": asker.agent_id(),
+                "asker_sponsor": asker.agent_id().map(|_| &asker.person_id),
+                "waits_on_before": (!created).then_some(&waiter.person_id),
+                "waits_on_after": created.then_some(&waiter.person_id),
+                "decision": if created {Value::Null} else {event.metadata["decision"].clone()}
+            })
+        );
+        let recipients = if created {
+            vec![Uuid::parse_str(&waiter.person_id)?]
+        } else if asker.is_agent() {
+            vec![]
+        } else {
+            vec![Uuid::parse_str(&asker.person_id)?]
+        };
+        assert_eq!(event.recipients, recipients);
+        if !created {
+            let decision = Uuid::parse_str(event.metadata["decision"].as_str().unwrap())?;
+            assert_eq!(decision.get_version_num(), 7);
+            assert_ne!(decision, event.id);
+        }
+    }
+    Ok(events[1])
 }
 
 async fn viewer_pickup(fixture: &Fixture, sponsor: &Caller) -> anyhow::Result<()> {
@@ -689,6 +720,12 @@ async fn approval_decisions(fixture: &Fixture, bob: &Caller) -> anyhow::Result<(
         "approve_request"
     );
     assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
+    let events = resolved_request_events(fixture, &one.request.details.id).await?;
+    assert_routing_and_decision(
+        &events,
+        (&one.request.details.id, "approval", true),
+        (&fixture.agent, bob),
+    )?;
     for reason in [None, Some("Keep it paused".into())] {
         let asked = approval(fixture, &fixture.agent, bob, Some(&task)).await?;
         assert_eq!(fixture.read(&task).await.task.state.as_str(), "waiting");
@@ -1200,44 +1237,15 @@ async fn settle_expired_hold(
     deadline: DateTime<Utc>,
 ) -> anyhow::Result<()> {
     let jobs = settlement_job(fixture).await?;
-    assert!(
-        eventually(WAIT, async || request_events(fixture)
-            .await
-            .unwrap()
-            .iter()
-            .any(|event| event.kind == "request.resolved"
-                && event
-                    .refs
-                    .record
-                    .as_ref()
-                    .is_some_and(|record| record.id.to_string() == id)))
-        .await
-    );
+    let events = resolved_request_events(fixture, id).await?;
     jobs.stop().await;
-    let resolved = request_events(fixture)
-        .await?
-        .into_iter()
-        .filter(|event| {
-            event.kind == "request.resolved"
-                && event
-                    .refs
-                    .record
-                    .as_ref()
-                    .is_some_and(|record| record.id.to_string() == id)
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(resolved.len(), 1);
-    let resolved = &resolved[0];
+    let resolved = assert_routing_and_decision(&events, (id, "question", false), (asker, holder))?;
     assert_eq!(resolved.occurred_at, deadline);
     assert_eq!(
         resolved.actor.as_ref().unwrap().person_id.to_string(),
         holder.person_id
     );
     assert_eq!(resolved.actor.as_ref().unwrap().channel, ActorChannel::Web);
-    assert_eq!(
-        resolved.recipients,
-        vec![uuid::Uuid::parse_str(&asker.person_id)?]
-    );
     Ok(())
 }
 
@@ -1451,6 +1459,21 @@ pub(super) async fn backdate(fixture: &Fixture, id: &str) -> anyhow::Result<Date
         )
         .await?;
     Ok(deadline)
+}
+
+async fn resolved_request_events(fixture: &Fixture, id: &str) -> anyhow::Result<Vec<Event>> {
+    Ok(wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "request.resolved"
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id.to_string() == id)
+    })
+    .await?
+    .into_iter()
+    .filter(|event| event.kind.starts_with("request."))
+    .collect())
 }
 
 pub(super) async fn request_events(fixture: &Fixture) -> anyhow::Result<Vec<lorebay_core::Event>> {

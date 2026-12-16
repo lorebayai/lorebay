@@ -11,6 +11,7 @@ use lorebay_types::Secret;
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{clean_changes, clean_new_entry, ensure_path_available, insert_entry};
+use super::person_request_events::request_event_metadata;
 use super::person_request_list::{PersonRequestListItem, RequestProjectionMode, project_requests};
 use super::request_routing::{lock_request_space, next_leads};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
@@ -23,7 +24,7 @@ use crate::entity::{
     space, space_knowledge as entry, space_knowledge_proposal as proposal,
     space_person_request as person_request, space_task,
 };
-use crate::events::KNOWLEDGE_PROPOSED;
+use crate::events::{KNOWLEDGE_PROPOSED, REQUEST_CREATED};
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
     AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository,
@@ -326,7 +327,6 @@ pub async fn submit_person_requests(
     persist_batches(write.transaction(), &batches).await?;
     let mut rows = Vec::new();
     let mut selected = Vec::new();
-    let mut records = Vec::new();
     let mut removals = Vec::new();
     for batch in batches {
         removals.push(batch.removed);
@@ -337,7 +337,12 @@ pub async fn submit_person_requests(
             .map(|proposal| proposal.id.to_string())
             .collect();
         let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
-        records.push((batch.opened, refs));
+        if batch.opened {
+            let metadata = request_event_metadata(&parent, REQUEST_CREATED, false);
+            write.record_metadata(operation, &caller.tenant_id, refs, metadata);
+        } else {
+            write.record_kind(operation, KNOWLEDGE_PROPOSED, &caller.tenant_id, refs);
+        }
         rows.push(parent);
         selected.push(ids);
     }
@@ -348,18 +353,6 @@ pub async fn submit_person_requests(
             super::request_ask::waiting_words(write, caller, row, crate::RequestWordClass::Look)
                 .await?;
         result.removed = removed;
-    }
-    for (opened, refs) in records {
-        if opened {
-            write.record(WriteOperation::SubmitPersonRequest, &caller.tenant_id, refs);
-        } else {
-            write.record_kind(
-                WriteOperation::SubmitPersonRequest,
-                KNOWLEDGE_PROPOSED,
-                &caller.tenant_id,
-                refs,
-            );
-        }
     }
     Ok(results)
 }
@@ -727,6 +720,7 @@ async fn proposed_model(
         decided_by: None,
         decided_at: None,
         reject_reason: None,
+        decision_id: None,
         created_at: stored_time(now_millis()?)?,
     })
 }

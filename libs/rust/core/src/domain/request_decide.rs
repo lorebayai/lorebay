@@ -20,7 +20,9 @@ use super::{
     PersonRequestError,
 };
 use crate::entity::{space_person_request, space_request_hold, space_task};
-use crate::events::{REQUEST_STALE, REQUEST_WITHDRAWN};
+use crate::events::{
+    REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_STALE, REQUEST_WAITS_ON_AFTER, REQUEST_WITHDRAWN,
+};
 use crate::operation::object_refs;
 use crate::repository::{PersonRequestRepository, RequestHoldRepository, TaskRepository};
 use crate::{
@@ -913,7 +915,7 @@ fn event_parts(
     if let Some(record) = refs.record.as_mut() {
         record.key = Some(format_key(KeyKind::Request, row.number));
     }
-    let metadata = serde_json::json!({"kind": row.kind, "blocking": row.blocking, "decision": row.decision_id, "waits_on_before": if before.is_empty() { None } else { row.waits_on }, "waits_on_after": if row.status == "pending" { row.waits_on } else { None }, "asker": if row.requester_agent_id.is_none() { Some(row.requested_by) } else { None }, "asker_agent": row.requester_agent_id, "asker_sponsor": row.requester_agent_id.map(|_| row.requested_by), "before": before, "after": row.status});
+    let metadata = serde_json::json!({"kind": row.kind, "blocking": row.blocking, "decision": row.decision_id, "waits_on_before": if before.is_empty() { None } else { row.waits_on }, REQUEST_WAITS_ON_AFTER: if row.status == "pending" { row.waits_on } else { None }, REQUEST_ASKER: if row.requester_agent_id.is_none() { Some(row.requested_by) } else { None }, REQUEST_ASKER_AGENT: row.requester_agent_id, "asker_sponsor": row.requester_agent_id.map(|_| row.requested_by), "before": before, "after": row.status});
     (
         vec![refs],
         metadata
