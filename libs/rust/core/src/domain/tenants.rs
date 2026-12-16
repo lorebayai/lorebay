@@ -6,14 +6,17 @@ use lorebay_storage::{
     ScopeKind, covering_tombstones, erase,
 };
 use lorebay_types::is_reserved;
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel,
+    QueryFilter, Set,
+};
 use serde_json::{Value, json};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
-use crate::entity::space_tenant;
+use crate::entity::{agent_activity, space_tenant};
 use crate::operation::object_refs;
 use crate::repository::{AgentDepartureNoticeRepository, TenantRepository, TenantSlugRepository};
 use crate::{
@@ -329,6 +332,7 @@ async fn delete_tenant_with_target(
         .build()
         .delete_for_tenant(tenant.id)
         .await?;
+    delete_agent_activity(write, tenant.id).await?;
     erase_deleted_tenant(write.transaction(), tenant.id, class, registry).await
 }
 
@@ -657,4 +661,12 @@ async fn erased_tenants<C: ConnectionTrait>(
         .into_iter()
         .map(|tombstone| tombstone.scope.id)
         .collect())
+}
+
+async fn delete_agent_activity(write: &Write<'_>, tenant: Uuid) -> Result<(), TenantError> {
+    agent_activity::Entity::delete_many()
+        .filter(agent_activity::Column::TenantId.eq(tenant))
+        .exec(write.transaction())
+        .await?;
+    Ok(())
 }

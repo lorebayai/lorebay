@@ -52,7 +52,7 @@ impl TaskGroup {
         }
     }
 
-    /// The one state each group holds on today's task model.
+    /// The representative state; Failed or quiet also includes quiet Working tasks.
     pub const fn state(self) -> TaskState {
         match self {
             Self::Canceled => TaskState::Canceled,

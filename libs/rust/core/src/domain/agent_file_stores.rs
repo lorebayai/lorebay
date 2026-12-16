@@ -447,7 +447,7 @@ pub async fn complete_agent_file(
             store_target(report.at.as_ref(), report.store),
         )
         .await??;
-    let (task, row) =
+    let (mut task, row) =
         checked_store(write.access(), caller, report.at.as_ref(), report.store).await?;
     report_ready(&row, caller, report.sent)?;
     check_scopes(write.transaction(), caller, &row).await?;
@@ -461,6 +461,7 @@ pub async fn complete_agent_file(
     if !take_bytes(write.transaction(), &location).await? {
         return Err(AgentFileError::StoreEnded);
     }
+    super::task_leases::renew(write, caller, &mut task).await?;
     let id = row.id;
     let size = row.received;
     let refs = agent_file_refs(&row);

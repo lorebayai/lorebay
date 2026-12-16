@@ -55,6 +55,7 @@ async fn get_task_preserves_writer_after_refused_takeover_and_person_cancel() {
     );
     assert_eq!(fetched["files"][0]["agent_name"], "Research agent");
     assert_eq!(fetched["files"][1]["agent_name"], "Research agent");
+    super::helpers::abandon(&server, &task).await;
     let canceled = cancel_task(&server, &person, &task).await;
     assert_actor(&canceled, None);
     assert_eq!(canceled["state_changed_at"], canceled["ended_at"]);
@@ -117,7 +118,7 @@ async fn cancel_task(server: &Server, person: &Value, task: &Value) -> Value {
             tasks_path(),
             task["task_id"].as_str().unwrap()
         ),
-        json!({"reason":"Review stopped"}),
+        json!({"reason":"Review stopped", "confirm":true}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);

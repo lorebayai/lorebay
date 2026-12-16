@@ -19,6 +19,7 @@ impl MigrationTrait for Migration {
         manager.create_table(tenant()).await?;
         manager.create_table(tenant_slug()).await?;
         manager.create_table(person()).await?;
+        manager.create_table(agent_activity()).await?;
         manager
             .create_index(
                 Index::create()
@@ -122,4 +123,28 @@ async fn create_pg_trgm(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             .await?;
     }
     Ok(())
+}
+
+fn agent_activity() -> TableCreateStatement {
+    Table::create()
+        .table(AgentActivity::Table)
+        .col(uuid(AgentActivity::TenantId))
+        .col(uuid(AgentActivity::AgentId))
+        .col(timestamp_with_time_zone(AgentActivity::LastCalledAt))
+        .col(timestamp_with_time_zone(AgentActivity::CreatedAt))
+        .col(timestamp_with_time_zone(AgentActivity::UpdatedAt))
+        .primary_key(
+            Index::create()
+                .name("agent_activity_pkey")
+                .col(AgentActivity::TenantId)
+                .col(AgentActivity::AgentId),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("agent_activity_tenant_id_fkey")
+                .from(AgentActivity::Table, AgentActivity::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .to_owned()
 }

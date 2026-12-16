@@ -32,7 +32,7 @@ webbrowser.workspace = true
 [dev-dependencies]
 rustix = { workspace = true, features = ["pty"] }
 lorebay-testkit.workspace = true
-sea-orm = { workspace = true, features = ["runtime-tokio", "sqlx-postgres", "sqlx-sqlite"] }
+sea-orm = { workspace = true, features = ["runtime-tokio", "sqlx-postgres", "sqlx-sqlite", "with-uuid"] }
 tokio = { workspace = true, features = ["io-util", "net", "process", "sync"] }
 
 [[test]]

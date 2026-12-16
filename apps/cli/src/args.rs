@@ -587,6 +587,8 @@ pub(crate) enum TaskCommand {
         task_id: String,
         #[arg(long, help = "One-line reason for canceling the task")]
         reason: String,
+        #[arg(long, help = "Confirm cancellation without prompting")]
+        yes: bool,
     },
     /// List a space's tasks in their groups, a page of each.
     List {

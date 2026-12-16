@@ -432,6 +432,9 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::DeleteTask
         | WriteOperation::DeleteTenant
         | WriteOperation::DeleteUnusedClients
+        | WriteOperation::CancelTask
+        | WriteOperation::ChangeLapsedClaims
+        | WriteOperation::ChangeQuietFlags
         | WriteOperation::EndAbandonedStores
         | WriteOperation::PassPersonRequest
         | WriteOperation::RefuseAgentFile

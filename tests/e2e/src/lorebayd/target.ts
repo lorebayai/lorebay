@@ -190,7 +190,7 @@ export const lorebayd: Target = {
     "sign_in_methods.device_code",
     "account.password",
   ],
-  facts: {},
+  facts: { taskClaimLeaseMs: 10_000 },
   async makeOrg(people: number, options?: OrgOptions): Promise<Org> {
     if (options?.own) return ownOperation(() => orgOfItsOwn(people));
     return { ...org, people: await freshPeople(people) };

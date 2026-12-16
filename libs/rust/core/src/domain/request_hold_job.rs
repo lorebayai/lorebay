@@ -1,9 +1,10 @@
+use super::stored::stored_time;
 use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 
-use super::request_decide::{HoldAction, database_now, lock_request, settle_or_take_back};
+use super::request_decide::{HoldAction, lock_request, settle_or_take_back};
 use crate::repository::{MemberRepository, PersonRequestRepository, RequestHoldRepository};
 use crate::{LibraryState, Write, lock_tenant_for_write};
 
@@ -45,11 +46,11 @@ impl Job for SettleHeldDecisionsJob {
 
 async fn settle_next(write: &mut Write<'_>) -> anyhow::Result<bool> {
     write.begin_server_operation()?;
-    let now = database_now(write.transaction()).await?;
+    let due_at = stored_time(write.clock_millis()?)?.with_timezone(&chrono::Utc);
     let Some(hold) = RequestHoldRepository::builder()
         .connection(write.transaction())
         .build()
-        .due(now)
+        .due(due_at)
         .await?
     else {
         write.finish_without_record();
@@ -79,7 +80,9 @@ async fn settle_next(write: &mut Write<'_>) -> anyhow::Result<bool> {
         write.finish_without_record();
         return Ok(false);
     }
+    let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     let settled = settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
+    super::task_leases::reconcile_request(write, &row).await?;
     if settled.is_none_or(|hold| hold.state != "settled") {
         write.finish_without_record();
     }

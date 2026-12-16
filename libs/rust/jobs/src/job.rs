@@ -48,7 +48,6 @@ pub enum RunMode {
 ///
 /// | Key | Job | Constant | Crate |
 /// | --- | --- | --- | --- |
-/// | 1 | `retention` | `RETENTION_LEASE` | `lorebay-jobs` |
 /// | 2 | `storage.orphan_scan` | `ORPHAN_SCAN_LEASE` | `lorebay-storage` |
 /// | 3 | `events.notifications` (odd generations) | `NOTIFICATIONS_LEASE` | `lorebay-notifications` |
 /// | 4 | `events.audit` | `AUDIT_LEASE` | `lorebay-audit` |
@@ -57,10 +56,13 @@ pub enum RunMode {
 /// | 7 | `notifications_digest` | `DIGEST_LEASE` | `lorebay-notifications` |
 /// | 8 | `event_retention` | `EVENT_RETENTION_LEASE` | `lorebay-core` |
 /// | 9 | `notifications_retention` | `NOTIFICATIONS_RETENTION_LEASE` | `lorebay-notifications` |
+/// | 1 | `retention` | `RETENTION_LEASE` | `lorebay-jobs` |
 /// | 10 | `events.notifications_rebuild` (even generations) | `NOTIFICATIONS_REBUILD_LEASE` | `lorebay-notifications` |
 /// | 11 | `sign_in_cleanup` | `SIGN_IN_CLEANUP_LEASE` | `lorebay-auth` |
 /// | 12 | `account_changes` | `ACCOUNT_CHANGES_LEASE` | `lorebay-auth` |
 /// | 13 | `core.settle_held_decisions` | `SETTLE_HELD_DECISIONS_LEASE` | `lorebay-core` |
+/// | 14 | `core.change_lapsed_claims` | `LAPSED_CLAIMS_LEASE` | `lorebay-core` |
+/// | 15 | `core.change_quiet_flags` | `QUIET_FLAGS_LEASE` | `lorebay-core` |
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct LeaseKey {
     class: i32,

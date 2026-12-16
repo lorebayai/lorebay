@@ -15,6 +15,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         WriteOperation::AskApproval
         | WriteOperation::AskQuestion
         | WriteOperation::AddCheckpoint
+        | WriteOperation::CancelTask
         | WriteOperation::ChangeTask
         | WriteOperation::ClaimTask
         | WriteOperation::CreateSpace
@@ -63,6 +64,8 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::DeleteUnusedClients
         | WriteOperation::DisconnectAgent
         | WriteOperation::DisconnectSignIn
+        | WriteOperation::ChangeLapsedClaims
+        | WriteOperation::ChangeQuietFlags
         | WriteOperation::EndAbandonedStores
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::OkAgent

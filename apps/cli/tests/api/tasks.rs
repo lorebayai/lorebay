@@ -1,15 +1,15 @@
 use crate::helpers::done_body;
-use std::process::Output;
+use std::process::{Output, Stdio};
 
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, append_checkpoint, assert_planned_task_output, assert_success,
-    assert_task_error, assert_task_opened, assert_unknown_links, assert_usage,
+    SECOND_USERNAME, Server, abandon_task, append_checkpoint, assert_planned_task_output,
+    assert_success, assert_task_error, assert_task_opened, assert_unknown_links, assert_usage,
     assert_waiting_task_listed, body, create, create_task, human_files, human_time, list_items,
     output_args, read_task, space_path, task_context, task_id_from_show, task_key, task_pages,
-    task_waiting_for_review, task_with_agent_files, team, update_task,
+    task_waiting_for_review, task_with_agent_files, team, terminal_answer, update_task,
 };
 
 #[tokio::test]
@@ -22,6 +22,7 @@ async fn task_list_returns_tasks_in_activity_order() {
     }
     let checkpoint = json!({"headline":"Newest activity"});
     let time = append_checkpoint(&server, &space, &first_task, &agent, &checkpoint).await;
+    let claim = human_time(&read_task(&server, &space, &task_key(1)).await["claim"]["lapses_at"]);
     for mode in ["human", "json"] {
         let (first, last) = task_pages(&server, &["task", "list", "--space", &space], mode).await;
         if mode == "json" {
@@ -41,7 +42,7 @@ async fn task_list_returns_tasks_in_activity_order() {
             let text = String::from_utf8(first.stdout).unwrap();
             assert_eq!(text.lines().count(), 21);
             assert!(text.starts_with("Group\tKey\t"));
-            assert!(text.contains(&format!("working\tT-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{200f}}\tworking\t{}\tTask agent\tTask agent\t\t\t\t\t{time}\n", server.username)));
+            assert!(text.contains(&format!("working\tT-1\t**First**\\nLine\\tTab\\u{{1b}}[0m\\u{{200f}}\tworking\t{}\tTask agent\tTask agent\t{claim}\t\t\t\t\t\t{time}\n", server.username)));
             assert!(!text.contains("T-2\tTask 2\t"));
             let last_text = String::from_utf8_lossy(&last.stdout);
             assert_eq!(last_text.lines().count(), 7);
@@ -80,6 +81,8 @@ async fn assert_task_list_summary(
         "person",
         "agent_name",
         "holder",
+        "claim",
+        "flags",
         "state_reason",
         "planner",
         "planner_agent_name",
@@ -147,7 +150,7 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
-            "Key: T-1\nTask ID: {id}\nParent: \nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nWaiting on: R-1 ({})\nPerson: {}\nAgent name: Task agent\nHolder: Task agent\nState changed by: {}\nState changed agent: Task agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nResult: # Findings\n  Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nResult version: 1\nFiles: {agent_files}\n",
+            "Key: T-1\nTask ID: {id}\nParent: \nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nWaiting on: R-1 ({})\nPerson: {}\nAgent name: Task agent\nHolder: Task agent\nClaim: \nFlags: \nState changed by: {}\nState changed agent: Task agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nResult: # Findings\n  Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nResult version: 1\nFiles: {agent_files}\n",
             server.username, server.username, server.username
         )
     );
@@ -156,7 +159,7 @@ async fn task_show_prints_result_task_id_and_agent_files() {
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "canceling held work verifies task output and the withdrawn request receipt"
+    reason = "one cancellation flow covers confirmation, both output modes and retained draft files"
 )]
 async fn task_cancel_cancels_task_named_by_task_id() {
     let (server, space, agent) = task_context().await;
@@ -198,27 +201,32 @@ async fn task_cancel_cancels_task_named_by_task_id() {
             .to_owned();
         let key = expected["key"].as_str().unwrap().to_owned();
         let id = task_id_from_show(&server, &space, &key, mode).await;
-        let closed = server
-            .run(&output_args(
-                mode,
-                &[
-                    "task",
-                    "cancel",
-                    if mode == "json" { &key } else { &id },
-                    "--space",
-                    &space,
-                    "--reason",
-                    "password=secret12",
-                ],
-            ))
-            .await;
+        abandon_task(&server, &expected).await;
+        assert_cancel_confirmation(&server, &space, &key).await;
+        let mut args = output_args(
+            mode,
+            &[
+                "task",
+                "cancel",
+                if mode == "json" { &key } else { &id },
+                "--space",
+                &space,
+                "--reason",
+                "password=secret12",
+            ],
+        );
+        let closed = if mode == "human" {
+            terminal_answer(&server, &args, b"yes\n").await
+        } else {
+            args.push("--yes");
+            server.run(&args).await
+        };
         assert_success(&closed);
         let removed = format!("1 secret removed from {key}'s cancel reason; rotate it.");
         if mode == "human" {
-            assert_eq!(
-                String::from_utf8_lossy(&closed.stderr),
-                format!("{removed}\n")
-            );
+            let stderr = String::from_utf8_lossy(&closed.stderr);
+            assert!(stderr.contains("cannot stop its agent"));
+            assert!(stderr.ends_with(&format!("{removed}\n")));
         } else {
             assert!(closed.stderr.is_empty());
         }
@@ -237,6 +245,8 @@ async fn task_cancel_cancels_task_named_by_task_id() {
         expected["group"] = json!("canceled");
         expected["state_reason"] = json!("password=[secret removed by Lorebay]");
         expected["waiting_requests"] = json!([]);
+        expected["claim"] = Value::Null;
+        expected["flags"] = json!([]);
         expected["holder"] = serde_json::Value::Null;
         expected["holder_id"] = serde_json::Value::Null;
         expected["ended_at"] = json!(ended);
@@ -517,6 +527,7 @@ async fn task_reads_planned_child_and_cancel_requires_reason() {
         .run(&["task", "cancel", &id, "--space", &space, "--json"])
         .await;
     assert_usage(&missing);
+    abandon_task(&server, &shown).await;
     let canceled = server
         .run(&[
             "task",
@@ -526,6 +537,7 @@ async fn task_reads_planned_child_and_cancel_requires_reason() {
             &space,
             "--reason",
             "No longer needed",
+            "--yes",
             "--json",
         ])
         .await;
@@ -572,4 +584,51 @@ async fn assert_hidden_tasks(server: &Server, space: &str, key: &str, mode: &str
             "not_found.generic",
         );
     }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts the CLI terminal and pipe outcomes"
+)]
+async fn assert_cancel_confirmation(server: &Server, space: &str, key: &str) {
+    let expected = read_task(server, space, key).await;
+    assert_eq!(expected["state"], "waiting");
+    let unconfirmed = server
+        .run(&[
+            "task", "cancel", key, "--space", space, "--reason", "Stopped", "--json",
+        ])
+        .await;
+    assert_eq!(unconfirmed.status.code(), Some(2));
+    let problem: Value = serde_json::from_slice(&unconfirmed.stderr).unwrap();
+    assert_eq!(problem["code"], "cli.cancelled");
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap()
+            .contains("This needs confirming")
+    );
+    let mut child = server
+        .cli(&[
+            "task", "cancel", key, "--space", space, "--reason", "Stopped", "--json",
+        ])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    use tokio::io::AsyncWriteExt;
+    let _ = child.stdin.take().unwrap().write_all(b"yes\n").await;
+    assert_eq!(
+        child.wait_with_output().await.unwrap().status.code(),
+        Some(2)
+    );
+    assert_eq!(read_task(server, space, key).await, expected);
+    let refused = terminal_answer(
+        server,
+        &[
+            "task", "cancel", key, "--space", space, "--reason", "Stopped", "--json",
+        ],
+        b"no\n",
+    )
+    .await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert_eq!(read_task(server, space, key).await, expected);
 }

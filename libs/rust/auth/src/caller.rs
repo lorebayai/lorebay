@@ -180,6 +180,9 @@ async fn agent_namespace_boundary(
         .as_ref()
         .ok_or(PersonCallerError::PersonRequired)?;
     connection.agent = selected.agent.clone();
+    lorebay_core::record_agent_call(&state.library, &selected)
+        .await
+        .map_err(|error| internal_problem(error.as_ref(), "agent activity"))?;
     if !route.as_str().ends_with("/requests/{request}/withdraw") {
         require_agent_work_space(state, &selected).await?;
     }

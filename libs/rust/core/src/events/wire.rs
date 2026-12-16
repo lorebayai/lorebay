@@ -24,7 +24,8 @@ use crate::entity::{
 };
 use crate::repository::MemberRepository;
 use crate::{
-    Caller, LibraryState, OperationWriteRecord, SpaceRole, WriteOperation, WriteScope, read_role,
+    Caller, LibraryState, OperationWriteRecord, SpaceRole, TASK_FINISHED, TASK_FLAGS_CHANGED,
+    WriteOperation, WriteScope, read_role,
 };
 
 /// A lead's decline of a pending agent join.
@@ -293,6 +294,8 @@ const CORE_KINDS: &[EventKind] = &[
     TASK_UNCLAIMED,
     TASK_CHANGED,
     TASK_CHECKPOINT_ADDED,
+    TASK_FINISHED,
+    TASK_FLAGS_CHANGED,
     TASK_CLAIMED,
     TASK_PLANNED,
     TASK_STARTED,
@@ -325,6 +328,9 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AddPerson => "AddPerson",
         WriteOperation::ApprovePersonRequest => "ApprovePersonRequest",
         WriteOperation::BindAgentSession => "BindAgentSession",
+        WriteOperation::CancelTask => "CancelTask",
+        WriteOperation::ChangeLapsedClaims => "ChangeLapsedClaims",
+        WriteOperation::ChangeQuietFlags => "ChangeQuietFlags",
         WriteOperation::ChangeKnowledgeEntry => "ChangeKnowledgeEntry",
         WriteOperation::ChangeMember => "ChangeMember",
         WriteOperation::ChangePerson => "ChangePerson",
@@ -397,6 +403,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AddPerson => Some(PERSON_ADDED),
         WriteOperation::ApprovePersonRequest => Some(REQUEST_RESOLVED),
         WriteOperation::BindAgentSession => None,
+        WriteOperation::CancelTask => Some(crate::TASK_CANCELED),
+        WriteOperation::ChangeLapsedClaims | WriteOperation::ChangeQuietFlags => None,
         WriteOperation::ChangeKnowledgeEntry => Some(KNOWLEDGE_EDITED),
         WriteOperation::ChangeMember => Some(MEMBER_CHANGED),
         WriteOperation::ChangePerson => Some(PERSON_CHANGED),
@@ -1004,7 +1012,14 @@ fn agent_subject(event: &Event) -> Option<Uuid> {
 fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
     if !matches!(
         kind,
-        REQUEST_CREATED | REQUEST_RESOLVED | REQUEST_WITHDRAWN | REQUEST_STALE
+        REQUEST_CREATED
+            | REQUEST_RESOLVED
+            | REQUEST_WITHDRAWN
+            | REQUEST_STALE
+            | TASK_CANCELED
+            | TASK_FINISHED
+            | TASK_UNCLAIMED
+            | TASK_CHANGED
     ) {
         return Ok(());
     }

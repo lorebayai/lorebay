@@ -38,6 +38,18 @@ pub async fn get_space_session_start(
     session: Option<&str>,
 ) -> Result<Value, NamedAgentError> {
     super::named_agents::validate_session_key(session)?;
+    lorebay_core::record_agent_call(&state.library, caller).await?;
+    read_space_session_start(state, caller, space_id, session).await
+}
+
+/// Assembles a response after the Host has recorded the final named-agent call.
+pub async fn read_space_session_start(
+    state: &AuthState,
+    caller: &Caller,
+    space_id: &str,
+    session: Option<&str>,
+) -> Result<Value, NamedAgentError> {
+    super::named_agents::validate_session_key(session)?;
     let (row, mut connection) = connection_caller(state, caller).await?;
     let agent = caller.agent.clone().ok_or(CallerError::AgentNotNamed)?;
     connection.agent = Some(agent.clone());
@@ -92,6 +104,9 @@ pub async fn get_session_start(
     if let Some(selected) = selected {
         connection.agent = Some(selected.clone());
         let selected_caller = VerifiedCaller::Agent(connection.clone()).library_caller();
+        if agent.is_none() {
+            lorebay_core::record_agent_call(&state.library, &selected_caller).await?;
+        }
         let notice =
             lorebay_core::consume_departure_notice(&state.library, &selected_caller).await?;
         let mut answer = named_start(state, &connection, selected, (session, space), row.posts)

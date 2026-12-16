@@ -767,6 +767,9 @@ pub async fn authorize_repeat(
             if let Some(space) = space {
                 let authorized =
                     check_space(OperationAccess::Read(handle), caller, &space, roles).await?;
+                if operation == WriteOperation::CancelTask {
+                    authorize_cancel_repeat(handle, caller, target, authorized.role).await?;
+                }
                 if operation == WriteOperation::ChangeTask
                     && !matches!(authorized.role, SpaceRole::Owner | SpaceRole::Admin)
                 {
@@ -1091,4 +1094,34 @@ fn repeat_roles(
         WriteOperation::WithdrawRequest => Ok(READ_ROLES),
         _ => Ok(WRITE_ROLES),
     }
+}
+
+async fn authorize_cancel_repeat(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    target: CallTarget<'_>,
+    role: SpaceRole,
+) -> Result<(), SpaceError> {
+    let CallTarget::Object(crate::TargetKind::Task, id) = target else {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    };
+    let task = TaskRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_random_id(id)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    let sponsor = if task.state == "planned" {
+        task.planner_person_id.unwrap_or(task.person_id)
+    } else {
+        task.person_id
+    };
+    if (caller.is_agent() && task.agent_id != caller.agent_id())
+        || (!caller.is_agent()
+            && !matches!(role, SpaceRole::Owner | SpaceRole::Admin)
+            && sponsor.to_string() != caller.person_id)
+    {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    }
+    Ok(())
 }

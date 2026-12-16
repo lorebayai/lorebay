@@ -9,9 +9,7 @@ use uuid::Uuid;
 use super::key::{ItemRef, KeyKind};
 use super::person_request_events::request_event_metadata;
 use super::person_requests::{person_request_result, unknown_request};
-use super::request_decide::{
-    HoldAction, database_now, settle_or_take_back, sync_task_waiting_state,
-};
+use super::request_decide::{HoldAction, settle_or_take_back};
 use super::space_access::{READ_ROLES, check_space, tenant_space};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::time::now_millis;
@@ -95,8 +93,9 @@ pub async fn withdraw_person_request(
         return person_request_result(caller, (write.handle(), &kinds), &space, item).await;
     }
     if parent.status == "pending" {
-        let now = database_now(write.transaction()).await?;
+        let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
         settle_or_take_back(write, &mut parent, now, HoldAction::TakeBack).await?;
+        super::task_leases::reconcile_request(write, &parent).await?;
     }
     if parent.status == "resolved" {
         return Err(PersonRequestError::AlreadyDecided(
@@ -104,18 +103,9 @@ pub async fn withdraw_person_request(
         ));
     }
     let (kind, decision) = withdraw_open_proposals(write, caller, &parent, proposal_id).await?;
-    if kind != REQUEST_REVISED
-        && parent.blocking
-        && let Some(task_id) = parent.from_task_id
-    {
-        sync_task_waiting_state(
-            write.transaction(),
-            task_id,
-            require_stored_id(caller.person_id())?,
-            caller.agent_id(),
-            database_now(write.transaction()).await?,
-        )
-        .await?;
+    let mut refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
+    if kind != REQUEST_REVISED {
+        refs.extend(super::task_leases::reconcile_request(write, &parent).await?);
     }
     let metadata = if kind == REQUEST_RESOLVED {
         let mut metadata = request_event_metadata(&parent, kind, false);
@@ -124,7 +114,6 @@ pub async fn withdraw_person_request(
     } else {
         BTreeMap::new()
     };
-    let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
     write.record_kind_metadata(
         WriteOperation::WithdrawRequest,
         kind,

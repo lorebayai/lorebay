@@ -221,7 +221,7 @@ async fn create_call(state: &AuthState, caller: Caller, value: Value) -> anyhow:
     let (space, fresh_caller) = lorebay_auth::create_space_for_agent(state, &caller, input, keyed)
         .await
         .map_err(|error| create_failure(state, error))?;
-    let session_start = lorebay_auth::get_space_session_start(
+    let session_start = lorebay_auth::read_space_session_start(
         state,
         &fresh_caller,
         &space.space.id,

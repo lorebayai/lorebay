@@ -1,11 +1,12 @@
 use reqwest::Method;
 use serde_json::{Value, json};
+use std::io::{IsTerminal, stdin};
 
 use crate::addressing::Space;
 use crate::args::{Page, TaskCommand, TaskFilters};
-use crate::constants::TASK_GROUP;
+use crate::constants::{CLI_CONNECTION, TASK_GROUP};
 use crate::credentials::Store;
-use crate::error::Result;
+use crate::error::{Failure, Result};
 use crate::http::Http;
 use crate::output::{self, Field, Fields, Outcome, Render, Table};
 
@@ -18,9 +19,10 @@ pub(super) async fn run(command: TaskCommand, store: &Store) -> Result<Outcome> 
             space,
             task_id,
             reason,
+            yes,
         } => {
             let (space, task) = Space::task(store, space.as_deref(), &task_id)?;
-            cancel(&space, &task, &reason).await
+            cancel(&space, &task, &reason, yes).await
         }
         TaskCommand::List {
             space,
@@ -57,13 +59,46 @@ const OWN: &str = "own";
 const OUTLINE: &str = "outline";
 const TASKS: &str = "tasks";
 
-async fn cancel(space: &Space, task_id: &str, reason: &str) -> Result<Outcome> {
-    let body = Http::new()?
+async fn cancel(space: &Space, task_id: &str, reason: &str, yes: bool) -> Result<Outcome> {
+    let http = Http::new()?;
+    let path = space.path(&[TASKS, task_id, "cancel"])?;
+    if !yes {
+        let preview = match http
+            .authorized(
+                &space.session,
+                Method::POST,
+                &path,
+                Some(&json!({"reason":reason,"confirm":false})),
+            )
+            .await
+        {
+            Err(error)
+                if error.body()["code"] == "validation.failed"
+                    && error.body()["preview"]
+                        .as_array()
+                        .is_some_and(|items| items.first().is_some_and(Value::is_string)) =>
+            {
+                error.body()
+            }
+            Err(error) => return Err(error),
+            Ok(_) => {
+                return Err(Failure::local(
+                    CLI_CONNECTION,
+                    "The server did not return a confirmation preview.",
+                ));
+            }
+        };
+        if stdin().is_terminal() {
+            output::hint(preview["preview"][0].as_str().unwrap_or_default())?;
+        }
+        output::confirm("Cancel task", task_id)?;
+    }
+    let body = http
         .authorized(
             &space.session,
             Method::POST,
-            &space.path(&[TASKS, task_id, "cancel"])?,
-            Some(&json!({"reason":reason})),
+            &path,
+            Some(&json!({"reason":reason,"confirm":true})),
         )
         .await?;
     Ok(task_output(body))
@@ -95,6 +130,8 @@ async fn list(space: &Space, page: Page, filters: TaskFilters) -> Result<Outcome
                 "Person",
                 "Agent name",
                 "Holder",
+                "Claim",
+                "Flags",
                 "Reason",
                 "Parent",
                 "Planner",
@@ -109,6 +146,8 @@ async fn list(space: &Space, page: Page, filters: TaskFilters) -> Result<Outcome
                 "person",
                 "agent_name",
                 "holder",
+                "claim",
+                "flags",
                 "state_reason",
                 "parent",
                 "planner",
@@ -122,7 +161,30 @@ async fn list(space: &Space, page: Page, filters: TaskFilters) -> Result<Outcome
 }
 
 fn task_field(item: &Value, field: &str) -> String {
-    if field == "parent" {
+    if field == "flags" {
+        item["flags"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|flag| flag["words"].as_str())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    } else if field == "claim" {
+        let claim = &item["claim"];
+        if claim.is_null() {
+            String::new()
+        } else {
+            display_value(&claim["lapses_at"])
+        }
+    } else if field == "state"
+        && item["state"] == "canceled"
+        && item["state_changed_agent_id"].is_null()
+    {
+        item["state_changed_by"].as_str().map_or_else(
+            || "canceled".into(),
+            |person| format!("canceled by {person}"),
+        )
+    } else if field == "parent" {
         display_value(&item["parent"]["key"])
     } else {
         display_field(item, field)
@@ -202,6 +264,8 @@ fn task_output(body: Value) -> Outcome {
                 ("Person", "person"),
                 ("Agent name", "agent_name"),
                 ("Holder", "holder"),
+                ("Claim", "claim"),
+                ("Flags", "flags"),
                 ("Reason", "state_reason"),
                 ("State changed by", "state_changed_by"),
                 ("State changed agent", "state_changed_agent_name"),

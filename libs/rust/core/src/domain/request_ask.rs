@@ -1,3 +1,4 @@
+use super::stored::stored_time;
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
 use std::slice::from_ref;
@@ -12,9 +13,7 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::person_requests::person_request_result;
-use super::request_decide::{
-    database_now, hold_task_on_request, is_task_holding_caller, request_event,
-};
+use super::request_decide::{is_task_holding_caller, request_event};
 use super::request_routing::lock_request_space;
 use super::space_access::WRITE_ROLES;
 use super::spaces::space_address;
@@ -183,7 +182,7 @@ pub async fn ask_request(
         .map(serde_json::to_value)
         .transpose()
         .map_err(anyhow::Error::from)?;
-    persist_ask(write, caller, (row, task), operation, cleaner).await
+    persist_ask(write, caller, row, operation, cleaner).await
 }
 
 pub async fn ask_question(
@@ -211,14 +210,7 @@ pub async fn ask_question(
     row.blocking &= task
         .as_ref()
         .is_some_and(|task| is_task_holding_caller(caller, task));
-    persist_ask(
-        write,
-        caller,
-        (row, task),
-        WriteOperation::AskQuestion,
-        cleaner,
-    )
-    .await
+    persist_ask(write, caller, row, WriteOperation::AskQuestion, cleaner).await
 }
 
 pub async fn ask_approval(
@@ -247,14 +239,7 @@ pub async fn ask_approval(
     row.blocking = task
         .as_ref()
         .is_some_and(|task| is_task_holding_caller(caller, task));
-    persist_ask(
-        write,
-        caller,
-        (row, task),
-        WriteOperation::AskApproval,
-        cleaner,
-    )
-    .await
+    persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
 }
 
 pub(super) fn invalid(field: &'static str, detail: &str) -> PersonRequestError {
@@ -396,7 +381,7 @@ fn clean_options(
 }
 
 async fn opening(
-    write: &Write<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
     (to, task): (&str, Option<&Secret<String>>),
@@ -438,6 +423,10 @@ async fn opening(
     } else {
         None
     };
+    let mut task = task;
+    if let Some(task) = task.as_mut() {
+        super::task_leases::renew(write, caller, task).await?;
+    }
     let number = SpaceRepository::builder()
         .connection(write.transaction())
         .build()
@@ -448,7 +437,7 @@ async fn opening(
         (authorized.space.id, number),
         (kind, task.as_ref()),
         recipient,
-        database_now(write.transaction()).await?,
+        stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
     Ok((row, task))
 }
@@ -500,7 +489,7 @@ fn new_request(
 async fn persist_ask(
     write: &mut Write<'_>,
     caller: &Caller,
-    (row, task): (space_person_request::Model, Option<space_task::Model>),
+    row: space_person_request::Model,
     operation: WriteOperation,
     cleaner: TextSanitizer,
 ) -> Result<AskedRequest, PersonRequestError> {
@@ -509,18 +498,7 @@ async fn persist_ask(
         .build()
         .insert_many(vec![row.clone().into_active_model()])
         .await?;
-    if row.blocking
-        && let Some(task) = task
-    {
-        hold_task_on_request(
-            write.transaction(),
-            caller,
-            task,
-            row.created_at.with_timezone(&Utc),
-        )
-        .await?;
-    }
-    request_event(write, caller, &row, operation, None);
+    request_event(write, caller, &row, operation, None).await?;
     let say = waiting_words(write, caller, &row, RequestWordClass::Urgent).await?;
     let request = person_request_result(
         caller,

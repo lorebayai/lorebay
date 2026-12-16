@@ -1,3 +1,4 @@
+agent_activity
 agent_departure_notice
 consumer_position
 event

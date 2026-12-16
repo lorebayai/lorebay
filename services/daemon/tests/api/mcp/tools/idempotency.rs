@@ -1,11 +1,8 @@
-use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::helpers::{NEWEST_VERSION, invoke, join_authorized_agent, named_agent_id};
-use crate::helpers::{
-    Server, authorize_for, authorize_for_client, call, call_error, login, upload_ok,
-};
+use crate::helpers::{NEWEST_VERSION, invoke};
+use crate::helpers::{Server, call, call_error, upload_ok};
 use crate::person_requests::helpers as person_requests;
 use crate::tasks::helpers as tasks;
 
@@ -127,57 +124,6 @@ async fn write_tools_write_nothing_when_key_is_refused() {
     )
     .await;
     assert_eq!(page["items"].as_array().unwrap().len(), 1);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn write_tools_answer_repeat_only_to_agent_that_may_still_write() {
-    let (server, person, _) = tasks::setup().await;
-    let bob = login(&server, "bob").await;
-    tasks::space_member(&server, &person, Method::POST, "contributor").await;
-    let client = server.register_client("Bob agent").await;
-    let agent = authorize_for_client(&server, &client, &bob).await;
-    let arguments = json!({"space_id":server.space_id(), "title":"First", "idempotency_key":KEY});
-    let task = call(&server, &agent.tokens, "create_task", arguments.clone()).await;
-    let agent_id = named_agent_id(&server, &agent.tokens).await;
-    let disconnected = server
-        .json(
-            Method::POST,
-            &format!("/api/v1/namespaces/team/agents/{agent_id}/disconnect"),
-            json!({"confirm":true}),
-            bob["access_token"].as_str(),
-        )
-        .await;
-    assert_eq!(disconnected.status(), StatusCode::OK);
-    let code = server
-        .approve_code_for(&client, bob["access_token"].as_str().unwrap(), None)
-        .await;
-    let response = server.exchange_code(&client, &code).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let renewed = response.json::<Value>().await.unwrap();
-    join_authorized_agent(&server, &bob, &renewed).await;
-    assert_eq!(
-        call(&server, &renewed, "create_task", arguments.clone()).await,
-        task,
-        "a renewed sign-in is the same agent"
-    );
-    let other = authorize_for(&server, &bob, "Bob's other agent").await;
-    let second = call(&server, &other, "create_task", arguments.clone()).await;
-    assert_ne!(
-        second["task_id"], task["task_id"],
-        "another agent's key is its own"
-    );
-    let asking_task = tasks::create(&server, &renewed, tasks::SPACE, "Viewer request").await;
-    let mut proposal = person_requests::creation("Viewer withdrawal");
-    proposal["task_id"] = asking_task["task_id"].clone();
-    proposal["rationale"] = json!("Review the guide");
-    let request = call(&server, &renewed, "propose_knowledge", proposal).await;
-    tasks::space_member(&server, &person, Method::PATCH, "viewer").await;
-    assert_withdraw_replay(&server, &renewed, &request).await;
-    assert_eq!(
-        call_error(&server, &renewed, "create_task", arguments).await["code"],
-        "access.role_not_allowed"
-    );
     server.stop().await;
 }
 

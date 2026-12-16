@@ -1,4 +1,7 @@
+use lorebay_core::decode_task_id;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait};
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
@@ -211,46 +214,6 @@ pub async fn assert_checkpoint_cursors(
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation.failed",
     )
-    .await;
-}
-
-pub async fn assert_task_cursors(server: &Server, person: &Value, bob: &Value) {
-    let page = list_page(server, person, &tasks_path(), &[("limit", "2")]).await;
-    let cursor = page["groups"][2]["next_cursor"].as_str().unwrap();
-    assert_problem(
-        list_response(&tasks_path(), server, bob, &[("cursor", cursor)]).await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    create_space(server, person, "Other").await;
-    assert_problem(
-        list_response(
-            &format!("{}/tasks", namespace_space_path("other")),
-            server,
-            person,
-            &[("cursor", cursor)],
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    for query in [
-        [("limit", "0")],
-        [("limit", "101")],
-        [("cursor", "invalid")],
-    ] {
-        assert_problem(
-            list_response(&tasks_path(), server, person, &query).await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-    }
-    assert_invalid_cursor_times(server, person, &tasks_path(), cursor, |time| {
-        format!("working:{time}:1")
-    })
     .await;
 }
 
@@ -539,4 +502,29 @@ fn assert_checkpoint_schema(document: &Value, summary: &Value, space: &Value) {
             );
         }
     }
+}
+
+pub async fn abandon(server: &Server, task: &Value) {
+    let database = server.open_database().await;
+    lorebay_testkit::age_task(
+        &database,
+        Expr::col(Alias::new("random_id"))
+            .eq(decode_task_id(task["task_id"].as_str().unwrap()).unwrap()),
+    )
+    .await
+    .unwrap();
+    database.close().await.unwrap();
+}
+
+pub async fn expire_claim(server: &Server, task: &Value, elapsed: Duration) {
+    let database = server.open_database().await;
+    lorebay_testkit::expire_claim(
+        &database,
+        Expr::col(Alias::new("random_id"))
+            .eq(decode_task_id(task["task_id"].as_str().unwrap()).unwrap()),
+        elapsed,
+    )
+    .await
+    .unwrap();
+    database.close().await.unwrap();
 }

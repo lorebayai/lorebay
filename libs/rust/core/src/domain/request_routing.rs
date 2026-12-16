@@ -2,7 +2,7 @@ use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use uuid::Uuid;
 
-use crate::domain::stored::stored_time;
+use super::stored::stored_time;
 use crate::entity::{
     member, space_agent_approval, space_person_request, space_request_assignment,
     space_request_rotation,
@@ -118,11 +118,10 @@ pub(crate) async fn pass_ineligible_requests(
     person: Uuid,
     (cause, removing_lead): (&str, Option<Uuid>),
 ) -> anyhow::Result<()> {
-    let now = super::request_decide::database_now(write.transaction()).await?;
     let mut handoffs = Vec::new();
-    let mut changes = Vec::new();
-    let mut assignments = Vec::new();
+    let (mut changes, mut assignments) = (Vec::new(), Vec::new());
     let (pending, rosters) = pending_rosters(write.transaction(), tenant, spaces, person).await?;
+    let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     for mut row in pending {
         let roster = rosters
             .get(&row.space_id)
@@ -139,6 +138,7 @@ pub(crate) async fn pass_ineligible_requests(
             super::request_decide::HoldAction::TakeBack,
         )
         .await?;
+        super::task_leases::reconcile_request(write, &row).await?;
         if row.status != "pending" {
             continue;
         }

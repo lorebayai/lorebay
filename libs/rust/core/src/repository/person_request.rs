@@ -49,9 +49,19 @@ pub(crate) struct PersonRequestAfter {
 
 impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     pub async fn open_holding_for_tasks(&self, task_ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        if task_ids.is_empty() {
-            return Ok(Vec::new());
-        }
+        self.holding_query(task_ids).all(self.connection).await
+    }
+    pub async fn effective_holding(
+        &self,
+        task_ids: &[Uuid],
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        self.holding_query(task_ids)
+            .filter(effective_request_status(now).eq("pending"))
+            .all(self.connection)
+            .await
+    }
+    fn holding_query(&self, task_ids: &[Uuid]) -> sea_orm::Select<Entity> {
         Entity::find()
             .filter(Column::FromTaskId.is_in(task_ids.iter().copied().collect::<BTreeSet<_>>()))
             .filter(Column::Kind.is_in(["question", "approval"]))
@@ -59,8 +69,6 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .filter(Column::Blocking.eq(true))
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
-            .all(self.connection)
-            .await
     }
 
     pub async fn pending_task(

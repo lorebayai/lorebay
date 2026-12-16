@@ -16,6 +16,8 @@ export interface Mailbox {
 
 /** Timers the target set that discovery doesn't publish. */
 export interface Facts {
+  /** The configured task claim lease, in milliseconds. */
+  readonly taskClaimLeaseMs?: number;
   /** How long the account store waits before it sends an email again, in milliseconds. */
   readonly resendCooldownMs?: number;
 }

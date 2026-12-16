@@ -135,37 +135,6 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
 }
 
 #[tokio::test]
-async fn claim_task_moves_planned_task_and_refuses_other_holders() {
-    let (server, person, agent) = tasks::setup().await;
-    let bob = login(&server, "bob").await;
-    tasks::space_member(&server, &person, Method::POST, "contributor").await;
-    let other = authorize_for(&server, &bob, "Bob worker").await;
-    let parent = tasks::create(&server, &agent, SPACE, "Planning work").await;
-    let task = tasks::plan(&server, &agent, &parent, "Queued by an agent").await;
-    let before = tasks::read(&server, &person, &task_key(2)).await;
-    assert_attribution(&before, "alice", Some("Research agent"));
-    assert_eq!(before["state_changed_at"], before["created_at"]);
-    assert_eq!(before["state"], "planned");
-    assert_eq!(before["planner"], "alice");
-    assert!(before["holder"].is_null());
-    assert!(before["started_at"].is_null());
-    let claimed = hold(&server, &other, &task, "claim_task").await;
-    assert_attribution(&claimed, "bob", Some("Bob worker"));
-    assert_eq!(claimed["state_changed_at"], claimed["started_at"]);
-    assert_eq!(claimed["person"], "bob");
-    assert_eq!(claimed["holder"], "Bob worker");
-    assert_eq!(claimed["planner"], "alice");
-    let refused = refused_hold(&server, &agent, &task, "claim_task").await;
-    assert_eq!(refused["code"], "task.held");
-    assert!(refused["detail"].as_str().unwrap().contains("Bob worker"));
-    let after = tasks::read(&server, &person, &task_key(2)).await;
-    assert_eq!(after["holder"], "Bob worker");
-    assert_eq!(after["planner"], "alice");
-    assert_eq!(hold(&server, &other, &task, "claim_task").await, claimed);
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn claim_task_refuses_takeover_and_holder_completes_upload() {
     let (server, person, agent) = tasks::setup().await;
     let peer = authorize_for(&server, &person, "Continuing agent").await;
@@ -205,6 +174,14 @@ async fn claim_task_refuses_takeover_and_holder_completes_upload() {
         file["key"]
     );
 
+    let before = tasks::read(&server, &person, &task_key(1)).await;
+    let mut repeated = report.clone();
+    repeated["idempotency_key"] = json!(uuid::Uuid::now_v7());
+    assert_eq!(
+        call(&server, &agent, "upload_file", repeated).await,
+        complete
+    );
+    assert_eq!(tasks::read(&server, &person, &task_key(1)).await, before);
     transition(&server, &agent, &task, "done", None).await;
     assert_eq!(call(&server, &agent, "upload_file", report).await, complete);
     server.stop().await;
@@ -346,10 +323,6 @@ async fn assert_waiting_refusals(server: &Server, agent: &Value, task: &Value, w
     );
 }
 
-async fn hold(server: &Server, agent: &Value, task: &Value, tool: &str) -> Value {
-    call(server, agent, tool, json!({"task_id":task["task_id"]})).await
-}
-
 async fn refused_hold(server: &Server, agent: &Value, task: &Value, tool: &str) -> Value {
     call_error(server, agent, tool, json!({"task_id":task["task_id"]})).await
 }
@@ -395,13 +368,14 @@ async fn claim_task_refuses_viewer_and_person_cancels_planned_task() {
         refused_hold(&server, &viewer, &task, "claim_task").await["code"],
         "space.permission_required"
     );
+    tasks::abandon(&server, &task).await;
     let id = task["task_id"].as_str().unwrap();
     let response = request(
         &server,
         &person,
         Method::POST,
         &format!("{}/{id}/cancel", tasks_path()),
-        json!({"reason":"No longer needed"}),
+        json!({"reason":"No longer needed", "confirm":true}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);

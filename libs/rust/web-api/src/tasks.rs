@@ -4,13 +4,14 @@ use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    AgentFile, AgentFileRole, Checkpoint, CheckpointAdded, CheckpointSteps, CreatedTask,
-    LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, PageOptions, ParentTask, SpaceIdentity,
-    TaskChanges, TaskFilters, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskInclude,
-    TaskKeyword, TaskRead, TaskResult, TaskResultVersion, TaskState, TaskSummary, TaskTarget,
-    TaskTextError, TaskTitle, TaskWrite, add_checkpoint, change_task, claim_task, create_task,
-    decode_task_id, encode_task_id, list_namespace_tasks, list_task_groups, plan_task,
-    read_checkpoint, read_outline, read_task, read_task_by_id,
+    AgentFile, AgentFileRole, CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointSteps,
+    CreatedTask, LatestCheckpoint, NamespaceTaskSummary, NewCheckpoint, PageOptions, ParentTask,
+    SpaceIdentity, TaskChanges, TaskClaim, TaskFilters, TaskFlag, TaskGroup, TaskGroupPage,
+    TaskGroupQuery, TaskGroups, TaskInclude, TaskKeyword, TaskRead, TaskResult, TaskResultVersion,
+    TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskWrite, add_checkpoint,
+    cancel_task, change_task, claim_task, create_task, decode_task_id, encode_task_id,
+    list_namespace_tasks, list_task_groups, plan_task, read_checkpoint, read_outline, read_task,
+    read_task_by_id,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -122,6 +123,8 @@ pub(crate) struct FinishTaskRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CancelTaskRequest {
+    #[serde(default)]
+    confirm: bool,
     #[serde(default, deserialize_with = "present_string")]
     #[schema(required = true, nullable = false)]
     reason: Option<String>,
@@ -185,6 +188,7 @@ pub(crate) enum ApiTaskState {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CreatedTaskResponse {
+    claim: Option<TaskClaimResponse>,
     outcome: WriteOutcome,
     #[schema(required = true)]
     parent: Option<ParentTaskResponse>,
@@ -215,7 +219,26 @@ impl From<ParentTask> for ParentTaskResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskClaimResponse {
+    lapses_at: ApiTime,
+    lapsed: bool,
+}
+
+impl TryFrom<TaskClaim> for TaskClaimResponse {
+    type Error = ApiProblem;
+    fn try_from(claim: TaskClaim) -> Result<Self, Self::Error> {
+        Ok(Self {
+            lapses_at: api_time(claim.lapses_at)?,
+            lapsed: claim.lapsed,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskSummaryResponse {
+    claim: Option<TaskClaimResponse>,
+    flags: Vec<TaskFlag>,
     #[schema(required = true)]
     parent: Option<ParentTaskResponse>,
     key: String,
@@ -507,22 +530,18 @@ impl TryFrom<FinishTaskRequest> for TaskChanges {
     }
 }
 
-impl TryFrom<CancelTaskRequest> for TaskChanges {
+impl TryFrom<CancelTaskRequest> for CancelTaskInput {
     type Error = ApiProblem;
 
     fn try_from(request: CancelTaskRequest) -> Result<Self, Self::Error> {
         let reason = request
             .reason
             .ok_or_else(|| ApiProblem::invalid("reason", "required", "Send a reason."))?;
-        let changes = Self::builder()
-            .title(None::<TaskTitle>)
-            .state(TaskState::Canceled)
-            .state_reason(reason)
-            .result(None::<TaskResult>)
-            .build();
-        changes.validate()?;
-        lorebay_core::validate_reason_characters(changes.state_reason.as_deref())?;
-        Ok(changes)
+        lorebay_core::validate_reason_characters(Some(&reason))?;
+        Ok(Self {
+            reason,
+            confirm: request.confirm,
+        })
     }
 }
 
@@ -597,16 +616,18 @@ impl ReadTaskQuery {
     }
 }
 
-impl From<CreatedTask> for CreatedTaskResponse {
-    fn from(task: CreatedTask) -> Self {
-        Self::builder()
+impl TryFrom<CreatedTask> for CreatedTaskResponse {
+    type Error = ApiProblem;
+    fn try_from(task: CreatedTask) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .claim(task.claim.map(TryInto::try_into).transpose()?)
             .outcome(WriteOutcome::Done)
             .parent(task.parent.map(Into::into))
             .key(task.key)
             .task_id(task.task_id)
             .title(task.task_title)
             .removed(task.removed)
-            .build()
+            .build())
     }
 }
 
@@ -615,6 +636,8 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
 
     fn try_from(task: TaskSummary) -> Result<Self, Self::Error> {
         Ok(Self::builder()
+            .claim(task.claim.map(TryInto::try_into).transpose()?)
+            .flags(task.flags)
             .parent(task.parent.map(Into::into))
             .key(task.key)
             .task_id(task.task_id)
@@ -738,6 +761,9 @@ impl TryFrom<TaskRead> for TaskResponse {
 
     fn try_from(read: TaskRead) -> Result<Self, Self::Error> {
         let task = read.task;
+        let flags = task.flags.clone();
+        let mut summary = TaskSummary::from(task.clone());
+        summary.flags = flags;
         Ok(Self::builder()
             .waiting_requests(
                 read.waiting_requests
@@ -754,7 +780,7 @@ impl TryFrom<TaskRead> for TaskResponse {
             .created_at(api_time(task.created_at)?)
             .started_at(optional_time(task.started_at)?)
             .ended_at(optional_time(task.ended_at)?)
-            .summary(SpaceTaskSummaryResponse::try_from(TaskSummary::from(task))?)
+            .summary(SpaceTaskSummaryResponse::try_from(summary)?)
             .files(
                 read.files
                     .into_iter()
@@ -1002,6 +1028,7 @@ pub(crate) async fn create<S: WebApiState>(
             let id = encode_task_id(outcome.result_ids[0]);
             let read = read_task_by_id(state.library(), &caller, &id, None).await?;
             CreatedTask {
+                claim: read.task.claim,
                 parent: read.task.parent,
                 task_title: read.task.title,
                 key: read.task.key,
@@ -1010,7 +1037,7 @@ pub(crate) async fn create<S: WebApiState>(
             }
         }
     };
-    Ok((StatusCode::CREATED, Json(task.into())))
+    Ok((StatusCode::CREATED, Json(task.try_into()?)))
 }
 
 #[utoipa::path(
@@ -1094,7 +1121,7 @@ pub(crate) async fn change<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<ChangeTaskRequest>,
 ) -> Result<Json<TaskWriteResponse>, ApiProblem> {
-    let changes = request.clone().try_into()?;
+    let changes: TaskChanges = request.clone().try_into()?;
     let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
     let call = (
         "PATCH",
@@ -1105,13 +1132,13 @@ pub(crate) async fn change<S: WebApiState>(
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
-        operation: WriteOperation::ChangeTask,
+        operation: if changes.state == Some(TaskState::Canceled) {
+            WriteOperation::CancelTask
+        } else {
+            WriteOperation::ChangeTask
+        },
         target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    if key.is_some() {
-        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
-            .await?;
-    }
     let target = TaskTarget {
         path_space: Some(&space),
         task_id: &task_id,
@@ -1186,10 +1213,6 @@ pub(crate) async fn claim<S: WebApiState>(
         operation: WriteOperation::ClaimTask,
         target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    if key.is_some() {
-        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
-            .await?;
-    }
     let target = TaskTarget {
         path_space: Some(&space),
         task_id: &task_id,
@@ -1272,10 +1295,6 @@ pub(crate) async fn append_checkpoint<S: WebApiState>(
         operation: WriteOperation::AddCheckpoint,
         target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    if key.is_some() {
-        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
-            .await?;
-    }
     let target = TaskTarget {
         path_space: Some(&space),
         task_id: &task_id,
@@ -1399,10 +1418,6 @@ pub(crate) async fn finish<S: WebApiState>(
         operation: WriteOperation::ChangeTask,
         target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    if key.is_some() {
-        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
-            .await?;
-    }
     let target = TaskTarget {
         path_space: Some(&space),
         task_id: &task_id,
@@ -1450,7 +1465,7 @@ pub(crate) async fn finish<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.claim_lapsed; task.not_abandoned; task.not_holder; task.state_invalid", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1479,19 +1494,15 @@ pub(crate) async fn cancel<S: WebApiState>(
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
-        operation: WriteOperation::ChangeTask,
+        operation: WriteOperation::CancelTask,
         target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    if key.is_some() {
-        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
-            .await?;
-    }
     let target = TaskTarget {
         path_space: Some(&space),
         task_id: &task_id,
     };
     let written = write_once(state.library(), call, async |write| {
-        let task = change_task(write, &caller, target, changes).await?;
+        let task = cancel_task(write, &caller, target, changes).await?;
         let outcome = RecordedOutcome {
             status: 200_u16,
             result_ids: vec![task_record(task.read.task.task_id.expose())?],

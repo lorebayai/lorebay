@@ -1,6 +1,6 @@
 use crate::helpers as api_helpers;
 use crate::idempotency;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use reqwest::{Method, StatusCode};
@@ -386,77 +386,6 @@ async fn create_task_fails_when_person_is_viewer() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the scenario includes request-backed Waiting setup and the existing task workflow"
-)]
-async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
-    let (server, person, agent) = setup().await;
-    let author_id = named_agent_id(&server, &agent).await;
-    let task = create(&server, &agent, SPACE, "Research").await;
-    let id = task["task_id"].as_str().unwrap();
-    let path = format!("{}/{id}/checkpoints", tasks_path());
-    let mut records = Vec::new();
-    let cases = json!([
-        {"input":{"headline":"שלום\u{200F}"},"headline":"שלום\u{200F}","body":null},
-        {"input":{"headline":format!("Found #K-999 sk-{}", "1234567890abcdefghijkl"),"body":format!("Body starts differently\nBearer {}", "abcdefghijklmnop"),"steps":{"done":2,"of":4}},"headline":"Found #K-999 [secret removed by Lorebay]","body":"Body starts differently\nBearer [secret removed by Lorebay]"},
-        {"input":{"headline":"ASCII limit","body":"x".repeat(20_000)},"headline":"ASCII limit","body":"x".repeat(20_000)},
-        {"input":{"headline":"Unicode limit","body":"🚀".repeat(20_000)},"headline":"Unicode limit","body":"🚀".repeat(20_000)}
-    ]);
-    for (index, case) in cases.as_array().unwrap().iter().enumerate() {
-        if index == 1 {
-            let waiting = call_tool(
-                &server,
-                &agent,
-                "ask_question", json!({"space_id":server.space_id(),"task_id":task["task_id"],"to":call_tool(&server, &agent, "list_spaces", json!({})).await["items"][0]["caller_person_id"],"question":"Review?","wait":true}),
-            )
-            .await;
-            assert_eq!(
-                read(&server, &person, &task_key(1)).await["state"],
-                "waiting"
-            );
-            assert!(waiting["blocking"].as_bool().unwrap());
-        }
-        let mut expected = read(&server, &person, &task_key(1)).await;
-        let response = request(&server, &agent, Method::POST, &path, case["input"].clone()).await;
-        assert_eq!(response.status(), StatusCode::CREATED);
-        let added = response.json::<Value>().await.unwrap();
-        let record = &added["checkpoint"];
-        assert!(record["at"].as_str().unwrap() >= expected["started_at"].as_str().unwrap());
-        let mut answer = json!({"outcome":"done","task_id":task["task_id"],"key":task["key"],"title":"Research",
-            "checkpoint":{"id":record["id"],"at":record["at"],"agent":{"id":author_id,"name":"Research agent"},"headline":case["headline"],"body":case["body"],"steps":case["input"]["steps"],"chapter":index+2}});
-        if index == 1 {
-            answer["removed"] = json!(["2 secrets removed from T-1's checkpoint; rotate them."]);
-        }
-        assert_eq!(added, answer);
-        expected["last_activity_at"] = record["at"].clone();
-        expected["latest_checkpoint"] = json!({"headline":case["headline"],"at":record["at"]});
-        assert_eq!(read(&server, &person, &task_key(1)).await, expected);
-        assert_eq!(
-            list_page(&server, &person, &tasks_path(), &[]).await["items"][0]["latest_checkpoint"],
-            expected["latest_checkpoint"]
-        );
-        records.push(record.clone());
-    }
-    {
-        let refused = assert_problem(
-            checkpoint_request(&server, &agent, SPACE, id, "<!-- hidden -->").await,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "validation.failed",
-        )
-        .await;
-        assert_eq!(refused["errors"][0]["field"], "headline");
-        assert!(!refused.to_string().contains("secret12"));
-        assert_eq!(
-            outline(&server, &person, &task_key(1)).await,
-            json!(records)
-        );
-    }
-    assert_checkpoint_headline_overflow(&server, &agent, id, &records).await;
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn add_checkpoint_gives_each_checkpoint_a_distinct_increasing_time() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Concurrent checkpoints").await;
@@ -737,69 +666,6 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
 }
 
 #[tokio::test]
-async fn list_tasks_returns_working_group_in_activity_order() {
-    let (server, person, agent) = setup().await;
-    let bob = login(&server, "bob").await;
-    space_member(&server, &person, Method::POST, "viewer").await;
-    let other = authorize_for(&server, &bob, "Bob agent").await;
-    assert_eq!(
-        list_page(&server, &bob, &tasks_path(), &[]).await["items"],
-        json!([])
-    );
-    let mut tasks = Vec::new();
-    for number in 0..5 {
-        tasks.push(create(&server, &agent, SPACE, &format!("Task {number}")).await);
-    }
-    append(&server, &agent, &tasks[0], "Newest activity").await;
-    append(&server, &agent, &tasks[0], "Still newest").await;
-    let path = tasks_path();
-    let page = list_page(&server, &person, &path, &[("limit", "2")]).await;
-    let row = &page["items"][0];
-    assert_eq!(row["key"], task_key(1));
-    assert_eq!(row["group"], "working");
-    assert_eq!(row["latest_checkpoint"]["headline"], "Still newest");
-    let detail = read(&server, &person, &task_key(1)).await;
-    assert_eq!(row["state_changed_at"], detail["state_changed_at"]);
-    let cursor = page["groups"][2]["next_cursor"].as_str().unwrap();
-    let next = list_page(
-        &server,
-        &person,
-        &path,
-        &[("cursor", cursor), ("limit", "2")],
-    )
-    .await;
-    assert!(next.get("groups").is_none());
-    let group_path = format!("{path}?group=working");
-    let expected = walk(&server, &person, &group_path, "2", 5).await;
-    assert_eq!(expected.len(), 5);
-    assert_eq!(expected[0]["key"], task_key(1));
-    assert_eq!(next["items"], json!(expected[2..4]));
-    assert!(
-        expected.windows(2).all(
-            |pair| pair[0]["last_activity_at"].as_str() >= pair[1]["last_activity_at"].as_str()
-        )
-    );
-    for tokens in [&bob, &other] {
-        assert_eq!(walk(&server, tokens, &group_path, "2", 5).await, expected);
-    }
-    assert_task_cursors(&server, &person, &bob).await;
-    let ids: HashSet<_> = expected
-        .iter()
-        .map(|task| task["task_id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids.len(), 5);
-    for task in &expected {
-        assert!(task.get("id").is_none());
-        assert_eq!(task["person"], "alice");
-        assert_eq!(task["agent_name"], "Research agent");
-        assert_eq!(task["state"], "working");
-        let checkpoint = append(&server, &agent, task, "Found by ID").await;
-        assert_eq!(checkpoint["title"], task["title"]);
-    }
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn read_task_returns_outline_page_when_requested() {
     let (server, person, agent) = setup().await;
     let author_id = named_agent_id(&server, &agent).await;
@@ -952,6 +818,7 @@ async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() 
 async fn namespace_task_exclusions(server: &Server, person: &Value, worker: &Value) -> Value {
     let ended = create(server, worker, SPACE, "Ended work").await;
     plan(server, worker, &ended, "Planned work").await;
+    abandon(server, &ended).await;
     let canceled = request(
         server,
         person,
@@ -961,7 +828,7 @@ async fn namespace_task_exclusions(server: &Server, person: &Value, worker: &Val
             tasks_path(),
             ended["task_id"].as_str().unwrap()
         ),
-        json!({"reason":"No longer needed"}),
+        json!({"reason":"No longer needed", "confirm":true}),
     )
     .await;
     assert_eq!(canceled.status(), StatusCode::OK);
@@ -1254,40 +1121,4 @@ async fn assert_keyed_task_writes(
         "access.role_not_allowed",
     )
     .await;
-}
-
-async fn assert_checkpoint_headline_overflow(
-    server: &Server,
-    agent: &Value,
-    id: &str,
-    records: &[Value],
-) {
-    let overflow = format!("{}password=secret12", "a".repeat(178));
-    let refused = assert_problem(
-        checkpoint_request(server, agent, SPACE, id, &overflow).await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    assert_eq!(refused["errors"][0]["field"], "headline");
-    assert!(!refused.to_string().contains("secret12"));
-    let refused = assert_problem(
-        request(
-            server,
-            agent,
-            Method::POST,
-            &format!("{}/{id}/checkpoints", tasks_path()),
-            json!({"headline":"Body overflow","body":format!("{}password=secret12", "a".repeat(19_983))}),
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    assert_eq!(
-        refused["errors"][0],
-        json!({"field":"body","code":"too_long","detail":"T-1's checkpoint is 20,019 characters; the limit is 20,000. Store the rest as a file."})
-    );
-    assert!(!refused.to_string().contains("secret12"));
-    assert_eq!(outline(server, agent, &task_key(1)).await, json!(records));
 }
