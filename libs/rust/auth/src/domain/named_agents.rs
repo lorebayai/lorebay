@@ -1573,13 +1573,13 @@ async fn run_join(
         caller.agent = Some(agent.clone());
     }
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
-    let (allowance, run, repeated) = prepare_join(
+    let (allowance, run, repeated) = Box::pin(prepare_join(
         write,
         &library_caller,
         space,
         (&input.name, input.rename_of.as_deref()),
         keyed,
-    )
+    ))
     .await?;
     let (rows, _) =
         locked_graph(state, write.transaction(), &caller, AgentTenantLock::Write).await?;
@@ -1596,17 +1596,17 @@ async fn run_join(
         if let Allowance::Refused(refusal) = allowance {
             return Ok(JoinExecution::Completed(JoinAttempt::Refused(refusal)));
         }
-        return replay_join(
+        return Box::pin(replay_join(
             write.transaction(),
             &state.library.settings().web_base,
             &caller,
             recorded,
             now,
-        )
+        ))
         .await
         .map(JoinExecution::Completed);
     }
-    let answer = finish_join(
+    let answer = Box::pin(finish_join(
         write,
         &caller,
         JoinIntent {
@@ -1617,7 +1617,7 @@ async fn run_join(
             web_base: state.library.settings().web_base.clone(),
         },
         &rows,
-    )
+    ))
     .await?;
     if let Some(run) = run {
         record_join(write.transaction(), run, &answer).await?;
@@ -2161,13 +2161,20 @@ async fn finish_join(
         .await?;
     let carried = carried_agents(write.transaction(), tenant, connection.id).await?;
     if intent.input.rename_of.is_some() {
-        return rename_join(write, caller, (named, carried), intent).await;
+        return Box::pin(rename_join(write, caller, (named, carried), intent)).await;
     }
     if let Some(named) = named {
-        return continue_named_join(write, caller, named, (connection, &carried), intent).await;
+        return Box::pin(continue_named_join(
+            write,
+            caller,
+            named,
+            (connection, &carried),
+            intent,
+        ))
+        .await;
     }
     if !carried.is_empty() {
-        return hand_off_second_agent(write, caller, intent, None, &carried).await;
+        return Box::pin(hand_off_second_agent(write, caller, intent, None, &carried)).await;
     }
     let named = create_named_agent(
         write.transaction(),
@@ -2182,7 +2189,7 @@ async fn finish_join(
             .charge_agent_write(&named.id.to_string(), &named.name)
             .await??;
     }
-    attach_and_admit(write, caller, named, intent).await
+    Box::pin(attach_and_admit(write, caller, named, intent)).await
 }
 
 async fn rename_join(
@@ -2258,7 +2265,7 @@ async fn continue_named_join(
                 .charge_agent_write(&named.id.to_string(), &named.name)
                 .await??;
         }
-        return attach_and_admit(write, caller, named, intent).await;
+        return Box::pin(attach_and_admit(write, caller, named, intent)).await;
     }
     let history = AgentSignInAgentRepository::builder()
         .connection(write.transaction())
@@ -2272,9 +2279,16 @@ async fn continue_named_join(
                     .charge_agent_write(&named.id.to_string(), &named.name)
                     .await??;
             }
-            return attach_and_admit(write, caller, named, intent).await;
+            return Box::pin(attach_and_admit(write, caller, named, intent)).await;
         }
-        return hand_off_second_agent(write, caller, intent, Some(named.id), carried).await;
+        return Box::pin(hand_off_second_agent(
+            write,
+            caller,
+            intent,
+            Some(named.id),
+            carried,
+        ))
+        .await;
     }
     if connection.last_refused_name.as_deref() != Some(intent.input.name.as_str()) {
         let mut connection = connection.clone().into_active_model();
@@ -2287,7 +2301,14 @@ async fn continue_named_join(
         write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
         return Ok(JoinAttempt::NameTaken);
     }
-    hand_off(write, caller, intent, Some(named.id), "second_sign_in").await
+    Box::pin(hand_off(
+        write,
+        caller,
+        intent,
+        Some(named.id),
+        "second_sign_in",
+    ))
+    .await
 }
 
 async fn hand_off_second_agent(
@@ -2385,7 +2406,7 @@ async fn attach_and_admit(
         _ => None,
     };
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
-    let admission = admit_named_agent(
+    let admission = Box::pin(admit_named_agent(
         write,
         &library_caller,
         AgentAdmissionInput {
@@ -2395,18 +2416,18 @@ async fn attach_and_admit(
             held,
             now,
         },
-    )
+    ))
     .await?;
     if first {
         super::agent_notices::new_connection(write, caller, &named, now).await?;
     }
-    let join = admitted_join(
+    let join = Box::pin(admitted_join(
         write.transaction(),
         &web_base,
         &caller.tenant_id,
         &named,
         admission,
-    )
+    ))
     .await?;
     Ok(JoinAttempt::Answer(Box::new(join)))
 }

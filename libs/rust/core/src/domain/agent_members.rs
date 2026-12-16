@@ -342,7 +342,8 @@ pub async fn admit_named_agent(
         }
         return Ok(answer);
     }
-    admit_membership(write, caller, (space, role, existing), input, locked_hold).await
+    let admitted = admit_membership(write, caller, (space, role, existing), input, locked_hold);
+    Box::pin(admitted).await
 }
 
 async fn lock_held_request(
@@ -1364,18 +1365,14 @@ async fn admit_membership(
             .delete_by_agent(agent)
             .await?;
     }
-    if let Some(lead_waiter) = lead_waiter {
-        open_join_request(write.transaction(), caller, &member, lead_waiter, input.now).await?;
-    }
-    if let Some((held, host_waiter, existing_r)) = held_join {
-        attach_or_open_host_request(
-            write,
-            caller,
-            (&identity, agent, member.id, input.now),
-            (held, host_waiter, existing_r),
-        )
-        .await?;
-    }
+    open_pending_join_requests(
+        write,
+        caller,
+        (&identity, agent, &member, input.now),
+        lead_waiter,
+        held_join,
+    )
+    .await?;
     write.record_agent(
         (Some(crate::MEMBER_JOINED), Some(state)),
         &caller.tenant_id,
@@ -1383,6 +1380,35 @@ async fn admit_membership(
         identity,
     );
     admission_for_member(write.transaction(), &member).await
+}
+
+async fn open_pending_join_requests(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (identity, agent, member, now): (&AgentIdentity, Uuid, &member::Model, i64),
+    lead_waiter: Option<Uuid>,
+    held_join: Option<(HeldJoin, Uuid, Option<space_person_request::Model>)>,
+) -> Result<(), AgentMembershipError> {
+    if let Some(lead_waiter) = lead_waiter {
+        Box::pin(open_join_request(
+            write.transaction(),
+            caller,
+            member,
+            lead_waiter,
+            now,
+        ))
+        .await?;
+    }
+    if let Some((held, host_waiter, existing_r)) = held_join {
+        Box::pin(attach_or_open_host_request(
+            write,
+            caller,
+            (identity, agent, member.id, now),
+            (held, host_waiter, existing_r),
+        ))
+        .await?;
+    }
+    Ok(())
 }
 
 async fn attach_or_open_host_request(

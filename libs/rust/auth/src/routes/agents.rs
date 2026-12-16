@@ -778,7 +778,7 @@ pub(crate) async fn join(
         })
         .transpose()
         .map_err(named_problem)?;
-    let answer = named_agents::join_space(&state, agent, input, keyed)
+    let answer = Box::pin(named_agents::join_space(&state, agent, input, keyed))
         .await
         .map_err(named_problem)?;
     let status = if answer.outcome == "waiting" {
@@ -823,8 +823,8 @@ pub(crate) async fn approve(
     )
     .await;
     match pending {
-        Ok(pending) => ok_pending(&state, &caller, pending, (input, key)).await,
-        Err(error) => ok_recorded(&state, &caller, (&path, &input), (key, error)).await,
+        Ok(pending) => Box::pin(ok_pending(&state, &caller, pending, (input, key))).await,
+        Err(error) => Box::pin(ok_recorded(&state, &caller, (&path, &input), (key, error))).await,
     }
 }
 
@@ -1344,7 +1344,7 @@ async fn ok_pending(
             })),
         ));
     }
-    commit_ok_pending(state, caller, pending, (input, key)).await
+    Box::pin(commit_ok_pending(state, caller, pending, (input, key))).await
 }
 
 async fn commit_ok_pending(
@@ -1371,11 +1371,16 @@ async fn commit_ok_pending(
         target: CallTarget::Object(lorebay_core::TargetKind::Request, &pending.request),
     };
     let admission = match write_once(&state.library, call, async |write| {
-        let admission = lorebay_core::decide_agent_join_in(write, &library, &pending.request, true)
-            .await
-            .map_err(|error| {
-                map_join_decision_error(error, &pending.agent.name, input.space.is_some())
-            })?;
+        let admission = Box::pin(lorebay_core::decide_agent_join_in(
+            write,
+            &library,
+            &pending.request,
+            true,
+        ))
+        .await
+        .map_err(|error| {
+            map_join_decision_error(error, &pending.agent.name, input.space.is_some())
+        })?;
         let outcome = RecordedOutcome {
             status: 200_u16,
             result_ids: vec![
@@ -1389,22 +1394,7 @@ async fn commit_ok_pending(
     .await?
     {
         Written::First(admission) => admission,
-        Written::Repeated(outcome) => {
-            authorize_decision_replay(
-                state,
-                &library,
-                WriteOperation::OkAgent,
-                outcome.result_ids[2],
-            )
-            .await?;
-            read_join_admission(
-                state,
-                &library.tenant_id,
-                &outcome.result_ids[0].to_string(),
-                &outcome.result_ids[1].to_string(),
-            )
-            .await?
-        }
+        Written::Repeated(outcome) => replay_ok_outcome(state, &library, &outcome).await?,
     };
     Ok((
         StatusCode::OK,
@@ -1485,21 +1475,29 @@ async fn ok_replay(
     let Some(outcome) = find_outcome(state.database.connection(), &keyed).await? else {
         return Ok(None);
     };
+    let admission = replay_ok_outcome(state, &library, &outcome).await?;
+    Ok(Some(admission))
+}
+
+async fn replay_ok_outcome(
+    state: &AuthState,
+    library: &lorebay_core::Caller,
+    outcome: &RecordedOutcome,
+) -> Result<lorebay_core::AgentAdmission, AuthProblem> {
     authorize_decision_replay(
         state,
-        &library,
+        library,
         WriteOperation::OkAgent,
         outcome.result_ids[2],
     )
     .await?;
-    let admission = read_join_admission(
+    read_join_admission(
         state,
         &library.tenant_id,
         &outcome.result_ids[0].to_string(),
         &outcome.result_ids[1].to_string(),
     )
-    .await?;
-    Ok(Some(admission))
+    .await
 }
 
 async fn decline_pending(
