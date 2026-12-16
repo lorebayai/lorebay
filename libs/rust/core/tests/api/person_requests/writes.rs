@@ -7,9 +7,9 @@ use lorebay_core::{
     SpaceAccessError, SpaceMemberError, SpaceRole, SubmittedPersonRequest, TenantKind,
     WriteOperation, add_person, add_space_member, approve_person_request, change_person,
     change_person_grants, change_space_member_role, create_knowledge_entry, create_space_as_owner,
-    person_by_id, read_events, read_person_request, read_role, reject_person_request,
-    remove_person, remove_person_as, remove_space_member, revise_person_request,
-    submit_person_request, submit_person_requests, withdraw_person_request,
+    list_knowledge_versions, person_by_id, read_events, read_person_request, read_role,
+    reject_person_request, remove_person, remove_person_as, remove_space_member,
+    revise_person_request, submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use sea_orm::TransactionTrait;
 use std::collections::BTreeSet;
@@ -288,6 +288,19 @@ async fn assert_proposed_visibility(
             .await
             .unwrap_err()
             .code(),
+        "knowledge.not_found"
+    );
+    assert_eq!(
+        list_knowledge_versions(
+            &fixture.state,
+            &fixture.agent,
+            SPACE,
+            lookup.clone(),
+            PageOptions::new(None, Some("invalid".into()))?
+        )
+        .await
+        .unwrap_err()
+        .code(),
         "knowledge.not_found"
     );
     Ok(())

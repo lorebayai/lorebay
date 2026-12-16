@@ -1,6 +1,7 @@
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
+use crate::person_requests::helpers as request_helpers;
 use crate::tasks::helpers as task_helpers;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -241,6 +242,16 @@ async fn list_knowledge_versions_succeeds_when_caller_is_viewer() {
     space_member(&server, &owner, Method::POST, "viewer").await;
     let bob = login(&server, "bob").await;
     let first = seed(&server, &owner, "Guide").await;
+    let agent = authorize_for(&server, &bob, "Reader").await;
+    assert_eq!(
+        list(
+            &server,
+            &agent,
+            &resource(&by_key(&knowledge_key(1)), "history")
+        )
+        .await,
+        json!([version_metadata(&first)])
+    );
     let deleted = delete(&server, &owner, &by_key(&knowledge_key(1))).await;
     assert_eq!(first["state"], "in_force");
     assert_eq!(deleted["state"], "in_force");
@@ -259,7 +270,6 @@ async fn list_knowledge_versions_succeeds_when_caller_is_viewer() {
         first
     );
     create_space(&server, &owner, "Private").await;
-    let agent = authorize_for(&server, &bob, "Reader").await;
     for caller in [&bob, &agent] {
         assert_history_target_error(
             &server,
@@ -277,18 +287,97 @@ async fn list_knowledge_versions_succeeds_when_caller_is_viewer() {
 }
 
 #[tokio::test]
-async fn list_knowledge_versions_fails_when_caller_is_agent() {
+async fn list_knowledge_versions_allows_agent_but_keeps_past_versions_person_only() {
     let (server, owner) = setup().await;
     let first = seed(&server, &owner, "Guide").await;
     let agent = authorize_for(&server, &owner, "Reader").await;
+    let sibling = authorize_for(&server, &owner, "Sibling").await;
     let target = by_key(&knowledge_key(1));
+    let second = change(&server, &owner, &target, json!({"summary":"Updated"})).await;
+    let history = resource(&target, "history");
+    let expected = vec![version_metadata(&second), version_metadata(&first)];
+    assert_eq!(walk(&server, &agent, &history, "1", 2).await, expected);
+    let page = list_page(&server, &agent, &history, &[("limit", "1")]).await;
+    for caller in [&owner, &sibling] {
+        assert_problem(
+            list_response(
+                &history,
+                &server,
+                caller,
+                &[("cursor", page["next_cursor"].as_str().unwrap())],
+            )
+            .await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
+    let directory = server.stop().await;
+    let server = Server::restart(directory).await;
+    assert_eq!(read(&server, &agent, &target).await, second);
+    assert_eq!(walk(&server, &agent, &history, "1", 2).await, expected);
+    assert_request_history_audiences(&server, &owner, &agent).await;
+    assert_agent_history_refusals(&server, &owner, &agent, &target).await;
+    server.stop().await;
+}
+
+async fn assert_request_history_audiences(server: &Server, person: &Value, agent: &Value) {
+    let response = request(
+        server,
+        agent,
+        Method::POST,
+        &format!("{}/propose", knowledge_path()),
+        json!({"proposals": [
+            request_helpers::creation("From request"), request_helpers::creation("Still waiting")
+        ]}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let submitted = response.json::<Value>().await.unwrap();
+    let parent = &submitted["requests"][0];
+    let key = parent["key"].as_str().unwrap();
+    request_helpers::approve(server, person, key).await;
+    assert_eq!(
+        request_helpers::read(server, person, key).await["status"],
+        "pending"
+    );
+    let path = resource(
+        &by_key(parent["proposals"][0]["target"]["key"].as_str().unwrap()),
+        "history",
+    );
+    let client = server.register_client("Shared reader").await;
+    let bot = api_helpers::authorize_for_client_with(
+        server,
+        &client,
+        person,
+        api_helpers::REDIRECT_URI,
+        Some(true),
+    )
+    .await;
+    for (caller, expected) in [
+        (person, json!(key)),
+        (agent, json!(key)),
+        (&bot.tokens, Value::Null),
+    ] {
+        let history = list(server, caller, &path).await;
+        assert_eq!(history.as_array().unwrap().len(), 1);
+        assert_eq!(history[0]["request_key"], expected);
+    }
+}
+
+async fn assert_agent_history_refusals(
+    server: &Server,
+    owner: &Value,
+    agent: &Value,
+    target: &str,
+) {
     for path in [
-        resource(&target, "history"),
         format!("{target}?r=1"),
+        format!("{}?r=1", by_key("K-999")),
         resource(&knowledge_path(), "rules"),
     ] {
         assert_problem(
-            request(&server, &agent, Method::GET, &path, Value::Null).await,
+            request(server, agent, Method::GET, &path, Value::Null).await,
             StatusCode::FORBIDDEN,
             "caller.person_only",
         )
@@ -296,35 +385,37 @@ async fn list_knowledge_versions_fails_when_caller_is_agent() {
     }
     assert_problem(
         request(
-            &server,
-            &agent,
+            server,
+            agent,
             Method::POST,
-            &resource(&target, "restore"),
-            json!({"from":1,"version":1}),
+            &resource(target, "restore"),
+            json!({"from":1,"version":2}),
         )
         .await,
         StatusCode::FORBIDDEN,
         "caller.person_only",
     )
     .await;
-    assert_eq!(
-        read(&server, &agent, &by_key(&knowledge_key(1))).await,
-        first
-    );
-    delete(&server, &owner, &by_key(&knowledge_key(1))).await;
-    assert_problem(
-        request(
-            &server,
-            &agent,
-            Method::GET,
-            &format!("{}?r=1", by_key(&knowledge_key(1))),
-            Value::Null,
+    delete(server, owner, target).await;
+    for (path, status, code) in [
+        (
+            resource(target, "history"),
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        ),
+        (
+            format!("{target}?r=1"),
+            StatusCode::FORBIDDEN,
+            "caller.person_only",
+        ),
+    ] {
+        assert_problem(
+            request(server, agent, Method::GET, &path, Value::Null).await,
+            status,
+            code,
         )
-        .await,
-        StatusCode::FORBIDDEN,
-        "caller.person_only",
-    )
-    .await;
+        .await;
+    }
 }
 
 #[tokio::test]

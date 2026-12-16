@@ -8,10 +8,10 @@ use crate::domain::stored::wire_time;
 use crate::entity::space_knowledge;
 use crate::operation::OperationAccess;
 use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, KnowledgeVersionRow};
-use crate::{CallTarget, Caller, LibraryState, OperationHandle};
+use crate::{CallTarget, Caller, CallerError, LibraryState, OperationHandle, RequestAudience};
 
 use super::key::{KeyKind, format_key};
-use super::knowledge::named_entry;
+use super::knowledge::{entry_visible_to, named_entry};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::space_access::{READ_ROLES, check_space};
@@ -30,6 +30,7 @@ pub struct KnowledgeVersion {
     pub request_key: Option<String>,
 }
 
+/// Agents list versions only for live, decided entries.
 pub async fn list_knowledge_versions(
     state: &LibraryState,
     caller: &Caller,
@@ -44,7 +45,9 @@ pub async fn list_knowledge_versions(
             "get_knowledge_history",
             CallTarget::Space(space),
             async |handle| {
-                let entry = history_entry(handle, caller, space, &target).await?;
+                let space = history_space(handle, caller, space).await?;
+                let audience = history_audience(state, handle, caller).await?;
+                let entry = history_entry(handle, caller, &space, &target).await?;
                 let binding = cursor_binding(
                     format!("knowledge-versions:{}", sha256_hex(&entry.id.to_string())),
                     1,
@@ -71,7 +74,7 @@ pub async fn list_knowledge_versions(
                 Ok(Page {
                     items: rows
                         .into_iter()
-                        .map(|row| named_version(row, &names))
+                        .map(|row| named_version(row, &names, audience))
                         .collect::<Result<_, _>>()?,
                     next_cursor,
                 })
@@ -80,6 +83,7 @@ pub async fn list_knowledge_versions(
         .await
 }
 
+/// Past-version content is available only to people with read access to the space.
 pub async fn read_knowledge_version(
     state: &LibraryState,
     caller: &Caller,
@@ -93,7 +97,9 @@ pub async fn read_knowledge_version(
             "get_knowledge_history",
             CallTarget::Space(space),
             async |handle| {
-                let entry = history_entry(handle, caller, space, &target).await?;
+                let space = history_space(handle, caller, space).await?;
+                caller.person()?;
+                let entry = history_entry(handle, caller, &space, &target).await?;
                 let version = KnowledgeVersionRepository::builder()
                     .connection(handle.transaction())
                     .build()
@@ -106,6 +112,23 @@ pub async fn read_knowledge_version(
         .await
 }
 
+async fn history_audience(
+    state: &LibraryState,
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+) -> Result<RequestAudience, KnowledgeError> {
+    if !caller.is_agent() {
+        return Ok(RequestAudience::Direct);
+    }
+    state
+        .request_audience(handle.transaction(), caller)
+        .await
+        .map_err(|error| match error.downcast::<CallerError>() {
+            Ok(error) => error.into(),
+            Err(error) => error.into(),
+        })
+}
+
 async fn history_space(
     handle: OperationHandle<'_>,
     caller: &Caller,
@@ -113,7 +136,6 @@ async fn history_space(
 ) -> Result<String, KnowledgeError> {
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
-    caller.person()?;
     Ok(space.space.id.to_string())
 }
 
@@ -123,13 +145,12 @@ async fn history_entry(
     space: &str,
     target: &KnowledgeTarget,
 ) -> Result<space_knowledge::Model, KnowledgeError> {
-    let space = history_space(handle, caller, space).await?;
     KnowledgeRepository::builder()
         .connection(handle.transaction())
         .build()
-        .target(&space, target, false)
+        .target(space, target, false)
         .await?
-        .filter(|entry| entry.latest_version.is_some() || entry.deleted_at.is_none())
+        .filter(|entry| entry_visible_to(entry, caller))
         .ok_or(KnowledgeError::NotFound)
 }
 
@@ -164,6 +185,7 @@ fn cursor_number(
 fn named_version(
     row: KnowledgeVersionRow,
     names: &HashMap<String, String>,
+    audience: RequestAudience,
 ) -> Result<KnowledgeVersion, KnowledgeError> {
     Ok(KnowledgeVersion {
         rule: row.rule,
@@ -173,6 +195,7 @@ fn named_version(
         applied_at: wire_time(row.created_at),
         request_key: row
             .person_request_number
+            .filter(|_| audience == RequestAudience::Direct)
             .map(|number| format_key(KeyKind::Request, number)),
     })
 }

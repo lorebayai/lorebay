@@ -312,6 +312,7 @@ pub async fn list_person_requests(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RequestProjectionMode {
+    AgentSummary,
     Full,
     Summary,
 }
@@ -358,7 +359,7 @@ pub(super) async fn project_requests_at(
     );
     let names = people_names(handle.transaction(), &caller.tenant_id, &people).await?;
     let (spaces, roles, tasks) = projection_context(handle, caller, rows).await?;
-    let agent_counts = request_agent_counts(handle, caller, rows, now).await?;
+    let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
     let agents = agent_names(
         handle.transaction(),
         &rows.iter().map(|row| row.space_id).collect::<Vec<_>>(),
@@ -608,7 +609,7 @@ impl RequestProjection<'_> {
         &self,
         row: &space_person_request::Model,
     ) -> Result<Option<RequestHold>, PersonRequestError> {
-        if self.caller.is_agent() {
+        if self.caller.is_agent() || self.mode == RequestProjectionMode::AgentSummary {
             return Ok(None);
         }
         let Some(hold) = self.holds.iter().find(|hold| {
@@ -859,9 +860,10 @@ async fn request_agent_counts(
     handle: OperationHandle<'_>,
     caller: &Caller,
     rows: &[space_person_request::Model],
-    now: DateTime<Utc>,
+    (mode, now): (RequestProjectionMode, DateTime<Utc>),
 ) -> Result<HashMap<(Uuid, Uuid), i64>, PersonRequestError> {
-    let needed = !caller.is_agent()
+    let needed = mode != RequestProjectionMode::AgentSummary
+        && !caller.is_agent()
         && rows.iter().any(|row| {
             row.status == "pending"
                 && row.requester_agent_id.is_some()

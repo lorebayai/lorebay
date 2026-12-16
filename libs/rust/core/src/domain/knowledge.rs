@@ -751,6 +751,14 @@ async fn changed_content(
     Ok(content)
 }
 
+pub(super) fn entry_visible_to(entry: &entry::Model, caller: &Caller) -> bool {
+    if caller.is_agent() {
+        entry.deleted_at.is_none() && entry.latest_version.is_some()
+    } else {
+        entry.latest_version.is_some() || entry.deleted_at.is_none()
+    }
+}
+
 async fn visible_entry<C: sea_orm::ConnectionTrait>(
     repository: &KnowledgeRepository<'_, C>,
     space_id: &str,
@@ -760,13 +768,7 @@ async fn visible_entry<C: sea_orm::ConnectionTrait>(
     Ok(repository
         .target(space_id, target, false)
         .await?
-        .filter(|entry| {
-            if caller.is_agent() {
-                entry.deleted_at.is_none() && entry.latest_version.is_some()
-            } else {
-                entry.latest_version.is_some() || entry.deleted_at.is_none()
-            }
-        })
+        .filter(|entry| entry_visible_to(entry, caller))
         .map(|entry| entry.id))
 }
 

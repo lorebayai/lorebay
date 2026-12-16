@@ -10,7 +10,8 @@ use lorebay_core::{
     PersonRequestError, PersonRequestFilters, PersonRequestRevision, PersonRequestSource,
     SubmittedPersonRequest, TargetKind, TaskTarget, VersionedKnowledgeTarget,
     WaitingRequestFilters, WriteOperation, approve_person_request, change_knowledge_entry,
-    count_waiting_requests, create_knowledge_entry, create_space_as_owner, list_person_requests,
+    count_waiting_requests, create_knowledge_entry, create_space_as_owner,
+    list_agent_waiting_requests, list_knowledge_versions, list_person_requests,
     list_waiting_requests, read_knowledge_entry, read_person_request,
     read_person_request_by_proposal_id, read_person_request_in_namespace, revise_person_request,
     submit_person_request,
@@ -365,6 +366,9 @@ async fn approve_person_request_keeps_real_changed_refs_for_repeated_deletion_sq
     reason = "scenario revises a pending deletion after another request already deleted its entry"
 )]
 async fn repeated_deletion(fixture: &Fixture) {
+    assert_history_read(fixture, &fixture.state, 1, Ok(()))
+        .await
+        .unwrap();
     let task = fixture
         .task("Resume without another Knowledge version")
         .await;
@@ -399,6 +403,9 @@ async fn repeated_deletion(fixture: &Fixture) {
     let records = Records::default();
     let state = fixture.recording_state(&records);
     decide(&state, &fixture.person, &first, 1).await.unwrap();
+    assert_history_read(fixture, &state, 2, Err("knowledge.not_found"))
+        .await
+        .unwrap();
     let revised = refresh_deletion(&state, &fixture.agent, &second)
         .await
         .unwrap();
@@ -539,6 +546,14 @@ async fn assert_waiting_counts(fixture: &Fixture) -> Result<(), PersonRequestErr
         .ok_or_else(|| anyhow::anyhow!("Missing waiting head"))?;
     assert_eq!(head.total, counts.values().sum::<u64>());
     assert!(head.total > 0);
+    let agent = list_agent_waiting_requests(
+        &fixture.state,
+        &fixture.agent,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters::default(),
+    )
+    .await?;
+    assert_eq!(agent.items.len(), waiting.items.len());
     let also_decide = list_waiting_requests(
         &fixture.state,
         &fixture.person,
@@ -575,16 +590,86 @@ async fn assert_waiting_counts(fixture: &Fixture) -> Result<(), PersonRequestErr
     Ok(())
 }
 
+async fn assert_history_read(
+    fixture: &Fixture,
+    state: &LibraryState,
+    version: i64,
+    agent: Result<(), &str>,
+) -> anyhow::Result<()> {
+    for (caller, expected) in [
+        (&fixture.person, Ok(Some(version))),
+        (&fixture.agent, agent.map(|()| Some(version))),
+    ] {
+        assert_eq!(
+            list_knowledge_versions(
+                state,
+                caller,
+                SPACE,
+                target()?,
+                PageOptions::new(None, None)?
+            )
+            .await
+            .map(|page| page.items.first().map(|version| version.version))
+            .map_err(|error| error.code()),
+            expected
+        );
+    }
+    let history = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_knowledge_history",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    assert!(
+        matches!(list_knowledge_versions(&history, &fixture.agent, SPACE, target()?,
+        PageOptions::new(None, None)?).await, Err(KnowledgeError::Caller(error)) if error.code() == "test.read_refused")
+    );
+    Ok(())
+}
+
+async fn assert_agent_waiting_policy(fixture: &Fixture, space: &str) -> anyhow::Result<()> {
+    for space_id in [Some(space.to_owned()), None] {
+        let state = fixture.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "list_requests",
+                space_id: space_id.clone(),
+            })),
+            ..Gates::default()
+        });
+        let page = list_agent_waiting_requests(
+            &state,
+            &fixture.agent,
+            PageOptions::new(None, None)?,
+            WaitingRequestFilters {
+                space: Some(SPACE.into()),
+                ..Default::default()
+            },
+        )
+        .await;
+        if space_id.is_some() {
+            let page = page?;
+            assert!(page.items.is_empty() && page.elsewhere > 0);
+        } else {
+            assert!(
+                matches!(page, Err(PersonRequestError::Caller(error)) if error.code() == "test.read_refused")
+            );
+        }
+    }
+    Ok(())
+}
+
 async fn assert_read_policy(fixture: &Fixture, request: &str) -> anyhow::Result<()> {
     let (request, space) =
         read_person_request_by_proposal_id(&fixture.state, &fixture.person, request).await?;
     let state = fixture.state_with(Gates {
         caller_policy: Some(Arc::new(RefuseRead {
             operation: "get_request",
-            space_id: Some(space.id),
+            space_id: Some(space.id.clone()),
         })),
         ..Gates::default()
     });
+    assert_agent_waiting_policy(fixture, &space.id).await?;
     let caller = &fixture.person;
     let key = &request.details.key;
     let id = &request.details.id;

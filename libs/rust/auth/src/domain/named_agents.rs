@@ -794,15 +794,28 @@ async fn locked_live_agent(
     caller: &AgentCaller,
     agent_id: &str,
 ) -> Result<agent::Model, NamedAgentError> {
-    let tenant = require_stored_id(&caller.tenant_id)?;
-    let connection = require_stored_id(&caller.agent_sign_in_id)?;
+    live_agent_in_connection(
+        transaction,
+        require_stored_id(&caller.tenant_id)?,
+        require_stored_id(&caller.agent_sign_in_id)?,
+        require_stored_id(agent_id).map_err(|_| NamedAgentError::NotFound)?,
+    )
+    .await
+}
+
+pub(super) async fn live_agent_in_connection(
+    transaction: &DatabaseTransaction,
+    tenant: Uuid,
+    connection: Uuid,
+    agent_id: Uuid,
+) -> Result<agent::Model, NamedAgentError> {
     let link = AgentSignInAgentRepository::builder()
         .connection(transaction)
         .build()
         .history_in_connection(tenant, connection)
         .await?
         .into_iter()
-        .find(|link| link.agent_id.to_string() == agent_id)
+        .find(|link| link.agent_id == agent_id)
         .ok_or(NamedAgentError::NotFound)?;
     let agent = AgentRepository::builder()
         .connection(transaction)

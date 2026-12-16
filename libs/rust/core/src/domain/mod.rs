@@ -9,6 +9,7 @@ pub use agent_members::*;
 pub use agent_prompts::*;
 pub use agent_space_access::*;
 pub use agent_waiting::*;
+pub use agent_waiting_list::*;
 pub use audit::*;
 pub use id::{decode_task_id, encode_task_id};
 pub use join_prompt_connect::JOIN_PROMPT_TOOLS;
@@ -221,6 +222,7 @@ mod agent_departure;
 pub(crate) mod agent_departure_notice;
 pub(crate) mod agent_space_access;
 mod agent_waiting;
+mod agent_waiting_list;
 
 mod agent_names;
 

@@ -7,8 +7,9 @@ use lorebay_core::{
     PersonRequestTarget, Position, RequestAnswer, RequestApproval, RequestDecline,
     SettleHeldDecisionsJob, SpaceRole, TaskChanges, WaitingRequestFilters, answer_request,
     approve_request, ask_approval, ask_question, change_space_member_role, change_task,
-    decline_request, list_person_requests, list_waiting_requests, read_events, read_person_request,
-    record_pickup_if_needed, record_request_pickup, withdraw_person_request,
+    decline_request, list_agent_waiting_requests, list_person_requests, list_waiting_requests,
+    read_agent_waiting, read_events, read_person_request, record_pickup_if_needed,
+    record_request_pickup, withdraw_person_request,
 };
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, RunningJobs,
@@ -507,6 +508,15 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
     let held = answer(fixture, &holder, id, json!({"option":option,"hold":true})).await?;
     assert_eq!(held.request.details.status, PersonRequestStatus::Pending);
     assert_eq!(held.request.details.hold.as_ref().unwrap().state, "held");
+    let waiting = list_agent_waiting_requests(
+        &fixture.state,
+        &fixture.agent,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters::default(),
+    )
+    .await?;
+    assert_eq!(waiting.items.len(), 1);
+    assert!(waiting.items[0].request.as_ref().unwrap().hold.is_none());
     assert!(
         read_person_request(&fixture.state, &fixture.agent, SPACE, id)
             .await?
@@ -663,6 +673,21 @@ async fn expired_waiting_band(
     .await?;
     assert!(waiting.items.iter().all(|request| &request.id != id));
     assert_eq!(waiting.head.unwrap().total, 0);
+    let agent = list_agent_waiting_requests(
+        &fixture.state,
+        &fixture.agent,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters::default(),
+    )
+    .await?;
+    assert!(agent.items.is_empty());
+    assert_eq!(agent.elsewhere, 0);
+    assert!(
+        read_agent_waiting(&fixture.state, &fixture.agent, false)
+            .await?
+            .items
+            .is_empty()
+    );
     let resolution = read.details.resolution.as_ref().unwrap();
     let resolved = waiting.resolved.unwrap();
     assert_eq!(
