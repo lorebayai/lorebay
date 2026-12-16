@@ -30,7 +30,7 @@ export interface SlotWidget {
   readonly kind: string;
 }
 
-/** A product's own request in the Inbox's pane. */
+/** A product's own request, in the Inbox's pane or on the step-up page. */
 export interface SlotRequest {
   readonly id: string;
   readonly key: string;
@@ -79,6 +79,7 @@ export interface Slots {
   readonly homeUpkeep?: (ctx: HostContext) => ReactNode;
   /** `null` draws the widget's one-line "can't show" form. */
   readonly hostWidget?: (ctx: HostContext, widget: SlotWidget) => ReactNode;
+  /** The foot of a product's own request's decision block, in the Inbox's pane and on the step-up page. */
   readonly inboxPaneDetails?: (
     ctx: HostContext,
     request: SlotRequest,

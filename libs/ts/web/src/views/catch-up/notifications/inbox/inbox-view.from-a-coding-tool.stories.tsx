@@ -1,8 +1,9 @@
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, within } from "storybook/test";
-import { useContext, useState } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { isReleased } from "../../../../capabilities";
 import type { RouteId } from "../../../../routes";
@@ -39,6 +40,8 @@ function OwnAgentStepUpStory({
   landed,
   webBase: suppliedBase,
   staleCreation,
+  inboxPaneDetails,
+  approveAccessibleName,
 }: {
   kind: OwnAgentCase;
   state: OwnAgentState;
@@ -46,6 +49,8 @@ function OwnAgentStepUpStory({
   landed?: Landing;
   webBase?: string;
   staleCreation?: boolean;
+  inboxPaneDetails?: ReactNode;
+  approveAccessibleName?: string;
 }) {
   const parentBase = useContext(FrameWebBase);
   const webBase = suppliedBase ?? parentBase;
@@ -88,7 +93,11 @@ function OwnAgentStepUpStory({
     <FrameWebBase.Provider value={webBase}>
       {inbox ? (
         <SampleRouteScope.Provider value={retainedScope}>
-          <OwnAgentInbox owner={owner} phone={phone} />
+          <OwnAgentInbox
+            owner={owner}
+            phone={phone}
+            inboxPaneDetails={inboxPaneDetails}
+          />
         </SampleRouteScope.Provider>
       ) : (
         <>
@@ -140,6 +149,8 @@ function OwnAgentStepUpStory({
               setReconnected(true);
             }}
             inboxHref={inboxHref}
+            inboxPaneDetails={inboxPaneDetails}
+            approveAccessibleName={approveAccessibleName}
             onDecide={(decision) => {
               if (
                 !canDecide ||
@@ -229,10 +240,16 @@ function story(
 export const Open: Story = {
   ...story("Share launch material"),
   name: "Share launch material",
+  args: {
+    kind: "one",
+    state: "waiting",
+    approveAccessibleName: "Share the Crew FAQ",
+  },
 };
 export const OpenPhone: Story = {
   ...story("Share launch material on a phone", true),
   name: "Share launch material on a phone",
+  args: { ...Open.args, phone: true },
 };
 export const Prepare: Story = {
   ...story("Create Launch notes", false, "waiting", "create"),
@@ -253,10 +270,18 @@ export const ThreePhone: Story = {
 export const Twelve: Story = {
   ...story("Twelve launch items", false, "waiting", "twelve"),
   name: "Twelve launch items",
+  args: {
+    kind: "twelve",
+    state: "waiting",
+    inboxPaneDetails: (
+      <SlotPlaceholder name="inboxPaneDetails" layout="block" />
+    ),
+  },
 };
 export const TwelvePhone: Story = {
   ...story("Twelve launch items on a phone", true, "waiting", "twelve"),
   name: "Twelve launch items on a phone",
+  args: { ...Twelve.args, phone: true },
 };
 export const Declined: Story = {
   ...story("Product requests", false, "declined", "three"),
