@@ -1,7 +1,9 @@
+use std::collections::HashSet;
+
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
     ActiveEnum, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, TryInsertResult,
 };
 use uuid::Uuid;
 
@@ -61,6 +63,25 @@ impl<'a, C: ConnectionTrait> DigestSettingRows<'a, C> {
         Ok(enabled)
     }
 
+    pub(crate) async fn existing_accounts(
+        &self,
+        accounts: &[Uuid],
+    ) -> Result<HashSet<Uuid>, DbErr> {
+        let mut existing = HashSet::new();
+        for batch in accounts.chunks(900) {
+            existing.extend(
+                Entity::find()
+                    .select_only()
+                    .column(Column::AccountId)
+                    .filter(Column::AccountId.is_in(batch.iter().copied()))
+                    .into_tuple::<Uuid>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(existing)
+    }
+
     pub(crate) async fn skip_quiet(&self, account_id: Uuid) -> Result<Option<bool>, DbErr> {
         Entity::find_by_id(account_id)
             .select_only()
@@ -111,11 +132,13 @@ impl<'a, C: ConnectionTrait> DigestSettingRows<'a, C> {
         Ok(())
     }
 
-    pub(crate) async fn insert_missing(&self, row: ActiveModel) -> Result<(), DbErr> {
-        Entity::insert(row)
-            .on_conflict_do_nothing()
-            .exec_without_returning(self.connection)
-            .await?;
-        Ok(())
+    pub(crate) async fn insert_missing(&self, row: ActiveModel) -> Result<bool, DbErr> {
+        Ok(matches!(
+            Entity::insert(row)
+                .on_conflict_do_nothing()
+                .exec_without_returning(self.connection)
+                .await?,
+            TryInsertResult::Inserted(1)
+        ))
     }
 }

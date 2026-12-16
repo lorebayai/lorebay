@@ -21,6 +21,8 @@ use crate::helpers::{
     wait_for_database_lock_waiters,
 };
 
+mod digest_defaults;
+
 #[tokio::test]
 async fn first_start_writes_server_setting_defaults() -> Result<()> {
     for roles in [
@@ -113,6 +115,7 @@ async fn restart_preserves_settings_and_repairs_missing_row() -> Result<()> {
     assert_ne!(repaired.id, saved.id);
     database.connection().clone().close().await?;
     fixture.close().await;
+    digest_defaults::verify_startup_defaults_backfill_and_purge().await?;
     Ok(())
 }
 

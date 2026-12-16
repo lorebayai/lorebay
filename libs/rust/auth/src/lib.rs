@@ -38,6 +38,7 @@ pub use me::{
     delete_current_session_route, delete_session_route, list_sessions_route, profile_routes,
 };
 pub use migration::*;
+pub use notification_reads::*;
 pub use oauth::{no_store_headers, oauth_routes};
 pub use oidc_verifier::OutsideTokens;
 pub use org_people::*;
@@ -73,6 +74,7 @@ mod inbound;
 mod jobs;
 mod me;
 mod migration;
+mod notification_reads;
 mod oauth;
 mod oidc_verifier;
 mod org_people;

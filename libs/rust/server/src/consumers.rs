@@ -1,12 +1,14 @@
 use std::sync::Arc;
 
 use lorebay_core::{ChangeConsumer, Entitlements};
+use lorebay_types::Clock;
 
 use crate::ServerConfig;
 
 pub(crate) fn oss_consumers(
     config: &ServerConfig,
     entitlements: &Arc<dyn Entitlements>,
+    clock: &Arc<dyn Clock>,
 ) -> Vec<Arc<dyn ChangeConsumer>> {
     let audit_kinds = [
         lorebay_core::event_kinds(),
@@ -20,6 +22,10 @@ pub(crate) fn oss_consumers(
         lorebay_core::consumers(&config.core),
         lorebay_live::consumers(&config.live),
         lorebay_notifications::consumers(&config.notifications),
+        vec![lorebay_notifications::digest_defaults_consumer(
+            clock.clone(),
+            config.timers.digest,
+        )],
         lorebay_audit::consumers(entitlements.clone(), audit_kinds),
     ]
     .concat()

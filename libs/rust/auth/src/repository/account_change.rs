@@ -37,6 +37,17 @@ impl<C: ConnectionTrait> AccountChangeRepository<'_, C> {
             .await
     }
 
+    pub async fn deleting_by_accounts(&self, account_ids: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::AccountId)
+            .filter(Column::AccountId.is_in(account_ids.iter().copied()))
+            .filter(Column::Kind.eq(AccountChangeKind::Deletion.to_value()))
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn lock_by_account(&self, account_id: Uuid) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::AccountId.eq(account_id))

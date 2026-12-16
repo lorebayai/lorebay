@@ -1,12 +1,22 @@
-use sea_orm::sea_query::{JoinType, LockType};
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::{Expr, ExprTrait, JoinType, LockType};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QuerySelect, RelationTrait, Set, Unchanged,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, FromQueryResult,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Set, Unchanged,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::account::{ActiveModel, Column, Entity, Model};
+use crate::entity::account_person;
+
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AccountEmailRow {
+    pub id: Uuid,
+    pub email: Option<String>,
+    pub email_verified_at: Option<DateTimeWithTimeZone>,
+}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -95,5 +105,78 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
     pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
         Entity::delete_by_id(id).exec(self.connection).await?;
         Ok(())
+    }
+
+    pub async fn ids_page(&self, after: Option<Uuid>, limit: u64) -> Result<Vec<Uuid>, DbErr> {
+        let mut query = Entity::find().select_only().column(Column::Id);
+        if let Some(after) = after {
+            query = query.filter(Column::Id.gt(after));
+        }
+        query
+            .order_by_asc(Column::Id)
+            .limit(limit)
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn lock_key_share_time_zones(
+        &self,
+        ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, String)>, DbErr> {
+        let mut query = Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::TimeZone])
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::KeyShare);
+        }
+        query
+            .into_tuple::<(Uuid, String)>()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn time_zones_by_ids(&self, ids: &[Uuid]) -> Result<Vec<(Uuid, String)>, DbErr> {
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::TimeZone])
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .into_tuple::<(Uuid, String)>()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn email_rows_by_ids(&self, ids: &[Uuid]) -> Result<Vec<AccountEmailRow>, DbErr> {
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::Email, Column::EmailVerifiedAt])
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .into_model::<AccountEmailRow>()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn personal_namespaces_by_ids(
+        &self,
+        ids: &[Uuid],
+    ) -> Result<Vec<(Uuid, Uuid, Uuid)>, DbErr> {
+        account_person::Entity::find()
+            .select_only()
+            .columns([
+                account_person::Column::AccountId,
+                account_person::Column::TenantId,
+                account_person::Column::PersonId,
+            ])
+            .join(JoinType::InnerJoin, account_person::Relation::Account.def())
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(
+                Expr::col((account_person::Entity, account_person::Column::TenantId))
+                    .equals((Entity, Column::NamespaceTenantId)),
+            )
+            .into_tuple::<(Uuid, Uuid, Uuid)>()
+            .all(self.connection)
+            .await
     }
 }

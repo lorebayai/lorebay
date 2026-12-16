@@ -5,7 +5,7 @@ use sea_orm::sea_query::{
 };
 use sea_orm::{
     ActiveEnum as _, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, DeriveIden,
-    EntityTrait, FromQueryResult, QueryFilter, QuerySelect,
+    EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -35,6 +35,21 @@ pub(crate) struct OrgMemberRow {
 pub(crate) struct OrgRoleRow {
     pub person_id: Uuid,
     pub role: Option<String>,
+}
+
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct PersonAccountRow {
+    pub person_id: Uuid,
+    pub account_id: Uuid,
+}
+
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TenantLinkRow {
+    pub account_id: Uuid,
+    pub tenant_id: Uuid,
+    pub person_id: Uuid,
 }
 
 impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
@@ -178,6 +193,37 @@ impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
             .exec(self.connection)
             .await?;
         Ok(())
+    }
+
+    pub async fn accounts_by_persons(
+        &self,
+        tenant_id: Uuid,
+        person_ids: &[Uuid],
+    ) -> Result<Vec<PersonAccountRow>, DbErr> {
+        Entity::find()
+            .select_only()
+            .columns([Column::PersonId, Column::AccountId])
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::PersonId.is_in(person_ids.iter().copied()))
+            .into_model::<PersonAccountRow>()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn links_by_accounts(
+        &self,
+        account_ids: &[Uuid],
+    ) -> Result<Vec<TenantLinkRow>, DbErr> {
+        Entity::find()
+            .select_only()
+            .columns([Column::AccountId, Column::TenantId, Column::PersonId])
+            .filter(Column::AccountId.is_in(account_ids.iter().copied()))
+            .order_by_asc(Column::AccountId)
+            .order_by_asc(Column::TenantId)
+            .order_by_asc(Column::PersonId)
+            .into_model::<TenantLinkRow>()
+            .all(self.connection)
+            .await
     }
 
     async fn lock_link(

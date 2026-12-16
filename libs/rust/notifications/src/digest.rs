@@ -26,8 +26,10 @@ use crate::repository::notification_delivery::DeliveryRows;
 use crate::zone::TIME_ZONE_UNAVAILABLE;
 use crate::{Category, Choice, RenderedText};
 
+pub use defaults::*;
 pub use job::*;
 
+mod defaults;
 mod job;
 
 /// The timer duration that schedules digests on the reader's civil calendar.

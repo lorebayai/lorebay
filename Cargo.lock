@@ -3298,6 +3298,7 @@ dependencies = [
  "http-body",
  "hyper-rustls",
  "hyper-util",
+ "jiff 1.1.1",
  "jsonwebtoken",
  "lorebay-audit",
  "lorebay-auth",

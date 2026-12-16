@@ -26,6 +26,7 @@ use uuid::Uuid;
 use super::delivery::{declaration, email_consumer};
 use super::helpers::{TestClock, TestDatabase, WAIT, append_positioned, until, with_database};
 use super::pipeline::{Directory, commit_part, fan_out};
+mod defaults;
 mod worker;
 
 #[tokio::test]
@@ -78,7 +79,8 @@ async fn time_zone_change_moves_the_next_digest() -> Result<()> {
         let new_slot = "2026-12-04T13:00:00Z".parse()?;
         clock.set(new_slot);
         run_digest(db, &directory, &clock, DEFAULT_DIGEST_TIMER, (account, 1)).await?;
-        assert_due(db, account, &[new_slot]).await
+        assert_due(db, account, &[new_slot]).await?;
+        defaults::verify_digest_defaults_and_backfill(db).await
     })
     .await
 }

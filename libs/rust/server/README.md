@@ -7,17 +7,17 @@ adds routes, MCP tools, jobs, consumers, a setup-link callback, notifications, p
 codes, purges, migrations and surfaces, then calls `run()` to bind the role listeners
 until SIGINT or SIGTERM. It drains connections and jobs for at most ten seconds before
 closing the database. It also holds `OrgDirectory`, its default, Core's release table
-and create migration. `build().await?` opens stores,
-migrates, loads identity and constructs library, auth and Web API states,
-returning the Public router without binding listeners. Both entry points insert absent
-`server_setting` defaults: unlimited quotas, everyone as creators and admins as
-ownerless takers; existing values and timestamps survive restarts. It adds
+and create migration. `build().await?` registers notification `purge_functions`
+before erasure journal replay, opens stores, migrates, loads identity and
+constructs library, auth and Web API states, returning the Public router
+without binding listeners. Both entry points insert absent `server_setting`
+defaults (unlimited quotas, everyone as creators and admins as ownerless takers,
+keeping existing values and timestamps), include `digest_defaults_consumer` and
+backfill missing Personal digest defaults before directory bootstrap. It adds
 health, readiness, discovery, OpenAPI and problem fallback routes. With
-`org.bootstrap` on, it creates or renames the org at start, with or without a users file. Org changes commit through Core's `finish_write` with their full records; an unchanged org
-forwards an empty batch. A `users_file` requires `users_file_accounts` (and no
-custom `account_store`) to provision and sync. `FileStreams` seal content;
-`jobs` uses configured leases and opened parts. `initialize` binds host adapters
-before serving. `mcp_server_name` sets the MCP name (default `Lorebay`).
+`org.bootstrap` on, `finish_write` creates or renames the org (empty batch when
+unchanged; `users_file` needs `users_file_accounts` without custom `account_store`).
+`FileStreams` seal content; `jobs` uses opened parts, `initialize` binds host adapters and `mcp_server_name` defaults to `Lorebay`.
 
 `run()` parses `serve` or `allowlist add|remove <address>`; `build()` does not.
 Hosts pass `.command(ServerCommand)`; `try_parse_from` returns clap errors.
