@@ -5,14 +5,14 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, ask_approval_request, ask_question_request,
+    SECOND_USERNAME, Server, ask_approval_request, ask_question_request, ask_request,
     assert_current_request_approval, assert_decision_receipt, assert_human_request_creation,
     assert_json_request_decline, assert_keyword_request_pages, assert_no_knowledge,
     assert_own_request_approval_refused, assert_pending_request_listing,
     assert_person_request_error, assert_person_request_fields, assert_person_request_pages,
-    assert_person_request_sources, assert_person_request_usage, assert_request_decision_failure,
-    assert_request_opened, assert_success, assert_usage, body, contributor,
-    create_contributor_request, create_entry, create_person_request, create_task,
+    assert_person_request_sources, assert_person_request_usage, assert_request_command_failure,
+    assert_request_decision_failure, assert_request_opened, assert_success, assert_usage, body,
+    contributor, create_contributor_request, create_entry, create_person_request, create_task,
     knowledge_context, knowledge_json, knowledge_key, output_args, parent_submission,
     person_request_json, propose_rollback, read_entry_version, request_key, request_proposal_id,
     show_entry, show_person_request, space_path, submit_agent_person_request, update_task,
@@ -957,4 +957,163 @@ async fn request_decide_decides_single_knowledge_proposal_by_key() {
     assert_json_request_decline(&server, &space).await;
     contributor(&server, &space).await;
     assert_own_request_approval_refused(&server, &space).await;
+}
+
+#[tokio::test]
+async fn request_answer_records_text_and_replays_receipt() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Release agent").await;
+    let question = ask_request(
+        &server,
+        &space,
+        &agent,
+        (
+            "ask",
+            json!({"question":"Which release?", "options":[{"label":"Stable"}]}),
+        ),
+    )
+    .await;
+    let key = question["key"].as_str().unwrap();
+    let arguments = ["request", "answer", key, "Next release", "--space", &space];
+    let output = server.run(&arguments).await;
+    assert_success(&output);
+    let shown = show_person_request(&server, &space, key).await;
+    assert_eq!(shown["status"], "resolved");
+    assert_eq!(shown["resolution"]["decision"], "answer_request");
+    assert_eq!(shown["resolution"]["outcome"], "Next release");
+    assert_decision_receipt(&output, &shown, "answered", ": Next release");
+    let repeated = server.run(&output_args("json", &arguments)).await;
+    assert_success(&repeated);
+    assert_eq!(done_body(&repeated), shown);
+    assert_decision_receipt(
+        &server.run(&arguments).await,
+        &shown,
+        "answered",
+        ": Next release",
+    );
+    assert_request_command_failure(
+        &server,
+        &["request", "answer", key, "Other", "--space", &space],
+        "request.already_decided",
+    )
+    .await;
+    assert_eq!(
+        show_person_request(&server, &space, key).await["resolution"],
+        shown["resolution"]
+    );
+}
+
+#[tokio::test]
+async fn request_answer_records_option_and_resumes_after_last_request() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Release agent").await;
+    let task = create_task(&server, &space, &agent, "Release").await;
+    let first = ask_request(&server, &space, &agent, ("ask", json!({"question":"Which release?", "task_id":task["task_id"], "wait":true,"options":[{"label":"Stable"}]}))).await;
+    let last = ask_request(
+        &server,
+        &space,
+        &agent,
+        (
+            "ask",
+            json!({"question":"When?", "task_id":task["task_id"], "wait":true}),
+        ),
+    )
+    .await;
+    let arguments = [
+        "request",
+        "answer",
+        first["id"].as_str().unwrap(),
+        "--option",
+        first["words"]["options"][0]["id"].as_str().unwrap(),
+        "--json",
+    ];
+    let output = server.run(&arguments).await;
+    assert_success(&output);
+    let shown = show_person_request(&server, &space, first["key"].as_str().unwrap()).await;
+    assert_eq!(shown["resolution"]["outcome"], "Stable");
+    assert_eq!(done_body(&output), shown);
+    assert_eq!(done_body(&server.run(&arguments).await), shown);
+    let read = [
+        "task",
+        "show",
+        task["key"].as_str().unwrap(),
+        "--space",
+        &space,
+        "--json",
+    ];
+    assert_eq!(body(&server.run(&read).await)["state"], "waiting");
+    assert_success(
+        &server
+            .run(&[
+                "request",
+                "answer",
+                last["key"].as_str().unwrap(),
+                "Tomorrow",
+                "--space",
+                &space,
+            ])
+            .await,
+    );
+    assert_eq!(body(&server.run(&read).await)["state"], "working");
+}
+
+#[tokio::test]
+async fn request_answer_refuses_wrong_kind() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Release agent").await;
+    let approval = ask_approval_request(&server, &space, &agent, None).await;
+    let proposal = create_person_request(&server, &space, "answer.md", "Draft", "Draft").await;
+    for (request, sentence) in [
+        (
+            &approval,
+            "Use approve_request or decline_request to decide an Approval.",
+        ),
+        (
+            &proposal,
+            "Use approve_knowledge or decline_knowledge to decide a Knowledge proposal.",
+        ),
+    ] {
+        let key = request["key"].as_str().unwrap();
+        let problem = assert_request_command_failure(
+            &server,
+            &["request", "answer", key, "Yes", "--space", &space],
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["detail"], sentence);
+        assert_eq!(
+            show_person_request(&server, &space, key).await["status"],
+            "pending"
+        );
+    }
+}
+
+#[tokio::test]
+async fn request_answer_refuses_ambiguous_input_and_wrong_person() {
+    let (server, space) = knowledge_context().await;
+    contributor(&server, &space).await;
+    let agent = server.agent("Release agent").await;
+    let question = ask_question_request(&server, &space, &agent).await;
+    let key = question["key"].as_str().unwrap();
+    for parts in [vec![], vec!["Yes", "--option", "option-id"]] {
+        let mut arguments = vec!["request", "answer", key, "--space", &space];
+        arguments.extend(parts);
+        assert_usage(&server.run(&output_args("json", &arguments)).await);
+    }
+    let output = server
+        .run_as(
+            SECOND_USERNAME,
+            &["request", "answer", key, "Yes", "--space", &space, "--json"],
+        )
+        .await;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stderr).unwrap()["code"],
+        "request.not_decider"
+    );
+    assert_eq!(
+        show_person_request(&server, &space, key).await["status"],
+        "pending"
+    );
 }

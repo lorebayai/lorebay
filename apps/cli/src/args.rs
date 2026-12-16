@@ -369,6 +369,18 @@ pub(crate) enum AddedRole {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum PersonRequestCommand {
+    /// Answer a Question by its key, ID or text reference.
+    #[command(group(ArgGroup::new("answer_input").required(true).args(["answer", "option"])))]
+    Answer {
+        #[arg(long, help = "Space containing the request")]
+        space: Option<String>,
+        #[arg(value_name = "REQUEST", help = "Request key, ID or text reference")]
+        person_request: String,
+        #[arg(help = "Written answer, including when the Question has options")]
+        answer: Option<String>,
+        #[arg(long, value_name = "ID", help = "ID of the chosen Question option")]
+        option: Option<String>,
+    },
     /// Approve an Approval or single Knowledge proposal request by its key or ID.
     Approve {
         #[arg(long, help = "Space containing the request")]

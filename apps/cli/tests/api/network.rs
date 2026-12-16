@@ -20,8 +20,8 @@ use url::{Url, form_urlencoded};
 
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
-    agents_path, api, ask_approval_request, assert_success, assert_usage, body, create,
-    create_person_request, create_task, knowledge_json, list_items, next_command, oauth,
+    agents_path, api, ask_approval_request, ask_request, assert_success, assert_usage, body,
+    create, create_person_request, create_task, knowledge_json, list_items, next_command, oauth,
     output_args, path_commands, person_request_json, promote_admin, run_list_hint,
     show_person_request, update_task,
 };
@@ -2164,6 +2164,17 @@ async fn assert_request_change_retries(proxy: &Proxy) {
         let approval = ask_approval_request(server, space, &agent, Some(&task)).await;
         assert_request_decision_retry(proxy, &approval, action).await;
     }
+    let question = ask_request(
+        server,
+        space,
+        &agent,
+        (
+            "ask",
+            json!({"question":"Which release?", "task_id":task["task_id"]}),
+        ),
+    )
+    .await;
+    assert_request_decision_retry(proxy, &question, "answer").await;
     let proposal =
         create_person_request(server, space, "retry-proposal.md", "Retry", "First").await;
     let key = proposal["key"].as_str().unwrap();
@@ -2183,7 +2194,10 @@ async fn assert_request_change_retries(proxy: &Proxy) {
 async fn assert_request_decision_retry(proxy: &Proxy, request: &Value, action: &str) {
     let space = "retry-team";
     let key = request["key"].as_str().unwrap();
-    let arguments = ["request", action, key, "--space", space, "--json"];
+    let mut arguments = vec!["request", action, key, "--space", space, "--json"];
+    if action == "answer" {
+        arguments.push("Stable release");
+    }
     let proposal = request["kind"] == "proposal";
     let target_id = if proposal {
         &request["proposals"][0]["id"]
@@ -2263,6 +2277,8 @@ async fn assert_request_retry_capture(
             serde_json::from_str::<Value>(captured["body"].as_str().unwrap()).unwrap(),
             if proposal {
                 json!({"revision":2})
+            } else if action == "answer" {
+                json!({"text":"Stable release","version":2})
             } else {
                 json!({"version":2})
             }
