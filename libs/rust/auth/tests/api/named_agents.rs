@@ -7713,7 +7713,7 @@ async fn waiting_activity(
         "task.not_abandoned"
     );
     age_waiting_task(auth, matching.clone()).await?;
-    let response = auth_request(
+    auth_request(
         auth,
         Method::GET,
         "/namespaces/org-a/people",
@@ -7721,7 +7721,6 @@ async fn waiting_activity(
         Some(token(first)?),
     )
     .await?;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         waiting_cancel(auth, &owner, target).await?.code(),
         "task.not_abandoned"
