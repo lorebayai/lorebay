@@ -8,6 +8,9 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- **Library:** MCP initialization instructions introduce Lorebay and its rules
+  on requests, decisions and writes. On protocol versions without a handshake,
+  each successful session-start tool result opens with the same introduction.
 - When departure cancels a parent, its Planned descendants are canceled too,
   including held plans being released by that departure. Their parent links and
   planner history remain, and their open requests are withdrawn with the
