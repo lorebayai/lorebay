@@ -16,14 +16,14 @@ use chrono::{DateTime, FixedOffset, Utc};
 use futures_util::future::{BoxFuture, ready};
 use jiff::tz::TimeZone;
 use lorebay_auth::{
-    AccountStore, AuthState, Config as AuthConfig, Identity, OrgTenant, TokenVerifier,
+    AccountStore, AuthState, Config as AuthConfig, Identity, OrgTenant, SignUpMode, TokenVerifier,
     TokenVerifierCapabilities, UsersFileAccountMap, UsersFileAccounts, Verified,
-    default_sign_up_policy, hash_password,
+    default_account_store, default_sign_up_policy, hash_password,
 };
 use lorebay_core::{
-    Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Event, EventLog, EventWake,
-    FactName, Hint, LibraryInterfaces, LibrarySettings, LibraryState, LiveMessage, NewSpace,
-    NewTenant, TenantDetails, TenantKind, WriteRecord, create_space, create_tenant,
+    AllowAll, Caller, CallerResolver, ChangeConsumer, DatabaseTransactions, Event, EventLog,
+    EventWake, FactName, Hint, LibraryInterfaces, LibrarySettings, LibraryState, LiveMessage,
+    NewSpace, NewTenant, TenantDetails, TenantKind, WriteRecord, create_space, create_tenant,
     keep_moment_facts, people_in_tenant, register_positions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
@@ -125,7 +125,7 @@ impl InboxHarness {
             accounts: Arc::default(),
             commits: Arc::default(),
         });
-        let library = inbox_library(host.clone(), policy)?;
+        let library = inbox_library(host.clone(), policy, Vec::new())?;
         let input = NewTenant {
             id: tenant.to_string(),
             details: TenantDetails::new("Team".into(), "team".to_owned().try_into()?)?,
@@ -524,6 +524,7 @@ async fn open(url: Secret<String>, leases: Arc<dyn JobLeases>) -> Result<TestDat
             commits: library_commits.clone(),
         }),
         Arc::new(lorebay_core::AllowAll),
+        Vec::new(),
     )?;
     Ok(TestDatabase {
         database,
@@ -567,6 +568,36 @@ impl FromRef<InboxApp> for NotificationsState {
     }
 }
 
+pub(super) async fn open_auth_state(
+    db: &TestDatabase,
+    path: &Path,
+    clock: Arc<dyn Clock>,
+    consumers: Vec<Arc<dyn ChangeConsumer>>,
+) -> Result<AuthState> {
+    let host = Arc::new(InboxHost {
+        tenant: Uuid::nil(),
+        database: db.database.clone(),
+        accounts: Arc::default(),
+        commits: Arc::default(),
+    });
+    let library = inbox_library(host, Arc::new(AllowAll), consumers)?;
+    let config = AuthConfig::builder()
+        .hash_key(Secret::from("0".repeat(64)))
+        .sign_up(SignUpMode::Open)
+        .build();
+    let store = default_account_store(&config);
+    let mut parts = auth_parts(
+        &db.database,
+        library,
+        (store, config, clock),
+        (OrgTenant::default(), path),
+    )
+    .await?;
+    let verifier = lorebay_auth::token_verifier(&parts)?;
+    parts.insert(verifier);
+    lorebay_auth::state(&parts)
+}
+
 async fn inbox_auth(
     library: LibraryState,
     verifier: Arc<InboxHost>,
@@ -574,18 +605,43 @@ async fn inbox_auth(
     tenant: Uuid,
     path: &Path,
 ) -> Result<AuthState> {
-    let mut parts = Parts::default();
     let config = AuthConfig::builder()
         .hash_key(Secret::from("0".repeat(64)))
         .build();
+    let org = OrgTenant::default();
+    org.set(tenant.to_string())?;
+    let mut parts = auth_parts(
+        &verifier.database,
+        library,
+        (
+            users as Arc<dyn AccountStore>,
+            config,
+            Arc::new(SystemClock),
+        ),
+        (org, path),
+    )
+    .await?;
+    let server = lorebay_auth::token_verifier(&parts)?;
+    parts.insert(Arc::new(InboxTokens {
+        host: verifier,
+        server,
+    }) as Arc<dyn TokenVerifier>);
+    lorebay_auth::state(&parts)
+}
+
+async fn auth_parts(
+    database: &Database,
+    library: LibraryState,
+    (store, config, clock): (Arc<dyn AccountStore>, AuthConfig, Arc<dyn Clock>),
+    (org, path): (OrgTenant, &Path),
+) -> Result<Parts> {
+    let mut parts = Parts::default();
     let bases = Bases::builder()
         .web("http://localhost:8080".parse::<Url>()?)
         .api("http://localhost:8080/api".parse::<Url>()?)
         .mcp("http://localhost:8080/mcp".parse::<Url>()?)
         .previews(None)
         .build();
-    let org = OrgTenant::default();
-    org.set(tenant.to_string())?;
     parts.insert(lorebay_auth::AgentSignInTimers {
         unused: Duration::from_secs(45 * 86_400),
         disconnect: Duration::from_secs(90 * 86_400),
@@ -594,8 +650,8 @@ async fn inbox_auth(
     parts.insert(config.clone());
     parts.insert(default_sign_up_policy(&config));
     parts.insert(org.clone());
-    parts.insert(verifier.database.clone());
-    parts.insert(verifier.database.connection().clone());
+    parts.insert(database.clone());
+    parts.insert(database.connection().clone());
     parts.insert(library);
     parts.insert(ErasureRegistry::new(
         [
@@ -605,28 +661,23 @@ async fn inbox_auth(
         .concat(),
         Vec::new(),
     )?);
-    parts.insert(
-        default_blob_store(&StorageConfig::builder().path(path.join("blobs")).build()).await?,
-    );
-    parts.insert(Arc::new(SystemClock) as Arc<dyn Clock>);
+    let storage = StorageConfig::builder().path(path.join("blobs")).build();
+    parts.insert(default_blob_store(&storage).await?);
+    parts.insert(clock);
     parts.insert(Arc::new(LocalKeyFile::new(Some(path.join("keys")))) as Arc<dyn KeyProvider>);
     parts.insert(bases.clone());
-    parts.insert(users as Arc<dyn AccountStore>);
+    parts.insert(store);
     parts.insert(default_rate_limit_store(&lorebay_http::Config::default()));
     parts.insert(Arc::new(
         Identity::new(&config, bases.api.as_str(), &parts, org).await?,
     ));
-    let server = lorebay_auth::token_verifier(&parts)?;
-    parts.insert(Arc::new(InboxTokens {
-        host: verifier,
-        server,
-    }) as Arc<dyn TokenVerifier>);
-    lorebay_auth::state(&parts)
+    Ok(parts)
 }
 
 fn inbox_library(
     host: Arc<InboxHost>,
     policy: Arc<dyn lorebay_core::CallerPolicy>,
+    consumers: Vec<Arc<dyn ChangeConsumer>>,
 ) -> Result<LibraryState> {
     LibraryState::new(
         LibrarySettings::builder()
@@ -641,6 +692,7 @@ fn inbox_library(
             .caller(Arc::new(UnusedInboxPort))
             .caller_policy(policy)
             .database(host)
+            .events(EventLog::new(consumers, EventWake::default()))
             .build(),
     )
 }

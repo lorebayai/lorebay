@@ -376,6 +376,27 @@ impl<'a, C: ConnectionTrait> DeliveryRows<'a, C> {
         Ok(tenants)
     }
 
+    pub(crate) async fn digest_sources_for_accounts(
+        &self,
+        accounts: &[Uuid],
+    ) -> Result<HashMap<Uuid, HashSet<String>>, DbErr> {
+        let mut sources: HashMap<Uuid, HashSet<String>> = HashMap::new();
+        for batch in accounts.chunks(ACCOUNT_BATCH) {
+            for (recipient, source_key) in Entity::find()
+                .select_only()
+                .columns([Column::RecipientId, Column::SourceKey])
+                .filter(Column::RecipientId.is_in(batch.iter().copied()))
+                .filter(Column::Purpose.eq(DIGEST_PURPOSE))
+                .into_tuple::<(Uuid, String)>()
+                .all(self.connection)
+                .await?
+            {
+                sources.entry(recipient).or_default().insert(source_key);
+            }
+        }
+        Ok(sources)
+    }
+
     pub(crate) async fn has_slot_period(
         &self,
         account: Uuid,
@@ -395,6 +416,7 @@ impl<'a, C: ConnectionTrait> DeliveryRows<'a, C> {
     }
 }
 
+const ACCOUNT_BATCH: usize = 900;
 const INSERT_BATCH: usize = 25;
 
 fn insert_intents(rows: &[ActiveModel]) -> InsertStatement {

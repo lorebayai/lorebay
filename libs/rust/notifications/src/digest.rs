@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Display;
 use std::iter::once;
 use std::ops::Range;
@@ -26,8 +26,10 @@ use crate::repository::notification_delivery::DeliveryRows;
 use crate::zone::TIME_ZONE_UNAVAILABLE;
 use crate::{Category, Choice, RenderedText};
 
+pub use defaults::*;
 pub use job::*;
 
+mod defaults;
 mod job;
 
 /// The timer duration that schedules digests on the reader's civil calendar.
@@ -267,13 +269,31 @@ impl DigestSchedule<'_> {
         let rows = DeliveryRows::new(tx);
         let mut reference = now;
         while let Some(slot) = self.slot_in_period(reference)? {
-            if slot.window.at > now
-                && !progress
-                    .issued_periods
-                    .contains_key(&slot.window.period_key)
+            if is_candidate_slot(&slot, now, progress)
                 && !rows
                     .has_slot_period(account_id, DIGEST_PURPOSE, &slot.window.period_key)
                     .await?
+            {
+                return Ok(Some(slot.window));
+            }
+            reference = slot.next_period;
+        }
+        Ok(None)
+    }
+
+    fn next_unissued_for_sources(
+        &self,
+        sources: Option<&HashSet<String>>,
+        now: DateTime<Utc>,
+        progress: &DigestProgress,
+    ) -> Result<Option<DigestWindow>, DbErr> {
+        let mut reference = now;
+        while let Some(slot) = self.slot_in_period(reference)? {
+            if is_candidate_slot(&slot, now, progress)
+                && !sources.is_some_and(|keys| {
+                    keys.iter()
+                        .any(|key| key.ends_with(&slot.window.period_key))
+                })
             {
                 return Ok(Some(slot.window));
             }
@@ -514,6 +534,13 @@ fn civil_instant(zone: &TimeZone, date: Date, time: Time) -> Result<DateTime<Utc
         .to_timestamp(date.to_datetime(time))
         .map_err(schedule_error)?;
     utc(resolved)
+}
+
+fn is_candidate_slot(slot: &DigestSlot, now: DateTime<Utc>, progress: &DigestProgress) -> bool {
+    slot.window.at > now
+        && !progress
+            .issued_periods
+            .contains_key(&slot.window.period_key)
 }
 
 fn utc(at: Timestamp) -> Result<DateTime<Utc>, DbErr> {

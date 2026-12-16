@@ -21,6 +21,8 @@ use crate::helpers::{
     wait_for_database_lock_waiters,
 };
 
+mod digest_defaults;
+
 #[tokio::test]
 async fn first_start_writes_server_setting_defaults() -> Result<()> {
     for roles in [
@@ -117,6 +119,11 @@ async fn restart_preserves_settings_and_repairs_missing_row() -> Result<()> {
 }
 
 #[tokio::test]
+async fn startup_backfill_preserves_settings_and_purge_removes_deleted_account() -> Result<()> {
+    digest_defaults::run().await
+}
+
+#[tokio::test]
 async fn concurrent_starts_insert_one_settings_row_after_migration() -> Result<()> {
     let fixture = Fixture::new().await;
     let database = connect(&fixture).await?;
@@ -196,7 +203,7 @@ async fn block_initializers(database: &Database) -> Result<DatabaseTransaction> 
     Ok(gate)
 }
 
-async fn connect(fixture: &Fixture) -> Result<Database> {
+pub(super) async fn connect(fixture: &Fixture) -> Result<Database> {
     Ok(Database::connect(
         &DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap(),
     )

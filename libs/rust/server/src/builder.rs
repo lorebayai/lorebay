@@ -18,7 +18,7 @@ use lorebay_auth::{
 use lorebay_config::DiagnosticLevel;
 use lorebay_core::{
     AllowAll, AuditLog, CallerPolicy, ChangeConsumer, Entitlements, EventWake, EventWakeJob,
-    FileStreams, HostRequestKind, LibraryState, RequestKinds, default_entitlements,
+    FileStreams, HostRequestKind, LibraryState, LiveBus, RequestKinds, default_entitlements,
     file_location_owners, file_purge_functions, log_jobs, moment_fact_purge_functions,
     register_positions,
 };
@@ -432,18 +432,8 @@ impl ServerBuilder {
         self.build_initial_jobs()?;
         let types = TypeRegistry::new([core_types(), take(&mut self.notification_types)].concat())
             .map_err(ServerError::NotificationType)?;
-        let purges = [
-            purge_functions(),
-            account_purge_functions(),
-            file_purge_functions(),
-            moment_fact_purge_functions(),
-            take(&mut self.purge_functions),
-        ]
-        .concat();
-        let erasure =
-            ErasureRegistry::new(purges, file_location_owners()).map_err(purge_failure)?;
         self.parts.insert(Arc::new(types));
-        self.parts.insert(erasure);
+        self.register_erasure()?;
         self.parts.insert(take(&mut self.mcp_tools));
         let (released, surfaces) = released(&self.config, self.surfaces);
         self.parts.insert(Arc::new(openapi::documents(
@@ -487,8 +477,12 @@ impl ServerBuilder {
             .parts
             .get::<Arc<dyn Entitlements>>()
             .context("missing Entitlements")?;
+        let clock = self
+            .parts
+            .get::<Arc<dyn Clock>>()
+            .context("missing Clock")?;
         let consumers = [
-            oss_consumers(&self.config, &entitlements),
+            oss_consumers(&self.config, &entitlements, &clock),
             take(&mut self.consumers),
         ]
         .concat();
@@ -525,6 +519,28 @@ impl ServerBuilder {
         }
     }
 
+    fn register_erasure(&mut self) -> Result<()> {
+        let bus = self
+            .parts
+            .get::<Arc<dyn LiveBus>>()
+            .context("missing LiveBus")?;
+        let erasure = ErasureRegistry::new(
+            [
+                purge_functions(),
+                account_purge_functions(),
+                file_purge_functions(),
+                moment_fact_purge_functions(),
+                lorebay_notifications::purge_functions(bus),
+                take(&mut self.purge_functions),
+            ]
+            .concat(),
+            file_location_owners(),
+        )
+        .map_err(purge_failure)?;
+        self.parts.insert(erasure);
+        Ok(())
+    }
+
     async fn open_parts(
         &mut self,
         options: DatabaseOptions,
@@ -543,36 +559,7 @@ impl ServerBuilder {
         self.parts.insert(database.clone());
         self.parts.insert(database.connection().clone());
         self.insert_file_streams(&database, blobs.clone(), root)?;
-        let result = async {
-            reapply_journal(&database, blobs.as_ref(), &erasure)
-                .await
-                .context("could not re-apply the erasure journal")?;
-            insert_rate_limit_store(&mut self.parts, &database)?;
-            server_setting::initialize(&database, &self.parts).await?;
-            register_log_positions(&self.parts, &database).await?;
-            let org_tenant = OrgTenant::default();
-            self.parts.insert(org_tenant.clone());
-            self.open_library(&database).await?;
-            let directory = self
-                .parts
-                .get::<Arc<dyn OrgDirectory>>()
-                .context("missing OrgDirectory")?;
-            let library = self
-                .parts
-                .get::<LibraryState>()
-                .context("missing LibraryState")?;
-            if let Some(id) = directory.bootstrap(&library, &database).await? {
-                org_tenant.set(id)?;
-            }
-            self.insert_agent_tools()?;
-            let state = AppState::new(&self.parts, &self.config)?;
-            self.sync_users(&state).await?;
-            if let Some(initialize) = self.initialize.take() {
-                initialize(&state)?;
-            }
-            Ok(state)
-        }
-        .await;
+        let result = self.initialize_state(&database, &blobs, &erasure).await;
         match result {
             Ok(state) => Ok((state, database.connection().clone())),
             Err(error) => {
@@ -587,6 +574,52 @@ impl ServerBuilder {
                 Err(error)
             }
         }
+    }
+
+    async fn initialize_state(
+        &mut self,
+        database: &Database,
+        blobs: &Arc<dyn BlobStore>,
+        erasure: &ErasureRegistry,
+    ) -> Result<AppState> {
+        reapply_journal(database, blobs.as_ref(), erasure)
+            .await
+            .context("could not re-apply the erasure journal")?;
+        insert_rate_limit_store(&mut self.parts, database)?;
+        server_setting::initialize(database, &self.parts).await?;
+        register_log_positions(&self.parts, database).await?;
+        let clock = self
+            .parts
+            .get::<Arc<dyn Clock>>()
+            .context("missing Clock")?;
+        lorebay_notifications::backfill_digest_settings(
+            database,
+            &*clock,
+            self.config.timers.digest,
+        )
+        .await
+        .context("could not backfill digest settings")?;
+        let org_tenant = OrgTenant::default();
+        self.parts.insert(org_tenant.clone());
+        self.open_library(database).await?;
+        let directory = self
+            .parts
+            .get::<Arc<dyn OrgDirectory>>()
+            .context("missing OrgDirectory")?;
+        let library = self
+            .parts
+            .get::<LibraryState>()
+            .context("missing LibraryState")?;
+        if let Some(id) = directory.bootstrap(&library, database).await? {
+            org_tenant.set(id)?;
+        }
+        self.insert_agent_tools()?;
+        let state = AppState::new(&self.parts, &self.config)?;
+        self.sync_users(&state).await?;
+        if let Some(initialize) = self.initialize.take() {
+            initialize(&state)?;
+        }
+        Ok(state)
     }
 
     fn insert_agent_tools(&mut self) -> Result<()> {

@@ -55,6 +55,7 @@ uuid.workspace = true
 [dev-dependencies]
 aws-lc-rs.workspace = true
 chrono.workspace = true
+jiff.workspace = true
 jsonwebtoken.workspace = true
 lorebay-server = { path = ".", features = ["sqlite", "postgres"] }
 lorebay-testkit.workspace = true

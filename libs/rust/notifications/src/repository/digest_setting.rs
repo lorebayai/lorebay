@@ -1,7 +1,10 @@
+use std::collections::HashSet;
+
 use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::OnConflict;
 use sea_orm::{
     ActiveEnum, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr,
-    EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    EntityTrait, QueryFilter, QueryOrder, QuerySelect, TryInsertResult,
 };
 use uuid::Uuid;
 
@@ -46,7 +49,7 @@ impl<'a, C: ConnectionTrait> DigestSettingRows<'a, C> {
 
     pub(crate) async fn enabled_accounts(&self, accounts: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
         let mut enabled = Vec::new();
-        for batch in accounts.chunks(900) {
+        for batch in accounts.chunks(ACCOUNT_BATCH) {
             enabled.extend(
                 Entity::find()
                     .select_only()
@@ -59,6 +62,25 @@ impl<'a, C: ConnectionTrait> DigestSettingRows<'a, C> {
             );
         }
         Ok(enabled)
+    }
+
+    pub(crate) async fn existing_accounts(
+        &self,
+        accounts: &[Uuid],
+    ) -> Result<HashSet<Uuid>, DbErr> {
+        let mut existing = HashSet::new();
+        for batch in accounts.chunks(ACCOUNT_BATCH) {
+            existing.extend(
+                Entity::find()
+                    .select_only()
+                    .column(Column::AccountId)
+                    .filter(Column::AccountId.is_in(batch.iter().copied()))
+                    .into_tuple::<Uuid>()
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(existing)
     }
 
     pub(crate) async fn skip_quiet(&self, account_id: Uuid) -> Result<Option<bool>, DbErr> {
@@ -118,4 +140,28 @@ impl<'a, C: ConnectionTrait> DigestSettingRows<'a, C> {
             .await?;
         Ok(())
     }
+
+    pub(crate) async fn insert_missing_many(&self, rows: &[ActiveModel]) -> Result<u64, DbErr> {
+        let mut inserted = 0_u64;
+        // Eight bound columns per setting keep SQLite inserts below its parameter limit.
+        for batch in rows.chunks(INSERT_BATCH) {
+            if let TryInsertResult::Inserted(inserted_rows) =
+                Entity::insert_many(batch.iter().cloned())
+                    .on_conflict(
+                        OnConflict::column(Column::AccountId)
+                            .do_nothing()
+                            .to_owned(),
+                    )
+                    .try_insert()
+                    .exec_with_returning_many(self.connection)
+                    .await?
+            {
+                inserted += u64::try_from(inserted_rows.len()).unwrap_or(u64::MAX);
+            }
+        }
+        Ok(inserted)
+    }
 }
+
+const ACCOUNT_BATCH: usize = 900;
+const INSERT_BATCH: usize = 100;

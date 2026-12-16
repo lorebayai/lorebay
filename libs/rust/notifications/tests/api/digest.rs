@@ -26,6 +26,7 @@ use uuid::Uuid;
 use super::delivery::{declaration, email_consumer};
 use super::helpers::{TestClock, TestDatabase, WAIT, append_positioned, until, with_database};
 use super::pipeline::{Directory, commit_part, fan_out};
+mod defaults;
 mod worker;
 
 #[tokio::test]
@@ -817,7 +818,7 @@ async fn interrupt_fanout(db: &TestDatabase, account: Uuid, slot: DateTime<Utc>)
     Ok(())
 }
 
-fn interrupted_intents(
+pub(super) fn interrupted_intents(
     account: Uuid,
     slot: DateTime<Utc>,
     floor: DateTime<Utc>,
