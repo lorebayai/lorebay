@@ -795,9 +795,10 @@ here.
   wordmark for email receipts and confirmations, expired links, fresh
   sign-in, CLI confirmation and code entry, deleted accounts, agent consent
   and outcomes, the administrator connector, setup links, unsubscribe, the
-  unavailable-address page and a link notice outside the shell. Center the title, lead, trust marks and
-  seal, including in loading cards. Keep factual rows, fields, notices,
-  person rows and asides aligned to the start. Put notices below the lead.
+  unavailable-address page and a link notice outside the shell. Center the
+  title, lead, trust marks and seal, including in loading cards. Keep
+  factual rows, fields, notices, person rows and asides aligned to the
+  start. Put notices below the lead.
   Use the headline size for the four forms, the connector and cards with
   a seal, and the section title size for other cards. Join keeps its
   headline when the role changes. Keep Set a new password at the same
