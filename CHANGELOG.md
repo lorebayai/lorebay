@@ -391,6 +391,11 @@ that depends on a crate under `libs/rust/` can observe.
   `task.state_invalid`, naming the holding requests. Task reads and CLI
   task details list them in `waiting_requests`. Ending a task withdraws
   its open Questions and Approvals, shown as `withdrawn: T-41 ended`.
+- **Breaking (Library):** The hosted profile of `conformance_account_store!`
+  checks that a first password sign-in without a provider email answers
+  `403 sign_up.provider_email_unverified`. A hosted driver's
+  `provider_request("create", …)` must accept a null `email` and keep it on
+  the provider account.
 - **Breaking, Library:** `lorebay-core` request decisions are structured
   operation records with typed bindings and required parts. Request words,
   resolutions and held picks have typed projections. `Caller` carries the
@@ -984,8 +989,7 @@ that depends on a crate under `libs/rust/` can observe.
   instead of `500 server.internal`: `403 sign_up.not_allowed` where the sign-up
   policy refuses a new account, `403 sign_up.provider_email_unverified` where
   the provider gives a new account no verified email, and
-  `401 caller.account_deleted` for a deleted account. The hosted profile of
-  `conformance_account_store!` checks the unverified-email answer.
+  `401 caller.account_deleted` for a deleted account.
 - Startup bounds each erasure-journal network call at five seconds and names
   a timed-out step. Lock-check timeouts log the journal bucket and step.
   Duplicate job or lease keys among known jobs are refused before creating
