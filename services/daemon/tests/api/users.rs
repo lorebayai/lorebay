@@ -686,9 +686,10 @@ async fn sync_people_keeps_prior_work_when_user_is_removed_and_readded() {
         &server,
         &agent,
         "update_task",
-        json!({"task_id":task["task_id"],"result":"Retained result"}),
+        json!({"task_id":task["task_id"],"state":"done","result":{"headline":"Retained result"}}),
     )
     .await;
+    let open_task = create(&server, &agent, SPACE, "Open work").await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &users[..1]).await;
     let owner = server.tokens().await;
@@ -696,14 +697,20 @@ async fn sync_people_keeps_prior_work_when_user_is_removed_and_readded() {
     let historical = read(&server, &owner, &task_key(1)).await;
     assert_eq!(historical["person"], "bob");
     assert_eq!(historical["agent_name"], "Bob agent");
-    assert_eq!(historical["result"], "Retained result");
+    assert_eq!(historical["result"], result["result"]);
     assert_eq!(historical["task_id"], task["task_id"]);
     assert_eq!(historical["result_version"], result["result_version"]);
     assert_historical_task(&server, &owner, &task).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &users).await;
-    assert_readded_bob_cancels_prior_task(&server, &people, &task, &bob_id, &initial_bob_added_at)
-        .await;
+    assert_readded_bob_cancels_prior_task(
+        &server,
+        &people,
+        &open_task,
+        &bob_id,
+        &initial_bob_added_at,
+    )
+    .await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(
         directory,

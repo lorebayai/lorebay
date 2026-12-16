@@ -188,34 +188,40 @@ async fn update_task_names_invalid_body_fields() {
     let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
     let body = json!({"task_id":task["task_id"]});
     let update = ("update_task", Method::PATCH, path.clone());
-    assert_nul_task_body(&server, &agent, update, body.clone(), "result").await;
+    assert_nul_task_body(&server, &agent, update, body.clone(), "result.body").await;
     let checkpoint = (
         "add_checkpoint",
         Method::POST,
         format!("{path}/checkpoints"),
     );
     assert_nul_task_body(&server, &agent, checkpoint, body, "headline").await;
-    for (version, (status, code)) in [
-        (json!(0), FAILED),
-        (json!(-1), FAILED),
-        (json!(false), MALFORMED),
-        (json!("private-sentinel"), MALFORMED),
-        (json!(1.5), MALFORMED),
-        (json!(u64::MAX), MALFORMED),
+    for (changes, (field, code, detail), (http_status, http_code)) in [
+        (
+            json!({"title":"Must not apply", "result_version":1}),
+            (
+                "result_version",
+                "invalid",
+                "Unknown argument `result_version`.",
+            ),
+            MALFORMED,
+        ),
+        (
+            json!({"result":{"headline":"x".repeat(201)}}),
+            (
+                "result.headline",
+                "too_long",
+                "Must be at most 200 characters.",
+            ),
+            FAILED,
+        ),
     ] {
-        let changes = json!({"title":"Must not apply", "result_version":version});
         let mut arguments = changes.clone();
         arguments["task_id"] = task["task_id"].clone();
         let error = call_error(&server, &agent, "update_task", arguments).await;
-        assert_error(
-            &error,
-            "result_version",
-            "invalid",
-            "`result_version` must be a positive integer or null.",
-        );
+        assert_error(&error, field, code, detail);
         let response = request(&server, &agent, Method::PATCH, &path, changes).await;
-        let problem = assert_problem(response, status, code).await;
-        if status == StatusCode::UNPROCESSABLE_ENTITY {
+        let problem = assert_problem(response, http_status, http_code).await;
+        if http_status == StatusCode::UNPROCESSABLE_ENTITY {
             assert_eq!(problem["errors"], error["errors"]);
         }
     }
@@ -365,7 +371,11 @@ async fn assert_nul_task_body(
     mut arguments: Value,
     field: &str,
 ) {
-    arguments[field] = json!("Bad\0text");
+    if let Some((outer, inner)) = field.split_once('.') {
+        arguments[outer] = json!({inner: "Bad\0text"});
+    } else {
+        arguments[field] = json!("Bad\0text");
+    }
     let error = call_error(server, agent, tool, arguments.clone()).await;
     assert_error(&error, field, "invalid", "Must not contain NUL bytes.");
     arguments.as_object_mut().unwrap().remove("task_id");

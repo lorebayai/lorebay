@@ -21,7 +21,7 @@ async fn claim_task_names_other_party_and_explains_final_states() {
         &server,
         &agent,
         "update_task",
-        json!({"task_id":done_task["task_id"],"state":"done"}),
+        json!({"task_id":done_task["task_id"],"state":"done","result":{"headline":"Done"}}),
     )
     .await;
     for (caller, expected_hint) in [(&agent, "create a new task"), (&other, "create a new task")] {
@@ -38,11 +38,16 @@ async fn claim_task_names_other_party_and_explains_final_states() {
     }
     for state in ["failed", "canceled"] {
         let task = tasks::create(&server, &agent, SPACE, "Final work").await;
+        let reason = if state == "canceled" {
+            json!({"code":"wont_do","words":"Stopped"})
+        } else {
+            json!("Stopped")
+        };
         call(
             &server,
             &agent,
             "update_task",
-            json!({"task_id":task["task_id"],"state":state,"state_reason":"Stopped"}),
+            json!({"task_id":task["task_id"],"state":state,"reason":reason}),
         )
         .await;
         let error = refused_claim(&server, &agent, &task).await;
@@ -107,7 +112,7 @@ async fn update_task_to_planned_refuses_before_and_after_work() {
         &server,
         &agent,
         "update_task",
-        json!({"task_id":task["task_id"], "state":"done"}),
+        json!({"task_id":task["task_id"], "state":"done", "result":{"headline":"Done"}}),
     )
     .await;
     assert_eq!(ended["state"], "done");

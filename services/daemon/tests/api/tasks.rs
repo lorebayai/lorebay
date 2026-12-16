@@ -53,7 +53,7 @@ async fn create_task_returns_task_id_and_key() {
     assert_eq!(task["started_at"], task["last_activity_at"]);
     assert!(millis(&task["started_at"]).as_i64().unwrap() > 0);
     assert!(task["ended_at"].is_null());
-    assert_eq!(task["result"], "");
+    assert_eq!(task["result"], Value::Null);
     assert_eq!(task["files"], json!([]));
     assert!(task.get("outline").is_none());
     assert_eq!(read(&server, &agent, &task_key(1)).await, task);

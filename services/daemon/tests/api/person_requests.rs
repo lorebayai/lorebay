@@ -159,7 +159,7 @@ async fn submit_person_request_succeeds_when_task_is_done() {
                 tasks_path(),
                 task["task_id"].as_str().unwrap()
             ),
-            json!({"state":"done"}),
+            json!({"state":"done","result":{"headline":"Done"}}),
         )
         .await,
         StatusCode::OK,

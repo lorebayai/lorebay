@@ -47,7 +47,8 @@ async fn call_update_task_fails_when_arguments_are_invalid() {
         (json!({"state":"closed"}), malformed),
         (json!({"state":null}), malformed),
         (json!({"state":false}), malformed),
-        (json!({"result":"x".repeat(100_001)}), failed),
+        (json!({"result":{"body":"x".repeat(100_001)}}), failed),
+        (json!({"result":{}}), failed),
         (json!({"result":null}), malformed),
         (json!({"result":false}), malformed),
     ] {
@@ -155,12 +156,24 @@ async fn update_and_refuse_reopen(
     task: &Value,
     version: &str,
 ) {
-    let updated = call_version(server, agent, "update_task", json!({
-        "task_id":task["task_id"], "title":"Revised title", "state":"done", "result":"# Findings\nFirst result"
-    }), version).await;
+    let updated = call_version(
+        server,
+        agent,
+        "update_task",
+        json!({
+            "task_id":task["task_id"], "title":"Revised title", "state":"done",
+            "result":{"headline":"First result", "body":"# Findings\nFirst result"}
+        }),
+        version,
+    )
+    .await;
     assert_eq!(updated["task_title"], "Revised title");
     assert_eq!(updated["state"], "done");
-    assert_eq!(updated["result"], "# Findings\nFirst result");
+    assert_eq!(
+        updated["result"],
+        json!({"headline":"First result", "body":"# Findings\nFirst result"})
+    );
+    assert_eq!(updated["result_version"], 1);
     assert_eq!(updated["agent_name"], "Research agent");
     assert!(updated["ended_at"].as_i64().unwrap() >= updated["started_at"].as_i64().unwrap());
     assert_readback(server, person, &updated).await;
@@ -194,28 +207,27 @@ async fn update_and_refuse_reopen(
             .contains("create a new task")
     );
     assert_readback(server, person, &updated).await;
-    replace_and_clear_result(server, person, agent, task, version).await;
+    refuse_result_after_done(server, person, agent, &updated, version).await;
 }
 
-async fn replace_and_clear_result(
+async fn refuse_result_after_done(
     server: &Server,
     person: &Value,
     agent: &Value,
-    task: &Value,
+    updated: &Value,
     version: &str,
 ) {
-    for (index, result) in ["Replacement result", ""].into_iter().enumerate() {
-        let updated = call_version(
-            server,
-            agent,
-            "update_task",
-            json!({"task_id":task["task_id"], "result":result,"result_version":index + 1}),
-            version,
-        )
-        .await;
-        assert_eq!(updated["result"], result);
-        assert_readback(server, person, &updated).await;
-    }
+    let response = invoke(
+        server,
+        agent,
+        "update_task",
+        json!({"task_id":updated["task_id"], "result":{"headline":"Replacement result"}}),
+        version,
+    )
+    .await;
+    assert_eq!(response["isError"], true, "{response}");
+    assert_eq!(response["structuredContent"]["code"], "task.state_invalid");
+    assert_readback(server, person, updated).await;
 }
 
 async fn assert_readback(server: &Server, person: &Value, updated: &Value) {

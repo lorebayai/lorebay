@@ -31,10 +31,7 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
             if state == "working" {
                 parent = task.clone();
             }
-            let mut changes = json!({"task_id":task["task_id"],"state":state});
-            if matches!(state, "waiting" | "failed" | "canceled") {
-                changes["state_reason"] = json!("Work needs an answer or stops");
-            }
+            let changes = state_changes(&task, state);
             if state == "planned" {
                 planned.push(json!({"task_id":task["task_id"],"parent":{"task_id":parent["task_id"],"key":parent["key"]}}));
             } else if state == "waiting" {
@@ -67,6 +64,19 @@ async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
     assert_api_page(&server, &agent, &arguments, &page).await;
     assert_owned_pages(&server, &agent, &owned).await;
     server.stop().await;
+}
+
+fn state_changes(task: &Value, state: &str) -> Value {
+    let mut changes = json!({"task_id":task["task_id"],"state":state});
+    match state {
+        "done" => changes["result"] = json!({"headline":"Done"}),
+        "failed" => changes["reason"] = json!("Work needs an answer or stops"),
+        "canceled" => {
+            changes["reason"] = json!({"code":"wont_do","words":"Work needs an answer or stops"});
+        }
+        _ => {}
+    }
+    changes
 }
 
 async fn assert_owned_pages(server: &Server, agent: &Value, owned: &[Value]) {
@@ -102,7 +112,7 @@ async fn call_list_tasks_returns_callers_working_and_waiting_tasks() {
         &server,
         &agent,
         "update_task",
-        json!({"task_id":ended["task_id"], "state":"done"}),
+        json!({"task_id":ended["task_id"], "state":"done", "result":{"headline":"Done"}}),
     )
     .await;
     let bob_agent = add_bob_agent(&server, &person).await;
@@ -155,7 +165,7 @@ async fn call_list_tasks_applies_filters_and_binds_cursors() {
         &server,
         &agent,
         "update_task",
-        json!({"task_id":ended["task_id"],"state":"done","result":"Needle in result"}),
+        json!({"task_id":ended["task_id"],"state":"done","result":{"headline":"Needle in result"}}),
     )
     .await;
     let bob_agent = add_bob_agent(&server, &person).await;
