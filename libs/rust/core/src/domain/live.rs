@@ -114,6 +114,7 @@ pub async fn check_live_scopes(
                                 .as_deref()
                                 .map_or(CallTarget::None, CallTarget::Space),
                             person_add: None,
+                            new_agent: false,
                         },
                     )
                     .await?;
