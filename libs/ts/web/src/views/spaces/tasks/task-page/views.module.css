@@ -34,6 +34,10 @@
   overflow-wrap: anywhere;
 }
 
+.sentence p:only-child {
+  grid-column: 1 / -1;
+}
+
 .sentence small {
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);

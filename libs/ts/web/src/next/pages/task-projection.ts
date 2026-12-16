@@ -12,6 +12,7 @@ import type {
   TaskActor,
 } from "../../views/spaces/tasks/task-page/model";
 import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-page-view";
+import type { NowContent } from "../../views/spaces/tasks/task-page/views";
 import {
   longAge,
   stylesFor,
@@ -259,8 +260,25 @@ function taskChapter(
   };
 }
 
+/** The server's latest checkpoint has no agent or steps; only a loaded checkpoint does. */
+function latestCheckpoint(
+  { latest_checkpoint: latest }: TaskDetail,
+  checkpoints: readonly TaskCheckpoint[],
+): Pick<NowContent, "headline" | "headlineBy" | "steps"> {
+  if (!latest) return {};
+  const loaded = checkpoints.find(({ at }) => at === latest.at);
+  return {
+    headline: latest.headline,
+    headlineBy: loaded?.agent.name ?? null,
+    steps: loaded?.steps
+      ? { current: loaded.steps.done, total: loaded.steps.of }
+      : undefined,
+  };
+}
+
 function taskContent(
   task: TaskDetail,
+  checkpoints: readonly TaskCheckpoint[],
   result: string | undefined,
 ): TaskPageViewProps["content"] {
   switch (task.state) {
@@ -270,6 +288,7 @@ function taskContent(
     case "waiting":
       return {
         now: {
+          ...latestCheckpoint(task, checkpoints),
           result,
           drafts: task.files.map(({ id, file_name }) => ({
             id,
@@ -340,7 +359,7 @@ export function projectTask(
     isSponsor,
     actors,
     content: {
-      ...taskContent(task, result.trim() ? result : undefined),
+      ...taskContent(task, checkpoints, result.trim() ? result : undefined),
       history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
     },
     files: task.files.map((file) => taskFile(file, task)),

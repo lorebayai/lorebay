@@ -64,6 +64,8 @@ export type Suggestion = {
 
 export type NowContent = {
   headline?: string;
+  /** Who recorded the headline and steps: the task's agent when left out, nobody named when null. */
+  headlineBy?: string | null;
   brief?: string;
   /** Markdown. */
   result?: string;
@@ -360,6 +362,9 @@ function Letters({ sent, total }: NonNullable<NowContent["emails"]>) {
   );
 }
 
+// A task's steps have no upper limit, and past 20 the marks are narrower than tall on a 320px screen.
+const maxStepMarks = 20;
+
 function Steps({
   current,
   total,
@@ -368,20 +373,22 @@ function Steps({
   return (
     <div className={css.steps}>
       <StepsLine agent={agent} done={current} total={total} />
-      <div className={css.stepMarks} aria-hidden="true">
-        {Array.from({ length: total }, (_, index) => (
-          <span
-            key={index}
-            data-step={
-              index + 1 === current
-                ? "current"
-                : index + 1 < current
-                  ? "complete"
-                  : "later"
-            }
-          />
-        ))}
-      </div>
+      {total <= maxStepMarks && (
+        <div className={css.stepMarks} aria-hidden="true">
+          {Array.from({ length: total }, (_, index) => (
+            <span
+              key={index}
+              data-step={
+                index + 1 === current
+                  ? "current"
+                  : index + 1 < current
+                    ? "complete"
+                    : "later"
+              }
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -468,6 +475,8 @@ export function NowView({
       : { "data-history-strip": "" };
   const asked = content.waitingFor && scene.ask;
   const sentence = asked || content.headline;
+  const speaker =
+    content.headlineBy === undefined ? scene.agent : content.headlineBy;
   const canSuggest =
     view.canAct && (Boolean(view.onSuggest) || !!content.suggestions?.length);
   const drafts = content.drafts ?? [];
@@ -506,27 +515,33 @@ export function NowView({
         >
           {sentence && (
             <div className={css.sentence}>
-              <span className={css.pair} aria-hidden="true">
-                <Mark name={scene.agent} size="lg" />
-                {content.waitingFor && !view.phone && (
-                  <>
-                    <Icon icon={ArrowRight} />
-                    <Mark name={content.waitingFor} size="lg" />
-                  </>
-                )}
-              </span>
-              <p>
-                <small>
-                  <Name name={scene.agent} />
-                  {content.waitingFor ? (
+              {speaker && (
+                <span className={css.pair} aria-hidden="true">
+                  <Mark name={speaker} size="lg" />
+                  {content.waitingFor && !view.phone && (
                     <>
-                      {" "}
-                      asked <Who name={content.waitingFor} size="xs" />
+                      <Icon icon={ArrowRight} />
+                      <Mark name={content.waitingFor} size="lg" />
                     </>
-                  ) : (
-                    " says"
                   )}
-                </small>
+                </span>
+              )}
+              <p>
+                {speaker ? (
+                  <small>
+                    <Name name={speaker} />
+                    {content.waitingFor ? (
+                      <>
+                        {" "}
+                        asked <Who name={content.waitingFor} size="xs" />
+                      </>
+                    ) : (
+                      " says"
+                    )}
+                  </small>
+                ) : (
+                  <small>Latest checkpoint</small>
+                )}
                 <strong>
                   {content.waitingFor && scene.ask ? (
                     <QuestionDetails ask={scene.ask}>
@@ -543,7 +558,7 @@ export function NowView({
             <div className={css.workingFigure}>
               {content.emails && <Letters {...content.emails} />}
               {content.steps && (
-                <Steps {...content.steps} agent={view.scene.agent} />
+                <Steps {...content.steps} agent={speaker ?? scene.agent} />
               )}
               {!!content.looking?.length && (
                 <div className={css.presence}>
