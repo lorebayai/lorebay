@@ -72,7 +72,7 @@ function ResultTabs({ view, compact }: { view: TaskView; compact?: boolean }) {
         <TabsPanel value="result" className={css.panel} data-result="">
           {!view.historyRequest &&
             (view.scene.kind === "delivered" ? (
-              <DeliveredWork content={view.content.delivered} />
+              <DeliveredWork view={view} content={view.content.delivered} />
             ) : (
               <Work
                 view={view}

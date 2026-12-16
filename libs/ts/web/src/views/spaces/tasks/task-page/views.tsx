@@ -6,6 +6,7 @@ import {
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { FileTile } from "@lorebay/ui/file-tile";
+import type { FileKind } from "@lorebay/ui/file-thumbnail";
 import { Icon } from "@lorebay/ui/icon";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { TaskLink as Link } from "./frame";
@@ -36,6 +37,7 @@ import { forWhom, Mark, Name, Named, StepsLine, Who } from "./frame";
 import { TaskRecordFacts } from "./task-record";
 import { isReleased } from "../../../../capabilities";
 import { followRouteLink } from "../../../../shell/route-navigation";
+import { fileKindName, sizeText } from "./files-model";
 import { AskSponsor } from "./task-waiting";
 import { QuestionDetails } from "./request-details";
 import { TaskFilesTab } from "./task-files-tab";
@@ -47,7 +49,14 @@ type Reference = {
   href: string;
 };
 
-type Draft = { id: string; label: string; href?: string };
+type Draft = {
+  id: string;
+  label: string;
+  href?: string;
+  kind?: FileKind;
+  /** Bytes. */
+  size?: number;
+};
 
 type TaskReference = Reference & { agent: string; state: string };
 
@@ -118,6 +127,11 @@ export type CanceledContent = {
   sideEffect?: string;
   followUpPrompt?: string;
 };
+
+/** The heading level under the task's title, which the side panel draws as an `h2`. */
+function underTitle({ layout, phone }: TaskView) {
+  return layout === "panel" && !phone ? 3 : 2;
+}
 
 function TwoTabs({
   view,
@@ -379,10 +393,10 @@ function Steps({
             <span
               key={index}
               data-step={
-                index + 1 === current
-                  ? "current"
-                  : index + 1 < current
-                    ? "complete"
+                index + 1 < current || current === total
+                  ? "complete"
+                  : index + 1 === current
+                    ? "current"
                     : "later"
               }
             />
@@ -407,16 +421,23 @@ function Drafts({
     <section className={css.drafts} aria-labelledby={headingId}>
       <h2 id={headingId}>Result so far</h2>
       {result && (
-        <MarkdownView markdown={result} variant="compact" headingLevel={3} />
+        <MarkdownView
+          markdown={result}
+          variant="compact"
+          headingLevel={3}
+          topDepth="first"
+        />
       )}
       {items.length > 0 && (
         <ul>
-          {items.map(({ id, label, href }) => (
+          {items.map(({ id, label, href, kind, size }) => (
             <li key={id}>
               <FileTile
                 draft
                 variant="row"
                 name={label}
+                kind={kind && fileKindName(kind)}
+                size={size === undefined ? undefined : sizeText(size)}
                 href={href}
                 plain={!href}
                 onClick={
@@ -426,7 +447,11 @@ function Drafts({
                       }
                     : undefined
                 }
-                preview={{ kind: "pdf", draw: "doc", title: "", sub: "" }}
+                preview={
+                  kind
+                    ? { kind: "cover", file: { kind, draft: true } }
+                    : { kind: "pdf", draw: "doc", title: "", sub: "" }
+                }
               />
             </li>
           ))}
@@ -747,7 +772,14 @@ export function FailedView({
     rows.push({
       icon: FileText,
       label: "Partial result",
-      detail: <MarkdownView markdown={content.result} variant="compact" />,
+      detail: (
+        <MarkdownView
+          markdown={content.result}
+          variant="compact"
+          headingLevel={underTitle(view)}
+          topDepth="first"
+        />
+      ),
     });
   for (const [icon, label, words] of [
     [RotateCcw, "Tried", content.tried],
@@ -781,7 +813,13 @@ export function FailedView({
   );
 }
 
-export function DeliveredWork({ content }: { content?: DeliveredContent }) {
+export function DeliveredWork({
+  view,
+  content,
+}: {
+  view: TaskView;
+  content?: DeliveredContent;
+}) {
   if (!content) return null;
   if (content.markdown)
     return (
@@ -789,6 +827,8 @@ export function DeliveredWork({ content }: { content?: DeliveredContent }) {
         <MarkdownView
           className={css.markdownSheet}
           markdown={content.markdown}
+          headingLevel={underTitle(view)}
+          topDepth="first"
         />
       </div>
     );
@@ -910,7 +950,14 @@ export function CanceledView({
     rows.push({
       icon: FileText,
       label: "Partial result",
-      detail: <MarkdownView markdown={content.result} variant="compact" />,
+      detail: (
+        <MarkdownView
+          markdown={content.result}
+          variant="compact"
+          headingLevel={underTitle(view)}
+          topDepth="first"
+        />
+      ),
     });
   else if (content.partial)
     rows.push({

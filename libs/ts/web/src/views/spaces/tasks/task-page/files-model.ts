@@ -117,10 +117,11 @@ const gigabyte = megabyte * 1024;
 
 export function sizeText(bytes: number) {
   if (bytes < kilobyte) return `${String(bytes)} B`;
+  // The last half unit before the next one rounds up to 1024.
   const [value, unit] =
-    bytes < megabyte
+    bytes < megabyte - kilobyte / 2
       ? [bytes / kilobyte, "KB"]
-      : bytes < gigabyte
+      : bytes < gigabyte - megabyte / 2
         ? [bytes / megabyte, "MB"]
         : [bytes / gigabyte, "GB"];
   return `${String(Number(value.toFixed(value >= 10 ? 0 : 1)))} ${unit}`;

@@ -116,7 +116,12 @@ function Checkpoint({ chapter }: { chapter: HistoryChapter }) {
     <div className={css.snapshot}>
       {steps && <StepsLine agent={author} done={steps.done} total={steps.of} />}
       {body && (
-        <MarkdownView markdown={body} variant="compact" headingLevel={3} />
+        <MarkdownView
+          markdown={body}
+          variant="compact"
+          headingLevel={3}
+          topDepth="first"
+        />
       )}
     </div>
   );

@@ -290,10 +290,10 @@ function taskContent(
         now: {
           ...latestCheckpoint(task, checkpoints),
           result,
-          drafts: task.files.map(({ id, file_name }) => ({
-            id,
-            label: file_name,
-          })),
+          drafts: task.files.map((file) => {
+            const { id, title, kind, size } = taskFile(file, task);
+            return { id, label: title, kind, size };
+          }),
         },
       };
     case "done":

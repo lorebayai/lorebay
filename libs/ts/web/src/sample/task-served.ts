@@ -443,7 +443,14 @@ export const servedContent: Partial<
     now: {
       headline: "Started the Fleet phone-support macro",
       result: workingMarkdown,
-      drafts: [{ id: "support-macros", label: "support-macros.md" }],
+      drafts: [
+        {
+          id: "support-macros",
+          label: "support-macros.md",
+          kind: "document",
+          size: 6_144,
+        },
+      ],
     },
     history: workingHistory,
   },
