@@ -5,18 +5,21 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AskHostRequest, AskQuestionOption, AskedRequest, Caller, CallerError,
-    DecisionRequiredParts, HostRequestKind, HostRequestWords, HostTarget, KindDecision,
-    KindDecisionAsk, KindOperation, LibraryState, PageOptions, PersonRequestError,
+    CreatedTask, DecisionRequiredParts, HostRequestKind, HostRequestWords, HostTarget,
+    KindDecision, KindDecisionAsk, KindOperation, LibraryState, PageOptions, PersonRequestError,
     PersonRequestFilters, PersonRequestStatus, Refusal, RefusalKind, RequestAnswer,
-    RequestApproval, RequestDecline, RequestForm, RequestKinds, SpaceRole, WaitingRequestFilters,
-    Write, answer_request, approve_request, ask_request, change_space_member_role, decline_request,
-    list_person_requests, list_waiting_requests, read_person_request,
+    RequestApproval, RequestDecline, RequestForm, RequestKinds, SpaceRole, TaskGroup,
+    TaskGroupQuery, WaitingRequestFilters, Write, answer_request, approve_request, ask_request,
+    change_space_member_role, decline_request, list_person_requests, list_task_groups,
+    list_waiting_requests, read_person_request,
 };
 use sea_orm::{DatabaseTransaction, DbBackend};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 
-use super::super::helpers::{Fixture, Gates, Pause, SPACE, next_pid, with_postgres, with_sqlite};
+use super::super::helpers::{
+    Fixture, Gates, Pause, SPACE, filters, next_pid, with_postgres, with_sqlite,
+};
 use super::questions::{backdate, request_events, settlement_job_with};
 use super::writes::{member, person};
 
@@ -80,7 +83,9 @@ impl HostRequestKind for HostKind {
             assert!(!decision.request_id.is_nil());
             assert!(!decision.decider.person_id.is_nil());
             assert!(!decision.decider.tenant_id.is_nil());
-            Ok(self.counts.refuses.load(Ordering::SeqCst).then(|| Refusal {
+            Ok((self.counts.refuses.load(Ordering::SeqCst)
+                && (self.form == RequestForm::Approval || decision.option.is_some()))
+            .then(|| Refusal {
                 kind: RefusalKind::Rule,
                 code: "ref.vendor_blocked",
                 sentence: "This vendor is blocked by the host.".into(),
@@ -96,7 +101,7 @@ impl HostRequestKind for HostKind {
             self.counts.effect.fetch_add(1, Ordering::SeqCst);
             if decision.operation == KindOperation::Answer {
                 assert_eq!(decision.decider.channel, ActorChannel::Web);
-                assert!(decision.option.is_some());
+                assert!(decision.option.is_some() || decision.text.is_some());
             }
             Ok(())
         })
@@ -223,13 +228,22 @@ async fn opens(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(detached.request.details.blocking);
     assert!(detached.request.from_task_id.is_none());
     assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
+    let mut request = input(&to, RequestForm::Approval);
+    request.task_id = Some(task.task_id.clone());
+    let linked = ask(&state, &fixture.person, request).await?;
+    assert!(!linked.request.details.blocking);
+    assert_eq!(
+        linked.request.from_task_id.as_ref().unwrap().expose(),
+        task.task_id.expose()
+    );
+    assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
     let events = request_events(fixture).await?;
     assert_eq!(
         events
             .iter()
             .filter(|event| event.kind == "request.created")
             .count(),
-        3
+        4
     );
     assert!(
         events
@@ -465,8 +479,15 @@ async fn held_pick_on_host_question_runs_check_and_effect_on_settlement() {
     with_sqlite(async |fixture, _| settles(fixture).await.unwrap()).await;
 }
 
-async fn hold(state: &LibraryState, fixture: &Fixture, caller: &Caller) -> anyhow::Result<String> {
-    let opened = ask(state, &fixture.agent, input(caller, RequestForm::Question)).await?;
+async fn hold(
+    state: &LibraryState,
+    fixture: &Fixture,
+    caller: &Caller,
+    task: Option<&CreatedTask>,
+) -> anyhow::Result<String> {
+    let mut request = input(caller, RequestForm::Question);
+    request.task_id = task.map(|task| task.task_id.clone());
+    let opened = ask(state, &fixture.agent, request).await?;
     let words = serde_json::to_value(opened.request.details.words)?;
     let option = words["options"][0]["id"].as_str().unwrap().to_owned();
     state
@@ -513,7 +534,7 @@ async fn settles(fixture: &Fixture) -> anyhow::Result<()> {
         channel: Some(ActorChannel::Web),
         ..fixture.person.clone()
     };
-    let id = hold(&state, fixture, &caller).await?;
+    let id = hold(&state, fixture, &caller, None).await?;
     assert_eq!(counts.check.load(Ordering::SeqCst), 0);
     assert_eq!(counts.effect.load(Ordering::SeqCst), 0);
     backdate(fixture, &id).await?;
@@ -536,7 +557,7 @@ async fn settles(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(counts.check.load(Ordering::SeqCst), 1);
     assert_eq!(counts.effect.load(Ordering::SeqCst), 1);
     counts.refuses.store(true, Ordering::SeqCst);
-    let id = hold(&state, fixture, &caller).await?;
+    let id = hold(&state, fixture, &caller, None).await?;
     backdate(fixture, &id).await?;
     let jobs = settlement_job_with(fixture, state.clone()).await?;
     let pending = settled_read(&state, &caller, &id, "taken_back").await?;
@@ -544,7 +565,7 @@ async fn settles(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(pending["status"], "pending");
     assert_eq!(counts.check.load(Ordering::SeqCst), 2);
     assert_eq!(counts.effect.load(Ordering::SeqCst), 1);
-    let id = hold(&state, fixture, &caller).await?;
+    let id = hold(&state, fixture, &caller, None).await?;
     backdate(fixture, &id).await?;
     let jobs = settlement_job_with(fixture, fixture.state.clone()).await?;
     let pending = settled_read(&fixture.state, &caller, &id, "taken_back").await?;
@@ -558,6 +579,38 @@ async fn settles(fixture: &Fixture) -> anyhow::Result<()> {
             .count(),
         1
     );
+    answers_after_refused_hold(&state, fixture, &caller).await
+}
+
+async fn answers_after_refused_hold(
+    state: &LibraryState,
+    fixture: &Fixture,
+    caller: &Caller,
+) -> anyhow::Result<()> {
+    let id = hold(state, fixture, caller, None).await?;
+    backdate(fixture, &id).await?;
+    let answered = state
+        .run_write(async |write| {
+            answer_request(
+                write,
+                caller,
+                SPACE,
+                &id,
+                RequestAnswer {
+                    text: Some("Use another vendor".into()),
+                    ..RequestAnswer::default()
+                },
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(
+        answered.request.details.status,
+        PersonRequestStatus::Resolved
+    );
+    let read = serde_json::to_value(read_person_request(state, caller, SPACE, &id).await?)?;
+    assert_eq!(read["hold"]["state"], "taken_back");
+    assert!(read["hold"].get("beaten_by").is_none());
     Ok(())
 }
 
@@ -576,8 +629,7 @@ async fn settlement_member_change(fixture: &Fixture) -> anyhow::Result<()> {
         channel: Some(ActorChannel::Web),
         ..to
     };
-    let id = hold(&state, fixture, &caller).await?;
-    backdate(fixture, &id).await?;
+    let id = waiting_task_order(&state, fixture, &caller).await?;
     let paused = Pause::default();
     let settling = fixture.state_with(Gates {
         request_kinds: state.settings().request_kinds.clone(),
@@ -607,4 +659,33 @@ async fn settlement_member_change(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(counts.check.load(Ordering::SeqCst), 1);
     assert_eq!(counts.effect.load(Ordering::SeqCst), 1);
     Ok(())
+}
+
+async fn waiting_task_order(
+    state: &LibraryState,
+    fixture: &Fixture,
+    caller: &Caller,
+) -> anyhow::Result<String> {
+    let other = fixture.task("Wait on the owner").await;
+    let mut request = input(&fixture.person, RequestForm::Question);
+    request.task_id = Some(other.task_id.clone());
+    ask(state, &fixture.agent, request).await?;
+    let task = fixture.task("Wait on the reader's host decision").await;
+    let id = hold(state, fixture, caller, Some(&task)).await?;
+    backdate(fixture, &id).await?;
+    let waiting = list_task_groups(
+        state,
+        caller,
+        SPACE,
+        PageOptions::new(None, None)?,
+        TaskGroupQuery {
+            filters: filters(None),
+            group: Some(TaskGroup::WaitingOnPeople),
+        },
+    )
+    .await?;
+    assert_eq!(waiting.items.len(), 2);
+    assert_eq!(waiting.items[0].task_id.expose(), task.task_id.expose());
+    assert_eq!(waiting.items[1].task_id.expose(), other.task_id.expose());
+    Ok(id)
 }

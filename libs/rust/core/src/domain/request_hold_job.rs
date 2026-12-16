@@ -80,7 +80,7 @@ async fn settle_next(write: &mut Write<'_>) -> anyhow::Result<bool> {
         return Ok(false);
     }
     let settled = settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
-    if settled.is_none() {
+    if settled.is_none_or(|hold| hold.state != "settled") {
         write.finish_without_record();
     }
     Ok(true)

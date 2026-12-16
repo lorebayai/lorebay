@@ -787,7 +787,9 @@ async fn resolve_immediate(
     if let Some(refusal) = host_check(write, row, &decider, (operation, &input)).await? {
         return Err(CallerError::Refused(refusal).into());
     }
-    if let Some(mut hold) = hold {
+    if let Some(mut hold) = hold
+        && hold.state == "held"
+    {
         hold.state = "beaten".into();
         hold.beaten_by = stored_id(caller.person_id());
         hold.beaten_channel = Some(channel(caller).into());
@@ -894,7 +896,6 @@ async fn settle_hold(
         && (host_kind(write, row).is_err()
             || host_check(write, row, &decider, decision).await?.is_some())
     {
-        write.finish_without_record();
         return Ok(false);
     }
     row.status = "resolved".into();
@@ -1098,12 +1099,7 @@ async fn host_check(
     let Some(kind) = host_kind(write, row)? else {
         return Ok(None);
     };
-    let target: Option<HostTarget> = row
-        .host_target
-        .clone()
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(anyhow::Error::from)?;
+    let target = host_target(row)?;
     Ok(kind
         .check(
             write.transaction(),
@@ -1121,13 +1117,19 @@ async fn host_effect(
     let Some(kind) = host_kind(write, row)? else {
         return Ok(());
     };
-    let target: Option<HostTarget> = row
+    let target = host_target(row)?;
+    Ok(kind
+        .effect(write, &host_ask(row, decider, decision, target.as_ref()))
+        .await?)
+}
+
+fn host_target(
+    row: &space_person_request::Model,
+) -> Result<Option<HostTarget>, PersonRequestError> {
+    Ok(row
         .host_target
         .clone()
         .map(serde_json::from_value)
         .transpose()
-        .map_err(anyhow::Error::from)?;
-    Ok(kind
-        .effect(write, &host_ask(row, decider, decision, target.as_ref()))
-        .await?)
+        .map_err(anyhow::Error::from)?)
 }

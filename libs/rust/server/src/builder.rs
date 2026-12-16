@@ -432,18 +432,16 @@ impl ServerBuilder {
         self.build_initial_jobs()?;
         let types = TypeRegistry::new([core_types(), take(&mut self.notification_types)].concat())
             .map_err(ServerError::NotificationType)?;
-        let erasure = ErasureRegistry::new(
-            [
-                purge_functions(),
-                account_purge_functions(),
-                file_purge_functions(),
-                moment_fact_purge_functions(),
-                take(&mut self.purge_functions),
-            ]
-            .concat(),
-            file_location_owners(),
-        )
-        .map_err(purge_failure)?;
+        let purges = [
+            purge_functions(),
+            account_purge_functions(),
+            file_purge_functions(),
+            moment_fact_purge_functions(),
+            take(&mut self.purge_functions),
+        ]
+        .concat();
+        let erasure =
+            ErasureRegistry::new(purges, file_location_owners()).map_err(purge_failure)?;
         self.parts.insert(Arc::new(types));
         self.parts.insert(erasure);
         self.parts.insert(take(&mut self.mcp_tools));

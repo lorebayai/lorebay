@@ -150,10 +150,7 @@ pub async fn ask_request(
         .clone();
     let operation = match (kind.form(), &input.words) {
         (RequestForm::Question, HostRequestWords::Question { .. }) => WriteOperation::AskQuestion,
-        (RequestForm::Approval, HostRequestWords::Approval { .. }) => {
-            caller.agent()?;
-            WriteOperation::AskApproval
-        }
+        (RequestForm::Approval, HostRequestWords::Approval { .. }) => WriteOperation::AskApproval,
         _ => {
             return Err(invalid(
                 "kind",
