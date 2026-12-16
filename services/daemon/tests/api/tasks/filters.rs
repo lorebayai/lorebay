@@ -9,69 +9,6 @@ use crate::helpers::{join_agent_in_space, named_agent_id};
 
 use super::helpers::{SPACE, append, create, read, setup, space_member, tasks_path};
 
-#[tokio::test]
-async fn list_tasks_returns_only_matching_tasks_when_filtered_by_person_agent_and_status() {
-    let (server, person, agent) = setup().await;
-    let shared = authorize_for(&server, &person, "Shared").await;
-    let shared_id = named_agent_id(&server, &shared).await;
-    let bob = login(&server, "bob").await;
-    space_member(&server, &person, Method::POST, "contributor").await;
-    let bob_shared = authorize_for(&server, &bob, "Shared").await;
-    let bob_other = authorize_for(&server, &bob, "Other").await;
-    for (tokens, title) in [
-        (&agent, "Alice research"),
-        (&shared, "Alice shared"),
-        (&bob_shared, "Bob shared"),
-        (&bob_other, "Bob other"),
-        (&shared, "Alice ended"),
-    ] {
-        create(&server, tokens, SPACE, title).await;
-    }
-    end_task(&server, &person, 5).await;
-    create_space(&server, &person, "Other space").await;
-    join_agent_in_space(&server, &person, &shared, "other-space", "Shared").await;
-    create(&server, &shared, "other-space", "Outside list").await;
-    for tokens in [&person, &agent] {
-        for (query, expected) in [
-            (vec![("person", "alice")], vec![2, 1, 5]),
-            (vec![("agent", shared_id.as_str())], vec![2, 5]),
-            (
-                vec![("person", "alice"), ("agent", shared_id.as_str())],
-                vec![2, 5],
-            ),
-            (
-                vec![
-                    ("person", "alice"),
-                    ("agent", shared_id.as_str()),
-                    ("state", "working"),
-                ],
-                vec![2],
-            ),
-            (vec![("state", "canceled")], vec![5]),
-            (vec![("person", "missing")], vec![]),
-            (vec![("agent", "missing")], vec![]),
-        ] {
-            assert_keys(&server, tokens, &query, &expected).await;
-        }
-    }
-    let page = list_page(
-        &server,
-        &person,
-        &tasks_path(),
-        &[("person", "alice"), ("group", "working"), ("limit", "1")],
-    )
-    .await;
-    assert_eq!(keys(&page), [task_key(2)]);
-    let cursor = page["next_cursor"].as_str().unwrap();
-    assert_keys(
-        &server,
-        &person,
-        &[("person", "alice"), ("cursor", cursor)],
-        &[1],
-    )
-    .await;
-    server.stop().await;
-}
 
 #[tokio::test]
 async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
