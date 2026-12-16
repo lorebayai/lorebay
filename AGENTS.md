@@ -14,6 +14,9 @@ Repository orientation:
 - Tests exist only in Rust crates and the test suites under `tests/`,
   written to [testing.md](playbook/topics/testing.md). The web pages and dev
   tooling have no tests; type checks and lint cover them.
+- Before planning, building or reviewing UI, read
+  [ui-workflow.md](playbook/topics/ui-workflow.md), even when working outside
+  the UI folders.
 - Issue, pull request and commit text is public: state the full behavior and
   link nothing a reader without access can't open.
 - `moon run root:lint` must pass. It runs `prettier --check .`,

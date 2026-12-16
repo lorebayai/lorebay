@@ -7,6 +7,11 @@ packages:
 allowBuilds:
   esbuild: true
 
+permissions:
+  # Approving this skill makes pnpm rewrite the tracked links in .agents/skills and .claude/skills.
+  "@ui-sdk/core":
+    skills: false
+
 catalog:
   "@axe-core/playwright": 4.14.1
   "@fontsource-variable/fraunces": 5.3.0

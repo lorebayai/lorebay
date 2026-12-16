@@ -42,6 +42,11 @@ for its required tools and local usage.
 For the journeys (`moon run root:journeys`) and the story sweep, install
 Playwright's Chromium as the [E2E suite](tests/e2e/README.md#usage) says.
 
+For UI work, restore the agent skills that `skills-lock.json` pins,
+`impeccable` and `emil-design-eng`, in each worktree with the command in
+[contribution.md](playbook/core/contribution.md#worktrees). `pnpm install`
+supplies the `ui-sdk` skill.
+
 Install moon, then add `~/.moon/bin` to `PATH`:
 
 ```bash
