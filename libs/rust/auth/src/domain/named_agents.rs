@@ -2792,6 +2792,7 @@ async fn control_agent(
         agent_id: control.id.into(),
         space_id: None,
         cause: "agent_disconnected".into(),
+        reason: disconnection_reason(write.transaction(), caller).await?,
         membership: lorebay_core::AgentMembershipEffect::Remove,
         actor_id: Some(caller.person_id.clone()),
         now: control.now,
@@ -3181,20 +3182,25 @@ async fn replay_control_agent(
         .iter()
         .find(|row| row.id.to_string() == spec.id)
         .ok_or(NamedAgentError::NotFound)?;
-    let effects = lorebay_core::preview_agent_departure(
-        write.transaction(),
-        &caller.tenant_id,
-        &lorebay_core::AgentDepartureInput::builder()
-            .agent_id(spec.id)
-            .space_id(None)
-            .cause("agent_disconnected")
-            .membership(lorebay_core::AgentMembershipEffect::Remove)
-            .actor_id(Some(caller.person_id.clone()))
-            .now(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)
-            .build(),
-    )
-    .await
-    .map_err(NamedAgentError::from)?;
+    let effects = if spec.mode == ControlMode::Confirm {
+        lorebay_core::AgentDeparture::default()
+    } else {
+        lorebay_core::preview_agent_departure(
+            write.transaction(),
+            &caller.tenant_id,
+            &lorebay_core::AgentDepartureInput::builder()
+                .agent_id(spec.id)
+                .space_id(None)
+                .cause("agent_disconnected")
+                .reason(disconnection_reason(write.transaction(), caller).await?)
+                .membership(lorebay_core::AgentMembershipEffect::Remove)
+                .actor_id(Some(caller.person_id.clone()))
+                .now(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)
+                .build(),
+        )
+        .await
+        .map_err(NamedAgentError::from)?
+    };
     write.finish_without_record();
     Ok(AgentControl {
         outcome: spec.mode.outcome().into(),
@@ -3202,4 +3208,15 @@ async fn replay_control_agent(
         connections: outcome.result_ids.iter().map(ToString::to_string).collect(),
         effects: Some(effects),
     })
+}
+
+async fn disconnection_reason(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+) -> Result<String, NamedAgentError> {
+    let actor = lorebay_core::person_by_id(transaction, &caller.tenant_id, caller.person_id())
+        .await
+        .map_err(anyhow::Error::from)?
+        .ok_or(NamedAgentError::NotFound)?;
+    Ok(format!("disconnected by {}", actor.name))
 }

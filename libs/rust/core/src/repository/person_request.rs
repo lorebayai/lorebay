@@ -178,11 +178,12 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         ids: &[Uuid],
         actor: Option<Uuid>,
         at: i64,
-        cause: &str,
+        (cause, reason): (&str, Option<&str>),
     ) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(Column::Status, Expr::value("withdrawn"))
             .col_expr(Column::Cause, Expr::value(cause))
+            .col_expr(Column::Reason, Expr::value(reason))
             .col_expr(Column::OpenTaskId, Expr::value(Option::<Uuid>::None))
             .col_expr(Column::WaitsOn, Expr::value(Option::<Uuid>::None))
             .col_expr(Column::DecidedBy, Expr::value(actor))

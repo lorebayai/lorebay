@@ -117,11 +117,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         }
         Entity::find()
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
-            .filter(
-                Condition::any()
-                    .add(Column::AgentId.is_in(agents.iter().copied()))
-                    .add(Column::Holder.is_in(agents.iter().copied())),
-            )
+            .filter(Column::Holder.is_in(agents.iter().copied()))
             .filter(Column::State.is_in(["planned", "working", "waiting"]))
             .order_by_asc(Column::SpaceId)
             .order_by_asc(Column::Id)

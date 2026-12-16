@@ -440,7 +440,16 @@ async fn disconnect_agent_ends_agent_sign_in() {
         names(&list_page(&server, &person, &agents_path(), &[]).await),
         json!([name])
     );
-    let response = revoke(&server, name, person["access_token"].as_str()).await;
+    let id = named_agent_id(&server, &agent.tokens).await;
+    let key = Uuid::now_v7().to_string();
+    let path = format!("{}/{id}/disconnect", agents_path());
+    let response = idempotency::send(
+        &server,
+        &person,
+        (Method::POST, &path, &key),
+        json!({"confirm":true}),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let body = response.json::<Value>().await.unwrap();
     assert_eq!(body["outcome"], "done");
@@ -479,7 +488,7 @@ async fn disconnect_agent_ends_agent_sign_in() {
             .status(),
         StatusCode::OK
     );
-    assert_reauthorized_agent(&server, &person, &agent, name).await;
+    assert_reauthorized_agent(&server, &person, &agent, name, &key).await;
     assert_keyed_agent_writes(&server, &person).await;
     server.stop().await;
 }
@@ -968,11 +977,16 @@ async fn assert_invalid_refresh(server: &Server, agent: &AuthorizedAgent) {
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one reconnect flow checks retained credentials and old-key replay against new work"
+)]
 async fn assert_reauthorized_agent(
     server: &Server,
     person: &Value,
     revoked: &AuthorizedAgent,
     name: &str,
+    key: &str,
 ) {
     let replacement = authorize_for_client(server, &revoked.client_id, person).await;
     assert_ne!(
@@ -991,6 +1005,37 @@ async fn assert_reauthorized_agent(
         list_response(&agents_path(), server, &replacement.tokens, &[]).await,
     )
     .await;
+    let spaces = list_page(server, &replacement.tokens, &namespace_path("/spaces"), &[]).await;
+    let space = spaces["items"][0]["slug"].as_str().unwrap();
+    let task = tasks::create(server, &replacement.tokens, space, "Work after reconnect").await;
+    let id = named_agent_id(server, &replacement.tokens).await;
+    let path = format!("{}/{id}/disconnect", agents_path());
+    let replayed = idempotency::send(
+        server,
+        person,
+        (Method::POST, &path, key),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(replayed.status(), StatusCode::OK);
+    let replayed = replayed.json::<Value>().await.unwrap();
+    assert_eq!(
+        replayed["effects"],
+        json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0})
+    );
+    let read = request(
+        server,
+        person,
+        Method::GET,
+        &format!(
+            "{}/tasks/{}",
+            namespace_space_path(space),
+            task["key"].as_str().unwrap()
+        ),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(read.json::<Value>().await.unwrap()["state"], "working");
     let response = server
         .refresh_oauth(
             &replacement.client_id,

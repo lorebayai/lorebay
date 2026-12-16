@@ -259,6 +259,7 @@ pub(crate) struct AgentJoinResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonRequestListItemResponse {
     cause: Option<String>,
+    reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_join: Option<AgentJoinResponse>,
     decisions: Vec<RequestDecision>,
@@ -569,6 +570,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
     fn try_from(item: PersonRequestListItem) -> Result<Self, Self::Error> {
         Ok(Self {
             cause: item.cause,
+            reason: item.reason,
             agent_join: item.agent_join.map(|join| AgentJoinResponse {
                 agent_id: join.agent_id,
                 space_id: join.space_id,

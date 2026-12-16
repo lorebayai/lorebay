@@ -93,6 +93,14 @@ Host approvals remain independent, and one person cannot give two OKs.
 `ServerWords` replaces or suppresses six Host instruction places.
 `create_space_for_agent` makes the sponsor Owner and admits the named agent;
 `remove_agent_for_sponsor` requires `manage_agents` when naming a sponsor.
+`preview_sponsored_agent_departure` reads complete scoped work effects in a
+transaction; its membership mode distinguishes Viewer changes from removals.
+`end_sponsored_agent_work` applies them inside an already-authorized Host write.
+The Host supplies the membership scope and machine cause, completes its own
+access change in that transaction and commits once through `finish_write`.
+`AgentDeparture` gives counts and scoped canceled, returned and withdrawn keys.
+Agent work reasons are separate from membership/request machine cause codes;
+request reads expose both `cause` and `reason`.
 `withdraw_person_request` takes a request target and optional proposal ID.
 `LibraryState::permissions` reads the Host's hook in an existing transaction.
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`

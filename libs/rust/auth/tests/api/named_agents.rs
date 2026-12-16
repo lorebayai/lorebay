@@ -2506,6 +2506,21 @@ async fn assert_connection_controls(
     (first, second): (&Value, &Value),
     alpha: &str,
 ) -> Result<()> {
+    let mut worker = token_caller(auth, token(first)?, "org-a").await?;
+    worker.agent = Some(lorebay_core::AgentIdentity {
+        id: alpha.into(),
+        name: "Alpha".into(),
+    });
+    let title = "Surviving connection work".to_owned().try_into()?;
+    let task = auth
+        .library
+        .run_write(async |write| lorebay_core::create_task(write, &worker, "team", title).await)
+        .await?;
+    let before = serde_json::to_value(
+        lorebay_core::read_task_by_id(&auth.library, &worker, task.task_id.expose(), None)
+            .await?
+            .task,
+    )?;
     let sid = super::helpers::token_sid(first)?;
     let path = format!("/namespaces/org-a/sign-ins/{sid}/disconnect");
     let preview = response_json(
@@ -2619,6 +2634,16 @@ async fn assert_connection_controls(
         .context("retained Beta")?;
     assert_eq!(beta["state"], "needs-sign-in");
     let caller = token_caller(auth, token(second)?, "org-a").await?;
+    let mut survivor = caller.clone();
+    survivor.agent = worker.agent.clone();
+    assert_eq!(
+        serde_json::to_value(
+            lorebay_core::read_task_by_id(&auth.library, &survivor, task.task_id.expose(), None)
+                .await?
+                .task
+        )?,
+        before
+    );
     let isolated = lorebay_auth::get_session_start(auth, &caller, None, Some("window-b")).await?;
     assert_eq!(isolated["agent"]["id"], alpha);
     assert_eq!(
@@ -3420,6 +3445,7 @@ async fn removed_membership_refuses_rename(
                         agent_id: agent.into(),
                         space_id: Some(prompt.space.id.clone()),
                         cause: "agent_removed".into(),
+                        reason: "disconnected by alice".into(),
                         actor_id: Some(owner.person_id.clone()),
                         now: lorebay_types::now_millis()?,
                         membership: lorebay_core::AgentMembershipEffect::Remove,

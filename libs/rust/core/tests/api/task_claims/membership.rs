@@ -150,6 +150,7 @@ async fn race(fixture: &Fixture, guardian: &Caller, cause: &str, reopen: bool) -
                                 agent_id: caller.agent()?.into(),
                                 space_id: Some(space_id),
                                 cause: departure_cause,
+                                reason: "disconnected by alice".into(),
                                 actor_id: Some(person.person_id.clone()),
                                 now: lorebay_types::now_millis()?,
                                 membership: AgentMembershipEffect::Remove,

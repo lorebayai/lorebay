@@ -1258,6 +1258,7 @@ async fn open_join_request(
             status: Set("pending".into()),
             kind: Set("agent_join".into()),
             cause: Set(None),
+            reason: Set(None),
             decided_by: Set(None),
             decided_at: Set(None),
             created_at: Set(time),

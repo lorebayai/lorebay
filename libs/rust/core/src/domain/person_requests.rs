@@ -655,6 +655,7 @@ fn new_parent(
         resolution_text: None,
         picked_up_at: None,
         cause: None,
+        reason: None,
         decided_by: None,
         decided_at: None,
         created_at: stored_time(now_millis()?)?,

@@ -17,7 +17,7 @@ use crate::repository::{
 };
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, Page, PageOptions, SpaceAccessError,
-    SpaceReference, SpaceRole, Write, WriteOperation, depart_sponsored_agents,
+    SpaceReference, SpaceRole, Write, WriteOperation, end_sponsored_agent_work,
     lock_tenant_for_write, require_live_tenant, resolve_space,
 };
 
@@ -299,7 +299,7 @@ pub async fn change_space_member_role_in(
         .update(model)
         .await?;
     if role == SpaceRole::Viewer {
-        depart_sponsored_agents(
+        end_sponsored_agent_work(
             write,
             &caller.tenant_id,
             &changed_person.to_string(),
@@ -365,7 +365,7 @@ pub async fn remove_space_member_in(
         .build()
         .delete(target.id)
         .await?;
-    depart_sponsored_agents(
+    let effects = end_sponsored_agent_work(
         write,
         &caller.tenant_id,
         &changed_person.to_string(),
@@ -392,7 +392,12 @@ pub async fn remove_space_member_in(
         ),
     )
     .await?;
-    write.record(WriteOperation::RemoveMember, &caller.tenant_id, vec![refs]);
+    write.record_metadata(
+        WriteOperation::RemoveMember,
+        &caller.tenant_id,
+        vec![refs],
+        effects.removal_metadata(),
+    );
     Ok(())
 }
 

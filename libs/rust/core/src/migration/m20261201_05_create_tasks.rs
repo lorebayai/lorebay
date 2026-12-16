@@ -152,8 +152,10 @@ fn task_checks(table: &mut TableCreateStatement) {
         )
         .check(
             Expr::col(SpaceTask::State)
-                .is_in(["waiting", "failed", "canceled"])
-                .eq(Expr::col(SpaceTask::StateReason).is_not_null()),
+                .eq("planned")
+                .or(Expr::col(SpaceTask::State)
+                    .is_in(["waiting", "failed", "canceled"])
+                    .eq(Expr::col(SpaceTask::StateReason).is_not_null())),
         )
         .check((
             "space_task_latest_checkpoint_headline_check",

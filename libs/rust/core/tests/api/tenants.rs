@@ -1193,6 +1193,10 @@ async fn assert_leaving_person_record(state: &LibraryState, records: &super::hel
     let committed = records.lock().unwrap();
     assert_eq!(committed.len(), 10);
     assert_eq!(committed[9][0].operation, WriteOperation::RemovePerson);
+    assert_eq!(
+        committed[9][0].metadata["canceled_tasks"],
+        serde_json::json!([])
+    );
     assert_eq!(committed[9][0].caller.as_ref(), Some(&second_caller));
 }
 
@@ -1272,6 +1276,10 @@ async fn person_history_keeps_identity_when_active_username_is_reused() {
     reason = "ordered identity reuse and preserved attribution scenario"
 )]
 async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
+    use lorebay_core::{
+        NewKnowledgeEntry, PersonRequestContent, PersonRequestSource, PersonRequestStatus,
+        TaskState, read_person_request_by_id, read_task_by_id, submit_person_request,
+    };
     let records = Records::default();
     let state = fixture.recording_state(&records);
     create_space_as_owner(&state, &fixture.person, NewSpace::new("Team".into(), None)?).await?;
@@ -1293,10 +1301,53 @@ async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
         read_namespace(&state, &fixture.person, SPACE).await?.id,
         TENANT_ID
     );
+    let request = state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestSource::WaitingTask(super::helpers::target(&first)),
+                PersonRequestContent::Create(NewKnowledgeEntry::new(
+                    "history-request".into(),
+                    None,
+                    "Review".into(),
+                    "Body".into(),
+                )?),
+            )
+            .await
+        })
+        .await?;
     let removed = state
         .run_write(async |write| remove_person(write, TENANT_ID, PERSON_ID).await)
         .await?;
     assert!(!removed.left);
+    assert_eq!(
+        read_task_by_id(&state, &observer, first.task_id.expose(), None)
+            .await?
+            .task
+            .state,
+        TaskState::Canceled
+    );
+    let (withdrawn, _) =
+        read_person_request_by_id(&state, &observer, &request.person_request.details.id).await?;
+    assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(
+        withdrawn.details.reason.as_deref(),
+        Some("disconnected by Lorebay")
+    );
+
+    let events =
+        lorebay_core::read_events(&fixture.database, lorebay_core::Position::START, 1_000).await?;
+    let removal = events
+        .iter()
+        .rev()
+        .find(|event| event.kind == "person.removed")
+        .ok_or_else(|| anyhow::anyhow!("person removal event"))?;
+    assert_eq!(
+        removal.metadata["canceled_tasks"],
+        serde_json::json!([first.key])
+    );
+
     assert_removed_space_refused(&state, &fixture.person, &records).await?;
     assert_repeated_removal(&state, fixture, &removed).await?;
     assert_person_tasks(fixture, &observer, &[(&first.key, "Original Alice")]).await?;

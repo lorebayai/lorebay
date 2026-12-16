@@ -311,7 +311,7 @@ async fn change_task_fails_when_task_belongs_to_another_party() {
     );
     assert_eq!(
         read(&server, &person, &task_key(2)).await["state_reason"],
-        "sponsor_removed"
+        "disconnected by Lorebay"
     );
     server.stop().await;
 }
