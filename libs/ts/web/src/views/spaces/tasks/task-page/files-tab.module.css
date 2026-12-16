@@ -50,6 +50,10 @@
   border-radius: var(--radius-md);
 }
 
+.linkLine {
+  overflow-wrap: anywhere;
+}
+
 .more {
   justify-self: start;
   max-inline-size: 100%;

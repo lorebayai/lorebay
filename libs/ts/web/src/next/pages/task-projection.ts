@@ -246,7 +246,7 @@ function taskFile(file: TaskFile, task: TaskDetail): FileRecord {
     const { address, title } = file.link;
     return {
       ...record,
-      title: title ?? address.replace(/^https?:\/\//iu, ""),
+      title: title ?? address.replace(/^https?:[/\\]*/iu, ""),
       kind: "link",
       group: "links",
       summary: file.summary ?? "",

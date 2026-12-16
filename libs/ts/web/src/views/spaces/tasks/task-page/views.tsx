@@ -59,7 +59,7 @@ type Draft = {
   size?: number;
   unscanned?: boolean;
   host?: string;
-  /** A link's address outside the app. */
+  /** A recorded link's address, opened in a new tab. */
   url?: string;
 };
 

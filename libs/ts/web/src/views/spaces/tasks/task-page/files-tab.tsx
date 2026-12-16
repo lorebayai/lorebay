@@ -117,7 +117,15 @@ function Group({
             key={file.id}
             id={file.id}
             title={file.title}
-            description={fileLine(file, groupVersion)}
+            description={
+              file.kind === "link" ? (
+                <span className={css.linkLine}>
+                  {fileLine(file, groupVersion)}
+                </span>
+              ) : (
+                fileLine(file, groupVersion)
+              )
+            }
             cover={{
               kind: file.kind,
               draft: file.draft,
