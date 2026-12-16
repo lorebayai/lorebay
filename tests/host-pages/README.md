@@ -14,9 +14,11 @@ moon run tests/host-pages:build
 moon run tests/e2e:host-pages
 ```
 
-The journey harness starts an owned HTTP backend and this host before worker
-discovery, and stops both after the worker. Cases share that startup and use
-separate browser sessions. The backend supplies the fixture's discovery,
+`moon run tests/e2e:host-pages` builds this host first. The journey harness
+copies `.next/static` into the standalone build once per run. For each fixture
+variant it starts an owned HTTP backend and the build's `server.js` before
+worker discovery, and stops both after the worker. Cases share that startup and
+use separate browser sessions. The backend supplies the fixture's discovery,
 account, namespace, endpoint and live-stream answers.
 
 ## Configuration
