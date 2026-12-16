@@ -89,14 +89,13 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
       ),
     ));
 
-  // TODO(#660): Bind the decision to the version read and exercise the decline reason choices.
   await test.step("the proposer's own person can't approve it, and an admin can", async () => {
     const decide = [
       "knowledge",
       "approve",
       proposal.id,
-      "--revision",
-      String(proposal.revision),
+      "--hash",
+      proposal.hash,
       "--space",
       space.slug,
     ];
@@ -128,9 +127,11 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
         "decline",
         proposal.id,
         "--reason",
+        "not_needed",
+        "--text",
         "Ana needs a break",
-        "--revision",
-        String(proposal.revision),
+        "--hash",
+        proposal.hash,
         "--space",
         space.slug,
       ),

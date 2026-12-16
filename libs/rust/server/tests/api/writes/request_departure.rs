@@ -109,7 +109,7 @@ async fn assert_request_decidable(router: &Router, person: &str, base: &str, req
             Method::POST,
             &format!("{base}/knowledge/proposals/{proposal}/approve"),
         ),
-        Some(json!({"revision":1})),
+        Some(json!({"hash":request["proposals"][0]["hash"]})),
         (Some(person), None),
         StatusCode::OK,
     )

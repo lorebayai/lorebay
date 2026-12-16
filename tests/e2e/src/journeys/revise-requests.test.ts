@@ -87,7 +87,7 @@ test("core/spaces/knowledge: Propose a change to Knowledge", async ({
     return request;
   });
   const proposal = onlyProposal(request);
-  const readRevision = async () =>
+  const readHash = async () =>
     onlyProposal(
       cliRecord<RequestRecord>(
         await owners.cli.run(
@@ -98,21 +98,20 @@ test("core/spaces/knowledge: Propose a change to Knowledge", async ({
           space.slug,
         ),
       ),
-    ).revision;
-  // TODO(#660): Bind the approval to the version read.
-  const approve = (revision: number) =>
+    ).hash;
+  const approve = (hash: string) =>
     owners.cli.run(
       "knowledge",
       "approve",
       proposal.id,
-      "--revision",
-      String(revision),
+      "--hash",
+      hash,
       "--space",
       space.slug,
     );
 
   await test.step("the agent's sponsor can't revise it", async () => {
-    const revision = await readRevision();
+    const revision = await readHash();
     cliRefusal(
       await owners.cli.run(
         "request",
@@ -126,10 +125,10 @@ test("core/spaces/knowledge: Propose a change to Knowledge", async ({
         "Sponsor edit",
       ),
     );
-    expect(await readRevision()).toBe(revision);
+    expect(await readHash()).toBe(revision);
   });
   await test.step("another party can't revise it", async () => {
-    const revision = await readRevision();
+    const revision = await readHash();
     cliRefusal(
       await teammates.cli.run(
         "request",
@@ -143,7 +142,7 @@ test("core/spaces/knowledge: Propose a change to Knowledge", async ({
         "# Onboarding\n\nAsk Ben.",
       ),
     );
-    expect(await readRevision()).toBe(revision);
+    expect(await readHash()).toBe(revision);
   });
 
   const proposed =
@@ -159,7 +158,26 @@ test("core/spaces/knowledge: Propose a change to Knowledge", async ({
     expect(revised.was_outdated).toBe(false);
   });
 
-  // TODO(#660): Cover automatic rebase when a published change leaves the proposal applicable.
+  await test.step("a summary edit re-bases the body proposal", async () => {
+    const stale = await readHash();
+    cliRecord(
+      await owners.cli.run(
+        "knowledge",
+        "edit",
+        entry.key,
+        "--space",
+        space.slug,
+        "--version",
+        "1",
+        "--summary",
+        "Onboarding and setup",
+      ),
+    );
+    expect(await readHash()).not.toBe(stale);
+    const refused = await approve(stale);
+    cliRefusal(refused);
+    expect(refused.problem?.code).toBe("knowledge.proposal_changed");
+  });
   await test.step("a lead's conflicting change outdates it", async () => {
     const changed = "# Onboarding\n\nRead the README first.";
     const change = cliRecord<EntryRecord>(
@@ -170,33 +188,39 @@ test("core/spaces/knowledge: Propose a change to Knowledge", async ({
         "--space",
         space.slug,
         "--version",
-        "1",
+        "2",
         "--content",
         changed,
       ),
     );
-    expect(change.version).toBe(2);
-    cliRefusal(await approve(await readRevision()));
+    expect(change.version).toBe(3);
+    const refused = await approve(await readHash());
+    cliRefusal(refused);
+    expect(refused.problem?.code).toBe("knowledge.proposal_out_of_date");
     expect(await showEntry(owners, space, entry.key)).toMatchObject({
-      version: 2,
+      version: 3,
       content: changed,
     });
   });
 
   await test.step("the agent brings it up to date, and only its latest revision is approved", async () => {
-    const stale = await readRevision();
+    const stale = await readHash();
     const refreshed = toolRecord<Revised>(
       await toolWrite(editor, "revise_request", {
         request_id: request.id,
         proposal_id: proposal.id,
+        content:
+          "# Onboarding\n\nRead the README first, then the setup guide and glossary.",
       }),
     );
     expect(refreshed.was_outdated).toBe(true);
     cliRefusal(await approve(stale));
-    cliRecord(await approve(await readRevision()));
+    cliRecord(await approve(await readHash()));
     expect(await showEntry(owners, space, entry.key)).toMatchObject({
-      version: 3,
-      content: proposed,
+      version: 4,
+      summary: "Onboarding and setup",
+      content:
+        "# Onboarding\n\nRead the README first, then the setup guide and glossary.",
     });
   });
 });

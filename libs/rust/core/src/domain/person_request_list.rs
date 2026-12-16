@@ -18,19 +18,22 @@ use super::request_decide::{database_now, decision_channel, decision_outcome, op
 use super::space_access::{READ_ROLES, SpaceRole, check_space, roles_in_spaces};
 use super::spaces::SpaceIdentity;
 use super::{
-    ApprovalValue, IfNoAnswer, Page, PageOptions, PersonRequestAction, PersonRequestError,
-    PersonRequestFilters, PersonRequestStatus, TaskKeyword,
+    ApprovalValue, DeclineReason, DuplicateEntryRef, IfNoAnswer, Page, PageOptions,
+    PersonRequestAction, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
+    TaskKeyword,
 };
 use crate::domain::stored::{valid_wire_time, wire_time};
 use crate::entity::{
     space_agent_approval, space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_person_request, space_request_assignment as assignment, space_request_hold, space_task,
+    space_knowledge_version as version, space_person_request,
+    space_request_assignment as assignment, space_request_hold, space_task,
 };
 use crate::operation::OperationAccess;
 use crate::repository::{
-    AgentApprovalRepository, KnowledgeProposalRepository, PersonRequestAfter,
-    PersonRequestListRequest, PersonRequestRepository, RequestAssignmentRepository,
-    RequestHoldRepository, SpaceRepository, TaskRepository, WaitingRequestRepository,
+    AgentApprovalRepository, KnowledgeProposalRepository, KnowledgeRepository,
+    KnowledgeVersionRepository, PersonRequestAfter, PersonRequestListRequest,
+    PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository, SpaceRepository,
+    TaskRepository, WaitingRequestRepository,
 };
 use crate::{CallTarget, Caller, HostTarget, LibraryState, OperationHandle, RequestKinds};
 
@@ -38,7 +41,7 @@ use crate::{CallTarget, Caller, HostTarget, LibraryState, OperationHandle, Reque
 #[serde(untagged)]
 pub enum DecisionBound {
     Agent { agent: String, space: String },
-    Revision { revision: i64 },
+    Proposal { proposal: String, hash: String },
     Version { version: i64 },
 }
 
@@ -184,6 +187,7 @@ pub struct KnowledgeProposal {
     pub status: PersonRequestStatus,
     pub target: PersonRequestEntry,
     pub revision: i64,
+    pub hash: String,
     pub requested_by: String,
     pub requester_agent_id: Option<String>,
     pub requester_agent_name: Option<String>,
@@ -206,6 +210,8 @@ pub struct KnowledgeProposal {
     pub decided_by: Option<String>,
     pub decided_at: Option<i64>,
     pub reject_reason: Option<String>,
+    pub decline_reason: Option<DeclineReason>,
+    pub decline_duplicate_of: Option<DuplicateEntryRef>,
     pub decisions: Vec<RequestDecision>,
     pub created_at: i64,
 }
@@ -351,7 +357,8 @@ pub(super) async fn project_requests_at(
         .await?;
     let rows = computed_requests(rows, &holds, now);
     let rows = rows.as_slice();
-    let (children, assignments, approvals) = projection_history(handle, rows, &ids).await?;
+    let (children, assignments, approvals, versions, duplicates) =
+        projection_history(handle, rows, &ids).await?;
     let mut people = projection_people(rows, &children, &assignments, &approvals);
     people.extend(
         rows.iter()
@@ -374,6 +381,8 @@ pub(super) async fn project_requests_at(
         approvals: &approvals,
         agents: &agents,
         children: &children,
+        versions: &versions,
+        duplicates: &duplicates,
         assignments: &assignments,
         names: &names,
         roles: &roles,
@@ -419,6 +428,8 @@ struct RequestProjection<'a> {
     approvals: &'a [space_agent_approval::Model],
     agents: &'a HashMap<Uuid, String>,
     children: &'a [(proposal::Model, Option<entry::Model>)],
+    versions: &'a [version::Model],
+    duplicates: &'a [entry::Model],
     assignments: &'a [assignment::Model],
     names: &'a HashMap<String, String>,
     roles: &'a HashMap<Uuid, Option<SpaceRole>>,
@@ -775,6 +786,49 @@ impl RequestProjection<'_> {
         child: &proposal::Model,
         entry: &entry::Model,
     ) -> Result<KnowledgeProposal, PersonRequestError> {
+        let hash = super::knowledge_hash::proposal_hash(
+            child,
+            entry,
+            self.versions
+                .iter()
+                .filter(|v| {
+                    v.knowledge_id == child.knowledge_id
+                        && Some(v.version) <= child.base_version
+                        && v.kind == "content"
+                })
+                .max_by_key(|v| v.version),
+        )?;
+        let reason = child
+            .decline_reason
+            .as_deref()
+            .map(DeclineReason::try_from)
+            .transpose()?;
+        let duplicate = self
+            .duplicates
+            .iter()
+            .find(|entry| Some(entry.id) == child.decline_duplicate_of);
+
+        let mut result = self.child_record(child, entry, &hash)?;
+        result.reject_reason = format_decline_reason(
+            reason,
+            duplicate.map(|entry| entry.path.as_str()),
+            child.reject_reason.as_deref(),
+        );
+        result.decline_reason = reason;
+        result.decline_duplicate_of = duplicate.map(|entry| DuplicateEntryRef {
+            id: entry.id.to_string(),
+            key: format_key(KeyKind::Knowledge, entry.number),
+            path: entry.path.clone(),
+        });
+        Ok(result)
+    }
+
+    fn child_record(
+        &self,
+        child: &proposal::Model,
+        entry: &entry::Model,
+        hash: &str,
+    ) -> Result<KnowledgeProposal, PersonRequestError> {
         let pending = child.status == "pending";
         Ok(KnowledgeProposal {
             id: child.id.to_string(),
@@ -789,6 +843,7 @@ impl RequestProjection<'_> {
                 version: entry.latest_version,
             },
             revision: child.revision,
+            hash: hash.to_owned(),
             requested_by: person_name(self.names, child.requested_by)?,
             requester_agent_id: child.requester_agent_id.map(|id| id.to_string()),
             requester_agent_name: child
@@ -827,13 +882,15 @@ impl RequestProjection<'_> {
                 .map(|id| person_name(self.names, id))
                 .transpose()?,
             decided_at: child.decided_at.map(wire_time),
-            reject_reason: child.reject_reason.clone(),
-            decisions: self.decisions(child),
+            reject_reason: None,
+            decline_reason: None,
+            decline_duplicate_of: None,
+            decisions: self.decisions(child, hash),
             created_at: wire_time(child.created_at),
         })
     }
 
-    fn decisions(&self, child: &proposal::Model) -> Vec<RequestDecision> {
+    fn decisions(&self, child: &proposal::Model, hash: &str) -> Vec<RequestDecision> {
         let role = self.roles.get(&child.space_id).copied().flatten();
         let can_decide = !self.caller.is_agent()
             && matches!(
@@ -845,10 +902,10 @@ impl RequestProjection<'_> {
                 || child.requested_by.to_string() != self.caller.person_id);
         let mut decisions = Vec::new();
         if child.status == "pending" && can_approve {
-            decisions.push(proposal_decision("approve", "Approve", child.revision));
+            decisions.push(proposal_decision("approve", "Approve", child, hash));
         }
         if child.status == "pending" && can_decide {
-            decisions.push(proposal_decision("decline", "Decline", child.revision));
+            decisions.push(proposal_decision("decline", "Decline", child, hash));
         }
         decisions
     }
@@ -1100,6 +1157,8 @@ type RequestHistory = (
     Vec<(proposal::Model, Option<entry::Model>)>,
     Vec<assignment::Model>,
     Vec<space_agent_approval::Model>,
+    Vec<version::Model>,
+    Vec<entry::Model>,
 );
 async fn projection_history(
     handle: OperationHandle<'_>,
@@ -1127,16 +1186,63 @@ async fn projection_history(
                 .collect::<Vec<_>>(),
         )
         .await?;
-    Ok((children, assignments, approvals))
+    let pairs = children
+        .iter()
+        .filter_map(|(child, _)| child.base_version.map(|v| (child.knowledge_id, v)))
+        .collect::<BTreeSet<_>>();
+    let versions = KnowledgeVersionRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_pairs(&pairs.into_iter().collect::<Vec<_>>())
+        .await?;
+    let ids = children
+        .iter()
+        .filter_map(|(child, _)| child.decline_duplicate_of)
+        .collect::<BTreeSet<_>>();
+    let duplicates = KnowledgeRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_ids(&ids.into_iter().collect::<Vec<_>>())
+        .await?;
+    Ok((children, assignments, approvals, versions, duplicates))
 }
 
-fn proposal_decision(operation: &str, label: &str, revision: i64) -> RequestDecision {
+fn proposal_decision(
+    operation: &str,
+    label: &str,
+    child: &proposal::Model,
+    hash: &str,
+) -> RequestDecision {
     RequestDecision {
         operation: operation.into(),
         label: label.into(),
         required_parts: Vec::new(),
-        bound: DecisionBound::Revision { revision },
+        bound: DecisionBound::Proposal {
+            proposal: child.id.to_string(),
+            hash: hash.into(),
+        },
         requires_step_up: false,
         channel_limit: "ordinary".into(),
+    }
+}
+
+fn format_decline_reason(
+    reason: Option<DeclineReason>,
+    path: Option<&str>,
+    text: Option<&str>,
+) -> Option<String> {
+    let label = reason.map(|reason| {
+        if reason == DeclineReason::Duplicate {
+            path.map_or_else(
+                || reason.label().into(),
+                |path| format!("Duplicate of {path}"),
+            )
+        } else {
+            reason.label().into()
+        }
+    });
+    match (label, text) {
+        (Some(label), Some(text)) => Some(format!("{label}: {text}")),
+        (label, text) => label.or_else(|| text.map(str::to_owned)),
     }
 }

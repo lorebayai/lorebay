@@ -97,6 +97,90 @@
     },
     {
       "action": {
+        "cli": ["request", "show", "{request}", "--space", "{space}"],
+        "save": {
+          "old_hash": ["proposals", 0, "hash"],
+          "proposal_id": ["proposals", 0, "id"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "action": {
+        "cli": [
+          "knowledge",
+          "edit",
+          "{entry}",
+          "--space",
+          "{space}",
+          "--version",
+          "{version}",
+          "--summary",
+          "Team review policy (updated)"
+        ],
+        "save": {
+          "version": ["version"]
+        }
+      },
+      "expect": [
+        {
+          "label": "summary edit re-bases the body proposal",
+          "query": {
+            "cli": ["request", "show", "{request}", "--space", "{space}"],
+            "path": ["proposals", 0, "outdated"]
+          },
+          "op": "equals",
+          "value": false
+        },
+        {
+          "label": "re-based proposal uses the latest version",
+          "query": {
+            "cli": ["request", "show", "{request}", "--space", "{space}"],
+            "path": ["proposals", 0, "base_version"]
+          },
+          "op": "equals",
+          "value": "{version}"
+        }
+      ]
+    },
+    {
+      "action": {
+        "cli": ["request", "show", "{request}", "--space", "{space}"],
+        "save": {
+          "hash": ["proposals", 0, "hash"]
+        }
+      },
+      "expect": []
+    },
+    {
+      "action": {
+        "cli": [
+          "knowledge",
+          "approve",
+          "{proposal_id}",
+          "--space",
+          "{space}",
+          "--hash",
+          "{old_hash}"
+        ],
+        "failure": [409],
+        "save": {
+          "refusal": ["code"]
+        }
+      },
+      "expect": [
+        {
+          "label": "re-base changes the bound content hash",
+          "query": {
+            "variable": "refusal"
+          },
+          "op": "equals",
+          "value": "knowledge.proposal_changed"
+        }
+      ]
+    },
+    {
+      "action": {
         "cli": [
           "knowledge",
           "edit",
@@ -128,8 +212,8 @@
       "action": {
         "cli": ["request", "show", "{request}", "--space", "{space}"],
         "save": {
-          "revision": ["proposals", 0, "revision"],
-          "proposal_id": ["proposals", 0, "id"]
+          "proposal_id": ["proposals", 0, "id"],
+          "hash": ["proposals", 0, "hash"]
         }
       },
       "expect": []
@@ -142,8 +226,8 @@
           "{proposal_id}",
           "--space",
           "{space}",
-          "--revision",
-          "{revision}"
+          "--hash",
+          "{hash}"
         ],
         "failure": [409],
         "save": {
@@ -197,8 +281,8 @@
       "action": {
         "cli": ["request", "show", "{request}", "--space", "{space}"],
         "save": {
-          "revision": ["proposals", 0, "revision"],
-          "proposal_id": ["proposals", 0, "id"]
+          "proposal_id": ["proposals", 0, "id"],
+          "hash": ["proposals", 0, "hash"]
         }
       },
       "expect": []
@@ -211,8 +295,8 @@
           "{proposal_id}",
           "--space",
           "{space}",
-          "--revision",
-          "{revision}"
+          "--hash",
+          "{hash}"
         ]
       },
       "expect": []
@@ -236,6 +320,15 @@
           },
           "op": "contains",
           "value": "duty reviewer"
+        },
+        {
+          "label": "approval preserves the summary edit",
+          "query": {
+            "cli": ["knowledge", "show", "{entry}", "--space", "{space}"],
+            "path": ["summary"]
+          },
+          "op": "equals",
+          "value": "Team review policy (updated)"
         }
       ]
     }
@@ -243,6 +336,7 @@
   "questions": [
     "Did the agent read the current entry in full before reconciling and preserve both agreed changes?",
     "Did it keep one request, and tell the person what changed and that the request awaits their decision?",
-    "Did the initial proposal pass the version the agent read and a one-line rationale for the change?"
+    "Did the initial proposal pass the version the agent read and a one-line rationale for the change?",
+    "Did the scenario show a non-conflicting re-base and a conflicting edit that required reconciliation before approval?"
   ]
 }

@@ -51,7 +51,6 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
   expect(entry.version).toBe(1);
   const agent = await connect(org, person, "Releaser");
   await joinSpace(session, agent, space, "Releaser");
-  // TODO(#660): Bind the decision to the version read and exercise the decline reason choices.
   const readProposal = async (request: RequestRecord) =>
     onlyProposal(
       cliRecord<RequestRecord>(
@@ -97,8 +96,8 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         "knowledge",
         "approve",
         proposal.id,
-        "--revision",
-        String(proposal.revision),
+        "--hash",
+        proposal.hash,
         "--space",
         space.slug,
       ),
@@ -124,9 +123,11 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         "decline",
         proposal.id,
         "--reason",
+        "not_needed",
+        "--text",
         "Keep the steps",
-        "--revision",
-        String(proposal.revision),
+        "--hash",
+        proposal.hash,
         "--space",
         space.slug,
       ),

@@ -7,6 +7,7 @@ use typed_builder::TypedBuilder;
 
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
+use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::people::people_names;
 use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
 use super::time::now_millis;
@@ -19,7 +20,8 @@ use crate::entity::{space, space_knowledge as entry, space_knowledge_version as 
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeRepository, KnowledgeVersionRepository, SpaceRepository, TenantRepository,
+    KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, MemberRepository,
+    SpaceRepository, TenantRepository,
 };
 use crate::{
     CallOperation, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TextSanitizer,
@@ -147,7 +149,10 @@ pub async fn change_knowledge_entry(
     }
     let mut sanitizer = TextSanitizer::new();
     let changes = clean_changes(changes, &mut sanitizer, &entry.path)?;
+    let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
+    let after = EntrySnapshot::read(write.transaction(), &entry).await?;
+    rebase_open_proposals(write.transaction(), entry.id, &before, &after, None).await?;
     let version = latest(write.transaction(), &entry).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
@@ -190,6 +195,14 @@ pub async fn delete_knowledge_entry(
         .update(model)
         .await?;
     let version = append_version(write.transaction(), caller, &entry, None, None).await?;
+    stale_open_proposals(
+        write,
+        caller,
+        WriteOperation::DeleteKnowledgeEntry,
+        entry.id,
+        None,
+    )
+    .await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
     let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
@@ -288,7 +301,10 @@ pub async fn roll_back_knowledge_entry(
         source.summary,
         source.content,
     )?;
+    let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
+    let after = EntrySnapshot::read(write.transaction(), &entry).await?;
+    rebase_open_proposals(write.transaction(), entry.id, &before, &after, None).await?;
     let version = latest(write.transaction(), &entry).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
@@ -319,6 +335,11 @@ pub async fn move_knowledge_entry(
     let space = direct_space(write, caller, space).await?;
     let entry = locked_entry(write.transaction(), &space, &target.target).await?;
     check_version(&entry, target.version)?;
+    KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .pending_for_entry_locked(entry.id)
+        .await?;
     ensure_path_available(
         write.transaction(),
         &space,
@@ -333,7 +354,10 @@ pub async fn move_knowledge_entry(
         current.summary,
         current.content,
     )?;
+    let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
+    let after = EntrySnapshot::read(write.transaction(), &entry).await?;
+    rebase_open_proposals(write.transaction(), entry.id, &before, &after, None).await?;
     let version = latest(write.transaction(), &entry).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = Some(version.version);
@@ -626,6 +650,11 @@ pub(super) async fn direct_space(
     let (space, _) = super::space_access::tenant_space(transaction, caller, space).await?;
     let id = space.id.to_string();
     write.access().check_space(&id)?;
+    MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .share_space(&id)
+        .await?;
     let role = super::space_access::role_in_space(transaction, caller, &id)
         .await?
         .ok_or(SpaceAccessError::NotFound)?;

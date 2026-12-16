@@ -98,7 +98,7 @@ pub(super) fn list_person_requests() -> (ToolName, Tool) {
 pub(super) fn get_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::GetPersonRequest,
-        "Read one request by request_id, including its assignee, assignment history and each proposal target, content, status, revision, decisions and actors.",
+        "Read one request by request_id, including its assignee, assignment history and each proposal target, content, status, revision, hash, decisions and actors.",
         json!({"request_id":request_id()}),
         &["request_id"],
         true,
@@ -108,8 +108,8 @@ pub(super) fn get_person_request() -> (ToolName, Tool) {
 pub(super) fn revise_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::RevisePersonRequest,
-        "Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. Replace any provided path, name, summary or content; omit replacement fields to refresh its target version and name. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept.",
-        json!({"request_id":request_id(), "proposal_id": {"type":"string","format":"uuid","description":"The child proposal ID returned by propose_knowledge or get_request."}, "name":display_name(), "path":path(),
+        "Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. Replace any provided path, name, summary or content; omit replacement fields to refresh its target version and name. A delete request takes no replacement fields. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. No earlier revision is kept. A stale proposal answers knowledge.proposal_stale.",
+        json!({"request_id":request_id(), "proposal_id": {"type":"string","format":"uuid","description":"The child proposal ID returned by propose_knowledge or get_request, whose proposal includes its current hash."}, "name":display_name(), "path":path(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
             "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_CHARACTERS}}),
         &["request_id", "proposal_id"],

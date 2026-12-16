@@ -229,15 +229,12 @@ fn knowledge_proposal() -> TableCreateStatement {
         .col(timestamp_with_time_zone_null(
             SpaceKnowledgeProposal::DecidedAt,
         ))
+        .col(text_null(SpaceKnowledgeProposal::DeclineReason))
+        .col(uuid_null(SpaceKnowledgeProposal::DeclineDuplicateOf))
         .col(text_null(SpaceKnowledgeProposal::RejectReason))
-        .check((
-            "space_knowledge_proposal_reject_reason_check",
-            Expr::col(SpaceKnowledgeProposal::RejectReason)
-                .is_null()
-                .or(length(SpaceKnowledgeProposal::RejectReason).between(1, 2000)),
-        ))
         .col(timestamp_with_time_zone(SpaceKnowledgeProposal::CreatedAt))
         .to_owned();
+    knowledge_proposal_decline_checks(&mut table);
     knowledge_proposal_checks(&mut table);
     knowledge_proposal_foreign_keys(&mut table);
     table
@@ -270,38 +267,22 @@ fn knowledge_proposal_checks(table: &mut TableCreateStatement) {
                 .or(length(SpaceKnowledgeProposal::BaseDisplayName).between(1, 200)),
         ))
         .check(Expr::col(SpaceKnowledgeProposal::Action).is_in(["create", "change", "delete"]))
-        .check(Expr::col(SpaceKnowledgeProposal::Status).is_in([
-            "pending",
-            "approved",
-            "rejected",
-            "withdrawn",
-        ]))
+        .check((
+            "space_knowledge_proposal_status_check",
+            Expr::col(SpaceKnowledgeProposal::Status).is_in([
+                "pending",
+                "approved",
+                "rejected",
+                "withdrawn",
+                "stale",
+            ]),
+        ))
         .check(knowledge_proposal_action())
         .check(Expr::col(SpaceKnowledgeProposal::Revision).gte(1))
-        .check(
-            Cond::any()
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpaceKnowledgeProposal::Status).eq("pending"))
-                        .add(Expr::col(SpaceKnowledgeProposal::DecidedBy).is_null())
-                        .add(Expr::col(SpaceKnowledgeProposal::DecidedAt).is_null()),
-                )
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpaceKnowledgeProposal::Status).ne("pending"))
-                        .add(
-                            Cond::any()
-                                .add(Expr::col(SpaceKnowledgeProposal::Status).eq("withdrawn"))
-                                .add(Expr::col(SpaceKnowledgeProposal::DecidedBy).is_not_null()),
-                        )
-                        .add(Expr::col(SpaceKnowledgeProposal::DecidedAt).is_not_null()),
-                ),
-        )
-        .check(
-            Cond::any()
-                .add(Expr::col(SpaceKnowledgeProposal::Status).ne("rejected"))
-                .add(Expr::col(SpaceKnowledgeProposal::RejectReason).is_not_null()),
-        );
+        .check((
+            "space_knowledge_proposal_state_check",
+            knowledge_proposal_state(),
+        ));
 }
 
 fn knowledge_proposal_foreign_keys(table: &mut TableCreateStatement) {
@@ -677,4 +658,63 @@ async fn request_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         manager.create_index(definition).await?;
     }
     Ok(())
+}
+
+fn knowledge_proposal_decline_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_knowledge_proposal_reject_reason_check",
+            Expr::col(SpaceKnowledgeProposal::RejectReason)
+                .is_null()
+                .or(length(SpaceKnowledgeProposal::RejectReason).between(1, 2000)),
+        ))
+        .check((
+            "space_knowledge_proposal_decline_reason_check",
+            Expr::col(SpaceKnowledgeProposal::DeclineReason)
+                .is_null()
+                .or(Expr::col(SpaceKnowledgeProposal::DeclineReason).is_in([
+                    "duplicate",
+                    "not_true",
+                    "wrong_place",
+                    "not_needed",
+                ])),
+        ))
+        .check((
+            "space_knowledge_proposal_status_decline_reason_check",
+            Expr::col(SpaceKnowledgeProposal::Status)
+                .eq("rejected")
+                .or(Expr::col(SpaceKnowledgeProposal::DeclineReason).is_null()),
+        ))
+        .check((
+            "space_knowledge_proposal_decline_duplicate_of_check",
+            Cond::any()
+                .add(Expr::col(SpaceKnowledgeProposal::DeclineDuplicateOf).is_null())
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpaceKnowledgeProposal::DeclineReason).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeProposal::DeclineReason).eq("duplicate")),
+                ),
+        ));
+}
+
+fn knowledge_proposal_state() -> Cond {
+    Cond::any()
+        .add(
+            Cond::all()
+                .add(Expr::col(SpaceKnowledgeProposal::Status).eq("pending"))
+                .add(Expr::col(SpaceKnowledgeProposal::DecidedBy).is_null())
+                .add(Expr::col(SpaceKnowledgeProposal::DecidedAt).is_null()),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(SpaceKnowledgeProposal::Status).ne("pending"))
+                .add(
+                    Cond::any()
+                        .add(
+                            Expr::col(SpaceKnowledgeProposal::Status).is_in(["withdrawn", "stale"]),
+                        )
+                        .add(Expr::col(SpaceKnowledgeProposal::DecidedBy).is_not_null()),
+                )
+                .add(Expr::col(SpaceKnowledgeProposal::DecidedAt).is_not_null()),
+        )
 }

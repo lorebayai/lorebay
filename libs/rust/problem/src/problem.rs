@@ -63,6 +63,8 @@ pub struct Problem {
     pub retry_at: Option<Box<str>>,
     #[builder(default = None)]
     pub preview: Option<Vec<PreviewItem>>,
+    #[builder(default = None)]
+    pub proposal: Option<Value>,
 }
 
 /// The JSON body of a problem response.
@@ -94,6 +96,10 @@ pub struct ProblemDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub preview: Option<Vec<PreviewItem>>,
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub proposal: Option<Value>,
 }
 
 /// The JSON members for one invalid input field.
@@ -117,6 +123,7 @@ impl Problem {
             suggestion: self.suggestion.clone(),
             retry_at: self.retry_at.clone(),
             preview: self.preview.clone(),
+            proposal: self.proposal.clone(),
             errors: self
                 .errors
                 .iter()

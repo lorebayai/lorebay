@@ -234,9 +234,9 @@ async fn propose_knowledge_waits_until_approved_or_withdrawn() {
             proposal_path(&server, proposed["proposal_ids"][0].as_str().unwrap()).await
         );
         let body = if decision == "decline" {
-            json!({"reason":"Withdrawn by sponsor","revision":1})
+            json!({"text":"Withdrawn by sponsor","hash":proposed["proposals"][0]["hash"]})
         } else {
-            json!({"revision":1})
+            json!({"hash":proposed["proposals"][0]["hash"]})
         };
         let decider = if index == 0 { &bob } else { &person };
         let response = request(&server, decider, Method::POST, &path, body).await;
@@ -455,7 +455,7 @@ async fn assert_waiting_request_appends(
         person,
         Method::POST,
         &format!("{}/decline", proposal_path(server, child).await),
-        json!({"revision":1,"reason":"Only the first proposal is needed"}),
+        json!({"hash":appended["proposals"].as_array().unwrap().iter().find(|p| p["id"] == child).unwrap()["hash"],"text":"Only the first proposal is needed"}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);

@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 
 use crate::entity::space_person_request::Model;
 use crate::events::{
-    EventKind, REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_CREATED, REQUEST_WAITS_ON_AFTER,
+    EventKind, REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_CREATED, REQUEST_STALE,
+    REQUEST_WAITS_ON_AFTER,
 };
 
 pub(super) fn request_event_metadata(
@@ -19,6 +20,8 @@ pub(super) fn request_event_metadata(
     };
     let (before_state, after_state) = if kind == REQUEST_CREATED {
         ("", "pending")
+    } else if kind == REQUEST_STALE {
+        ("pending", "stale")
     } else {
         ("pending", "resolved")
     };

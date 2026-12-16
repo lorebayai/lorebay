@@ -105,17 +105,15 @@ pub async fn read(server: &Server, caller: &Value, key: &str) -> Value {
 }
 
 pub async fn approve(server: &Server, caller: &Value, key: &str) -> Value {
-    let proposal = read(server, caller, key).await["proposals"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let current = read(server, caller, key).await;
+    let proposal = current["proposals"][0]["id"].as_str().unwrap().to_owned();
     body(
         request(
             server,
             caller,
             Method::POST,
             &format!("{}/approve", proposal_path(server, &proposal).await),
-            json!({"revision":1}),
+            json!({"hash":current["proposals"][0]["hash"]}),
         )
         .await,
         StatusCode::OK,
@@ -124,17 +122,15 @@ pub async fn approve(server: &Server, caller: &Value, key: &str) -> Value {
 }
 
 pub async fn reject(server: &Server, caller: &Value, key: &str) -> Value {
-    let proposal = read(server, caller, key).await["proposals"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let current = read(server, caller, key).await;
+    let proposal = current["proposals"][0]["id"].as_str().unwrap().to_owned();
     body(
         request(
             server,
             caller,
             Method::POST,
             &format!("{}/decline", proposal_path(server, &proposal).await),
-            json!({"reason":"Superseded","revision":1}),
+            json!({"text":"Superseded","hash":current["proposals"][0]["hash"]}),
         )
         .await,
         StatusCode::OK,
@@ -306,17 +302,16 @@ pub async fn revise(server: &Server, caller: &Value, key: &str, mut changes: Val
 }
 
 pub async fn approve_revision(server: &Server, caller: &Value, key: &str, revision: i64) -> Value {
-    let proposal = read(server, caller, key).await["proposals"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let current = read(server, caller, key).await;
+    assert_eq!(current["proposals"][0]["revision"], revision);
+    let proposal = current["proposals"][0]["id"].as_str().unwrap().to_owned();
     body(
         request(
             server,
             caller,
             Method::POST,
             &format!("{}/approve", proposal_path(server, &proposal).await),
-            json!({"revision":revision}),
+            json!({"hash":current["proposals"][0]["hash"]}),
         )
         .await,
         StatusCode::OK,

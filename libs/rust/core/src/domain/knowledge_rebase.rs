@@ -1,0 +1,332 @@
+use std::collections::BTreeSet;
+
+use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
+use serde_json::json;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::KnowledgeError;
+use super::knowledge_input::KNOWLEDGE_CONTENT_MAX_CHARACTERS;
+use super::person_request_events::request_event_metadata;
+use super::stored::stored_time;
+use super::time::now_millis;
+use crate::entity::{
+    space_knowledge as entry, space_knowledge_proposal as proposal, space_person_request as request,
+};
+use crate::events::{REQUEST_RESOLVED, REQUEST_STALE};
+use crate::operation::object_refs;
+use crate::repository::{
+    KnowledgeProposalRepository, KnowledgeVersionRepository, PersonRequestRepository,
+};
+use crate::{Caller, Write, WriteOperation};
+
+const MAX_DIFF_EDIT_DISTANCE: usize = 2_000;
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct EntrySnapshot {
+    version: Option<i64>,
+    path: String,
+    display_name: Option<String>,
+    summary: Option<String>,
+    content: Option<String>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Hunk<'a> {
+    start: usize,
+    end: usize,
+    lines: Vec<&'a str>,
+}
+
+impl EntrySnapshot {
+    pub async fn read(
+        tx: &DatabaseTransaction,
+        entry: &entry::Model,
+    ) -> Result<Self, KnowledgeError> {
+        let content = if entry.latest_version.is_some() {
+            Some(
+                KnowledgeVersionRepository::builder()
+                    .connection(tx)
+                    .build()
+                    .last_content(&entry.id.to_string())
+                    .await?,
+            )
+        } else {
+            None
+        };
+        Ok(Self {
+            version: entry.latest_version,
+            path: entry.path.clone(),
+            display_name: entry.display_name.clone(),
+            summary: content.as_ref().and_then(|v| v.summary.clone()),
+            content: content.and_then(|v| v.content),
+        })
+    }
+}
+
+pub(super) async fn rebase_open_proposals(
+    tx: &DatabaseTransaction,
+    entry_id: Uuid,
+    before: &EntrySnapshot,
+    after: &EntrySnapshot,
+    exclude: Option<Uuid>,
+) -> Result<(), KnowledgeError> {
+    let repository = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build();
+    for mut proposal in repository.pending_for_entry_locked(entry_id).await? {
+        if Some(proposal.id) == exclude
+            || proposal.action != "change"
+            || proposal.base_version != before.version
+            || proposal.base_path.as_ref() != Some(&before.path)
+            || proposal.base_display_name != before.display_name
+        {
+            continue;
+        }
+        if (after.path != before.path && proposal.new_path.is_some())
+            || (after.display_name != before.display_name
+                && (proposal.clear_display_name || proposal.new_display_name.is_some()))
+            || (after.summary != before.summary && proposal.new_summary.is_some())
+        {
+            continue;
+        }
+        if after.content != before.content
+            && let Some(body) = &proposal.new_content
+        {
+            let Some(merged) = merge_body_passages(
+                before.content.as_deref().unwrap_or_default(),
+                after.content.as_deref().unwrap_or_default(),
+                body,
+            )
+            .filter(|merged| merged.chars().count() <= KNOWLEDGE_CONTENT_MAX_CHARACTERS) else {
+                continue;
+            };
+            proposal.new_content = Some(merged);
+        }
+        proposal.base_version = after.version;
+        proposal.base_path = Some(after.path.clone());
+        proposal.base_display_name = after.display_name.clone();
+        // Each proposal may have a different merged body and base; one bulk assignment cannot express them.
+        repository
+            .update(proposal.into_active_model().reset_all())
+            .await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn stale_open_proposals(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    entry_id: Uuid,
+    exclude: Option<(Uuid, Uuid)>,
+) -> Result<(), KnowledgeError> {
+    let proposals = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let ids = proposals.pending_parent_ids_for_entry(entry_id).await?;
+    let parents = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .locked_ids(&ids)
+        .await?;
+    let children = proposals
+        .pending_for_entry_locked(entry_id)
+        .await?
+        .into_iter()
+        .filter(|child| !exclude.is_some_and(|(id, _)| child.id == id))
+        .collect::<Vec<_>>();
+    if children.is_empty() {
+        return Ok(());
+    }
+    let affected = children
+        .iter()
+        .map(|child| child.request_id)
+        .collect::<BTreeSet<_>>();
+    proposals
+        .stale_ids(
+            &children.iter().map(|child| child.id).collect::<Vec<_>>(),
+            now_millis()?,
+        )
+        .await?;
+    let history = proposals
+        .children(&affected.iter().copied().collect::<Vec<_>>())
+        .await?;
+    // Parents keep distinct states, deciders and decision times after their children settle.
+    for parent in parents {
+        if !affected.contains(&parent.id) || exclude.is_some_and(|(_, id)| parent.id == id) {
+            continue;
+        }
+        settle_stale_parent(write, caller, operation, parent, &history).await?;
+    }
+    Ok(())
+}
+
+async fn settle_stale_parent(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    parent: request::Model,
+    history: &[(proposal::Model, Option<entry::Model>)],
+) -> Result<(), KnowledgeError> {
+    let children = history
+        .iter()
+        .map(|(child, _)| child)
+        .filter(|child| child.request_id == parent.id)
+        .collect::<Vec<_>>();
+    if children.iter().any(|child| child.status == "pending") {
+        return Ok(());
+    }
+    let last = children
+        .iter()
+        .copied()
+        .filter(|child| matches!(child.status.as_str(), "approved" | "rejected"))
+        .max_by_key(|child| (child.decided_at, child.id));
+    let kind = if last.is_some() {
+        REQUEST_RESOLVED
+    } else {
+        REQUEST_STALE
+    };
+    let mut metadata = request_event_metadata(&parent, kind, false);
+    if let Some(decision) = last.and_then(|child| child.decision_id) {
+        metadata.insert("decision".into(), json!(decision));
+    }
+    let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
+    let mut model = parent.into_active_model();
+    model.status = Set(if last.is_some() { "resolved" } else { "stale" }.into());
+    model.open_task_id = Set(None);
+    model.waits_on = Set(None);
+    model.decided_by = Set(last.and_then(|child| child.decided_by));
+    model.decided_at = Set(Some(
+        last.and_then(|child| child.decided_at)
+            .unwrap_or(stored_time(now_millis()?)?),
+    ));
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(model)
+        .await?;
+    write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
+    Ok(())
+}
+
+fn merge_body_passages(base: &str, current: &str, proposed: &str) -> Option<String> {
+    let base: Vec<_> = base.split_inclusive('\n').collect();
+    let current: Vec<_> = current.split_inclusive('\n').collect();
+    let proposed: Vec<_> = proposed.split_inclusive('\n').collect();
+    let left = line_hunks(&base, &current)?;
+    let right = line_hunks(&base, &proposed)?;
+    if left
+        .iter()
+        .any(|a| right.iter().any(|b| a.start <= b.end && b.start <= a.end))
+    {
+        return None;
+    }
+    let mut hunks = left;
+    hunks.extend(right);
+    hunks.sort_by_key(|h| h.start);
+    let mut result = String::new();
+    let mut position = 0;
+    for hunk in hunks {
+        result.extend(base[position..hunk.start].iter().copied());
+        result.extend(hunk.lines);
+        position = hunk.end;
+    }
+    result.extend(base[position..].iter().copied());
+    Some(result)
+}
+
+fn line_hunks<'a>(base: &[&str], changed: &[&'a str]) -> Option<Vec<Hunk<'a>>> {
+    let prefix = base.iter().zip(changed).take_while(|(a, b)| a == b).count();
+    let suffix = base[prefix..]
+        .iter()
+        .rev()
+        .zip(changed[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let old = &base[prefix..base.len() - suffix];
+    let new = &changed[prefix..changed.len() - suffix];
+    let trace = myers_trace(old, new)?;
+    let matches = matching_lines(old.len(), new.len(), &trace);
+    let mut hunks = Vec::new();
+    let (mut x, mut y) = (0, 0);
+    for (a, b) in matches.into_iter().chain([(old.len(), new.len())]) {
+        if a != x || b != y {
+            hunks.push(Hunk {
+                start: prefix + x,
+                end: prefix + a,
+                lines: new[y..b].to_vec(),
+            });
+        }
+        x = a + 1;
+        y = b + 1;
+    }
+    Some(hunks)
+}
+
+fn myers_trace(old: &[&str], new: &[&str]) -> Option<Vec<Vec<isize>>> {
+    let limit = MAX_DIFF_EDIT_DISTANCE.min(old.len() + new.len());
+    let offset = limit + 1;
+    let mut frontier = vec![0_isize; 2 * limit + 3];
+    let mut trace = Vec::new();
+    for distance in 0..=limit {
+        for diagonal in (0..=2 * distance).step_by(2) {
+            let slot = offset + diagonal - distance;
+            let mut x = if diagonal == 0
+                || (diagonal != 2 * distance && frontier[slot - 1] < frontier[slot + 1])
+            {
+                frontier[slot + 1]
+            } else {
+                frontier[slot - 1] + 1
+            };
+            let mut y = x - diagonal as isize + distance as isize;
+            while (x as usize) < old.len()
+                && (y as usize) < new.len()
+                && old[x as usize] == new[y as usize]
+            {
+                x += 1;
+                y += 1;
+            }
+            frontier[slot] = x;
+            if x as usize >= old.len() && y as usize >= new.len() {
+                trace.push(frontier[offset - distance..=offset + distance].to_vec());
+                return Some(trace);
+            }
+        }
+        trace.push(frontier[offset - distance..=offset + distance].to_vec());
+    }
+    None
+}
+
+fn matching_lines(mut x: usize, mut y: usize, trace: &[Vec<isize>]) -> Vec<(usize, usize)> {
+    let mut matches = Vec::new();
+    for distance in (1..trace.len()).rev() {
+        let diagonal = x as isize - y as isize;
+        let previous = &trace[distance - 1];
+        let slot = (diagonal + distance as isize) as usize;
+        let insertion = slot == 0 || (slot != 2 * distance && previous[slot - 2] < previous[slot]);
+        let prior_diagonal = if insertion {
+            diagonal + 1
+        } else {
+            diagonal - 1
+        };
+        let prior_x = previous[(prior_diagonal + distance as isize - 1) as usize] as usize;
+        let prior_y = (prior_x as isize - prior_diagonal) as usize;
+        while x > prior_x && y > prior_y {
+            x -= 1;
+            y -= 1;
+            matches.push((x, y));
+        }
+        x = prior_x;
+        y = prior_y;
+    }
+    while x > 0 && y > 0 {
+        x -= 1;
+        y -= 1;
+        matches.push((x, y));
+    }
+    matches.reverse();
+    matches
+}

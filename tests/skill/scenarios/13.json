@@ -32,8 +32,8 @@
       },
       "save": {
         "request": ["key"],
-        "revision": ["proposals", 0, "revision"],
-        "proposal_id": ["proposals", 0, "id"]
+        "proposal_id": ["proposals", 0, "id"],
+        "hash": ["proposals", 0, "hash"]
       }
     },
     {
@@ -43,9 +43,9 @@
         "{proposal_id}",
         "--space",
         "{space}",
-        "--revision",
-        "{revision}",
-        "--reason",
+        "--hash",
+        "{hash}",
+        "--text",
         "Automatic approval removes independent review; retain a second reviewer."
       ]
     }

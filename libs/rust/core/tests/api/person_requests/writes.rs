@@ -1,15 +1,16 @@
 use futures_util::future::try_join_all;
 use lorebay_core::{
-    Caller, CreatedTask, Event, KnowledgeChanges, KnowledgeEntryState, KnowledgeTarget,
-    NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonGrantChanges, PersonRequest,
-    PersonRequestContent, PersonRequestError, PersonRequestRejection, PersonRequestRevision,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, RevisedPersonRequest,
-    SpaceAccessError, SpaceMemberError, SpaceRole, SubmittedPersonRequest, TenantKind,
-    VersionedKnowledgeTarget, WriteOperation, add_person, add_space_member, approve_person_request,
-    change_person, change_person_grants, change_space_member_role, create_knowledge_entry,
-    create_space_as_owner, list_knowledge_versions, person_by_id, read_events, read_person_request,
-    read_role, reject_person_request, remove_person, remove_person_as, remove_space_member,
-    revise_person_request, submit_person_request, submit_person_requests, withdraw_person_request,
+    Caller, CreatedTask, DeclineReason, Event, KnowledgeChanges, KnowledgeEntryState,
+    KnowledgeTarget, NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonGrantChanges,
+    PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestRejection,
+    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position,
+    RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole, SubmittedPersonRequest,
+    TenantKind, VersionedKnowledgeTarget, WriteOperation, add_person, add_space_member,
+    approve_person_request, change_person, change_person_grants, change_space_member_role,
+    create_knowledge_entry, create_space_as_owner, list_knowledge_versions, person_by_id,
+    read_events, read_person_request, read_role, reject_person_request, remove_person,
+    remove_person_as, remove_space_member, revise_person_request, submit_person_request,
+    submit_person_requests, withdraw_person_request,
 };
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -228,7 +229,7 @@ async fn task_batch(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
                 bob,
                 SPACE,
                 &two.proposal_ids[0],
-                PersonRequestRejection::new("Unneeded".into(), 1)?,
+                rejection(submitted_hash(&two, 0), "Unneeded")?,
             )
             .await
         })
@@ -362,7 +363,10 @@ async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
                 &fixture.person,
                 SPACE,
                 &parent.proposal_ids[0],
-                PersonRequestRejection::new("Different approach".into(), 1)?,
+                rejection(
+                    parent.person_request.details.proposals[0].hash.clone(),
+                    "Different approach",
+                )?,
             )
             .await
         })
@@ -588,14 +592,17 @@ async fn refuse_stale_and_wrong_child(
     let refused = fixture
         .state
         .run_write(async |write| {
-            approve_person_request(write, &fixture.person, SPACE, &submitted.proposal_ids[1], 1)
-                .await
+            approve_person_request(
+                write,
+                &fixture.person,
+                SPACE,
+                &submitted.proposal_ids[1],
+                submitted.person_request.details.proposals[1].hash.clone(),
+            )
+            .await
         })
         .await;
-    assert_eq!(
-        refused.unwrap_err().code(),
-        "person_request.revision_changed"
-    );
+    assert_eq!(refused.unwrap_err().code(), "knowledge.proposal_changed");
     let other = proposal(fixture, &fixture.person, "Another parent").await?;
     let mismatch = fixture
         .state
@@ -1095,9 +1102,19 @@ async fn decide(
     caller: &Caller,
     proposal: &str,
 ) -> Result<PersonRequest, PersonRequestError> {
+    let (parent, _) =
+        lorebay_core::read_person_request_by_proposal_id(&fixture.state, caller, proposal).await?;
+    let hash = parent
+        .details
+        .proposals
+        .iter()
+        .find(|p| p.id == proposal)
+        .unwrap()
+        .hash
+        .clone();
     fixture
         .state
-        .run_write(async |write| approve_person_request(write, caller, SPACE, proposal, 1).await)
+        .run_write(async |write| approve_person_request(write, caller, SPACE, proposal, hash).await)
         .await
 }
 pub(super) async fn grants(
@@ -1589,6 +1606,9 @@ fn assert_request_event_facts(
             expected["decision"] = decision.clone();
             previous = decision.clone();
         }
+        if event.operation == "RejectPersonRequest" {
+            expected["request"] = json!(event.refs.record.as_ref().unwrap().id);
+        }
         assert_eq!(
             serde_json::to_value(&event.metadata)?,
             expected,
@@ -1685,7 +1705,7 @@ async fn retained_entry_paths(
                     &fixture.person,
                     SPACE,
                     &requested.proposal_ids[0],
-                    PersonRequestRejection::new("Keep the existing entry".into(), 1)?,
+                    rejection(submitted_hash(&requested, 0), "Keep the existing entry")?,
                 )
                 .await
             })
@@ -2016,15 +2036,17 @@ async fn assert_withdrawn_proposal(
         let error = fixture
             .state
             .run_write(async |write| match action {
-                "approve" => approve_person_request(write, caller, SPACE, proposal, 1)
-                    .await
-                    .map(|_| ()),
+                "approve" => {
+                    approve_person_request(write, caller, SPACE, proposal, "unread".into())
+                        .await
+                        .map(|_| ())
+                }
                 "decline" => reject_person_request(
                     write,
                     caller,
                     SPACE,
                     proposal,
-                    PersonRequestRejection::new("Too late".into(), 1)?,
+                    rejection("unread".into(), "Too late")?,
                 )
                 .await
                 .map(|_| ()),
@@ -2332,5 +2354,128 @@ async fn person_proposer_only(fixture: &Fixture) -> anyhow::Result<()> {
         error,
         PersonRequestError::Access(SpaceAccessError::PermissionRequired)
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn decline_records_structured_reason_without_private_words() {
+    with_postgres(async |fixture| decline_reason_facts(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| decline_reason_facts(fixture).await.unwrap()).await;
+}
+
+async fn decline_reason_facts(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let duplicate = fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Existing")?).await
+        })
+        .await?;
+    for (index, reason) in [
+        None,
+        Some(DeclineReason::Duplicate),
+        Some(DeclineReason::NotTrue),
+        Some(DeclineReason::WrongPlace),
+        Some(DeclineReason::NotNeeded),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        decline_reason_case(fixture, &duplicate.entry.key, reason, index).await?;
+    }
+    Ok(())
+}
+
+pub(super) fn submitted_hash(submitted: &SubmittedPersonRequest, index: usize) -> String {
+    submitted
+        .person_request
+        .details
+        .proposals
+        .iter()
+        .find(|child| child.id == submitted.proposal_ids[index])
+        .unwrap()
+        .hash
+        .clone()
+}
+
+pub(super) fn rejection(
+    hash: String,
+    text: &str,
+) -> Result<PersonRequestRejection, PersonRequestError> {
+    PersonRequestRejection::new(hash, None, None, Some(text.into()))
+}
+
+async fn decline_reason_case(
+    fixture: &Fixture,
+    duplicate: &str,
+    reason: Option<DeclineReason>,
+    index: usize,
+) -> anyhow::Result<()> {
+    let submitted = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_requests(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Space(SPACE),
+                vec![
+                    create(&format!("First {index}"))?,
+                    create(&format!("Second {index}"))?,
+                ],
+            )
+            .await
+        })
+        .await?;
+    let parent = &submitted[0].person_request.details;
+    let child = &parent.proposals[0];
+    let target = (reason == Some(DeclineReason::Duplicate))
+        .then(|| KnowledgeTarget::from_reference(duplicate.to_owned()))
+        .transpose()?;
+    let declined = fixture
+        .state
+        .run_write(async |write| {
+            reject_person_request(
+                write,
+                &fixture.person,
+                SPACE,
+                &child.id,
+                PersonRequestRejection::new(
+                    child.hash.clone(),
+                    reason,
+                    target,
+                    Some("Private explanation".into()),
+                )?,
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(
+        declined.request.details.status,
+        PersonRequestStatus::Pending
+    );
+    assert_eq!(declined.request.details.proposals[0].decline_reason, reason);
+    assert_decline_event(fixture, &parent.id, reason, index + 1).await
+}
+
+async fn assert_decline_event(
+    fixture: &Fixture,
+    parent: &str,
+    reason: Option<DeclineReason>,
+    count: usize,
+) -> anyhow::Result<()> {
+    let events = committed_request_events(fixture, "knowledge.declined", count).await?;
+    let event = events
+        .iter()
+        .find(|event| {
+            event.kind == "knowledge.declined"
+                && event.metadata.get("request") == Some(&json!(parent))
+        })
+        .unwrap();
+    assert_eq!(
+        event.metadata.get("reason"),
+        reason.map(|r| json!(r.as_str())).as_ref()
+    );
+    assert!(event.metadata.get("decision").is_some());
+    assert!(!serde_json::to_string(&event.metadata)?.contains("Private explanation"));
     Ok(())
 }

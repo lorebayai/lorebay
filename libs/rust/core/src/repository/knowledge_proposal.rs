@@ -18,6 +18,41 @@ pub(crate) struct KnowledgeProposalRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
+    pub async fn pending_for_entry_locked(&self, id: Uuid) -> Result<Vec<proposal::Model>, DbErr> {
+        let mut query = proposal::Entity::find()
+            .filter(proposal::Column::KnowledgeId.eq(id))
+            .filter(proposal::Column::Status.eq("pending"))
+            .order_by_asc(proposal::Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        query.all(self.connection).await
+    }
+    pub async fn pending_parent_ids_for_entry(&self, id: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        proposal::Entity::find()
+            .select_only()
+            .column(proposal::Column::RequestId)
+            .distinct()
+            .filter(proposal::Column::KnowledgeId.eq(id))
+            .filter(proposal::Column::Status.eq("pending"))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn stale_ids(&self, ids: &[Uuid], at: i64) -> Result<(), DbErr> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        proposal::Entity::update_many()
+            .col_expr(proposal::Column::Status, Expr::value("stale"))
+            .col_expr(proposal::Column::DecidedAt, Expr::value(stored_time(at)?))
+            .filter(proposal::Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn withdraw_requests(
         &self,
         ids: &[Uuid],

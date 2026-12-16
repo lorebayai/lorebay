@@ -2,7 +2,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{Server, authorize_for, call, call_error, login, request, task_key};
-use crate::person_requests::helpers::proposal_path;
+use crate::person_requests::helpers::approve;
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 #[tokio::test]
@@ -83,12 +83,7 @@ async fn update_task_repeats_state_without_clearing_request_wait() {
         .await["waiting_requests"],
         json!([])
     );
-    let path = format!(
-        "{}/approve",
-        proposal_path(&server, proposed["key"].as_str().unwrap()).await
-    );
-    let approved = request(&server, &person, Method::POST, &path, json!({"revision":1})).await;
-    assert_eq!(approved.status(), StatusCode::OK);
+    approve(&server, &person, proposed["key"].as_str().unwrap()).await;
     assert_eq!(
         tasks::read(&server, &person, &task_key(1)).await["state"],
         "working"

@@ -628,17 +628,17 @@ const KNOWLEDGE_WRITES: &[(&str, &str, &str)] = &[
         "requests/R-3/revisions",
     ),
     (
-        "knowledge approve $R-3 --space retry-team --revision 2",
+        "knowledge approve $R-3 --space retry-team --hash $hash-R-3",
         "POST",
         "knowledge/proposals/$R-3/approve",
     ),
     (
-        "knowledge decline $R-1 --space retry-team --revision 1 --reason Withdrawn",
+        "knowledge decline $R-1 --space retry-team --hash $hash-R-1 --text Withdrawn",
         "POST",
         "knowledge/proposals/$R-1/decline",
     ),
     (
-        "knowledge decline $R-2 --space retry-team --revision 1 --reason Withdrawn",
+        "knowledge decline $R-2 --space retry-team --hash $hash-R-2 --text Withdrawn",
         "POST",
         "knowledge/proposals/$R-2/decline",
     ),
@@ -1167,6 +1167,7 @@ fn knowledge_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> i
     } else if entry["kind"] == "proposal" {
         entry["proposals"][0]["revision"] =
             json!(entry["proposals"][0]["revision"].as_i64().unwrap() - 1);
+        entry["proposals"][0]["hash"] = json!("stale");
     } else {
         for decision in entry["decisions"].as_array_mut().unwrap() {
             if let Some(version) = decision["bound"]["version"].as_i64() {
@@ -1883,6 +1884,12 @@ async fn assert_proposal_write_keys(proxy: &Proxy) {
         ) {
             proposals.insert(key.to_owned(), id.to_owned());
         }
+        if let Some(hash) = result["proposals"][0]["hash"].as_str() {
+            proposals.insert(
+                format!("hash-{}", result["key"].as_str().unwrap()),
+                hash.to_owned(),
+            );
+        }
         if let Some(ids) = result["proposal_ids"].as_array() {
             assert_eq!(ids.len(), 1);
             proposals.insert(
@@ -2204,16 +2211,17 @@ async fn assert_request_decision_retry(proxy: &Proxy, request: &Value, action: &
     } else {
         &request["id"]
     };
+    let (expected_code, lost_fault) = if proposal {
+        ("knowledge.proposal_changed", LOSE_KNOWLEDGE_WRITE)
+    } else {
+        ("request.version_changed", LOSE_REQUEST_WRITE)
+    };
     proxy.fault.store(STALE_REQUEST_READ, Ordering::SeqCst);
     let stale = proxy.server.run(&arguments).await;
     assert_eq!(stale.status.code(), Some(1));
     assert_eq!(
         serde_json::from_slice::<Value>(&stale.stderr).unwrap()["code"],
-        if proposal {
-            "knowledge.proposal_changed"
-        } else {
-            "request.version_changed"
-        }
+        expected_code
     );
     assert!(pending_writes(proxy).is_empty());
     assert_eq!(
@@ -2222,20 +2230,18 @@ async fn assert_request_decision_retry(proxy: &Proxy, request: &Value, action: &
     );
     proxy.requests.lock().await.clear();
     let calls = proxy.calls.load(Ordering::SeqCst);
-    proxy.fault.store(
-        if proposal {
-            LOSE_KNOWLEDGE_WRITE
-        } else {
-            LOSE_REQUEST_WRITE
-        },
-        Ordering::SeqCst,
-    );
+    proxy.fault.store(lost_fault, Ordering::SeqCst);
     assert_eq!(proxy.server.run(&arguments).await.status.code(), Some(8));
     let pending = pending_writes(proxy)[0].clone();
     assert_eq!(pending["write_target"]["id"], *target_id);
-    assert_eq!(pending["write_target"]["version"], 2);
     if proposal {
+        assert_eq!(
+            pending["write_target"]["hash"],
+            request["proposals"][0]["hash"]
+        );
         assert_eq!(pending["write_target"]["kind"], "proposal");
+    } else {
+        assert_eq!(pending["write_target"]["version"], 2);
     }
     let retried = proxy.server.run(&arguments).await;
     assert_success(&retried);
@@ -2276,7 +2282,7 @@ async fn assert_request_retry_capture(
         assert_eq!(
             serde_json::from_str::<Value>(captured["body"].as_str().unwrap()).unwrap(),
             if proposal {
-                json!({"revision":2})
+                json!({"hash":pending["write_target"]["hash"]})
             } else if action == "answer" {
                 json!({"text":"Stable release","version":2})
             } else {

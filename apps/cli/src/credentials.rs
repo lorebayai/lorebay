@@ -75,6 +75,9 @@ pub(crate) struct WriteTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     pub version: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub hash: Option<String>,
     #[serde(default, skip_serializing_if = "is_default_target_kind")]
     #[builder(default = WriteTargetKind::Default)]
     pub kind: WriteTargetKind,

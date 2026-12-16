@@ -13,18 +13,18 @@ use lorebay_core::{
     list_agent_waiting_requests, write_once,
 };
 use lorebay_core::{
-    KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, NewKnowledgeEntry, PersonRequest,
-    PersonRequestAction, PersonRequestContent, PersonRequestEntry, PersonRequestFilters,
-    PersonRequestListItem, PersonRequestPerson, PersonRequestRejection, PersonRequestRevision,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, PersonRequestWrite,
-    RequestAssignment, RevisedPersonRequest, SubmittedPersonRequest, TaskTarget,
-    VersionedKnowledgeTarget, WaitingRequestFilters, WaitingRequestOrder, WaitingRequestView,
-    WaitingRequestsPage, approve_person_request, decode_task_id, list_person_requests,
-    list_waiting_requests, prepare_person_request_withdrawal, read_person_request,
-    read_person_request_after_withdrawal, read_person_request_by_proposal_id,
-    read_person_request_in_namespace, read_space, read_submitted_person_requests, read_task,
-    record_pickup_if_needed, reject_person_request, revise_person_request, submit_person_requests,
-    withdraw_person_request,
+    DeclineReason, DuplicateEntryRef, KnowledgeChanges, KnowledgeProposal, KnowledgeTarget,
+    NewKnowledgeEntry, PersonRequest, PersonRequestAction, PersonRequestContent,
+    PersonRequestEntry, PersonRequestError, PersonRequestFilters, PersonRequestListItem,
+    PersonRequestPerson, PersonRequestRejection, PersonRequestRevision, PersonRequestSource,
+    PersonRequestStatus, PersonRequestTarget, PersonRequestWrite, RequestAssignment,
+    RevisedPersonRequest, SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget,
+    WaitingRequestFilters, WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage,
+    approve_person_request, decode_task_id, list_person_requests, list_waiting_requests,
+    prepare_person_request_withdrawal, read_person_request, read_person_request_after_withdrawal,
+    read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
+    read_submitted_person_requests, read_task, record_pickup_if_needed, reject_person_request,
+    revise_person_request, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
@@ -133,8 +133,18 @@ pub(crate) struct ListQuery {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RejectRequest {
-    reason: String,
-    revision: i64,
+    #[serde(default)]
+    #[schema(required = true)]
+    hash: String,
+    #[serde(default, deserialize_with = "present_string")]
+    #[schema(value_type = Option<DeclineReason>, nullable = false)]
+    reason: Option<String>,
+    #[serde(default, deserialize_with = "present_string")]
+    #[schema(nullable = false)]
+    duplicate_of: Option<String>,
+    #[serde(default, deserialize_with = "present_string")]
+    #[schema(nullable = false)]
+    text: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -142,7 +152,9 @@ pub(crate) struct RejectRequest {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DecisionRequest {
-    revision: i64,
+    #[serde(default)]
+    #[schema(required = true)]
+    hash: String,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -216,6 +228,7 @@ pub(crate) struct KnowledgeProposalResponse {
     status: ApiPersonRequestStatus,
     target: PersonRequestEntryResponse,
     revision: i64,
+    hash: String,
     requested_by: String,
     #[schema(required = true)]
     requester_agent_id: Option<String>,
@@ -252,6 +265,10 @@ pub(crate) struct KnowledgeProposalResponse {
     decided_at: Option<ApiTime>,
     #[schema(required = true)]
     reject_reason: Option<String>,
+    #[schema(required = true)]
+    decline_reason: Option<DeclineReason>,
+    #[schema(required = true)]
+    decline_duplicate_of: Option<DuplicateEntryRef>,
     decisions: Vec<RequestDecision>,
     created_at: ApiTime,
 }
@@ -535,6 +552,7 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             status: proposal.status.into(),
             target: proposal.target.into(),
             revision: proposal.revision,
+            hash: proposal.hash,
             requested_by: proposal.requested_by,
             requester_agent_id: proposal.requester_agent_id,
             requester_agent_name: proposal.requester_agent_name,
@@ -555,6 +573,8 @@ impl TryFrom<KnowledgeProposal> for KnowledgeProposalResponse {
             decided_by: proposal.decided_by,
             decided_at: optional_time(proposal.decided_at)?,
             reject_reason: proposal.reject_reason,
+            decline_reason: proposal.decline_reason,
+            decline_duplicate_of: proposal.decline_duplicate_of,
             decisions: proposal.decisions,
             created_at: api_time(proposal.created_at)?,
         })
@@ -1133,7 +1153,7 @@ pub(crate) async fn revise<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.path_taken; knowledge.proposal_changed; knowledge.proposal_out_of_date; knowledge.rule_approval_required; request.already_decided; request.already_withdrawn", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.path_taken; knowledge.proposal_changed; knowledge.proposal_out_of_date; knowledge.proposal_stale; knowledge.rule_approval_required; request.already_decided; request.already_withdrawn", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1150,6 +1170,9 @@ pub(crate) async fn approve<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<DecisionRequest>,
 ) -> Result<Json<WriteResult<PersonRequestResponse>>, ApiProblem> {
+    if request.hash.trim().is_empty() || request.hash.contains('\0') {
+        return Err(PersonRequestError::InvalidHash.into());
+    }
     let space = if key.is_some() {
         let space = read_space(state.library(), &caller, &path.space).await?;
         caller.person()?;
@@ -1178,8 +1201,7 @@ pub(crate) async fn approve<S: WebApiState>(
     };
     let response = match write_once(state.library(), call, async |write| {
         let request =
-            approve_person_request(write, &caller, &space, &path.proposal, request.revision)
-                .await?;
+            approve_person_request(write, &caller, &space, &path.proposal, request.hash).await?;
         Ok::<_, ApiProblem>((
             request,
             RecordedOutcome {
@@ -1224,7 +1246,7 @@ pub(crate) async fn approve<S: WebApiState>(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.proposal_changed; request.already_decided; request.already_withdrawn", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.proposal_changed; knowledge.proposal_stale; request.already_decided; request.already_withdrawn", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -1241,7 +1263,7 @@ pub(crate) async fn decline<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<RejectRequest>,
 ) -> Result<Json<DeclinedRequestResponse>, ApiProblem> {
-    let rejection = PersonRequestRejection::new(request.reason.clone(), request.revision)?;
+    let rejection = request.rejection()?;
     let space = if key.is_some() {
         let space = read_space(state.library(), &caller, &path.space).await?;
         caller.person()?;
@@ -1690,6 +1712,31 @@ impl TryFrom<ReviseRequest> for PersonRequestRevision {
             proposal_id: request.proposal_id,
             changes,
         })
+    }
+}
+
+impl RejectRequest {
+    fn rejection(&self) -> Result<PersonRequestRejection, ApiProblem> {
+        let reason = self
+            .reason
+            .as_deref()
+            .map(DeclineReason::try_from)
+            .transpose()?;
+        if reason == Some(DeclineReason::Duplicate) && self.duplicate_of.is_none() {
+            return Err(ApiProblem::invalid(
+                "duplicate_of",
+                "required",
+                "Name the duplicate entry.",
+            ));
+        }
+        let duplicate = self
+            .duplicate_of
+            .clone()
+            .map(KnowledgeTarget::from_reference)
+            .transpose()
+            .map_err(|_| PersonRequestError::InvalidDuplicateOf)?;
+        PersonRequestRejection::new(self.hash.clone(), reason, duplicate, self.text.clone())
+            .map_err(ApiProblem::from)
     }
 }
 

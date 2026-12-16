@@ -1,10 +1,12 @@
+use clap::ValueEnum;
 use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::addressing::{Space, is_knowledge_key, resolve_sign_in};
 use crate::args::{
-    ContentOptions, KnowledgeChanges, Page, PersonRequestCommand, PersonRequestStatus,
+    ContentOptions, DeclineReason, KnowledgeChanges, Page, PersonRequestCommand,
+    PersonRequestStatus,
 };
 use crate::constants::{CODE, REQUEST_GROUP};
 use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
@@ -16,62 +18,73 @@ use crate::writes::WriteKey;
 use super::{Listing, api_path, content, display_field, display_value, list_page};
 
 pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<Outcome> {
-    let (target, action, input) = match command {
+    match command {
         PersonRequestCommand::Answer {
             space,
             person_request,
             answer: text,
             option,
-        } => return answer(store, (space, person_request), (text, option)).await,
+        } => answer(store, (space, person_request), (text, option)).await,
         PersonRequestCommand::Approve {
             space,
             person_request,
-        } => ((space, person_request), "approve", json!({})),
+        } => decide_request(store, (space, person_request), "approve", json!({}), None).await,
         PersonRequestCommand::Decline {
             space,
             person_request,
             reason,
-        } => ((space, person_request), "decline", json!({"reason":reason})),
+            duplicate_of,
+            text,
+        } => {
+            let input = decline_input(reason, duplicate_of, text);
+            decide_request(store, (space, person_request), "decline", input, None).await
+        }
+        PersonRequestCommand::List {
+            space,
+            status,
+            keyword,
+            page,
+        } => list(store, &space, page, (status, keyword)).await,
+        PersonRequestCommand::Show {
+            space,
+            person_request,
+        } => show_request(store, space.as_deref(), &person_request).await,
+        PersonRequestCommand::Withdraw {
+            space,
+            person_request,
+        } => withdraw(store, space.as_deref(), &person_request).await,
+        other => run_proposal_write(other, store).await,
+    }
+}
+
+async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Result<Outcome> {
+    match command {
         PersonRequestCommand::Change {
             space,
             entry,
             changes,
             version,
-        } => return change(store, (space, entry), version, changes).await,
+        } => change(store, (space, entry), version, changes).await,
         PersonRequestCommand::Create {
             space,
             path,
             name,
             summary,
             content: source,
-        } => return create(store, &space, (path, name), summary, source).await,
+        } => create(store, &space, (path, name), summary, source).await,
         PersonRequestCommand::Delete {
             space,
             entry,
             version,
-        } => return delete(store, (space, entry), version).await,
-        PersonRequestCommand::List {
-            space,
-            status,
-            keyword,
-            page,
-        } => return list(store, &space, page, (status, keyword)).await,
+        } => delete(store, (space, entry), version).await,
         PersonRequestCommand::Revise {
             space,
             person_request,
             proposal_id,
             changes,
-        } => return revise(store, (space, person_request), &proposal_id, changes).await,
-        PersonRequestCommand::Show {
-            space,
-            person_request,
-        } => return show_request(store, space.as_deref(), &person_request).await,
-        PersonRequestCommand::Withdraw {
-            space,
-            person_request,
-        } => return withdraw(store, space.as_deref(), &person_request).await,
-    };
-    decide_request(store, target, action, input, None).await
+        } => revise(store, (space, person_request), &proposal_id, changes).await,
+        _ => Err(Failure::Usage("Unexpected request subcommand.".into())),
+    }
 }
 
 pub(super) async fn show(space: &Space, person_request: &str) -> Result<Outcome> {
@@ -137,7 +150,7 @@ pub(super) fn outdated_guidance(failure: Failure) -> Failure {
         return failure;
     }
     failure.context(
-        "Read the parent request and current entry, then revise the selected proposal with --proposal-id and reconciled changes before approving its new revision."
+        "Read the parent request and current entry, then revise the selected proposal with --proposal-id and reconciled changes before approving its new hash."
     )
 }
 
@@ -291,6 +304,16 @@ fn person_request_field(request: &Value, field: &str) -> String {
         return format!("withdrawn: {key} ended");
     }
     match field {
+        "status"
+            if request["status"] == "stale"
+                && (request.get("action").is_some() || request["kind"] == "proposal") =>
+        {
+            "Entry was removed".into()
+        }
+        "outdated" if request["outdated"] == true => format!(
+            "Needs redoing · the entry changed since (written for version {})",
+            display_value(&request["base_version"])
+        ),
         "waits_on" if request["waits_on"].is_null() => "Unassigned".to_owned(),
         "waits_on" => display_value(&request["waits_on"]["name"]),
         "target" => format!(
@@ -303,19 +326,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
             .map(|proposals| {
                 proposals
                     .iter()
-                    .map(|proposal| {
-                        format!(
-                            "{} {} {} revision {} {} {} outdated {} {}",
-                            display_value(&proposal["id"]),
-                            display_value(&proposal["target"]["key"]),
-                            display_value(&proposal["target"]["path"]),
-                            display_value(&proposal["revision"]),
-                            display_value(&proposal["status"]),
-                            display_value(&proposal["action"]),
-                            display_value(&proposal["outdated"]),
-                            display_value(&proposal["new_summary"])
-                        )
-                    })
+                    .map(proposal_summary)
                     .collect::<Vec<_>>()
                     .join("\n")
             })
@@ -339,6 +350,20 @@ fn person_request_field(request: &Value, field: &str) -> String {
             .unwrap_or_default(),
         field => display_field(request, field),
     }
+}
+
+fn proposal_summary(proposal: &Value) -> String {
+    format!(
+        "{} {} {} revision {} {} {} outdated {} {}",
+        display_value(&proposal["id"]),
+        display_value(&proposal["target"]["key"]),
+        display_value(&proposal["target"]["path"]),
+        display_value(&proposal["revision"]),
+        display_value(&proposal["status"]),
+        display_value(&proposal["action"]),
+        display_value(&proposal["outdated"]),
+        display_value(&proposal["new_summary"])
+    )
 }
 
 fn proposal_rationale(proposal: &Value) -> String {
@@ -390,6 +415,24 @@ fn target(action: &str, entry: &str, version: i64) -> Value {
         "target_path"
     };
     json!({"action": action, (field): entry, "version":version})
+}
+
+fn decline_input(
+    reason: Option<String>,
+    duplicate_of: Option<String>,
+    text: Option<String>,
+) -> Value {
+    let mut body = json!({});
+    for (field, value) in [
+        ("reason", reason),
+        ("duplicate_of", duplicate_of),
+        ("text", text),
+    ] {
+        if let Some(value) = value {
+            body[field] = json!(value);
+        }
+    }
+    body
 }
 
 async fn decide_request(
@@ -446,13 +489,13 @@ fn decision_target(current: &Value, action: &str) -> Result<WriteTarget> {
             .as_str()
             .and_then(|id| Uuid::parse_str(id).ok())
             .ok_or_else(invalid_response)?;
-        let revision = proposal["revision"]
-            .as_i64()
-            .filter(|revision| *revision > 0)
+        let hash = proposal["hash"]
+            .as_str()
+            .filter(|hash| !hash.is_empty())
             .ok_or_else(invalid_response)?;
         return Ok(WriteTarget::builder()
             .id(id)
-            .version(Some(revision))
+            .hash(Some(hash.to_owned()))
             .kind(WriteTargetKind::Proposal)
             .build());
     }
@@ -513,15 +556,21 @@ fn decision_call(
     let mut body = input.clone();
     let path = match target.kind {
         WriteTargetKind::Proposal => {
-            body["revision"] = json!(target.version);
-            if action == "decline" && body["reason"].is_null() {
-                body["reason"] = json!("");
+            body["hash"] = json!(target.hash);
+            if action == "decline"
+                && let Some(reason) = body.get("reason").and_then(Value::as_str)
+            {
+                DeclineReason::from_str(reason, false).map_err(Failure::Usage)?;
             }
             space.path(&["knowledge", "proposals", &id, action])?
         }
         WriteTargetKind::Default => {
-            if action == "decline" && body["reason"].is_null() {
-                body = json!({});
+            if action == "decline"
+                && (body.get("duplicate_of").is_some() || body.get("text").is_some())
+            {
+                return Err(Failure::Usage(
+                    "--duplicate-of and --text apply to Knowledge proposals.".into(),
+                ));
             }
             if let Some(version) = target.version {
                 body["version"] = json!(version);
@@ -591,6 +640,7 @@ fn proposal_fields(proposal: &Value) -> Vec<Field> {
         ("Base path", "base_path"),
         ("Base name", "base_name"),
         ("Revision", "revision"),
+        ("Hash", "hash"),
         ("Outdated", "outdated"),
         ("Submitting agent", "requester_agent_name"),
         ("Rationale", "rationale"),
