@@ -722,9 +722,11 @@ fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {
         .replace('_', "\\_");
     let pattern = LikeExpr::new(format!("%{escaped}%")).escape('\\');
     let title = keyword_column(backend, Column::Title);
+    let result_headline = keyword_column(backend, Column::ResultHeadline);
     let result = keyword_column(backend, Column::Result);
     Condition::any()
         .add(title.like(pattern.clone()))
+        .add(result_headline.like(pattern.clone()))
         .add(result.like(pattern))
 }
 

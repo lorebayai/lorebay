@@ -2,13 +2,12 @@ use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
 
+use super::TASK_REASON_MAX_CHARACTERS;
 use super::task_access::{TaskAccessError, invalid_state_hint};
 use super::tasks::TaskError;
 use crate::Caller;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task::Model;
-
-pub const TASK_REASON_MAX_CHARACTERS: usize = 2000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -129,29 +128,25 @@ pub(super) fn record_state_change(
     Ok(())
 }
 
-/// Validates a task reason before resolving a write target.
-pub fn validate_reason_characters(reason: Option<&str>) -> Result<(), TaskError> {
-    if reason.is_some_and(|value| {
-        value.trim().is_empty()
-            || value.chars().count() > TASK_REASON_MAX_CHARACTERS
-            || value.contains(['\r', '\n', '\0'])
-    }) {
-        return Err(TaskError::InvalidReason);
-    }
-    Ok(())
-}
-
 fn validate_reason(state: TaskState, reason: Option<&str>) -> Result<(), TaskError> {
-    validate_reason_characters(reason)?;
     let required = matches!(state, TaskState::Failed | TaskState::Canceled);
     let valid = match reason {
-        Some(_) => required,
+        Some(value) => {
+            required
+                && !value.trim().is_empty()
+                && value.chars().count() <= TASK_REASON_MAX_CHARACTERS
+                && !value.contains(['\r', '\n', '\0'])
+        }
         None => !required,
     };
     if valid {
         Ok(())
     } else {
-        Err(TaskError::InvalidReason)
+        Err(TaskError::Validation {
+            field: "reason",
+            code: "invalid",
+            detail: "A one-line reason of 1 to 2000 characters without NUL bytes is required for failed and canceled; other states take no reason.".into(),
+        })
     }
 }
 
@@ -164,7 +159,6 @@ fn transition_error(task: &Model, current: TaskState, next: TaskState) -> TaskAc
             };
         }
         (TaskState::Working, TaskState::Planned) => "end the task instead",
-        _ if current == next => "omit state_reason to keep the current state",
         _ => invalid_state_hint(&task.state),
     };
     TaskAccessError::invalid_state(task.state.clone(), hint)

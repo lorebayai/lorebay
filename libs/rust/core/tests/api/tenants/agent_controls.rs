@@ -3,13 +3,14 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use lorebay_core::{
-    AgentDeparture, AgentIdentity, AskQuestion, CallTarget, Caller, CreatedTask, NewKnowledgeEntry,
-    NewSpace, PersonDetails, PersonRequestContent, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, SpaceChanges, SpaceRole, TargetKind, TaskChanges, TaskState, TenantKind,
-    WriteOperation, add_person, add_space_member, ask_question, authorize_repeat, change_person,
-    change_space, change_space_member_role, change_task, claim_task, create_knowledge_entry,
-    create_space_as_owner, create_task, decide_agent_join, list_space_members, plan_task,
-    read_agent_admissions, read_person_request, read_person_request_after_withdrawal,
+    AgentDeparture, AgentIdentity, AskQuestion, CallTarget, Caller, CancelTaskInput, CreatedTask,
+    NewKnowledgeEntry, NewSpace, PersonDetails, PersonRequestContent, PersonRequestSource,
+    PersonRequestStatus, PersonRequestTarget, SpaceChanges, SpaceRole, TargetKind, TaskCancelCode,
+    TaskCancelReason, TaskEnding, TaskFinishInput, TaskResult, TaskState, TenantKind,
+    WriteOperation, add_person, add_space_member, ask_question, authorize_repeat, cancel_task,
+    change_person, change_space, change_space_member_role, claim_task, create_knowledge_entry,
+    create_space_as_owner, create_task, decide_agent_join, finish_task, list_space_members,
+    plan_task, read_agent_admissions, read_person_request, read_person_request_after_withdrawal,
     read_person_request_by_id, read_person_request_in_namespace, remove_agent, remove_space_member,
     submit_person_request, withdraw_person_request,
 };
@@ -1526,15 +1527,15 @@ async fn returned_assignment(fixture: &Fixture) -> Result<CreatedTask> {
     fixture
         .state
         .run_write(async |write| {
-            change_task(
+            finish_task(
                 write,
                 &fixture.agent,
                 target(&parent),
-                TaskChanges::builder()
-                    .title(None)
-                    .state(Some(TaskState::Done))
-                    .result(None)
-                    .build(),
+                TaskFinishInput {
+                    title: None,
+                    result: Some(TaskResult::try_new(Some("Done".to_owned()), None)?),
+                    ending: TaskEnding::Done,
+                },
             )
             .await
         })
@@ -1643,19 +1644,22 @@ async fn mixed_departure_plan(
         .state
         .run_write(async |write| claim_task(write, &claimant, target(&held)).await)
         .await?;
+    let not_needed = "not needed".to_owned().try_into()?;
     fixture
         .state
         .run_write(async |write| {
-            change_task(
+            cancel_task(
                 write,
                 planner,
                 target(&earlier),
-                TaskChanges {
-                    title: None,
-                    state: Some(TaskState::Canceled),
-                    state_reason: Some("not needed".into()),
-                    result: None,
-                    result_version: None,
+                CancelTaskInput {
+                    reason: TaskCancelReason::Agent {
+                        code: TaskCancelCode::NotNeeded,
+                        words: not_needed,
+                        of: None,
+                    },
+                    side_effects: None,
+                    confirm: true,
                 },
             )
             .await

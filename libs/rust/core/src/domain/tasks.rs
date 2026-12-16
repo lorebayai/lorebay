@@ -27,13 +27,15 @@ use super::space_access::{
 };
 use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAccessError, TaskAction, TaskCheck, check_task, resolve_task};
+use super::task_endings::{apply_result, apply_title, clean_task_text};
 use super::task_list::summaries;
-use super::task_results::{record_result, result_page};
-use super::task_state::{TASK_REASON_MAX_CHARACTERS, change_state, validate_reason_characters};
+use super::task_results::result_page;
+use super::task_state::change_state;
 use super::{
     AgentFile, CHECKPOINT_MAX_CHARACTERS, CallerError, CheckpointBody, CheckpointHeadline,
-    CheckpointSteps, NewCheckpoint, TaskFilterError, TaskFilters, TaskGroup, TaskKeyword,
-    TaskResult, TaskResultVersion, TaskState, TaskTextError, TaskTitle,
+    CheckpointSteps, NewCheckpoint, TaskCancelCode, TaskCancellation, TaskFailure,
+    TaskFailureSource, TaskFilterError, TaskFilters, TaskGroup, TaskKeyword, TaskResult,
+    TaskResultVersion, TaskState, TaskTextError, TaskTitle,
 };
 use crate::domain::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use crate::entity::{
@@ -79,22 +81,22 @@ pub enum TaskError {
     InvalidCursor,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
-    #[error(
-        "A one-line reason of 1 to 2000 characters without NUL bytes is required for failed and canceled; other states take no reason."
-    )]
-    InvalidReason,
     #[error(transparent)]
     NoChanges(#[from] TaskChangeError),
     #[error("{0}")]
     NotAbandoned(String),
     #[error("Task not found")]
     NotFound,
-    #[error("The result version changed; read the latest result before updating it")]
-    ResultChanged,
     #[error("{error}")]
     Text {
         field: &'static str,
         error: TaskTextError,
+    },
+    #[error("{detail}")]
+    Validation {
+        field: &'static str,
+        code: &'static str,
+        detail: String,
     },
 }
 
@@ -190,8 +192,11 @@ pub struct Task {
     pub state_changed_at: i64,
     pub planner: Option<String>,
     pub planner_agent_id: Option<String>,
-    pub result: String,
+    pub result: Option<TaskResult>,
     pub result_version: i64,
+    pub failure: Option<TaskFailure>,
+    pub cancel_reason: Option<TaskCancellation>,
+    pub side_effects: Option<String>,
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub ended_at: Option<i64>,
@@ -202,13 +207,12 @@ pub struct Task {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskChanges {
+    #[builder(default = None)]
     pub title: Option<TaskTitle>,
+    #[builder(default = None)]
     pub state: Option<TaskState>,
     #[builder(default = None)]
-    pub state_reason: Option<String>,
     pub result: Option<TaskResult>,
-    #[builder(default = None)]
-    pub result_version: Option<i64>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -252,7 +256,7 @@ pub enum TaskInclude {
 }
 
 #[derive(Debug, Error)]
-#[error("Provide a title, state or result; result_version requires a result.")]
+#[error("Provide a title, state or result.")]
 pub struct TaskChangeError;
 
 impl TaskChangeError {
@@ -261,11 +265,19 @@ impl TaskChangeError {
 }
 
 impl TaskChanges {
-    pub fn validate(&self) -> Result<(), TaskChangeError> {
-        if (self.title.is_none() && self.state.is_none() && self.result.is_none())
-            || (self.result.is_none() && self.result_version.is_some())
-        {
-            return Err(TaskChangeError);
+    pub fn validate(&self) -> Result<(), TaskError> {
+        if self.title.is_none() && self.state.is_none() && self.result.is_none() {
+            return Err(TaskChangeError.into());
+        }
+        if matches!(
+            self.state,
+            Some(TaskState::Done | TaskState::Failed | TaskState::Canceled)
+        ) {
+            return Err(TaskError::Validation {
+                field: "state",
+                code: "invalid",
+                detail: "Use finish_task for done or failed, and cancel_task for canceled.".into(),
+            });
         }
         Ok(())
     }
@@ -287,16 +299,25 @@ impl From<(task::Model, Option<ParentTask>)> for CreatedTask {
     }
 }
 
-impl TryFrom<(task::Model, String, Option<ParentTask>)> for Task {
+impl TryFrom<(task::Model, String, Option<ParentTask>, Option<ParentTask>)> for Task {
     type Error = DbErr;
 
     fn try_from(
-        (task, person, parent): (task::Model, String, Option<ParentTask>),
+        (task, person, parent, cancel_of): (
+            task::Model,
+            String,
+            Option<ParentTask>,
+            Option<ParentTask>,
+        ),
     ) -> Result<Self, Self::Error> {
         let claim = task.claim_lapses_at.map(|at| super::TaskClaim {
             lapses_at: wire_time(at),
             lapsed: task.claim_lapsed_at.is_some(),
         });
+        let result = stored_result(&task);
+        let failure = stored_failure(&task);
+        let cancel_reason = stored_cancellation(&task, cancel_of)?;
+        let side_effects = task.side_effects;
         Ok(Self::builder()
             .claim(claim)
             .flags(Vec::new())
@@ -323,8 +344,11 @@ impl TryFrom<(task::Model, String, Option<ParentTask>)> for Task {
             .planner(task.planner_person_id.map(|id| id.to_string()))
             .planner_agent_id(task.planner_agent_id.map(|id| id.to_string()))
             .created_at(wire_time(task.created_at))
-            .result(task.result)
+            .result(result)
             .result_version(task.result_version)
+            .failure(failure)
+            .cancel_reason(cancel_reason)
+            .side_effects(side_effects)
             .started_at(task.started_at.map(wire_time))
             .ended_at(task.ended_at.map(wire_time))
             .last_activity_at(wire_time(task.last_activity_at))
@@ -338,6 +362,46 @@ impl TryFrom<(task::Model, String, Option<ParentTask>)> for Task {
             )
             .build())
     }
+}
+
+fn stored_result(task: &task::Model) -> Option<TaskResult> {
+    let empty_initial = task.result_revision == 0
+        && task.result_changed_at.is_none()
+        && task.result_headline.is_none()
+        && task.result.is_empty();
+    (!empty_initial)
+        .then(|| TaskResult::from_stored(task.result_headline.clone(), task.result.clone()))
+}
+
+fn stored_failure(task: &task::Model) -> Option<TaskFailure> {
+    (task.state == "failed").then(|| TaskFailure {
+        reason: task.state_reason.clone().unwrap_or_default(),
+        source: if task.state_changed_agent_id.is_some() {
+            TaskFailureSource::Agent
+        } else {
+            TaskFailureSource::Rule
+        },
+        tried: task.failure_tried.clone(),
+        needs: task.failure_needs.clone(),
+        next: task.failure_next.clone(),
+    })
+}
+
+fn stored_cancellation(
+    task: &task::Model,
+    cancel_of: Option<ParentTask>,
+) -> Result<Option<TaskCancellation>, DbErr> {
+    let (Some(code), Some(words)) = (task.cancel_code.as_deref(), task.cancel_words.as_ref())
+    else {
+        return Ok(None);
+    };
+    let code = TaskCancelCode::try_from(code)
+        .map_err(|_| DbErr::Type("Invalid task cancel code".into()))?;
+    Ok(Some(TaskCancellation {
+        code,
+        words: words.clone(),
+        of: cancel_of,
+    }))
 }
 
 impl TryFrom<(checkpoint::Model, String)> for Checkpoint {
@@ -384,12 +448,12 @@ impl TaskError {
             }
             Self::NoChanges(_) => "request.invalid_body",
             Self::NotFound => "task.not_found",
-            Self::InvalidReason => "task.reason_invalid",
             Self::CheckpointNotFound => "checkpoint.not_found",
-            Self::ResultChanged => "task.result_changed",
             Self::NotAbandoned(_) => "task.not_abandoned",
             Self::CancelPreview(_) => "validation.failed",
-            Self::CheckpointTooLong { .. } | Self::Text { .. } => "validation.failed",
+            Self::CheckpointTooLong { .. } | Self::Text { .. } | Self::Validation { .. } => {
+                "validation.failed"
+            }
         }
     }
 }
@@ -597,11 +661,7 @@ pub async fn change_task(
     target: TaskTarget<'_>,
     changes: TaskChanges,
 ) -> Result<TaskWrite, TaskError> {
-    if changes.state == Some(TaskState::Canceled) {
-        return cancel_changes(write, caller, target, changes).await;
-    }
     changes.validate()?;
-    validate_reason_characters(changes.state_reason.as_deref())?;
     write
         .begin_operation(caller, WriteOperation::ChangeTask, target.into())
         .await??;
@@ -624,14 +684,10 @@ pub async fn change_task(
         write.finish_without_record();
         return task_write_response(write, caller, task, removed).await;
     }
-    let task = changed;
-    if has_result {
-        record_result(handle.transaction(), caller, &task).await?;
-    }
     let task = TaskRepository::builder()
         .connection(handle.transaction())
         .build()
-        .update(task.into_active_model().reset_all())
+        .update(changed.into_active_model().reset_all())
         .await?;
     let task = settle_task_requests(write, caller, task, has_result).await?;
     let mut refs = object_refs("task", task.id, Some(task.space_id));
@@ -1115,8 +1171,18 @@ impl<'a> TaskCreation<'a> {
             created_at: Set(stored_time(now)?),
             title: Set(title.into()),
             state: Set(if planned { "planned" } else { "working" }.to_owned()),
+            result_headline: Set(None),
             result: Set(String::new()),
             result_version: Set(0),
+            result_revision: Set(0),
+            result_changed_at: Set(None),
+            failure_tried: Set(None),
+            failure_needs: Set(None),
+            failure_next: Set(None),
+            side_effects: Set(None),
+            cancel_code: Set(None),
+            cancel_words: Set(None),
+            cancel_of: Set(None),
             started_at: Set((!planned).then_some(stored_time(now)?)),
             ended_at: Set(None),
             last_activity_at: Set(stored_time(now)?),
@@ -1180,67 +1246,22 @@ async fn create_new_task(
 }
 
 fn changed_task(
-    task: task::Model,
+    mut task: task::Model,
     changes: TaskChanges,
     caller: &Caller,
     now: i64,
 ) -> Result<(task::Model, Vec<String>), TaskError> {
-    let mut task = task;
     check_task_changes(&task, &changes)?;
-    let has_reason = changes.state_reason.is_some();
     if let Some(state) = changes.state {
-        change_state(&mut task, state, changes.state_reason, caller, now)?;
-    } else if changes.state_reason.is_some() {
-        return Err(TaskError::InvalidReason);
+        change_state(&mut task, state, None, caller, now)?;
     }
     let mut sanitizer = TextSanitizer::new();
     let key = format_key(KeyKind::Task, task.number);
     if let Some(title) = changes.title {
-        let title: TaskTitle = clean_task_text(
-            title.into(),
-            &format!("{key}'s title"),
-            "title",
-            &mut sanitizer,
-        )?;
-        task.title = title.into();
+        apply_title(&mut task, title, &key, &mut sanitizer)?;
     }
     if let Some(result) = changes.result {
-        let expected = (task.result_version > 0).then_some(task.result_version);
-        if changes.result_version != expected {
-            return Err(TaskError::ResultChanged);
-        }
-        task.result_version = task
-            .result_version
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("Result version overflow"))?;
-        let result: TaskResult = clean_task_text(
-            result.into(),
-            &format!("{key}'s result"),
-            "result",
-            &mut sanitizer,
-        )?;
-        task.result = result.into();
-        task.last_activity_at = stored_time(now.max(wire_time(task.last_activity_at)))?;
-    }
-    if has_reason {
-        let reason = match task.state.as_str() {
-            "canceled" => "cancel",
-            "failed" => "failure",
-            _ => "state",
-        };
-        sanitizer.clean_optional(&mut task.state_reason, &format!("{key}'s {reason} reason"));
-        validate_reason_characters(task.state_reason.as_deref()).map_err(|_| TaskError::Text {
-            field: "reason",
-            error: if task
-                .state_reason
-                .as_deref()
-                .is_some_and(|value| value.trim().is_empty())
-            {
-                TaskTextError::Empty
-            } else {
-                TaskTextError::TooLong(TASK_REASON_MAX_CHARACTERS)
-            },
-        })?;
+        apply_result(&mut task, result, &key, now, &mut sanitizer)?;
     }
     Ok((task, sanitizer.into_removals()))
 }
@@ -1286,7 +1307,8 @@ pub(super) async fn parents_for(
 ) -> Result<HashMap<Uuid, ParentTask>, DbErr> {
     let mut ids = tasks
         .iter()
-        .filter_map(|task| task.parent_id)
+        .flat_map(|task| [task.parent_id, task.cancel_of])
+        .flatten()
         .collect::<Vec<_>>();
     ids.sort_unstable();
     ids.dedup();
@@ -1298,6 +1320,20 @@ pub(super) async fn parents_for(
         .into_iter()
         .map(|task| (task.id, ParentTask::from(&task)))
         .collect())
+}
+
+fn related_task(
+    id: Option<Uuid>,
+    parents: &HashMap<Uuid, ParentTask>,
+    label: &str,
+) -> Result<Option<ParentTask>, DbErr> {
+    id.map(|id| {
+        parents
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| DbErr::Type(format!("Missing {label} identity")))
+    })
+    .transpose()
 }
 
 pub(super) fn named_task(
@@ -1321,18 +1357,11 @@ pub(super) fn named_task(
                 .ok_or_else(|| DbErr::Type("Missing planner person name".into()))
         })
         .transpose()?;
-    let parent = task
-        .parent_id
-        .map(|id| {
-            parents
-                .get(&id)
-                .cloned()
-                .ok_or_else(|| DbErr::Type("Missing parent task identity".into()))
-        })
-        .transpose()?;
+    let parent = related_task(task.parent_id, parents, "parent task")?;
+    let cancel_of = related_task(task.cancel_of, parents, "duplicate target")?;
     let task_flags = super::task_leases::flags(&task, now);
     let quiet = task.quiet && task.state == "working";
-    let mut result = Task::try_from((task, name, parent))?;
+    let mut result = Task::try_from((task, name, parent, cancel_of))?;
     result.flags = task_flags;
     if let Some(claim) = result.claim.as_mut() {
         claim.lapsed |= claim.lapses_at <= now;
@@ -1830,16 +1859,6 @@ async fn namespace_task_items(
         .collect()
 }
 
-fn clean_task_text<T: TryFrom<String, Error = TaskTextError>>(
-    mut text: String,
-    location: &str,
-    field: &'static str,
-    sanitizer: &mut TextSanitizer,
-) -> Result<T, TaskError> {
-    sanitizer.clean(&mut text, location);
-    T::try_from(text).map_err(|error| TaskError::Text { field, error })
-}
-
 fn clean_checkpoint(
     input: NewCheckpoint,
     key: &str,
@@ -1892,19 +1911,13 @@ fn check_checkpoint_body_length(key: &str, body: &str) -> Result<(), TaskError> 
 }
 
 fn check_task_changes(task: &task::Model, changes: &TaskChanges) -> Result<(), TaskError> {
-    let repeating = changes
-        .state
-        .is_some_and(|state| state.as_str() == task.state)
-        && changes.state_reason.is_none();
-    if matches!(task.state.as_str(), "failed" | "canceled")
-        && (!repeating || changes.title.is_some() || changes.result.is_some())
-    {
+    if matches!(task.state.as_str(), "done" | "failed" | "canceled") {
         return Err(TaskAccessError::StateInvalid(task.state.clone()).into());
     }
     if task.state == "planned"
         && (changes
             .state
-            .is_some_and(|state| !matches!(state, TaskState::Canceled | TaskState::Planned))
+            .is_some_and(|state| state != TaskState::Planned)
             || changes.result.is_some())
     {
         return Err(TaskAccessError::StateInvalid(task.state.clone()).into());
@@ -1912,7 +1925,7 @@ fn check_task_changes(task: &task::Model, changes: &TaskChanges) -> Result<(), T
     Ok(())
 }
 
-async fn settle_task_requests(
+pub(super) async fn settle_task_requests(
     write: &mut Write<'_>,
     caller: &Caller,
     task: task::Model,
@@ -1962,27 +1975,6 @@ async fn task_page_files(
             .push(AgentFile::from_row(row, name, &people)?);
     }
     Ok(files)
-}
-
-async fn cancel_changes(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    target: TaskTarget<'_>,
-    changes: TaskChanges,
-) -> Result<TaskWrite, TaskError> {
-    if changes.title.is_some() || changes.result.is_some() {
-        return Err(TaskAccessError::PermissionRequired.into());
-    }
-    super::cancel_task(
-        write,
-        caller,
-        target,
-        super::CancelTaskInput {
-            reason: changes.state_reason.ok_or(TaskError::InvalidReason)?,
-            confirm: false,
-        },
-    )
-    .await
 }
 
 async fn authorized_task_order(

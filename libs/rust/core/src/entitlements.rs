@@ -445,6 +445,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ChangeLapsedClaims
         | WriteOperation::ChangeQuietFlags
         | WriteOperation::EndAbandonedStores
+        | WriteOperation::FinishTask
         | WriteOperation::LinkFile
         | WriteOperation::PassPersonRequest
         | WriteOperation::RefuseAgentFile

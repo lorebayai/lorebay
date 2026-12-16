@@ -1534,6 +1534,7 @@ pub enum WriteOperation {
     DisconnectAgent,
     DisconnectSignIn,
     EndAbandonedStores,
+    FinishTask,
     JoinSpace,
     LinkFile,
     MarkUnusedAgentSignIn,

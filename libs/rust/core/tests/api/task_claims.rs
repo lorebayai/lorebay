@@ -3,8 +3,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
-    Caller, CreatedTask, PersonDetails, SpaceRole, TaskAccessError, TaskChanges, TaskError,
-    TaskState, TenantKind, Write, add_person, add_space_member, change_task, claim_task, plan_task,
+    Caller, CancelTaskInput, CreatedTask, NewSpace, PersonDetails, SpaceRole, TaskAccessError,
+    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskError, TaskFailure,
+    TaskFailureSource, TaskFinishInput, TaskResult, TaskState, TenantKind, Write, add_person,
+    add_space_member, cancel_task, change_task, claim_task, create_space_as_owner, delete_task,
+    finish_task, plan_task, read_task_results,
 };
 use tokio::sync::mpsc;
 
@@ -51,15 +54,15 @@ async fn claim_while_task_changes(
     let caller = fixture.agent.clone();
     let operation = async move |write: &mut Write<'_>| {
         if ending {
-            change_task(
+            finish_task(
                 write,
                 &caller,
                 target(&task),
-                TaskChanges::builder()
-                    .title(None)
-                    .state(Some(TaskState::Done))
-                    .result(None)
-                    .build(),
+                TaskFinishInput {
+                    title: None,
+                    result: Some(TaskResult::try_new(Some("Done".to_owned()), None).unwrap()),
+                    ending: TaskEnding::Done,
+                },
             )
             .await
             .map(|updated| updated.read)
@@ -338,10 +341,11 @@ async fn lease_lifecycle(
             .unwrap()
             .lapsed
     );
+    let draft_result = TaskResult::try_new(None, Some("Partial work".to_owned())).unwrap();
     let draft = TaskChanges::builder()
         .title(None)
         .state(None)
-        .result(Some("Partial work".to_owned().try_into().unwrap()))
+        .result(Some(draft_result.clone()))
         .build();
     state
         .run_write(async |w| change_task(w, &fixture.agent, target(task), draft).await)
@@ -414,7 +418,31 @@ async fn lease_lifecycle(
         event.states.as_ref().unwrap().after.as_deref(),
         Some("failed")
     );
-    assert_eq!(failed.result, "Partial work");
+    assert_eq!(failed.result, Some(draft_result));
+    assert_eq!(failed.result_version, 0);
+    assert_eq!(
+        failed.failure,
+        Some(TaskFailure {
+            reason: "Ended without a result: nothing recorded for 24 h".to_owned(),
+            source: TaskFailureSource::Rule,
+            tried: None,
+            needs: None,
+            next: None,
+        })
+    );
+    assert!(
+        read_task_results(
+            state,
+            &fixture.person,
+            SPACE,
+            &task.key,
+            super::helpers::page()
+        )
+        .await
+        .unwrap()
+        .items
+        .is_empty()
+    );
     assert_eq!(
         failed.state_reason.as_deref(),
         Some("Ended without a result: nothing recorded for 24 h")
@@ -637,8 +665,9 @@ async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &C
     assert!(task.claim.is_some());
     clock.advance(70);
     quiet_steps(&state).await;
-    let input = lorebay_core::CancelTaskInput {
-        reason: "Stopped".into(),
+    let input = CancelTaskInput {
+        reason: TaskCancelReason::Person("Stopped".to_owned().try_into().unwrap()),
+        side_effects: None,
         confirm: false,
     };
     let preview = state
@@ -679,8 +708,9 @@ async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &C
                 w,
                 &fixture.person,
                 target(&task),
-                lorebay_core::CancelTaskInput {
-                    reason: "Stopped".into(),
+                CancelTaskInput {
+                    reason: TaskCancelReason::Person("Stopped".to_owned().try_into().unwrap()),
+                    side_effects: None,
                     confirm: true,
                 },
             )
@@ -710,8 +740,11 @@ async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &C
                 w,
                 &admin,
                 target(&task),
-                lorebay_core::CancelTaskInput {
-                    reason: "Stopped by admin".into(),
+                CancelTaskInput {
+                    reason: TaskCancelReason::Person(
+                        "Stopped by admin".to_owned().try_into().unwrap(),
+                    ),
+                    side_effects: None,
                     confirm: true,
                 },
             )
@@ -752,6 +785,139 @@ async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &C
         event.actor.as_ref().unwrap().person_id.to_string(),
         admin.person_id
     );
+    assert_duplicate_cancel(fixture, &state).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies duplicate cancel target isolation, phrase and deletion cleanup"
+)]
+async fn assert_duplicate_cancel(fixture: &Fixture, state: &lorebay_core::LibraryState) {
+    create_space_as_owner(
+        state,
+        &fixture.person,
+        NewSpace::new("Second".into(), Some("second-team".into())).unwrap(),
+    )
+    .await
+    .unwrap();
+    fixture.join_agent(&fixture.agent, "second-team").await;
+    let other_space_task = state
+        .run_write(async |w| {
+            lorebay_core::create_task(
+                w,
+                &fixture.agent,
+                "second-team",
+                super::helpers::title("Other space"),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let dup_target = super::helpers::new_task(state, &fixture.agent, "Primary work").await;
+    let dup_cancel = super::helpers::new_task(state, &fixture.agent, "Duplicate work").await;
+    assert_bad_duplicate_of(fixture, state, &dup_cancel, &other_space_task).await;
+    let valid = CancelTaskInput {
+        reason: TaskCancelReason::Agent {
+            code: TaskCancelCode::Duplicate,
+            words: "Merged into primary".to_owned().try_into().unwrap(),
+            of: Some(dup_target.task_id.expose().clone()),
+        },
+        side_effects: Some("Left a scratch branch".to_owned().try_into().unwrap()),
+        confirm: true,
+    };
+    assert_duplicate_cancel_success(fixture, state, (&dup_target, &dup_cancel), valid).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies invalid duplicate target refusals match cleanly"
+)]
+async fn assert_bad_duplicate_of(
+    fixture: &Fixture,
+    state: &lorebay_core::LibraryState,
+    dup_cancel: &CreatedTask,
+    other_space_task: &CreatedTask,
+) {
+    let bad_self = CancelTaskInput {
+        reason: TaskCancelReason::Agent {
+            code: TaskCancelCode::Duplicate,
+            words: "Same task".to_owned().try_into().unwrap(),
+            of: Some(dup_cancel.task_id.expose().clone()),
+        },
+        side_effects: None,
+        confirm: true,
+    };
+    let bad_other = CancelTaskInput {
+        reason: TaskCancelReason::Agent {
+            code: TaskCancelCode::Duplicate,
+            words: "Other space".to_owned().try_into().unwrap(),
+            of: Some(other_space_task.task_id.expose().clone()),
+        },
+        side_effects: None,
+        confirm: true,
+    };
+    let err_self = state
+        .run_write(async |w| cancel_task(w, &fixture.agent, target(dup_cancel), bad_self).await)
+        .await
+        .unwrap_err();
+    let err_other = state
+        .run_write(async |w| cancel_task(w, &fixture.agent, target(dup_cancel), bad_other).await)
+        .await
+        .unwrap_err();
+    assert_eq!(err_self.code(), "validation.failed");
+    assert_eq!(err_other.code(), "validation.failed");
+    assert!(matches!(
+        (&err_self, &err_other),
+        (
+            TaskError::Validation {
+                field: "reason.of",
+                ..
+            },
+            TaskError::Validation {
+                field: "reason.of",
+                ..
+            }
+        )
+    ));
+    assert_eq!(err_self.to_string(), err_other.to_string());
+    assert_eq!(
+        read_at(state, &fixture.person, dup_cancel).await.state,
+        TaskState::Working
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies valid duplicate cancel, phrase and deletion cleanup"
+)]
+async fn assert_duplicate_cancel_success(
+    fixture: &Fixture,
+    state: &lorebay_core::LibraryState,
+    (dup_target, dup_cancel): (&CreatedTask, &CreatedTask),
+    valid: CancelTaskInput,
+) {
+    state
+        .run_write(async |w| cancel_task(w, &fixture.agent, target(dup_cancel), valid).await)
+        .await
+        .unwrap();
+    let read = read_at(state, &fixture.person, dup_cancel).await;
+    assert_eq!(read.state, TaskState::Canceled);
+    let phrase = format!("duplicate of {}", dup_target.key);
+    assert_eq!(read.state_reason.as_deref(), Some(phrase.as_str()));
+    assert_eq!(read.side_effects.as_deref(), Some("Left a scratch branch"));
+    let cancel_reason = read.cancel_reason.unwrap();
+    assert_eq!(cancel_reason.code, TaskCancelCode::Duplicate);
+    assert_eq!(cancel_reason.words, "Merged into primary");
+    let link = cancel_reason.of.unwrap();
+    assert_eq!(link.key, dup_target.key);
+    assert_eq!(link.task_id.expose(), dup_target.task_id.expose());
+    state
+        .run_write(async |w| delete_task(w, &fixture.person, target(dup_target)).await)
+        .await
+        .unwrap();
+    let after_delete = read_at(state, &fixture.person, dup_cancel).await;
+    assert!(after_delete.cancel_reason.unwrap().of.is_none());
+    assert_eq!(after_delete.state_reason.as_deref(), Some(phrase.as_str()));
 }
 
 #[expect(

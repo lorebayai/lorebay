@@ -389,7 +389,7 @@ pub(super) async fn stale_task_requests(
     let rows = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .pending_task(task.id, task.result_version, false)
+        .pending_task(task.id, task.result_revision, false)
         .await?;
     for mut row in rows {
         settle_or_take_back(write, &mut row, now, HoldAction::TakeBack).await?;
@@ -402,9 +402,9 @@ pub(super) async fn stale_task_requests(
         row.open_task_id = None;
         save_request(write, &row).await?;
         let (refs, mut metadata) = event_parts(&row, "pending");
-        metadata.insert("version".into(), serde_json::json!(task.result_version));
+        metadata.insert("version".into(), serde_json::json!(task.result_revision));
         write.record_kind_metadata(
-            WriteOperation::ChangeTask,
+            write.task_operation()?,
             REQUEST_STALE,
             &caller.tenant_id,
             (refs, metadata),
@@ -1366,7 +1366,7 @@ async fn stale_receipt(
             format!(
                 "Nothing was recorded. {key} went stale: {}'s result is at v{}.",
                 format_key(KeyKind::Task, task.number),
-                task.result_version
+                task.result_revision
             )
         },
     )))

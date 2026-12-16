@@ -5,11 +5,12 @@ use futures_util::future::join_all;
 use lorebay_core::{
     Caller, CheckpointBody, CheckpointHeadline, CreatedTask, FileContentRead, LatestCheckpoint,
     LibraryState, NewAgentFileStore, NewCheckpoint, NewSpace, PageOptions, Space, SpaceChanges,
-    SpaceIdentity, TaskChanges, TaskError, TaskFilterError, TaskGroupQuery, TaskInclude,
-    TaskKeyword, TaskResult, TaskState, TaskTextError, TaskTitle, WriteOperation, add_checkpoint,
-    change_space, change_task, create_space_for_agent, create_task, delete_task,
-    list_namespace_tasks, list_task_groups, list_tasks, plan_task, read_agent_file_content,
-    read_space, read_task, read_task_by_id, resolve_space, start_agent_file_store,
+    SpaceIdentity, TASK_FINISHED, TaskChanges, TaskEnding, TaskError, TaskFilterError,
+    TaskFinishInput, TaskGroupQuery, TaskInclude, TaskKeyword, TaskResult, TaskState,
+    TaskTextError, TaskTitle, WriteOperation, add_checkpoint, change_space, change_task,
+    create_space_for_agent, create_task, delete_task, finish_task, list_namespace_tasks,
+    list_task_groups, list_tasks, plan_task, read_agent_file_content, read_space, read_task,
+    read_task_by_id, read_task_results, resolve_space, start_agent_file_store,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{json, to_value};
@@ -51,14 +52,36 @@ mod tenants;
 mod transactions;
 mod vendors;
 
+fn assert_result_text_guards() {
+    assert!(matches!(
+        TaskResult::try_new(None, Some("Bad\0result".to_owned())),
+        Err(TaskError::Text {
+            field: "result.body",
+            error: TaskTextError::NulByte
+        })
+    ));
+    assert!(matches!(
+        TaskResult::try_new(Some("Bad\0headline".to_owned()), None),
+        Err(TaskError::Text {
+            field: "result.headline",
+            error: TaskTextError::NulByte
+        })
+    ));
+    assert!(matches!(
+        TaskResult::try_new(None, None),
+        Err(TaskError::Validation {
+            field: "result",
+            code: "required",
+            ..
+        })
+    ));
+    assert!(TaskResult::try_new(None, Some(String::new())).is_ok());
+}
+
 #[tokio::test]
 async fn create_task_assigns_distinct_keys_when_created_concurrently() {
     let checks = [
         ("title", TaskTitle::try_from("Bad\0title".to_owned()).err()),
-        (
-            "result",
-            TaskResult::try_from("Bad\0result".to_owned()).err(),
-        ),
         (
             "checkpoint headline",
             CheckpointHeadline::try_from("Bad\0checkpoint".to_owned()).err(),
@@ -78,7 +101,7 @@ async fn create_task_assigns_distinct_keys_when_created_concurrently() {
             .all(|(_, error)| matches!(error, Some(TaskTextError::NulByte))),
         "{checks:?}"
     );
-    assert!(TaskResult::try_from(String::new()).is_ok());
+    assert_result_text_guards();
 
     with_postgres(async |fixture| {
         fixture.space().await;
@@ -263,7 +286,7 @@ async fn add_checkpoint_fails_when_task_ends_concurrently() {
         let close = tokio::spawn(async move {
             closer
                 .run_write(async |write| {
-                    change_task(write, &issuer, target(&closing), ended()).await
+                    finish_task(write, &issuer, target(&closing), ended()).await
                 })
                 .await
         });
@@ -385,22 +408,16 @@ async fn list_tasks_matches_keyword_when_ascii_case_differs() {
         let matched = fixture.task("Build A%_B\\ \u{00C4}").await;
         fixture.task("Build AxxB/ \u{00E4}").await;
         let result = fixture.task("Other title").await;
+        let result_draft = TaskResult::try_new(
+            Some("HEADLINE_MATCH".to_owned()),
+            Some("BUILD done".to_owned()),
+        )
+        .unwrap();
         fixture
             .state
             .run_write(async |write| {
-                change_task(
-                    write,
-                    &fixture.agent,
-                    target(&result),
-                    TaskChanges {
-                        title: None,
-                        state: None,
-                        state_reason: None,
-                        result_version: None,
-                        result: Some("BUILD done".to_owned().try_into().unwrap()),
-                    },
-                )
-                .await
+                let changes = TaskChanges::builder().result(result_draft).build();
+                change_task(write, &fixture.agent, target(&result), changes).await
             })
             .await
             .unwrap();
@@ -412,6 +429,7 @@ async fn list_tasks_matches_keyword_when_ascii_case_differs() {
             ("\\", vec![matched.key.as_str()]),
             ("\u{00C4}", vec![matched.key.as_str()]),
             ("\u{00E4}", vec!["T-2"]),
+            ("headline_match", vec![result.key.as_str()]),
         ] {
             let listed = list_tasks(
                 &fixture.state,
@@ -532,7 +550,7 @@ async fn task_tenant_boundary(fixture: &helpers::Fixture) {
     assert_eq!(read.code(), "task.not_found");
     let write = fixture
         .state
-        .run_write(async |write| change_task(write, &outside, target(&task), ended()).await)
+        .run_write(async |write| finish_task(write, &outside, target(&task), ended()).await)
         .await
         .unwrap_err();
     assert_eq!(write.code(), "task.not_found");
@@ -671,7 +689,7 @@ async fn change_task_returns_coherent_space_when_renamed_concurrently() {
         let update = tokio::spawn(async move {
             state
                 .run_write(async |write| {
-                    change_task(write, &caller, target(&changing), ended()).await
+                    finish_task(write, &caller, target(&changing), ended()).await
                 })
                 .await
         });
@@ -900,65 +918,247 @@ async fn task_report_records(fixture: &helpers::Fixture) {
     let records = Records::default();
     let state = fixture.recording_state(&records);
     let mut before = serde_json::to_value(fixture.read(&task).await.task).unwrap();
+    assert!(before["result"].is_null());
+    assert_eq!(before["result_version"], 0);
     let invalid = TaskChanges {
-        state: Some(TaskState::Waiting),
-        state_reason: Some("Bad\0reason".to_owned()),
-        ..report_changes(None, None)
+        title: None,
+        state: Some(TaskState::Done),
+        result: None,
     };
+    let error = state
+        .run_write(async |write| change_task(write, &fixture.agent, target(&task), invalid).await)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "validation.failed");
     assert!(matches!(
-        state
-            .run_write(
-                async |write| change_task(write, &fixture.agent, target(&task), invalid).await
-            )
-            .await,
-        Err(TaskError::InvalidReason)
+        error,
+        TaskError::Validation { field: "state", .. }
     ));
     assert_eq!(
         serde_json::to_value(fixture.read(&task).await.task).unwrap(),
         before
     );
     assert!(records.lock().unwrap().is_empty());
-    report_task(&state, &fixture.agent, &task, report_changes(None, None)).await;
+    report_task(&state, &fixture.agent, &task, report_changes(None)).await;
     before["claim"] = serde_json::to_value(fixture.read(&task).await.task.claim).unwrap();
     assert_eq!(
         serde_json::to_value(fixture.read(&task).await.task).unwrap(),
         before
     );
-    for version in [None, Some(1)] {
-        report_task(
-            &state,
-            &fixture.agent,
-            &task,
-            report_changes(version, Some("Same text".to_owned().try_into().unwrap())),
-        )
-        .await;
-    }
+    let draft = assert_draft_reports(&state, fixture, &task).await;
     let mut after_result = serde_json::to_value(fixture.read(&task).await.task).unwrap();
-    report_task(&state, &fixture.agent, &task, report_changes(None, None)).await;
+    report_task(&state, &fixture.agent, &task, report_changes(None)).await;
     after_result["claim"] = serde_json::to_value(fixture.read(&task).await.task.claim).unwrap();
     assert_eq!(
         serde_json::to_value(fixture.read(&task).await.task).unwrap(),
         after_result
     );
-    report_task(&state, &fixture.agent, &task, ended()).await;
-    let committed = records.lock().unwrap();
-    assert_eq!(committed.len(), 5);
-    assert_eq!(committed[1][0].refs[0].version, Some(1));
-    assert_eq!(committed[2][0].refs[0].version, Some(2));
-    assert!([0, 3].into_iter().all(|index| committed[index].is_empty()));
-    assert_eq!(committed[4][0].operation, WriteOperation::ChangeTask);
+    assert_done_finish_and_post_end(&state, fixture, &task, &draft, &records).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies drafts keep version 0 and refuse body-only finish"
+)]
+async fn assert_draft_reports(
+    state: &LibraryState,
+    fixture: &helpers::Fixture,
+    task: &CreatedTask,
+) -> TaskResult {
+    let mut last = None;
+    for headline in ["Draft 1", "Draft 2"] {
+        let draft =
+            TaskResult::try_new(Some(headline.to_owned()), Some("Same text".to_owned())).unwrap();
+        report_task(
+            state,
+            &fixture.agent,
+            task,
+            report_changes(Some(draft.clone())),
+        )
+        .await;
+        last = Some(draft);
+    }
+    let draft = last.unwrap();
+    let read = fixture.read(task).await;
+    assert_eq!(read.task.result_version, 0);
+    assert_eq!(read.task.result.as_ref(), Some(&draft));
+    assert!(
+        read_task_results(state, &fixture.person, SPACE, &task.key, page())
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    let body_only = TaskFinishInput {
+        title: None,
+        result: Some(TaskResult::try_new(None, Some("Body only".to_owned())).unwrap()),
+        ending: TaskEnding::Done,
+    };
+    let error = state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(task), body_only).await)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "validation.failed");
+    assert!(matches!(
+        error,
+        TaskError::Validation {
+            field: "result.headline",
+            ..
+        } | TaskError::Text {
+            field: "result.headline",
+            ..
+        }
+    ));
+    let after_refusal = fixture.read(task).await;
+    assert_eq!(after_refusal.task.result.as_ref(), Some(&draft));
+    assert_eq!(after_refusal.task.result_version, 0);
+    draft
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies finish_task snapshot, bare repeat and post-end guards"
+)]
+async fn assert_done_finish_and_post_end(
+    state: &LibraryState,
+    fixture: &helpers::Fixture,
+    task: &CreatedTask,
+    draft: &TaskResult,
+    records: &Records,
+) {
+    let bare_done = TaskFinishInput {
+        title: None,
+        result: None,
+        ending: TaskEnding::Done,
+    };
+    state
+        .run_write(async |write| {
+            finish_task(write, &fixture.agent, target(task), bare_done.clone()).await
+        })
+        .await
+        .unwrap();
+    let versions = read_task_results(state, &fixture.person, SPACE, &task.key, page())
+        .await
+        .unwrap()
+        .items;
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0].version, 1);
+    assert_eq!(&versions[0].result, draft);
+    state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(task), bare_done).await)
+        .await
+        .unwrap();
     assert_eq!(
-        committed[1][0].refs[0].record,
-        committed[4][0].refs[0].record
+        read_task_results(state, &fixture.person, SPACE, &task.key, page())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    let done_with_result = state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(task), ended()).await)
+        .await
+        .unwrap_err();
+    assert_eq!(done_with_result.code(), "task.state_invalid");
+    let later_draft = state
+        .run_write(async |write| {
+            change_task(
+                write,
+                &fixture.agent,
+                target(task),
+                report_changes(Some(draft.clone())),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(later_draft.code(), "task.state_invalid");
+    assert_planned_finish_refused(state, fixture, task).await;
+    assert_report_records(records);
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies planned task finish refusal and result version stability"
+)]
+async fn assert_planned_finish_refused(
+    state: &LibraryState,
+    fixture: &helpers::Fixture,
+    task: &CreatedTask,
+) {
+    let root = new_task(&fixture.state, &fixture.agent, "Root").await;
+    let planned = fixture
+        .state
+        .run_write(async |write| {
+            plan_task(
+                write,
+                &fixture.agent,
+                SPACE,
+                root.task_id.expose(),
+                helpers::title("Planned"),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let planned_done = state
+        .run_write(async |write| {
+            finish_task(
+                write,
+                &fixture.agent,
+                target(&planned),
+                TaskFinishInput {
+                    title: None,
+                    result: None,
+                    ending: TaskEnding::Done,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(planned_done.code(), "task.state_invalid");
+    assert_eq!(
+        read_task_results(state, &fixture.person, SPACE, &task.key, page())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
     );
 }
 
-fn report_changes(version: Option<i64>, result: Option<TaskResult>) -> TaskChanges {
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts recorded task write operations and event versions"
+)]
+fn assert_report_records(records: &Records) {
+    let committed = records.lock().unwrap();
+    assert_eq!(committed.len(), 6);
+    assert_eq!(committed[1][0].refs[0].version, None);
+    assert_eq!(committed[2][0].refs[0].version, None);
+    assert!(
+        [0, 3, 5]
+            .into_iter()
+            .all(|index| committed[index].is_empty())
+    );
+    assert_eq!(committed[4][0].operation, WriteOperation::FinishTask);
+    assert_eq!(committed[4][0].event_kind, Some(TASK_FINISHED));
+    assert_eq!(committed[4][0].refs[0].version, Some(1));
+    let draft_ref = committed[1][0].refs[0].record.as_ref().unwrap();
+    let finish_ref = committed[4][0].refs[0].record.as_ref().unwrap();
+    assert_eq!(
+        (&draft_ref.kind, draft_ref.id),
+        (&finish_ref.kind, finish_ref.id)
+    );
+    assert_eq!(finish_ref.key.as_deref(), Some("T-1"));
+}
+
+fn report_changes(result: Option<TaskResult>) -> TaskChanges {
     TaskChanges {
         title: None,
         state: Some(TaskState::Working),
-        state_reason: None,
-        result_version: version,
         result,
     }
 }
@@ -993,12 +1193,11 @@ fn assert_consecutive(keys: impl IntoIterator<Item = String>, prefix: &str) {
     assert_eq!(keys.into_iter().collect::<BTreeSet<_>>(), expected);
 }
 
-fn ended() -> TaskChanges {
-    TaskChanges {
+#[expect(clippy::unwrap_used, reason = "valid test result fixture")]
+fn ended() -> TaskFinishInput {
+    TaskFinishInput {
         title: None,
-        state: Some(TaskState::Done),
-        state_reason: None,
-        result_version: None,
-        result: None,
+        result: Some(TaskResult::try_new(Some("Done".to_owned()), None).unwrap()),
+        ending: TaskEnding::Done,
     }
 }

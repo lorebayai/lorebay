@@ -8413,6 +8413,7 @@ async fn waiting_activity(
     assert_eq!(waiting.task.state, lorebay_core::TaskState::Waiting);
     assert!(waiting.task.claim.is_none());
     age_waiting_task(auth, matching).await?;
+    let reason = lorebay_core::TaskCancelReason::Person("Stopped".to_owned().try_into()?);
     auth.library
         .run_write(async |w| {
             lorebay_core::cancel_task(
@@ -8420,7 +8421,8 @@ async fn waiting_activity(
                 &owner,
                 target,
                 lorebay_core::CancelTaskInput {
-                    reason: "Stopped".into(),
+                    reason,
+                    side_effects: None,
                     confirm: true,
                 },
             )
@@ -8436,6 +8438,7 @@ async fn waiting_cancel(
     owner: &Caller,
     target: lorebay_core::TaskTarget<'_>,
 ) -> Result<lorebay_core::TaskError> {
+    let reason = lorebay_core::TaskCancelReason::Person("Stopped".to_owned().try_into()?);
     auth.library
         .run_write(async |w| {
             lorebay_core::cancel_task(
@@ -8443,7 +8446,8 @@ async fn waiting_cancel(
                 owner,
                 target,
                 lorebay_core::CancelTaskInput {
-                    reason: "Stopped".into(),
+                    reason,
+                    side_effects: None,
                     confirm: false,
                 },
             )
