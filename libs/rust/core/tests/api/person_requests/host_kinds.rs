@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 
 use super::super::helpers::{
-    Fixture, Gates, Pause, SPACE, filters, next_pid, with_postgres, with_sqlite,
+    Fixture, Gates, Pause, SPACE, filters, next_pid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::questions::{backdate, change_result, request_events, settlement_job_with};
 use super::writes::{member, person};
@@ -302,11 +302,12 @@ async fn decides(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(counts.check.load(Ordering::SeqCst), 1);
     assert_eq!(counts.effect.load(Ordering::SeqCst), 1);
     assert_eq!(
-        request_events(fixture)
-            .await?
-            .iter()
-            .filter(|event| event.kind == "request.resolved")
-            .count(),
+        wait_for_events(&fixture.database, 1, |event| event.kind
+            == "request.resolved")
+        .await?
+        .iter()
+        .filter(|event| event.kind == "request.resolved")
+        .count(),
         1
     );
     decides_task_linked_at_result_v2(fixture, &state, &counts).await?;
@@ -421,7 +422,16 @@ async fn refuses_decision(fixture: &Fixture) -> anyhow::Result<()> {
     );
     assert_eq!(counts.check.load(Ordering::SeqCst), 1);
     assert_eq!(counts.effect.load(Ordering::SeqCst), 0);
-    assert_eq!(request_events(fixture).await?.len(), 1);
+    assert_eq!(
+        wait_for_events(&fixture.database, 1, |event| event
+            .kind
+            .starts_with("request."))
+        .await?
+        .iter()
+        .filter(|event| event.kind.starts_with("request."))
+        .count(),
+        1
+    );
     let read = read_person_request(&fixture.state, &fixture.person, SPACE, id).await?;
     assert_eq!(read.details.decisions[0].label, "Approve");
     let error = fixture
@@ -548,11 +558,12 @@ async fn settles(fixture: &Fixture) -> anyhow::Result<()> {
     jobs.stop().await;
     assert_eq!(pending["status"], "pending");
     assert_eq!(
-        request_events(fixture)
-            .await?
-            .iter()
-            .filter(|event| event.kind == "request.resolved")
-            .count(),
+        wait_for_events(&fixture.database, 1, |event| event.kind
+            == "request.resolved")
+        .await?
+        .iter()
+        .filter(|event| event.kind == "request.resolved")
+        .count(),
         1
     );
     answers_after_refused_hold(&state, fixture, &caller).await

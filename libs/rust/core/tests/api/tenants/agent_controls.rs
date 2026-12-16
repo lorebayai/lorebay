@@ -1381,8 +1381,7 @@ async fn pending_join_id(fixture: &Fixture, caller: &Caller) -> Result<String> {
 }
 
 async fn assert_departure_events(fixture: &Fixture, effects: &AgentDeparture) -> Result<()> {
-    let events =
-        lorebay_core::read_events(&fixture.database, lorebay_core::Position::START, 1_000).await?;
+    let events = read_departure_events(fixture, effects).await?;
     for (keys, kind, after) in [
         (&effects.canceled_task_keys, "task.canceled", "canceled"),
         (&effects.returned_task_keys, "task.unclaimed", "planned"),
@@ -1432,6 +1431,40 @@ async fn assert_departure_events(fixture: &Fixture, effects: &AgentDeparture) ->
     Ok(())
 }
 
+async fn read_departure_events(
+    fixture: &Fixture,
+    effects: &AgentDeparture,
+) -> Result<Vec<lorebay_core::Event>> {
+    let expected = effects.canceled_task_keys.len()
+        + effects.returned_task_keys.len()
+        + effects.withdrawn_request_keys.len();
+    if expected == 0 {
+        return Ok(lorebay_core::read_events(
+            &fixture.database,
+            lorebay_core::Position::START,
+            1_000,
+        )
+        .await?);
+    }
+    wait_for_events(&fixture.database, expected, |event| {
+        let key = event
+            .refs
+            .record
+            .as_ref()
+            .and_then(|record| record.key.as_ref());
+        let space = event.refs.space_id.map(|id| id.to_string());
+        let keys = match event.kind.as_str() {
+            "task.canceled" => &effects.canceled_task_keys,
+            "task.unclaimed" => &effects.returned_task_keys,
+            "request.withdrawn" => &effects.withdrawn_request_keys,
+            _ => return false,
+        };
+        keys.iter()
+            .any(|k| space.as_ref() == Some(&k.space_id) && key == Some(&k.key))
+    })
+    .await
+}
+
 async fn assert_withdrawal_metadata(fixture: &Fixture, event: &lorebay_core::Event) -> Result<()> {
     let id = event.refs.record.as_ref().context("request reference")?.id;
     let (request, _) =
@@ -1454,19 +1487,19 @@ async fn assert_viewer_cancellation(
     demotion: &PendingDemotion,
     agent: &str,
 ) -> Result<()> {
-    let events =
-        lorebay_core::read_events(&fixture.database, lorebay_core::Position::START, 1_000).await?;
+    let is_cancellation = |event: &lorebay_core::Event| {
+        event.kind == "task.canceled"
+            && event
+                .refs
+                .record
+                .as_ref()
+                .and_then(|record| record.key.as_ref())
+                == Some(&demotion.held.key)
+    };
+    let events = wait_for_events(&fixture.database, 1, is_cancellation).await?;
     let event = events
         .iter()
-        .find(|event| {
-            event.kind == "task.canceled"
-                && event
-                    .refs
-                    .record
-                    .as_ref()
-                    .and_then(|record| record.key.as_ref())
-                    == Some(&demotion.held.key)
-        })
+        .find(|event| is_cancellation(event))
         .context("Viewer task cancellation")?;
     assert_eq!(event.operation, "ChangeMember");
     assert_eq!(
