@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
+use chrono::serde::ts_milliseconds;
 use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, Query, SimpleExpr};
@@ -12,7 +13,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::request_hold::{effective_request_status, expired_holds};
-use crate::domain::stored::{stored_id, stored_time, wire_time};
+use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{Column, Entity, Model, Relation};
 use crate::entity::{
     member, space, space_agent_approval as approval, space_request_assignment as assignment,
@@ -46,7 +47,9 @@ pub(crate) struct WaitingAfter {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     pub space: String,
-    pub created_at: i64,
+    // Agent positions need database precision; serialized person cursors use milliseconds.
+    #[serde(with = "ts_milliseconds")]
+    pub created_at: DateTime<Utc>,
     pub id: Uuid,
 }
 
@@ -279,7 +282,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                     blocking: Some(blocking),
                     kind: Some(kind),
                     space,
-                    created_at: wire_time(created_at),
+                    created_at: created_at.with_timezone(&Utc),
                     id,
                 })
             })
@@ -319,7 +322,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         order: WaitingRequestOrder,
         after: &WaitingAfter,
     ) -> Result<Condition, DbErr> {
-        let time = stored_time(after.created_at)?;
+        let time = after.created_at;
         let position = Condition::any().add(Column::CreatedAt.gt(time)).add(
             Condition::all()
                 .add(Column::CreatedAt.eq(time))

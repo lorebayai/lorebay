@@ -159,7 +159,8 @@ pub async fn list_waiting_requests(
             SortKey::Text(value) => serde_json::from_str::<WaitingAfter>(&value)
                 .ok()
                 .filter(|position| {
-                    valid_wire_time(position.created_at) && !position.space.is_empty()
+                    valid_wire_time(position.created_at.timestamp_millis())
+                        && !position.space.is_empty()
                 })
                 .map(Some)
                 .ok_or(PersonRequestError::InvalidCursor)?,
@@ -268,7 +269,7 @@ fn waiting_cursor(
             blocking: None,
             kind: None,
             space: item.space.slug.clone(),
-            created_at: wire_time(row.created_at),
+            created_at: row.created_at.with_timezone(&Utc),
             id: row.id,
         })
         .map_err(anyhow::Error::from)?;
