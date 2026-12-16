@@ -3,7 +3,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::addressing::{Space, is_knowledge_key, resolve_sign_in};
-use crate::args::{ContentOptions, KnowledgeChanges, Page, PersonRequestCommand};
+use crate::args::{
+    ContentOptions, KnowledgeChanges, Page, PersonRequestCommand, PersonRequestStatus,
+};
 use crate::constants::{CODE, REQUEST_GROUP};
 use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
 use crate::error::{Failure, Result};
@@ -14,61 +16,62 @@ use crate::writes::WriteKey;
 use super::{Listing, api_path, content, display_field, display_value, list_page};
 
 pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<Outcome> {
-    match command {
+    let (target, action, input) = match command {
+        PersonRequestCommand::Answer {
+            space,
+            person_request,
+            answer: text,
+            option,
+        } => return answer(store, (space, person_request), (text, option)).await,
         PersonRequestCommand::Approve {
             space,
             person_request,
-        } => decide_request(store, (space, person_request), "approve", None).await,
+        } => ((space, person_request), "approve", json!({})),
+        PersonRequestCommand::Decline {
+            space,
+            person_request,
+            reason,
+        } => ((space, person_request), "decline", json!({"reason":reason})),
         PersonRequestCommand::Change {
             space,
             entry,
             changes,
             version,
-        } => change(store, (space, entry), version, changes).await,
+        } => return change(store, (space, entry), version, changes).await,
         PersonRequestCommand::Create {
             space,
             path,
             name,
             summary,
             content: source,
-        } => create(store, &space, (path, name), summary, source).await,
+        } => return create(store, &space, (path, name), summary, source).await,
         PersonRequestCommand::Delete {
             space,
             entry,
             version,
-        } => delete(store, (space, entry), version).await,
+        } => return delete(store, (space, entry), version).await,
         PersonRequestCommand::List {
             space,
             status,
             keyword,
             page,
-        } => {
-            let filters = [
-                ("status", status.map(|status| status.as_str().to_owned())),
-                ("keyword", keyword),
-            ];
-            list(store, &space, page, filters).await
-        }
-        PersonRequestCommand::Decline {
-            space,
-            person_request,
-            reason,
-        } => decide_request(store, (space, person_request), "decline", reason.as_deref()).await,
+        } => return list(store, &space, page, (status, keyword)).await,
         PersonRequestCommand::Revise {
             space,
             person_request,
             proposal_id,
             changes,
-        } => revise(store, (space, person_request), &proposal_id, changes).await,
+        } => return revise(store, (space, person_request), &proposal_id, changes).await,
         PersonRequestCommand::Show {
             space,
             person_request,
-        } => show_request(store, space.as_deref(), &person_request).await,
+        } => return show_request(store, space.as_deref(), &person_request).await,
         PersonRequestCommand::Withdraw {
             space,
             person_request,
-        } => withdraw(store, space.as_deref(), &person_request).await,
-    }
+        } => return withdraw(store, space.as_deref(), &person_request).await,
+    };
+    decide_request(store, target, action, input).await
 }
 
 pub(super) async fn show(space: &Space, person_request: &str) -> Result<Outcome> {
@@ -250,13 +253,16 @@ async fn list(
     store: &Store,
     supplied: &str,
     page: Page,
-    filters: [(&'static str, Option<String>); 2],
+    (status, keyword): (Option<PersonRequestStatus>, Option<String>),
 ) -> Result<Outcome> {
     let space = Space::resolve(store, supplied, REQUEST_GROUP)?;
-    let query: Vec<_> = filters
-        .into_iter()
-        .filter_map(|(field, value)| value.map(|value| (field, value)))
-        .collect();
+    let query: Vec<_> = [
+        ("status", status.map(|status| status.as_str().to_owned())),
+        ("keyword", keyword),
+    ]
+    .into_iter()
+    .filter_map(|(field, value)| value.map(|value| (field, value)))
+    .collect();
     let mut command = format!("request list --space {}", space.argument());
     for (name, value) in &query {
         command.push_str(&format!(" --{name} {}", output::shell_word(value)));
@@ -390,7 +396,7 @@ async fn decide_request(
     store: &Store,
     (supplied, key): (Option<String>, String),
     action: &str,
-    reason: Option<&str>,
+    input: Value,
 ) -> Result<Outcome> {
     let (space, key) = Space::item(store, supplied.as_deref(), &key, REQUEST_GROUP)?;
     let http = Http::new()?;
@@ -412,7 +418,7 @@ async fn decide_request(
                     .await?
             }
         };
-        let (path, body) = decision_call(&space, &target, action, reason)?;
+        let (path, body) = decision_call(&space, &target, action, &input)?;
         http.authorized_write(&space.session, (Method::POST, &path), &body, &write)
             .await
     }
@@ -426,7 +432,8 @@ async fn decide_request(
 }
 
 fn decision_target(current: &Value, action: &str) -> Result<WriteTarget> {
-    if current["kind"] == "proposal"
+    if action != "answer"
+        && current["kind"] == "proposal"
         && let Some(proposals) = current["proposals"].as_array()
         && let [proposal] = proposals.as_slice()
     {
@@ -459,41 +466,63 @@ fn decision_target(current: &Value, action: &str) -> Result<WriteTarget> {
     Ok(WriteTarget::builder().id(id).version(version).build())
 }
 
+async fn answer(
+    store: &Store,
+    (mut supplied, key): (Option<String>, String),
+    (text, option): (Option<String>, Option<String>),
+) -> Result<Outcome> {
+    if supplied.is_none() && Uuid::parse_str(&key).is_ok() {
+        let session = resolve_sign_in(store, REQUEST_GROUP)?;
+        let namespace = &session.sign_in.namespace;
+        let path = api_path(&["namespaces", namespace, PERSON_REQUESTS, &key])?;
+        let current = Http::new()?
+            .authorized(&session, Method::GET, &path, None)
+            .await?;
+        let slug = current["space"]["slug"]
+            .as_str()
+            .ok_or_else(invalid_response)?;
+        supplied = Some(format!("{namespace}/{slug}"));
+    }
+    decide_request(
+        store,
+        (supplied, key),
+        "answer",
+        json!({"text":text,"option":option}),
+    )
+    .await
+}
+
 fn decision_call(
     space: &Space,
     target: &WriteTarget,
     action: &str,
-    reason: Option<&str>,
+    input: &Value,
 ) -> Result<(String, Value)> {
     let id = target.id.to_string();
-    let (path, mut body) = match target.kind {
-        WriteTargetKind::Proposal => (
-            space.path(&["knowledge", "proposals", &id, action])?,
-            json!({"revision":target.version}),
-        ),
+    let mut body = input.clone();
+    let path = match target.kind {
+        WriteTargetKind::Proposal => {
+            body["revision"] = json!(target.version);
+            if action == "decline" && body["reason"].is_null() {
+                body["reason"] = json!("");
+            }
+            space.path(&["knowledge", "proposals", &id, action])?
+        }
         WriteTargetKind::Default => {
-            let mut body = json!({});
             if let Some(version) = target.version {
                 body["version"] = json!(version);
             }
-            (space.path(&[PERSON_REQUESTS, &id, action])?, body)
+            space.path(&[PERSON_REQUESTS, &id, action])?
         }
     };
-    if action == "decline" {
-        if matches!(target.kind, WriteTargetKind::Proposal) {
-            body["reason"] = json!(reason.unwrap_or_default());
-        } else if let Some(reason) = reason {
-            body["reason"] = json!(reason);
-        }
-    }
     Ok((path, body))
 }
 
 fn receipt_line(body: &Value, action: &str) -> String {
-    let verb = if action == "approve" {
-        "approved"
-    } else {
-        "declined"
+    let verb = match action {
+        "answer" => "answered",
+        "approve" => "approved",
+        _ => "declined",
     };
     let mut line = format!("{} {verb}", body["key"].as_str().unwrap_or_default());
     let resolution = &body["resolution"];
@@ -504,7 +533,7 @@ fn receipt_line(body: &Value, action: &str) -> String {
             resolution["channel"].as_str(),
             resolution["outcome"]
                 .as_str()
-                .filter(|text| *text != "Declined"),
+                .filter(|text| action == "answer" || *text != "Declined"),
         )
     } else {
         (
@@ -521,7 +550,7 @@ fn receipt_line(body: &Value, action: &str) -> String {
         }
         line.push_str(&format!(" · {at}"));
     }
-    if action == "decline"
+    if matches!(action, "answer" | "decline")
         && let Some(reason) = reason.filter(|text| !text.is_empty())
     {
         line.push_str(&format!(": {reason}"));

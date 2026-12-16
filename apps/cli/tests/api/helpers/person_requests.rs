@@ -999,7 +999,7 @@ pub async fn ask_question_request(server: &Server, space: &str, agent: &Value) -
     .await
 }
 
-async fn ask_request(
+pub async fn ask_request(
     server: &Server,
     space: &str,
     agent: &Value,
@@ -1141,4 +1141,17 @@ pub async fn assert_json_request_decline(server: &Server, space: &str) {
     let shown = show_person_request(server, space, key).await;
     assert_eq!(done_body(&output), shown);
     assert_eq!(shown["proposals"][0]["reject_reason"], "Not now");
+}
+
+pub async fn assert_answer_failure(server: &Server, arguments: &[&str], code: &str) {
+    let exit = if code == "validation.failed" { 2 } else { 1 };
+    let output = server.run(&output_args("json", arguments)).await;
+    assert_eq!(output.status.code(), Some(exit), "{output:?}");
+    assert!(output.stdout.is_empty());
+    let problem: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(problem["code"], code);
+    let human = server.run(arguments).await;
+    assert_eq!(human.status.code(), Some(exit));
+    assert!(human.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&human.stderr).contains(problem["detail"].as_str().unwrap()));
 }

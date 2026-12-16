@@ -1,14 +1,17 @@
 use crate::helpers::done_body;
 use std::fs;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use uuid::Uuid;
 
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, ask_approval_request, ask_question_request,
-    assert_current_request_approval, assert_decision_receipt, assert_human_request_creation,
-    assert_json_request_decline, assert_keyword_request_pages, assert_no_knowledge,
-    assert_own_request_approval_refused, assert_pending_request_listing,
+    SECOND_USERNAME, Server, ask_approval_request, ask_question_request, ask_request,
+    assert_answer_failure, assert_current_request_approval, assert_decision_receipt,
+    assert_human_request_creation, assert_json_request_decline, assert_keyword_request_pages,
+    assert_no_knowledge, assert_own_request_approval_refused, assert_pending_request_listing,
     assert_person_request_error, assert_person_request_fields, assert_person_request_pages,
     assert_person_request_sources, assert_person_request_usage, assert_request_decision_failure,
     assert_request_opened, assert_success, assert_usage, body, contributor,
@@ -957,4 +960,211 @@ async fn request_decide_decides_single_knowledge_proposal_by_key() {
     assert_json_request_decline(&server, &space).await;
     contributor(&server, &space).await;
     assert_own_request_approval_refused(&server, &space).await;
+}
+
+#[tokio::test]
+async fn request_answer_records_text_and_replays_receipt() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Release agent").await;
+    let question = ask_request(
+        &server,
+        &space,
+        &agent,
+        (
+            "ask",
+            json!({"question":"Which release?", "options":[{"label":"Stable"}]}),
+        ),
+    )
+    .await;
+    let key = question["key"].as_str().unwrap();
+    let arguments = ["request", "answer", key, "Next release", "--space", &space];
+    let output = server.run(&arguments).await;
+    assert_success(&output);
+    let shown = show_person_request(&server, &space, key).await;
+    assert_eq!(shown["status"], "resolved");
+    assert_eq!(shown["resolution"]["decision"], "answer_request");
+    assert_eq!(shown["resolution"]["outcome"], "Next release");
+    assert_decision_receipt(&output, &shown, "answered", ": Next release");
+    let repeated = server.run(&output_args("json", &arguments)).await;
+    assert_success(&repeated);
+    assert_eq!(done_body(&repeated), shown);
+    assert_decision_receipt(
+        &server.run(&arguments).await,
+        &shown,
+        "answered",
+        ": Next release",
+    );
+    assert_answer_failure(
+        &server,
+        &["request", "answer", key, "Other", "--space", &space],
+        "request.already_decided",
+    )
+    .await;
+    assert_eq!(
+        show_person_request(&server, &space, key).await["resolution"],
+        shown["resolution"]
+    );
+}
+
+#[tokio::test]
+async fn request_answer_records_option_and_resumes_after_last_request() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Release agent").await;
+    let task = create_task(&server, &space, &agent, "Release").await;
+    let first = ask_request(&server, &space, &agent, ("ask", json!({"question":"Which release?", "task_id":task["task_id"], "wait":true,"options":[{"label":"Stable"}]}))).await;
+    let last = ask_request(
+        &server,
+        &space,
+        &agent,
+        (
+            "ask",
+            json!({"question":"When?", "task_id":task["task_id"], "wait":true}),
+        ),
+    )
+    .await;
+    let arguments = [
+        "request",
+        "answer",
+        first["id"].as_str().unwrap(),
+        "--option",
+        first["words"]["options"][0]["id"].as_str().unwrap(),
+        "--json",
+    ];
+    let output = server.run(&arguments).await;
+    assert_success(&output);
+    let shown = show_person_request(&server, &space, first["key"].as_str().unwrap()).await;
+    assert_eq!(shown["resolution"]["outcome"], "Stable");
+    assert_eq!(done_body(&output), shown);
+    assert_eq!(done_body(&server.run(&arguments).await), shown);
+    let read = [
+        "task",
+        "show",
+        task["key"].as_str().unwrap(),
+        "--space",
+        &space,
+        "--json",
+    ];
+    assert_eq!(body(&server.run(&read).await)["state"], "waiting");
+    assert_success(
+        &server
+            .run(&[
+                "request",
+                "answer",
+                last["key"].as_str().unwrap(),
+                "Tomorrow",
+                "--space",
+                &space,
+            ])
+            .await,
+    );
+    assert_eq!(body(&server.run(&read).await)["state"], "working");
+}
+
+#[tokio::test]
+async fn request_answer_refuses_wrong_kind() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Release agent").await;
+    let approval = ask_approval_request(&server, &space, &agent, None).await;
+    let key = approval["key"].as_str().unwrap();
+    assert_answer_failure(
+        &server,
+        &["request", "answer", key, "Yes", "--space", &space],
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(
+        show_person_request(&server, &space, key).await["status"],
+        "pending"
+    );
+}
+
+#[tokio::test]
+async fn request_answer_refuses_ambiguous_input_and_wrong_person() {
+    let (server, space) = knowledge_context().await;
+    contributor(&server, &space).await;
+    let agent = server.agent("Release agent").await;
+    let question = ask_question_request(&server, &space, &agent).await;
+    let key = question["key"].as_str().unwrap();
+    for parts in [vec![], vec!["Yes", "--option", "option-id"]] {
+        let mut arguments = vec!["request", "answer", key, "--space", &space];
+        arguments.extend(parts);
+        assert_usage(&server.run(&output_args("json", &arguments)).await);
+    }
+    let output = server
+        .run_as(
+            SECOND_USERNAME,
+            &["request", "answer", key, "Yes", "--space", &space, "--json"],
+        )
+        .await;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stderr).unwrap()["code"],
+        "request.not_decider"
+    );
+    assert_eq!(
+        show_person_request(&server, &space, key).await["status"],
+        "pending"
+    );
+}
+
+#[tokio::test]
+async fn request_answer_refuses_changed_bound_version() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Release agent").await;
+    let task = create_task(&server, &space, &agent, "Release").await;
+    for (version, text) in [(None, "First"), (Some(1), "Second")] {
+        update_task(
+            &server,
+            &task,
+            &agent,
+            json!({"result":text,"result_version":version}),
+        )
+        .await;
+    }
+    let question = ask_request(
+        &server,
+        &space,
+        &agent,
+        (
+            "ask",
+            json!({"question":"Which release?","task_id":task["task_id"]}),
+        ),
+    )
+    .await;
+    let key = question["key"].as_str().unwrap();
+    let arguments = [
+        "request",
+        "answer",
+        key,
+        "Old answer",
+        "--space",
+        &space,
+        "--json",
+    ];
+    let mut credentials = server.credentials();
+    credentials["pending"] = json!([{
+        "command":arguments.iter().map(|arg| arg.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>()).collect::<Vec<_>>(),
+        "input_digest":null,"key":Uuid::now_v7(),
+        "created_at":SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(),
+        "write_target":{"id":question["id"],"version":1}
+    }]);
+    server.save_credentials(&credentials);
+    let output = server.run(&arguments).await;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stderr).unwrap()["code"],
+        "request.version_changed"
+    );
+    assert_eq!(
+        show_person_request(&server, &space, key).await["status"],
+        "pending"
+    );
+    assert!(
+        server.credentials()["pending"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }
