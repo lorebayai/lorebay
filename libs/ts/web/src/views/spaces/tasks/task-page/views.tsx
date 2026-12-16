@@ -39,6 +39,7 @@ import { isReleased } from "../../../../capabilities";
 import { followRouteLink } from "../../../../shell/route-navigation";
 import { fileKindName, sizeText } from "./files-model";
 import { AskSponsor } from "./task-waiting";
+import type { Scene } from "./model";
 import { QuestionDetails } from "./request-details";
 import { TaskFilesTab } from "./task-files-tab";
 import type { TaskView } from "./use-task";
@@ -93,6 +94,8 @@ export type NowContent = {
 export type FailedContent = {
   brief?: string;
   failure?: string;
+  /** Who reported the failure: the task's agent when left out, nobody when null. */
+  failureBy?: string | null;
   expired?: boolean;
   tried?: string;
   needs?: string;
@@ -118,7 +121,8 @@ export type DeliveredContent = {
 };
 
 export type CanceledContent = {
-  actor: string;
+  /** Who canceled the task, or null for the server. */
+  actor: string | null;
   why?: string;
   /** Markdown. */
   result?: string;
@@ -719,15 +723,30 @@ function RelatedTask({ view }: { view: TaskView }) {
   );
 }
 
+/** Who reported the failure, or null when the server ended the task. */
+export function failureReporter(
+  { agent }: Scene,
+  { expired, failureBy }: FailedContent = {},
+) {
+  if (expired) return null;
+  return failureBy === undefined ? agent : failureBy;
+}
+
 function ReportedReason({
   actor,
   words,
   failure,
 }: {
-  actor: string;
+  actor: string | null;
   words: string;
   failure?: boolean;
 }) {
+  if (!actor)
+    return (
+      <div className={css.sentence}>
+        <p>{words}</p>
+      </div>
+    );
   return (
     <div className={css.sentence}>
       <Mark name={actor} size="lg" />
@@ -806,7 +825,11 @@ export function FailedView({
       {(failure || rows.length > 0) && (
         <div className={css.now} data-phone={view.phone || undefined}>
           {failure && (
-            <ReportedReason actor={view.scene.agent} words={failure} failure />
+            <ReportedReason
+              actor={failureReporter(view.scene, content)}
+              words={failure}
+              failure
+            />
           )}
           {rows.length > 0 && <ReasonRows rows={rows} />}
         </div>

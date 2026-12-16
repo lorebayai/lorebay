@@ -68,6 +68,7 @@ import {
   Side,
 } from "./task-waiting";
 import { useTask, type TaskPageViewProps, type TaskView } from "./use-task";
+import { failureReporter } from "./views";
 import dialogCss from "./decision-dialogs.module.css";
 import css from "./page.module.css";
 
@@ -395,11 +396,13 @@ function TaskPage({
     );
     const returned = scene.word === "Returned";
     const recordedReason = view.verdict ? undefined : view.verdictReason;
+    const reporter =
+      scene.kind === "failed" ? failureReporter(scene, failed) : null;
     const status =
       returned && scene.statusBy && !recordedReason
         ? `${scene.statusBy.split(" ")[0] ?? scene.statusBy} returned v${String(view.version)}`
-        : scene.kind === "failed"
-          ? `${scene.agent} reports it failed: ${scene.why}`
+        : reporter
+          ? `${reporter} reports it failed: ${scene.why}`
           : recordedReason && !returned
             ? `${scene.why} · ${recordedReason}`
             : scene.why;

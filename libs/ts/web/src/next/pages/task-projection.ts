@@ -310,11 +310,17 @@ function taskContent(
     case "done":
       return { delivered: { markdown: result } };
     case "failed":
-      return { failed: { failure: task.state_reason ?? undefined, result } };
+      return {
+        failed: {
+          failure: task.state_reason ?? undefined,
+          failureBy: stateActor(task),
+          result,
+        },
+      };
     case "canceled":
       return {
         canceled: {
-          actor: stateActor(task) ?? "Lorebay",
+          actor: stateActor(task),
           why: task.state_reason ?? undefined,
           result,
         },
@@ -350,7 +356,7 @@ export function projectTask(
     // The views say "you" where these names match, so a namesake never gets the sponsor's name.
     viewer: isSponsor ? task.person : "",
     sponsor: task.person,
-    agent: task.state === "failed" ? (stateActor(task) ?? agent) : agent,
+    agent,
     status: task.state,
     ...taskStatus(task, reader, clock),
     facts: taskFacts(task, clock),
