@@ -262,7 +262,7 @@ pub async fn ask_approval(
 }
 
 /// Returns the canonical Inbox destination for a namespace.
-pub fn inbox_destination(web_base: &str, namespace_slug: &str) -> String {
+pub(crate) fn inbox_destination(web_base: &str, namespace_slug: &str) -> String {
     format!(
         "{}/inbox?namespace={namespace_slug}",
         web_base.trim_end_matches('/')

@@ -9,8 +9,9 @@ use tokio::time::timeout;
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    SECOND_USERNAME, Server, assert_removal, assert_removed, assert_space_member, assert_success,
-    assert_task_error, assert_usage, body, create, list_items, output_args, pages, team,
+    SECOND_USERNAME, Server, assert_ok_destination_outside_bases, assert_removal, assert_removed,
+    assert_space_member, assert_success, assert_task_error, assert_usage, body, create, list_items,
+    output_args, pages, team,
 };
 
 #[tokio::test]
@@ -610,6 +611,7 @@ async fn agent_ok_hands_off_without_wait_and_refuses_multi_space_or_non_lead() {
     let multi = server.run(&["agent", "ok", "Multi ok"]).await;
     assert_eq!(multi.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&multi.stderr).contains("Add --space <slug>."));
+    assert_ok_destination_outside_bases(&server).await;
 }
 
 async fn assert_agent_ok_no_wait(

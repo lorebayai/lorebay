@@ -288,12 +288,6 @@ pub(crate) struct NamedStartResponse {
     rules: Option<Vec<SessionRuleResponse>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     map: Option<KnowledgeMapResponse>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    waiting_on: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    destination: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    request_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]

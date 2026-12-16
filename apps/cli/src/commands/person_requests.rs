@@ -18,7 +18,7 @@ use crate::constants::{
 };
 use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
 use crate::error::{Failure, Result};
-use crate::http::{Http, invalid_response};
+use crate::http::{Http, invalid_response, on_bases};
 use crate::login::launch_browser;
 use crate::output::{self, Field, Fields, Outcome};
 use crate::writes::WriteKey;
@@ -449,6 +449,7 @@ pub(super) async fn hand_off_browser_approval(
         .as_str()
         .ok_or_else(invalid_response)?
         .to_owned();
+    on_bases(&session.sign_in.bases, &destination)?;
     let request_id = waiting_body["request_id"]
         .as_str()
         .ok_or_else(invalid_response)?;

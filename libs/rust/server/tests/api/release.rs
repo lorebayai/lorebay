@@ -1365,6 +1365,15 @@ async fn assert_config_documents(
             "{overrides} {url}"
         );
         assert_document_schemas(&document);
+        if surfaces_on(discovery, "web_api") {
+            let start_properties =
+                document["components"]["schemas"]["NamedStartResponse"]["properties"]
+                    .as_object()
+                    .unwrap();
+            for field in ["waiting_on", "destination", "request_id"] {
+                assert!(!start_properties.contains_key(field), "{field}");
+            }
+        }
         if overrides["profile"] == false {
             assert_eq!(
                 document["components"]["schemas"]["AccountRecord"].is_object(),

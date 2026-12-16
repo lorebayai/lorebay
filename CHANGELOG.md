@@ -26,10 +26,9 @@ that depends on a crate under `libs/rust/` can observe.
   and `bound: { agent, space }`.
 - **Breaking (schema):** `space_person_request_resolution_decision_check` allows
   `ok_agent` and `decline_agent`. Recreate development databases.
-- **Breaking (Library):** `lorebay_core` adds `inbox_destination`,
-  `agent_join_destination`, `read_pending_join_handoff` and
-  `PendingJoinHandoff`; `NamedJoin` adds `waiting_on`, `destination` and
-  `request_id`.
+- **Breaking (Library):** `lorebay_core` adds `agent_join_destination`,
+  `read_pending_join_handoff` and `PendingJoinHandoff`; `NamedJoin` adds
+  `waiting_on`, `destination` and `request_id`.
 - Agents holding a Working or Waiting task can record external links through
   MCP `link_file` and Web API
   `POST /v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/link`
