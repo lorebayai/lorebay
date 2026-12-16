@@ -94,6 +94,10 @@ export type StepUpViewProps = Omit<SceneNavigation, "spaceId" | "spaceSlug"> & {
   initialForm?: StepUpForm;
   focusReceipt?: boolean;
   inboxHref?: string;
+  /** Drawn on a product's own request only, below the facts the product gives. */
+  inboxPaneDetails?: ReactNode;
+  /** Approve's accessible name on a product's own request; without one, its visible label names it. */
+  approveAccessibleName?: string;
   onBack?: () => void;
   onBackToTask?: () => void;
   onRecovery?: () => void;
@@ -660,6 +664,8 @@ function OwnAgentScreen({
   focusReceipt,
   phone = false,
   inboxHref,
+  inboxPaneDetails,
+  approveAccessibleName,
   navigation,
   canDecide,
   online,
@@ -672,6 +678,8 @@ function OwnAgentScreen({
   | "focusReceipt"
   | "phone"
   | "inboxHref"
+  | "inboxPaneDetails"
+  | "approveAccessibleName"
   | "navigation"
   | "canDecide"
   | "online"
@@ -712,6 +720,8 @@ function OwnAgentScreen({
           contextLabel={request.target.title}
           presentation="step-up"
           phone={phone}
+          approveAccessibleName={approveAccessibleName}
+          details={inboxPaneDetails}
           resolution={
             receipt ? (
               <Receipt receipt={receipt} />

@@ -84,7 +84,7 @@ function Block({
           ))}
         </dl>
       )}
-      {presentation === "inbox" && details}
+      {details}
     </div>
   );
 }
