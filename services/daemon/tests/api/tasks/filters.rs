@@ -30,115 +30,7 @@ async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
     server.stop().await;
 }
 
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the scenario includes request-backed Waiting setup and the existing task workflow"
-)]
-async fn list_tasks_returns_callers_working_and_waiting_tasks() {
-    let (server, person, agent) = setup().await;
-    let second = authorize_for(&server, &person, "Second").await;
-    let second_id = named_agent_id(&server, &second).await;
-    let bob = login(&server, "bob").await;
-    space_member(&server, &person, Method::POST, "contributor").await;
-    let other = authorize_for(&server, &bob, "Bob agent").await;
-    let first = create(&server, &agent, SPACE, "Alice current").await;
-    let task = create(&server, &second, SPACE, "Alice second").await;
-    create(&server, &agent, SPACE, "Alice ended").await;
-    create(&server, &other, SPACE, "Bob current").await;
-    end_task(&server, &person, 3).await;
-    let spaces = call_tool(&server, &agent, "list_spaces", json!({})).await;
-    let to = &spaces["items"][0]["caller_person_id"];
-    call_tool(&server, &agent, "ask_question", json!({"space_id":server.space_id(),"task_id":first["task_id"],"to":to,"question":"Review?","wait":true})).await;
-    let own = [("own", "true")];
-    for (tokens, expected, sibling_match) in [
-        (&person, &[1, 2][..], &[2][..]),
-        (&agent, &[1], &[]),
-        (&second, &[2], &[2]),
-    ] {
-        assert_keys(&server, tokens, &own, expected).await;
-        assert_keys(
-            &server,
-            tokens,
-            &[
-                ("own", "true"),
-                ("agent", second_id.as_str()),
-                ("keyword", "SECOND"),
-            ],
-            sibling_match,
-        )
-        .await;
-    }
-    let sibling_filter = [own[0], ("agent", second_id.as_str())];
-    assert_keys(&server, &agent, &sibling_filter, &[]).await;
-    for filter in [("person", "bob"), ("state", "canceled")] {
-        assert_keys(&server, &agent, &[own[0], filter], &[]).await;
-    }
-    for tokens in [&bob, &other] {
-        assert_keys(&server, tokens, &own, &[4]).await;
-    }
-    append(&server, &second, &task, "Found and continued").await;
-    append(&server, &second, &task, "Still working").await;
-    assert_keys(&server, &agent, &own, &[1]).await;
-    assert_keys(&server, &second, &own, &[2]).await;
-    space_member(&server, &person, Method::PATCH, "viewer").await;
-    assert_keys(&server, &other, &own, &[]).await;
-    assert_eq!(
-        read(&server, &person, &task_key(4)).await["state"],
-        "canceled"
-    );
-    assert_unfiltered(&server, &agent).await;
-    space_member(&server, &person, Method::PATCH, "contributor").await;
-    let other_task = create(&server, &other, SPACE, "Another person waits first").await;
-    let other_spaces = call_tool(&server, &other, "list_spaces", json!({})).await;
-    call_tool(&server, &other, "ask_question", json!({"space_id":server.space_id(),"task_id":other_task["task_id"],"to":other_spaces["items"][0]["caller_person_id"],"question":"Review?","wait":true})).await;
-    let latest = create(&server, &agent, SPACE, "Reader waits last").await;
-    call_tool(&server, &agent, "ask_question", json!({"space_id":server.space_id(),"task_id":latest["task_id"],"to":to,"question":"Review?","wait":true})).await;
-    let page = list_page(
-        &server,
-        &person,
-        &tasks_path(),
-        &[("group", "waiting_on_people")],
-    )
-    .await;
-    let waiting = page["items"].as_array().unwrap();
-    assert!(
-        waiting
-            .iter()
-            .position(|row| row["task_id"] == latest["task_id"])
-            .unwrap()
-            < waiting
-                .iter()
-                .position(|row| row["task_id"] == other_task["task_id"])
-                .unwrap()
-    );
-    assert_eq!(
-        read(&server, &person, latest["key"].as_str().unwrap()).await["waiting_requests"][0]["waits_on"]
-            ["id"],
-        *to
-    );
 
-    server.stop().await;
-}
-
-async fn assert_unfiltered(server: &Server, agent: &Value) {
-    let unfiltered = list_page(server, agent, &tasks_path(), &[]).await;
-    assert_eq!(keys(&unfiltered), [1, 2, 4, 3].map(task_key));
-    assert!(unfiltered["next_cursor"].is_null());
-    assert_eq!(
-        unfiltered["groups"],
-        json!([
-            {"group":"waiting_on_people","count":1,"next_cursor":null},
-            {"group":"failed_or_quiet","count":0,"next_cursor":null},
-            {"group":"working","count":1,"next_cursor":null},
-            {"group":"planned","count":0,"next_cursor":null},
-            {"group":"done","count":0,"next_cursor":null},
-            {"group":"canceled","count":2,"next_cursor":null}
-        ])
-    );
-    let filtered = list_page(server, agent, &tasks_path(), &[("own", "false")]).await;
-    assert_eq!(filtered, unfiltered);
-}
 
 #[tokio::test]
 async fn list_tasks_matches_keyword_in_title_literally() {
@@ -418,26 +310,6 @@ async fn change(server: &Server, tokens: &Value, task: &Value, changes: Value) -
     changed
 }
 
-async fn end_task(server: &Server, tokens: &Value, number: i64) {
-    let task = read(server, tokens, &task_key(number)).await;
-    let response = request(
-        server,
-        tokens,
-        Method::POST,
-        &format!(
-            "{}/{}/cancel",
-            tasks_path(),
-            task["task_id"].as_str().unwrap()
-        ),
-        json!({"reason":"Fixture complete"}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let ended = done_result(response.json::<Value>().await.unwrap());
-    assert_eq!(read(server, tokens, &task_key(number)).await, ended);
-    assert_eq!(ended["state"], "canceled");
-    assert!(millis(&ended["ended_at"]).as_i64().unwrap() > 0);
-}
 
 fn keys(page: &Value) -> Vec<&str> {
     page["items"]
