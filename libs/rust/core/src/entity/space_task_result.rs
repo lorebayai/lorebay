@@ -12,6 +12,8 @@ pub struct Model {
     #[sea_orm(unique_key = "space_task_result_task_version")]
     pub version: i64,
     #[sea_orm(column_type = "Text")]
+    pub headline: String,
+    #[sea_orm(column_type = "Text")]
     pub result: String,
     pub person_id: Uuid,
     pub agent_id: Uuid,

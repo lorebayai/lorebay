@@ -52,6 +52,23 @@ pub struct Model {
     pub latest_checkpoint_headline: Option<String>,
     pub latest_checkpoint_at: Option<DateTimeWithTimeZone>,
     pub checkpoint_count: i64,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub result_headline: Option<String>,
+    pub result_revision: i64,
+    pub result_changed_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub failure_tried: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub failure_needs: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub failure_next: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub side_effects: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub cancel_code: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub cancel_words: Option<String>,
+    pub cancel_of: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -72,12 +89,20 @@ pub enum Relation {
     SpacePersonRequest,
     #[sea_orm(
         belongs_to = "Entity",
+        from = "(Column::CancelOf, Column::SpaceId)",
+        to = "(Column::Id, Column::SpaceId)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SelfRef2,
+    #[sea_orm(
+        belongs_to = "Entity",
         from = "(Column::ParentId, Column::SpaceId)",
         to = "(Column::Id, Column::SpaceId)",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
-    SelfRef,
+    SelfRef1,
     #[sea_orm(has_many = "super::space_task_result::Entity")]
     SpaceTaskResult,
 }
