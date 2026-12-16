@@ -80,7 +80,13 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
     });
   const proposal = await test.step("Scheduler proposes a change", async () =>
     onlyProposal(
-      await proposeEntryChange(scheduler, task_id, entry.id, approved),
+      await proposeEntryChange(
+        scheduler,
+        task_id,
+        entry.id,
+        entry.version,
+        approved,
+      ),
     ));
 
   // TODO(#660): Bind the decision to the version read and exercise the decline reason choices.
@@ -112,6 +118,7 @@ test("core/spaces/knowledge: Decide a Knowledge proposal from another party", as
         scheduler,
         task_id,
         entry.id,
+        (await showEntry(owners, space, entry.key)).version,
         "# Rota\n\nEveryone: Ana",
       ),
     );

@@ -399,12 +399,12 @@ pub async fn upload_task_file(
     registered["file"].clone()
 }
 
-pub async fn create_request(public: SocketAddr, agent_token: &str, task_id: &str) -> Value {
+pub async fn propose_knowledge(public: SocketAddr, agent_token: &str, task_id: &str) -> Value {
     let res = mcp_tool_call(
         public,
         agent_token,
-        "create_request",
-        json!({
+        "propose_knowledge",
+        json!({"rationale":"Improve the guide",
             "task_id": task_id,
             "action": "create",
             "path": "proposed-note.md",

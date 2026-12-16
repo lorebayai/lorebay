@@ -54,7 +54,8 @@ async fn write_tools_answer_first_outcome_when_call_is_resent() {
     assert_eq!(updated["result_version"], 1);
     let mut request = person_requests::creation("Guide");
     request["task_id"] = task["task_id"].clone();
-    let request = resend(&server, &agent, "create_request", request).await;
+    request["rationale"] = json!("Improve the guide");
+    let request = resend(&server, &agent, "propose_knowledge", request).await;
     let revised = resend(
         &server,
         &agent,
@@ -169,7 +170,8 @@ async fn write_tools_answer_repeat_only_to_agent_that_may_still_write() {
     let asking_task = tasks::create(&server, &renewed, tasks::SPACE, "Viewer request").await;
     let mut proposal = person_requests::creation("Viewer withdrawal");
     proposal["task_id"] = asking_task["task_id"].clone();
-    let request = call(&server, &renewed, "create_request", proposal).await;
+    proposal["rationale"] = json!("Review the guide");
+    let request = call(&server, &renewed, "propose_knowledge", proposal).await;
     tasks::space_member(&server, &person, Method::PATCH, "viewer").await;
     assert_withdraw_replay(&server, &renewed, &request).await;
     assert_eq!(

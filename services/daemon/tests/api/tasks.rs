@@ -324,7 +324,7 @@ async fn create_task_fails_when_person_is_viewer() {
         StatusCode::CREATED,
     )
     .await;
-    let pending = call_tool(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"create","path":"viewer-work","summary":"Review","content":"Body"})).await;
+    let pending = call_tool(&server, &agent, "propose_knowledge", json!({"task_id":task["task_id"],"action":"create","path":"viewer-work","summary":"Review","content":"Body","rationale":"Review the guide"})).await;
     space_member(&server, &person, Method::PATCH, "viewer").await;
     assert_problem(
         idempotency::send(

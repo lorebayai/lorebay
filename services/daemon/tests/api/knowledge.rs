@@ -322,14 +322,17 @@ async fn list_knowledge_versions_allows_agent_but_keeps_past_versions_person_onl
 }
 
 async fn assert_request_history_audiences(server: &Server, person: &Value, agent: &Value) {
+    let proposals = ["From request", "Still waiting"].map(|name| {
+        let mut proposal = request_helpers::creation(name);
+        proposal["rationale"] = json!("Improve the guide");
+        proposal
+    });
     let response = request(
         server,
         agent,
         Method::POST,
         &format!("{}/propose", knowledge_path()),
-        json!({"proposals": [
-            request_helpers::creation("From request"), request_helpers::creation("Still waiting")
-        ]}),
+        json!({"proposals": proposals}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);

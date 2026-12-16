@@ -366,6 +366,8 @@ pub(crate) enum PersonRequestCommand {
         space: Option<String>,
         #[arg(help = "Entry key, ID, text reference or entry name")]
         entry: String,
+        #[arg(long, help = "Entry version the proposal is based on")]
+        version: i64,
         #[command(flatten)]
         changes: KnowledgeChanges,
     },
@@ -390,6 +392,8 @@ pub(crate) enum PersonRequestCommand {
         space: Option<String>,
         #[arg(help = "Entry key, ID, text reference or entry name")]
         entry: String,
+        #[arg(long, help = "Entry version the proposal is based on")]
+        version: i64,
     },
     /// List one page of requests, optionally by status and keyword.
     List {
@@ -413,7 +417,7 @@ pub(crate) enum PersonRequestCommand {
         #[arg(long, help = "Proposal revision you read")]
         revision: i64,
     },
-    /// Revise your party's pending request, keeping its key.
+    /// Revise your own pending request, keeping its key.
     Revise {
         #[arg(long, help = "Space containing the request")]
         space: Option<String>,

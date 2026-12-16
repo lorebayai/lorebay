@@ -5,10 +5,10 @@ use lorebay_core::{
     PersonRequestContent, PersonRequestError, PersonRequestRejection, PersonRequestRevision,
     PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, RevisedPersonRequest,
     SpaceAccessError, SpaceMemberError, SpaceRole, SubmittedPersonRequest, TenantKind,
-    WriteOperation, add_person, add_space_member, approve_person_request, change_person,
-    change_person_grants, change_space_member_role, create_knowledge_entry, create_space_as_owner,
-    list_knowledge_versions, person_by_id, read_events, read_person_request, read_role,
-    reject_person_request, remove_person, remove_person_as, remove_space_member,
+    VersionedKnowledgeTarget, WriteOperation, add_person, add_space_member, approve_person_request,
+    change_person, change_person_grants, change_space_member_role, create_knowledge_entry,
+    create_space_as_owner, list_knowledge_versions, person_by_id, read_events, read_person_request,
+    read_role, reject_person_request, remove_person, remove_person_as, remove_space_member,
     revise_person_request, submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use sea_orm::TransactionTrait;
@@ -66,7 +66,8 @@ async fn route_and_batch(fixture: &Fixture) -> anyhow::Result<()> {
         &["request.created", "request.resolved"],
         (&fixture.person, &fixture.person.person_id, false),
     )
-    .await
+    .await?;
+    proposal_contract(fixture).await
 }
 
 async fn independent_spaces(
@@ -104,7 +105,7 @@ async fn independent_spaces(
                     write,
                     &fixture.person,
                     PersonRequestSource::Space(space),
-                    create(name)?,
+                    person_content(name)?,
                 )
                 .await
             })
@@ -153,15 +154,19 @@ async fn concurrent_openings(fixture: &Fixture, bob: &Caller) -> anyhow::Result<
                     &fixture.agent,
                     PersonRequestSource::Task(target(task)),
                     vec![
-                        PersonRequestContent::Change(
-                            KnowledgeTarget::new(None, Some(existing.entry.id.clone()))?,
-                            KnowledgeChanges::new(
+                        PersonRequestContent::Change {
+                            target: VersionedKnowledgeTarget::new(
+                                KnowledgeTarget::new(None, Some(existing.entry.id.clone()))?,
+                                1,
+                            )?,
+                            changes: KnowledgeChanges::new(
                                 None,
                                 lorebay_core::DisplayNameChange::Keep,
                                 None,
                                 Some(name.to_owned()),
                             )?,
-                        ),
+                            rationale: Some("Improve the guide".to_owned()),
+                        },
                         create(name)?,
                     ],
                 )
@@ -435,7 +440,7 @@ async fn resolve_batch_and_check_isolation(
                 write,
                 &fixture.person,
                 PersonRequestSource::Space(SPACE),
-                vec![create("Human one")?, create("Human two")?],
+                vec![person_content("Human one")?, person_content("Human two")?],
             )
             .await
         })
@@ -565,8 +570,13 @@ async fn selected_revision(fixture: &Fixture) -> anyhow::Result<()> {
             .await
         })
         .await?;
+    assert_eq!(
+        changed.person_request.details.proposals[1].rationale,
+        parent.details.proposals[1].rationale
+    );
     assert_selected_revision(parent, &changed, submitted)?;
-    refuse_stale_and_wrong_child(fixture, submitted).await
+    refuse_stale_and_wrong_child(fixture, submitted).await?;
+    proposer_only_revision(fixture, submitted).await
 }
 
 async fn refuse_stale_and_wrong_child(
@@ -1046,8 +1056,17 @@ pub(super) async fn member(fixture: &Fixture, name: &str, role: SpaceRole) -> an
 fn new_entry(name: &str) -> Result<NewKnowledgeEntry, lorebay_core::KnowledgeInputError> {
     NewKnowledgeEntry::new(name.into(), None, "Summary".into(), "Content".into())
 }
+fn person_content(name: &str) -> Result<PersonRequestContent, PersonRequestError> {
+    Ok(PersonRequestContent::Create {
+        entry: new_entry(name)?,
+        rationale: None,
+    })
+}
 pub(super) fn create(name: &str) -> Result<PersonRequestContent, PersonRequestError> {
-    Ok(PersonRequestContent::Create(new_entry(name)?))
+    Ok(PersonRequestContent::Create {
+        entry: new_entry(name)?,
+        rationale: Some("Improve the guide".to_owned()),
+    })
 }
 pub(super) async fn proposal(
     fixture: &Fixture,
@@ -1061,7 +1080,10 @@ pub(super) async fn proposal(
                 write,
                 caller,
                 PersonRequestSource::Space(SPACE),
-                create(name)?,
+                PersonRequestContent::Create {
+                    entry: new_entry(name)?,
+                    rationale: caller.is_agent().then(|| "Improve the guide".to_owned()),
+                },
             )
             .await
         })
@@ -1599,7 +1621,7 @@ async fn cross_space_task_is_hidden(fixture: &Fixture, bob: &Caller) -> anyhow::
                         .path_space(Some("other-space"))
                         .build(),
                 ),
-                create("Wrong space")?,
+                person_content("Wrong space")?,
             )
             .await
         })
@@ -1621,16 +1643,26 @@ async fn retained_entry_paths(
     existing: &lorebay_core::KnowledgeEntry,
 ) -> anyhow::Result<()> {
     for content in [
-        PersonRequestContent::Change(
-            KnowledgeTarget::new(None, Some(existing.id.clone()))?,
-            KnowledgeChanges::new(
+        PersonRequestContent::Change {
+            target: VersionedKnowledgeTarget::new(
+                KnowledgeTarget::new(None, Some(existing.id.clone()))?,
+                1,
+            )?,
+            changes: KnowledgeChanges::new(
                 None,
                 lorebay_core::DisplayNameChange::Keep,
                 Some("Suggested".into()),
                 None,
             )?,
-        ),
-        PersonRequestContent::Delete(KnowledgeTarget::new(None, Some(existing.key.clone()))?),
+            rationale: Some("Improve the guide".to_owned()),
+        },
+        PersonRequestContent::Delete {
+            target: VersionedKnowledgeTarget::new(
+                KnowledgeTarget::new(None, Some(existing.key.clone()))?,
+                1,
+            )?,
+            rationale: Some("Improve the guide".to_owned()),
+        },
     ] {
         let requested = fixture
             .state
@@ -2013,5 +2045,291 @@ async fn assert_withdrawn_proposal(
         assert_eq!(error.code(), "request.already_withdrawn");
         assert!(error.to_string().contains("withdrew"));
     }
+    Ok(())
+}
+
+async fn proposal_contract(fixture: &Fixture) -> anyhow::Result<()> {
+    let created = fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                new_entry("Versioned contract")?,
+            )
+            .await
+        })
+        .await?;
+    let versioned = |version| {
+        VersionedKnowledgeTarget::new(
+            KnowledgeTarget::new(None, Some(created.entry.key.clone()))?,
+            version,
+        )
+    };
+    fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::change_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                versioned(1)?,
+                KnowledgeChanges::new(
+                    None,
+                    lorebay_core::DisplayNameChange::Keep,
+                    Some("Current".into()),
+                    None,
+                )?,
+            )
+            .await
+        })
+        .await?;
+    stale_agent_proposals(fixture, &created.entry.key).await?;
+    person_proposal_versions(fixture, &created.entry.key).await?;
+    proposal_rationales(fixture).await
+}
+
+async fn stale_agent_proposals(fixture: &Fixture, key: &str) -> anyhow::Result<()> {
+    let versioned = |version| {
+        VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(key.to_owned()))?, version)
+    };
+    for content in [
+        PersonRequestContent::Change {
+            target: versioned(1)?,
+            changes: KnowledgeChanges::new(
+                None,
+                lorebay_core::DisplayNameChange::Keep,
+                None,
+                Some("Old".into()),
+            )?,
+            rationale: Some("Improve the guide".into()),
+        },
+        PersonRequestContent::Delete {
+            target: versioned(1)?,
+            rationale: Some("Remove the guide".into()),
+        },
+    ] {
+        let error = submit_content(fixture, &fixture.agent, content)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            PersonRequestError::Knowledge(lorebay_core::KnowledgeError::VersionChanged {
+                current_version: 2
+            })
+        ));
+    }
+    Ok(())
+}
+
+async fn person_proposal_versions(fixture: &Fixture, key: &str) -> anyhow::Result<()> {
+    let versioned = |version| {
+        VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(key.to_owned()))?, version)
+    };
+    let older = submit_content(
+        fixture,
+        &fixture.person,
+        PersonRequestContent::Delete {
+            target: versioned(1)?,
+            rationale: None,
+        },
+    )
+    .await?;
+    assert_eq!(
+        older.person_request.details.proposals[0].base_version,
+        Some(1)
+    );
+    assert_eq!(
+        older.person_request.details.proposals[0].outdated,
+        Some(true)
+    );
+    assert!(
+        older.person_request.details.proposals[0]
+            .rationale
+            .is_none()
+    );
+    let unknown = submit_content(
+        fixture,
+        &fixture.person,
+        PersonRequestContent::Delete {
+            target: versioned(3)?,
+            rationale: None,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        unknown,
+        PersonRequestError::Input(lorebay_core::KnowledgeInputError::UnknownVersion)
+    ));
+    Ok(())
+}
+
+async fn proposal_rationales(fixture: &Fixture) -> anyhow::Result<()> {
+    for rationale in [
+        None,
+        Some(" ".into()),
+        Some("\u{200b}".into()),
+        Some("two\nlines".into()),
+        Some("bad\0text".into()),
+        Some("\u{754c}".repeat(201)),
+    ] {
+        let error = submit_content(
+            fixture,
+            &fixture.agent,
+            PersonRequestContent::Create {
+                entry: new_entry("Refused rationale")?,
+                rationale,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(error, PersonRequestError::Input(ref error) if error.field() == "rationale")
+        );
+    }
+    let error = submit_content(fixture, &fixture.person, create("Person rationale")?)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        PersonRequestError::Input(lorebay_core::KnowledgeInputError::NotAccepted("rationale"))
+    ));
+    rationale_batch_precedes_targets(fixture).await?;
+    let valid = submit_content(
+        fixture,
+        &fixture.agent,
+        PersonRequestContent::Create {
+            entry: new_entry("Valid rationale")?,
+            rationale: Some("\u{754c}".repeat(200)),
+        },
+    )
+    .await?;
+    let read = read_person_request(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &valid.person_request.details.id,
+    )
+    .await?;
+    assert_eq!(
+        read.details.proposals[0].rationale,
+        Some("\u{754c}".repeat(200))
+    );
+    Ok(())
+}
+
+async fn rationale_batch_precedes_targets(fixture: &Fixture) -> anyhow::Result<()> {
+    let error = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_requests(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Space(SPACE),
+                vec![
+                    PersonRequestContent::Delete {
+                        target: VersionedKnowledgeTarget::new(
+                            KnowledgeTarget::new(None, Some("K-999".into()))?,
+                            1,
+                        )?,
+                        rationale: Some("Remove missing guide".into()),
+                    },
+                    person_content("Later invalid rationale")?,
+                ],
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        PersonRequestError::Input(lorebay_core::KnowledgeInputError::Empty("rationale"))
+    ));
+    Ok(())
+}
+
+async fn submit_content(
+    fixture: &Fixture,
+    caller: &Caller,
+    content: PersonRequestContent,
+) -> Result<SubmittedPersonRequest, PersonRequestError> {
+    fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(write, caller, PersonRequestSource::Space(SPACE), content).await
+        })
+        .await
+}
+
+async fn proposer_only_revision(
+    fixture: &Fixture,
+    submitted: &SubmittedPersonRequest,
+) -> anyhow::Result<()> {
+    let peer = fixture.agent_named(&fixture.person, "Sibling editor").await;
+    let before = read_person_request(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        &submitted.person_request.details.id,
+    )
+    .await?;
+    for caller in [&fixture.person, &peer] {
+        let error = fixture
+            .state
+            .run_write(async |write| {
+                revise_person_request(
+                    write,
+                    caller,
+                    SPACE,
+                    &before.details.id,
+                    PersonRequestRevision {
+                        proposal_id: submitted.proposal_ids[0].clone(),
+                        changes: None,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            PersonRequestError::Access(SpaceAccessError::PermissionRequired)
+        ));
+        assert_eq!(
+            serde_json::to_value(
+                read_person_request(&fixture.state, &fixture.person, SPACE, &before.details.id)
+                    .await?
+            )?,
+            serde_json::to_value(&before)?
+        );
+    }
+    person_proposer_only(fixture).await
+}
+
+async fn person_proposer_only(fixture: &Fixture) -> anyhow::Result<()> {
+    let personal = proposal(fixture, &fixture.person, "Person-owned proposal").await?;
+    let error = fixture
+        .state
+        .run_write(async |write| {
+            revise_person_request(
+                write,
+                &fixture.agent,
+                SPACE,
+                &personal.person_request.details.id,
+                PersonRequestRevision {
+                    proposal_id: personal.proposal_ids[0].clone(),
+                    changes: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        PersonRequestError::Access(SpaceAccessError::PermissionRequired)
+    ));
     Ok(())
 }

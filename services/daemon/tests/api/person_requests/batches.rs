@@ -20,7 +20,7 @@ async fn proposal_batches_expose_parent_children_and_proposed_entry_identity() {
         &agent,
         Method::POST,
         &submit_path(),
-        json!({"proposals":[creation("One"), creation("Two")]}),
+        json!({"proposals":[{"action":"create","path":"One","summary":"Summary","content":"Content","rationale":"Improve the guide"},{"action":"create","path":"Two","summary":"Summary","content":"Content","rationale":"Improve the guide"}]}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
@@ -171,11 +171,17 @@ async fn mcp_revision_and_replays_keep_selected_child_in_task_batch() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Writer").await;
     let task = create_task(&server, &agent, "team", "Three proposals").await;
-    let first_arguments = json!({"task_id":task["task_id"],"action":"create","path":"First","summary":"First","content":"First body","idempotency_key":Uuid::now_v7()});
-    let first = call(&server, &agent, "create_request", first_arguments.clone()).await;
+    let first_arguments = json!({"rationale":"Improve the guide","task_id":task["task_id"],"action":"create","path":"First","summary":"First","content":"First body","idempotency_key":Uuid::now_v7()});
+    let first = call(
+        &server,
+        &agent,
+        "propose_knowledge",
+        first_arguments.clone(),
+    )
+    .await;
     let mut ids = vec![first["proposal_ids"][0].clone()];
     for name in ["Middle", "Last"] {
-        let next = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"create","path":name,"summary":name,"content":name})).await;
+        let next = call(&server, &agent, "propose_knowledge", json!({"rationale":"Improve the guide","task_id":task["task_id"],"action":"create","path":name,"summary":name,"content":name})).await;
         assert_eq!(next["id"], first["id"]);
         assert_eq!(next["waits_on"], first["waits_on"]);
         ids.push(next["proposal_ids"][0].clone());
@@ -196,14 +202,14 @@ async fn mcp_revision_and_replays_keep_selected_child_in_task_batch() {
     assert_eq!(revised["proposals"][0]["new_content"], "First body");
     assert_eq!(revised["proposals"][1]["new_content"], "Revised middle");
     assert_eq!(revised["proposals"][2]["new_content"], "Last");
-    let repeated = call(&server, &agent, "create_request", first_arguments).await;
+    let repeated = call(&server, &agent, "propose_knowledge", first_arguments).await;
     assert_eq!(repeated["proposal_ids"], json!([ids[0]]));
     assert_eq!(repeated["proposals"].as_array().unwrap().len(), 3);
     let repeat_revision = call(&server, &agent, "revise_request", revision_arguments).await;
     assert_eq!(repeat_revision["proposal_id"], ids[1]);
     assert_eq!(repeat_revision["proposals"][1]["revision"], 2);
     let another_task = create_task(&server, &agent, "team", "Another batch").await;
-    let other = call(&server, &agent, "create_request", json!({"task_id":another_task["task_id"],"action":"create","path":"Other","summary":"Other","content":"Other"})).await;
+    let other = call(&server, &agent, "propose_knowledge", json!({"rationale":"Improve the guide","task_id":another_task["task_id"],"action":"create","path":"Other","summary":"Other","content":"Other"})).await;
     assert_eq!(
         call_error(
             &server,
@@ -239,7 +245,7 @@ async fn asking_agent_hears_new_waiter_in_next_unrelated_tool_response() {
     let initial = super::helpers::submit(&server, &owner, creation("Initial")).await;
     let agent = authorize_for(&server, &owner, "Asking agent").await;
     let task = create_task(&server, &agent, "team", "Pass this request").await;
-    let asked = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"create","path":"Asked","summary":"Review","content":"Body"})).await;
+    let asked = call(&server, &agent, "propose_knowledge", json!({"rationale":"Improve the guide","task_id":task["task_id"],"action":"create","path":"Asked","summary":"Review","content":"Body"})).await;
     assert_ne!(asked["waits_on"]["id"], initial["waits_on"]["id"]);
     space_member(&server, &owner, Method::PATCH, "viewer").await;
     let result = invoke(

@@ -1,6 +1,6 @@
 use lorebay_core::{
     KnowledgeChanges, KnowledgeError, KnowledgeFilters, KnowledgeTarget, NewKnowledgeEntry,
-    PersonRequestContent, PersonRequestFilters, PersonRequestStatus,
+    PersonRequestContent, PersonRequestFilters, PersonRequestStatus, VersionedKnowledgeTarget,
 };
 
 use super::Arguments;
@@ -61,28 +61,36 @@ impl Arguments {
     }
 
     pub fn person_request(&self) -> Result<PersonRequestContent, ToolError> {
+        let rationale = Some(self.string("rationale")?);
         match self.string("action")?.as_str() {
             "create" => {
-                self.refuse_fields(&["target_path", "target_entry_id"])?;
-                Ok(PersonRequestContent::Create(NewKnowledgeEntry::new(
-                    self.string("path")?,
-                    self.optional_string("name"),
-                    self.string("summary")?,
-                    self.string("content")?,
-                )?))
+                self.refuse_fields(&["target_path", "target_entry_id", "version"])?;
+                Ok(PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        self.string("path")?,
+                        self.optional_string("name"),
+                        self.string("summary")?,
+                        self.string("content")?,
+                    )?,
+                    rationale,
+                })
             }
-            "change" => Ok(PersonRequestContent::Change(
-                self.person_request_target()?,
-                KnowledgeChanges::new(
+            "change" => Ok(PersonRequestContent::Change {
+                target: self.person_request_target()?,
+                changes: KnowledgeChanges::new(
                     self.optional_string("path"),
                     self.display_name_change(),
                     self.optional_string("summary"),
                     self.optional_string("content"),
                 )?,
-            )),
+                rationale,
+            }),
             "delete" => {
                 self.refuse_fields(&["path", "name", "summary", "content"])?;
-                Ok(PersonRequestContent::Delete(self.person_request_target()?))
+                Ok(PersonRequestContent::Delete {
+                    target: self.person_request_target()?,
+                    rationale,
+                })
             }
             _ => Err(ToolError::validation_field(
                 "action",
@@ -104,7 +112,7 @@ impl Arguments {
         }
     }
 
-    fn person_request_target(&self) -> Result<KnowledgeTarget, ToolError> {
+    fn person_request_target(&self) -> Result<VersionedKnowledgeTarget, ToolError> {
         if self.contains("target_path") == self.contains("target_entry_id") {
             return Err(ToolError::validation_field(
                 "target_entry_id",
@@ -112,9 +120,15 @@ impl Arguments {
                 "Provide exactly one of `target_path` and `target_entry_id`.",
             ));
         }
-        KnowledgeTarget::new(
-            self.optional_string("target_path"),
-            self.optional_id("target_entry_id"),
+        let version = self.optional_i64("version").ok_or_else(|| {
+            ToolError::validation_field("version", "required", "`version` is required.")
+        })?;
+        VersionedKnowledgeTarget::new(
+            KnowledgeTarget::new(
+                self.optional_string("target_path"),
+                self.optional_id("target_entry_id"),
+            )?,
+            version,
         )
         .map_err(Into::into)
     }

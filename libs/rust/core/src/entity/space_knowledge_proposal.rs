@@ -25,6 +25,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub new_path: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
+    pub rationale: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
     pub new_display_name: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub new_summary: Option<String>,

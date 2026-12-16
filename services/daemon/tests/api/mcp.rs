@@ -520,7 +520,7 @@ async fn assert_tools(version: &str, response: Response) {
         ("get_file_url", true),
         ("list_knowledge", true),
         ("get_knowledge", true),
-        ("create_request", false),
+        ("propose_knowledge", false),
         ("list_requests", true),
         ("get_request", true),
         ("revise_request", false),
@@ -544,9 +544,12 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
     assert!(!tool["description"].as_str().unwrap().is_empty());
     assert_eq!(tool["inputSchema"]["type"], "object");
     let properties = &tool["inputSchema"]["properties"];
-    if matches!(name, "create_request" | "revise_request") {
+    if matches!(name, "propose_knowledge" | "revise_request") {
         assert_eq!(properties["summary"]["maxLength"], 120);
         assert_eq!(properties["content"]["maxLength"], 50_000);
+    }
+    if name == "propose_knowledge" {
+        assert_proposal_schema(tool);
     }
     if name == "add_checkpoint" {
         assert_eq!(properties["body"]["maxLength"], 20_000);
@@ -579,7 +582,7 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
         name,
         "ask_approval"
             | "ask_question"
-            | "create_request"
+            | "propose_knowledge"
             | "get_request"
             | "revise_request"
             | "list_requests"
@@ -591,6 +594,19 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
     } else {
         assert!(tool["_meta"].get("ui").is_none());
     }
+}
+
+fn assert_proposal_schema(tool: &Value) {
+    let properties = &tool["inputSchema"]["properties"];
+    assert_eq!(properties["rationale"]["maxLength"], 200);
+    assert_eq!(properties["version"]["minimum"], 1);
+    assert!(
+        tool["inputSchema"]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("rationale"))
+    );
+    assert!(properties.get("wait").is_none());
 }
 
 fn assert_paged_tool(tool: &Value, name: &str) {

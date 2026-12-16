@@ -6,7 +6,7 @@ use crate::knowledge::helpers::change as change_knowledge;
 
 use crate::helpers::{Server, create_space, list_page, namespace_space_path, request, request_key};
 
-pub const BODY_LIMIT: usize = 12 * 50_000 + 12 * (200 + 200 + 120 + 200) + 6 + 1024;
+pub const BODY_LIMIT: usize = 12 * 50_000 + 12 * (200 + 200 + 120 + 200 + 200) + 6 + 1024;
 
 pub fn knowledge_path() -> String {
     format!("{}/knowledge", namespace_space_path("team"))
@@ -168,7 +168,7 @@ pub async fn submit_from_task(server: &Server, agent: &Value, task: &Value) -> V
             agent,
             Method::POST,
             &submit_path(),
-            batch(with_task(creation("Agent guide"), task)),
+            batch(with_task(json!({"action":"create","path":"Agent guide","summary":"Summary","content":"Content","rationale":"Improve the guide"}), task)),
         )
         .await,
         StatusCode::CREATED,
@@ -196,7 +196,7 @@ pub async fn submit_deleted_targets(server: &Server, owner: &Value, agent: &Valu
         server,
         agent,
         with_task(
-            json!({"action":"change","target_path":"deleted GUIDE","summary":"Restore summary"}),
+            json!({"action":"change","version":2,"rationale":"Restore the guide","target_path":"deleted GUIDE","summary":"Restore summary"}),
             task,
         ),
     )
@@ -218,7 +218,12 @@ pub async fn submit_deleted_targets(server: &Server, owner: &Value, agent: &Valu
         "Restore summary"
     );
     assert_eq!(
-        submit(server, owner, json!({"action":"delete","target_key":key})).await["proposals"][0]["base_version"],
+        submit(
+            server,
+            owner,
+            json!({"action":"delete","version":2,"target_key":key})
+        )
+        .await["proposals"][0]["base_version"],
         2
     );
 }

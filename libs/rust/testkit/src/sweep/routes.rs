@@ -294,8 +294,8 @@ pub async fn provision(
         server,
         namespace,
         &agent,
-        "create_request",
-        json!({"task_id":task["task_id"], "action":"create", "path":"proposed.md",
+        "propose_knowledge",
+        json!({"rationale":"Improve the guide","task_id":task["task_id"], "action":"create", "path":"proposed.md",
             "summary":"private proposal", "content":"tenant-private-marker"}),
     )
     .await?;

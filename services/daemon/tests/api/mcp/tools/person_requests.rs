@@ -24,12 +24,13 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
     .await;
     for (index, body) in [
         person_requests::creation("New guide"),
-        json!({"action":"change", "target_path":"Existing", "path":"Renamed", "summary":"New summary", "content":"New content"}),
-        json!({"action":"delete", "target_entry_id":existing["id"]}),
+        json!({"action":"change","version":1, "target_path":"Existing", "path":"Renamed", "summary":"New summary", "content":"New content"}),
+        json!({"action":"delete","version":1, "target_entry_id":existing["id"]}),
     ].into_iter().enumerate() {
         let mut arguments = body;
         arguments["task_id"] = task["task_id"].clone();
-        let result = call(&server, &agent, "create_request", arguments).await;
+        arguments["rationale"] = json!("Improve the guide");
+        let result = call(&server, &agent, "propose_knowledge", arguments).await;
         assert_eq!(result["task_title"], "Improve guide");
         assert_eq!(result["status"], "pending");
         assert_eq!(result["requester_agent_name"], "Research agent");
@@ -60,6 +61,7 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
             .len(),
         1
     );
+    assert_mcp_proposal_contract(&server, &person, &agent, &task).await;
     ask_contract(&server, &person, &agent).await;
     server.stop().await;
 }
@@ -232,8 +234,9 @@ async fn call_create_person_request_fails_when_task_belongs_to_another_party() {
     let task = tasks::create(&server, &agent, SPACE, "Private write target").await;
     let mut arguments = person_requests::creation("Forbidden");
     arguments["task_id"] = task["task_id"].clone();
+    arguments["rationale"] = json!("Improve the guide");
     assert_eq!(
-        call_error(&server, &other, "create_request", arguments).await["code"],
+        call_error(&server, &other, "propose_knowledge", arguments).await["code"],
         "task.not_holder"
     );
     assert_eq!(
@@ -291,10 +294,8 @@ async fn call_create_person_request_accepts_content_at_size_limit() {
             StatusCode::PAYLOAD_TOO_LARGE
         );
     }
-    let mut oversized = person_requests::creation("Too large");
-    oversized["task_id"] = task["task_id"].clone();
-    oversized["content"] = json!("x".repeat(CONTENT_LIMIT + 1));
-    let error = call_error(&server, &agent, "create_request", oversized).await;
+    let oversized = json!({"task_id":task["task_id"],"rationale":"Improve the guide","action":"create","path":"Too large","summary":"Summary","content":"x".repeat(CONTENT_LIMIT+1)});
+    let error = call_error(&server, &agent, "propose_knowledge", oversized).await;
     assert_eq!(error["code"], "validation.failed");
     assert_eq!(error["errors"][0]["field"], "content");
     assert_eq!(
@@ -314,7 +315,7 @@ async fn call_list_person_requests_matches_keyword() {
     for body in [
         person_requests::creation("Needle name"),
         json!({"action":"create", "path":"Other", "summary":"Needle summary", "content":"Body"}),
-        json!({"action":"change", "target_key":knowledge_key(1), "content":"Body"}),
+        json!({"action":"change","version":1, "target_key":knowledge_key(1), "content":"Body"}),
         json!({"action":"create", "path":"Unrelated", "summary":"Summary", "content":"Needle in content only"}),
     ] {
         person_requests::submit(&server, &person, body).await;
@@ -434,7 +435,7 @@ async fn call_get_person_request_returns_rejection_reason() {
     let submitted = person_requests::submit(
         &server,
         &person,
-        json!({"action":"change", "target_key":knowledge_key(1), "content":"Proposed content"}),
+        json!({"action":"change","version":1, "target_key":knowledge_key(1), "content":"Proposed content"}),
     )
     .await;
     let space = json!({"id":server.space_id(), "slug":SPACE, "name":"Team"});
@@ -502,17 +503,18 @@ async fn assert_invalid_person_requests(server: &Server, agent: &Value, task: &V
         json!({"action":"create", "path":"x".repeat(201), "summary":"Summary", "content":"Content"}),
         json!({"action":"create", "path":"Guide", "summary":"Summary", "content":false}),
         json!({"action":"create", "path":"Guide", "summary":"Summary", "content":"Content", "target_entry_id":knowledge_key(1)}),
-        json!({"action":"change", "target_entry_id":knowledge_key(1)}),
-        json!({"action":"change", "target_entry_id":knowledge_key(1), "target_path":"Existing", "content":"Content"}),
+        json!({"action":"change","version":1, "target_entry_id":knowledge_key(1)}),
+        json!({"action":"change","version":1, "target_entry_id":knowledge_key(1), "target_path":"Existing", "content":"Content"}),
         json!({"action":"delete"}),
-        json!({"action":"delete", "target_entry_id":knowledge_key(1), "content":"Content"}),
-        json!({"action":"delete", "target_entry_id":knowledge_key(1), "space":SPACE}),
-        json!({"action":"delete", "target_entry_id":knowledge_key(1), "unknown":"refused"}),
+        json!({"action":"delete","version":1, "target_entry_id":knowledge_key(1), "content":"Content"}),
+        json!({"action":"delete","version":1, "target_entry_id":knowledge_key(1), "space":SPACE}),
+        json!({"action":"delete","version":1, "target_entry_id":knowledge_key(1), "unknown":"refused"}),
     ] {
         let mut arguments = body;
         arguments["task_id"] = task["task_id"].clone();
+        arguments["rationale"] = json!("Improve the guide");
         assert_eq!(
-            call_error(server, agent, "create_request", arguments).await["code"],
+            call_error(server, agent, "propose_knowledge", arguments).await["code"],
             "validation.failed"
         );
     }
@@ -526,17 +528,18 @@ async fn assert_invalid_person_requests(server: &Server, agent: &Value, task: &V
             "content",
         ),
         (
-            json!({"action":"change", "target_entry_id":knowledge_key(1), "summary":"Summary\0"}),
+            json!({"action":"change","version":1, "target_entry_id":knowledge_key(1), "summary":"Summary\0"}),
             "summary",
         ),
         (
-            json!({"action":"change", "target_entry_id":knowledge_key(1), "content":"Content\0"}),
+            json!({"action":"change","version":1, "target_entry_id":knowledge_key(1), "content":"Content\0"}),
             "content",
         ),
     ] {
         let mut arguments = body;
         arguments["task_id"] = task["task_id"].clone();
-        let error = call_error(server, agent, "create_request", arguments).await;
+        arguments["rationale"] = json!("Improve the guide");
+        let error = call_error(server, agent, "propose_knowledge", arguments).await;
         assert_eq!(error["code"], "validation.failed");
         assert_eq!(error["errors"][0]["field"], field);
         assert_eq!(error["errors"][0]["detail"], "Must not contain NUL bytes.");
@@ -571,8 +574,8 @@ async fn assert_invalid_filters(server: &Server, agent: &Value) {
 
 fn escaped_person_request(task: &Value) -> String {
     let mut body = request_body("tools/call", NEWEST_VERSION);
-    body["params"]["name"] = json!("create_request");
-    body["params"]["arguments"] = json!({"task_id":task["task_id"], "action":"change", "target_path":"TARGET", "path":"NAME", "summary":"SUMMARY", "content":"CONTENT"});
+    body["params"]["name"] = json!("propose_knowledge");
+    body["params"]["arguments"] = json!({"rationale":"Improve the guide", "task_id":task["task_id"], "action":"change","version":1, "target_path":"TARGET", "path":"NAME", "summary":"SUMMARY", "content":"CONTENT"});
     body.to_string()
         .replace(
             "\"TARGET\"",
@@ -599,7 +602,8 @@ async fn raw(server: &Server, agent: &Value, method: &str, body: String) -> Resp
         .header(VERSION_HEADER, NEWEST_VERSION)
         .header("mcp-method", method);
     if method == "tools/call" {
-        request = request.header("mcp-name", "create_request");
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        request = request.header("mcp-name", parsed["params"]["name"].as_str().unwrap());
     }
     request.body(body).send().await.unwrap()
 }
@@ -611,12 +615,15 @@ async fn assert_request_text_limits(server: &Server, agent: &Value, task: &Value
             let mut input = if action == "revise" {
                 json!({"request_id":pending["id"],"proposal_id":pending["proposals"][0]["id"]})
             } else if action == "change" {
-                json!({"action":"change","target_path":"Existing","task_id":task["task_id"]})
+                json!({"action":"change","version":1,"target_path":"Existing","task_id":task["task_id"]})
             } else {
                 let mut input = person_requests::creation("Unused");
                 input["task_id"] = task["task_id"].clone();
                 input
             };
+            if action != "revise" {
+                input["rationale"] = json!("Improve the guide");
+            }
             input
                 .as_object_mut()
                 .unwrap()
@@ -624,7 +631,7 @@ async fn assert_request_text_limits(server: &Server, agent: &Value, task: &Value
             let tool = if action == "revise" {
                 "revise_request"
             } else {
-                "create_request"
+                "propose_knowledge"
             };
             let error = call_error(server, agent, tool, input).await;
             assert_eq!(error["code"], "validation.failed");
@@ -644,7 +651,9 @@ async fn assert_request_text_limits(server: &Server, agent: &Value, task: &Value
 async fn assert_mcp_request_text_limits(server: &Server, agent: &Value, task: &Value) {
     for (ch, replacement) in [("a", "b"), ("🚀", "é")] {
         let args = json!({"action":"create","path":format!("Guide-{ch}"),"summary":ch,"content":ch.repeat(CONTENT_LIMIT),"task_id":task["task_id"]});
-        let created = call(server, agent, "create_request", args).await;
+        let mut args = args;
+        args["rationale"] = json!("Improve the guide");
+        let created = call(server, agent, "propose_knowledge", args).await;
         let proposal_id = &created["proposal_ids"][0];
         let stored = person_requests::read(server, agent, &request_key(1)).await;
         let rows = stored["proposals"].as_array().unwrap();
@@ -661,5 +670,91 @@ async fn assert_mcp_request_text_limits(server: &Server, agent: &Value, task: &V
         let row = rows.iter().find(|row| row["id"] == *proposal_id).unwrap();
         assert_eq!(row["new_summary"], input["summary"]);
         assert_eq!(row["new_content"], input["content"]);
+    }
+}
+
+async fn assert_mcp_proposal_contract(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    task: &Value,
+) {
+    assert_mcp_rationale_and_name(server, agent, task).await;
+    let current = person_requests::change_entry(
+        server,
+        person,
+        &knowledge_key(1),
+        json!({"summary":"Current"}),
+    )
+    .await;
+    for action in ["change", "delete"] {
+        let mut arguments = json!({"task_id":task["task_id"],"action":action,"target_entry_id":current["id"],"version":1,"rationale":"Improve the guide"});
+        if action == "change" {
+            arguments["content"] = json!("New body");
+        }
+        let error = call_error(server, agent, "propose_knowledge", arguments).await;
+        assert_eq!(error["code"], "knowledge.version_changed");
+        assert!(
+            error["detail"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("version {}", current["version"]))
+        );
+    }
+    for arguments in [
+        json!({"task_id":task["task_id"],"action":"create","version":1,"rationale":"Improve the guide","path":"Version on create","summary":"Summary","content":"Body"}),
+        json!({"task_id":task["task_id"],"action":"change","rationale":"Improve the guide","target_entry_id":current["id"],"content":"Body"}),
+    ] {
+        let error = call_error(server, agent, "propose_knowledge", arguments).await;
+        assert_eq!(error["code"], "validation.failed");
+        assert_eq!(error["errors"][0]["field"], "version");
+    }
+    let listed = call(
+        server,
+        agent,
+        "list_requests",
+        json!({"space_id":server.space_id()}),
+    )
+    .await;
+    assert_eq!(
+        listed["items"][0]["proposals"][0]["rationale"],
+        "Improve the guide"
+    );
+    let read = call(
+        server,
+        agent,
+        "get_request",
+        json!({"request_id":listed["items"][0]["id"]}),
+    )
+    .await;
+    assert_eq!(read["proposals"][0]["rationale"], "Improve the guide");
+}
+
+async fn assert_mcp_rationale_and_name(server: &Server, agent: &Value, task: &Value) {
+    let mut unknown = request_body("tools/call", NEWEST_VERSION);
+    unknown["params"]["name"] = json!("create_request");
+    unknown["params"]["arguments"] = json!({"task_id":task["task_id"],"action":"create","path":"Old tool","summary":"Summary","content":"Body"});
+    assert_eq!(
+        raw(server, agent, "tools/call", unknown.to_string())
+            .await
+            .json::<Value>()
+            .await
+            .unwrap()["error"]["code"],
+        -32602
+    );
+    for rationale in [
+        None,
+        Some(json!(" ")),
+        Some(json!("two\nlines")),
+        Some(json!("\u{754c}".repeat(201))),
+    ] {
+        let mut arguments = person_requests::creation("Refused rationale");
+        arguments["task_id"] = task["task_id"].clone();
+        if let Some(value) = rationale {
+            arguments["rationale"] = value;
+        }
+        let error = call_error(server, agent, "propose_knowledge", arguments).await;
+        assert_eq!(error["code"], "validation.failed");
+        assert_eq!(error["errors"][0]["field"], "rationale");
     }
 }

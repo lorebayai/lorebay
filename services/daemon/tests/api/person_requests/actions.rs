@@ -589,11 +589,14 @@ async fn request_waiting_words_follow_connected_agents_and_suppress_own_sponsor(
     )
     .await;
     assert!(own_question["say"].is_null());
-    let own_proposal =
-        super::helpers::submit(&server, &asker, super::helpers::creation("First proposal")).await;
+    let creation = |name| {
+        let mut proposal = super::helpers::creation(name);
+        proposal["rationale"] = json!("Improve the guide");
+        proposal
+    };
+    let own_proposal = super::helpers::submit(&server, &asker, creation("First proposal")).await;
     assert!(own_proposal["say"].is_null());
-    let false_look =
-        super::helpers::submit(&server, &asker, super::helpers::creation("Second proposal")).await;
+    let false_look = super::helpers::submit(&server, &asker, creation("Second proposal")).await;
     assert_eq!(
         false_look["say"],
         format!(
@@ -616,9 +619,8 @@ async fn request_waiting_words_follow_connected_agents_and_suppress_own_sponsor(
             true_urgent["key"].as_str().unwrap()
         )
     );
-    super::helpers::submit(&server, &asker, super::helpers::creation("Third proposal")).await;
-    let true_look =
-        super::helpers::submit(&server, &asker, super::helpers::creation("Fourth proposal")).await;
+    super::helpers::submit(&server, &asker, creation("Third proposal")).await;
+    let true_look = super::helpers::submit(&server, &asker, creation("Fourth proposal")).await;
     assert_eq!(
         true_look["say"],
         format!(

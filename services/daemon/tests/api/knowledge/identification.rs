@@ -164,7 +164,7 @@ async fn knowledge_identification_keeps_foreign_namespace_entries_unreachable() 
         .await["code"],
         "not_found.generic"
     );
-    assert_eq!(call_error(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"change","target_entry_id":foreign,"content":"Forbidden"})).await["code"], "not_found.generic");
+    assert_eq!(call_error(&server, &agent, "propose_knowledge", json!({"rationale":"Improve the guide","task_id":task["task_id"],"action":"change","version":1,"target_entry_id":foreign,"content":"Forbidden"})).await["code"], "not_found.generic");
     assert_eq!(
         internal_record(
             &server,
@@ -500,7 +500,7 @@ async fn assert_foreign_knowledge_routes(server: &Server, alice: &Value, foreign
             alice,
             Method::POST,
             &format!("{root}/propose"),
-            json!({"proposals":[{"action":"change","target_key":foreign,"content":"Forbidden"}]}),
+            json!({"proposals":[{"action":"change","version":1,"target_key":foreign,"content":"Forbidden"}]}),
         )
         .await,
         StatusCode::NOT_FOUND,
@@ -602,7 +602,7 @@ async fn assert_proposal_tree_refused(server: &Server, alice: &Value, source: &V
             alice,
             Method::POST,
             &format!("{root}/propose"),
-            json!({"proposals":[{"action":"change","target_key":source["key"],"path":"pricing"}]}),
+            json!({"proposals":[{"action":"change","version":1,"target_key":source["key"],"path":"pricing"}]}),
         )
         .await,
         StatusCode::CREATED,

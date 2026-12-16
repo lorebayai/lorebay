@@ -32,7 +32,7 @@ async fn proposal_mutations_share_membership_order_with_role_loss() {
         (Mutation::Revise, true),
     ] {
         with_postgres(async |fixture| {
-            let (bob, submitted) = mutation_subject(fixture).await;
+            let (caller, submitted) = mutation_subject(fixture, mutation).await;
             let held = Pause::default();
             let first = fixture.state_with(Gates {
                 before_commit: Some(held.gate()),
@@ -42,7 +42,7 @@ async fn proposal_mutations_share_membership_order_with_role_loss() {
             if role_first {
                 let losing = lose_role(first, fixture.person.clone());
                 held.reached().await;
-                let deciding = mutate(second, bob.clone(), submitted.clone(), mutation);
+                let deciding = mutate(second, caller.clone(), submitted.clone(), mutation);
                 fixture.wait_for_lock(next_pid(&mut pid).await).await;
                 held.release();
                 losing.await.unwrap().unwrap();
@@ -51,7 +51,7 @@ async fn proposal_mutations_share_membership_order_with_role_loss() {
                     "access.role_not_allowed"
                 );
             } else {
-                let deciding = mutate(first, bob.clone(), submitted.clone(), mutation);
+                let deciding = mutate(first, caller.clone(), submitted.clone(), mutation);
                 held.reached().await;
                 let losing = lose_role(second, fixture.person.clone());
                 fixture.wait_for_lock(next_pid(&mut pid).await).await;
@@ -490,7 +490,10 @@ fn depart(state: LibraryState, person: Caller) -> JoinHandle<anyhow::Result<()>>
     })
 }
 
-async fn mutation_subject(fixture: &Fixture) -> (Caller, SubmittedPersonRequest) {
+async fn mutation_subject(
+    fixture: &Fixture,
+    mutation: Mutation,
+) -> (Caller, SubmittedPersonRequest) {
     fixture.space().await;
     let bob = person(fixture, "bob").await.unwrap();
     member(fixture, "bob", SpaceRole::Admin).await.unwrap();
@@ -535,7 +538,12 @@ async fn mutation_subject(fixture: &Fixture) -> (Caller, SubmittedPersonRequest)
             .id,
         bob.person_id
     );
-    (bob, submitted)
+    let caller = if matches!(mutation, Mutation::Revise) {
+        agent
+    } else {
+        bob
+    };
+    (caller, submitted)
 }
 
 async fn assert_mutation_outcome(

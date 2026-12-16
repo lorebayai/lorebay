@@ -8,10 +8,10 @@ use lorebay_core::{
     CallOperation, CallerError, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS,
     KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite, KnowledgeError, KnowledgeFilters,
     KnowledgeListItem, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind, NewKnowledgeEntry,
-    VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
-    delete_knowledge_entry, list_knowledge, list_knowledge_versions, move_knowledge_entry,
-    read_knowledge_entry, read_knowledge_entry_by_id, read_knowledge_version, read_space,
-    resolve_knowledge_target_id, roll_back_knowledge_entry,
+    PROPOSAL_RATIONALE_MAX_CHARACTERS, VersionedKnowledgeTarget, change_knowledge_entry,
+    create_knowledge_entry, delete_knowledge_entry, list_knowledge, list_knowledge_versions,
+    move_knowledge_entry, read_knowledge_entry, read_knowledge_entry_by_id, read_knowledge_version,
+    read_space, resolve_knowledge_target_id, roll_back_knowledge_entry,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::WriteOutcome;
@@ -35,8 +35,9 @@ use crate::times::{api_time, optional_time};
 pub(crate) use rules::{__path_list_rules, __path_rule, list_rules, rule};
 
 // Requests also name a target entry; the envelope allowance covers field names and metadata.
-pub(crate) const KNOWLEDGE_BODY_MAX_BYTES: usize =
-    KNOWLEDGE_FIELDS_MAX_JSON_BYTES + KNOWLEDGE_NAME_MAX_CHARACTERS * 12 + 1024;
+pub(crate) const KNOWLEDGE_BODY_MAX_BYTES: usize = KNOWLEDGE_FIELDS_MAX_JSON_BYTES
+    + (KNOWLEDGE_NAME_MAX_CHARACTERS + PROPOSAL_RATIONALE_MAX_CHARACTERS) * 12
+    + 1024;
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]

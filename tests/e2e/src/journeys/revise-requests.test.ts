@@ -77,6 +77,7 @@ test("core/spaces/knowledge: Propose a change to Knowledge", async ({
       editor,
       task_id,
       entry.id,
+      entry.version,
       "# Onboarding\n\nRead the README, then the guide.",
     );
     expect(await showEntry(owners, space, entry.key)).toMatchObject({
@@ -110,7 +111,23 @@ test("core/spaces/knowledge: Propose a change to Knowledge", async ({
       space.slug,
     );
 
-  // TODO(#660): Cover revision by the agent's sponsor once sponsor revision is defined.
+  await test.step("the agent's sponsor can't revise it", async () => {
+    const revision = await readRevision();
+    cliRefusal(
+      await owners.cli.run(
+        "request",
+        "revise",
+        request.key,
+        "--space",
+        space.slug,
+        "--proposal-id",
+        proposal.id,
+        "--content",
+        "Sponsor edit",
+      ),
+    );
+    expect(await readRevision()).toBe(revision);
+  });
   await test.step("another party can't revise it", async () => {
     const revision = await readRevision();
     cliRefusal(

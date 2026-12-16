@@ -65,13 +65,13 @@ async fn update_task_repeats_state_without_clearing_request_wait() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Wait for approval").await;
     repeat_state(&server, &agent, &task, "working").await;
-    let mut input = json!({"task_id":task["task_id"],"wait":true,"action":"create","path":"approved-guide","summary":"Guide","content":"Guide body"});
+    let mut input = json!({"rationale":"Improve the guide","task_id":task["task_id"],"wait":true,"action":"create","path":"approved-guide","summary":"Guide","content":"Guide body"});
     assert_eq!(
-        call_error(&server, &agent, "create_request", input.clone()).await["code"],
+        call_error(&server, &agent, "propose_knowledge", input.clone()).await["code"],
         "validation.failed"
     );
     input.as_object_mut().unwrap().remove("wait");
-    let proposed = call(&server, &agent, "create_request", input).await;
+    let proposed = call(&server, &agent, "propose_knowledge", input).await;
     repeat_state(&server, &agent, &task, "working").await;
     assert_eq!(
         call(

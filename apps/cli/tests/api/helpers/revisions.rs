@@ -76,12 +76,22 @@ pub async fn require_seen_versions(server: &Server, space: &str) {
             "--yes",
         ],
         vec!["knowledge", "restore", &knowledge_key(1), "--space", space],
+        vec![
+            "request",
+            "change",
+            &knowledge_key(1),
+            "--space",
+            space,
+            "--content",
+            "Changed",
+        ],
+        vec!["request", "delete", &knowledge_key(1), "--space", space],
     ] {
         let mut args = args;
         args.extend(["--json"]);
         let output = server.run(&args).await;
         assert_usage(&output);
-        let flag = if args[0] == "request" {
+        let flag = if args[0] == "request" && matches!(args[1], "approve" | "reject") {
             "--revision"
         } else {
             "--version"
@@ -173,6 +183,8 @@ pub async fn prepare_outdated_proposal(server: &Server, space: &str) {
         &[
             "change",
             &knowledge_key(1),
+            "--version",
+            "1",
             "--space",
             space,
             "--content",

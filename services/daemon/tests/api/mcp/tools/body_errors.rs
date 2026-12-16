@@ -76,7 +76,7 @@ async fn create_task_names_invalid_body_fields() {
 }
 
 #[tokio::test]
-async fn create_request_names_invalid_action_fields() {
+async fn propose_knowledge_names_invalid_action_fields() {
     let (server, person, agent) = setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Original").await;
     let original = tasks::read(&server, &person, &task_key(1)).await;
@@ -112,7 +112,7 @@ async fn create_request_names_invalid_action_fields() {
             "`target_entry_id` is not accepted.",
         ),
         (
-            json!({"action":"delete", "target_entry_id":knowledge_key(1), "name":"private-sentinel"}),
+            json!({"action":"delete","version":1, "target_entry_id":knowledge_key(1), "name":"private-sentinel"}),
             "name",
             "invalid",
             "`name` is not accepted.",
@@ -124,7 +124,7 @@ async fn create_request_names_invalid_action_fields() {
     for (body, field, code, message) in [
         (json!({}), "action", "required", "`action` is required."),
         (
-            json!({"action":"delete", "target_entry_id":knowledge_key(1), "a`b":"private-sentinel"}),
+            json!({"action":"delete","version":1, "target_entry_id":knowledge_key(1), "a`b":"private-sentinel"}),
             "a`b",
             "invalid",
             "Unknown argument `a`b`.",
@@ -139,7 +139,7 @@ async fn create_request_names_invalid_action_fields() {
 }
 
 #[tokio::test]
-async fn create_request_names_wrongly_typed_body_fields() {
+async fn propose_knowledge_names_wrongly_typed_body_fields() {
     let (server, person, agent) = setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Original").await;
     let original = tasks::read(&server, &person, &task_key(1)).await;
@@ -156,15 +156,15 @@ async fn create_request_names_wrongly_typed_body_fields() {
             "path",
         ),
         (
-            json!({"action":"delete", "target_entry_id":5}),
+            json!({"action":"delete","version":1, "target_entry_id":5}),
             "target_entry_id",
         ),
         (
-            json!({"action":"delete", "target_entry_id":["private-sentinel"]}),
+            json!({"action":"delete","version":1, "target_entry_id":["private-sentinel"]}),
             "target_entry_id",
         ),
         (
-            json!({"action":"change", "target_entry_id":knowledge_key(1), "summary":false}),
+            json!({"action":"change","version":1, "target_entry_id":knowledge_key(1), "summary":false}),
             "summary",
         ),
     ] {
@@ -304,7 +304,8 @@ async fn request_errors(
 ) -> Value {
     let mut arguments = body.clone();
     arguments["task_id"] = task["task_id"].clone();
-    let error = call_error(server, agent, "create_request", arguments.clone()).await;
+    arguments["rationale"] = json!("Improve the guide");
+    let error = call_error(server, agent, "propose_knowledge", arguments.clone()).await;
     for (caller, body) in [(agent, web_names(&arguments)), (person, web_names(&body))] {
         let response = request(server, caller, Method::POST, &submit_path(), batch(body)).await;
         let problem = assert_problem(response, status, code).await;
@@ -331,8 +332,8 @@ async fn assert_refused_request_fields(server: &Server, agent: &Value, task: &Va
     let error = call_error(
         server,
         agent,
-        "create_request",
-        json!({"task_id":task["task_id"], "action":"delete", "target_entry_id":knowledge_key(1),
+        "propose_knowledge",
+        json!({"rationale":"Improve the guide","task_id":task["task_id"], "action":"delete","version":1, "target_entry_id":knowledge_key(1),
             "name":"private-sentinel", "summary":"private-sentinel", "content":"private-sentinel"}),
     )
     .await;

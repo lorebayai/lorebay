@@ -211,13 +211,13 @@ async fn claim_task_refuses_takeover_and_holder_completes_upload() {
 }
 
 #[tokio::test]
-async fn create_request_waits_until_approved_or_withdrawn() {
+async fn propose_knowledge_waits_until_approved_or_withdrawn() {
     let (server, person, agent) = tasks::setup().await;
     let bob = login(&server, "bob").await;
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
     for (index, decision) in ["approve", "decline", "decline"].into_iter().enumerate() {
         let task = tasks::create(&server, &agent, SPACE, "Wait for Knowledge decision").await;
-        let proposed = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"action":"create","path":format!("guide-{index}"),"summary":"Guide","content":"Guide body"})).await;
+        let proposed = call(&server, &agent, "propose_knowledge", json!({"rationale":"Improve the guide","task_id":task["task_id"],"action":"create","path":format!("guide-{index}"),"summary":"Guide","content":"Guide body"})).await;
         let waiting = tasks::read(&server, &person, task["key"].as_str().unwrap()).await;
         assert_eq!(waiting["state"], "working");
         assert_attribution(&waiting, "alice", Some("Research agent"));
@@ -434,8 +434,8 @@ async fn assert_waiting_request_appends(
     let appended = call(
         server,
         agent,
-        "create_request",
-        json!({
+        "propose_knowledge",
+        json!({"rationale":"Improve the guide",
             "task_id":task["task_id"],"action":"create","path":"duplicate-wait",
             "summary":"Guide","content":"Guide body"
         }),
@@ -511,8 +511,8 @@ async fn nonmember_admin_waiting(server: &Server, alice: &Value, bob: &Value) {
     let hidden_req = call(
         server,
         &agent,
-        "create_request",
-        json!({
+        "propose_knowledge",
+        json!({"rationale":"Improve the guide",
             "task_id": task["task_id"],
             "action": "create",
             "path": "hidden-guide",
@@ -581,7 +581,7 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
         json!({"space_id":server.space_id(),"title":"Claimable session work","parent":parent["task_id"]}),
     )
     .await;
-    let pending = call(server, agent, "create_request", json!({"task_id":task["task_id"],"action":"create","path":format!("session-{}",task["key"].as_str().unwrap()),"summary":"Session question","content":"Pending session decision"})).await;
+    let pending = call(server, agent, "propose_knowledge", json!({"rationale":"Improve the guide","task_id":task["task_id"],"action":"create","path":format!("session-{}",task["key"].as_str().unwrap()),"summary":"Session question","content":"Pending session decision"})).await;
     let held = call(
         server,
         agent,

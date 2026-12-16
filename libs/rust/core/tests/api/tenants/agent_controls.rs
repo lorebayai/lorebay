@@ -118,12 +118,15 @@ async fn removal_requests(fixture: &Fixture, waiting: &CreatedTask) -> Result<[S
                 write,
                 &fixture.agent,
                 PersonRequestSource::Task(target(waiting)),
-                PersonRequestContent::Create(NewKnowledgeEntry::new(
-                    "pending-guide".into(),
-                    None,
-                    "Summary".into(),
-                    "Content".into(),
-                )?),
+                PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "pending-guide".into(),
+                        None,
+                        "Summary".into(),
+                        "Content".into(),
+                    )?,
+                    rationale: Some("Publish the guide".into()),
+                },
             )
             .await
         })
@@ -135,12 +138,15 @@ async fn removal_requests(fixture: &Fixture, waiting: &CreatedTask) -> Result<[S
                 write,
                 &fixture.agent,
                 PersonRequestSource::Space(SPACE),
-                PersonRequestContent::Create(NewKnowledgeEntry::new(
-                    "pending-space-guide".into(),
-                    None,
-                    "Space summary".into(),
-                    "Space content".into(),
-                )?),
+                PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "pending-space-guide".into(),
+                        None,
+                        "Space summary".into(),
+                        "Space content".into(),
+                    )?,
+                    rationale: Some("Publish the guide".into()),
+                },
             )
             .await
         })
@@ -352,12 +358,15 @@ async fn shared_plan_request(
                     write,
                     caller,
                     source,
-                    PersonRequestContent::Create(NewKnowledgeEntry::new(
-                        format!("shared-{wait}"),
-                        None,
-                        "Review".into(),
-                        "Body".into(),
-                    )?),
+                    PersonRequestContent::Create {
+                        entry: NewKnowledgeEntry::new(
+                            format!("shared-{wait}"),
+                            None,
+                            "Review".into(),
+                            "Body".into(),
+                        )?,
+                        rationale: Some("Publish the guide".into()),
+                    },
                 )
                 .await
             })
@@ -474,12 +483,15 @@ async fn pending_join_before_demotion(fixture: &Fixture, peer: &Caller) -> Resul
                 write,
                 peer,
                 PersonRequestSource::Space(SPACE),
-                PersonRequestContent::Create(NewKnowledgeEntry::new(
-                    "demotion-guide".into(),
-                    None,
-                    "Summary".into(),
-                    "Content".into(),
-                )?),
+                PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "demotion-guide".into(),
+                        None,
+                        "Summary".into(),
+                        "Content".into(),
+                    )?,
+                    rationale: Some("Publish the guide".into()),
+                },
             )
             .await
         })
@@ -1481,12 +1493,15 @@ async fn cascade_work(
                 write,
                 &fixture.agent,
                 PersonRequestSource::Task(target(&grandchild)),
-                PersonRequestContent::Create(NewKnowledgeEntry::new(
-                    "cascade-guide".into(),
-                    None,
-                    "Review".into(),
-                    "Body".into(),
-                )?),
+                PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "cascade-guide".into(),
+                        None,
+                        "Review".into(),
+                        "Body".into(),
+                    )?,
+                    rationale: Some("Publish the guide".into()),
+                },
             )
             .await
         })
