@@ -254,7 +254,9 @@ async function checkRefusal(
   await expect(approve).toBeEnabled();
   await expect(approve).not.toHaveAttribute("aria-disabled");
   await expect(approve).toHaveFocus();
-  await expect(canvas.getByRole("button", { name: "Decline…" })).toBeEnabled();
+  const decline = canvas.getByRole("button", { name: "Decline…" });
+  await expect(decline).toBeEnabled();
+  await expect(decline).not.toHaveAttribute("aria-disabled");
   return alert;
 }
 
