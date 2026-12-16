@@ -252,59 +252,119 @@ fn filter_query(filters: TaskFilters) -> Vec<(&'static str, String)> {
 }
 
 fn task_output(body: Value) -> Outcome {
-    let fields = Fields::builder()
-        .values(
-            [
-                ("Key", "key"),
-                ("Task ID", "task_id"),
-                ("Parent", "parent"),
-                ("Title", "title"),
-                ("State", "state"),
-                ("Waiting on", "waiting_requests"),
-                ("Person", "person"),
-                ("Agent name", "agent_name"),
-                ("Holder", "holder"),
-                ("Claim", "claim"),
-                ("Flags", "flags"),
-                ("Reason", "state_reason"),
-                ("State changed by", "state_changed_by"),
-                ("State changed agent", "state_changed_agent_name"),
-                ("State changed at", "state_changed_at"),
-                ("Planner", "planner"),
-                ("Planner agent", "planner_agent_name"),
-                ("Created at", "created_at"),
-                ("Started at", "started_at"),
-                ("Ended at", "ended_at"),
-                ("Last activity at", "last_activity_at"),
-                ("Result", "result"),
-                ("Result version", "result_version"),
-                ("Files", "files"),
-            ]
-            .into_iter()
-            .filter(|(_, field)| match *field {
-                "waiting_requests" => body[*field]
-                    .as_array()
-                    .is_some_and(|requests| !requests.is_empty()),
-                "state_reason" => body["state"] != "waiting",
-                _ => true,
-            })
-            .map(|(label, field)| {
-                let value = task_field(&body, field);
-                if field == "waiting_requests" {
-                    let waiting = task_waiting_requests(&body[field]);
-                    Field::SingleLine(label, waiting)
-                } else if field == "files" {
-                    Field::Multiline(label, task_files(&body[field]))
-                } else if matches!(field, "title" | "result") {
-                    Field::Multiline(label, value.replace('\n', "\n  "))
-                } else {
-                    Field::SingleLine(label, value)
-                }
-            })
-            .collect::<Vec<_>>(),
-        )
-        .build();
-    Outcome::new(body, fields)
+    let mut fields = Vec::new();
+    for (label, field) in [
+        ("Key", "key"),
+        ("Task ID", "task_id"),
+        ("Parent", "parent"),
+        ("Title", "title"),
+        ("State", "state"),
+        ("Waiting on", "waiting_requests"),
+        ("Person", "person"),
+        ("Agent name", "agent_name"),
+        ("Holder", "holder"),
+        ("Claim", "claim"),
+        ("Flags", "flags"),
+    ] {
+        push_standard_field(&body, &mut fields, label, field);
+    }
+    push_reason_fields(&body, &mut fields);
+    for (label, field) in [
+        ("State changed by", "state_changed_by"),
+        ("State changed agent", "state_changed_agent_name"),
+        ("State changed at", "state_changed_at"),
+        ("Planner", "planner"),
+        ("Planner agent", "planner_agent_name"),
+        ("Created at", "created_at"),
+        ("Started at", "started_at"),
+        ("Ended at", "ended_at"),
+        ("Last activity at", "last_activity_at"),
+    ] {
+        push_standard_field(&body, &mut fields, label, field);
+    }
+    push_result_fields(&body, &mut fields);
+    fields.push(Field::Multiline("Files", task_files(&body["files"])));
+    Outcome::new(body, Fields::builder().values(fields).build())
+}
+
+fn push_standard_field(body: &Value, fields: &mut Vec<Field>, label: &'static str, field: &str) {
+    if field == "waiting_requests" {
+        if body[field]
+            .as_array()
+            .is_some_and(|requests| !requests.is_empty())
+        {
+            fields.push(Field::SingleLine(
+                label,
+                task_waiting_requests(&body[field]),
+            ));
+        }
+        return;
+    }
+    let value = task_field(body, field);
+    if field == "title" {
+        fields.push(Field::Multiline(label, value.replace('\n', "\n  ")));
+    } else {
+        fields.push(Field::SingleLine(label, value));
+    }
+}
+
+fn push_reason_fields(body: &Value, fields: &mut Vec<Field>) {
+    if body["state"] == "waiting" {
+        return;
+    }
+    if body["failure"].is_object() {
+        let failure = &body["failure"];
+        let reason = display_field(failure, "reason");
+        let source = display_field(failure, "source");
+        fields.push(Field::SingleLine("Reason", format!("{reason} ({source})")));
+        for (label, key) in [("Tried", "tried"), ("Needs", "needs"), ("Next", "next")] {
+            if let Some(value) = failure[key].as_str() {
+                fields.push(Field::Multiline(label, value.replace('\n', "\n  ")));
+            }
+        }
+        return;
+    }
+    fields.push(Field::SingleLine(
+        "Reason",
+        display_field(body, "state_reason"),
+    ));
+    if body["cancel_reason"].is_object() {
+        let cancel = &body["cancel_reason"];
+        fields.push(Field::SingleLine(
+            "Cancel words",
+            display_field(cancel, "words"),
+        ));
+        if let Some(linked) = cancel["of"]["key"].as_str() {
+            fields.push(Field::SingleLine("Duplicate of", linked.to_owned()));
+        }
+        if let Some(side_effects) = body["side_effects"].as_str() {
+            fields.push(Field::Multiline(
+                "Side effects",
+                side_effects.replace('\n', "\n  "),
+            ));
+        }
+    }
+}
+
+fn push_result_fields(body: &Value, fields: &mut Vec<Field>) {
+    fields.push(Field::SingleLine(
+        "Result headline",
+        body["result"]["headline"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    ));
+    fields.push(Field::Multiline(
+        "Result body",
+        body["result"]["body"]
+            .as_str()
+            .unwrap_or_default()
+            .replace('\n', "\n  "),
+    ));
+    fields.push(Field::SingleLine(
+        "Result version",
+        task_field(body, "result_version"),
+    ));
 }
 
 fn task_files(files: &Value) -> String {
