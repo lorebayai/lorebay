@@ -35,6 +35,11 @@ also includes an `Arrived` text part. Repeated responses retain the same
 assignment identity; reading a response does not mark a request viewed. Only
 handoffs in spaces the asking agent can still read are included.
 
+`list_people` reads namespace people with name search, role and person-ID
+filters, former people, name or role ordering, cursor paging and totals.
+It returns live sponsored-agent counts and epoch-millisecond join and departure
+times, and never searches by email address.
+
 `list_spaces` returns `caller_person` (the name) and `caller_person_id` (the
 UUID) of the person the agent acts for. Use that UUID as `to` for `ask_question`
 and `ask_approval`. A Question with `task_id` and `wait: true`, or an Approval

@@ -51,12 +51,12 @@ bytes rows for storage jobs. Agent uploads scan raw UTF-8 and PDF text in memory
 before commit; refusals release reservations and bytes. Office and other kinds
 stay unscanned. Reads return `scanned`, keeping false for historical versions.
 
-People retain historical names after removal; rejoining resets `created_at`.
-Only active usernames are unique in a tenant. Rejoining the same person ID
-and name preserves that history, takes the username the Host passes and
-clears `left`; administrative removal sets it false. Username filters
-prefer an active person, otherwise a sole historical identity. Several
-historical matches give no single-person match.
+Removal keeps historical names; rejoining resets `created_at` and clears `left`.
+Active usernames are unique per tenant. Rejoining with the same ID and name
+keeps history and takes the Host's username; admin removal sets `left` false.
+Username filters prefer active people, then one former identity; ties find none.
+People and agents call `list_people`; `list_directory_people` reads roles and
+live agent counts through `CallerResolver` (null and zero by default).
 Hosts supply `Caller.tenant_kind`, its `org_role` (None for Personal), and
 `LibrarySettings.web_base`. `read_namespace` returns identity, canonical web
 address, org role and `CallerPolicy::permissions` in its read transaction.

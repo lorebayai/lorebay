@@ -1,13 +1,15 @@
 use lorebay_core::{
-    CallTarget, Caller, CreatedTask, DEFAULT_PAGE_SIZE, FileStreams, LibraryState, Page, TaskError,
-    TaskGroups, TaskRead, TaskTarget, TaskTitle, TaskWrite, Write, WriteOperation, add_checkpoint,
-    change_task, claim_task, create_task, decode_task_id, encode_task_id, get_agent_file_download,
-    list_spaces, list_task_groups, plan_task, read_checkpoint, read_task_by_id,
+    CallTarget, Caller, CreatedTask, DEFAULT_PAGE_SIZE, FileStreams, LibraryState,
+    ListedDirectoryPerson, Page, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle, TaskWrite,
+    Write, WriteOperation, add_checkpoint, change_task, claim_task, create_task, decode_task_id,
+    encode_task_id, get_agent_file_download, list_directory_people, list_spaces, list_task_groups,
+    plan_task, read_checkpoint, read_task_by_id,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::CallToolResult;
 use serde::Serialize;
 use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::arguments::Arguments;
@@ -27,6 +29,7 @@ pub(super) async fn call(
 ) -> Result<CallToolResult, ToolError> {
     let result = match name {
         ToolName::ListSpaces => spaces(state, caller, &arguments).await,
+        ToolName::ListPeople => people(state, caller, &arguments).await,
         ToolName::AskApproval | ToolName::AskQuestion => {
             return knowledge::ask(state, caller, name, &arguments).await;
         }
@@ -67,6 +70,59 @@ pub(super) async fn call(
         }
     }?;
     Ok(CallToolResult::structured(result))
+}
+
+async fn people(
+    state: &LibraryState,
+    caller: &Caller,
+    arguments: &Arguments,
+) -> Result<Value, ToolError> {
+    let page = list_directory_people(state, caller, arguments.people()?).await?;
+    value(
+        PeopleListResponse::builder()
+            .items(page.items.into_iter().map(Into::into).collect::<Vec<_>>())
+            .total(page.total)
+            .next_cursor(page.next_cursor)
+            .build(),
+    )
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct PeopleListResponse {
+    items: Vec<PersonListItemResponse>,
+    total: u64,
+    next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct PersonListItemResponse {
+    id: String,
+    username: String,
+    name: String,
+    role: Option<String>,
+    added_at: i64,
+    removed_at: Option<i64>,
+    left: Option<bool>,
+    agents: u64,
+    photo: Option<String>,
+}
+
+impl From<ListedDirectoryPerson> for PersonListItemResponse {
+    fn from(item: ListedDirectoryPerson) -> Self {
+        Self::builder()
+            .id(item.person.id)
+            .username(item.person.username)
+            .name(item.person.name)
+            .role(item.role)
+            .added_at(item.person.created_at)
+            .removed_at(item.person.removed_at)
+            .left(item.person.removed_at.map(|_| item.person.left))
+            .agents(item.agents)
+            .photo(None)
+            .build()
+    }
 }
 
 async fn spaces(

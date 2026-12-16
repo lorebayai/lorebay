@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::result::Result as StdResult;
 use std::sync::Arc;
@@ -11,8 +12,10 @@ use lorebay_core::{
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_types::{Bases, Clock, Parts, Surface};
+use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::AuthState;
 use crate::caller::bearer;
@@ -24,6 +27,7 @@ use crate::domain::caller::load_verified_caller;
 use crate::domain::named_agents;
 use crate::domain::person_sign_in::LoginError;
 use crate::domain::{authorization_server_metadata, mcp_resource};
+use crate::repository::account_person::tenant_roles_select;
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, TokenVerifier, Verified};
 use crate::{AgentSignInTimers, Identity, OrgTenant, VerifiedCaller};
 
@@ -303,6 +307,25 @@ impl Debug for SignInResolver {
 }
 
 impl CallerResolver for SignInResolver {
+    fn tenant_roles_select(&self, tenant_id: Uuid) -> Option<SelectStatement> {
+        Some(tenant_roles_select(tenant_id))
+    }
+
+    fn sponsored_agent_counts<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        tenant_id: Uuid,
+        sponsors: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, u64>>> {
+        Box::pin(async move {
+            Ok(crate::repository::agent::AgentRepository::builder()
+                .connection(transaction)
+                .build()
+                .sponsored_counts(tenant_id, sponsors)
+                .await?)
+        })
+    }
+
     fn connected_agent_in_space<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,

@@ -3,7 +3,9 @@ use std::collections::{BTreeSet, HashMap};
 use lorebay_database::begin_read;
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::sea_query::SelectStatement;
-use sea_orm::{ConnectionTrait, DatabaseExecutor, DbErr, IntoActiveModel, Set, SqlErr};
+use sea_orm::{
+    ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DbErr, IntoActiveModel, Set, SqlErr,
+};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -206,6 +208,22 @@ impl From<PersonListRow> for ListedPerson {
 #[builder(field_defaults(setter(into)))]
 pub struct ListedPeoplePage {
     pub items: Vec<ListedPerson>,
+    pub total: u64,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ListedDirectoryPerson {
+    pub person: Person,
+    pub role: Option<String>,
+    pub agents: u64,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ListedDirectoryPage {
+    pub items: Vec<ListedDirectoryPerson>,
     pub total: u64,
     pub next_cursor: Option<String>,
 }
@@ -462,6 +480,73 @@ pub async fn list_people(
     options: PeopleListOptions,
     role_source: SelectStatement,
 ) -> Result<ListedPeoplePage, PersonError> {
+    let prepared = prepare_people_page(caller, options)?;
+    state
+        .run_read(caller, "list_people", CallTarget::None, async |handle| {
+            run_people_page(handle.transaction(), caller, prepared, Some(role_source)).await
+        })
+        .await
+}
+
+/// Lists tenant people with Host-provided roles and live sponsored-agent counts in one read transaction.
+pub async fn list_directory_people(
+    state: &LibraryState,
+    caller: &Caller,
+    options: PeopleListOptions,
+) -> Result<ListedDirectoryPage, PersonError> {
+    let prepared = prepare_people_page(caller, options)?;
+    state
+        .run_read(caller, "list_people", CallTarget::None, async |handle| {
+            let tenant_id = require_stored_id(&caller.tenant_id)?;
+            let page = run_people_page(
+                handle.transaction(),
+                caller,
+                prepared,
+                state.tenant_roles_select(tenant_id),
+            )
+            .await?;
+            let sponsor_ids = page
+                .items
+                .iter()
+                .map(|item| require_stored_id(&item.person.id))
+                .collect::<Result<Vec<_>, _>>()?;
+            let counts = state
+                .sponsored_agent_counts(handle.transaction(), tenant_id, &sponsor_ids)
+                .await?;
+            let items = page
+                .items
+                .into_iter()
+                .zip(sponsor_ids)
+                .map(|(item, id)| {
+                    ListedDirectoryPerson::builder()
+                        .person(item.person)
+                        .role(item.role)
+                        .agents(counts.get(&id).copied().unwrap_or(0))
+                        .build()
+                })
+                .collect::<Vec<_>>();
+            Ok(ListedDirectoryPage::builder()
+                .items(items)
+                .total(page.total)
+                .next_cursor(page.next_cursor)
+                .build())
+        })
+        .await
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct PreparedPeoplePage {
+    options: PeopleListOptions,
+    find: Option<String>,
+    binding: CursorBinding,
+    after: Option<PeopleAfter>,
+}
+
+fn prepare_people_page(
+    caller: &Caller,
+    options: PeopleListOptions,
+) -> Result<PreparedPeoplePage, PersonError> {
     options.page.validate()?;
     if options
         .person_ids
@@ -481,42 +566,57 @@ pub async fn list_people(
         .map(str::to_owned);
     let binding = people_cursor_binding(caller, &options, find.as_deref())?;
     let after = decode_people_after(&binding, options.page.cursor.as_deref(), options.sort)?;
-    state
-        .run_read(caller, "list_people", CallTarget::None, async |handle| {
-            caller.person()?;
-            require_live_tenant(handle.transaction(), &caller.tenant_id).await?;
-            let page_size = options.page.page_size;
-            let page = PersonRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .query_page(
-                    PeopleQuery::builder()
-                        .tenant(caller.tenant_id.as_str())
-                        .former(options.former)
-                        .find(find.as_deref())
-                        .role(options.role)
-                        .person_ids(options.person_ids.as_ref())
-                        .sort(options.sort)
-                        .after(after)
-                        .limit(page_size + 1)
-                        .role_source(role_source)
-                        .build(),
-                )
-                .await?;
-            let mut rows = page.items;
-            let more = rows.len() as u64 > page_size;
-            rows.truncate(page_size as usize);
-            let next_cursor = rows
-                .last()
-                .filter(|_| more)
-                .map(|row| encode_people_after(&binding, options.sort, row));
-            Ok(ListedPeoplePage::builder()
-                .items(rows.into_iter().map(Into::into).collect::<Vec<_>>())
-                .total(page.total)
-                .next_cursor(next_cursor)
-                .build())
-        })
-        .await
+    Ok(PreparedPeoplePage::builder()
+        .options(options)
+        .find(find)
+        .binding(binding)
+        .after(after)
+        .build())
+}
+
+async fn run_people_page(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    prepared: PreparedPeoplePage,
+    role_source: Option<SelectStatement>,
+) -> Result<ListedPeoplePage, PersonError> {
+    require_live_tenant(transaction, &caller.tenant_id).await?;
+    let PreparedPeoplePage {
+        options,
+        find,
+        binding,
+        after,
+    } = prepared;
+    let page_size = options.page.page_size;
+    let page = PersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .query_page(
+            PeopleQuery::builder()
+                .tenant(caller.tenant_id.as_str())
+                .former(options.former)
+                .find(find.as_deref())
+                .role(options.role)
+                .person_ids(options.person_ids.as_ref())
+                .sort(options.sort)
+                .after(after)
+                .limit(page_size + 1)
+                .role_source(role_source)
+                .build(),
+        )
+        .await?;
+    let mut rows = page.items;
+    let more = rows.len() as u64 > page_size;
+    rows.truncate(page_size as usize);
+    let next_cursor = rows
+        .last()
+        .filter(|_| more)
+        .map(|row| encode_people_after(&binding, options.sort, row));
+    Ok(ListedPeoplePage::builder()
+        .items(rows.into_iter().map(Into::into).collect::<Vec<_>>())
+        .total(page.total)
+        .next_cursor(next_cursor)
+        .build())
 }
 
 fn people_cursor_binding(
