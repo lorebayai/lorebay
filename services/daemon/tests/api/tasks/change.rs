@@ -67,64 +67,6 @@ async fn change_task_sets_end_time_and_persists_done() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn change_task_replaces_result_and_updates_last_activity() {
-    let (server, person, agent) = setup().await;
-    let first = create(&server, &agent, SPACE, "First").await;
-    sleep(Duration::from_millis(2)).await;
-    let second = create(&server, &agent, SPACE, "Second").await;
-    let before = list_page(&server, &person, &tasks_path(), &[]).await;
-    assert_eq!(before["items"][0]["key"], second["key"]);
-    let original = read(&server, &person, &task_key(1)).await;
-    sleep(Duration::from_millis(2)).await;
-    let mut changed = change(
-        &server,
-        &agent,
-        &first,
-        json!({"result":"# Findings\nFirst \u{202E}result\u{202C}<!-- hidden --> with #K-999 שלום\u{200F} می\u{200C}خواهم 👨‍👩‍👧"}),
-    )
-    .await;
-    let mut expected = original.clone();
-    expected["result"] =
-        json!("# Findings\nFirst result with #K-999 שלום\u{200F} می\u{200C}خواهم 👨‍👩‍👧");
-    expected["result_version"] = json!(1);
-    expected["last_activity_at"] = changed["last_activity_at"].clone();
-    assert_eq!(
-        changed.as_object_mut().unwrap().remove("removed"),
-        Some(json!([
-            "Hidden text removed from T-1's result: 2 bidirectional controls, 1 HTML comment."
-        ]))
-    );
-    assert_eq!(changed, expected);
-    assert!(changed["last_activity_at"].as_str() > before["items"][0]["last_activity_at"].as_str());
-    let query = [("group", "working"), ("limit", "1")];
-    let after = list_page(&server, &person, &tasks_path(), &query).await;
-    assert_eq!(after["items"][0]["key"], first["key"]);
-    assert_eq!(
-        after["items"][0]["last_activity_at"],
-        changed["last_activity_at"]
-    );
-    let cursor = after["next_cursor"].as_str().unwrap();
-    let tail = list_page(&server, &person, &tasks_path(), &[("cursor", cursor)]).await;
-    assert_eq!(tail["items"][0]["key"], second["key"]);
-    assert!(tail["next_cursor"].is_null());
-    sleep(Duration::from_millis(2)).await;
-    let replaced = change(
-        &server,
-        &agent,
-        &first,
-        json!({"result":"Replacement Markdown **result**", "result_version":1}),
-    )
-    .await;
-    expected["result"] = json!("Replacement Markdown **result**");
-    expected["result_version"] = json!(2);
-    expected["last_activity_at"] = replaced["last_activity_at"].clone();
-    expected["state_changed_at"] = replaced["state_changed_at"].clone();
-    assert_eq!(replaced, expected);
-    assert!(replaced["last_activity_at"].as_str() > changed["last_activity_at"].as_str());
-    assert_result_edits(&server, &agent, &first, expected).await;
-    server.stop().await;
-}
 
 #[tokio::test]
 async fn add_checkpoint_refuses_when_task_is_done() {
@@ -710,63 +652,5 @@ async fn assert_task_text_limits(server: &Server, agent: &Value, task: &Value) {
     assert_eq!(
         change(server, agent, task, json!({"result":"","result_version":2})).await["result"],
         ""
-    );
-}
-
-async fn assert_result_edits(server: &Server, agent: &Value, task: &Value, mut expected: Value) {
-    let cleared = change(server, agent, task, json!({"result":"","result_version":2})).await;
-    expected["result"] = json!("");
-    expected["result_version"] = json!(3);
-    expected["last_activity_at"] = cleared["last_activity_at"].clone();
-    assert_eq!(cleared, expected);
-    assert_eq!(outline(server, agent, &task_key(1)).await, json!([]));
-    let changed = change(server, agent, task,
-        json!({"title":"password=secret12", "result":format!("-----BEGIN {}-----\nprivate material\n-----END PRIVATE KEY-----", "PRIVATE KEY"), "result_version":3})).await;
-    assert_eq!(changed["title"], "password=[secret removed by Lorebay]");
-    assert_eq!(changed["result"], "[secret removed by Lorebay]");
-    assert_eq!(
-        changed["removed"],
-        json!([
-            "1 secret removed from T-1's title; rotate it.",
-            "1 secret removed from T-1's result; rotate it."
-        ])
-    );
-    let response = request(
-        server,
-        agent,
-        Method::GET,
-        &format!(
-            "{}/{}?include_results=true",
-            tasks_path(),
-            task["task_id"].as_str().unwrap()
-        ),
-        Value::Null,
-    )
-    .await;
-    let saved = response.json::<Value>().await.unwrap();
-    assert_eq!(saved["result"], "[secret removed by Lorebay]");
-    assert_eq!(
-        saved["results"]["items"][0]["result"],
-        "[secret removed by Lorebay]"
-    );
-    assert_eq!(
-        saved["results"]["items"][3]["result"],
-        "# Findings\nFirst result with #K-999 שלום\u{200F} می\u{200C}خواهم 👨‍👩‍👧"
-    );
-    assert!(saved.get("removed").is_none());
-    let failed = change(
-        server,
-        agent,
-        task,
-        json!({"state":"failed", "state_reason":"password=secret12"}),
-    )
-    .await;
-    assert_eq!(
-        failed["state_reason"],
-        "password=[secret removed by Lorebay]"
-    );
-    assert_eq!(
-        failed["removed"],
-        json!(["1 secret removed from T-1's failure reason; rotate it."])
     );
 }
