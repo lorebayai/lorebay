@@ -45,6 +45,7 @@
 .group p {
   margin: 0;
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .kindIcon {
