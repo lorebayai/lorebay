@@ -11,7 +11,8 @@ use axum::response::Response;
 use futures_util::future::BoxFuture;
 use jsonwebtoken::{EncodingKey, decode_header, encode};
 use lorebay_auth::{
-    AccountInbound, AccountStore, AuthState, ClaimsConfig, Config, NewAccount, SignUpMode,
+    AccountInbound, AccountStore, AuthState, ClaimsConfig, Config, NewAccount,
+    SetupLinkUsedCallback, SignUpMode,
 };
 use lorebay_core::{
     CallerPolicy, ChangeConsumer, Entitlements, Event, OperationWriteRecord, Person, Tenant,
@@ -108,6 +109,7 @@ impl IdentityDriver {
                 .hash_key(Secret::from("0".repeat(64)))
                 .build(),
             files,
+            None,
         )
         .await?;
         let org = Uuid::now_v7();
@@ -119,7 +121,11 @@ impl IdentityDriver {
         Ok(driver)
     }
 
-    pub async fn hosted(db: &TestDatabase, claims: ClaimsConfig) -> Result<Self> {
+    pub async fn hosted(
+        db: &TestDatabase,
+        claims: ClaimsConfig,
+        callback: Option<Arc<dyn SetupLinkUsedCallback>>,
+    ) -> Result<Self> {
         let (issuer, guard) = FakeIssuer::start().await?;
         let key = TestSigningKey::new("initial")?;
         issuer.publish(&[&key]);
@@ -129,7 +135,8 @@ impl IdentityDriver {
             .sign_up(SignUpMode::Open)
             .issuers(vec![issuer.config(claims)])
             .build();
-        let mut driver = Self::base(db, store.clone(), config, tempfile::tempdir()?).await?;
+        let mut driver =
+            Self::base(db, store.clone(), config, tempfile::tempdir()?, callback).await?;
         store.bind(AccountInbound::new(driver.state().clone()))?;
         driver.hosted = Some(HostedFixture {
             issuer,
@@ -160,6 +167,7 @@ impl IdentityDriver {
         store: Arc<dyn AccountStore>,
         config: Config,
         files: TempDir,
+        callback: Option<Arc<dyn SetupLinkUsedCallback>>,
     ) -> Result<Self> {
         let captured_keys = CapturingKeys::builder()
             .inner(Arc::new(LocalKeyFile::new(Some(files.path().join("keys"))))
@@ -179,6 +187,11 @@ impl IdentityDriver {
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         harness.clock.set(UNIX_EPOCH + Duration::from_secs(now));
         let events = EventRecorder::default();
+        if let Some(callback) = callback {
+            Arc::get_mut(&mut harness.parts)
+                .context("harness parts already shared")?
+                .insert(callback);
+        }
         harness
             .configure(config, store.clone(), vec![Arc::new(events.clone())])
             .await?;

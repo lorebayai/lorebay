@@ -61,7 +61,7 @@ use crate::repository::person_sign_in::{PersonSignInRepository, decode_end_reaso
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
 use crate::state::rate_window;
-use crate::{AccountStore, AuthState, Config, OrgTenant, OutsideTokens};
+use crate::{AccountStore, AuthState, Config, OrgTenant, OutsideTokens, SetupLinkUsedCallback};
 
 pub(super) const CLI_INACTIVITY_MILLIS: i64 = 90 * DAY_MILLIS;
 const REFRESH_REUSED_REASON: &str = "refresh_reused";
@@ -129,6 +129,8 @@ pub struct Identity {
     pub(crate) account_changes: Arc<Notify>,
     #[builder(default = password_check_slots())]
     pub(crate) password_checks: Arc<Semaphore>,
+    #[builder(default = None)]
+    pub(crate) setup_link_used: Option<Arc<dyn SetupLinkUsedCallback>>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -201,6 +203,7 @@ impl Identity {
                 "device_verification_rate_limit",
             )?)
             .account_changes(Arc::new(Notify::new()))
+            .setup_link_used(parts.get::<Arc<dyn SetupLinkUsedCallback>>())
             .build())
     }
 

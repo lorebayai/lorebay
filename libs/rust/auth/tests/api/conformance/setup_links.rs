@@ -5,8 +5,9 @@ use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     ClaimsConfig, NewSetupLink, OrgRole, SetupLinkAcceptance, SetupLinkError, SetupLinkJoined,
-    accept_setup_link_in_transaction, create_setup_link, create_setup_link_in_transaction,
-    delete_account, keyed_hash, normalized_address, org_role_in, read_setup_link_in,
+    SetupLinkUsed, SetupLinkUsedCallback, accept_setup_link_in_transaction, create_setup_link,
+    create_setup_link_in_transaction, delete_account, keyed_hash, normalized_address, org_role_in,
+    read_setup_link_in,
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, Caller, CallerPolicy, ChangeConsumer, Event,
@@ -14,9 +15,10 @@ use lorebay_core::{
 };
 use lorebay_database::begin_read;
 use lorebay_types::Secret;
-use sea_orm::sea_query::{Expr, ExprTrait, Query};
+use sea_orm::sea_query::Query;
 use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::json;
+use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use super::super::helpers::{TestDatabase, wait_for_events, with_database};
@@ -26,6 +28,34 @@ use crate::org_creation::{TestHostRows, create_host_rows, host_row_count, setup_
 struct Host {
     offer: PersonAddOffer,
     consumer_refuse: AtomicBool,
+}
+
+type Use = (Uuid, Uuid, Uuid, &'static str);
+
+#[derive(Default)]
+struct UsedLinks {
+    refuse: AtomicBool,
+    uses: Mutex<Vec<(Use, String)>>,
+}
+
+impl SetupLinkUsedCallback for UsedLinks {
+    fn setup_link_used<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        used: &'a SetupLinkUsed<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            save(tx, Uuid::now_v7()).await?;
+            let (joined, person) = match used.joined {
+                SetupLinkJoined::Added(person) => ("added", person.id.clone()),
+                SetupLinkJoined::AlreadyIn(person) => ("already_in", person.id.clone()),
+            };
+            let used = (used.tenant_id, used.link, used.account_id, joined);
+            self.uses.lock().await.push((used, person));
+            anyhow::ensure!(!self.refuse.swap(false, Ordering::SeqCst), "host refused");
+            Ok(())
+        })
+    }
 }
 
 impl CallerPolicy for Host {
@@ -66,13 +96,7 @@ impl ChangeConsumer for Host {
                     event.actor.as_ref().context("actor")?.channel,
                     ActorChannel::Web
                 );
-                tx.execute(
-                    &Query::delete()
-                        .from_table(TestHostRows::Table)
-                        .and_where(Expr::col(TestHostRows::Id).eq(id))
-                        .to_owned(),
-                )
-                .await?;
+                save(tx, id).await?;
                 anyhow::ensure!(
                     !self.consumer_refuse.load(Ordering::SeqCst),
                     "consumer refused"
@@ -83,8 +107,9 @@ impl ChangeConsumer for Host {
     }
 }
 
-async fn fixture(db: &TestDatabase) -> Result<(IdentityDriver, Uuid, Uuid)> {
-    let driver = IdentityDriver::hosted(db, ClaimsConfig::default()).await?;
+async fn fixture(db: &TestDatabase) -> Result<(IdentityDriver, Arc<UsedLinks>, Uuid, Uuid)> {
+    let used = Arc::new(UsedLinks::default());
+    let driver = IdentityDriver::hosted(db, ClaimsConfig::default(), Some(used.clone())).await?;
     let account = driver
         .account_store()
         .check_password(None, "alice", &Secret::from("test-password".to_owned()))
@@ -93,7 +118,7 @@ async fn fixture(db: &TestDatabase) -> Result<(IdentityDriver, Uuid, Uuid)> {
     let org = Uuid::now_v7();
     driver.create_org(org, "offer-org").await?;
     create_host_rows(driver.state()).await?;
-    Ok((driver, org, account))
+    Ok((driver, used, org, account))
 }
 
 fn offer(org: Uuid, role: OrgRole) -> NewSetupLink {
@@ -162,7 +187,7 @@ async fn save(tx: &DatabaseTransaction, id: Uuid) -> Result<()> {
 #[tokio::test]
 async fn setup_link_given_in_host_write_rolls_back_when_host_write_fails() -> Result<()> {
     with_database(async |db| {
-        let (driver, org, account) = fixture(db).await?;
+        let (driver, _, org, account) = fixture(db).await?;
         let state = driver.state();
         let tx = state.database.begin_write().await?;
         let given =
@@ -201,7 +226,7 @@ async fn setup_link_given_in_host_write_rolls_back_when_host_write_fails() -> Re
 #[tokio::test]
 async fn setup_link_accept_in_host_write_commits_person_and_host_effects_together() -> Result<()> {
     with_database(async |db| {
-        let (driver, org, account) = fixture(db).await?;
+        let (driver, used, org, account) = fixture(db).await?;
         let link = create_setup_link(driver.state(), offer(org, OrgRole::Member)).await?;
         let host = Arc::new(Host {
             offer: PersonAddOffer {
@@ -217,30 +242,37 @@ async fn setup_link_accept_in_host_write_commits_person_and_host_effects_togethe
         check_offer_view(&driver, org, account, link.id).await?;
         let rules = setup_link_rule(host.offer);
         let state = driver.host_state(host.clone(), rules)?;
-        let tx = state.database.begin_write().await?;
-        save(&tx, link.id).await?;
-        state.database.commit_write(tx).await?;
-        for consumer_refuse in [true, false] {
+        for (callback_refuse, consumer_refuse) in [(true, false), (false, true), (false, false)] {
+            used.refuse.store(callback_refuse, Ordering::SeqCst);
             host.consumer_refuse
                 .store(consumer_refuse, Ordering::SeqCst);
-            let tx = state.database.begin_write().await?;
-            let outcome = accept_setup_link_in_transaction(
-                &state,
-                &tx,
-                request(org, account, link.id, link.revision),
-            )
-            .await?;
-            let result = state
-                .library
-                .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
-                .await;
-            assert_eq!(result.is_err(), consumer_refuse);
+            let result = async {
+                let tx = state.database.begin_write().await?;
+                let request = request(org, account, link.id, link.revision);
+                let outcome = accept_setup_link_in_transaction(&state, &tx, request).await?;
+                state
+                    .library
+                    .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
+                    .await
+            }
+            .await;
+            let committed = !callback_refuse && !consumer_refuse;
+            assert_eq!(result.is_ok(), committed);
             let read = begin_read(state.database.connection()).await?;
             let view = read_setup_link_in(&read, &state, org, link.id, Some(account)).await?;
-            assert_eq!(view.ended, !consumer_refuse);
+            assert_eq!(view.ended, committed);
             read.commit().await?;
-            assert_eq!(host_row_count(&state).await?, i64::from(consumer_refuse));
+            assert_eq!(host_row_count(&state).await?, 2 * i64::from(committed));
+            let people = driver.people_in(&org.to_string()).await?;
+            assert_eq!(people.len(), usize::from(committed));
         }
+        // Three uses: the callback also ran before the consumer that refused.
+        let uses = used.uses.lock().await.clone();
+        assert_eq!(uses.len(), 3);
+        assert!(
+            uses.iter()
+                .all(|used| used.0 == (org, link.id, account, "added"))
+        );
         let events = wait_for_events(state.database.connection(), 1, |event| {
             event.tenant_id == Some(org) && event.kind == "person.added"
         })
@@ -255,22 +287,27 @@ async fn setup_link_accept_in_host_write_commits_person_and_host_effects_togethe
 async fn setup_link_accept_by_existing_member_answers_already_in_without_person_added() -> Result<()>
 {
     with_database(async |db| {
-        let (driver, org, account) = fixture(db).await?;
+        let (driver, used, org, account) = fixture(db).await?;
         let state = driver.state();
+        let mut expected = Vec::new();
         for role in [OrgRole::Admin, OrgRole::Member] {
             let link = create_setup_link(state, offer(org, role)).await?;
+            let request = request(org, account, link.id, link.revision);
+            if role == OrgRole::Member {
+                used.refuse.store(true, Ordering::SeqCst);
+                let tx = state.database.begin_write().await?;
+                let refused = accept_setup_link_in_transaction(state, &tx, request.clone()).await;
+                assert!(matches!(refused, Err(SetupLinkError::Internal(_))));
+                tx.rollback().await?;
+                assert_eq!(host_row_count(state).await?, 1);
+            }
             let tx = state.database.begin_write().await?;
-            let outcome = accept_setup_link_in_transaction(
-                state,
-                &tx,
-                request(org, account, link.id, link.revision),
-            )
-            .await?;
-            let person = match outcome.value.joined {
-                SetupLinkJoined::Added(person) => person,
+            let outcome = accept_setup_link_in_transaction(state, &tx, request.clone()).await?;
+            let (joined, person) = match outcome.value.joined {
+                SetupLinkJoined::Added(person) => ("added", person),
                 SetupLinkJoined::AlreadyIn(person) => {
                     assert!(outcome.records.is_empty());
-                    person
+                    ("already_in", person)
                 }
             };
             assert_eq!(
@@ -281,7 +318,17 @@ async fn setup_link_accept_by_existing_member_answers_already_in_without_person_
                 .library
                 .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
                 .await?;
+            let tx = state.database.begin_write().await?;
+            let ended = accept_setup_link_in_transaction(state, &tx, request).await;
+            assert!(matches!(ended, Err(SetupLinkError::Ended)));
+            tx.rollback().await?;
+            expected.push(((org, link.id, account, joined), person.id));
         }
+        let mut uses = used.uses.lock().await.clone();
+        assert_eq!((uses.len(), host_row_count(state).await?), (3, 2));
+        uses.dedup();
+        assert_eq!(uses, expected);
+        assert_eq!(driver.people_in(&org.to_string()).await?.len(), 1);
         let events = driver.take_events();
         assert_eq!(
             events

@@ -18,7 +18,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::{SetupLinkAcceptance, SetupLinkError};
+use super::{SetupLinkAcceptance, SetupLinkError, SetupLinkUsed};
 use crate::domain::access::{AccessError, tenant_kind};
 use crate::domain::account::{OrgJoin, add_linked_person};
 use crate::domain::account_change::read_personal_slug;
@@ -271,6 +271,15 @@ async fn apply_acceptance(
     check_offer(state, &link, acceptance, &account, now)?;
     let (joined, role) = join_person(write, context, account, &link).await?;
     use_link(write.transaction(), link, now).await?;
+    if let Some(callback) = &state.identity.setup_link_used {
+        let used = SetupLinkUsed::builder()
+            .tenant_id(context.tenant_id)
+            .link(acceptance.link)
+            .account_id(context.account_id)
+            .joined(&joined)
+            .build();
+        callback.setup_link_used(write.transaction(), &used).await?;
+    }
     let is_added = matches!(&joined, SetupLinkJoined::Added(_));
     let accepted = SetupLinkAccepted::builder()
         .joined(joined)
