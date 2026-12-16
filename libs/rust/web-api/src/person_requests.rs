@@ -354,6 +354,20 @@ pub(crate) struct SubmittedBatchResponse {
     outcome: WriteOutcome,
     requests: Vec<SubmittedResponse>,
 }
+
+impl SubmittedBatchResponse {
+    pub(crate) fn from_submitted(
+        submitted: Vec<SubmittedPersonRequest>,
+    ) -> Result<Self, ApiProblem> {
+        Ok(Self {
+            outcome: WriteOutcome::Done,
+            requests: submitted
+                .into_iter()
+                .map(TryInto::try_into)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct RevisedResponse {
@@ -1034,13 +1048,7 @@ pub(crate) async fn submit<S: WebApiState>(
     };
     Ok((
         StatusCode::CREATED,
-        Json(SubmittedBatchResponse {
-            outcome: WriteOutcome::Done,
-            requests: submitted
-                .into_iter()
-                .map(TryInto::try_into)
-                .collect::<Result<_, _>>()?,
-        }),
+        Json(SubmittedBatchResponse::from_submitted(submitted)?),
     ))
 }
 

@@ -1,15 +1,17 @@
 use futures_util::future::try_join_all;
 use lorebay_core::{
-    Caller, CreatedTask, DeclineReason, Event, KnowledgeChanges, KnowledgeEntryState,
-    KnowledgeTarget, NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonGrantChanges,
-    PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestRejection,
-    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position,
-    RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole, SubmittedPersonRequest,
-    TenantKind, VersionedKnowledgeTarget, WriteOperation, add_person, add_space_member,
-    approve_person_request, change_person, change_person_grants, change_space_member_role,
-    create_knowledge_entry, create_space_as_owner, list_knowledge_versions, person_by_id,
-    read_events, read_person_request, read_role, reject_person_request, remove_person,
-    remove_person_as, remove_space_member, revise_person_request, submit_person_request,
+    Caller, CreatedTask, DeclineReason, DisplayNameChange, Event, KnowledgeChanges,
+    KnowledgeEntryState, KnowledgeTarget, KnowledgeWriteOutcome, NewKnowledgeEntry, NewSpace,
+    PageOptions, PersonDetails, PersonGrantChanges, PersonRequest, PersonRequestAction,
+    PersonRequestContent, PersonRequestError, PersonRequestRejection, PersonRequestRevision,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, RevisedPersonRequest,
+    SpaceAccessError, SpaceMemberError, SpaceRole, SubmittedPersonRequest, TenantKind,
+    VersionedKnowledgeTarget, WriteOperation, add_person, add_space_member, approve_person_request,
+    change_knowledge_entry, change_person, change_person_grants, change_space_member_role,
+    create_knowledge_entry, create_space_as_owner, delete_knowledge_entry, list_knowledge_versions,
+    move_knowledge_entry, person_by_id, read_events, read_knowledge_entry, read_person_request,
+    read_role, reject_person_request, remove_person, remove_person_as, remove_space_member,
+    revise_person_request, roll_back_knowledge_entry, submit_person_request,
     submit_person_requests, withdraw_person_request,
 };
 use sea_orm::TransactionTrait;
@@ -137,13 +139,16 @@ async fn independent_spaces(
 }
 
 async fn concurrent_openings(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
-    let existing = fixture
+    let KnowledgeWriteOutcome::Direct(existing) = fixture
         .state
         .run_write(async |write| {
             create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Existing target")?)
                 .await
         })
-        .await?;
+        .await?
+    else {
+        anyhow::bail!("expected direct knowledge entry");
+    };
     let one = fixture.task("First opening").await;
     let two = fixture.task("Second opening").await;
     let open = async |task: &CreatedTask, name: &str| {
@@ -371,12 +376,15 @@ async fn proposed_identity(fixture: &Fixture) -> anyhow::Result<()> {
             .await
         })
         .await?;
-    let replacement = fixture
+    let KnowledgeWriteOutcome::Direct(replacement) = fixture
         .state
         .run_write(async |write| {
             create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Guide")?).await
         })
-        .await?;
+        .await?
+    else {
+        anyhow::bail!("expected direct knowledge entry");
+    };
     assert_ne!(replacement.entry.id, entry.id);
     assert_eq!(replacement.entry.key, "K-3");
     assert_declined_identity(fixture, &parent.person_request.details.id, entry, lookup).await?;
@@ -2096,7 +2104,7 @@ async fn assert_withdrawn_proposal(
 }
 
 async fn proposal_contract(fixture: &Fixture) -> anyhow::Result<()> {
-    let created = fixture
+    let KnowledgeWriteOutcome::Direct(created) = fixture
         .state
         .run_write(async |write| {
             create_knowledge_entry(
@@ -2107,7 +2115,10 @@ async fn proposal_contract(fixture: &Fixture) -> anyhow::Result<()> {
             )
             .await
         })
-        .await?;
+        .await?
+    else {
+        anyhow::bail!("expected direct knowledge entry");
+    };
     let versioned = |version| {
         VersionedKnowledgeTarget::new(
             KnowledgeTarget::new(None, Some(created.entry.key.clone()))?,
@@ -2389,12 +2400,15 @@ async fn decline_records_structured_reason_without_private_words() {
 
 async fn decline_reason_facts(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
-    let duplicate = fixture
+    let KnowledgeWriteOutcome::Direct(duplicate) = fixture
         .state
         .run_write(async |write| {
             create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Existing")?).await
         })
-        .await?;
+        .await?
+    else {
+        anyhow::bail!("expected direct knowledge entry");
+    };
     for (index, reason) in [
         None,
         Some(DeclineReason::Duplicate),
@@ -2502,4 +2516,325 @@ async fn assert_decline_event(
     assert!(event.metadata.get("decision").is_some());
     assert!(!serde_json::to_string(&event.metadata)?.contains("Private explanation"));
     Ok(())
+}
+
+#[tokio::test]
+async fn contributor_knowledge_writes_open_proposals_and_owner_writes_stay_direct() {
+    with_postgres(async |fixture| contributor_vs_owner_knowledge(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| contributor_vs_owner_knowledge(fixture).await.unwrap()).await;
+}
+
+async fn contributor_vs_owner_knowledge(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let (restored, deleted) = seed_owner_direct_knowledge(fixture).await?;
+    let uuid_path = "550e8400-e29b-41d4-a716-446655440000";
+    direct_entry(
+        fixture
+            .state
+            .run_write(async |write| {
+                create_knowledge_entry(write, &fixture.person, SPACE, new_entry(uuid_path)?).await
+            })
+            .await?,
+    )?;
+    let mut submitted = submit_contributor_knowledge(fixture, &bob, &restored, &deleted).await?;
+    submitted.extend(submit_contributor_uuid_path_actions(&fixture.state, &bob, uuid_path).await?);
+    for (request, expected_action) in submitted {
+        assert_eq!(
+            request.person_request.details.waits_on.as_ref().unwrap().id,
+            fixture.person.person_id
+        );
+        let proposal = &request.person_request.details.proposals[0];
+        assert!(proposal.rationale.is_none());
+        assert_eq!(proposal.action, expected_action);
+        assert_request_event_kinds(
+            fixture,
+            &request.person_request.details.id,
+            &["request.created"],
+            (&bob, &fixture.person.person_id, false),
+        )
+        .await?;
+    }
+    let current = read_knowledge_entry(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        KnowledgeTarget::new(None, Some(restored.key.clone()))?,
+    )
+    .await?;
+    assert_eq!(
+        serde_json::to_value(current)?,
+        serde_json::to_value(&restored)?
+    );
+    let current_deleted = read_knowledge_entry(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        KnowledgeTarget::new(None, Some(deleted.key.clone()))?,
+    )
+    .await?;
+    assert_eq!(current_deleted.version, Some(2));
+    Ok(())
+}
+
+async fn seed_owner_direct_knowledge(
+    fixture: &Fixture,
+) -> anyhow::Result<(lorebay_core::KnowledgeEntry, lorebay_core::KnowledgeEntry)> {
+    let created = direct_entry(
+        fixture
+            .state
+            .run_write(async |write| {
+                create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Guide")?).await
+            })
+            .await?,
+    )?;
+    let edited = direct_entry(
+        fixture
+            .state
+            .run_write(async |write| {
+                let changes = KnowledgeChanges::new(
+                    None,
+                    DisplayNameChange::Keep,
+                    Some("Edited summary".into()),
+                    Some("Edited content".into()),
+                )?;
+                change_knowledge_entry(
+                    write,
+                    &fixture.person,
+                    SPACE,
+                    versioned_target(&created.entry.key, 1)?,
+                    changes,
+                )
+                .await
+            })
+            .await?,
+    )?;
+    let restored = seed_move_and_rollback(fixture, &edited.entry.key).await?;
+    let deleted = seed_deleted_entry(fixture).await?;
+    Ok((restored, deleted))
+}
+
+async fn seed_move_and_rollback(
+    fixture: &Fixture,
+    key: &str,
+) -> anyhow::Result<lorebay_core::KnowledgeEntry> {
+    let moved = direct_entry(
+        fixture
+            .state
+            .run_write(async |write| {
+                move_knowledge_entry(
+                    write,
+                    &fixture.person,
+                    SPACE,
+                    versioned_target(key, 2)?,
+                    "Guides/Guide".into(),
+                )
+                .await
+            })
+            .await?,
+    )?;
+    direct_entry(
+        fixture
+            .state
+            .run_write(async |write| {
+                roll_back_knowledge_entry(
+                    write,
+                    &fixture.person,
+                    SPACE,
+                    versioned_target(&moved.key, 3)?,
+                    1,
+                )
+                .await
+            })
+            .await?,
+    )
+}
+
+async fn seed_deleted_entry(fixture: &Fixture) -> anyhow::Result<lorebay_core::KnowledgeEntry> {
+    let retire = direct_entry(
+        fixture
+            .state
+            .run_write(async |write| {
+                create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Retire")?).await
+            })
+            .await?,
+    )?;
+    let deleted = direct_entry(
+        fixture
+            .state
+            .run_write(async |write| {
+                delete_knowledge_entry(
+                    write,
+                    &fixture.person,
+                    SPACE,
+                    versioned_target(&retire.entry.key, 1)?,
+                )
+                .await
+            })
+            .await?,
+    )?;
+    assert_eq!(deleted.version, Some(2));
+    Ok(deleted)
+}
+
+async fn submit_contributor_knowledge(
+    fixture: &Fixture,
+    bob: &Caller,
+    restored: &lorebay_core::KnowledgeEntry,
+    deleted: &lorebay_core::KnowledgeEntry,
+) -> anyhow::Result<Vec<(SubmittedPersonRequest, PersonRequestAction)>> {
+    let state = &fixture.state;
+    let create = state
+        .run_write(async |write| {
+            create_knowledge_entry(write, bob, SPACE, new_entry("Contributor note")?).await
+        })
+        .await?;
+    let edit = state
+        .run_write(async |write| {
+            let changes = KnowledgeChanges::new(
+                None,
+                DisplayNameChange::Keep,
+                Some("Proposed summary".into()),
+                None,
+            )?;
+            change_knowledge_entry(
+                write,
+                bob,
+                SPACE,
+                versioned_target(&restored.key, 4)?,
+                changes,
+            )
+            .await
+        })
+        .await?;
+    let mut items = vec![
+        (proposed_outcome(create)?, PersonRequestAction::Create),
+        (proposed_outcome(edit)?, PersonRequestAction::Change),
+    ];
+    items.extend(submit_contributor_entry_actions(state, bob, restored, deleted).await?);
+    Ok(items)
+}
+
+async fn submit_contributor_entry_actions(
+    state: &lorebay_core::LibraryState,
+    bob: &Caller,
+    restored: &lorebay_core::KnowledgeEntry,
+    deleted: &lorebay_core::KnowledgeEntry,
+) -> anyhow::Result<Vec<(SubmittedPersonRequest, PersonRequestAction)>> {
+    let moved = state
+        .run_write(async |write| {
+            move_knowledge_entry(
+                write,
+                bob,
+                SPACE,
+                versioned_target(&restored.key, 4)?,
+                "Moved/Guide".into(),
+            )
+            .await
+        })
+        .await?;
+    let live_rollback = state
+        .run_write(async |write| {
+            roll_back_knowledge_entry(write, bob, SPACE, versioned_target(&restored.key, 4)?, 2)
+                .await
+        })
+        .await?;
+    let deleted_entry = state
+        .run_write(async |write| {
+            delete_knowledge_entry(write, bob, SPACE, versioned_target(&restored.key, 4)?).await
+        })
+        .await?;
+    let deleted_rollback = state
+        .run_write(async |write| {
+            roll_back_knowledge_entry(write, bob, SPACE, versioned_target(&deleted.key, 2)?, 1)
+                .await
+        })
+        .await?;
+    Ok(vec![
+        (proposed_outcome(moved)?, PersonRequestAction::Change),
+        (
+            proposed_outcome(live_rollback)?,
+            PersonRequestAction::Change,
+        ),
+        (
+            proposed_outcome(deleted_entry)?,
+            PersonRequestAction::Delete,
+        ),
+        (
+            proposed_outcome(deleted_rollback)?,
+            PersonRequestAction::Change,
+        ),
+    ])
+}
+
+async fn submit_contributor_uuid_path_actions(
+    state: &lorebay_core::LibraryState,
+    bob: &Caller,
+    uuid_path: &str,
+) -> anyhow::Result<Vec<(SubmittedPersonRequest, PersonRequestAction)>> {
+    let reference_target =
+        || VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(uuid_path.to_owned())?, 1);
+    let edit = state
+        .run_write(async |write| {
+            let changes = KnowledgeChanges::new(
+                None,
+                DisplayNameChange::Keep,
+                Some("UUID path summary".into()),
+                None,
+            )?;
+            change_knowledge_entry(write, bob, SPACE, reference_target()?, changes).await
+        })
+        .await?;
+    let moved = state
+        .run_write(async |write| {
+            move_knowledge_entry(
+                write,
+                bob,
+                SPACE,
+                reference_target()?,
+                "Moved/UuidPath".into(),
+            )
+            .await
+        })
+        .await?;
+    let rollback = state
+        .run_write(async |write| {
+            roll_back_knowledge_entry(write, bob, SPACE, reference_target()?, 1).await
+        })
+        .await?;
+    let deleted = state
+        .run_write(async |write| {
+            delete_knowledge_entry(write, bob, SPACE, reference_target()?).await
+        })
+        .await?;
+    Ok(vec![
+        (proposed_outcome(edit)?, PersonRequestAction::Change),
+        (proposed_outcome(moved)?, PersonRequestAction::Change),
+        (proposed_outcome(rollback)?, PersonRequestAction::Change),
+        (proposed_outcome(deleted)?, PersonRequestAction::Delete),
+    ])
+}
+
+fn versioned_target(key: &str, version: i64) -> anyhow::Result<VersionedKnowledgeTarget> {
+    Ok(VersionedKnowledgeTarget::new(
+        KnowledgeTarget::new(None, Some(key.to_owned()))?,
+        version,
+    )?)
+}
+
+fn direct_entry<T>(outcome: KnowledgeWriteOutcome<T>) -> anyhow::Result<T> {
+    let KnowledgeWriteOutcome::Direct(value) = outcome else {
+        anyhow::bail!("expected owner write to apply directly");
+    };
+    Ok(value)
+}
+
+fn proposed_outcome<T>(
+    outcome: KnowledgeWriteOutcome<T>,
+) -> anyhow::Result<SubmittedPersonRequest> {
+    let KnowledgeWriteOutcome::Proposed(submitted) = outcome else {
+        anyhow::bail!("expected contributor write to open a proposal");
+    };
+    Ok(*submitted)
 }

@@ -489,6 +489,20 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking (Web API, OpenAPI):** A Contributor's direct Knowledge writes
+  (`POST .../knowledge`, `PATCH .../knowledge/{entry}`,
+  `DELETE .../knowledge/{entry}`, `POST .../knowledge/{entry}/restore`,
+  `POST .../knowledge/{entry}/move`, and CLI `lorebay knowledge write`, `edit`,
+  `remove`, `restore`, `move`) now open a Knowledge proposal and answer
+  `201 Created` with the proposal and its request (matching
+  `propose_knowledge`), instead of `403 access.role_not_allowed`.
+  `POST .../knowledge` `201` now documents a `oneOf` body
+  (`KnowledgeWriteResponse` or `SubmittedBatchResponse`), and `PATCH`,
+  `DELETE`, `restore`, and `move` add a `201 Created` `SubmittedBatchResponse`.
+  A rollback proposes the entry as the named historical content version read
+  (including for removed entries). Owner and Admin writes remain direct,
+  Viewers remain refused with `403 access.role_not_allowed`, and agents remain
+  refused with `403 caller.person_only`.
 - **Breaking:** Knowledge proposal decisions bind the content `hash` instead of
   `revision`; `knowledge approve` and `knowledge decline` require `--hash`.
   A changed hash answers `knowledge.proposal_changed` with the current proposal;
@@ -1227,6 +1241,11 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking (Library):** `lorebay-core`: `create_knowledge_entry`,
+  `change_knowledge_entry`, `delete_knowledge_entry`,
+  `roll_back_knowledge_entry`, and `move_knowledge_entry` now return
+  `KnowledgeWriteOutcome<T>` (`Direct` for Owners/Admins,
+  `Proposed(Box<SubmittedPersonRequest>)` for Contributors).
 - **Breaking:** Core proposal reads include the RFC 8785 SHA-256 hash of path,
   name, summary and body, structured decline reasons and proposal/hash bounds.
   Approval and rejection inputs bind that hash. Core and MCP proposal refusal

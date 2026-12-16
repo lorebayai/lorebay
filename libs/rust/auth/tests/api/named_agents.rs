@@ -1582,10 +1582,13 @@ async fn assert_retained_history(
 ) -> Result<()> {
     let owner = token_caller(auth, person, "org-a").await?;
     let input = NewKnowledgeEntry::new("Live".into(), None, "Summary".into(), "Body".into())?;
-    let entry = auth
+    let lorebay_core::KnowledgeWriteOutcome::Direct(entry) = auth
         .library
         .run_write(async |write| create_knowledge_entry(write, &owner, space, input).await)
-        .await?;
+        .await?
+    else {
+        anyhow::bail!("expected direct knowledge entry");
+    };
     let options = PageOptions::new(None, None)?;
     let read = async |caller: &Caller, reference: &str| {
         let target = KnowledgeTarget::from_reference(reference.into())?;
@@ -7216,10 +7219,13 @@ async fn seed_entry(
     (path, summary, content): (&str, &str, &str),
 ) -> Result<lorebay_core::KnowledgeEntry> {
     let input = NewKnowledgeEntry::new(path.into(), None, summary.into(), content.into())?;
-    Ok(library
+    let lorebay_core::KnowledgeWriteOutcome::Direct(written) = library
         .run_write(async |write| create_knowledge_entry(write, owner, space, input).await)
         .await?
-        .entry)
+    else {
+        anyhow::bail!("expected direct knowledge entry");
+    };
+    Ok(written.entry)
 }
 
 async fn seed_rule(

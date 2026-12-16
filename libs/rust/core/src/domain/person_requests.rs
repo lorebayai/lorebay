@@ -355,8 +355,32 @@ pub async fn submit_person_requests(
         return Err(PersonRequestError::EmptyBatch);
     }
     let (space, task) = submission_space(write, caller, source).await?;
-    let task_id = task.as_ref().map(|task| task.id);
-    let batches = prepare_batches(write, caller, &space, task_id, contents).await?;
+    submit_batches(write, caller, operation, (&space, task.as_ref()), contents).await
+}
+
+pub(super) async fn submit_in_space(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    space: &str,
+    content: PersonRequestContent,
+) -> Result<SubmittedPersonRequest, KnowledgeError> {
+    submit_batches(write, caller, operation, (space, None), vec![content])
+        .await
+        .map_err(knowledge_error)?
+        .pop()
+        .ok_or_else(|| anyhow::anyhow!("Submitted proposal missing").into())
+}
+
+async fn submit_batches(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    (space, task): (&str, Option<&space_task::Model>),
+    contents: Vec<PersonRequestContent>,
+) -> Result<Vec<SubmittedPersonRequest>, PersonRequestError> {
+    let task_id = task.map(|task| task.id);
+    let batches = prepare_batches(write, caller, space, task_id, contents).await?;
     persist_batches(write.transaction(), &batches).await?;
     let mut rows = Vec::new();
     let mut selected = Vec::new();
@@ -372,15 +396,19 @@ pub async fn submit_person_requests(
         let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
         if batch.opened {
             let metadata = request_event_metadata(&parent, REQUEST_CREATED, false);
-            write.record_metadata(operation, &caller.tenant_id, refs, metadata);
+            write.record_kind_metadata(
+                operation,
+                REQUEST_CREATED,
+                &caller.tenant_id,
+                (refs, metadata),
+            );
         } else {
             write.record_kind(operation, KNOWLEDGE_PROPOSED, &caller.tenant_id, refs);
         }
         rows.push(parent);
         selected.push(ids);
     }
-    let mut results =
-        project_submissions(write.handle(), caller, &rows, selected, task.as_ref()).await?;
+    let mut results = project_submissions(write.handle(), caller, &rows, selected, task).await?;
     for ((result, row), removed) in results.iter_mut().zip(&rows).zip(removals) {
         result.say =
             super::request_ask::waiting_words(write, caller, row, crate::RequestWordClass::Look)
@@ -388,6 +416,19 @@ pub async fn submit_person_requests(
         result.removed = removed;
     }
     Ok(results)
+}
+
+fn knowledge_error(error: PersonRequestError) -> KnowledgeError {
+    match error {
+        PersonRequestError::Access(error) => KnowledgeError::Access(error),
+        PersonRequestError::Caller(error) => KnowledgeError::Caller(error),
+        PersonRequestError::Database(error) => KnowledgeError::Database(error),
+        PersonRequestError::Input(error) => KnowledgeError::Input(error),
+        PersonRequestError::Knowledge(error) => error,
+        PersonRequestError::NameTaken => KnowledgeError::NameTaken { deleted: false },
+        PersonRequestError::NotFound => KnowledgeError::NotFound,
+        other => KnowledgeError::Internal(other.into()),
+    }
 }
 
 fn clean_proposal(

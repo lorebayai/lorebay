@@ -122,9 +122,8 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
 
   await test.step("a contributor proposes Knowledge", async () => {
     await setRole("contributor");
-    // TODO(#660): Use a direct Knowledge write when it opens a proposal for a Contributor.
     const request = cliRecord<RequestRecord>(
-      await propose("access-request.md"),
+      await createEntry("access-request.md"),
     );
     expect(request.proposals).toHaveLength(1);
   });

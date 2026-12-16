@@ -1,5 +1,6 @@
 use crate::helpers::done_body;
 use std::fs;
+use std::process::Output;
 
 use serde_json::{Value, json};
 
@@ -363,7 +364,7 @@ async fn knowledge_remove_cancels_without_yes() {
 }
 
 #[tokio::test]
-async fn knowledge_write_fails_with_server_error_when_caller_is_contributor() {
+async fn contributor_knowledge_writes_open_proposals_and_viewer_is_refused() {
     let (server, space) = knowledge_context().await;
     let entry = create_entry(&server, &space, "guide.md", "Summary", "Content").await;
     server.login_as(SECOND_USERNAME).await;
@@ -380,49 +381,144 @@ async fn knowledge_write_fails_with_server_error_when_caller_is_contributor() {
             ])
             .await,
     );
-    for mode in ["human", "json"] {
-        for mut args in [
-            vec![
+    let key = knowledge_key(1);
+    let mut edit_json_key = None;
+    for (index, mode) in ["human", "json"].into_iter().enumerate() {
+        if let Some(found) =
+            run_contributor_knowledge_commands(&server, &space, &key, index, mode).await
+        {
+            edit_json_key = Some(found);
+        }
+    }
+    assert_eq!(show_entry(&server, &space, &key).await, entry);
+    assert_single_knowledge_entry(&server, &space).await;
+    assert_viewer_reads_knowledge(&server, &space, &entry).await;
+
+    let blocked = server
+        .run_as(
+            SECOND_USERNAME,
+            &[
                 "knowledge",
                 "write",
-                "new.md",
+                "viewer-blocked.md",
                 "--space",
                 &space,
                 "--summary",
-                "New",
+                "Blocked",
                 "--content",
-                "New",
+                "Blocked",
+                "--json",
             ],
-            vec![
-                "knowledge",
-                "edit",
-                &knowledge_key(1),
-                "--space",
-                &space,
-                "--content",
-                "Forbidden",
-                "--version",
-                "1",
-            ],
-            vec![
-                "knowledge",
-                "remove",
-                &knowledge_key(1),
-                "--space",
-                &space,
-                "--yes",
-                "--version",
-                "1",
-            ],
-        ] {
-            args.extend(output_args(mode, &[]));
-            let output = server.run_as(SECOND_USERNAME, &args).await;
-            assert_knowledge_error(&output, mode, "access.role_not_allowed");
+        )
+        .await;
+    assert_knowledge_error(&blocked, "json", "access.role_not_allowed");
+
+    let approve = server
+        .run(&[
+            "request",
+            "approve",
+            edit_json_key.as_deref().unwrap(),
+            "--space",
+            &space,
+        ])
+        .await;
+    assert_success(&approve);
+    let updated = show_entry(&server, &space, &key).await;
+    assert_eq!(updated["version"], 2);
+    assert_eq!(updated["content"], "password=[secret removed by Lorebay]");
+}
+
+async fn run_contributor_knowledge_commands(
+    server: &Server,
+    space: &str,
+    key: &str,
+    index: usize,
+    mode: &str,
+) -> Option<String> {
+    let write_path = format!("new-{mode}.md");
+    let move_path = format!("moved-{mode}.md");
+    let mut edit_json_key = None;
+    for (step, (base_args, action, has_secret)) in
+        contributor_knowledge_commands(space, key, &write_path, &move_path)
+            .into_iter()
+            .enumerate()
+    {
+        let args = output_args(mode, &base_args);
+        let output = server.run_as(SECOND_USERNAME, &args).await;
+        let expected_key = format!("R-{}", index * 5 + step + 1);
+        assert_contributor_cli_proposal(&output, mode, &expected_key, action, has_secret);
+        if mode == "json" && has_secret {
+            edit_json_key = Some(expected_key);
         }
     }
-    assert_eq!(show_entry(&server, &space, &knowledge_key(1)).await, entry);
-    assert_single_knowledge_entry(&server, &space).await;
-    assert_viewer_reads_knowledge(&server, &space, &entry).await;
+    edit_json_key
+}
+
+fn contributor_knowledge_commands<'a>(
+    space: &'a str,
+    key: &'a str,
+    write_path: &'a str,
+    move_path: &'a str,
+) -> [(Vec<&'a str>, &'a str, bool); 5] {
+    let mut write_args = vec!["knowledge", "write", write_path, "--space", space];
+    write_args.extend(["--summary", "New", "--content", "New"]);
+    let mut edit_args = vec!["knowledge", "edit", key, "--space", space];
+    edit_args.extend(["--content", "password=secret12", "--version", "1"]);
+    let mut move_args = vec!["knowledge", "move", key, "--space", space];
+    move_args.extend(["--to", move_path]);
+    let mut restore_args = vec!["knowledge", "restore", key, "--space", space];
+    restore_args.extend(["--version", "1"]);
+    let mut remove_args = vec!["knowledge", "remove", key, "--space", space];
+    remove_args.extend(["--yes", "--version", "1"]);
+    [
+        (write_args, "create", false),
+        (edit_args, "change", true),
+        (move_args, "change", false),
+        (restore_args, "change", false),
+        (remove_args, "delete", false),
+    ]
+}
+
+fn assert_contributor_cli_proposal(
+    output: &Output,
+    mode: &str,
+    expected_key: &str,
+    action: &str,
+    has_secret: bool,
+) {
+    assert_success(output);
+    if mode == "json" {
+        assert!(output.stderr.is_empty());
+        let body = done_body(output);
+        assert_eq!(body["requests"].as_array().map(Vec::len), Some(1));
+        let request = &body["requests"][0];
+        assert_eq!(request["key"], expected_key);
+        assert_eq!(request["status"], "pending");
+        assert_eq!(request["proposals"][0]["action"], action);
+        assert!(request["proposals"][0]["rationale"].is_null());
+        if has_secret {
+            assert_eq!(
+                request["removed"],
+                json!([format!(
+                    "1 secret removed from {expected_key}'s proposal; rotate it."
+                )])
+            );
+        }
+        return;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains(&format!("Key: {expected_key}\n")));
+    assert!(stdout.contains("Status: pending\n"));
+    assert!(stdout.contains("Proposal: "));
+    assert!(stdout.contains("Hash: "));
+    if has_secret {
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            format!("1 secret removed from {expected_key}'s proposal; rotate it.\n")
+        );
+    } else {
+        assert!(output.stderr.is_empty());
+    }
 }
 
 #[tokio::test]
@@ -734,7 +830,7 @@ async fn knowledge_restore_restores_prior_content() {
 }
 
 #[tokio::test]
-async fn knowledge_restore_fails_with_server_error_when_caller_is_contributor() {
+async fn knowledge_restore_fails_with_server_error_when_caller_is_viewer() {
     let (mut server, space) = knowledge_context().await;
     let original = create_entry(&server, &space, "guide.md", "Summary", "Keep content").await;
     server.login_as(SECOND_USERNAME).await;
@@ -747,7 +843,7 @@ async fn knowledge_restore_fails_with_server_error_when_caller_is_contributor() 
                 "--space",
                 &space,
                 "--role",
-                "contributor",
+                "viewer",
             ])
             .await,
     );

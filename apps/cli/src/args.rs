@@ -280,7 +280,7 @@ pub(crate) enum KnowledgeCommand {
         #[arg(long, help = "New entry path")]
         to: String,
     },
-    /// Remove an entry directly.
+    /// Remove an entry directly or open a removal proposal as a Contributor.
     Remove {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,
@@ -331,7 +331,7 @@ pub(crate) enum KnowledgeCommand {
         #[arg(long, allow_negative_numbers = true, help = "Version number to show")]
         version: Option<i64>,
     },
-    /// Write a knowledge entry directly.
+    /// Write a knowledge entry directly or open a creation proposal as a Contributor.
     #[command(group(ArgGroup::new("source").required(true)
         .args(["content", "content_file"])))]
     Write {
