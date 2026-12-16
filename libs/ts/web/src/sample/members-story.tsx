@@ -46,6 +46,7 @@ import {
 } from "../host";
 import { AddressStateView } from "../shell/not-found/address-state-view";
 import { SettingsFrame } from "../shell/settings-frame";
+import type { NavEntry } from "../slots";
 import { MembersView as OrgRosterView } from "../views/people/members/members-view";
 import {
   PersonRecordView,
@@ -1768,6 +1769,8 @@ export function OrgMembersStory({
   state,
   phone = false,
   actorId,
+  organization,
+  settingsNavItems,
   addressedUsername,
   receipt,
   membersHeader,
@@ -1777,6 +1780,8 @@ export function OrgMembersStory({
   state: string;
   phone?: boolean;
   actorId?: string;
+  organization?: { name: string; initial: string };
+  settingsNavItems?: readonly NavEntry[];
   addressedUsername?: string;
   receipt?: string;
   membersHeader?: ReactNode;
@@ -1789,7 +1794,7 @@ export function OrgMembersStory({
   const namespace = {
     id: world.org.slug,
     slug: world.org.slug,
-    name: world.org.name,
+    name: organization?.name ?? world.org.name,
   };
   const pageSize = state.startsWith("page-") ? 2 : 12;
   const [demoState, setDemoState] = useState(state);
@@ -2143,6 +2148,16 @@ export function OrgMembersStory({
   return (
     <SettingsFrame
       {...mountedFrame}
+      namespace={
+        organization
+          ? {
+              ...mountedFrame.namespace,
+              name: organization.name,
+              initial: organization.initial,
+            }
+          : mountedFrame.namespace
+      }
+      settingsNavItems={settingsNavItems ?? mountedFrame.settingsNavItems}
       viewer={person(viewerId) ?? mountedFrame.viewer}
       settingsNamespace={
         scope

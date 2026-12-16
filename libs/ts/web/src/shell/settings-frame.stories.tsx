@@ -9,7 +9,9 @@ import { SettingsSectionExample } from "../sample/settings-sections";
 import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ProfileStory } from "../sample/me-page";
+import { OrgMembersStory } from "../sample/members-story";
 import { settingsStoryFrame } from "../sample/settings";
+import type { NavEntry } from "../slots";
 import { SettingsFrame } from "./settings-frame";
 import styles from "./settings-frame.module.css";
 
@@ -42,23 +44,18 @@ export const MeOnAPhone: Story = {
 };
 
 const phone = { viewport: { value: "phone", isRotated: false } };
-const manyEntries = [
-  "Working hours",
-  "Calendars",
-  "Holidays",
-  "Language and region",
-  "Templates",
-  "Saved views",
-  "Shared links",
-  "Imports",
-  "Exports",
-  "Reports",
-  "Email digests",
-  "Archive",
-  "Connected apps",
-  "Retention for files people upload to shared spaces",
-  "Workingdaysandholidaysforeveryteam",
-];
+const manyEntries = Array.from(
+  { length: 16 },
+  (_, index) => `‹settingsNavItems› ${String(index + 1)}`,
+);
+
+function navEntries(labels: readonly string[]): readonly NavEntry[] {
+  return labels.map((label) => ({
+    id: label,
+    label,
+    href: `#${encodeURIComponent(label)}`,
+  }));
+}
 
 function SectionsStory({
   kind,
@@ -111,11 +108,7 @@ function SectionsStory({
               ]),
             }
       }
-      settingsNavItems={entries.map((label) => ({
-        id: label,
-        label,
-        href: `#${encodeURIComponent(label)}`,
-      }))}
+      settingsNavItems={navEntries(entries)}
       released={
         empty
           ? new Set(["web", "web_api", "namespace_settings"])
@@ -178,18 +171,14 @@ function SectionsStory({
   );
 }
 
-const longOrg = {
-  kind: "org",
-  identity: world.worstCase.org,
-  entries: [
-    "Calendars everyone in this organization can see and subscribe to",
-    "Sharedcalendarsforeveryteamineveryregion",
-  ],
-} as const;
+const longOrgEntries = navEntries([
+  "‹settingsNavItems› with a longer name",
+  "‹settingsNavItemsAsOneUnbrokenWord›",
+]);
 const personalNamespace = {
   kind: "personal",
   identity: { name: world.me.personal, initial: world.me.initial },
-  entries: manyEntries,
+  entries: ["Calendars", ...manyEntries.slice(0, 15)],
 } as const;
 const hostSection = {
   kind: "person",
@@ -204,11 +193,26 @@ const namespaceSection = {
 
 export const LongNames: Story = {
   name: "Long names",
-  render: () => <SectionsStory {...longOrg} />,
+  render: () => (
+    <OrgMembersStory
+      state="default"
+      actorId="jordan"
+      organization={world.worstCase.org}
+      settingsNavItems={longOrgEntries}
+    />
+  ),
 };
 export const LongNamesPhone: Story = {
   name: "Long names on a phone",
-  render: () => <SectionsStory {...longOrg} index />,
+  render: () => (
+    <OrgMembersStory
+      state="settings-index"
+      phone
+      actorId="jordan"
+      organization={world.worstCase.org}
+      settingsNavItems={longOrgEntries}
+    />
+  ),
   globals: phone,
 };
 export const ManyEntries: Story = {
@@ -222,13 +226,10 @@ export const ManyEntriesPhone: Story = {
 };
 export const LongPersonName: Story = {
   name: "A long person's name and many entries",
-  render: () => (
-    <SectionsStory
-      kind="person"
-      identity={world.worstCase.long}
-      entries={manyEntries}
-    />
-  ),
+  args: {
+    initial: "worst-case",
+    settingsNavItems: navEntries(manyEntries),
+  },
 };
 export const HostSection: Story = {
   render: () => <SectionsStory {...hostSection} />,
