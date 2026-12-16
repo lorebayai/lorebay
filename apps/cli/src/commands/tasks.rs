@@ -361,10 +361,15 @@ fn push_result_fields(body: &Value, fields: &mut Vec<Field>) {
             .unwrap_or_default()
             .replace('\n', "\n  "),
     ));
-    fields.push(Field::SingleLine(
-        "Result version",
-        task_field(body, "result_version"),
-    ));
+    if body["result_version"]
+        .as_i64()
+        .is_some_and(|version| version > 0)
+    {
+        fields.push(Field::SingleLine(
+            "Result version",
+            task_field(body, "result_version"),
+        ));
+    }
 }
 
 fn task_files(files: &Value) -> String {
