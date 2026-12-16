@@ -15,11 +15,6 @@ async fn change_task_keeps_draft_results_until_finish() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Versioned work").await;
     let path = format!("{}/{}", tasks_path(), task_key(1));
-    let finish_path = format!(
-        "{}/{}/finish",
-        tasks_path(),
-        task["task_id"].as_str().unwrap()
-    );
     assert_unwritten(&server, &person, &path).await;
     let first = replace(
         &server,
@@ -53,25 +48,7 @@ async fn change_task_keeps_draft_results_until_finish() {
         list_page(&server, &person, &path, &[("include_results", "true")]).await["results"]["items"],
         json!([])
     );
-    for (method, target, body) in [
-        (
-            Method::PATCH,
-            format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
-            json!({"result":{"headline":"Rejected"},"result_version":1}),
-        ),
-        (
-            Method::POST,
-            finish_path.clone(),
-            json!({"state":"done","result_version":1}),
-        ),
-    ] {
-        assert_problem(
-            request(&server, &agent, method, &target, body).await,
-            StatusCode::BAD_REQUEST,
-            "validation.malformed",
-        )
-        .await;
-    }
+    assert_result_version_malformed(&server, &agent, &task).await;
     let finished = finish_done(&server, &agent, &task, json!({"state":"done"})).await;
     assert_eq!(finished["result_version"], 1);
     assert_eq!(finished["result"], third["result"]);
@@ -195,6 +172,34 @@ fn assert_result_history(history: &Value, finished: &Value) {
         ])
     );
     assert_eq!(history["results"]["next_cursor"], Value::Null);
+}
+
+async fn assert_result_version_malformed(server: &Server, agent: &Value, task: &Value) {
+    let task_path = format!(
+        "{}/{}",
+        tasks_path(),
+        task["task_id"].as_str().unwrap_or_default()
+    );
+    let finish_path = format!("{task_path}/finish");
+    for (method, target, body) in [
+        (
+            Method::PATCH,
+            task_path.as_str(),
+            json!({"result":{"headline":"Rejected"},"result_version":1}),
+        ),
+        (
+            Method::POST,
+            finish_path.as_str(),
+            json!({"state":"done","result_version":1}),
+        ),
+    ] {
+        assert_problem(
+            request(server, agent, method, target, body).await,
+            StatusCode::BAD_REQUEST,
+            "validation.malformed",
+        )
+        .await;
+    }
 }
 
 async fn finish_done(server: &Server, agent: &Value, task: &Value, body: Value) -> Value {
