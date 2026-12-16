@@ -1175,6 +1175,7 @@ async fn assert_leaving_person_record(state: &LibraryState, records: &super::hel
         .await
         .unwrap();
     let second_caller = Caller {
+        sign_in_device: None,
         account_id: None,
         person_id: second_id.clone(),
         agent: None,

@@ -14,30 +14,95 @@ use lorebay_core::{
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
+use serde_json::Value;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::helpers::{
     Fixture, Gates, Pause, Records, SPACE, TIMEOUT, admit_agent, next_pid, page, target, title,
 };
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one scoped preview, work withdrawal and repeated removal scenario"
-)]
 pub(super) async fn check(fixture: &Fixture) -> Result<()> {
-    let state = &fixture.state;
-    let agent = fixture.agent.agent()?;
+    let (other, peer) = removal_preview_and_repeat(fixture).await?;
+    assert_departure_once(fixture, &other).await?;
+    assert_concurrent_last_two_space_removal(fixture).await?;
+    if fixture.database.get_database_backend() == DbBackend::Postgres {
+        assert_reclaimed_slug_removal_race(fixture).await?;
+    }
+    assert_first_join_removal_race(fixture).await?;
+    assert_sponsor_departure_words(fixture).await?;
+    fixture.join_agent(&peer, SPACE).await;
+    let demotion = pending_join_before_demotion(fixture, &peer).await?;
+    cancel_pending_join(fixture, &demotion.joiner).await?;
+    removed_join_requests_refuse_access(fixture).await?;
+    pending_join_survives_demotion(fixture, &demotion).await?;
+    Ok(())
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct RemovalWork {
+    tasks: [CreatedTask; 2],
+    requests: [String; 2],
+    planned: CreatedTask,
+    peer: Caller,
+    unrelated: CreatedTask,
+    other: String,
+    other_work: CreatedTask,
+    before: [Value; 3],
+}
+
+async fn removal_preview_and_repeat(fixture: &Fixture) -> Result<(String, Caller)> {
+    let work = removal_work(fixture).await?;
+    preview_removal(fixture, &work).await?;
+    remove_control_work(fixture, &work).await?;
+    assert_control_isolation_and_repeat(fixture, &work).await?;
+    Ok((work.other, work.peer))
+}
+
+async fn removal_work(fixture: &Fixture) -> Result<RemovalWork> {
     let working = fixture.task("Work to cancel").await;
     let waiting = fixture.task("Waiting for a decision").await;
-    let request = state
+    let requests = removal_requests(fixture, &waiting).await?;
+    let planned = held_plan(fixture, &working).await?;
+    let peer = fixture.agent_named(&fixture.person, "Other agent").await;
+    let unrelated = new_work(fixture, &peer, SPACE, "Other agent work").await?;
+    let other = create_space_as_owner(
+        &fixture.state,
+        &fixture.person,
+        NewSpace::new("Other control space".into(), None)?,
+    )
+    .await?;
+    fixture.join_agent(&fixture.agent, &other.slug).await;
+    let other_work = new_work(fixture, &fixture.agent, &other.slug, "Other space work").await?;
+    let before = [
+        serde_json::to_value(fixture.read(&working).await.task)?,
+        serde_json::to_value(fixture.read(&unrelated).await.task)?,
+        serde_json::to_value(fixture.read_in_space(&other.slug, &other_work).await.task)?,
+    ];
+    Ok(RemovalWork::builder()
+        .tasks([working, waiting])
+        .requests(requests)
+        .planned(planned)
+        .peer(peer)
+        .unrelated(unrelated)
+        .other(other.slug)
+        .other_work(other_work)
+        .before(before)
+        .build())
+}
+
+async fn removal_requests(fixture: &Fixture, waiting: &CreatedTask) -> Result<[String; 2]> {
+    let request = fixture
+        .state
         .run_write(async |write| {
             submit_person_request(
                 write,
                 &fixture.agent,
-                PersonRequestSource::WaitingTask(target(&waiting)),
+                PersonRequestSource::WaitingTask(target(waiting)),
                 PersonRequestContent::Create(NewKnowledgeEntry::new(
                     "pending-guide".into(),
                     None,
@@ -48,7 +113,8 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
             .await
         })
         .await?;
-    let taskless = state
+    let taskless = fixture
+        .state
         .run_write(async |write| {
             submit_person_request(
                 write,
@@ -64,22 +130,21 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
             .await
         })
         .await?;
-    let planned = held_plan(fixture, &working).await?;
-    let peer = fixture.agent_named(&fixture.person, "Other agent").await;
-    let unrelated = new_work(fixture, &peer, SPACE, "Other agent work").await?;
-    let other = create_space_as_owner(
-        state,
+    Ok([
+        request.person_request.details.id,
+        taskless.person_request.details.id,
+    ])
+}
+
+async fn preview_removal(fixture: &Fixture, work: &RemovalWork) -> Result<()> {
+    let preview = remove_agent(
+        &fixture.state,
         &fixture.person,
-        NewSpace::new("Other control space".into(), None)?,
+        SPACE,
+        fixture.agent.agent()?,
+        false,
     )
     .await?;
-    fixture.join_agent(&fixture.agent, &other.slug).await;
-    let other_work = new_work(fixture, &fixture.agent, &other.slug, "Other space work").await?;
-    let before = serde_json::to_value(fixture.read(&working).await.task)?;
-    let peer_before = serde_json::to_value(fixture.read(&unrelated).await.task)?;
-    let other_before =
-        serde_json::to_value(fixture.read_in_space(&other.slug, &other_work).await.task)?;
-    let preview = remove_agent(state, &fixture.person, SPACE, agent, false).await?;
     assert_eq!(preview.outcome, "preview");
     assert_eq!(
         (
@@ -91,17 +156,21 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
         (1, 2, 1, 2)
     );
     assert_eq!(
-        serde_json::to_value(fixture.read(&working).await.task)?,
-        before
+        serde_json::to_value(fixture.read(&work.tasks[0]).await.task)?,
+        work.before[0]
     );
     let (unchanged, _) =
-        read_person_request_by_id(state, &fixture.person, &request.person_request.details.id)
-            .await?;
+        read_person_request_by_id(&fixture.state, &fixture.person, &work.requests[0]).await?;
     assert_eq!(unchanged.details.status, PersonRequestStatus::Pending);
-    let removed = remove_agent(state, &fixture.person, SPACE, agent, true).await?;
+    Ok(())
+}
+
+async fn remove_control_work(fixture: &Fixture, work: &RemovalWork) -> Result<()> {
+    let state = &fixture.state;
+    let removed = remove_agent(state, &fixture.person, SPACE, fixture.agent.agent()?, true).await?;
     assert_eq!(removed.outcome, "done");
     assert_eq!(removed.effects.working_tasks, 2);
-    for task in [&working, &waiting] {
+    for task in &work.tasks {
         let task = fixture.read(task).await.task;
         assert_eq!(task.state, TaskState::Canceled);
         assert_eq!(task.state_reason.as_deref(), Some("agent_removed"));
@@ -109,15 +178,13 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
         assert_eq!(task.state_changed_by.as_deref(), Some("alice"));
     }
     let (withdrawn, _) =
-        read_person_request_by_id(state, &fixture.person, &request.person_request.details.id)
-            .await?;
+        read_person_request_by_id(state, &fixture.person, &work.requests[0]).await?;
     assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
     assert_eq!(withdrawn.details.cause.as_deref(), Some("agent_removed"));
     assert!(withdrawn.details.waits_on.is_none());
     assert!(withdrawn.decided_at.is_some());
     let (withdrawn, _) =
-        read_person_request_by_id(state, &fixture.person, &taskless.person_request.details.id)
-            .await?;
+        read_person_request_by_id(state, &fixture.person, &work.requests[1]).await?;
     assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
     assert_eq!(withdrawn.details.cause.as_deref(), Some("agent_removed"));
     assert!(withdrawn.details.waits_on.is_none());
@@ -135,33 +202,43 @@ pub(super) async fn check(fixture: &Fixture) -> Result<()> {
             })
             .await?;
     }
-    let planned = fixture.read(&planned).await.task;
+    Ok(())
+}
+
+async fn assert_control_isolation_and_repeat(fixture: &Fixture, work: &RemovalWork) -> Result<()> {
+    let planned = fixture.read(&work.planned).await.task;
     assert_eq!(planned.state, TaskState::Planned);
     assert!(planned.holder.is_none());
     assert!(planned.agent_name.is_none());
-    assert_eq!(planned.planner_agent_id.as_deref(), Some(agent));
     assert_eq!(
-        serde_json::to_value(fixture.read(&unrelated).await.task)?,
-        peer_before
+        planned.planner_agent_id.as_deref(),
+        Some(fixture.agent.agent()?)
     );
     assert_eq!(
-        serde_json::to_value(fixture.read_in_space(&other.slug, &other_work).await.task)?,
-        other_before
+        serde_json::to_value(fixture.read(&work.unrelated).await.task)?,
+        work.before[1]
     );
-    let again = remove_agent(state, &fixture.person, SPACE, agent, true).await?;
+    assert_eq!(
+        serde_json::to_value(
+            fixture
+                .read_in_space(&work.other, &work.other_work)
+                .await
+                .task
+        )?,
+        work.before[2]
+    );
+    let again = remove_agent(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        fixture.agent.agent()?,
+        true,
+    )
+    .await?;
     assert_eq!(
         serde_json::to_value(again.effects)?,
         serde_json::json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0})
     );
-    assert_departure_once(fixture, &other.slug).await?;
-    assert_concurrent_last_two_space_removal(fixture).await?;
-    if fixture.database.get_database_backend() == DbBackend::Postgres {
-        assert_reclaimed_slug_removal_race(fixture).await?;
-    }
-    assert_first_join_removal_race(fixture).await?;
-    assert_sponsor_departure_words(fixture).await?;
-    fixture.join_agent(&peer, SPACE).await;
-    pending_join_survives_demotion(fixture, &peer).await?;
     Ok(())
 }
 
@@ -206,11 +283,16 @@ async fn held_plan(fixture: &Fixture, parent: &CreatedTask) -> Result<CreatedTas
     Ok(planned)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one demotion preserves pending admission while withdrawing taskless work"
-)]
-async fn pending_join_survives_demotion(fixture: &Fixture, peer: &Caller) -> Result<()> {
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct PendingDemotion {
+    owner: Caller,
+    joiner: Caller,
+    request: String,
+    taskless: String,
+}
+
+async fn demotion_owner(fixture: &Fixture) -> Result<Caller> {
     let state = &fixture.state;
     let bob = Caller {
         person_id: Uuid::now_v7().to_string(),
@@ -241,6 +323,12 @@ async fn pending_join_survives_demotion(fixture: &Fixture, peer: &Caller) -> Res
             .await
         })
         .await?;
+    Ok(bob)
+}
+
+async fn pending_join_before_demotion(fixture: &Fixture, peer: &Caller) -> Result<PendingDemotion> {
+    let state = &fixture.state;
+    let bob = demotion_owner(fixture).await?;
     let pending = Caller {
         agent: Some(AgentIdentity {
             id: Uuid::now_v7().to_string(),
@@ -270,15 +358,26 @@ async fn pending_join_survives_demotion(fixture: &Fixture, peer: &Caller) -> Res
             .await
         })
         .await?;
-    cancel_pending_join(fixture, &pending).await?;
-    removed_join_requests_refuse_access(fixture).await?;
-    change_space_member_role(state, &bob, SPACE, "alice", SpaceRole::Viewer).await?;
-    let (parent, _) = read_person_request_by_id(state, &bob, &request).await?;
+    Ok(PendingDemotion::builder()
+        .owner(bob)
+        .joiner(pending)
+        .request(request)
+        .taskless(taskless.person_request.details.id)
+        .build())
+}
+
+async fn pending_join_survives_demotion(
+    fixture: &Fixture,
+    demotion: &PendingDemotion,
+) -> Result<()> {
+    let state = &fixture.state;
+    change_space_member_role(state, &demotion.owner, SPACE, "alice", SpaceRole::Viewer).await?;
+    let (parent, _) = read_person_request_by_id(state, &demotion.owner, &demotion.request).await?;
     assert_eq!(parent.details.status, PersonRequestStatus::Pending);
-    let approved = decide_agent_join(state, &bob, &request, true).await?;
+    let approved = decide_agent_join(state, &demotion.owner, &demotion.request, true).await?;
     assert_eq!(approved.state, "active");
     let (withdrawn, _) =
-        read_person_request_by_id(state, &bob, &taskless.person_request.details.id).await?;
+        read_person_request_by_id(state, &demotion.owner, &demotion.taskless).await?;
     assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
     assert_eq!(
         withdrawn.details.cause.as_deref(),
@@ -288,7 +387,7 @@ async fn pending_join_survives_demotion(fixture: &Fixture, peer: &Caller) -> Res
         .run_write(async |write| {
             create_knowledge_entry(
                 write,
-                &bob,
+                &demotion.owner,
                 SPACE,
                 NewKnowledgeEntry::new(
                     "demotion-guide".into(),

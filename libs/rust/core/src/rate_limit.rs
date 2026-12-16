@@ -6,9 +6,15 @@ pub const AGENT_WRITE_LIMIT: u32 = 60;
 pub const AGENT_WRITE_WINDOW: Duration = Duration::from_secs(60);
 pub(crate) const AGENT_WRITE_PREFIX: &str = "agent-write";
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive write-operation registry keeps every operation explicit"
+)]
 pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -> bool {
     match operation {
-        WriteOperation::AddCheckpoint
+        WriteOperation::AskApproval
+        | WriteOperation::AskQuestion
+        | WriteOperation::AddCheckpoint
         | WriteOperation::ChangeTask
         | WriteOperation::ClaimTask
         | WriteOperation::CreateSpace
@@ -19,7 +25,11 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::RevisePersonRequest
         | WriteOperation::StartTask
         | WriteOperation::SubmitPersonRequest => true,
-        WriteOperation::AddMember
+        WriteOperation::AnswerRequest
+        | WriteOperation::ApproveRequest
+        | WriteOperation::DeclineRequest
+        | WriteOperation::RecordRequestPickup
+        | WriteOperation::AddMember
         | WriteOperation::AddPerson
         | WriteOperation::ApprovePersonRequest
         | WriteOperation::BindAgentSession

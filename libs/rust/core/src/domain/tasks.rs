@@ -567,6 +567,12 @@ pub async fn change_task(
         .build()
         .update(task.into_active_model().reset_all())
         .await?;
+    if has_result {
+        super::request_decide::stale_task_requests(write, caller, &task)
+            .await
+            .map_err(anyhow::Error::from)?;
+    }
+    let handle = write.handle();
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
     let result = full_task(&caller.tenant_id, handle, task, None).await?;

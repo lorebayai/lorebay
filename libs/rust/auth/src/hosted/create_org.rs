@@ -121,6 +121,7 @@ pub async fn create_org_in_write(
     let tenant_id = primary_key();
     let person_id = primary_key();
     let caller = Caller {
+        sign_in_device: None,
         account_id: Some(org.creator.to_string()),
         org_role: Some(OrgRole::Admin),
         person_id: person_id.to_string(),

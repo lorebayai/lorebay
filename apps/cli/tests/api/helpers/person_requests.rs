@@ -416,10 +416,10 @@ pub async fn propose_rollback(server: &Server, space: &str, target: &str) -> (Va
     let person_request = parent_submission(body(&output).clone());
     assert_eq!(
         person_request["proposals"][0]["decisions"],
-        json!(["decline"])
+        json!([{ "operation":"decline", "label":"Decline", "required_parts":[], "bound":{"revision":1}, "requires_step_up":false, "channel_limit":"ordinary" }])
     );
     let mut person_request = person_request;
-    person_request["proposals"][0]["decisions"] = json!(["approve", "decline"]);
+    person_request["proposals"][0]["decisions"] = json!([{ "operation":"approve", "label":"Approve", "required_parts":[], "bound":{"revision":1}, "requires_step_up":false, "channel_limit":"ordinary" },{ "operation":"decline", "label":"Decline", "required_parts":[], "bound":{"revision":1}, "requires_step_up":false, "channel_limit":"ordinary" }]);
     assert_eq!(
         show_person_request(server, space, &request_key(1)).await,
         person_request
@@ -595,6 +595,7 @@ pub async fn create_contributor_request(server: &Server, space: &str) {
 }
 
 pub fn parent_submission(mut value: Value) -> Value {
+    value.as_object_mut().unwrap().remove("say");
     if let Some(ids) = value
         .as_object_mut()
         .and_then(|object| object.remove("proposal_ids"))
@@ -680,7 +681,11 @@ fn expected_field(record: &Value, field: &str) -> String {
         ),
         ("decisions", Value::Array(decisions)) => decisions
             .iter()
-            .map(|decision| decision.as_str().unwrap())
+            .map(|decision| {
+                decision["label"]
+                    .as_str()
+                    .unwrap_or("<missing decision label>")
+            })
             .collect::<Vec<_>>()
             .join(", "),
         ("waits_on", Value::Null) => "Unassigned".into(),

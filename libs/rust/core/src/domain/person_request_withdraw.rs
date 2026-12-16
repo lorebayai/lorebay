@@ -5,6 +5,7 @@ use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use super::key::{ItemRef, KeyKind};
 use super::person_request_apply::resume_waiting_task;
 use super::person_requests::{person_request_result, unknown_request};
+use super::request_decide::{HoldAction, database_now, settle_or_take_back};
 use super::space_access::{READ_ROLES, check_space, tenant_space};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::time::now_millis;
@@ -70,7 +71,7 @@ pub async fn withdraw_person_request(
     write
         .begin_operation(caller, WriteOperation::WithdrawRequest, call)
         .await??;
-    let parent = withdrawal_parent(write, caller, target)
+    let mut parent = withdrawal_parent(write, caller, target)
         .await
         .map_err(unknown_request)?;
     let request_id = parent.id.to_string();
@@ -80,8 +81,14 @@ pub async fn withdraw_person_request(
         return person_request_result(caller, write.handle(), &parent.space_id.to_string(), item)
             .await;
     }
+    if parent.status == "pending" {
+        let now = database_now(write.transaction()).await?;
+        settle_or_take_back(write, &mut parent, now, HoldAction::TakeBack).await?;
+    }
     if parent.status == "resolved" {
-        return Err(PersonRequestError::AlreadyDecided);
+        return Err(PersonRequestError::AlreadyDecided(
+            "Request is already decided".into(),
+        ));
     }
     let kind = withdraw_open_proposals(write, caller, &parent, proposal_id).await?;
     let mut refs = vec![object_refs("request", parent.id, Some(parent.space_id))];

@@ -5,7 +5,10 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
+use lorebay_core::{
+    CallTarget, RequestDecision, RequestHold, RequestReceipts, RequestResolution, RequestWords,
+    WriteCall, WriteOperation, Written, write_once,
+};
 use lorebay_core::{
     KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, NewKnowledgeEntry, PersonRequest,
     PersonRequestAction, PersonRequestContent, PersonRequestEntry, PersonRequestFilters,
@@ -16,8 +19,8 @@ use lorebay_core::{
     approve_person_request, decode_task_id, list_person_requests, list_waiting_requests,
     prepare_person_request_withdrawal, read_person_request, read_person_request_after_withdrawal,
     read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
-    read_submitted_person_requests, read_task, reject_person_request, revise_person_request,
-    submit_person_requests, withdraw_person_request,
+    read_submitted_person_requests, read_task, record_pickup_if_needed, reject_person_request,
+    revise_person_request, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
@@ -28,7 +31,6 @@ use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::knowledge::{
@@ -39,6 +41,7 @@ use crate::problems::ApiProblem;
 use crate::spaces::SpacePath;
 use crate::tasks::TaskSpaceResponse;
 use crate::times::{api_time, optional_time};
+use crate::{WebApiState, person_requests_actions};
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
 #[builder(field_defaults(setter(into)))]
@@ -166,6 +169,7 @@ pub(crate) enum ApiPersonRequestStatus {
     Pending,
     Rejected,
     Resolved,
+    Stale,
     Withdrawn,
 }
 
@@ -175,6 +179,7 @@ pub(crate) struct PersonRequestEntryResponse {
     kind: String,
     id: String,
     key: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     path: String,
     title: String,
     #[schema(required = true)]
@@ -183,18 +188,11 @@ pub(crate) struct PersonRequestEntryResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct RequestPersonResponse {
-    pub id: String,
-    pub name: String,
-}
-
-#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
 pub(crate) struct RequestAssignmentResponse {
     #[schema(required = true)]
-    from: Option<RequestPersonResponse>,
+    from: Option<PersonRequestPerson>,
     #[schema(required = true)]
-    to: Option<RequestPersonResponse>,
+    to: Option<PersonRequestPerson>,
     cause: String,
     at: ApiTime,
 }
@@ -241,7 +239,7 @@ pub(crate) struct KnowledgeProposalResponse {
     decided_at: Option<ApiTime>,
     #[schema(required = true)]
     reject_reason: Option<String>,
-    decisions: Vec<String>,
+    decisions: Vec<RequestDecision>,
     created_at: ApiTime,
 }
 
@@ -261,7 +259,15 @@ pub(crate) struct PersonRequestListItemResponse {
     cause: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_join: Option<AgentJoinResponse>,
-    decisions: Vec<String>,
+    decisions: Vec<RequestDecision>,
+    #[schema(required = true)]
+    words: Option<RequestWords>,
+    #[schema(required = true)]
+    resolution: Option<RequestResolution>,
+    #[schema(required = true)]
+    receipts: Option<RequestReceipts>,
+    #[schema(required = true)]
+    hold: Option<RequestHold>,
     kind: String,
     verb: String,
     space: TaskSpaceResponse,
@@ -278,7 +284,7 @@ pub(crate) struct PersonRequestListItemResponse {
     requester_agent_id: Option<String>,
     requester_agent_name: Option<String>,
     #[schema(required = true)]
-    waits_on: Option<RequestPersonResponse>,
+    waits_on: Option<PersonRequestPerson>,
     #[schema(required = true)]
     target: Option<PersonRequestEntryResponse>,
     proposals: Vec<KnowledgeProposalResponse>,
@@ -301,6 +307,8 @@ pub(crate) struct PersonRequestResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SubmittedResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    say: Option<String>,
     #[serde(flatten)]
     request: PersonRequestResponse,
     proposal_ids: Vec<String>,
@@ -420,6 +428,7 @@ impl From<PersonRequestStatus> for ApiPersonRequestStatus {
             PersonRequestStatus::Pending => Self::Pending,
             PersonRequestStatus::Rejected => Self::Rejected,
             PersonRequestStatus::Resolved => Self::Resolved,
+            PersonRequestStatus::Stale => Self::Stale,
             PersonRequestStatus::Withdrawn => Self::Withdrawn,
         }
     }
@@ -437,20 +446,12 @@ impl From<PersonRequestEntry> for PersonRequestEntryResponse {
         }
     }
 }
-impl From<PersonRequestPerson> for RequestPersonResponse {
-    fn from(person: PersonRequestPerson) -> Self {
-        Self {
-            id: person.id,
-            name: person.name,
-        }
-    }
-}
 impl TryFrom<RequestAssignment> for RequestAssignmentResponse {
     type Error = ApiProblem;
     fn try_from(assignment: RequestAssignment) -> Result<Self, Self::Error> {
         Ok(Self {
-            from: assignment.from.map(Into::into),
-            to: assignment.to.map(Into::into),
+            from: assignment.from,
+            to: assignment.to,
             cause: assignment.cause,
             at: api_time(assignment.at)?,
         })
@@ -547,6 +548,8 @@ impl TryFrom<ListQuery> for PersonRequestFilters {
             .map(|status| match status {
                 "pending" => Ok(PersonRequestStatus::Pending),
                 "resolved" => Ok(PersonRequestStatus::Resolved),
+                "withdrawn" => Ok(PersonRequestStatus::Withdrawn),
+                "stale" => Ok(PersonRequestStatus::Stale),
                 _ => Err(()),
             })
             .transpose()
@@ -570,6 +573,10 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
                 waiting_on: join.waiting_on,
             }),
             decisions: item.decisions,
+            words: item.words,
+            resolution: item.resolution,
+            hold: item.hold,
+            receipts: item.receipts,
             kind: item.kind,
             verb: item.verb,
             space: item.space.into(),
@@ -585,7 +592,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             requested_by: item.requested_by,
             requester_agent_id: item.requester_agent_id,
             requester_agent_name: item.requester_agent_name,
-            waits_on: item.waits_on.map(Into::into),
+            waits_on: item.waits_on,
             target: item.target.map(Into::into),
             proposals: item
                 .proposals
@@ -616,6 +623,7 @@ impl TryFrom<SubmittedPersonRequest> for SubmittedResponse {
     type Error = ApiProblem;
     fn try_from(submitted: SubmittedPersonRequest) -> Result<Self, Self::Error> {
         Ok(Self {
+            say: submitted.say,
             request: submitted.person_request.try_into()?,
             removed: submitted.removed,
             proposal_ids: submitted.proposal_ids,
@@ -804,7 +812,9 @@ pub(crate) async fn read<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<RequestPath>,
 ) -> Result<Json<PersonRequestResponse>, ApiProblem> {
-    let request = read_person_request(state.library(), &caller, &path.space, &path.request).await?;
+    let mut request =
+        read_person_request(state.library(), &caller, &path.space, &path.request).await?;
+    record_pickup_if_needed(state.library(), &caller, &mut request).await?;
     Ok(Json(request.try_into()?))
 }
 
@@ -1260,11 +1270,10 @@ pub(crate) async fn read_namespace<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<NamespaceRequestPath>,
 ) -> Result<Json<PersonRequestResponse>, ApiProblem> {
-    Ok(Json(
-        read_person_request_in_namespace(state.library(), &caller, &path.request)
-            .await?
-            .try_into()?,
-    ))
+    let mut request =
+        read_person_request_in_namespace(state.library(), &caller, &path.request).await?;
+    record_pickup_if_needed(state.library(), &caller, &mut request).await?;
+    Ok(Json(request.try_into()?))
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw", operation_id = "withdraw_request",
@@ -1412,6 +1421,7 @@ async fn withdraw_in<S: WebApiState>(
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .merge(person_requests_actions::routes())
         .route(
             "/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw",
             post(withdraw::<S>),

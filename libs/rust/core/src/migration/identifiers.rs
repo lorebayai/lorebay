@@ -87,21 +87,37 @@ pub(super) enum SpaceCheckpoint {
 
 #[derive(DeriveIden)]
 pub(super) enum SpacePersonRequest {
+    Blocking,
     Cause,
     CreatedAt,
     DecidedAt,
     DecidedBy,
+    DecidedChannel,
+    DecidedDevice,
+    DecisionId,
     FromTaskId,
     Id,
+    IfNoAnswerAt,
+    IfNoAnswerText,
     Kind,
+    Meanwhile,
     Number,
     OpenTaskId,
+    Options,
+    PickedUpAt,
+    Prompt,
     RequestedBy,
     RequesterAgentId,
+    ResolutionDecision,
+    ResolutionOptionId,
+    ResolutionText,
     SpaceId,
     Status,
     Table,
+    TargetVersion,
+    Values,
     WaitsOn,
+    Why,
 }
 
 #[derive(DeriveIden)]
@@ -291,4 +307,24 @@ pub(super) enum AgentDepartureNotice {
     SponsorName,
     Table,
     TenantId,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum SpaceRequestHold {
+    BeatenAt,
+    BeatenBy,
+    BeatenChannel,
+    Channel,
+    CreatedAt,
+    DeadlineAt,
+    HolderPersonId,
+    Id,
+    Kind,
+    OptionId,
+    RequestId,
+    SpaceId,
+    State,
+    Table,
+    TenantId,
+    UpdatedAt,
 }

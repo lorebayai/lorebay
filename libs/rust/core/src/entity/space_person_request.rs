@@ -26,6 +26,32 @@ pub struct Model {
     pub decided_by: Option<Uuid>,
     pub decided_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
+    pub target_version: i64,
+    pub blocking: bool,
+    pub if_no_answer_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub options: Option<Json>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub values: Option<Json>,
+    pub decision_id: Option<Uuid>,
+    pub resolution_option_id: Option<Uuid>,
+    pub picked_up_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub prompt: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub why: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub meanwhile: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub if_no_answer_text: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub decided_device: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub decided_channel: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub resolution_decision: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub resolution_text: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -46,6 +72,8 @@ pub enum Relation {
     SpaceKnowledgeVersion,
     #[sea_orm(has_many = "super::space_request_assignment::Entity")]
     SpaceRequestAssignment,
+    #[sea_orm(has_many = "super::space_request_hold::Entity")]
+    SpaceRequestHold,
     #[sea_orm(
         belongs_to = "super::space_task::Entity",
         from = "Column::FromTaskId",
@@ -83,6 +111,12 @@ impl Related<super::space_knowledge_version::Entity> for Entity {
 impl Related<super::space_request_assignment::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceRequestAssignment.def()
+    }
+}
+
+impl Related<super::space_request_hold::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceRequestHold.def()
     }
 }
 

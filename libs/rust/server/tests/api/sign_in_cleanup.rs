@@ -1546,6 +1546,7 @@ async fn create_team_space_prompt(
     slug: &str,
 ) -> Result<lorebay_core::SpaceJoinPrompt> {
     let caller = lorebay_core::Caller {
+        sign_in_device: None,
         account_id: None,
         person_id: person_id.to_owned(),
         tenant_id: team_id.to_owned(),
@@ -2109,6 +2110,7 @@ async fn verify_org_departure_keeps_sign_in_and_audit(
     let prompt =
         create_team_space_prompt(auth, &team_str, &alice_person, "Bob Work", "bob-work").await?;
     let alice_caller = lorebay_core::Caller {
+        sign_in_device: None,
         account_id: None,
         person_id: alice_person.clone(),
         tenant_id: team_str.clone(),

@@ -170,13 +170,23 @@ impl Entitlements for AllowAll {
         ready(Ok(Vec::new())).boxed()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive write-operation registry keeps every operation explicit"
+    )]
     fn preview<'a>(
         &'a self,
         _connection: &'a DatabaseExecutor<'a>,
         ask: &'a WriteAsk<'a>,
     ) -> BoxFuture<'a, Result<Preview>> {
         match ask.operation {
-            WriteOperation::BindAgentSession
+            WriteOperation::AnswerRequest
+            | WriteOperation::ApproveRequest
+            | WriteOperation::AskApproval
+            | WriteOperation::AskQuestion
+            | WriteOperation::DeclineRequest
+            | WriteOperation::RecordRequestPickup
+            | WriteOperation::BindAgentSession
             | WriteOperation::CreateAgentSignIn
             | WriteOperation::DeclineAgent
             | WriteOperation::DeleteExpiredConsentHandOffs

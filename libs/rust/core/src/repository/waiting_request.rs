@@ -1,3 +1,5 @@
+use chrono::{DateTime, Utc};
+
 use std::collections::{BTreeMap, HashMap};
 
 use sea_orm::sea_query::{Expr, ExprTrait, JoinType, Query, SimpleExpr};
@@ -9,17 +11,19 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::request_hold::{effective_request_status, expired_holds};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{Column, Entity, Model, Relation};
 use crate::entity::{
     member, space, space_agent_approval as approval, space_request_assignment as assignment,
-    space_slug,
+    space_request_hold as hold, space_slug,
 };
 use crate::{WaitingRequestOrder, WaitingRequestView};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingRequestRepository<'a, C> {
+    pub now: DateTime<Utc>,
     pub connection: &'a C,
     pub tenant: &'a str,
     pub person: &'a str,
@@ -111,7 +115,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             query = query.filter(Column::Kind.eq(if kind == "proposal" {
                 "knowledge"
             } else {
-                "agent_join"
+                kind
             }));
         }
         if let Some(agent) = selection.agent {
@@ -138,10 +142,11 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     ) -> Select<Entity> {
         let query = self
             .selected(selection)
-            .filter(Column::Status.eq("pending"));
+            .filter(Column::Status.eq("pending"))
+            .filter(Column::Id.not_in_subquery(expired_holds(self.now)));
         match view {
             WaitingRequestView::AlsoDecide => query
-                .filter(Column::Kind.ne("agent_join"))
+                .filter(Column::Kind.eq("knowledge"))
                 .filter(
                     Condition::any()
                         .add(Column::WaitsOn.is_null())
@@ -156,6 +161,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         Ok(self
             .accessible()
             .filter(Column::Status.eq("pending"))
+            .filter(Column::Id.not_in_subquery(expired_holds(self.now)))
             .filter(self.waiting())
             .select_only()
             .column(Column::SpaceId)
@@ -173,6 +179,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         Ok(self
             .accessible()
             .filter(Column::Status.eq("pending"))
+            .filter(Column::Id.not_in_subquery(expired_holds(self.now)))
             .filter(self.waiting())
             .filter(Column::RequesterAgentId.is_not_null())
             .select_only()
@@ -205,10 +212,19 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         Ok((total as u64, oldest))
     }
 
-    pub async fn join_count(&self, selection: &WaitingSelection<'_>) -> Result<u64, DbErr> {
+    pub async fn kind_counts(
+        &self,
+        selection: &WaitingSelection<'_>,
+    ) -> Result<Vec<(String, bool, i64)>, DbErr> {
         self.pending(selection, WaitingRequestView::Waiting)
-            .filter(Column::Kind.eq("agent_join"))
-            .count(self.connection)
+            .select_only()
+            .column(Column::Kind)
+            .column(Column::Blocking)
+            .column_as(Column::Id.count(), "total")
+            .group_by(Column::Kind)
+            .group_by(Column::Blocking)
+            .into_tuple::<(String, bool, i64)>()
+            .all(self.connection)
             .await
     }
 
@@ -263,6 +279,19 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         cutoff: i64,
         limit: Option<u64>,
     ) -> Result<Vec<Model>, DbErr> {
+        let mut deadline = expired_holds(self.now);
+        deadline
+            .clear_selects()
+            .column(hold::Column::DeadlineAt)
+            .and_where(
+                Expr::col((hold::Entity, hold::Column::RequestId)).equals((Entity, Column::Id)),
+            );
+        let decided_at: SimpleExpr = Expr::case(
+            Column::Status.eq("pending"),
+            SimpleExpr::SubQuery(None, Box::new(deadline.into())),
+        )
+        .finally(Expr::col((Entity, Column::DecidedAt)))
+        .into();
         let history = Query::select()
             .expr(Expr::val(1))
             .from(assignment::Entity)
@@ -277,15 +306,15 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             )
             .to_owned();
         self.selected(selection)
-            .filter(Column::Status.eq("resolved"))
-            .filter(Column::DecidedAt.gte(stored_time(cutoff)?))
+            .filter(Expr::expr(effective_request_status(self.now)).eq("resolved"))
+            .filter(Expr::expr(decided_at.clone()).gte(stored_time(cutoff)?))
             .filter(
                 Condition::any()
                     .add(Column::WaitsOn.eq(stored_id(self.person)))
                     .add(Expr::exists(history))
                     .add(self.approval(false)),
             )
-            .order_by_desc(Column::DecidedAt)
+            .order_by_desc(decided_at)
             .order_by_desc(Column::Id)
             .limit(limit)
             .all(self.connection)

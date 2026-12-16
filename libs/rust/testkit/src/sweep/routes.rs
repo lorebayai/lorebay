@@ -19,6 +19,26 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/requests/{request}/withdraw",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/requests/ask",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/answer",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline",
+    ),
     ("DELETE", "/v1/namespaces/{namespace}/people/{person}"),
     (
         "DELETE",

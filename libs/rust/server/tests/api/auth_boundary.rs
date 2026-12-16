@@ -710,6 +710,7 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
         transaction.commit().await?;
         assert_resolved_people(&fixture, (&auth, &source_parts), &token, &alice.id, None).await?;
         let caller = Caller {
+            sign_in_device: None,
             account_id: None,
             person_id: alice.id.clone(),
             tenant_id: tenant.clone(),
@@ -1422,6 +1423,7 @@ async fn sync_people_removes_by_link_and_restores_the_linked_person_among_userna
         assert_eq!(rows[0]["account_id"], account);
         assert_ne!(account, original.id);
         let caller = Caller {
+            sign_in_device: None,
             account_id: None,
             person_id: original.id.clone(),
             tenant_id: tenant.clone(),

@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
 
 use jiff::{Timestamp, tz::TimeZone};
@@ -14,9 +15,8 @@ use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
-use super::person_request_list::{RequestProjectionMode, project_requests};
+use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::space_access::check_active_person;
-use super::time::now_millis;
 use super::{PageOptions, PersonRequestError, PersonRequestListItem};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -115,7 +115,16 @@ pub(crate) async fn count_waiting_requests_in_spaces(
     tx: &DatabaseTransaction,
     caller: &Caller,
 ) -> Result<BTreeMap<Uuid, u64>, PersonRequestError> {
+    count_waiting_requests_at(tx, caller, super::request_decide::database_now(tx).await?).await
+}
+
+async fn count_waiting_requests_at(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    now: DateTime<Utc>,
+) -> Result<BTreeMap<Uuid, u64>, PersonRequestError> {
     Ok(WaitingRequestRepository::builder()
+        .now(now)
         .connection(tx)
         .tenant(caller.tenant_id.as_str())
         .person(caller.person_id())
@@ -139,7 +148,7 @@ pub async fn list_waiting_requests(
     if filters
         .kind
         .as_deref()
-        .is_some_and(|kind| !matches!(kind, "proposal" | "agent_join"))
+        .is_some_and(|kind| !matches!(kind, "proposal" | "agent_join" | "question" | "approval"))
         || filters
             .agent
             .as_ref()
@@ -205,8 +214,10 @@ async fn waiting_page(
     caller: &Caller,
     read: WaitingRead<'_>,
 ) -> Result<WaitingRequestsPage, PersonRequestError> {
-    let now = now_millis()?;
+    let db_now = super::request_decide::database_now(handle.transaction()).await?;
+    let now = db_now.timestamp_millis();
     let repository = WaitingRequestRepository::builder()
+        .now(db_now)
         .connection(handle.transaction())
         .tenant(caller.tenant_id.as_str())
         .person(caller.person_id())
@@ -227,7 +238,13 @@ async fn waiting_page(
         .await?;
     let more = rows.len() > read.options.page_size as usize;
     rows.truncate(read.options.page_size as usize);
-    let items = project_requests(handle, caller, &rows, RequestProjectionMode::Summary).await?;
+    let items = project_requests_at(
+        handle,
+        caller,
+        &rows,
+        (RequestProjectionMode::Summary, db_now),
+    )
+    .await?;
     let next_cursor = more
         .then(|| waiting_cursor(read.binding, &items, &rows))
         .flatten()
@@ -281,14 +298,14 @@ async fn waiting_summary(
     (items, next_cursor): (Vec<PersonRequestListItem>, Option<String>),
 ) -> Result<WaitingRequestsPage, PersonRequestError> {
     let (total, oldest) = repository.head(selection).await?;
-    let joins = repository.join_count(selection).await?;
+    let kinds = repository.kind_counts(selection).await?;
     let also_decide_count = repository.also_count(selection).await?;
     let (also_decide, resolved) = if read.options.cursor.is_none() {
         waiting_bands(handle, caller, (repository, selection), read, (total, now)).await?
     } else {
         (None, None)
     };
-    let counts = count_waiting_requests_in_spaces(handle.transaction(), caller)
+    let counts = count_waiting_requests_at(handle.transaction(), caller, repository.now)
         .await?
         .into_iter()
         .map(|(id, count)| (id.to_string(), count))
@@ -297,7 +314,7 @@ async fn waiting_summary(
         server_time: now,
         head: Some(WaitingRequestsHead::new(
             total,
-            joins,
+            &kinds,
             oldest.map(wire_time),
         )),
         items,
@@ -313,12 +330,14 @@ async fn resolved_items(
     handle: OperationHandle<'_>,
     caller: &Caller,
     rows: &[space_person_request::Model],
+    now: DateTime<Utc>,
 ) -> Result<Vec<ResolvedWaitingRequest>, PersonRequestError> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
     let decider_ids: Vec<String> = rows
         .iter()
+        .filter(|row| row.status == "resolved")
         .map(|row| {
             row.decided_by
                 .ok_or_else(|| DbErr::Type("Resolved request has no decider".to_owned()))
@@ -326,11 +345,18 @@ async fn resolved_items(
         })
         .collect::<Result<_, _>>()?;
     let names = people_names(handle.transaction(), &caller.tenant_id, &decider_ids).await?;
-    project_requests(handle, caller, rows, RequestProjectionMode::Summary)
+    project_requests_at(handle, caller, rows, (RequestProjectionMode::Summary, now))
         .await?
         .into_iter()
         .zip(rows)
         .map(|(request, row)| {
+            if let Some(resolution) = &request.resolution {
+                return Ok(ResolvedWaitingRequest {
+                    decided_by: resolution.by.name.clone(),
+                    decided_at: resolution.resolved_at.0.timestamp_millis(),
+                    request,
+                });
+            }
             let decided_by = row
                 .decided_by
                 .and_then(|id| names.get(&id.to_string()).cloned())
@@ -383,8 +409,13 @@ async fn waiting_bands(
             read.options.page_size,
         )
         .await?;
-    let also_decide =
-        project_requests(handle, caller, &also_rows, RequestProjectionMode::Summary).await?;
+    let also_decide = project_requests_at(
+        handle,
+        caller,
+        &also_rows,
+        (RequestProjectionMode::Summary, repository.now),
+    )
+    .await?;
     let cutoff = if total > 0 {
         local_day_start_millis(now, read.time_zone)?
     } else {
@@ -393,20 +424,31 @@ async fn waiting_bands(
     let resolved_rows = repository
         .resolved(selection, cutoff, (total == 0).then_some(5))
         .await?;
-    let resolved = resolved_items(handle, caller, &resolved_rows).await?;
+    let resolved = resolved_items(handle, caller, &resolved_rows, repository.now).await?;
     Ok((Some(also_decide), Some(resolved)))
 }
 
 impl WaitingRequestsHead {
-    fn new(total: u64, joins: u64, oldest_asked_at: Option<i64>) -> Self {
+    fn new(total: u64, kinds: &[(String, bool, i64)], oldest_asked_at: Option<i64>) -> Self {
+        let count = |kind: &str| {
+            kinds
+                .iter()
+                .filter(|(value, _, _)| value == kind)
+                .map(|(_, _, n)| *n as u64)
+                .sum::<u64>()
+        };
         Self {
             total,
-            blocking: joins,
+            blocking: kinds
+                .iter()
+                .filter(|(kind, blocking, _)| *blocking || kind == "agent_join")
+                .map(|(_, _, n)| *n as u64)
+                .sum(),
             oldest_asked_at,
             by_verb: WaitingVerbCounts {
-                answer: 0,
-                approve: joins,
-                review: total - joins,
+                answer: count("question"),
+                approve: count("approval") + count("agent_join"),
+                review: count("knowledge"),
                 decide: 0,
             },
         }

@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{
     CaseStatement, Expr, ExprTrait, JoinType, LockType, Query, SelectStatement,
 };
@@ -13,6 +14,7 @@ use uuid::Uuid;
 
 use super::knowledge::keyword_condition;
 use super::member::reader_active_spaces;
+use super::request_hold::effective_request_status;
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model, Relation};
@@ -31,6 +33,7 @@ pub(crate) struct PersonRequestRepository<'a, C> {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonRequestListRequest<'a> {
     pub space: &'a str,
+    pub now: DateTime<Utc>,
     pub status: Option<&'a str>,
     pub keyword: Option<&'a str>,
     pub after: Option<PersonRequestAfter>,
@@ -45,6 +48,18 @@ pub(crate) struct PersonRequestAfter {
 }
 
 impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
+    pub async fn pending_task(&self, task: Uuid, version: i64) -> Result<Vec<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::FromTaskId.eq(task))
+            .filter(Column::Kind.is_in(["question", "approval"]))
+            .filter(Column::Status.eq("pending"))
+            .filter(Column::TargetVersion.lt(version))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.all(self.connection).await
+    }
     pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
@@ -288,7 +303,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     pub async fn list(&self, request: PersonRequestListRequest<'_>) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find().filter(Column::SpaceId.eq(stored_id(request.space)));
         if let Some(status) = request.status {
-            query = query.filter(Column::Status.eq(status));
+            query = query.filter(Expr::expr(effective_request_status(request.now)).eq(status));
         }
         if let Some(after) = request.after {
             query = query.filter(

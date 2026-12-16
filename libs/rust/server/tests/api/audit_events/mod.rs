@@ -497,3 +497,121 @@ async fn assert_no_export_recorded_after_refusal(world: &AuditedWorld) {
         "refused CSV must not record audit_log.exported: {exports}"
     );
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one request pipeline scenario includes real asks and public readback"
+)]
+async fn request_audit_keeps_decision_facts_and_omits_private_words() {
+    let world = start_audited_server().await;
+    create_space(world.public, &world.alice, "Requests").await;
+    support::add_space_member(world.public, &world.alice, "requests", "bob", "contributor").await;
+    let agent = connect_agent((world.public, world.internal), "alice", "requests", "Asker").await;
+    let base = "/api/v1/namespaces/team/spaces/requests";
+    let q = json_call(
+        world.public,
+        ("POST", &format!("{base}/requests/ask")),
+        &agent,
+        json!({"to":world.bob_id,"question":"Private question words", "options":[{"label":"Private option label"}]}),
+        201,
+    )
+    .await;
+    let browser = browser_session(world.internal, "bob").await;
+    let answer_path = format!(
+        "/v1/namespaces/team/spaces/requests/requests/{}/answer",
+        q["id"].as_str().unwrap()
+    );
+    let held = json_call(
+        world.internal,
+        ("POST", &answer_path),
+        &browser,
+        json!({"option":q["words"]["options"][0]["id"],"hold":true}),
+        200,
+    )
+    .await;
+    assert_eq!(held["hold"]["state"], "held");
+    json_call(
+        world.internal,
+        ("POST", &answer_path),
+        &browser,
+        json!({"undo":true}),
+        200,
+    )
+    .await;
+    json_call(
+        world.public,
+        (
+            "POST",
+            &format!("{base}/requests/{}/answer", q["id"].as_str().unwrap()),
+        ),
+        &world.bob,
+        json!({"text":"Private written answer"}),
+        200,
+    )
+    .await;
+    let approval = json_call(world.public, ("POST", &format!("{base}/requests/ask-approval")), &agent, json!({"to":world.bob_id,"action":"Private approval action", "values":[{"name":"Private value name","value":"Private approval value"}]}), 201).await;
+    json_call(
+        world.public,
+        (
+            "POST",
+            &format!(
+                "{base}/requests/{}/decline",
+                approval["id"].as_str().unwrap()
+            ),
+        ),
+        &world.bob,
+        json!({"reason":"Private decline reason"}),
+        200,
+    )
+    .await;
+    let task = create_task(world.public, &agent, "requests", "Versioned task").await;
+    let task_path = format!("{base}/tasks/{}", task["task_id"].as_str().unwrap());
+    json_call(
+        world.public,
+        ("PATCH", &task_path),
+        &agent,
+        json!({"result":"First result"}),
+        200,
+    )
+    .await;
+    json_call(
+        world.public,
+        ("POST", &format!("{base}/requests/ask")),
+        &agent,
+        json!({"to":world.bob_id,"question":"Private stale question", "task_id":task["task_id"]}),
+        201,
+    )
+    .await;
+    json_call(
+        world.public,
+        ("PATCH", &task_path),
+        &agent,
+        json!({"result":"Newer result","result_version":1}),
+        200,
+    )
+    .await;
+    let page = timeout(Duration::from_secs(10), async {
+        loop {
+            let page = json_get(world.internal, "/v1/namespaces/team/audit-events?kind=request.created&kind=request.resolved&kind=request.stale&limit=100", &world.alice).await;
+            if page["items"].as_array().unwrap().len() == 6 { break page; }
+            sleep(Duration::from_millis(20)).await;
+        }
+    }).await.unwrap();
+    let text = page.to_string();
+    for private in [
+        "Private question words",
+        "Private option label",
+        "Private written answer",
+        "Private approval action",
+        "Private approval value",
+        "Private value name",
+        "Private decline reason",
+        "Private stale question",
+        "request.held",
+        "request.hold_taken_back",
+    ] {
+        assert!(!text.contains(private), "{private}: {text}");
+    }
+    world.shutdown().await;
+}

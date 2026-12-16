@@ -1,3 +1,9 @@
+use lorebay_core::{
+    AgentAdmissionInput, AgentIdentity, AskApproval, AskQuestion, Caller, LibraryState, OrgRole,
+    Position, SpaceRole, TenantKind, add_space_member, admit_named_agent, agent_join_code,
+    ask_approval, ask_question, people_in_tenant, read_events,
+};
+use lorebay_notifications::list_deliveries;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::slice::from_ref;
@@ -31,7 +37,8 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::helpers::{
-    TestDatabase, WAIT, append_positioned, moment, released, take_hints, with_database,
+    CapturingNotifier, TestDatabase, WAIT, append_positioned, moment, released, take_hints, until,
+    with_database,
 };
 
 #[tokio::test]
@@ -628,4 +635,158 @@ pub(super) async fn hints_for(
     })
     .await
     .context("timed out waiting for scoped notification publication")?
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one request pipeline scenario includes real asks and public readback"
+)]
+async fn waiting_pipeline_accepts_question_and_approval_creation_events() -> Result<()> {
+    with_database(async |db| {
+        let harness = super::helpers::InboxHarness::new(db).await?;
+        let space = harness.space("alice").await?;
+        let library = &harness.auth.library;
+        let alice = Caller::builder()
+            .person_id(harness.person.to_string())
+            .tenant_id(harness.tenant.to_string())
+            .tenant_kind(TenantKind::Org)
+            .org_role(Some(OrgRole::Member))
+            .agent(None)
+            .agent_sign_in_id(None)
+            .build();
+        add_space_member(
+            library,
+            &alice,
+            &space.to_string(),
+            "bob",
+            SpaceRole::Contributor,
+        )
+        .await?;
+        let bob = people_in_tenant(db.database.connection(), &harness.tenant.to_string())
+            .await?
+            .into_iter()
+            .find(|person| person.username == "bob")
+            .context("missing Bob")?;
+        let bob = Caller {
+            person_id: bob.id,
+            ..alice.clone()
+        };
+        let agent = Caller {
+            agent: Some(AgentIdentity {
+                id: Uuid::now_v7().to_string(),
+                name: "Asker".into(),
+            }),
+            ..bob
+        };
+        library
+            .run_write(async |write| {
+                let code =
+                    agent_join_code(write.transaction(), &agent.tenant_id, &space.to_string())
+                        .await?;
+                write
+                    .begin_agent_join(&agent, &space.to_string(), "Asker")
+                    .await?;
+                admit_named_agent(
+                    write,
+                    &agent,
+                    AgentAdmissionInput::builder()
+                        .agent(agent.agent.clone().context("missing agent")?)
+                        .code(code)
+                        .approvals(Vec::new())
+                        .now(lorebay_types::now_millis()?)
+                        .build(),
+                )
+                .await?;
+                Ok::<_, anyhow::Error>(())
+            })
+            .await?;
+        create_waiting_requests(library, &agent, &alice, space).await?;
+        let events = until(async || {
+            let events = read_events(db.database.connection(), Position::START, 1_000)
+                .await?
+                .into_iter()
+                .filter(|event| matches!(event.operation.as_str(), "AskQuestion" | "AskApproval"))
+                .collect::<Vec<_>>();
+            Ok((events.len() >= 2).then_some(events))
+        })
+        .await?;
+        assert_eq!(events.len(), 2);
+        let directory = Directory {
+            accounts: HashMap::from([(harness.person, harness.account)]),
+            addresses: HashMap::from([(harness.account, "alice@example.com".into())]),
+            ..Directory::default()
+        };
+        let types = core_types();
+        let waiting = types
+            .iter()
+            .find(|notice| notice.key == "requests.waiting")
+            .context("missing Waiting type")?;
+        for (event, kind) in events.iter().zip(["question", "approval"]) {
+            assert_eq!(
+                waiting
+                    .handler
+                    .fields(event)
+                    .context("Waiting ignored the request")?
+                    .0["kind"],
+                kind
+            );
+        }
+        let consumer = Arc::new(NotificationConsumer::new(
+            Arc::new(TypeRegistry::new(types)?),
+            PipelineSettings::builder()
+                .directory(Arc::new(directory) as Arc<dyn RecipientDirectory>)
+                .bus(Arc::new(InProcessLiveBus::default()) as Arc<dyn LiveBus>)
+                .released(released(&[]))
+                .notifier(CapturingNotifier::default().capabilities())
+                .build(),
+        ));
+        db.register(consumer.clone()).await?;
+        let read = consumer.read(&db.database, &events).await?;
+        for event in &events {
+            commit_part(&db.database, &consumer, event, &read, None).await?;
+        }
+        let intents = list_deliveries(db.database.connection(), harness.account).await?;
+        assert_eq!(intents.len(), 2);
+        assert!(intents.iter().all(|intent| intent.purpose == "request"));
+        Ok(())
+    })
+    .await
+}
+
+async fn create_waiting_requests(
+    library: &LibraryState,
+    agent: &Caller,
+    decider: &Caller,
+    space: Uuid,
+) -> Result<()> {
+    library
+        .run_write(async |write| {
+            ask_question(
+                write,
+                agent,
+                &space.to_string(),
+                AskQuestion::builder()
+                    .to(decider.person_id.clone())
+                    .question("Which region?")
+                    .build(),
+            )
+            .await
+        })
+        .await?;
+    library
+        .run_write(async |write| {
+            ask_approval(
+                write,
+                agent,
+                &space.to_string(),
+                AskApproval::builder()
+                    .to(decider.person_id.clone())
+                    .action("Deploy")
+                    .build(),
+            )
+            .await
+        })
+        .await?;
+    Ok(())
 }

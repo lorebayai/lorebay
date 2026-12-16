@@ -182,6 +182,7 @@ pub(super) async fn read_context_in(
             revision: request.revision,
         },
         caller: Caller {
+            sign_in_device: None,
             account_id: None,
             org_role: None,
             person_id: person_id.to_string(),

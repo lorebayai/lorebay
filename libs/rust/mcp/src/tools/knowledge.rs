@@ -83,6 +83,7 @@ pub(super) async fn propose(
                 read_person_request_by_proposal_id(state, caller, &id.to_string()).await?;
             (
                 SubmittedPersonRequest {
+                    say: None,
                     removed: Vec::new(),
                     person_request: request,
                     task_title: Some(read.task.title),
@@ -117,8 +118,9 @@ pub(super) async fn person_request(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
-    let (request, space) =
+    let (mut request, space) =
         read_person_request_by_id(state, caller, &arguments.string("request_id")?).await?;
+    lorebay_core::record_pickup_if_needed(state, caller, &mut request).await?;
     request_result(request, space)
 }
 

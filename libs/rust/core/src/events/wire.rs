@@ -161,6 +161,11 @@ pub const REQUEST_RESOLVED: EventKind = EventKind {
     name: "request.resolved",
     version: 1,
 };
+/// A task gained a newer result than an open request targets.
+pub const REQUEST_STALE: EventKind = EventKind {
+    name: "request.stale",
+    version: 1,
+};
 /// `RevisePersonRequest` and `WithdrawRequest`.
 pub const REQUEST_REVISED: EventKind = EventKind {
     name: "request.revised",
@@ -269,6 +274,7 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_PASSED_ON,
     REQUEST_RESOLVED,
     REQUEST_REVISED,
+    REQUEST_STALE,
     REQUEST_WITHDRAWN,
     SPACE_CHANGED,
     SPACE_CREATED,
@@ -289,8 +295,18 @@ const fn wire(operation: WriteOperation) -> (&'static str, Option<EventKind>) {
     (operation_name(operation), event_kind(operation))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive write-operation registry keeps every operation explicit"
+)]
 const fn operation_name(operation: WriteOperation) -> &'static str {
     match operation {
+        WriteOperation::AnswerRequest => "AnswerRequest",
+        WriteOperation::ApproveRequest => "ApproveRequest",
+        WriteOperation::AskApproval => "AskApproval",
+        WriteOperation::AskQuestion => "AskQuestion",
+        WriteOperation::DeclineRequest => "DeclineRequest",
+        WriteOperation::RecordRequestPickup => "RecordRequestPickup",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
         WriteOperation::AddMember => "AddMember",
         WriteOperation::AddPerson => "AddPerson",
@@ -351,8 +367,17 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive write-operation registry keeps every operation explicit"
+)]
 const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
     match operation {
+        WriteOperation::AskQuestion | WriteOperation::AskApproval => Some(REQUEST_CREATED),
+        WriteOperation::AnswerRequest
+        | WriteOperation::ApproveRequest
+        | WriteOperation::DeclineRequest => Some(REQUEST_RESOLVED),
+        WriteOperation::RecordRequestPickup => None,
         WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
         WriteOperation::AddMember => Some(MEMBER_ADDED),
         WriteOperation::AddPerson => Some(PERSON_ADDED),
@@ -478,7 +503,7 @@ fn write_event(
             .kind(kind.name)
             .schema_version(kind.version)
             .operation(operation)
-            .occurred_at(Utc::now())
+            .occurred_at(record.occurred_at.unwrap_or_else(Utc::now))
             .tenant_id(tenant_id)
             .account_id(account_id)
             .actor(actor)
@@ -516,6 +541,7 @@ async fn complete(
     event: &mut Event,
 ) -> Result<()> {
     record_task_public_id(transaction, event).await?;
+    request_moment(kind, event)?;
     match kind {
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         AGENT_DECLINED | AGENT_REMOVED => {
@@ -917,4 +943,26 @@ fn agent_subject(event: &Event) -> Option<Uuid> {
                 .filter(|record| record.kind == "agent")
                 .map(|record| record.id)
         })
+}
+
+fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
+    if matches!(kind, REQUEST_CREATED | REQUEST_RESOLVED | REQUEST_STALE) {
+        if let Some(value) = event.metadata.remove("recipients") {
+            event.recipients = serde_json::from_value(value)?;
+        }
+        if let (Some(before), Some(after)) = (
+            event.metadata.remove("before"),
+            event.metadata.remove("after"),
+        ) {
+            event.states = Some(crate::States {
+                before: before
+                    .as_str()
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned),
+                after: after.as_str().map(str::to_owned),
+            });
+        }
+    }
+
+    Ok(())
 }

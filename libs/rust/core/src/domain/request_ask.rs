@@ -1,0 +1,515 @@
+use chrono::{DateTime, Utc};
+use std::collections::BTreeSet;
+use std::slice::from_ref;
+
+use lorebay_http::ApiTime;
+use lorebay_types::Secret;
+use sea_orm::IntoActiveModel;
+use serde::{Deserialize, Serialize};
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use super::key::{KeyKind, format_key};
+use super::person_requests::person_request_result;
+use super::request_decide::{database_now, request_event};
+use super::request_routing::lock_request_space;
+use super::space_access::WRITE_ROLES;
+use super::spaces::space_address;
+use super::stored::{require_stored_id, stored_id};
+use super::task_access::resolve_task;
+use super::{
+    CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
+    PersonRequestError, TITLE_MAX_CHARACTERS,
+};
+use crate::entity::{space, space_person_request, space_task};
+use crate::repository::{
+    MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
+};
+use crate::{
+    CallTarget, Caller, RequestWordClass, ServerWordPlace, ServerWordsInput, TextSanitizer, Write,
+    WriteOperation,
+};
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct AskQuestionOption {
+    pub label: String,
+    #[serde(default)]
+    #[builder(default = false)]
+    pub recommended: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct IfNoAnswer {
+    pub text: String,
+    pub by: ApiTime,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalValue {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct AskQuestion {
+    pub to: String,
+    pub question: String,
+    #[serde(default)]
+    #[builder(default = Vec::new())]
+    pub options: Vec<AskQuestionOption>,
+    #[builder(default = None)]
+    pub why: Option<String>,
+    #[builder(default = None)]
+    pub meanwhile: Option<String>,
+    #[builder(default = None)]
+    pub if_no_answer: Option<IfNoAnswer>,
+    #[builder(default = None)]
+    pub task_id: Option<Secret<String>>,
+    #[serde(default)]
+    #[builder(default = false)]
+    pub wait: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct AskApproval {
+    pub to: String,
+    pub action: String,
+    #[serde(default)]
+    #[builder(default = Vec::new())]
+    pub values: Vec<ApprovalValue>,
+    #[builder(default = None)]
+    pub meanwhile: Option<String>,
+    #[builder(default = None)]
+    pub task_id: Option<Secret<String>>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AskedRequest {
+    pub request: PersonRequest,
+    pub say: Option<String>,
+    pub removed: Vec<String>,
+}
+
+pub async fn ask_question(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    input: AskQuestion,
+) -> Result<AskedRequest, PersonRequestError> {
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::AskQuestion,
+            CallTarget::Space(space),
+        )
+        .await??;
+    let mut row = opening(
+        write,
+        caller,
+        space,
+        (&input.to, input.task_id.as_ref()),
+        "question",
+    )
+    .await?;
+    let cleaner = prepare_question(&mut row, input)?;
+    persist_ask(write, caller, row, WriteOperation::AskQuestion, cleaner).await
+}
+
+pub async fn ask_approval(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    mut input: AskApproval,
+) -> Result<AskedRequest, PersonRequestError> {
+    caller.agent()?;
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::AskApproval,
+            CallTarget::Space(space),
+        )
+        .await??;
+    let mut row = opening(
+        write,
+        caller,
+        space,
+        (&input.to, input.task_id.as_ref()),
+        "approval",
+    )
+    .await?;
+    let mut cleaner = TextSanitizer::new();
+    let location = format!("{}'s approval", format_key(KeyKind::Request, row.number));
+    clean_text(
+        &mut cleaner,
+        &mut input.action,
+        &location,
+        "action",
+        TITLE_MAX_CHARACTERS,
+    )?;
+    clean_optional(
+        &mut cleaner,
+        &mut input.meanwhile,
+        &location,
+        "meanwhile",
+        TITLE_MAX_CHARACTERS,
+    )?;
+    for value in &mut input.values {
+        clean_text(
+            &mut cleaner,
+            &mut value.name,
+            &location,
+            "values.name",
+            TITLE_MAX_CHARACTERS,
+        )?;
+        clean_text(
+            &mut cleaner,
+            &mut value.value,
+            &location,
+            "values.value",
+            PERSON_REQUEST_REASON_MAX_CHARACTERS,
+        )?;
+    }
+    row.prompt = Some(input.action);
+    row.meanwhile = input.meanwhile;
+    row.values = Some(serde_json::to_value(input.values).map_err(anyhow::Error::from)?);
+    row.blocking = row.from_task_id.is_some();
+    persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
+}
+
+pub(super) fn invalid(field: &'static str, detail: &str) -> PersonRequestError {
+    PersonRequestError::Validation {
+        field,
+        detail: detail.into(),
+    }
+}
+
+pub(super) fn clean_text(
+    cleaner: &mut TextSanitizer,
+    text: &mut String,
+    location: &str,
+    field: &'static str,
+    limit: usize,
+) -> Result<(), PersonRequestError> {
+    cleaner.clean(text, location);
+    if text.trim().is_empty() || text.contains('\0') {
+        return Err(invalid(
+            field,
+            &format!("{field} must contain text without NUL bytes."),
+        ));
+    }
+    let actual = text.chars().count();
+    if actual > limit {
+        return Err(PersonRequestError::TooManyCharacters {
+            field,
+            actual,
+            limit,
+        });
+    }
+    Ok(())
+}
+
+pub(super) fn clean_optional(
+    cleaner: &mut TextSanitizer,
+    text: &mut Option<String>,
+    location: &str,
+    field: &'static str,
+    limit: usize,
+) -> Result<(), PersonRequestError> {
+    if let Some(text) = text {
+        clean_text(cleaner, text, location, field, limit)?;
+    }
+    Ok(())
+}
+
+pub(super) async fn waiting_words(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    class: RequestWordClass,
+) -> Result<Option<String>, PersonRequestError> {
+    let Some(to) = row
+        .waits_on
+        .filter(|to| caller.is_agent() && Some(*to) != stored_id(caller.person_id()))
+    else {
+        return Ok(None);
+    };
+    let person = PersonRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(&caller.tenant_id, &[to.to_string()])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(PersonRequestError::NotFound)?;
+    let namespace = super::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
+        .await
+        .map_err(anyhow::Error::from)?
+        .remove(&caller.tenant_id)
+        .ok_or(PersonRequestError::NotFound)?;
+    let space = SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .current_identities(&[row.space_id])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(PersonRequestError::NotFound)?;
+    let has_chat = write
+        .state()
+        .connected_agent_in_space(
+            write.transaction(),
+            &caller.tenant_id,
+            &to.to_string(),
+            &row.space_id.to_string(),
+        )
+        .await?;
+    let key = format_key(KeyKind::Request, row.number);
+    let input = ServerWordsInput::builder()
+        .person(person.name)
+        .key(key.clone())
+        .request_id(row.id.to_string())
+        .destination(format!(
+            "{}/requests/{key}",
+            space_address(
+                &write.state().settings().web_base,
+                &namespace.slug,
+                &space.2
+            )
+        ))
+        .request_class(class)
+        .has_chat(has_chat)
+        .build();
+    let say = write
+        .state()
+        .settings()
+        .server_words
+        .render(ServerWordPlace::RequestWaiting, &input);
+    Ok((!say.is_empty()).then_some(say))
+}
+
+fn clean_options(
+    cleaner: &mut TextSanitizer,
+    mut options: Vec<AskQuestionOption>,
+    location: &str,
+) -> Result<Vec<serde_json::Value>, PersonRequestError> {
+    let mut labels = BTreeSet::new();
+    let mut recommended = 0;
+    for option in &mut options {
+        clean_text(
+            cleaner,
+            &mut option.label,
+            location,
+            "options.label",
+            TITLE_MAX_CHARACTERS,
+        )?;
+        if !labels.insert(option.label.clone()) {
+            return Err(invalid("options", "Option labels must be distinct."));
+        }
+        recommended += usize::from(option.recommended);
+    }
+    if recommended > 1 {
+        return Err(invalid("options", "Recommend at most one option."));
+    }
+    options.sort_by_key(|option| !option.recommended);
+    Ok(options.into_iter().map(|option| serde_json::json!({"id": Uuid::now_v7(), "label": option.label, "recommended": option.recommended})).collect())
+}
+
+async fn opening(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    (to, task): (&str, Option<&Secret<String>>),
+    kind: &str,
+) -> Result<space_person_request::Model, PersonRequestError> {
+    let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
+    let space_id = authorized.space.id.to_string();
+    let members = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active_in_space(&caller.tenant_id, &space_id)
+        .await?;
+    let recipient = stored_id(to).filter(|to| {
+        members.iter().any(|member| {
+            member.account_id == *to && member.agent_id.is_none() && member.role != "viewer"
+        })
+    });
+    let recipient = recipient.ok_or_else(|| {
+        invalid(
+            "to",
+            "Ask an active Owner, Admin, or Contributor in this space.",
+        )
+    })?;
+    let task = if let Some(task) = task {
+        let task = resolve_task(
+            write.transaction(),
+            caller,
+            Some(&authorized.space),
+            task.expose(),
+        )
+        .await?
+        .filter(|task| task.space_id == authorized.space.id)
+        .ok_or(super::TaskAccessError::NotFound)?;
+        TaskRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock_by_id(&task.id.to_string())
+            .await?
+    } else {
+        None
+    };
+    let number = SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .take_number(&space_id, space::Column::NextPersonRequestNumber)
+        .await?;
+    new_request(
+        caller,
+        (authorized.space.id, number),
+        (kind, task),
+        recipient,
+        database_now(write.transaction()).await?,
+    )
+}
+
+fn new_request(
+    caller: &Caller,
+    (space_id, number): (Uuid, i64),
+    (kind, task): (&str, Option<space_task::Model>),
+    recipient: Uuid,
+    now: DateTime<Utc>,
+) -> Result<space_person_request::Model, PersonRequestError> {
+    Ok(space_person_request::Model {
+        id: Uuid::now_v7(),
+        space_id,
+        number,
+        requested_by: require_stored_id(caller.person_id())?,
+        requester_agent_id: caller.agent_id(),
+        from_task_id: task.as_ref().map(|task| task.id),
+        open_task_id: None,
+        waits_on: Some(recipient),
+        status: "pending".into(),
+        kind: kind.into(),
+        cause: None,
+        decided_by: None,
+        decided_at: None,
+        created_at: now.fixed_offset(),
+        target_version: task.map_or(1, |task| task.result_version.max(1)),
+        blocking: false,
+        prompt: None,
+        why: None,
+        meanwhile: None,
+        if_no_answer_text: None,
+        if_no_answer_at: None,
+        options: None,
+        values: None,
+        decided_channel: None,
+        decided_device: None,
+        decision_id: None,
+        resolution_decision: None,
+        resolution_option_id: None,
+        resolution_text: None,
+        picked_up_at: None,
+    })
+}
+
+async fn persist_ask(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: space_person_request::Model,
+    operation: WriteOperation,
+    cleaner: TextSanitizer,
+) -> Result<AskedRequest, PersonRequestError> {
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert_many(vec![row.clone().into_active_model()])
+        .await?;
+    request_event(write, caller, &row, operation, None);
+    let say = waiting_words(write, caller, &row, RequestWordClass::Urgent).await?;
+    let request = person_request_result(
+        caller,
+        write.handle(),
+        &row.space_id.to_string(),
+        super::key::ItemRef::Id(&row.id.to_string()),
+    )
+    .await?;
+    Ok(AskedRequest {
+        request,
+        say,
+        removed: cleaner.into_removals(),
+    })
+}
+
+fn prepare_question(
+    row: &mut space_person_request::Model,
+    mut input: AskQuestion,
+) -> Result<TextSanitizer, PersonRequestError> {
+    if input.wait && row.from_task_id.is_none() {
+        return Err(invalid("wait", "wait requires task_id."));
+    }
+    let mut cleaner = TextSanitizer::new();
+    let location = format!("{}'s question", format_key(KeyKind::Request, row.number));
+    clean_text(
+        &mut cleaner,
+        &mut input.question,
+        &location,
+        "question",
+        CHECKPOINT_MAX_CHARACTERS,
+    )?;
+    clean_optional(
+        &mut cleaner,
+        &mut input.why,
+        &location,
+        "why",
+        TITLE_MAX_CHARACTERS,
+    )?;
+    clean_optional(
+        &mut cleaner,
+        &mut input.meanwhile,
+        &location,
+        "meanwhile",
+        TITLE_MAX_CHARACTERS,
+    )?;
+    if input
+        .why
+        .as_ref()
+        .is_some_and(|why| why.contains(['\n', '\r']))
+    {
+        return Err(invalid("why", "why must be a single line."));
+    }
+    if let Some(fallback) = &mut input.if_no_answer {
+        clean_text(
+            &mut cleaner,
+            &mut fallback.text,
+            &location,
+            "if_no_answer.text",
+            TITLE_MAX_CHARACTERS,
+        )?;
+    }
+    let options = clean_options(&mut cleaner, input.options, &location)?;
+    row.prompt = Some(input.question);
+    row.why = input.why;
+    row.meanwhile = input.meanwhile;
+    row.if_no_answer_text = input
+        .if_no_answer
+        .as_ref()
+        .map(|fallback| fallback.text.clone());
+    row.if_no_answer_at = input
+        .if_no_answer
+        .map(|fallback| fallback.by.0.fixed_offset());
+    row.options = Some(serde_json::Value::Array(options));
+    row.blocking = input.wait;
+    Ok(cleaner)
+}

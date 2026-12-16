@@ -1413,7 +1413,10 @@ async fn assert_ownerless_visibility(
     assert_eq!(current.details.status, PersonRequestStatus::Pending);
     assert!(current.details.waits_on.is_none());
     assert!(current.details.assignments.last().unwrap().to.is_none());
-    assert_eq!(current.details.proposals[0].decisions, ["decline"]);
+    assert_eq!(
+        serde_json::to_value(&current.details.proposals[0].decisions)?[0]["operation"],
+        "decline"
+    );
     let visible = read_person_request(&fixture.state, viewer, SPACE, &current.details.id).await?;
     assert!(visible.details.proposals[0].decisions.is_empty());
     assert_eq!(
@@ -1606,7 +1609,10 @@ async fn own_party_contributor_passes_on(fixture: &Fixture, bob: &Caller) -> any
         passed.details.assignments.last().unwrap().cause,
         "role_changed"
     );
-    assert_eq!(passed.details.proposals[0].decisions, ["decline"]);
+    assert_eq!(
+        serde_json::to_value(&passed.details.proposals[0].decisions)?[0]["operation"],
+        "decline"
+    );
     change_space_member_role(
         &fixture.state,
         &fixture.person,

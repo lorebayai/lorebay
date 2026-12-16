@@ -1,7 +1,7 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, boolean, text, text_null, timestamp_with_time_zone,
-    timestamp_with_time_zone_null, uuid, uuid_null,
+    big_integer, big_integer_null, boolean, json_binary_null, text, text_null,
+    timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
 use super::identifiers::*;
@@ -14,6 +14,25 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(person_request()).await?;
+        manager.create_table(request_hold()).await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("space_request_hold_request_id_key")
+                    .table(SpaceRequestHold::Table)
+                    .col(SpaceRequestHold::RequestId)
+                    .unique()
+                    .and_where(Expr::col(SpaceRequestHold::State).eq("held"))
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .create_index(index(
+                "space_request_hold_state_deadline_at_idx",
+                SpaceRequestHold::Table,
+                [SpaceRequestHold::State, SpaceRequestHold::DeadlineAt],
+            ))
+            .await?;
         manager.create_table(knowledge_proposal()).await?;
         manager.create_table(agent_approval()).await?;
         manager.create_table(assignment()).await?;
@@ -57,7 +76,7 @@ impl MigrationTrait for Migration {
 }
 
 fn person_request() -> TableCreateStatement {
-    Table::create()
+    let mut table = Table::create()
         .table(SpacePersonRequest::Table)
         .col(uuid(SpacePersonRequest::Id).primary_key())
         .col(uuid(SpacePersonRequest::SpaceId))
@@ -70,22 +89,6 @@ fn person_request() -> TableCreateStatement {
         .col(text(SpacePersonRequest::Status))
         .col(text(SpacePersonRequest::Kind))
         .col(text_null(SpacePersonRequest::Cause))
-        .check((
-            "space_person_request_cause_check",
-            Expr::col(SpacePersonRequest::Cause).is_in([
-                "agent_disconnected",
-                "agent_removed",
-                "person_left",
-                "person_removed",
-                "sponsor_left",
-                "sponsor_removed",
-                "sponsor_role_changed",
-            ]),
-        ))
-        .check((
-            "space_person_request_kind_check",
-            Expr::col(SpacePersonRequest::Kind).is_in(["knowledge", "agent_join"]),
-        ))
         .col(uuid_null(SpacePersonRequest::DecidedBy))
         .col(timestamp_with_time_zone_null(SpacePersonRequest::DecidedAt))
         .col(timestamp_with_time_zone(SpacePersonRequest::CreatedAt))
@@ -102,8 +105,16 @@ fn person_request() -> TableCreateStatement {
                 .unique()
                 .col(SpacePersonRequest::OpenTaskId),
         )
-        .check(Expr::col(SpacePersonRequest::Status).is_in(["pending", "resolved", "withdrawn"]))
-        .check(person_request_state())
+        .check((
+            "space_person_request_status_check",
+            Expr::col(SpacePersonRequest::Status).is_in([
+                "pending",
+                "resolved",
+                "withdrawn",
+                "stale",
+            ]),
+        ))
+        .check(("space_person_request_state_check", person_request_state()))
         .foreign_key(
             ForeignKey::create()
                 .from(SpacePersonRequest::Table, SpacePersonRequest::SpaceId)
@@ -115,7 +126,10 @@ fn person_request() -> TableCreateStatement {
                 .to(SpaceTask::Table, SpaceTask::Id)
                 .on_delete(ForeignKeyAction::SetNull),
         )
-        .to_owned()
+        .to_owned();
+    request_checks(&mut table);
+    request_columns(&mut table);
+    table
 }
 
 fn person_request_state() -> Cond {
@@ -128,11 +142,15 @@ fn person_request_state() -> Cond {
         )
         .add(
             Cond::all()
-                .add(Expr::col(SpacePersonRequest::Status).is_in(["resolved", "withdrawn"]))
+                .add(Expr::col(SpacePersonRequest::Status).is_in([
+                    "resolved",
+                    "withdrawn",
+                    "stale",
+                ]))
                 .add(Expr::col(SpacePersonRequest::DecidedAt).is_not_null())
                 .add(
                     Cond::any()
-                        .add(Expr::col(SpacePersonRequest::Status).eq("withdrawn"))
+                        .add(Expr::col(SpacePersonRequest::Status).is_in(["withdrawn", "stale"]))
                         .add(Expr::col(SpacePersonRequest::DecidedBy).is_not_null()),
                 )
                 .add(Expr::col(SpacePersonRequest::OpenTaskId).is_null()),
@@ -478,4 +496,163 @@ fn agent_approval() -> TableCreateStatement {
                 .to(Member::Table, Member::Id),
         )
         .to_owned()
+}
+
+fn request_columns(table: &mut TableCreateStatement) {
+    table
+        .col(big_integer(SpacePersonRequest::TargetVersion).default(1))
+        .check((
+            "space_person_request_target_version_check",
+            Expr::col(SpacePersonRequest::TargetVersion).gte(1),
+        ))
+        .col(boolean(SpacePersonRequest::Blocking).default(false))
+        .col(timestamp_with_time_zone_null(
+            SpacePersonRequest::IfNoAnswerAt,
+        ))
+        .col(json_binary_null(SpacePersonRequest::Options))
+        .col(json_binary_null(SpacePersonRequest::Values))
+        .col(uuid_null(SpacePersonRequest::DecisionId))
+        .col(uuid_null(SpacePersonRequest::ResolutionOptionId))
+        .col(timestamp_with_time_zone_null(
+            SpacePersonRequest::PickedUpAt,
+        ));
+    request_text_columns(table);
+    table
+        .col(text_null(SpacePersonRequest::DecidedChannel))
+        .check((
+            "space_person_request_decided_channel_check",
+            Expr::col(SpacePersonRequest::DecidedChannel).is_in(["web", "cli"]),
+        ))
+        .col(text_null(SpacePersonRequest::ResolutionDecision))
+        .check((
+            "space_person_request_resolution_decision_check",
+            Expr::col(SpacePersonRequest::ResolutionDecision).is_in([
+                "answer_request",
+                "approve_request",
+                "decline_request",
+            ]),
+        ))
+        .col(text_null(SpacePersonRequest::ResolutionText))
+        .check((
+            "space_person_request_resolution_text_check",
+            Cond::any()
+                .add(Expr::col(SpacePersonRequest::ResolutionText).is_null())
+                .add(
+                    Cond::all()
+                        .add(
+                            Expr::col(SpacePersonRequest::ResolutionDecision).eq("decline_request"),
+                        )
+                        .add(length(SpacePersonRequest::ResolutionText).between(1, 2000)),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("answer_request"))
+                        .add(length(SpacePersonRequest::ResolutionText).between(1, 20000)),
+                ),
+        ));
+}
+
+fn request_hold() -> TableCreateStatement {
+    Table::create()
+        .table(SpaceRequestHold::Table)
+        .col(uuid(SpaceRequestHold::Id).primary_key())
+        .col(uuid(SpaceRequestHold::TenantId))
+        .col(uuid(SpaceRequestHold::SpaceId))
+        .col(uuid(SpaceRequestHold::RequestId))
+        .col(uuid(SpaceRequestHold::HolderPersonId))
+        .col(uuid(SpaceRequestHold::OptionId))
+        .col(text(SpaceRequestHold::Kind))
+        .check((
+            "space_request_hold_kind_check",
+            Expr::col(SpaceRequestHold::Kind).is_in(["pick"]),
+        ))
+        .col(text(SpaceRequestHold::Channel))
+        .check((
+            "space_request_hold_channel_check",
+            Expr::col(SpaceRequestHold::Channel).is_in(["web"]),
+        ))
+        .col(text(SpaceRequestHold::State))
+        .check((
+            "space_request_hold_state_check",
+            Expr::col(SpaceRequestHold::State).is_in(["held", "settled", "taken_back", "beaten"]),
+        ))
+        .col(timestamp_with_time_zone(SpaceRequestHold::DeadlineAt))
+        .col(uuid_null(SpaceRequestHold::BeatenBy))
+        .col(text_null(SpaceRequestHold::BeatenChannel))
+        .check((
+            "space_request_hold_beaten_channel_check",
+            Expr::col(SpaceRequestHold::BeatenChannel).is_in(["web", "cli"]),
+        ))
+        .col(timestamp_with_time_zone_null(SpaceRequestHold::BeatenAt))
+        .col(timestamp_with_time_zone(SpaceRequestHold::CreatedAt))
+        .col(timestamp_with_time_zone(SpaceRequestHold::UpdatedAt))
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_request_hold_request_id_fkey")
+                .from(SpaceRequestHold::Table, SpaceRequestHold::RequestId)
+                .to(SpacePersonRequest::Table, SpacePersonRequest::Id),
+        )
+        .to_owned()
+}
+
+fn request_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_person_request_cause_check",
+            Expr::col(SpacePersonRequest::Cause).is_in([
+                "agent_disconnected",
+                "agent_removed",
+                "person_left",
+                "person_removed",
+                "sponsor_left",
+                "sponsor_removed",
+                "sponsor_role_changed",
+            ]),
+        ))
+        .check((
+            "space_person_request_kind_check",
+            Expr::col(SpacePersonRequest::Kind).is_in([
+                "knowledge",
+                "agent_join",
+                "question",
+                "approval",
+            ]),
+        ));
+}
+
+fn request_text_columns(table: &mut TableCreateStatement) {
+    table.col(text_null(SpacePersonRequest::Prompt)).check((
+        "space_person_request_prompt_check",
+        Expr::col(SpacePersonRequest::Prompt)
+            .is_null()
+            .or(length(SpacePersonRequest::Prompt).between(1, 20000)),
+    ));
+    table.col(text_null(SpacePersonRequest::Why)).check((
+        "space_person_request_why_check",
+        Expr::col(SpacePersonRequest::Why)
+            .is_null()
+            .or(length(SpacePersonRequest::Why).between(1, 200)),
+    ));
+    table.col(text_null(SpacePersonRequest::Meanwhile)).check((
+        "space_person_request_meanwhile_check",
+        Expr::col(SpacePersonRequest::Meanwhile)
+            .is_null()
+            .or(length(SpacePersonRequest::Meanwhile).between(1, 200)),
+    ));
+    table
+        .col(text_null(SpacePersonRequest::IfNoAnswerText))
+        .check((
+            "space_person_request_if_no_answer_text_check",
+            Expr::col(SpacePersonRequest::IfNoAnswerText)
+                .is_null()
+                .or(length(SpacePersonRequest::IfNoAnswerText).between(1, 200)),
+        ));
+    table
+        .col(text_null(SpacePersonRequest::DecidedDevice))
+        .check((
+            "space_person_request_decided_device_check",
+            Expr::col(SpacePersonRequest::DecidedDevice)
+                .is_null()
+                .or(length(SpacePersonRequest::DecidedDevice).between(1, 200)),
+        ));
 }

@@ -17,13 +17,37 @@ pub enum ServerWordPlace {
     FirstSpaceNextStep,
     InboxTail,
     JoinPromptConnectLine,
+    RequestWaiting,
     SponsorOnlyAgentControl,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub enum RequestWordClass {
+    #[default]
+    Look,
+    Urgent,
 }
 
 /// Each place supplies its applicable names and context; other fields retain their defaults.
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "existing host input fields remain compatible and has_chat is an independent request fact"
+)]
 pub struct ServerWordsInput {
+    #[builder(default = String::new())]
+    pub person: String,
+    #[builder(default = String::new())]
+    pub key: String,
+    #[builder(default = String::new())]
+    pub request_id: String,
+    #[builder(default = String::new())]
+    pub destination: String,
+    #[builder(default = RequestWordClass::Look)]
+    pub request_class: RequestWordClass,
+    #[builder(default = false)]
+    pub has_chat: bool,
     #[builder(default = String::new())]
     pub agent: String,
     #[builder(default = String::new())]
@@ -89,6 +113,7 @@ impl ServerWords {
                 }
             }
             ServerWordPlace::JoinPromptConnectLine => "The chat app connects from its vendor's side, so this server must be reachable from the internet over HTTPS. Otherwise, connect a coding tool from your own network.".into(),
+            ServerWordPlace::RequestWaiting => request_waiting(input),
             ServerWordPlace::SponsorOnlyAgentControl => {
                 let space = input.space.as_ref().map(|space| format!(" from {space}")).unwrap_or_default();
                 format!("Only {} or a Server admin can {} {}{space}.", input.sponsor, input.action, input.agent)
@@ -103,5 +128,29 @@ impl fmt::Debug for ServerWords {
             .debug_tuple("ServerWords")
             .field(&self.0.keys())
             .finish()
+    }
+}
+
+fn request_waiting(input: &ServerWordsInput) -> String {
+    let ServerWordsInput {
+        person,
+        key,
+        request_class,
+        has_chat,
+        ..
+    } = input;
+    match (request_class, has_chat) {
+        (RequestWordClass::Urgent, true) => format!(
+            "{key} is waiting on {person}; {person}'s agent brings it at its next session start. To reach {person} sooner, tell {person}, or have {person} ask their agent."
+        ),
+        (RequestWordClass::Urgent, false) => format!(
+            "{key} is waiting on {person}, and no agent of {person}'s here brings it. Tell {person}, who reads it from the Lorebay CLI: lorebay request list."
+        ),
+        (RequestWordClass::Look, true) => format!(
+            "{key} waits for {person} to look; {person}'s agent gives it at its next session start."
+        ),
+        (RequestWordClass::Look, false) => format!(
+            "{key} waits for {person} to look; {person} sees it when {person} next runs lorebay request list."
+        ),
     }
 }

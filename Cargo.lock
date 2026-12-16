@@ -3021,6 +3021,7 @@ dependencies = [
  "typed-builder",
  "unicode-normalization",
  "url",
+ "utoipa",
  "uuid",
 ]
 

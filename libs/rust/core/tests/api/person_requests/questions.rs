@@ -1,0 +1,1145 @@
+use std::sync::Arc;
+
+use chrono::{DateTime, Duration, Timelike, Utc};
+use lorebay_core::{
+    ActorChannel, AskApproval, AskQuestion, AskedRequest, Caller, CreatedTask, DecidedRequest,
+    PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters, PersonRequestStatus,
+    PersonRequestTarget, Position, RequestAnswer, RequestApproval, RequestDecline,
+    SettleHeldDecisionsJob, SpaceRole, TaskChanges, WaitingRequestFilters, answer_request,
+    approve_request, ask_approval, ask_question, change_space_member_role, change_task,
+    decline_request, list_person_requests, list_waiting_requests, read_events, read_person_request,
+    record_pickup_if_needed, record_request_pickup, withdraw_person_request,
+};
+use lorebay_jobs::{
+    InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, RunningJobs,
+};
+use lorebay_types::Parts;
+use sea_orm::{
+    ConnectionTrait,
+    sea_query::{Alias, Expr, ExprTrait, Query},
+};
+use serde_json::{Value, json};
+
+use super::super::events::{WAIT, eventually};
+use super::super::helpers::{Fixture, SPACE, target, with_postgres, with_sqlite};
+use super::writes::{member, person, proposal};
+
+#[tokio::test]
+async fn ask_question_and_approval_preserve_words_and_enforce_asking_roles() {
+    with_postgres(async |fixture| asking(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| asking(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn answer_and_approval_bind_first_decision_and_stale_task_result() {
+    with_postgres(async |fixture| decisions_and_stale(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| decisions_and_stale(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn held_pick_supports_undo_beating_and_expired_read_settlement() {
+    with_postgres(async |fixture| held_picks(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| held_picks(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn held_pick_settles_before_departure_passing_and_stale_result() {
+    with_postgres(async |fixture| hold_lifecycle(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| hold_lifecycle(fixture).await.unwrap()).await;
+}
+
+async fn asking(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let task = fixture.task("Explore deployment").await;
+    let asked = question(fixture, &fixture.agent, &bob, json!({
+        "question":"Which region?", "options":[{"label":"West"},{"label":"East","recommended":true}],
+        "why":"Deployment needs a region", "meanwhile":"Read the deployment guide",
+        "if_no_answer":{"text":"Keep the deployment paused", "by":"2030-01-01T00:00:00.000Z"},
+        "task_id":task.task_id, "wait":true
+    })).await?;
+    let value = serde_json::to_value(&asked.request)?;
+    assert_eq!(value["kind"], "question");
+    assert_eq!(value["words"]["options"][0]["label"], "East");
+    assert_eq!(value["words"]["why"], "Deployment needs a region");
+    assert_eq!(value["words"]["meanwhile"], "Read the deployment guide");
+    assert_eq!(
+        value["words"]["if_no_answer"]["text"],
+        "Keep the deployment paused"
+    );
+    assert_eq!(value["target"]["version"], 1);
+    assert!(asked.request.details.blocking);
+    assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
+    assert!(
+        asked
+            .say
+            .unwrap()
+            .contains("R-1 is waiting on bob, and no agent of bob's here brings it.")
+    );
+    let approval = approval(fixture, &fixture.agent, &bob, Some(&task)).await?;
+    assert_eq!(
+        serde_json::to_value(&approval.request.details.words)?["values"][0]["value"],
+        "Production"
+    );
+    assert!(approval.request.details.blocking);
+    // These asks leave the Knowledge proposal's one-open-task slot available.
+    let knowledge = fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::submit_person_request(
+                write,
+                &fixture.agent,
+                lorebay_core::PersonRequestSource::Task(target(&task)),
+                super::writes::create("Deployment guide")?,
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(knowledge.person_request.details.kind, "proposal");
+    asking_refusals(fixture, &bob).await
+}
+
+async fn asking_refusals(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
+    let viewer = person(fixture, "viewer").await?;
+    member(fixture, "viewer", SpaceRole::Viewer).await?;
+    for recipient in [
+        viewer.clone(),
+        Caller {
+            person_id: uuid::Uuid::now_v7().to_string(),
+            ..bob.clone()
+        },
+    ] {
+        let error = question(
+            fixture,
+            &fixture.agent,
+            &recipient,
+            json!({"question":"Can you decide?"}),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code(), "validation.failed");
+        assert!(error.to_string().contains("Owner, Admin, or Contributor"));
+    }
+    let error = question(fixture, &viewer, bob, json!({"question":"A question"}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "access.role_not_allowed");
+    for (body, expected) in [
+        (json!({"question":"\u{200b}"}), "must contain text"),
+        (
+            json!({"question":"x".repeat(20_001)}),
+            "20,001 characters; the limit is 20,000",
+        ),
+        (
+            json!({"question":"Choices", "options":[{"label":"East"},{"label":"E\u{200b}ast"}]}),
+            "distinct",
+        ),
+        (
+            json!({"question":"Why?", "why":"two\nlines"}),
+            "single line",
+        ),
+        (json!({"question":"Wait?", "wait":true}), "requires task_id"),
+    ] {
+        let error = question(fixture, &fixture.agent, bob, body)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "validation.failed");
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+    let error = approval(fixture, &fixture.person, bob, None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "task.agent_only");
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one request lifecycle includes its required refusals and readback"
+)]
+async fn decisions_and_stale(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let question = question(
+        fixture,
+        &fixture.agent,
+        &bob,
+        json!({"question":"Where?", "options":[{"label":"East"},{"label":"West"}]}),
+    )
+    .await?;
+    let id = question.request.details.id;
+    let words = serde_json::to_value(question.request.details.words.as_ref().unwrap())?;
+    let picked = words["options"][0]["id"].as_str().unwrap();
+    let picked = json!({"option":picked});
+    let first = answer(fixture, &bob, &id, picked.clone()).await?;
+    let repeated = answer(fixture, &bob, &id, picked).await?;
+    assert_eq!(
+        serde_json::to_value(first.request)?,
+        serde_json::to_value(repeated.request)?
+    );
+    let conflict = answer(fixture, &bob, &id, json!({"text":"Another answer"}))
+        .await
+        .unwrap_err();
+    assert_eq!(conflict.code(), "request.already_decided");
+    assert!(
+        conflict
+            .to_string()
+            .contains("already answered by bob CLI at")
+    );
+    let first_read = read_person_request(&fixture.state, &fixture.agent, SPACE, &id).await?;
+    assert!(
+        first_read
+            .details
+            .receipts
+            .as_ref()
+            .unwrap()
+            .picked_up_at
+            .is_none()
+    );
+    let other_pickup = fixture
+        .state
+        .run_write(async |write| record_request_pickup(write, &bob, &id).await)
+        .await?;
+    assert!(other_pickup.is_none());
+    assert!(
+        read_person_request(&fixture.state, &fixture.agent, SPACE, &id)
+            .await?
+            .details
+            .receipts
+            .unwrap()
+            .picked_up_at
+            .is_none()
+    );
+    let pickup = fixture
+        .state
+        .run_write(async |write| record_request_pickup(write, &fixture.agent, &id).await)
+        .await?;
+    let again = fixture
+        .state
+        .run_write(async |write| record_request_pickup(write, &fixture.agent, &id).await)
+        .await?;
+    assert!(pickup.is_some());
+    assert_eq!(pickup, again);
+    fixture
+        .state
+        .run_write(async |write| record_request_pickup(write, &bob, &id).await)
+        .await?;
+    assert_eq!(
+        read_person_request(&fixture.state, &fixture.agent, SPACE, &id)
+            .await?
+            .details
+            .receipts
+            .unwrap()
+            .picked_up_at,
+        pickup
+    );
+    decision_refusals(fixture, &bob).await?;
+    approval_decisions(fixture, &bob).await?;
+    stale_requests(fixture, &bob).await?;
+    let events = request_events(fixture).await?;
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == "request.resolved"
+                && event
+                    .refs
+                    .record
+                    .as_ref()
+                    .is_some_and(|record| record.id.to_string() == id))
+            .count(),
+        1
+    );
+    assert!(events.iter().all(|event| event.kind != "request.picked_up"));
+    viewer_pickup(fixture, &bob).await
+}
+
+async fn viewer_pickup(fixture: &Fixture, sponsor: &Caller) -> anyhow::Result<()> {
+    let agent = fixture.agent_named(sponsor, "Reader").await;
+    let asked = question(
+        fixture,
+        &agent,
+        &fixture.person,
+        json!({"question":"Which route?"}),
+    )
+    .await?;
+    let id = &asked.request.details.id;
+    answer(fixture, &fixture.person, id, json!({"text":"East"})).await?;
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Viewer,
+    )
+    .await?;
+    let mut read = read_person_request(&fixture.state, &agent, SPACE, id).await?;
+    assert_eq!(read.details.status, PersonRequestStatus::Resolved);
+    assert!(
+        read.details
+            .receipts
+            .as_ref()
+            .unwrap()
+            .picked_up_at
+            .is_none()
+    );
+    record_pickup_if_needed(&fixture.state, &agent, &mut read).await?;
+    let pickup = read.details.receipts.unwrap().picked_up_at;
+    assert!(pickup.is_some());
+    let mut again = read_person_request(&fixture.state, &agent, SPACE, id).await?;
+    record_pickup_if_needed(&fixture.state, &agent, &mut again).await?;
+    assert_eq!(again.details.receipts.unwrap().picked_up_at, pickup);
+    Ok(())
+}
+
+async fn decision_refusals(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
+    let asked = question(
+        fixture,
+        &fixture.agent,
+        bob,
+        json!({"question":"Write an answer"}),
+    )
+    .await?;
+    let id = &asked.request.details.id;
+    let wrong = answer(fixture, &fixture.person, id, json!({"text":"wrong person"}))
+        .await
+        .unwrap_err();
+    assert_eq!(wrong.code(), "request.not_decider");
+    let agent = answer(fixture, &fixture.agent, id, json!({"text":"wrong caller"}))
+        .await
+        .unwrap_err();
+    assert_eq!(agent.code(), "caller.person_only");
+    let viewer = person(fixture, "viewer").await?;
+    member(fixture, "viewer", SpaceRole::Viewer).await?;
+    let error = answer(fixture, &viewer, id, json!({"text":"Viewer answer"}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "access.role_not_allowed");
+    let wrong_kind = fixture
+        .state
+        .run_write(async |write| {
+            approve_request(write, bob, SPACE, id, RequestApproval::default()).await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(wrong_kind.code(), "validation.failed");
+    assert!(wrong_kind.to_string().contains("answer_request"));
+    for text in ["\u{200b}".into(), "x".repeat(20_001)] {
+        let error = answer(fixture, bob, id, json!({"text":text}))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "validation.failed");
+    }
+    let written = answer(fixture, bob, id, json!({"text":"x".repeat(20_000)})).await?;
+    assert_eq!(
+        written.request.details.resolution.unwrap().outcome.len(),
+        20_000
+    );
+    Ok(())
+}
+
+async fn approval_decisions(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
+    let one = approval(fixture, &fixture.agent, bob, None).await?;
+    let approved = fixture
+        .state
+        .run_write(async |write| {
+            approve_request(
+                write,
+                bob,
+                SPACE,
+                &one.request.details.id,
+                RequestApproval::default(),
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(
+        approved.request.details.resolution.unwrap().decision,
+        "approve_request"
+    );
+    for reason in [None, Some("Keep it paused".into())] {
+        let asked = approval(fixture, &fixture.agent, bob, None).await?;
+        let declined = fixture
+            .state
+            .run_write(async |write| {
+                decline_request(
+                    write,
+                    bob,
+                    SPACE,
+                    &asked.request.details.id,
+                    RequestDecline {
+                        reason: reason.clone(),
+                        version: None,
+                    },
+                )
+                .await
+            })
+            .await?;
+        let resolution = declined.request.details.resolution.unwrap();
+        assert_eq!(resolution.decision, "decline_request");
+        assert_eq!(
+            resolution.outcome,
+            reason.unwrap_or_else(|| "Declined".into())
+        );
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one request lifecycle includes its required refusals and readback"
+)]
+async fn stale_requests(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
+    let task = fixture.task("New result").await;
+    let q = question(
+        fixture,
+        &fixture.agent,
+        bob,
+        json!({"question":"Which result?", "task_id":task.task_id}),
+    )
+    .await?;
+    change_result(fixture, &task, "First result").await?;
+    assert_eq!(
+        read_person_request(&fixture.state, bob, SPACE, &q.request.details.id)
+            .await?
+            .details
+            .status,
+        PersonRequestStatus::Pending
+    );
+    let a = approval(fixture, &fixture.agent, bob, Some(&task)).await?;
+    let knowledge = proposal(fixture, &fixture.person, "Knowledge remains open").await?;
+    change_result(fixture, &task, "Newer result").await?;
+    for id in [&q.request.details.id, &a.request.details.id] {
+        let read = read_person_request(&fixture.state, bob, SPACE, id).await?;
+        assert_eq!(read.details.status, PersonRequestStatus::Stale);
+        assert!(read.details.resolution.is_none());
+        assert!(read.details.decisions.is_empty());
+    }
+    let error = answer(fixture, bob, &q.request.details.id, json!({"text":"Late"}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.already_stale");
+    assert!(error.to_string().contains("result is at v2"));
+    let error = fixture
+        .state
+        .run_write(async |write| {
+            approve_request(
+                write,
+                bob,
+                SPACE,
+                &a.request.details.id,
+                RequestApproval::default(),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.already_stale");
+    assert_eq!(
+        read_person_request(
+            &fixture.state,
+            bob,
+            SPACE,
+            &knowledge.person_request.details.id
+        )
+        .await?
+        .details
+        .status,
+        PersonRequestStatus::Pending
+    );
+    let newer = question(
+        fixture,
+        &fixture.agent,
+        bob,
+        json!({"question":"Newer version?", "task_id":task.task_id}),
+    )
+    .await?;
+    let error = answer(
+        fixture,
+        bob,
+        &newer.request.details.id,
+        json!({"text":"Old answer", "version":1}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code(), "request.version_changed");
+    assert!(error.to_string().contains(&format!(
+        "{}'s result is at v2; the answer was for v1.",
+        task.key
+    )));
+    for id in [&q.request.details.id, &a.request.details.id] {
+        let withdrawn = fixture
+            .state
+            .run_write(async |write| {
+                withdraw_person_request(write, &fixture.agent, PersonRequestTarget::Id(id), None)
+                    .await
+            })
+            .await?;
+        assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one held-pick lifecycle checks undo, withdrawal and settlement together"
+)]
+async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let holder = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let asked = hold_question(fixture, &holder).await?;
+    let id = &asked.request.details.id;
+    let words = serde_json::to_value(asked.request.details.words.as_ref().unwrap())?;
+    let option = words["options"][0]["id"].as_str().unwrap();
+    let error = answer(
+        fixture,
+        &fixture.person,
+        id,
+        json!({"option":option,"hold":true}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code(), "caller.browser_only");
+    let held = answer(fixture, &holder, id, json!({"option":option,"hold":true})).await?;
+    assert_eq!(held.request.details.status, PersonRequestStatus::Pending);
+    assert_eq!(held.request.details.hold.as_ref().unwrap().state, "held");
+    assert!(
+        read_person_request(&fixture.state, &fixture.agent, SPACE, id)
+            .await?
+            .details
+            .hold
+            .is_none()
+    );
+    let error = answer(fixture, &holder, id, json!({"option":option,"hold":true}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "validation.failed");
+    let undone = answer(fixture, &holder, id, json!({"undo":true})).await?;
+    assert_eq!(
+        undone.request.details.hold.as_ref().unwrap().state,
+        "taken_back"
+    );
+    answer(fixture, &holder, id, json!({"option":option,"hold":true})).await?;
+    let beaten = answer(
+        fixture,
+        &fixture.person,
+        id,
+        json!({"text":"Immediate choice"}),
+    )
+    .await?;
+    let hold = beaten.request.details.hold.unwrap();
+    assert_eq!(hold.state, "beaten");
+    let withdrawn = hold_question(fixture, &holder).await?;
+    let withdrawn_id = &withdrawn.request.details.id;
+    let words = serde_json::to_value(withdrawn.request.details.words.as_ref().unwrap())?;
+    answer(
+        fixture,
+        &holder,
+        withdrawn_id,
+        json!({"option":words["options"][0]["id"],"hold":true}),
+    )
+    .await?;
+    let withdrawn = fixture
+        .state
+        .run_write(async |write| {
+            withdraw_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestTarget::Id(withdrawn_id),
+                None,
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(
+        read_person_request(&fixture.state, &holder, SPACE, withdrawn_id)
+            .await?
+            .details
+            .hold
+            .unwrap()
+            .state,
+        "taken_back"
+    );
+    backdate(fixture, withdrawn_id).await?;
+    expired_hold(fixture, &holder).await?;
+    assert!(request_events(fixture).await?.iter().all(|event| {
+        event.kind != "request.resolved"
+            || event
+                .refs
+                .record
+                .as_ref()
+                .is_none_or(|record| record.id.to_string() != *withdrawn_id)
+    }));
+    assert_eq!(hold.beaten_by.unwrap().channel, "CLI");
+    Ok(())
+}
+
+async fn expired_hold(fixture: &Fixture, holder: &Caller) -> anyhow::Result<()> {
+    let agent_id = expired_agent_pickup(fixture, holder).await?;
+    let asker = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let asked = question(
+        fixture,
+        &asker,
+        holder,
+        json!({"question":"Choose route", "options":[{"label":"East"},{"label":"West"}]}),
+    )
+    .await?;
+    let id = &asked.request.details.id;
+    let words = serde_json::to_value(asked.request.details.words.as_ref().unwrap())?;
+    let option = words["options"][0]["id"].as_str().unwrap();
+    answer(fixture, holder, id, json!({"option":option,"hold":true})).await?;
+    let deadline = backdate(fixture, id).await?;
+    let before = request_events(fixture).await?;
+    let read = read_person_request(&fixture.state, holder, SPACE, id).await?;
+    assert_eq!(read.details.status, PersonRequestStatus::Resolved);
+    assert_eq!(read.details.hold.as_ref().unwrap().state, "settled");
+    assert_eq!(
+        read.details.resolution.as_ref().unwrap().resolved_at,
+        lorebay_http::ApiTime(deadline)
+    );
+    let error = fixture
+        .state
+        .run_write(async |write| {
+            withdraw_person_request(write, &asker, PersonRequestTarget::Id(id), None).await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.already_decided");
+    expired_waiting_band(fixture, holder, &read).await?;
+    expired_request_pages(fixture, holder, &read, &agent_id).await?;
+    assert_eq!(request_events(fixture).await?.len(), before.len());
+    assert_expired_answers(fixture, holder, &read, deadline, before.len()).await?;
+    settle_expired_hold(fixture, holder, &asker, id, deadline).await?;
+    Ok(())
+}
+
+async fn expired_agent_pickup(fixture: &Fixture, holder: &Caller) -> anyhow::Result<String> {
+    let agent_asked = hold_question(fixture, holder).await?;
+    let agent_id = &agent_asked.request.details.id;
+    let words = serde_json::to_value(agent_asked.request.details.words.as_ref().unwrap())?;
+    let option = &words["options"][0]["id"];
+    answer(
+        fixture,
+        holder,
+        agent_id,
+        json!({"option":option,"hold":true}),
+    )
+    .await?;
+    let deadline = backdate(fixture, agent_id).await?;
+    let pickup = fixture
+        .state
+        .run_write(async |write| record_request_pickup(write, &fixture.agent, agent_id).await)
+        .await?;
+    assert!(pickup.is_some());
+    let picked = read_person_request(&fixture.state, &fixture.agent, SPACE, agent_id).await?;
+    assert_eq!(picked.details.status, PersonRequestStatus::Resolved);
+    assert_eq!(picked.details.receipts.unwrap().picked_up_at, pickup);
+    assert_eq!(
+        picked.details.resolution.unwrap().resolved_at,
+        lorebay_http::ApiTime(deadline)
+    );
+    Ok(agent_id.clone())
+}
+
+async fn expired_waiting_band(
+    fixture: &Fixture,
+    holder: &Caller,
+    read: &PersonRequest,
+) -> anyhow::Result<()> {
+    let id = &read.details.id;
+    let waiting = list_waiting_requests(
+        &fixture.state,
+        holder,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters::default(),
+        Some("UTC"),
+    )
+    .await?;
+    assert!(waiting.items.iter().all(|request| &request.id != id));
+    assert_eq!(waiting.head.unwrap().total, 0);
+    let resolution = read.details.resolution.as_ref().unwrap();
+    let resolved = waiting.resolved.unwrap();
+    assert_eq!(
+        resolved
+            .iter()
+            .find(|item| &item.request.id == id)
+            .map(|item| (
+                &item.request.status,
+                item.request
+                    .resolution
+                    .as_ref()
+                    .map(|value| value.decision.as_str()),
+                item.decided_by.as_str(),
+                item.decided_at,
+            )),
+        Some((
+            &read.details.status,
+            Some(resolution.decision.as_str()),
+            resolution.by.name.as_str(),
+            resolution.resolved_at.0.timestamp_millis(),
+        ))
+    );
+    Ok(())
+}
+
+async fn expired_request_pages(
+    fixture: &Fixture,
+    holder: &Caller,
+    read: &PersonRequest,
+    agent_id: &str,
+) -> anyhow::Result<()> {
+    let id = &read.details.id;
+    let pending = list_person_requests(
+        &fixture.state,
+        holder,
+        SPACE,
+        PageOptions::new(Some(1), None)?,
+        PersonRequestFilters::new(Some(PersonRequestStatus::Pending), None)?,
+    )
+    .await?;
+    assert!(
+        pending.items.is_empty(),
+        "expired holds must leave the pending list before settlement"
+    );
+    let filters = PersonRequestFilters::new(Some(PersonRequestStatus::Resolved), None)?;
+    let resolved = list_person_requests(
+        &fixture.state,
+        holder,
+        SPACE,
+        PageOptions::new(Some(1), None)?,
+        filters.clone(),
+    )
+    .await?;
+    assert_eq!(resolved.items.len(), 1);
+    assert_eq!(&resolved.items[0].id, id);
+    assert_eq!(resolved.items[0].status, read.details.status);
+    let next = list_person_requests(
+        &fixture.state,
+        holder,
+        SPACE,
+        PageOptions::new(Some(1), Some(resolved.next_cursor.unwrap()))?,
+        filters,
+    )
+    .await?;
+    assert_eq!(next.items.len(), 1);
+    assert_eq!(&next.items[0].id, agent_id);
+    Ok(())
+}
+
+async fn assert_expired_answers(
+    fixture: &Fixture,
+    holder: &Caller,
+    read: &PersonRequest,
+    deadline: DateTime<Utc>,
+    before: usize,
+) -> anyhow::Result<()> {
+    let id = &read.details.id;
+    let first_answer = format!(
+        "Nothing new was recorded. {} was already answered by {} on the web at {}: 'East'.",
+        read.details.key,
+        read.details.resolution.as_ref().unwrap().by.name,
+        deadline.format("%H:%M")
+    );
+    for input in [json!({"undo":true}), json!({"text":"Late answer"})] {
+        let error = answer(fixture, holder, id, input).await.unwrap_err();
+        assert_eq!(error.code(), "request.already_decided");
+        assert_eq!(error.to_string(), first_answer);
+        let after = read_person_request(&fixture.state, holder, SPACE, id).await?;
+        assert_eq!(after.details.status, PersonRequestStatus::Resolved);
+        assert_eq!(
+            serde_json::to_value(&after.details.resolution)?,
+            serde_json::to_value(&read.details.resolution)?
+        );
+    }
+    assert_eq!(request_events(fixture).await?.len(), before);
+    Ok(())
+}
+
+async fn settle_expired_hold(
+    fixture: &Fixture,
+    holder: &Caller,
+    asker: &Caller,
+    id: &str,
+    deadline: DateTime<Utc>,
+) -> anyhow::Result<()> {
+    let jobs = settlement_job(fixture).await?;
+    assert!(
+        eventually(WAIT, async || request_events(fixture)
+            .await
+            .unwrap()
+            .iter()
+            .any(|event| event.kind == "request.resolved"
+                && event
+                    .refs
+                    .record
+                    .as_ref()
+                    .is_some_and(|record| record.id.to_string() == id)))
+        .await
+    );
+    jobs.stop().await;
+    let resolved = request_events(fixture)
+        .await?
+        .into_iter()
+        .filter(|event| {
+            event.kind == "request.resolved"
+                && event
+                    .refs
+                    .record
+                    .as_ref()
+                    .is_some_and(|record| record.id.to_string() == id)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(resolved.len(), 1);
+    let resolved = &resolved[0];
+    assert_eq!(resolved.occurred_at, deadline);
+    assert_eq!(
+        resolved.actor.as_ref().unwrap().person_id.to_string(),
+        holder.person_id
+    );
+    assert_eq!(resolved.actor.as_ref().unwrap().channel, ActorChannel::Web);
+    assert_eq!(
+        resolved.recipients,
+        vec![uuid::Uuid::parse_str(&asker.person_id)?]
+    );
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one request lifecycle includes its required refusals and readback"
+)]
+async fn hold_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let agent = fixture.agent_named(&bob, "Bob's agent").await;
+    let holder = Caller {
+        channel: Some(ActorChannel::Web),
+        ..bob.clone()
+    };
+    let q = question(
+        fixture,
+        &agent,
+        &bob,
+        json!({"question":"Which route?", "options":[{"label":"East"}]}),
+    )
+    .await?;
+    let id = &q.request.details.id;
+    let words = serde_json::to_value(q.request.details.words.as_ref().unwrap())?;
+    let option = words["options"][0]["id"].as_str().unwrap();
+    answer(fixture, &holder, id, json!({"option":option,"hold":true})).await?;
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    assert_eq!(
+        read_person_request(&fixture.state, &bob, SPACE, id)
+            .await?
+            .details
+            .waits_on
+            .unwrap()
+            .id,
+        bob.person_id
+    );
+    let other = question(
+        fixture,
+        &fixture.agent,
+        &bob,
+        json!({"question":"Other sponsor's request", "options":[{"label":"East"}]}),
+    )
+    .await?;
+    let words = serde_json::to_value(other.request.details.words.as_ref().unwrap())?;
+    let other_option = words["options"][0]["id"].as_str().unwrap();
+    answer(
+        fixture,
+        &holder,
+        &other.request.details.id,
+        json!({"option":other_option,"hold":true}),
+    )
+    .await?;
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Viewer,
+    )
+    .await?;
+    let withdrawn = read_person_request(&fixture.state, &bob, SPACE, id).await?;
+    assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(withdrawn.details.hold.as_ref().unwrap().state, "taken_back");
+    let passed =
+        read_person_request(&fixture.state, &bob, SPACE, &other.request.details.id).await?;
+    assert_eq!(
+        passed.details.waits_on.unwrap().id,
+        fixture.person.person_id
+    );
+    assert_eq!(passed.details.hold.as_ref().unwrap().state, "taken_back");
+    stale_hold(fixture, false).await?;
+    stale_hold(fixture, true).await?;
+    Ok(())
+}
+
+async fn stale_hold(fixture: &Fixture, expired: bool) -> anyhow::Result<()> {
+    let task = fixture.task("Hold result binding").await;
+    change_result(fixture, &task, "Initial result").await?;
+    let holder = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let q = question(
+        fixture,
+        &fixture.agent,
+        &holder,
+        json!({"question":"Ship?", "options":[{"label":"Yes"}], "task_id":task.task_id}),
+    )
+    .await?;
+    let words = serde_json::to_value(q.request.details.words.as_ref().unwrap())?;
+    let option = words["options"][0]["id"].as_str().unwrap();
+    answer(
+        fixture,
+        &holder,
+        &q.request.details.id,
+        json!({"option":option,"hold":true}),
+    )
+    .await?;
+    if expired {
+        backdate(fixture, &q.request.details.id).await?;
+    }
+    change_result(fixture, &task, "Changed result").await?;
+    let read = read_person_request(&fixture.state, &holder, SPACE, &q.request.details.id).await?;
+    assert_eq!(
+        read.details.status,
+        if expired {
+            PersonRequestStatus::Resolved
+        } else {
+            PersonRequestStatus::Stale
+        }
+    );
+    assert_eq!(
+        read.details.hold.as_ref().unwrap().state,
+        if expired { "settled" } else { "taken_back" }
+    );
+    Ok(())
+}
+
+pub(super) async fn question(
+    fixture: &Fixture,
+    asker: &Caller,
+    to: &Caller,
+    mut body: Value,
+) -> Result<AskedRequest, PersonRequestError> {
+    body["to"] = json!(to.person_id);
+    let input: AskQuestion = serde_json::from_value(body).unwrap();
+    fixture
+        .state
+        .run_write(async |write| ask_question(write, asker, SPACE, input).await)
+        .await
+}
+
+pub(super) async fn hold_question(
+    fixture: &Fixture,
+    holder: &Caller,
+) -> Result<AskedRequest, PersonRequestError> {
+    question(
+        fixture,
+        &fixture.agent,
+        holder,
+        json!({"question":"Choose route", "options":[{"label":"East"},{"label":"West"}]}),
+    )
+    .await
+}
+
+async fn approval(
+    fixture: &Fixture,
+    asker: &Caller,
+    to: &Caller,
+    task: Option<&CreatedTask>,
+) -> Result<AskedRequest, PersonRequestError> {
+    let input: AskApproval = serde_json::from_value(json!({"to":to.person_id,"action":"Deploy", "values":[{"name":"Environment","value":"Production"}], "meanwhile":"Keep deployment paused", "task_id":task.map(|task| task.task_id.clone())})).unwrap();
+    fixture
+        .state
+        .run_write(async |write| ask_approval(write, asker, SPACE, input).await)
+        .await
+}
+
+pub(super) async fn answer(
+    fixture: &Fixture,
+    caller: &Caller,
+    id: &str,
+    body: Value,
+) -> Result<DecidedRequest, PersonRequestError> {
+    let input: RequestAnswer = serde_json::from_value(body).unwrap();
+    fixture
+        .state
+        .run_write(async |write| answer_request(write, caller, SPACE, id, input).await)
+        .await
+}
+
+async fn change_result(fixture: &Fixture, task: &CreatedTask, text: &str) -> anyhow::Result<()> {
+    let current = fixture.read(task).await.task.result_version;
+    let changes = TaskChanges {
+        title: None,
+        state: None,
+        state_reason: None,
+        result: Some(text.to_owned().try_into()?),
+        result_version: (current > 0).then_some(current),
+    };
+    fixture
+        .state
+        .run_write(async |write| change_task(write, &fixture.agent, target(task), changes).await)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn backdate(fixture: &Fixture, id: &str) -> anyhow::Result<DateTime<Utc>> {
+    let deadline = (Utc::now() - Duration::seconds(15))
+        .with_nanosecond(0)
+        .unwrap();
+    fixture
+        .database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_request_hold"))
+                .value(Alias::new("deadline_at"), deadline)
+                .and_where(Expr::col(Alias::new("request_id")).eq(uuid::Uuid::parse_str(id)?))
+                .and_where(Expr::col(Alias::new("state")).eq("held"))
+                .to_owned(),
+        )
+        .await?;
+    Ok(deadline)
+}
+
+pub(super) async fn request_events(fixture: &Fixture) -> anyhow::Result<Vec<lorebay_core::Event>> {
+    Ok(read_events(&fixture.database, Position::START, 1_000)
+        .await?
+        .into_iter()
+        .filter(|event| event.kind.starts_with("request."))
+        .collect())
+}
+
+pub(super) async fn settlement_job(fixture: &Fixture) -> anyhow::Result<RunningJobs> {
+    settlement_job_with(fixture, fixture.state.clone()).await
+}
+
+pub(super) async fn settlement_job_with(
+    fixture: &Fixture,
+    state: lorebay_core::LibraryState,
+) -> anyhow::Result<RunningJobs> {
+    let mut parts = Parts::default();
+    parts.insert(state);
+    let settings = RunnerSettings::builder()
+        .parts(Arc::new(parts))
+        .database(fixture.runtime.clone())
+        .leases(Arc::new(InProcessLeases::default()) as Arc<dyn JobLeases>)
+        .roles(vec![ProcessRole::Work])
+        .build();
+    Ok(JobRunner::start(settings, vec![Arc::new(SettleHeldDecisionsJob)]).await?)
+}
+
+#[tokio::test]
+async fn ask_requests_share_named_agent_write_budget() {
+    with_postgres(async |fixture| request_budget(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| request_budget(fixture).await.unwrap()).await;
+}
+
+async fn request_budget(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let agent = fixture.agent_named(&fixture.person, "Budget").await;
+    let mut accepted = 0;
+    for index in 0..=lorebay_core::AGENT_WRITE_LIMIT {
+        let result = if index % 2 == 0 {
+            question(
+                fixture,
+                &agent,
+                &fixture.person,
+                json!({"question":"Which region?"}),
+            )
+            .await
+        } else {
+            approval(fixture, &agent, &fixture.person, None).await
+        };
+        match result {
+            Ok(_) => accepted += 1,
+            Err(error) => {
+                assert_eq!(error.code(), "agent.too_many_writes");
+                break;
+            }
+        }
+    }
+    assert_eq!(accepted, lorebay_core::AGENT_WRITE_LIMIT);
+    Ok(())
+}
+
+#[tokio::test]
+async fn held_requests_settle_before_agent_departure_and_withdraw_live_picks() {
+    with_postgres(async |fixture| depart_held(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| depart_held(fixture).await.unwrap()).await;
+}
+
+async fn depart_held(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let holder = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let expired = hold_question(fixture, &holder).await?;
+    let live = hold_question(fixture, &holder).await?;
+    for asked in [&expired, &live] {
+        let words = serde_json::to_value(asked.request.details.words.as_ref().unwrap())?;
+        let option = &words["options"][0]["id"];
+        answer(
+            fixture,
+            &holder,
+            &asked.request.details.id,
+            json!({"option":option,"hold":true}),
+        )
+        .await?;
+    }
+    let deadline = backdate(fixture, &expired.request.details.id).await?;
+    let removed = lorebay_core::remove_agent(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        fixture.agent.agent.as_ref().unwrap().id.as_str(),
+        true,
+    )
+    .await?;
+    let expired_read =
+        read_person_request(&fixture.state, &holder, SPACE, &expired.request.details.id).await?;
+    assert_eq!(expired_read.details.status, PersonRequestStatus::Resolved);
+    assert_eq!(
+        expired_read
+            .details
+            .resolution
+            .as_ref()
+            .unwrap()
+            .resolved_at,
+        lorebay_http::ApiTime(deadline)
+    );
+    let live_read =
+        read_person_request(&fixture.state, &holder, SPACE, &live.request.details.id).await?;
+    assert_eq!(live_read.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(live_read.details.hold.as_ref().unwrap().state, "taken_back");
+    let error = answer(
+        fixture,
+        &holder,
+        &live.request.details.id,
+        json!({"text":"Late answer"}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code(), "request.already_withdrawn");
+    assert_eq!(removed.effects.requests, 1);
+    Ok(())
+}

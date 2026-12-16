@@ -164,7 +164,9 @@ export const oneKnowledgeChange = proposalNotice(
       path: refundPolicy.path,
       title: refundPolicy.title,
     },
-    proposals: [{ decisions: ["approve", "decline"] }],
+    proposals: [
+      { decisions: [{ operation: "approve" }, { operation: "decline" }] },
+    ],
     decisions: [],
   },
   readerFrame(opsRead.id, true, 1),
@@ -184,9 +186,9 @@ export const knowledgeBatch = proposalNotice(
     waits_on: { id: "019ba8d1-c480-7c12-82c9-00197099da0a", name: dana.name },
     target: null,
     proposals: [
-      { decisions: ["approve", "decline"] },
-      { decisions: ["approve", "decline"] },
-      { decisions: ["approve", "decline"] },
+      { decisions: [{ operation: "approve" }, { operation: "decline" }] },
+      { decisions: [{ operation: "approve" }, { operation: "decline" }] },
+      { decisions: [{ operation: "approve" }, { operation: "decline" }] },
     ],
     decisions: [],
   },
@@ -207,8 +209,8 @@ export const unassignedKnowledgeBatch = proposalNotice(
     waits_on: null,
     target: null,
     proposals: [
-      { decisions: ["approve", "decline"] },
-      { decisions: ["approve", "decline"] },
+      { decisions: [{ operation: "approve" }, { operation: "decline" }] },
+      { decisions: [{ operation: "approve" }, { operation: "decline" }] },
     ],
     decisions: [],
   },
@@ -236,7 +238,9 @@ export const longKnowledgeChange = proposalNotice(
       title: "Partner orders shipped outside the EU before the holiday cutoff",
       path: "policies/refunds/partner-orders-shipped-outside-the-eu-before-the-holiday-cutoff",
     },
-    proposals: [{ decisions: ["approve", "decline"] }],
+    proposals: [
+      { decisions: [{ operation: "approve" }, { operation: "decline" }] },
+    ],
     decisions: [],
   },
   {
@@ -278,7 +282,7 @@ export const agentJoinRequest = proposalNotice(
     waits_on: { id: readerId, name: reader.name },
     target: null,
     proposals: [],
-    decisions: ["ok_agent", "decline_agent"],
+    decisions: [{ operation: "ok_agent" }, { operation: "decline_agent" }],
   },
   readerFrame(opsRead.id, true, 1),
 );

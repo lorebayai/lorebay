@@ -6,10 +6,11 @@ use lorebay_core::{
     read_person_request, reject_person_request, remove_person, remove_space_member,
     revise_person_request, submit_person_request,
 };
-use tokio::task::JoinHandle;
+use tokio::{task::JoinHandle, time::timeout};
 
+use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
-    Fixture, Gates, Pause, SPACE, new_task, next_pid, page, target, with_postgres,
+    Fixture, Gates, Pause, SPACE, TIMEOUT, new_task, next_pid, page, target, with_postgres,
 };
 use super::writes::{create, grants, member, person, proposal, role};
 
@@ -574,4 +575,208 @@ async fn promotion_during_departure(fixture: &Fixture) {
         passed.details.assignments.last().unwrap().cause,
         "person_removed"
     );
+}
+
+#[tokio::test]
+async fn question_answer_serializes_different_picks_and_repeats_identical_pick() {
+    for same in [false, true] {
+        with_postgres(async |fixture| pick_race(fixture, same).await).await;
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one concurrent pick scenario includes publication and exact event-count readback"
+)]
+async fn pick_race(fixture: &Fixture, same: bool) {
+    fixture.space().await;
+    let asked = super::questions::hold_question(fixture, &fixture.person)
+        .await
+        .unwrap();
+    let id = asked.request.details.id;
+    let words = serde_json::to_value(&asked.request.details.words).unwrap();
+    let options = &words["options"];
+    let first_option = options[0]["id"].as_str().unwrap().to_owned();
+    let second_option = options[usize::from(!same)]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pause = Pause::default();
+    let first = fixture.state_with(Gates {
+        before_commit: Some(pause.gate()),
+        ..Gates::default()
+    });
+    let (second, mut pid) = fixture.state_reporting_pid();
+    let winner = race_pick(first, &fixture.person, &id, first_option);
+    pause.reached().await;
+    let contender = race_pick(second, &fixture.person, &id, second_option);
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    pause.release();
+    winner.await.unwrap().unwrap();
+    let contender = contender.await.unwrap();
+    if same {
+        contender.unwrap();
+    } else {
+        assert_eq!(contender.unwrap_err().code(), "request.already_decided");
+    }
+    assert!(
+        eventually(WAIT, async || {
+            super::questions::request_events(fixture)
+                .await
+                .unwrap()
+                .iter()
+                .any(|event| {
+                    event.kind == "request.resolved"
+                        && event
+                            .refs
+                            .record
+                            .as_ref()
+                            .is_some_and(|record| record.id.to_string() == id)
+                })
+        })
+        .await
+    );
+    let events = super::questions::request_events(fixture).await.unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == "request.resolved"
+                && event
+                    .refs
+                    .record
+                    .as_ref()
+                    .is_some_and(|record| record.id.to_string() == id))
+            .count(),
+        1
+    );
+}
+
+fn race_pick(
+    state: LibraryState,
+    caller: &Caller,
+    id: &str,
+    option: String,
+) -> JoinHandle<Result<lorebay_core::DecidedRequest, PersonRequestError>> {
+    let caller = caller.clone();
+    let id = id.to_owned();
+    tokio::spawn(async move {
+        state
+            .run_write(async |write| {
+                lorebay_core::answer_request(
+                    write,
+                    &caller,
+                    SPACE,
+                    &id,
+                    lorebay_core::RequestAnswer::builder()
+                        .option(Some(option))
+                        .build(),
+                )
+                .await
+            })
+            .await
+    })
+}
+
+#[tokio::test]
+async fn question_settlement_jobs_and_late_answers_record_one_deadline_decision() {
+    for kind in ["job", "answer", "undo"] {
+        with_postgres(async |fixture| settlement_race(fixture, kind).await).await;
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one controlled row-lock race includes job startup, contender observation and deadline event readback"
+)]
+async fn settlement_race(fixture: &Fixture, kind: &str) {
+    fixture.space().await;
+    let holder = Caller {
+        channel: Some(lorebay_core::ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let asked = super::questions::hold_question(fixture, &holder)
+        .await
+        .unwrap();
+    let id = asked.request.details.id;
+    let words = serde_json::to_value(&asked.request.details.words).unwrap();
+    let option = &words["options"][0]["id"];
+    super::questions::answer(
+        fixture,
+        &holder,
+        &id,
+        serde_json::json!({"option":option,"hold":true}),
+    )
+    .await
+    .unwrap();
+    let deadline = super::questions::backdate(fixture, &id).await.unwrap();
+    let pause = Pause::default();
+    let first_state = fixture.state_with(Gates {
+        before_commit_number: Some((1, pause.gate())),
+        ..Gates::default()
+    });
+    let first = super::questions::settlement_job_with(fixture, first_state)
+        .await
+        .unwrap();
+    pause.reached().await;
+    let (second, mut pid) = fixture.state_reporting_pid();
+    let (job, deciding) = if kind == "job" {
+        (
+            Some(
+                super::questions::settlement_job_with(fixture, second)
+                    .await
+                    .unwrap(),
+            ),
+            None,
+        )
+    } else {
+        let caller = holder.clone();
+        let request_id = id.clone();
+        let input = if kind == "answer" {
+            lorebay_core::RequestAnswer::builder()
+                .text(Some("Late answer".into()))
+                .build()
+        } else {
+            lorebay_core::RequestAnswer::builder()
+                .undo(Some(true))
+                .build()
+        };
+        let deciding = tokio::spawn(async move {
+            second
+                .run_write(async |write| {
+                    lorebay_core::answer_request(write, &caller, SPACE, &request_id, input).await
+                })
+                .await
+        });
+        (None, Some(deciding))
+    };
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    pause.release();
+    if let Some(deciding) = deciding {
+        assert_eq!(
+            deciding.await.unwrap().unwrap_err().code(),
+            "request.already_decided"
+        );
+    }
+    assert!(
+        eventually(WAIT, async || super::questions::request_events(fixture)
+            .await
+            .unwrap()
+            .iter()
+            .any(|event| event.kind == "request.resolved"))
+        .await
+    );
+    assert!(
+        timeout(TIMEOUT, first.stop()).await.is_ok(),
+        "settlement runner stop stalled after the first commit"
+    );
+    if let Some(job) = job {
+        job.stop().await;
+    }
+    let events = super::questions::request_events(fixture).await.unwrap();
+    let events = events
+        .iter()
+        .filter(|event| event.kind == "request.resolved")
+        .collect::<Vec<_>>();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].occurred_at, deadline);
 }

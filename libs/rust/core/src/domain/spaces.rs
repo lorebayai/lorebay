@@ -1067,11 +1067,23 @@ fn repeat_roles(
             caller.person()?;
             Ok(CHANGE_ROLES)
         }
-        ApprovePersonRequest | CreateSpace | DeclineAgent | OkAgent | RejectPersonRequest => {
+        WriteOperation::AnswerRequest
+        | WriteOperation::ApproveRequest
+        | WriteOperation::DeclineRequest
+        | ApprovePersonRequest
+        | CreateSpace
+        | DeclineAgent
+        | OkAgent
+        | RejectPersonRequest => {
             caller.person()?;
             Ok(WRITE_ROLES)
         }
-        AddCheckpoint | ClaimTask | CompleteAgentFile | CreateTask | RegisterAgentFile
+        WriteOperation::AskApproval
+        | AddCheckpoint
+        | ClaimTask
+        | CompleteAgentFile
+        | CreateTask
+        | RegisterAgentFile
         | StartTask => {
             caller.agent()?;
             Ok(WRITE_ROLES)

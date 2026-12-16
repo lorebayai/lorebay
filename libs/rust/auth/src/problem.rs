@@ -11,11 +11,11 @@ use chrono::SecondsFormat;
 use lorebay_core::{CallerError, PersonError, Refusal, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
-    AUTH_UNAUTHORIZED, ApiTime, CLI_SIGN_IN_ENDED, DEFAULT_BODY_LIMIT, IDEMPOTENCY_IN_PROGRESS,
-    IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError, NOT_FOUND_GENERIC,
-    ProblemNotice, ProblemResponse, SESSION_ENDED, invalid_cursor, invalid_limit, malformed,
-    payload_too_large, prepend_problem_notice, server_internal, server_timeout,
-    unsupported_media_type, validation_failed,
+    AUTH_UNAUTHORIZED, ApiTime, CALLER_BROWSER_ONLY, CLI_SIGN_IN_ENDED, DEFAULT_BODY_LIMIT,
+    IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError,
+    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SESSION_ENDED, invalid_cursor,
+    invalid_limit, malformed, payload_too_large, prepend_problem_notice, server_internal,
+    server_timeout, unsupported_media_type, validation_failed,
 };
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem};
 use serde::de::DeserializeOwned;
@@ -534,13 +534,6 @@ const AGENT_SIGN_IN_TOO_MANY_CONNECTS: ErrorCode = ErrorCode {
     code: "agent_sign_in.too_many_connects",
     status: 429,
     title: "Too many tool connection starts",
-    exit_code: 1,
-};
-
-const CALLER_BROWSER_ONLY: ErrorCode = ErrorCode {
-    code: "caller.browser_only",
-    status: 403,
-    title: "Browser only",
     exit_code: 1,
 };
 

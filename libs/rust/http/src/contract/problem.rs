@@ -75,6 +75,13 @@ pub const VALIDATION_FAILED: ErrorCode = ErrorCode {
     title: "Validation failed",
     exit_code: 2,
 };
+/// This decision requires the browser channel.
+pub const CALLER_BROWSER_ONLY: ErrorCode = ErrorCode {
+    code: "caller.browser_only",
+    status: 403,
+    title: "Browser only",
+    exit_code: 1,
+};
 /// The requested resource has no more specific not-found code.
 pub const NOT_FOUND_GENERIC: ErrorCode = ErrorCode {
     code: "not_found.generic",

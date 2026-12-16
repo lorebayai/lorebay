@@ -1,0 +1,739 @@
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+
+use super::helpers::{body, requests_path};
+use crate::helpers::{
+    DEVICE_A, Server, assert_problem, authorize_for, call, create_password_session_ok,
+    create_space, list_page, login, namespace_path, request, two_people,
+};
+use crate::idempotency::{replay, send};
+use crate::tasks::helpers::{create as create_task, space_member};
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one HTTP request journey includes its required refusals and readback"
+)]
+async fn questions_and_approvals_replay_answers_and_return_pickup_receipts() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let to = person_id(&server, &bob, "bob").await;
+    let path = requests_path();
+    let input = json!({"to":to,"question":"Which region?", "options":[{"label":"West"},{"label":"East","recommended":true}], "why":"Deployment region", "meanwhile":"Read the deployment guide", "if_no_answer":{"text":"Keep paused","by":"2030-01-01T00:00:00.000Z"}});
+    let (asked, _) = replay(
+        &server,
+        &agent,
+        (Method::POST, &format!("{path}/ask")),
+        (
+            input.clone(),
+            Some(json!({"to":to,"question":"Changed question"})),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(asked["outcome"], "done");
+    assert!(
+        asked["say"]
+            .as_str()
+            .unwrap()
+            .contains("R-1 is waiting on bob")
+    );
+    assert_eq!(asked["words"]["options"][0]["label"], "East");
+    assert_eq!(asked["receipts"]["picked_up_at"], Value::Null);
+    let id = asked["id"].as_str().unwrap();
+    let read = list_page(&server, &bob, &format!("{path}/{id}"), &[]).await;
+    assert_eq!(read["decisions"][0]["operation"], "answer_request");
+    assert_eq!(
+        read["decisions"][0]["required_parts"],
+        json!([{"one_of":["option","text"]}])
+    );
+    let waiting = list_page(&server, &bob, &namespace_path("/requests"), &[]).await;
+    assert_eq!(waiting["head"]["by_verb"]["answer"], 1);
+    assert!(waiting["also_decide"].as_array().unwrap().is_empty());
+    approval_flow(&server, &agent, &bob, &to).await;
+    let (answered, _) = replay(
+        &server,
+        &bob,
+        (Method::POST, &format!("{path}/{id}/answer")),
+        (json!({"option":asked["words"]["options"][0]["id"]}), None),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(answered["resolution"]["outcome"], "East");
+    assert!(
+        answered["resolution"]["channel"]
+            .as_str()
+            .unwrap()
+            .starts_with("CLI, ")
+    );
+    let picked_up = list_page(&server, &agent, &format!("{path}/{id}"), &[]).await;
+    assert!(picked_up["receipts"]["picked_up_at"].is_string());
+    let namespace = list_page(
+        &server,
+        &agent,
+        &format!("{}/{id}", namespace_path("/requests")),
+        &[],
+    )
+    .await;
+    assert_eq!(namespace["receipts"], picked_up["receipts"]);
+    let (fresh, _) = replay(
+        &server,
+        &agent,
+        (Method::POST, &format!("{path}/ask")),
+        (input.clone(), None),
+        StatusCode::CREATED,
+    )
+    .await;
+    let fresh_id = fresh["id"].as_str().unwrap();
+    body(
+        request(
+            &server,
+            &bob,
+            Method::POST,
+            &format!("{path}/{fresh_id}/answer"),
+            json!({"text":"West"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let namespace = list_page(
+        &server,
+        &agent,
+        &format!("{}/{fresh_id}", namespace_path("/requests")),
+        &[],
+    )
+    .await;
+    assert!(namespace["receipts"]["picked_up_at"].is_string());
+
+    ask_refusals(&server, &alice, &agent, &to).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one HTTP request journey includes its required refusals and readback"
+)]
+async fn request_actions_clean_text_and_preserve_refusal_order_with_keys() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let to = person_id(&server, &bob, "bob").await;
+    let path = requests_path();
+    let secret = "ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ";
+    let cleaned = body(
+        request(
+            &server,
+            &agent,
+            Method::POST,
+            &format!("{path}/ask"),
+            json!({"to":to,"question":format!("Where? {secret}\u{200b}")}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    assert!(
+        cleaned["words"]["question"]
+            .as_str()
+            .unwrap()
+            .contains("[secret removed by Lorebay]")
+    );
+    assert!(!cleaned.to_string().contains(secret));
+    assert!(
+        cleaned["removed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line.as_str().unwrap().contains("Hidden text removed"))
+    );
+    for input in [
+        json!({"to":to,"question":"\u{200b}"}),
+        json!({"to":to,"question":"Which?","options":[{"label":"East"},{"label":"E\u{200b}ast"}]}),
+        json!({"question":"Missing person"}),
+        json!({"to":to,"question":"Which?","options":null}),
+        json!({"to":to,"question":"Which?","wait":null}),
+        json!({"to":to,"question":"Which?","options":[{"label":"East","recommended":null}]}),
+    ] {
+        assert_problem(
+            request(&server, &agent, Method::POST, &format!("{path}/ask"), input).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
+    let too_long = assert_problem(
+        request(
+            &server,
+            &agent,
+            Method::POST,
+            &format!("{path}/ask"),
+            json!({"to":to,"question":"x".repeat(20_001)}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(too_long["errors"][0]["field"], "question");
+    assert!(
+        too_long["errors"][0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("20,001 characters; the limit is 20,000")
+    );
+    let document = server
+        .client
+        .get(format!(
+            "http://{}/openapi.json",
+            server.internal_listen_address
+        ))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let schemas = &document["components"]["schemas"];
+    for (schema, field, kind) in [
+        ("QuestionBody", "options", "array"),
+        ("QuestionBody", "wait", "boolean"),
+        ("AskQuestionOption", "recommended", "boolean"),
+        ("ApprovalBody", "values", "array"),
+    ] {
+        assert_eq!(schemas[schema]["properties"][field]["type"], kind);
+        assert!(
+            !schemas[schema]["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(field))
+        );
+    }
+    keyed_refusal_order(&server, &alice, &agent).await;
+    assert_problem(
+        request(
+            &server,
+            &agent,
+            Method::POST,
+            &format!("{path}/ask-approval"),
+            json!({"to":to,"action":"Deploy","values":null}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let id = cleaned["id"].as_str().unwrap();
+    let answer = body(
+        request(
+            &server,
+            &bob,
+            Method::POST,
+            &format!("{path}/{id}/answer"),
+            json!({"text":"x".repeat(20_000)}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        answer["resolution"]["outcome"].as_str().unwrap().len(),
+        20_000
+    );
+    space_member(&server, &alice, Method::PATCH, "viewer").await;
+    assert_problem(
+        request(
+            &server,
+            &bob,
+            Method::POST,
+            &format!("{path}/{id}/answer"),
+            json!({"text":"Viewer answer"}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "access.role_not_allowed",
+    )
+    .await;
+    server.stop().await;
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one HTTP request journey includes its required refusals and readback"
+)]
+async fn request_web_pick_is_held_undoable_and_beaten_by_immediate_answer() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let to = person_id(&server, &alice, "alice").await;
+    let path = requests_path();
+    let asked = body(
+        request(
+            &server,
+            &agent,
+            Method::POST,
+            &format!("{path}/ask"),
+            json!({"to":to,"question":"Choose route", "options":[{"label":"East"}]}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let id = asked["id"].as_str().unwrap();
+    let option = &asked["words"]["options"][0]["id"];
+    let held = body(
+        send(
+            &server,
+            &web,
+            (
+                Method::POST,
+                &format!("{path}/{id}/answer"),
+                &uuid::Uuid::now_v7().to_string(),
+            ),
+            json!({"option":option,"hold":true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(held["status"], "pending");
+    assert_eq!(held["hold"]["state"], "held");
+    let hidden = list_page(&server, &agent, &format!("{path}/{id}"), &[]).await;
+    assert_eq!(hidden["hold"], Value::Null);
+    let undone = body(
+        send(
+            &server,
+            &web,
+            (
+                Method::POST,
+                &format!("{path}/{id}/answer"),
+                &uuid::Uuid::now_v7().to_string(),
+            ),
+            json!({"undo":true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(undone["hold"]["state"], "taken_back");
+    body(
+        send(
+            &server,
+            &web,
+            (
+                Method::POST,
+                &format!("{path}/{id}/answer"),
+                &uuid::Uuid::now_v7().to_string(),
+            ),
+            json!({"option":option,"hold":true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let settled = body(
+        send(
+            &server,
+            &web,
+            (
+                Method::POST,
+                &format!("{path}/{id}/answer"),
+                &uuid::Uuid::now_v7().to_string(),
+            ),
+            json!({"text":"Immediate answer"}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(settled["hold"]["state"], "beaten");
+    assert_eq!(settled["hold"]["beaten_by"]["by"]["id"], to);
+    assert_eq!(settled["hold"]["beaten_by"]["channel"], "on the web");
+    server.stop().await;
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one request lifecycle includes its required refusals and readback"
+)]
+async fn approval_flow(server: &Server, agent: &Value, bob: &Value, to: &str) {
+    let path = requests_path();
+    let task = create_task(server, agent, "team", "Deploy result").await;
+    for (decision, input) in [
+        ("approve", json!({})),
+        ("decline", json!({"reason":"Keep it paused"})),
+        ("decline", json!({})),
+    ] {
+        let mut ask = json!({"to":to,"action":"Deploy", "values":[{"name":"Environment","value":"Production"}]});
+        if decision == "approve" {
+            ask["task_id"] = task["task_id"].clone();
+        }
+        let (asked, _) = replay(
+            server,
+            agent,
+            (Method::POST, &format!("{path}/ask-approval")),
+            (ask, None),
+            StatusCode::CREATED,
+        )
+        .await;
+        let id = asked["id"].as_str().unwrap();
+        let read = list_page(server, bob, &format!("{path}/{id}"), &[]).await;
+        assert_eq!(read["decisions"][0]["operation"], "approve_request");
+        assert_eq!(read["words"]["values"][0]["name"], "Environment");
+        if decision == "approve" {
+            let waiting = list_page(
+                server,
+                bob,
+                &namespace_path("/requests"),
+                &[("view", "waiting")],
+            )
+            .await;
+            assert_eq!(waiting["head"]["by_verb"]["answer"], 1);
+            assert_eq!(waiting["head"]["by_verb"]["approve"], 1);
+            assert_eq!(waiting["head"]["blocking"], 1);
+            for kind in ["question", "approval"] {
+                let filtered = list_page(
+                    server,
+                    bob,
+                    &namespace_path("/requests"),
+                    &[("view", "waiting"), ("kind", kind)],
+                )
+                .await;
+                let items = filtered["items"].as_array().unwrap();
+                assert_eq!(items.len(), 1);
+                assert_eq!(items[0]["kind"], kind);
+                assert_eq!(items[0]["blocking"], kind == "approval");
+            }
+        }
+        if decision == "decline" {
+            for reason in ["\u{200b}".to_owned(), "x".repeat(2_001)] {
+                assert_problem(
+                    request(
+                        server,
+                        bob,
+                        Method::POST,
+                        &format!("{path}/{id}/decline"),
+                        json!({"reason":reason}),
+                    )
+                    .await,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "validation.failed",
+                )
+                .await;
+            }
+        }
+        let (decided, _) = replay(
+            server,
+            bob,
+            (Method::POST, &format!("{path}/{id}/{decision}")),
+            (input, None),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(
+            decided["resolution"]["decision"],
+            format!("{decision}_request")
+        );
+        let picked_up = call(server, agent, "get_request", json!({"request_id":id})).await;
+        assert!(picked_up["receipts"]["picked_up_at"].is_string());
+    }
+}
+
+async fn ask_refusals(server: &Server, alice: &Value, agent: &Value, to: &str) {
+    let path = requests_path();
+    assert_problem(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &format!("{path}/ask-approval"),
+            json!({"to":to,"action":"Deploy"}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "task.agent_only",
+    )
+    .await;
+    assert_problem(
+        request(
+            server,
+            agent,
+            Method::POST,
+            &format!("{path}/R-1/answer"),
+            json!({"text":"Wrong caller"}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "caller.person_only",
+    )
+    .await;
+}
+
+async fn keyed_refusal_order(server: &Server, person: &Value, agent: &Value) {
+    let path = requests_path();
+    for (caller, suffix, input, status, code) in [
+        (
+            agent,
+            "R-999/answer",
+            json!({"wrong":"body"}),
+            StatusCode::FORBIDDEN,
+            "caller.person_only",
+        ),
+        (
+            person,
+            "ask-approval",
+            json!({"wrong":"body"}),
+            StatusCode::FORBIDDEN,
+            "task.agent_only",
+        ),
+        (
+            person,
+            "R-999/answer",
+            json!({"option":"not-a-uuid"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+        (
+            person,
+            "R-999/answer",
+            json!({"option":uuid::Uuid::now_v7(),"text":"Both"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+    ] {
+        for keyed in [false, true] {
+            let response = if keyed {
+                send(
+                    server,
+                    caller,
+                    (
+                        Method::POST,
+                        &format!("{path}/{suffix}"),
+                        &uuid::Uuid::now_v7().to_string(),
+                    ),
+                    input.clone(),
+                )
+                .await
+            } else {
+                request(
+                    server,
+                    caller,
+                    Method::POST,
+                    &format!("{path}/{suffix}"),
+                    input.clone(),
+                )
+                .await
+            };
+            assert_problem(response, status, code).await;
+        }
+    }
+}
+
+async fn person_id(server: &Server, tokens: &Value, username: &str) -> String {
+    list_page(server, tokens, &namespace_path("/people"), &[]).await["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == username)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one HTTP request journey includes its required refusals and readback"
+)]
+async fn request_waiting_words_follow_connected_agents_and_suppress_own_sponsor() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    space_member(&server, &alice, Method::POST, "contributor").await;
+    space_member(&server, &alice, Method::PATCH, "admin").await;
+    let bob = login(&server, "bob").await;
+    let asker = authorize_for(&server, &alice, "Asker").await;
+    let to = person_id(&server, &bob, "bob").await;
+    let own = person_id(&server, &alice, "alice").await;
+    let false_urgent = ask_words(
+        &server,
+        &asker,
+        "ask",
+        json!({"to":to,"question":"Which region?"}),
+    )
+    .await;
+    assert_eq!(
+        false_urgent["say"],
+        format!(
+            "{} is waiting on bob, and no agent of bob's here brings it. Tell bob, who reads it from the Lorebay CLI: lorebay request list.",
+            false_urgent["key"].as_str().unwrap()
+        )
+    );
+    let own_question = ask_words(
+        &server,
+        &asker,
+        "ask",
+        json!({"to":own,"question":"Your region?"}),
+    )
+    .await;
+    assert!(own_question["say"].is_null());
+    let own_proposal =
+        super::helpers::submit(&server, &asker, super::helpers::creation("First proposal")).await;
+    assert!(own_proposal["say"].is_null());
+    let false_look =
+        super::helpers::submit(&server, &asker, super::helpers::creation("Second proposal")).await;
+    assert_eq!(
+        false_look["say"],
+        format!(
+            "{} waits for bob to look; bob sees it when bob next runs lorebay request list.",
+            false_look["key"].as_str().unwrap()
+        )
+    );
+    authorize_for(&server, &bob, "Responder").await;
+    let true_urgent = ask_words(
+        &server,
+        &asker,
+        "ask-approval",
+        json!({"to":to,"action":"Deploy"}),
+    )
+    .await;
+    assert_eq!(
+        true_urgent["say"],
+        format!(
+            "{} is waiting on bob; bob's agent brings it at its next session start. To reach bob sooner, tell bob, or have bob ask their agent.",
+            true_urgent["key"].as_str().unwrap()
+        )
+    );
+    super::helpers::submit(&server, &asker, super::helpers::creation("Third proposal")).await;
+    let true_look =
+        super::helpers::submit(&server, &asker, super::helpers::creation("Fourth proposal")).await;
+    assert_eq!(
+        true_look["say"],
+        format!(
+            "{} waits for bob to look; bob's agent gives it at its next session start.",
+            true_look["key"].as_str().unwrap()
+        )
+    );
+    let agents = list_page(&server, &bob, &namespace_path("/agents"), &[]).await;
+    let responder_id = agents["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["name"] == "Responder")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    body(
+        request(
+            &server,
+            &bob,
+            Method::POST,
+            &namespace_path(&format!("/agents/{responder_id}/disconnect")),
+            json!({"confirm":true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let ended = ask_words(
+        &server,
+        &asker,
+        "ask",
+        json!({"to":to,"question":"After disconnect?"}),
+    )
+    .await;
+    assert!(
+        ended["say"]
+            .as_str()
+            .unwrap()
+            .contains("no agent of bob's here brings it")
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn task_result_changes_stale_requests_through_http_reads() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    create_space(&server, &alice, "Team").await;
+    let agent = authorize_for(&server, &alice, "Asker").await;
+    let to = person_id(&server, &alice, "alice").await;
+    let task = create_task(&server, &agent, "team", "Versioned task").await;
+    let asked = ask_words(
+        &server,
+        &agent,
+        "ask",
+        json!({"to":to,"question":"Which result?", "task_id":task["task_id"]}),
+    )
+    .await;
+    call(
+        &server,
+        &agent,
+        "update_task",
+        json!({"task_id":task["task_id"],"result":"First result"}),
+    )
+    .await;
+    let id = asked["id"].as_str().unwrap();
+    assert_eq!(
+        list_page(&server, &alice, &format!("{}/{id}", requests_path()), &[]).await["status"],
+        "pending"
+    );
+    call(
+        &server,
+        &agent,
+        "update_task",
+        json!({"task_id":task["task_id"],"result":"Newer result", "result_version":1}),
+    )
+    .await;
+    let read = list_page(&server, &alice, &format!("{}/{id}", requests_path()), &[]).await;
+    assert_eq!(read["status"], "stale");
+    assert_eq!(read["decisions"], json!([]));
+    assert!(read["resolution"].is_null());
+    let error = assert_problem(
+        request(
+            &server,
+            &alice,
+            Method::POST,
+            &format!("{}/{id}/answer", requests_path()),
+            json!({"text":"Late answer"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "request.already_stale",
+    )
+    .await;
+    assert!(
+        error["detail"]
+            .as_str()
+            .unwrap()
+            .contains("T-1's result is at v2")
+    );
+    server.stop().await;
+}
+
+async fn ask_words(server: &Server, caller: &Value, suffix: &str, input: Value) -> Value {
+    body(
+        request(
+            server,
+            caller,
+            Method::POST,
+            &format!("{}/{suffix}", requests_path()),
+            input,
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await
+}

@@ -96,6 +96,7 @@ pub(crate) async fn replay(
 fn strip_notices(value: &mut Value) {
     if let Some(object) = value.as_object_mut() {
         object.remove("removed");
+        object.remove("say");
         object.remove("was_outdated");
     }
     if let Some(requests) = value.get_mut("requests").and_then(Value::as_array_mut) {

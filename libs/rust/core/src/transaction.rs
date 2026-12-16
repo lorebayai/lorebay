@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -13,6 +14,8 @@ pub struct OperationWriteRecord {
     pub operation: WriteOperation,
     #[builder(default = None)]
     pub event_kind: Option<EventKind>,
+    #[builder(default = None)]
+    pub occurred_at: Option<DateTime<Utc>>,
     pub caller: Option<Caller>,
     pub scope: WriteScope,
     pub space_id: Option<String>,

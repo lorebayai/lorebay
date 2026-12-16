@@ -65,6 +65,8 @@ pub enum PersonSignIn {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PersonCaller {
+    #[builder(default = None)]
+    pub sign_in_device: Option<String>,
     pub tenant_id: String,
     pub account_id: String,
     /// The account's linked person in this tenant.
