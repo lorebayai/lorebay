@@ -8,6 +8,36 @@ use serde_json::{Value, json};
 use super::{ToolName, paged, space_id, tool};
 use crate::request_card::URI;
 
+pub(super) fn ask_question() -> (ToolName, Tool) {
+    with_request_card(tool(
+        ToolName::AskQuestion,
+        "Ask a person a Question, with optional choices and a written-answer option. Pass their person ID as to. On your held task, task_id and wait=true keep it Waiting until its holding Questions and Approvals resolve. Without wait the task keeps its state.",
+        json!({
+            "space_id":space_id(), "to":{"type":"string"}, "question":{"type":"string"},
+            "options":{"type":"array","items":{"type":"object","properties":{"label":{"type":"string"},"recommended":{"type":"boolean"}},"required":["label"],"additionalProperties":false}},
+            "why":{"type":"string"}, "meanwhile":{"type":"string"},
+            "if_no_answer":{"type":"object","properties":{"text":{"type":"string"},"by":{"type":"string"}},"required":["text","by"],"additionalProperties":false},
+            "task_id":{"type":"string"}, "wait":{"type":"boolean","default":false}
+        }),
+        &["space_id", "to", "question"],
+        false,
+    ))
+}
+
+pub(super) fn ask_approval() -> (ToolName, Tool) {
+    with_request_card(tool(
+        ToolName::AskApproval,
+        "Ask a person for approval before an action, with the exact values it acts on. Pass their person ID as to. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve.",
+        json!({
+            "space_id":space_id(), "to":{"type":"string"}, "action":{"type":"string"},
+            "values":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"value":{"type":"string"}},"required":["name","value"],"additionalProperties":false}},
+            "meanwhile":{"type":"string"}, "task_id":{"type":"string"}
+        }),
+        &["space_id", "to", "action"],
+        false,
+    ))
+}
+
 pub(super) fn list_knowledge() -> (ToolName, Tool) {
     tool(
         ToolName::ListKnowledge,
@@ -35,10 +65,9 @@ pub(super) fn get_knowledge() -> (ToolName, Tool) {
 pub(super) fn create_person_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::CreatePersonRequest,
-        "Request a Knowledge change using task_id, not a space ID or task key. action create requires path, summary and content. action change requires exactly one of target_path or target_entry_id and at least one replacement path, name, summary or content. action delete requires exactly one target and no replacement fields. Content is nonempty Markdown, at most 50,000 characters. Only your party's tasks accept submissions, including finished tasks. Set wait=true from your working task to wait for its decision. Only the holder submits from a held task. Returns the pending request and task title; Knowledge changes only after a person approves it.",
+        "Request a Knowledge change using task_id, not a space ID or task key. action create requires path, summary and content. action change requires exactly one of target_path or target_entry_id and at least one replacement path, name, summary or content. action delete requires exactly one target and no replacement fields. Content is nonempty Markdown, at most 50,000 characters. Only your party's tasks accept submissions, including finished tasks. Knowledge proposals never hold a task Waiting. Only the holder submits from a held task. Returns the pending request and task title; Knowledge changes only after a person approves it.",
         json!({
             "task_id":{"type":"string"},
-            "wait":{"type":"boolean", "default":false},
             "action":{"type":"string", "enum":["change", "create", "delete"]},
             "target_path":path(), "target_entry_id":entry_id(), "name":display_name(), "path":path(),
             "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},

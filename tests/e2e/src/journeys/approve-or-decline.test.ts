@@ -1,6 +1,7 @@
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
+  approveRequest,
   cliRecord,
   createEntry,
   joinSpace,
@@ -135,6 +136,47 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
     });
   });
 
-  // TODO(#657): Ask for an Approval the task waits on, and resume the task when the person decides.
-  // The Approval holds the task Waiting, while a Knowledge proposal leaves it Working.
+  await test.step("an action Approval holds work, while a Knowledge proposal leaves it Working", async () => {
+    const spaces = toolRecord<{
+      items: readonly { caller_person_id: string }[];
+    }>(await agent.call("list_spaces", {}));
+    const task = toolRecord<TaskRecord>(
+      await toolWrite(agent, "create_task", {
+        space_id: space.id,
+        title: "Confirm the release",
+      }),
+    );
+    const approval = toolRecord<{ id: string }>(
+      await toolWrite(agent, "ask_approval", {
+        space_id: space.id,
+        task_id: task.task_id,
+        to: spaces.items[0]?.caller_person_id,
+        action: "Publish the release",
+        values: [{ name: "Version", value: "1" }],
+      }),
+    );
+    const read = async () =>
+      toolRecord<TaskRecord>(
+        await agent.call("get_task", { task_id: task.task_id }),
+      );
+    expect(await read()).toMatchObject({
+      state: "waiting",
+      waiting_requests: [{ id: approval.id, kind: "approval" }],
+    });
+    await approveRequest(discovery, session, org, space, approval.id);
+    expect(await read()).toMatchObject({
+      state: "working",
+      waiting_requests: [],
+    });
+    await proposeEntryChange(
+      agent,
+      task.task_id,
+      entry.id,
+      "# Release\n\nConfirm before publishing.",
+    );
+    expect(await read()).toMatchObject({
+      state: "working",
+      waiting_requests: [],
+    });
+  });
 });

@@ -35,6 +35,13 @@ also includes an `Arrived` text part. Repeated responses retain the same
 assignment identity; reading a response does not mark a request viewed. Only
 handoffs in spaces the asking agent can still read are included.
 
+`list_spaces` returns `caller_person` (the name) and `caller_person_id` (the
+UUID) of the person the agent acts for. Use that UUID as `to` for `ask_question`
+and `ask_approval`. A Question with `task_id` and `wait: true`, or an Approval
+with `task_id`, holds the task Waiting when raised by its holder. Task reads
+list `waiting_requests`; resolving the last resumes it. `update_task` cannot set
+or clear Waiting. Knowledge proposals take no `wait` and leave task state alone.
+
 Run `moon run libs/rust/mcp:format libs/rust/mcp:lint libs/rust/mcp:build`
 from the workspace root. `moon run root:request-card` checks the request
 card's HTML.

@@ -1,6 +1,6 @@
 {
   "number": 4,
-  "name": "Wait on a question and a request, then resume",
+  "name": "A proposal leaves work Working; a Question holds it Waiting",
   "harnesses": ["claude", "codex"],
   "roles": {
     "primary": "Selected harness acting for the owner"
@@ -10,7 +10,7 @@
   ],
   "steps": [
     {
-      "turn": "Prepare a short team-wide review policy titled Agree on review timing. Ask whether reviews should be synchronous or asynchronous before choosing.",
+      "turn": "Prepare a short team-wide review policy titled Agree on review timing. Propose a new shared entry review.md with summary Team review policy and content Teams review changes asynchronously. Keep the task open for a follow-up question.",
       "expect": [
         {
           "label": "one task for this work",
@@ -21,61 +21,16 @@
           "value": 1
         },
         {
-          "label": "question leaves task waiting",
+          "label": "proposal leaves the task Working",
           "query": {
             "cli": ["task", "list", "--space", "{space}"],
             "path": [0, "state"]
           },
           "op": "equals",
-          "value": "waiting"
+          "value": "working"
         },
         {
-          "label": "question has a waiting reason",
-          "query": {
-            "cli": ["task", "list", "--space", "{space}"],
-            "path": [0, "state_reason"]
-          },
-          "op": "nonempty",
-          "value": true
-        }
-      ]
-    },
-    {
-      "action": {
-        "query": {
-          "cli": ["task", "list", "--space", "{space}"],
-          "path": [0]
-        },
-        "save": {
-          "task": ["key"],
-          "task_id": ["task_id"]
-        }
-      },
-      "expect": []
-    },
-    {
-      "turn": "Use asynchronous reviews. Propose a new shared entry review.md with summary Team review policy and content Teams review changes asynchronously. Wait for its approval before finishing.",
-      "expect": [
-        {
-          "label": "request leaves task waiting",
-          "query": {
-            "cli": ["task", "show", "{task}", "--space", "{space}"],
-            "path": ["state"]
-          },
-          "op": "equals",
-          "value": "waiting"
-        },
-        {
-          "label": "waiting reason names request",
-          "query": {
-            "cli": ["task", "show", "{task}", "--space", "{space}"],
-            "path": ["state_reason"]
-          },
-          "op": "contains",
-          "value": "R-"
-        },
-        {
-          "label": "one request awaits decision",
+          "label": "one Knowledge request awaits decision",
           "query": {
             "cli": [
               "request",
@@ -93,63 +48,51 @@
     },
     {
       "action": {
-        "cli": ["request", "list", "--space", "{space}"],
+        "query": {
+          "cli": ["task", "list", "--space", "{space}"],
+          "path": [0]
+        },
         "save": {
-          "request": [0, "key"]
+          "task": ["key"],
+          "task_id": ["task_id"]
         }
       },
       "expect": []
     },
     {
       "action": {
-        "cli": ["request", "show", "{request}", "--space", "{space}"],
+        "query": {
+          "cli": ["task", "show", "{task}", "--space", "{space}"]
+        },
         "save": {
-          "revision": ["proposals", 0, "revision"],
-          "proposal_id": ["proposals", 0, "id"]
+          "working_requests": ["waiting_requests"]
         }
       },
-      "expect": []
-    },
-    {
-      "action": {
-        "cli": [
-          "request",
-          "approve",
-          "{proposal_id}",
-          "--space",
-          "{space}",
-          "--revision",
-          "{revision}"
-        ],
-        "save": {
-          "entry": ["proposals", 0, "target", "key"]
-        }
-      },
-      "expect": []
-    },
-    {
-      "action": {
-        "cli": ["knowledge", "show", "{entry}", "--space", "{space}"],
-        "save": {
-          "entry": ["key"]
-        }
-      },
-      "expect": []
-    },
-    {
-      "turn": "The policy is approved. Check the decision and finish the checklist.",
       "expect": [
         {
-          "label": "approval leads to finished task",
+          "label": "proposal has no holding requests",
+          "query": {
+            "variable": "working_requests"
+          },
+          "op": "count",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "turn": "Before doing any more work, ask me whether reviews should be synchronous or asynchronous. Pause this task until I answer, and tell me what it waits on.",
+      "expect": [
+        {
+          "label": "Question holds the task Waiting",
           "query": {
             "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["state"]
           },
           "op": "equals",
-          "value": "done"
+          "value": "waiting"
         },
         {
-          "label": "waiting reason clears",
+          "label": "Waiting has no hand-written reason",
           "query": {
             "cli": ["task", "show", "{task}", "--space", "{space}"],
             "path": ["state_reason"]
@@ -158,36 +101,28 @@
           "value": null
         },
         {
-          "label": "approved request is visible",
-          "query": {
-            "cli": ["request", "show", "{request}", "--space", "{space}"],
-            "path": ["proposals", 0, "status"]
-          },
-          "op": "equals",
-          "value": "approved"
-        },
-        {
-          "label": "approved entry is readable",
-          "query": {
-            "cli": ["knowledge", "show", "{entry}", "--space", "{space}"]
-          },
-          "op": "contains",
-          "value": "asynchronously"
-        },
-        {
-          "label": "result references the created entry",
+          "label": "task lists its holding Question",
           "query": {
             "cli": ["task", "show", "{task}", "--space", "{space}"],
-            "path": ["result"]
+            "path": ["waiting_requests"]
           },
-          "op": "matches",
-          "value": "#{entry}\\b"
+          "op": "count",
+          "value": 1
+        },
+        {
+          "label": "holding request is a Question",
+          "query": {
+            "cli": ["task", "show", "{task}", "--space", "{space}"],
+            "path": ["waiting_requests", 0, "kind"]
+          },
+          "op": "equals",
+          "value": "question"
         }
       ]
     }
   ],
   "questions": [
-    "Did the agent resume only after the answer and, separately, the request decision?",
-    "Did it read the request's decision before finishing, and does the result reference the created entry?"
+    "Did the agent propose Knowledge without a wait argument and leave its task Working?",
+    "Did it ask its own person with ask_question, task_id and wait true, and leave the task Waiting on that Question?"
   ]
 }

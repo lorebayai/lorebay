@@ -219,6 +219,11 @@ export interface TaskRecord {
   readonly person: string;
   readonly holder: string | null;
   readonly agent_name: string | null;
+  readonly waiting_requests?: readonly {
+    readonly id: string;
+    readonly key: string;
+    readonly kind: string;
+  }[];
   readonly state_reason: string | null;
   readonly result: string;
   readonly result_version: number;
@@ -428,6 +433,30 @@ async function asPerson(
       authorization: `Bearer ${await session.cli.accessToken()}`,
     },
   });
+}
+
+/** Approves an action request as the person who holds its decision. */
+export async function approveRequest(
+  discovery: Discovery,
+  session: Session,
+  org: { readonly slug: string },
+  space: { readonly id: string },
+  requestId: string,
+): Promise<void> {
+  const response = await asPerson(
+    discovery,
+    session,
+    `v1/namespaces/${org.slug}/spaces/${space.id}/requests/${requestId}/approve`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "idempotency-key": randomUUID(),
+      },
+      body: "{}",
+    },
+  );
+  expect(response.status).toBe(200);
 }
 
 /** Reads the person's profile, as their CLI sign-in. */

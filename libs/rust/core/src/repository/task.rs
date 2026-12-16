@@ -14,6 +14,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::member::{readable_spaces_subquery, reader_active_spaces};
+use super::request_hold::expired_holds;
 use crate::domain::id::decode_task_id;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::domain::{GroupPosition, GroupQuery, TaskGroup};
@@ -331,10 +332,15 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             )
             .limit(group.limit);
         if group.group == TaskGroup::WaitingOnPeople {
-            return waiting_order(query, group.reader, group.after)?
-                .into_model()
-                .all(self.connection)
-                .await;
+            return waiting_order(
+                query,
+                group.reader,
+                group.after,
+                group.done_after.saturating_add(crate::DONE_WINDOW_MS),
+            )?
+            .into_model()
+            .all(self.connection)
+            .await;
         }
         let query = match group.group {
             TaskGroup::Planned => planned_order(query, group.after),
@@ -514,12 +520,20 @@ fn waiting_order(
     mut query: Select<Entity>,
     reader: Uuid,
     after: Option<&GroupPosition>,
+    now: i64,
 ) -> Result<Select<Entity>, DbErr> {
     let waiting = Query::select()
         .expr(Expr::val(1))
         .from(request::Entity)
         .and_where(
-            Expr::col((request::Entity, request::Column::OpenTaskId)).equals((Entity, Column::Id)),
+            Expr::col((request::Entity, request::Column::FromTaskId)).equals((Entity, Column::Id)),
+        )
+        .and_where(request::Column::Kind.is_in(["question", "approval"]))
+        .and_where(request::Column::Status.eq("pending"))
+        .and_where(request::Column::Blocking.eq(true))
+        .and_where(
+            request::Column::Id
+                .not_in_subquery(expired_holds(stored_time(now)?.with_timezone(&chrono::Utc))),
         )
         .and_where(request::Column::WaitsOn.eq(reader))
         .take();

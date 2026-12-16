@@ -386,6 +386,10 @@ async fn create_task_fails_when_person_is_viewer() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario includes request-backed Waiting setup and the existing task workflow"
+)]
 async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
     let (server, person, agent) = setup().await;
     let author_id = named_agent_id(&server, &agent).await;
@@ -404,11 +408,14 @@ async fn add_checkpoint_appends_to_outline_and_updates_last_activity() {
             let waiting = call_tool(
                 &server,
                 &agent,
-                "update_task",
-                json!({"task_id":task["task_id"],"state":"waiting","state_reason":"Review"}),
+                "ask_question", json!({"space_id":server.space_id(),"task_id":task["task_id"],"to":call_tool(&server, &agent, "list_spaces", json!({})).await["items"][0]["caller_person_id"],"question":"Review?","wait":true}),
             )
             .await;
-            assert_eq!(waiting["state"], "waiting");
+            assert_eq!(
+                read(&server, &person, &task_key(1)).await["state"],
+                "waiting"
+            );
+            assert!(waiting["blocking"].as_bool().unwrap());
         }
         let mut expected = read(&server, &person, &task_key(1)).await;
         let response = request(&server, &agent, Method::POST, &path, case["input"].clone()).await;
@@ -904,8 +911,7 @@ async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() 
     call_tool(
         &server,
         &worker,
-        "update_task",
-        json!({"task_id":waiting["task_id"],"state":"waiting","state_reason":"Review"}),
+        "ask_question", json!({"space_id":server.space_id(),"task_id":waiting["task_id"],"to":call_tool(&server, &worker, "list_spaces", json!({})).await["items"][0]["caller_person_id"],"question":"Review?","wait":true}),
     )
     .await;
     sleep(Duration::from_millis(2)).await;

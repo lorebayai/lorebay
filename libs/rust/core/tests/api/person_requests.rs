@@ -395,11 +395,11 @@ async fn repeated_deletion(fixture: &Fixture) {
     let second = delete_request(
         &fixture.recording_state(&submitted),
         &fixture.agent,
-        PersonRequestSource::WaitingTask(task_target(&task)),
+        PersonRequestSource::Task(task_target(&task)),
     )
     .await
     .unwrap();
-    assert_eq!(fixture.read(&task).await.task.state.as_str(), "waiting");
+    assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
     let records = Records::default();
     let state = fixture.recording_state(&records);
     decide(&state, &fixture.person, &first, 1).await.unwrap();
@@ -496,12 +496,8 @@ fn assert_repeated_deletion_refs(records: &Records, reported: &Records, submitte
     let committed = records.lock().unwrap();
     let reported = reported.lock().unwrap();
     let submitted = submitted.lock().unwrap();
-    let expected = &reported[0][0].refs[0];
-    for refs in [&submitted[0][0].refs[1], &committed[2][0].refs[1]] {
-        assert_eq!(refs.record, expected.record);
-        assert_eq!(refs.space_id, expected.space_id);
-        assert_eq!(refs.version, Some(1));
-    }
+    assert_eq!(reported[0][0].refs.len(), 1);
+    assert_eq!(submitted[0][0].refs.len(), 1);
     let kinds = |index: usize| {
         committed[index][0]
             .refs
@@ -510,7 +506,7 @@ fn assert_repeated_deletion_refs(records: &Records, reported: &Records, submitte
             .collect::<Vec<_>>()
     };
     assert_eq!(kinds(0), ["request", "knowledge"]);
-    assert_eq!(kinds(2), ["request", "task"]);
+    assert_eq!(kinds(2), ["request"]);
     assert_eq!(
         committed[2][0].operation,
         WriteOperation::ApprovePersonRequest

@@ -9,7 +9,7 @@ use crate::domain::stored::stored_id;
 use crate::entity::space;
 use crate::entity::space_task::Model;
 use crate::operation::OperationAccess;
-use crate::repository::{SpaceRepository, TaskRepository};
+use crate::repository::{PersonRequestRepository, SpaceRepository, TaskRepository};
 use crate::{Caller, OperationHandle};
 
 #[derive(Debug, Error)]
@@ -35,6 +35,10 @@ pub enum TaskAccessError {
     StateInvalid(String),
     #[error("Operation is not allowed while the task is {state}; {hint}")]
     StateOperationInvalid { state: String, hint: &'static str },
+    #[error(
+        "Operation is not allowed while the task is waiting on {requests}; it resumes when they are answered or withdrawn"
+    )]
+    Waiting { requests: String },
 }
 
 impl TaskAccessError {
@@ -43,7 +47,9 @@ impl TaskAccessError {
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Held(_) | Self::HeldByAnotherParty(_) => "task.held",
             Self::NotHolder(_) => "task.not_holder",
-            Self::StateInvalid(_) | Self::StateOperationInvalid { .. } => "task.state_invalid",
+            Self::StateInvalid(_) | Self::StateOperationInvalid { .. } | Self::Waiting { .. } => {
+                "task.state_invalid"
+            }
             Self::NotFound => "task.not_found",
             Self::PermissionRequired => "space.permission_required",
             Self::Space(error) => error.code(),
@@ -159,11 +165,30 @@ async fn check_named_party(
     }
 }
 
-async fn display_error(
+pub(super) async fn display_error(
     connection: &DatabaseTransaction,
     task: &Model,
     error: TaskAccessError,
 ) -> Result<TaskAccessError, TaskAccessError> {
+    if matches!(error, TaskAccessError::Waiting { .. }) {
+        let rows = PersonRequestRepository::builder()
+            .connection(connection)
+            .build()
+            .open_holding_for_tasks(&[task.id])
+            .await?;
+        let requests = rows
+            .iter()
+            .map(|row| format_key(KeyKind::Request, row.number))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Ok(TaskAccessError::Waiting {
+            requests: if requests.is_empty() {
+                "an open request".into()
+            } else {
+                requests
+            },
+        });
+    }
     if !matches!(
         error,
         TaskAccessError::Held(_)
@@ -296,6 +321,10 @@ fn check_task_state(
     };
     if valid {
         Ok(())
+    } else if task.state == "waiting" {
+        Err(TaskAccessError::Waiting {
+            requests: String::new(),
+        })
     } else if action == TaskAction::Claim {
         Err(claim_state_error(task, caller))
     } else {
@@ -338,7 +367,6 @@ pub(super) fn invalid_state_hint(state: &str) -> &'static str {
     match state {
         "planned" => "claim it first",
         "done" => "create a new task",
-        "waiting" => "resume it first",
         _ => "create a new task",
     }
 }

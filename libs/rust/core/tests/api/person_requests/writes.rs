@@ -179,21 +179,22 @@ async fn concurrent_openings(fixture: &Fixture, bob: &Caller) -> anyhow::Result<
 
 async fn task_batch(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
     let task = fixture.task("Review both changes").await;
-    let submit = async |name: &str, wait| {
+    let submit = async |name: &str| {
         fixture
             .state
             .run_write(async |write| {
-                let source = if wait {
-                    PersonRequestSource::WaitingTask(target(&task))
-                } else {
-                    PersonRequestSource::Task(target(&task))
-                };
-                submit_person_request(write, &fixture.agent, source, create(name)?).await
+                submit_person_request(
+                    write,
+                    &fixture.agent,
+                    PersonRequestSource::Task(target(&task)),
+                    create(name)?,
+                )
+                .await
             })
             .await
     };
-    let one = submit("Task one", true).await?;
-    let two = submit("Task two", false).await?;
+    let one = submit("Task one").await?;
+    let two = submit("Task two").await?;
     assert_eq!(one.person_request.details.id, two.person_request.details.id);
     assert_eq!(
         one.person_request.details.waits_on.as_ref().unwrap().id,
@@ -204,7 +205,7 @@ async fn task_batch(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
     assert_eq!(two.person_request.details.proposals.len(), 2);
     let partial = decide(fixture, bob, &one.proposal_ids[0]).await?;
     assert_eq!(partial.details.status, PersonRequestStatus::Pending);
-    assert_eq!(fixture.read(&task).await.task.state.as_str(), "waiting");
+    assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
     let final_request = fixture
         .state
         .run_write(async |write| {
@@ -219,7 +220,7 @@ async fn task_batch(fixture: &Fixture, bob: &Caller) -> anyhow::Result<()> {
         })
         .await?;
     assert_finished_batch(fixture, &task, &final_request.request).await?;
-    let reopened = submit("Task three", false).await?;
+    let reopened = submit("Task three").await?;
     assert_ne!(
         reopened.person_request.details.id,
         one.person_request.details.id
@@ -1366,7 +1367,7 @@ async fn unassigned_requests(fixture: &Fixture) -> anyhow::Result<()> {
             submit_person_request(
                 write,
                 &agent,
-                PersonRequestSource::WaitingTask(target(&task)),
+                PersonRequestSource::Task(target(&task)),
                 create("Ownerless guide")?,
             )
             .await
@@ -1391,7 +1392,7 @@ async fn unassigned_requests(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(arrivals.len(), 1);
     assert!(arrivals[0].waits_on.is_none());
     assert!(arrivals[0].words.contains("no Owner remains"));
-    assert_agent_task_state(fixture, &agent, &task, "waiting").await?;
+    assert_agent_task_state(fixture, &agent, &task, "working").await?;
     let approved = decide(fixture, &decider, &request.proposal_ids[0]).await?;
     assert_eq!(approved.details.status, PersonRequestStatus::Resolved);
     assert!(approved.details.waits_on.is_none());
@@ -1760,7 +1761,7 @@ async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result
                     submit_person_request(
                         write,
                         &fixture.agent,
-                        PersonRequestSource::WaitingTask(target(&task)),
+                        PersonRequestSource::Task(target(&task)),
                         create(&format!("Withdraw {index}-{part}"))?,
                     )
                     .await
@@ -1806,7 +1807,7 @@ async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result
             partial.details.proposals[1].status,
             PersonRequestStatus::Pending
         );
-        assert_eq!(fixture.read(&task).await.task.state.as_str(), "waiting");
+        assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
         assert_withdrawn_proposal(fixture, decider, &parent, &ids[0]).await?;
         assert_eq!(
             withdraw(&fixture.agent, Some(&ids[0]))

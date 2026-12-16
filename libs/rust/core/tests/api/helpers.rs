@@ -308,6 +308,24 @@ pub async fn wait_for_database_lock_waiters(
 // Each fixture can open seven connections against a shared 100-connection service.
 static DATABASE_SLOTS: Semaphore = Semaphore::const_new(4);
 
+// PostgreSQL exposes events only after older transactions leave the committed prefix.
+pub async fn wait_for_events(
+    database: &DatabaseConnection,
+    minimum: usize,
+    matches: impl Fn(&lorebay_core::Event) -> bool,
+) -> Result<Vec<lorebay_core::Event>> {
+    anyhow::ensure!(
+        super::events::eventually(Duration::from_secs(10), async || {
+            lorebay_core::read_events(database, lorebay_core::Position::START, 1_000)
+                .await
+                .is_ok_and(|events| events.iter().filter(|event| matches(event)).count() >= minimum)
+        })
+        .await,
+        "scenario timed out waiting for committed event progress"
+    );
+    Ok(lorebay_core::read_events(database, lorebay_core::Position::START, 1_000).await?)
+}
+
 pub async fn with_postgres(run: impl AsyncFnOnce(&Fixture)) {
     if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("sqlite") {
         return;

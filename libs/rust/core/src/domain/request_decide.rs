@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::sea_query::{Alias, Expr, Query};
-use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseTransaction, IntoActiveModel};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -20,7 +20,7 @@ use super::{
     PersonRequestError,
 };
 use crate::entity::{space_person_request, space_request_hold, space_task};
-use crate::events::REQUEST_STALE;
+use crate::events::{REQUEST_STALE, REQUEST_WITHDRAWN};
 use crate::operation::object_refs;
 use crate::repository::{PersonRequestRepository, RequestHoldRepository, TaskRepository};
 use crate::{
@@ -248,6 +248,108 @@ pub(super) async fn settle_or_take_back(
     Ok(Some(hold))
 }
 
+pub(super) fn is_task_holding_caller(caller: &Caller, task: &space_task::Model) -> bool {
+    caller.agent_id().is_some() && caller.agent_id() == task.holder
+}
+
+pub(super) async fn hold_task_on_request(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    mut task: space_task::Model,
+    now: DateTime<Utc>,
+) -> Result<(), DbErr> {
+    if task.state == "working" {
+        task.state = "waiting".into();
+        task.state_reason = None;
+        task.state_changed_by = stored_id(caller.person_id());
+        task.state_changed_agent_id = caller.agent_id();
+        task.state_changed_at = now.fixed_offset();
+    }
+    task.last_activity_at = task.last_activity_at.max(now.fixed_offset());
+    TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .update(task.into_active_model().reset_all())
+        .await?;
+    Ok(())
+}
+
+// The caller holds the task row lock before reading its holding requests.
+pub(super) async fn sync_task_waiting_state(
+    tx: &DatabaseTransaction,
+    task_id: Uuid,
+    actor: Uuid,
+    agent: Option<Uuid>,
+    now: DateTime<Utc>,
+) -> Result<(), DbErr> {
+    let repo = TaskRepository::builder().connection(tx).build();
+    let Some(mut task) = repo.by_id(&task_id.to_string()).await? else {
+        return Ok(());
+    };
+    if task.state != "waiting"
+        || !PersonRequestRepository::builder()
+            .connection(tx)
+            .build()
+            .open_holding_for_tasks(&[task_id])
+            .await?
+            .is_empty()
+    {
+        return Ok(());
+    }
+    task.state = "working".into();
+    task.state_reason = None;
+    task.state_changed_by = Some(actor);
+    task.state_changed_agent_id = agent;
+    task.state_changed_at = now.fixed_offset();
+    task.last_activity_at = task.last_activity_at.max(now.fixed_offset());
+    repo.update(task.into_active_model().reset_all()).await?;
+    Ok(())
+}
+
+pub(super) async fn withdraw_task_requests(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    task: &space_task::Model,
+) -> Result<(), PersonRequestError> {
+    let mut rows = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .pending_task(task.id, i64::MAX)
+        .await?;
+    let now = database_now(write.transaction()).await?;
+    for row in &mut rows {
+        settle_or_take_back(write, row, now, HoldAction::TakeBack).await?;
+    }
+    rows.retain(|row| row.status == "pending");
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .withdraw(
+            &ids,
+            stored_id(caller.person_id()),
+            now.timestamp_millis(),
+            ("task_ended", None),
+        )
+        .await?;
+    for mut row in rows {
+        row.status = "withdrawn".into();
+        let (refs, mut metadata) = event_parts(&row, "pending");
+        metadata.insert("cause".into(), serde_json::json!("task_ended"));
+        metadata.insert("recipients".into(), serde_json::json!([]));
+        write.record_kind_metadata(
+            WriteOperation::ChangeTask,
+            REQUEST_WITHDRAWN,
+            &caller.tenant_id,
+            (refs, metadata),
+        );
+    }
+    Ok(())
+}
+
 pub(super) async fn stale_task_requests(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -276,6 +378,16 @@ pub(super) async fn stale_task_requests(
             &caller.tenant_id,
             (refs, metadata),
         );
+    }
+    if task.state == "waiting" {
+        sync_task_waiting_state(
+            write.transaction(),
+            task.id,
+            require_stored_id(caller.person_id())?,
+            caller.agent_id(),
+            now,
+        )
+        .await?;
     }
     Ok(())
 }
@@ -526,13 +638,13 @@ async fn check_state(
         return Err(stale_receipt(write, row, &key).await?);
     }
     if row.status == "withdrawn" {
-        return Err(PersonRequestError::Withdrawn(format!(
-            "Nothing was recorded. {} withdrew {key} at {}.",
-            decision_name(write, row).await?,
-            row.decided_at
-                .map(|at| at.format("%H:%M").to_string())
-                .unwrap_or_default()
-        )));
+        return Err(super::person_request_withdraw::withdrawn_error(
+            write,
+            caller,
+            row,
+            row.decided_at,
+        )
+        .await?);
     }
     if row.status == "resolved" {
         if input.undo != Some(true)
@@ -672,6 +784,18 @@ async fn act(
     row.resolution_text = input.text;
     row.open_task_id = None;
     save_request(write.transaction(), row).await?;
+    if row.blocking
+        && let Some(task_id) = row.from_task_id
+    {
+        sync_task_waiting_state(
+            write.transaction(),
+            task_id,
+            require_stored_id(caller.person_id())?,
+            None,
+            now,
+        )
+        .await?;
+    }
     request_event(write, caller, row, operation, Some("pending"));
     Ok(())
 }
@@ -736,6 +860,18 @@ async fn settle_hold(
     row.resolution_option_id = Some(hold.option_id);
     row.open_task_id = None;
     save_request(write.transaction(), row).await?;
+    if row.blocking
+        && let Some(task_id) = row.from_task_id
+    {
+        sync_task_waiting_state(
+            write.transaction(),
+            task_id,
+            hold.holder_person_id,
+            None,
+            hold.deadline_at.with_timezone(&Utc),
+        )
+        .await?;
+    }
     let (refs, mut metadata) = event_parts(row, "pending");
     metadata.insert(
         "recipients".into(),

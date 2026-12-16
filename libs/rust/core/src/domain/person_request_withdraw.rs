@@ -3,9 +3,10 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 
 use super::key::{ItemRef, KeyKind};
-use super::person_request_apply::resume_waiting_task;
 use super::person_requests::{person_request_result, unknown_request};
-use super::request_decide::{HoldAction, database_now, settle_or_take_back};
+use super::request_decide::{
+    HoldAction, database_now, settle_or_take_back, sync_task_waiting_state,
+};
 use super::space_access::{READ_ROLES, check_space, tenant_space};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::time::now_millis;
@@ -91,9 +92,19 @@ pub async fn withdraw_person_request(
         ));
     }
     let kind = withdraw_open_proposals(write, caller, &parent, proposal_id).await?;
-    let mut refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
-    if kind != REQUEST_REVISED {
-        refs.extend(resume_waiting_task(write.transaction(), caller, &parent).await?);
+    let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
+    if kind != REQUEST_REVISED
+        && parent.blocking
+        && let Some(task_id) = parent.from_task_id
+    {
+        sync_task_waiting_state(
+            write.transaction(),
+            task_id,
+            require_stored_id(caller.person_id())?,
+            caller.agent_id(),
+            database_now(write.transaction()).await?,
+        )
+        .await?;
     }
     write.record_kind(
         WriteOperation::WithdrawRequest,
@@ -131,10 +142,18 @@ pub(super) async fn withdrawn_error(
         .unwrap_or(&request.details.requested_by);
     let at = at.ok_or_else(|| anyhow::anyhow!("Withdrawn request has no time"))?;
     let detail = if let Some(cause) = &parent.cause {
+        let cause = if cause == "task_ended" {
+            request
+                .details
+                .task
+                .as_ref()
+                .map_or_else(|| "task ended".into(), |task| format!("{} ended", task.key))
+        } else {
+            cause.replace('_', " ")
+        };
         format!(
             "Nothing was recorded. {} was withdrawn: {}.",
-            request.details.key,
-            cause.replace('_', " ")
+            request.details.key, cause
         )
     } else {
         format!(

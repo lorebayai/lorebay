@@ -223,19 +223,20 @@ still unresolved in its Open, so a reader needs only the latest task.
 
 ### 11. Propose Knowledge
 
-When you have learned something later sessions can use that belongs in
-Knowledge (practice 8), propose it after the result is written. Before you say
-anything to the person about a request, or submit one they asked for by name,
-look for a `pending` or `rejected` request about the same thing with
-`list_requests` by keyword, and read a likely match with `get_request`. For a
-`pending` match, tell the person it already awaits approval and offer nothing
-unless they ask to revise it. Revise a pending request instead of withdrawing
-and resubmitting; read and reconcile the current entry before revising an
-outdated one. For a `rejected` one, tell the person its reason and
-let them decide whether to propose again. Otherwise, tell the person in the
-harness what you intend to propose, and submit it with `create_request` only
-after the person confirms.
-A change the person asks for by name counts as confirmed.
+When you have learned something later sessions can use that belongs in Knowledge
+(practice 8), propose it after the result is written. Before you say anything to
+the person about a request, or submit one they asked for by name, look for a
+`pending` or `rejected` request about the same thing with `list_requests` by
+keyword, and read a likely match with `get_request`. For a `pending` match, tell
+the person it already awaits approval and offer nothing unless they ask to
+revise it. Revise a pending request instead of withdrawing and resubmitting;
+read and reconcile the current entry before revising an outdated one. For a
+`rejected` one, tell the person its reason and let them decide whether to
+propose again. Otherwise, tell the person in the harness what you intend to
+propose, and submit it with `create_request` only after the person confirms. A
+change the person asks for by name counts as confirmed. Knowledge proposals
+never hold a task Waiting and take no `wait` argument; pass `task_id` to link
+them to the task.
 
 The task may be `done` by then: the confirmation answers your question and is
 no ask for more work, so submit from the task without reopening it, then
@@ -262,9 +263,14 @@ Set `done` when work is done, `failed` with a one-line `state_reason` when it
 could not be done, or `canceled` with a reason when the person drops it. `done`
 means you report the work done; it is not accepted.
 
-When work cannot continue without a person, set `waiting` with a one-line
-`state_reason` naming whom and what it waits on. Return to `working` when the
-person answers.
+When work cannot continue without the person, ask a Question with
+`ask_question`, `task_id` and `wait: true`, or ask for approval before an action
+with `ask_approval` and `task_id`. Ask the person you act for: pass
+`caller_person_id` from `list_spaces` as `to`. The task reads Waiting until
+every holding Question and Approval is answered, approved, declined or
+withdrawn, then resumes Working under the same holder. Never set `waiting` or
+resume it with `working` yourself; you may checkpoint, change or end it while it
+waits.
 
 ### 13. Record further work after an ended task
 
