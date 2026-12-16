@@ -175,7 +175,10 @@ export function LinkNoticeView({
         (record.space ? `${kind.label} in ${record.space}` : kind.label);
   const body = (
     <>
-      <CapabilityLine cause="unsupported">
+      <CapabilityLine
+        cause="unsupported"
+        className={frame === "standalone" && !object ? styles.lead : undefined}
+      >
         This server's web doesn't show this page.
       </CapabilityLine>
       {groups.map(({ id, sentence, commands }) => (

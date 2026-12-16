@@ -2166,7 +2166,8 @@ here.
   Outside the shell the notice is a FocusedPage card with one primary way
   back, "Go back". The start page has no page to go back to, so it opens the
   namespace by name, or offers Sign in when there is none. The binoculars
-  seal shows only when there is no object.
+  seal shows only when there is no object, and the CapabilityLine is then the
+  card's centered lead.
 
 ```yaml
 components:

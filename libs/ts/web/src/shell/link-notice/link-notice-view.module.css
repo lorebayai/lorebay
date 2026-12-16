@@ -30,6 +30,10 @@
   font: var(--type-mono-md);
 }
 
+.lead {
+  justify-content: center;
+}
+
 .metadata {
   display: inline-flex;
   gap: var(--space-2xs);
