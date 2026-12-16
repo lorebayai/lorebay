@@ -123,7 +123,7 @@ export function LinkNoticeView({
     groups.push({
       id: "read",
       sentence:
-        object.kind === "namespace"
+        object?.kind === "namespace"
           ? "Read its spaces through your agent, or with the Lorebay CLI:"
           : "Read it through your agent, or with the Lorebay CLI:",
       commands: [`lorebay open ${quoteCliArgument(address)}`],
