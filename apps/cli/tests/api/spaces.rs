@@ -1,5 +1,5 @@
 use crate::helpers::WAIT;
-use crate::helpers::done_body;
+use crate::helpers::{create_task, done_body};
 use std::ffi::OsStr;
 use std::iter::once;
 use std::process::Output;
@@ -128,6 +128,10 @@ async fn space_rename_updates_name_and_about() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One member lifecycle checks preview, refusal and confirmation through the CLI."
+)]
 async fn member_change_changes_role_in_member_list() {
     let server = team().await;
     let space = create(&server, "Team").await;
@@ -178,7 +182,14 @@ async fn member_change_changes_role_in_member_list() {
         let removed = server
             .run(&output_args(
                 mode,
-                &["member", "remove", SECOND_USERNAME, "--space", &space],
+                &[
+                    "member",
+                    "remove",
+                    SECOND_USERNAME,
+                    "--space",
+                    &space,
+                    "--yes",
+                ],
             ))
             .await;
         assert_removal(&removed, mode);
@@ -634,6 +645,7 @@ async fn assert_member_add_roles_reach_server(server: &Server, space: &str) {
             .run(&[
                 "member",
                 "remove",
+                "--yes",
                 SECOND_USERNAME,
                 "--space",
                 space,
@@ -642,5 +654,126 @@ async fn assert_member_add_roles_reach_server(server: &Server, space: &str) {
             .await;
         assert_removal(&removed, "json");
         assert_removed(server, space).await;
+    }
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One member lifecycle checks preview, refusal and confirmation through the CLI."
+)]
+async fn member_remove_previews_and_confirms() {
+    use crate::helpers::terminal_answer;
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+    let server = team().await;
+    let space = create(&server, "Removal preview").await;
+    for mode in ["human", "json"] {
+        let added = server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--space",
+                &space,
+                "--role",
+                "contributor",
+            ])
+            .await;
+        assert_success(&added);
+        let agent = server
+            .agent_as(&format!("Removal {mode}"), SECOND_USERNAME)
+            .await;
+        let task = create_task(&server, &space, &agent, "Removal work").await;
+
+        let args = output_args(
+            mode,
+            &["member", "remove", SECOND_USERNAME, "--space", &space],
+        );
+        for answer in [
+            None,
+            Some(b"yes\n".as_slice()),
+            Some(b"n\n".as_slice()),
+            Some(b"\n".as_slice()),
+        ] {
+            let output = match answer {
+                None => server.run(&args).await,
+                Some(b"yes\n") => {
+                    let mut child = server.cli(&args).stdin(Stdio::piped()).spawn().unwrap();
+                    child
+                        .stdin
+                        .take()
+                        .unwrap()
+                        .write_all(b"yes\n")
+                        .await
+                        .unwrap();
+                    child.wait_with_output().await.unwrap()
+                }
+                Some(answer) => terminal_answer(&server, &args, answer).await,
+            };
+            assert_eq!(output.status.code(), Some(2));
+            assert!(output.stdout.is_empty());
+            if mode == "json" && matches!(answer, None | Some(b"yes\n")) {
+                let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+                assert_eq!(error["code"], "cli.cancelled");
+                assert_eq!(error["preview"].as_array().unwrap().len(), 3);
+            } else {
+                assert!(String::from_utf8_lossy(&output.stderr).contains("confirming"));
+            }
+            let shown = server
+                .run(&[
+                    "task",
+                    "show",
+                    task["key"].as_str().unwrap(),
+                    "--space",
+                    &space,
+                    "--json",
+                ])
+                .await;
+            assert_success(&shown);
+            assert_eq!(body(&shown)["state"], "working");
+            let roster = server
+                .run(&["member", "list", "--space", &space, "--json"])
+                .await;
+            assert!(
+                list_items(&roster)
+                    .iter()
+                    .any(|row| row["person"]["username"] == SECOND_USERNAME)
+            );
+        }
+        for answer in [b"y\n".as_slice(), b"yes\n".as_slice()] {
+            let removed = terminal_answer(&server, &args, answer).await;
+            assert_success(&removed);
+            assert!(String::from_utf8_lossy(&removed.stderr).contains("[y/N]"));
+            assert_removed(&server, &space).await;
+            assert_success(
+                &server
+                    .run(&[
+                        "member",
+                        "add",
+                        SECOND_USERNAME,
+                        "--space",
+                        &space,
+                        "--role",
+                        "contributor",
+                    ])
+                    .await,
+            );
+        }
+        let removed = server
+            .run(&output_args(
+                mode,
+                &[
+                    "member",
+                    "remove",
+                    SECOND_USERNAME,
+                    "--space",
+                    &space,
+                    "--yes",
+                ],
+            ))
+            .await;
+        assert_removal(&removed, mode);
+        assert_removed(&server, &space).await;
     }
 }

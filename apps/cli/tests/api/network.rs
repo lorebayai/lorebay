@@ -588,6 +588,7 @@ const WRITE_PARTLY_DONE: u8 = 52;
 const WRITE_REFUSED: u8 = 53;
 const STALE_REQUEST_READ: u8 = 54;
 const LOSE_REQUEST_WRITE: u8 = 55;
+const LOSE_MEMBER_REMOVE: u8 = 56;
 const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
@@ -854,13 +855,17 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
 }
 
 fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
-    headers.starts_with("POST ")
-        && [
-            ("/knowledge/", LOSE_KNOWLEDGE_WRITE),
-            ("/requests/", LOSE_REQUEST_WRITE),
-        ]
-        .into_iter()
-        .any(|(path, fault)| headers.contains(path) && take_fault(&state.fault, fault))
+    (headers.starts_with("DELETE ")
+        && headers.contains("/members/")
+        && headers.contains("idempotency-key:")
+        && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
+        || headers.starts_with("POST ")
+            && [
+                ("/knowledge/", LOSE_KNOWLEDGE_WRITE),
+                ("/requests/", LOSE_REQUEST_WRITE),
+            ]
+            .into_iter()
+            .any(|(path, fault)| headers.contains(path) && take_fault(&state.fault, fault))
 }
 
 fn limited_rule_request(request: Vec<u8>, headers: &str, fault: u8) -> Vec<u8> {
@@ -1585,6 +1590,10 @@ async fn assert_missing_surfaces(proxy: &Proxy, space: &str, full: &str) {
     clippy::unwrap_used,
     reason = "The scenario validates captured headers from each actual writer."
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One member lifecycle checks preview, refusal and confirmation through the CLI."
+)]
 async fn assert_space_write_keys(proxy: &Proxy) {
     let commands = [
         vec!["space", "change", "team/retry-team", "--about", "Changed"],
@@ -1609,6 +1618,7 @@ async fn assert_space_write_keys(proxy: &Proxy) {
         vec![
             "member",
             "remove",
+            "--yes",
             SECOND_USERNAME,
             "--space",
             "team/retry-team",
@@ -1626,11 +1636,32 @@ async fn assert_space_write_keys(proxy: &Proxy) {
     proxy.server.login_as(SECOND_USERNAME).await;
     for arguments in commands {
         let before = proxy.requests.lock().await.len();
+        let removal = arguments[0..2] == ["member", "remove"];
+        if removal {
+            proxy.fault.store(LOSE_MEMBER_REMOVE, Ordering::SeqCst);
+            let lost = proxy.server.run(&output_args("json", &arguments)).await;
+            assert_eq!(lost.status.code(), Some(8));
+            assert_eq!(pending_writes(proxy).len(), 1);
+        }
         assert_success(&proxy.server.run(&output_args("json", &arguments)).await);
         let requests = proxy.requests.lock().await;
-        assert_eq!(requests.len(), before + 1);
+        assert_eq!(requests.len(), before + if removal { 4 } else { 1 });
+        let confirmed = before + usize::from(removal);
+        if removal {
+            assert_eq!(requests[before]["key"], "");
+            assert_eq!(requests[before]["status"], 422);
+            assert_eq!(requests[before + 2]["status"], 404);
+            assert_eq!(requests[confirmed]["key"], requests[before + 3]["key"]);
+            assert_eq!(requests[before + 3]["status"], 200);
+            for (offset, confirm) in [(0, false), (1, true), (2, false), (3, true)] {
+                let body: Value =
+                    serde_json::from_str(requests[before + offset]["body"].as_str().unwrap())
+                        .unwrap();
+                assert_eq!(body["confirm"], confirm);
+            }
+        }
         assert_eq!(
-            uuid::Uuid::parse_str(requests[before]["key"].as_str().unwrap())
+            uuid::Uuid::parse_str(requests[confirmed]["key"].as_str().unwrap())
                 .unwrap()
                 .get_version_num(),
             7

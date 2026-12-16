@@ -27,16 +27,7 @@ impl WriteKey {
             .iter_mut()
             .find(|entry| entry.id == sign_in.id)
             .ok_or_else(Failure::login_required)?;
-        let command: Vec<String> = env::args_os()
-            .skip(1)
-            .map(|argument| {
-                argument
-                    .as_encoded_bytes()
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect()
-            })
-            .collect();
+        let command = command_arguments();
         entry
             .pending
             .retain(|pending| now().saturating_sub(pending.created_at) < RETENTION_SECONDS);
@@ -58,6 +49,26 @@ impl WriteKey {
         };
         store.persist(&saved)?;
         Ok(Self::builder().sign_in(sign_in.id).key(key).build())
+    }
+
+    pub async fn has_pending(
+        store: &Store,
+        sign_in: &CliSignIn,
+        input_digest: Option<&str>,
+    ) -> Result<bool> {
+        let _lock = store.lock().await?;
+        let saved = store.read()?;
+        let entry = saved
+            .sign_ins
+            .iter()
+            .find(|entry| entry.id == sign_in.id)
+            .ok_or_else(Failure::login_required)?;
+        let command = command_arguments();
+        Ok(entry.pending.iter().any(|pending| {
+            pending.command == command
+                && pending.input_digest.as_deref() == input_digest
+                && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
+        }))
     }
 
     pub async fn finish(&self, store: &Store, exit: u8) -> Result<()> {
@@ -114,3 +125,16 @@ impl WriteKey {
 }
 
 const RETENTION_SECONDS: u64 = 30 * 24 * 60 * 60;
+
+fn command_arguments() -> Vec<String> {
+    env::args_os()
+        .skip(1)
+        .map(|argument| {
+            argument
+                .as_encoded_bytes()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        })
+        .collect()
+}

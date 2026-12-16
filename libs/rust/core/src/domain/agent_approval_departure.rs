@@ -77,21 +77,13 @@ pub(super) async fn pass_join_lead(
         .connection(transaction)
         .build();
     let rows = repo.in_request(parent.id).await?;
-    let Some(lead) = rows
-        .iter()
-        .find(|row| row.person_id == person && row.origin == "lead" && row.state == "pending")
-    else {
+    let Some((lead_id, successor)) = plan_join_lead_pass(&rows, person, roster) else {
         return Ok(None);
     };
-    if roster.iter().any(|member| {
-        member.account_id == person && matches!(member.role.as_str(), "owner" | "admin")
-    }) {
-        return Ok(None);
-    }
-    let successor = roster
+    let lead = rows
         .iter()
-        .find(|member| member.account_id != person && member.role == "owner")
-        .map(|member| member.account_id);
+        .find(|row| row.id == lead_id)
+        .ok_or_else(|| anyhow::anyhow!("Lead approval is missing"))?;
     if let Some(successor) = successor {
         if rows
             .iter()
@@ -181,4 +173,24 @@ async fn locked_host_joins(
         .locked_ids(&candidates.iter().map(|row| row.id).collect::<Vec<_>>())
         .await?;
     Ok(parents)
+}
+
+pub(super) fn plan_join_lead_pass(
+    rows: &[space_agent_approval::Model],
+    person: Uuid,
+    roster: &[member::Model],
+) -> Option<(Uuid, Option<Uuid>)> {
+    let lead = rows
+        .iter()
+        .find(|row| row.person_id == person && row.origin == "lead" && row.state == "pending")?;
+    if roster.iter().any(|member| {
+        member.account_id == person && matches!(member.role.as_str(), "owner" | "admin")
+    }) {
+        return None;
+    }
+    let successor = roster
+        .iter()
+        .find(|member| member.account_id != person && member.role == "owner")
+        .map(|member| member.account_id);
+    Some((lead.id, successor))
 }

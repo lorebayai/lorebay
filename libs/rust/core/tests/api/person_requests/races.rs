@@ -1,3 +1,4 @@
+use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
     Caller, CreatedTask, DisplayNameChange, KnowledgeChanges, KnowledgeTarget, LibraryState,
     NewKnowledgeEntry, PersonGrantChanges, PersonRequestContent, PersonRequestError,
@@ -692,8 +693,16 @@ async fn promotion_during_departure(fixture: &Fixture) {
     held.reached().await;
     let (second, mut pid) = fixture.state_reporting_pid();
     let alice = fixture.person.clone();
-    let leaving =
-        tokio::spawn(async move { remove_space_member(&second, &alice, SPACE, "alice").await });
+    let leaving = tokio::spawn(async move {
+        remove_space_member(
+            &second,
+            &alice,
+            SPACE,
+            "alice",
+            RemovalConfirmation::Confirmed,
+        )
+        .await
+    });
     fixture.wait_for_lock(next_pid(&mut pid).await).await;
     let (third, mut pid) = fixture.state_reporting_pid();
     let departing = depart(third, bob);

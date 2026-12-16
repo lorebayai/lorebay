@@ -1,5 +1,5 @@
 use reqwest::{Method, StatusCode};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::helpers::{assert_problem, list, login};
 use crate::space_members::helpers::{add, assert_target_role, change, members_path, setup};
@@ -54,7 +54,7 @@ async fn change_space_member_returns_not_found_when_removal_commits_first() {
         &owner,
         Method::DELETE,
         &format!("{}/bob", members_path()),
-        Value::Null,
+        json!({"confirm":true}),
     );
     wait(&server, 1).await;
     let change = send(
@@ -100,7 +100,7 @@ async fn remove_space_member_returns_not_found_when_removal_is_repeated_concurre
                 &owner,
                 Method::DELETE,
                 &format!("{}/bob", members_path()),
-                Value::Null,
+                json!({"confirm":true}),
             )
         })
         .collect();

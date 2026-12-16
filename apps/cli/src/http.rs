@@ -165,6 +165,25 @@ impl Http {
             .await
     }
 
+    pub async fn authorized_without_key(
+        &self,
+        session: &Session,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value> {
+        self.execute(
+            session,
+            ApiRequest::builder()
+                .method(method)
+                .path(path)
+                .body(body)
+                .write(None)
+                .build(),
+        )
+        .await
+    }
+
     pub async fn authorized_input(
         &self,
         session: &Session,

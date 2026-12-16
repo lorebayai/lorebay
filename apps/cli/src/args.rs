@@ -381,12 +381,14 @@ pub(crate) enum MemberCommand {
         #[command(flatten)]
         page: Page,
     },
-    /// Remove a person and their agents without confirmation.
+    /// Remove a person and their agents after preview and confirmation.
     Remove {
         #[arg(long, help = "Space to remove the person from")]
         space: String,
         #[arg(help = "Username of the person to remove")]
         username: String,
+        #[arg(long, help = "Confirm removal without prompting")]
+        yes: bool,
     },
 }
 

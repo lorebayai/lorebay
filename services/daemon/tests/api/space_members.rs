@@ -2,6 +2,7 @@ use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::helpers::promote_person_admin;
 use crate::idempotency;
+use crate::person_requests::helpers as requests;
 use crate::tasks::helpers as tasks;
 use crate::users::rename_person;
 use reqwest::{Method, StatusCode};
@@ -171,7 +172,7 @@ async fn add_space_member_lets_person_and_their_agent_enter_space() {
         &server,
         &owner,
         (Method::DELETE, &carol),
-        (Value::Null, None),
+        (json!({"confirm":true}), None),
         StatusCode::OK,
     )
     .await;
@@ -297,7 +298,7 @@ async fn add_space_member_fails_when_caller_is_contributor() {
             (
                 Method::DELETE,
                 format!("{}/unknown", members_path()),
-                Value::Null,
+                json!({"confirm":false}),
             ),
             (
                 Method::POST,
@@ -444,7 +445,7 @@ async fn add_space_member_fails_when_username_is_not_in_users_file() {
             (
                 Method::DELETE,
                 format!("{members}/bob"),
-                json!({"role":"viewer"}),
+                json!({"confirm":false}),
             ),
         ] {
             let response = request(&server, &carol, method, &path, body).await;
@@ -728,7 +729,7 @@ async fn remove_space_member_fails_when_target_is_owner() {
         &server,
         &owner,
         (Method::DELETE, &format!("{}/alice", members_path())),
-        (Value::Null, None),
+        (json!({"confirm":false}), None),
         StatusCode::CONFLICT,
     )
     .await;
@@ -764,7 +765,7 @@ async fn remove_space_member_allows_admin_to_remove_non_owners() {
         &server,
         &bob,
         (Method::DELETE, &format!("{}/alice", members_path())),
-        (Value::Null, None),
+        (json!({"confirm":false}), None),
         StatusCode::FORBIDDEN,
     )
     .await;
@@ -1203,6 +1204,10 @@ async fn assert_member_list_unauthorized(server: &Server, tokens: &Value, code: 
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "One agent authorization boundary covers every member mutation with its valid body."
+)]
 async fn assert_agent_refused(method: Method, bob_role: Option<&str>, role: &str) {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Owner agent").await;
@@ -1231,6 +1236,8 @@ async fn assert_agent_refused(method: Method, bob_role: Option<&str>, role: &str
         (method.clone(), &path, &agent_key),
         if method == Method::POST {
             json!({"person":"unknown","role":"contributor"})
+        } else if method == Method::DELETE {
+            json!({"confirm":false})
         } else {
             json!({"role":"contributor"})
         },
@@ -1367,4 +1374,287 @@ async fn assert_roster_filter_refusals(server: &Server, agent: &Value, cursor: &
         )
         .await;
     }
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One preview/confirmation journey compares every effect with its API readback."
+)]
+async fn remove_space_member_previews_effects_and_requires_confirmation() {
+    let (server, owner) = setup().await;
+    let bob = login(&server, "bob").await;
+    add(&server, &owner, "bob", "contributor").await;
+    let first = authorize_for(&server, &bob, "First agent").await;
+    let second = authorize_for(&server, &bob, "Second agent").await;
+    let keeper = authorize_for(&server, &owner, "Keeper").await;
+    let parent = tasks::create(&server, &first, "team", "Parent").await;
+    let child = tasks::plan(&server, &first, &parent, "Cross-agent child").await;
+    api_helpers::call(
+        &server,
+        &second,
+        "claim_task",
+        json!({"task_id":child["task_id"]}),
+    )
+    .await;
+    let child = tasks::read(&server, &owner, child["key"].as_str().unwrap()).await;
+    let staying = tasks::create(&server, &keeper, "team", "Staying parent").await;
+    let returned = tasks::plan(&server, &keeper, &staying, "Return to Planned").await;
+    api_helpers::call(
+        &server,
+        &second,
+        "claim_task",
+        json!({"task_id":returned["task_id"]}),
+    )
+    .await;
+    let returned = tasks::read(&server, &owner, returned["key"].as_str().unwrap()).await;
+    let withdrawn = requests::submit_from_task(&server, &first, &parent).await;
+    let people = list(&server, &owner, &namespace_path("/people")).await;
+    let bob_id = &people
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == "bob")
+        .unwrap()["id"];
+    let passing = request(
+        &server,
+        &keeper,
+        Method::POST,
+        &format!("{}/ask", requests::requests_path()),
+        json!({"to":bob_id,"question":"Pass me"}),
+    )
+    .await;
+    assert_eq!(passing.status(), StatusCode::CREATED);
+    let passing: Value = passing.json().await.unwrap();
+    let path = format!("{}/bob", members_path());
+    let roster = list(&server, &owner, &members_path()).await;
+    let mut preview = Value::Null;
+    for input in [json!({"confirm":false}), json!({})] {
+        let problem = assert_problem(
+            request(&server, &owner, Method::DELETE, &path, input).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["exit_code"], 2);
+        assert_eq!(problem["errors"][0]["field"], "confirm");
+        preview = problem["preview"].clone();
+        assert_eq!(list(&server, &owner, &members_path()).await, roster);
+        assert_role(&server, &bob, "contributor").await;
+        for agent in [&first, &second] {
+            assert_role(&server, agent, "contributor").await;
+        }
+        for task in [&parent, &child, &returned] {
+            assert_eq!(
+                tasks::read(&server, &owner, task["key"].as_str().unwrap()).await["state"],
+                "working"
+            );
+        }
+        for original in [&withdrawn, &passing] {
+            let read = requests::read(&server, &owner, original["key"].as_str().unwrap()).await;
+            assert_eq!(read["status"], "pending");
+            assert_eq!(read["waits_on"], original["waits_on"]);
+        }
+    }
+    assert_eq!(preview[0], "bob loses access to Team now.");
+    assert_eq!(preview[1], "bob's work stays marked as theirs.");
+    assert_eq!(preview.as_array().unwrap().len(), 5);
+    for (index, name, canceled, planned, requests) in
+        [(2, "First agent", 1, 0, 1), (3, "Second agent", 1, 1, 0)]
+    {
+        let agent = &preview[index];
+        assert_eq!(agent["kind"], "agent");
+        assert_eq!(agent["agent_name"], name);
+        assert_eq!(agent["tasks_canceled"], canceled);
+        assert_eq!(agent["planned_tasks_returned"], planned);
+        assert_eq!(agent["requests_withdrawn"], requests);
+        assert_eq!(agent.as_object().unwrap().len(), 6);
+    }
+    assert_eq!(preview[4]["kind"], "requests");
+    assert_eq!(preview[4]["count"], 1);
+    assert_eq!(preview[4]["recipient"]["username"], "alice");
+    idempotency::replay(
+        &server,
+        &owner,
+        (Method::DELETE, &path),
+        (json!({"confirm":true}), Some(json!({"confirm":false}))),
+        StatusCode::OK,
+    )
+    .await;
+    for (task, state) in [
+        (&parent, "canceled"),
+        (&child, "canceled"),
+        (&returned, "planned"),
+    ] {
+        assert_eq!(
+            tasks::read(&server, &owner, task["key"].as_str().unwrap()).await["state"],
+            state
+        );
+    }
+    assert_eq!(
+        requests::read(&server, &owner, withdrawn["key"].as_str().unwrap()).await["status"],
+        "withdrawn"
+    );
+    assert_eq!(
+        requests::read(&server, &owner, passing["key"].as_str().unwrap()).await["waits_on"]["name"],
+        "alice"
+    );
+    assert_hidden_space(&server, &bob).await;
+    assert_problem(
+        request(
+            &server,
+            &owner,
+            Method::DELETE,
+            &path,
+            json!({"confirm":true}),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    server.stop().await;
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One admin departure checks regular and agent-approval recipients against actual assignments."
+)]
+async fn remove_space_member_previews_distinct_request_recipients() {
+    let (server, owner) = setup().await;
+    for (name, role) in [
+        ("bob", "admin"),
+        ("carol", "admin"),
+        ("dave", "contributor"),
+    ] {
+        add(&server, &owner, name, role).await;
+    }
+    let carol = login(&server, "carol").await;
+    let dave = login(&server, "dave").await;
+    let agent = authorize_for(&server, &owner, "Questioner").await;
+    let people = list(&server, &owner, &namespace_path("/people")).await;
+    let bob_id = &people
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == "bob")
+        .unwrap()["id"];
+    let question = requests::body(
+        request(
+            &server,
+            &agent,
+            Method::POST,
+            &format!("{}/ask", requests::requests_path()),
+            json!({"to":bob_id,"question":"Who takes this?"}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(
+        request(
+            &server,
+            &owner,
+            Method::PATCH,
+            &namespace_space_path("team"),
+            json!({"agent_ok":true})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    for name in ["First applicant", "Second applicant"] {
+        pending_member_join(&server, &dave, name).await;
+    }
+    let pending = list(&server, &owner, &requests::requests_path()).await;
+    let path = format!("{}/bob", members_path());
+    let problem = assert_problem(
+        request(
+            &server,
+            &carol,
+            Method::DELETE,
+            &path,
+            json!({"confirm":false}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let groups = &problem["preview"].as_array().unwrap()[2..];
+    assert_eq!(groups.len(), 2);
+    for (group, username) in groups.iter().zip(["alice", "carol"]) {
+        assert_eq!(group["kind"], "requests");
+        assert_eq!(group["count"], 1);
+        assert_eq!(group["recipient"]["username"], username);
+    }
+    assert_eq!(
+        list(&server, &owner, &requests::requests_path()).await,
+        pending
+    );
+    assert_eq!(
+        request(
+            &server,
+            &carol,
+            Method::DELETE,
+            &path,
+            json!({"confirm":true})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        requests::read(&server, &owner, question["key"].as_str().unwrap()).await["waits_on"]["name"],
+        "carol"
+    );
+    let after = list(&server, &owner, &requests::requests_path()).await;
+    let passed = after
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            row["kind"] == "agent_join" && !row["assignments"].as_array().unwrap().is_empty()
+        })
+        .unwrap();
+    assert_eq!(
+        passed["assignments"].as_array().unwrap().last().unwrap()["to"]["id"],
+        groups[0]["recipient"]["id"]
+    );
+    change(&server, &owner, "dave", "owner").await;
+    let self_path = format!("{}/carol", members_path());
+    let self_preview = assert_problem(
+        request(
+            &server,
+            &carol,
+            Method::DELETE,
+            &self_path,
+            json!({"confirm":false}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(self_preview["preview"].as_array().unwrap().len(), 3);
+    assert_eq!(self_preview["preview"][2]["recipient"]["username"], "alice");
+    assert_eq!(self_preview["preview"][2]["count"], 1);
+    assert_eq!(
+        request(
+            &server,
+            &carol,
+            Method::DELETE,
+            &self_path,
+            json!({"confirm":true})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        requests::read(&server, &owner, question["key"].as_str().unwrap()).await["waits_on"]["name"],
+        "alice"
+    );
+    server.stop().await;
 }

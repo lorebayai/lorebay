@@ -13,7 +13,7 @@ use lorebay_http::{
     AUTH_UNAUTHORIZED, NOT_FOUND_GENERIC, ProblemResponse, invalid_cursor, invalid_limit,
     server_internal, server_timeout, validation_failed,
 };
-use lorebay_problem::{ErrorCode, InvalidField, Problem};
+use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem};
 use serde_json::to_value;
 
 use super::person_requests::KnowledgeProposalResponse;
@@ -284,6 +284,17 @@ impl From<SpaceMemberError> for ApiProblem {
         match error {
             SpaceMemberError::Access(error) => error.into(),
             SpaceMemberError::Caller(error) => error.into(),
+            SpaceMemberError::ConfirmPreview(preview) => {
+                let mut problem = validation_failed(vec![
+                    InvalidField::builder()
+                        .field("confirm")
+                        .code("required")
+                        .detail("Confirm this member removal.")
+                        .build(),
+                ]);
+                problem.preview = Some(render_member_removal_preview(preview));
+                problem.into()
+            }
             SpaceMemberError::InvalidCursor => invalid_cursor().into(),
             SpaceMemberError::InvalidPageSize(_) => invalid_limit().into(),
             SpaceMemberError::LastOwner => Self::new(SPACE_LAST_OWNER, error.to_string()),
@@ -534,4 +545,45 @@ fn invalid_proposal_input(error: PersonRequestError) -> ApiProblem {
         _ => return ApiProblem::internal(&error),
     };
     ApiProblem::invalid(field, "invalid", error.to_string())
+}
+
+fn render_member_removal_preview(preview: lorebay_core::MemberRemovalPreview) -> Vec<PreviewItem> {
+    let mut items = vec![
+        PreviewItem::Line(format!(
+            "{} loses access to {} now.",
+            preview.person_name, preview.space_name
+        )),
+        PreviewItem::Line(format!(
+            "{}'s work stays marked as theirs.",
+            preview.person_name
+        )),
+    ];
+    items.extend(preview.agents.into_iter().map(|agent| {
+        PreviewItem::Record(
+            [
+                ("kind".into(), serde_json::json!("agent")),
+                ("agent_id".into(), serde_json::json!(agent.agent_id)),
+                ("agent_name".into(), serde_json::json!(agent.agent_name)),
+                (
+                    "tasks_canceled".into(),
+                    serde_json::json!(agent.tasks_canceled),
+                ),
+                (
+                    "planned_tasks_returned".into(),
+                    serde_json::json!(agent.planned_tasks_returned),
+                ),
+                (
+                    "requests_withdrawn".into(),
+                    serde_json::json!(agent.requests_withdrawn),
+                ),
+            ]
+            .into(),
+        )
+    }));
+    items.extend(preview.requests.into_iter().map(|group| PreviewItem::Record([
+        ("kind".into(), serde_json::json!("requests")),
+        ("count".into(), serde_json::json!(group.count)),
+        ("recipient".into(), serde_json::json!({"id": group.recipient.id, "username": group.recipient.username, "name": group.recipient.name})),
+    ].into())));
+    items
 }

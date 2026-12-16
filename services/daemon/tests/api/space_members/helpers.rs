@@ -41,7 +41,11 @@ pub async fn mutation(
     } else {
         (
             format!("{}/{username}", members_path()),
-            json!({"role":role}),
+            if method == Method::DELETE {
+                json!({"confirm":true})
+            } else {
+                json!({"role":role})
+            },
         )
     };
     request(server, tokens, method, &path, body).await
@@ -137,4 +141,31 @@ pub async fn assert_only_owner(server: &Server, owner: &Value, path: &str) {
     assert_eq!(rows[0]["person"]["username"], "alice");
     assert_eq!(rows[0]["role"], "owner");
     assert_eq!(rows[0]["agents"], json!([]));
+}
+
+pub async fn pending_member_join(server: &Server, person: &Value, name: &str) {
+    use super::super::helpers::{REDIRECT_URI, exchange_client_with};
+    let client = server.register_client(name).await;
+    let tokens = exchange_client_with(server, &client, person, REDIRECT_URI, Some(false)).await;
+    let prompt = server
+        .internal(
+            Method::GET,
+            &format!("{}/join-prompt?tool=other", namespace_space_path("team")),
+            "127.0.0.1",
+        )
+        .bearer_auth(person["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(prompt.status(), StatusCode::OK);
+    let prompt: Value = prompt.json().await.unwrap();
+    let response = request(
+        server,
+        &tokens,
+        Method::POST,
+        &format!("{}/join", namespace_space_path("team")),
+        json!({"name":name,"code":prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
 }

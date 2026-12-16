@@ -26,7 +26,7 @@ cargo run -p lorebay-cli -- person list
 cargo run -p lorebay-cli -- member list --space acme/team
 cargo run -p lorebay-cli -- member add alice --role viewer --space acme/team
 cargo run -p lorebay-cli -- member change alice --role contributor --space acme/team
-cargo run -p lorebay-cli -- member remove alice --space acme/team
+cargo run -p lorebay-cli -- member remove alice --space acme/team --yes
 cargo run -p lorebay-cli -- task list --own --person alice --agent '<agent-id>' --state working --keyword review --space acme/team
 cargo run -p lorebay-cli -- task show T-1 --space acme/team
 cargo run -p lorebay-cli -- task outline T-1 --space acme/team
@@ -59,20 +59,20 @@ cargo run -p lorebay-cli -- audit list --actor people --csv
 cargo run -p lorebay-cli -- logout
 ```
 
-Sign-in uses a device code; `--device` has no effect. One sign-in is kept per
-server and namespace; `--namespace` selects within it. `--json` prints JSON
-lines and a `next` line for one continuation; `member list` puts each person's
-agents in its Agents column and JSON. Multiple task continuations go to stderr.
-`--space` takes a slug in the current namespace or `<namespace>/<space>`.
-`request approve` and `request decline` take Approval or single Knowledge
-proposal keys or IDs; read the proposal UUID and hash before deciding.
-`request answer` takes a written answer or `--option <id>`, reads the Question,
+Sign-in uses a device code (`--device` has no effect), one per server and
+namespace (`--namespace`). `--json` prints JSON lines and a `next` line;
+multiple task continuations go to stderr. `member list` nests each person's
+agents in its Agents column and JSON. `--space` takes a slug or
+`<namespace>/<space>`. `request approve` and `request decline` take Approval or
+single Knowledge proposal keys or IDs; read UUID and hash before deciding.
+`request answer` takes written text or `--option <id>`, reads the Question,
 binds its version, prints a receipt; revision names parent and `--proposal-id`.
 Task, Knowledge, request and file targets take references like `acme/team#T-1`;
 keys, IDs and `#T-1` need `--space`, except answering or withdrawing a request
 by UUID in the selected namespace. `open` prints what a short link, address or
 reference names as its read does, a request before its target, and refuses
 another server's link unread; output stays human unless `--json` is set.
+`member remove` previews effects, then prompts on a terminal or uses `--yes`.
 
 Agent IDs survive renames and connections; `agent show` includes metadata and retained endings. Disconnection and removal preview in a terminal unless you use `--yes`.
 A single agent's last usable connection is protected. `remove` and `decline` take `--space`; `disconnect` and `remove --sponsor` require `manage_agents`.
