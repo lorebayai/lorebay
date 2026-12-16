@@ -359,6 +359,13 @@ macro_rules! __account_hosted_scenarios {
                 driver.inbound().ensure_account(outside).await,
                 Err(InboundError::ProviderEmailUnverified)
             ));
+            let no_email = json!({"username": "no-email", "email": null, "password": TEST_PASSWORD});
+            driver.provider_request("create", no_email).await?;
+            let refused = driver
+                .password_session_request("no-email", TEST_PASSWORD, driver.device(), None)
+                .await?;
+            let code = "sign_up.provider_email_unverified";
+            driver.assert_problem(refused, StatusCode::FORBIDDEN, code).await?;
             assert!(driver.take_records().is_empty());
             driver.check_invite_only_policy().await?;
             assert_eq!(

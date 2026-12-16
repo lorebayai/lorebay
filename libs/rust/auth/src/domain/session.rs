@@ -53,6 +53,8 @@ pub(crate) enum SessionError {
     #[error(transparent)]
     Idempotency(#[from] IdempotencyError),
     #[error(transparent)]
+    Inbound(#[from] InboundError),
+    #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("Too many tries")]
     Locked {
@@ -63,8 +65,6 @@ pub(crate) enum SessionError {
     NotFound,
     #[error("This is the only browser signed in.")]
     OnlyBrowser,
-    #[error("Sign-up is not allowed")]
-    SignUpNotAllowed,
 }
 
 impl From<AccessError> for SessionError {
@@ -201,11 +201,10 @@ fn map_attempt_error(state: &AuthState, error: PasswordAttemptError) -> SessionE
     match error {
         PasswordAttemptError::CheckedRateLimit(error) => rate_limit_error(state, error),
         PasswordAttemptError::HitRateLimit(error) => rate_limit_unavailable(error),
-        // A hosted store makes the account on a first sign-in, so the refusal arrives through its `anyhow` result.
-        PasswordAttemptError::Internal(error) => match error.downcast_ref() {
-            Some(InboundError::SignUpNotAllowed) => SessionError::SignUpNotAllowed,
-            _ => SessionError::Internal(error),
-        },
+        // A hosted store finds or makes the account in its check, so a refusal arrives through its `anyhow` result.
+        PasswordAttemptError::Internal(error) => error
+            .downcast::<InboundError>()
+            .map_or_else(SessionError::Internal, SessionError::Inbound),
         PasswordAttemptError::WrongCredentials => SessionError::Failed,
     }
 }

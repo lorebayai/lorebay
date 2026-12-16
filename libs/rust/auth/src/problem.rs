@@ -311,6 +311,7 @@ impl From<SessionError> for AuthProblem {
             SessionError::AccountDeleted => account_deleted().into(),
             SessionError::Caller(error) => error.into(),
             SessionError::Idempotency(error) => idempotency_problem(error),
+            SessionError::Inbound(error) => error.into(),
             SessionError::NotFound => not_found_problem().into(),
             SessionError::OnlyBrowser => Self::only_browser(),
             SessionError::Failed => Self::sign_in_failed(),
@@ -324,7 +325,6 @@ impl From<SessionError> for AuthProblem {
             SessionError::Internal(error) => {
                 internal_problem(error.as_ref(), "session operation failed").into()
             }
-            SessionError::SignUpNotAllowed => sign_up_not_allowed().into(),
         }
     }
 }
