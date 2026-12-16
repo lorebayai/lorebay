@@ -393,7 +393,7 @@ async fn watch_changes_drops_revoked_space_scope() -> Result<()> {
         &owner,
         Method::DELETE,
         &format!("{path}/members/bob"),
-        Value::Null,
+        json!({"confirm": true}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
