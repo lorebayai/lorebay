@@ -154,7 +154,7 @@ test("core/spaces/tasks: End work that isn't needed, with its reason", async ({
         { timeout: lease + 30_000 },
       )
       .toBe(true);
-    const path = `/v1/namespaces/${org.slug}/spaces/${space.id}/tasks/${abandoned.key}/cancel`;
+    const path = `v1/namespaces/${org.slug}/spaces/${space.id}/tasks/${abandoned.key}/cancel`;
     const response = await asPerson(discovery, session, path, {
       method: "POST",
       headers: { "content-type": "application/json" },
