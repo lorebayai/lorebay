@@ -109,7 +109,6 @@ impl IdentityDriver {
                 .hash_key(Secret::from("0".repeat(64)))
                 .build(),
             files,
-            None,
         )
         .await?;
         let org = Uuid::now_v7();
@@ -121,11 +120,7 @@ impl IdentityDriver {
         Ok(driver)
     }
 
-    pub async fn hosted(
-        db: &TestDatabase,
-        claims: ClaimsConfig,
-        callback: Option<Arc<dyn SetupLinkUsedCallback>>,
-    ) -> Result<Self> {
+    pub async fn hosted(db: &TestDatabase, claims: ClaimsConfig) -> Result<Self> {
         let (issuer, guard) = FakeIssuer::start().await?;
         let key = TestSigningKey::new("initial")?;
         issuer.publish(&[&key]);
@@ -135,8 +130,7 @@ impl IdentityDriver {
             .sign_up(SignUpMode::Open)
             .issuers(vec![issuer.config(claims)])
             .build();
-        let mut driver =
-            Self::base(db, store.clone(), config, tempfile::tempdir()?, callback).await?;
+        let mut driver = Self::base(db, store.clone(), config, tempfile::tempdir()?).await?;
         store.bind(AccountInbound::new(driver.state().clone()))?;
         driver.hosted = Some(HostedFixture {
             issuer,
@@ -167,7 +161,6 @@ impl IdentityDriver {
         store: Arc<dyn AccountStore>,
         config: Config,
         files: TempDir,
-        callback: Option<Arc<dyn SetupLinkUsedCallback>>,
     ) -> Result<Self> {
         let captured_keys = CapturingKeys::builder()
             .inner(Arc::new(LocalKeyFile::new(Some(files.path().join("keys"))))
@@ -187,11 +180,6 @@ impl IdentityDriver {
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         harness.clock.set(UNIX_EPOCH + Duration::from_secs(now));
         let events = EventRecorder::default();
-        if let Some(callback) = callback {
-            Arc::get_mut(&mut harness.parts)
-                .context("harness parts already shared")?
-                .insert(callback);
-        }
         harness
             .configure(config, store.clone(), vec![Arc::new(events.clone())])
             .await?;
@@ -203,6 +191,19 @@ impl IdentityDriver {
             hosted: None,
             _files: files,
         })
+    }
+
+    pub async fn on_setup_link_used(
+        &mut self,
+        callback: Arc<dyn SetupLinkUsedCallback>,
+    ) -> Result<()> {
+        let parts =
+            Arc::get_mut(&mut self.harness.parts).context("harness parts already shared")?;
+        parts.insert(callback);
+        let (config, events) = (self.harness.state.config.clone(), self.events.clone());
+        self.harness
+            .configure(config, self.store.clone(), vec![Arc::new(events)])
+            .await
     }
 
     pub async fn finish(self) -> Result<()> {
