@@ -315,19 +315,19 @@ async fn assert_waiting_kind_order(server: &Server, person: &Value, agent: &Valu
         .send()
         .await
         .unwrap();
-    let prompt = body(response, StatusCode::OK).await;
-    body(
-        request(
-            server,
-            &tokens,
-            Method::POST,
-            &format!("{team}/join"),
-            json!({"name":"Applicant","code":prompt["join_code"]}),
-        )
-        .await,
-        StatusCode::ACCEPTED,
+    assert_eq!(response.status(), StatusCode::OK);
+    let prompt: Value = response.json().await.unwrap();
+    let response = request(
+        server,
+        &tokens,
+        Method::POST,
+        &format!("{team}/join"),
+        json!({"name":"Applicant","code":prompt["join_code"]}),
     )
     .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let joined: Value = response.json().await.unwrap();
+    assert_eq!(joined["outcome"], "waiting");
     let path = namespace_path("/requests");
     let page = list_page(server, agent, &path, &[("limit", "1")]).await;
     assert_eq!(page["items"][0]["request"]["kind"], "agent_join");
