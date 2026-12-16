@@ -189,6 +189,26 @@ pub(crate) enum Command {
     Unsupported(Vec<String>),
 }
 
+#[derive(Clone, Copy, Debug, ValueEnum)]
+#[value(rename_all = "snake_case")]
+pub(crate) enum DeclineReason {
+    Duplicate,
+    NotNeeded,
+    NotTrue,
+    WrongPlace,
+}
+
+impl DeclineReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Duplicate => "duplicate",
+            Self::NotNeeded => "not_needed",
+            Self::NotTrue => "not_true",
+            Self::WrongPlace => "wrong_place",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum KnowledgeCommand {
     /// Approve a Knowledge proposal and apply its change.
@@ -197,8 +217,8 @@ pub(crate) enum KnowledgeCommand {
         space: Option<String>,
         #[arg(value_name = "PROPOSAL", help = "Proposal UUID")]
         proposal: String,
-        #[arg(long, help = "Proposal revision you read")]
-        revision: i64,
+        #[arg(long, help = "Proposal hash you read")]
+        hash: String,
     },
     /// Decline a Knowledge proposal.
     Decline {
@@ -206,10 +226,19 @@ pub(crate) enum KnowledgeCommand {
         space: Option<String>,
         #[arg(value_name = "PROPOSAL", help = "Proposal UUID")]
         proposal: String,
-        #[arg(long, help = "One-line reason for declining the proposal")]
-        reason: String,
-        #[arg(long, help = "Proposal revision you read")]
-        revision: i64,
+        #[arg(long, help = "Reason code for declining the proposal")]
+        reason: Option<DeclineReason>,
+        #[arg(
+            long,
+            required_if_eq("reason", "duplicate"),
+            requires = "reason",
+            help = "Duplicate entry key, ID or path"
+        )]
+        duplicate_of: Option<String>,
+        #[arg(long, help = "Optional words about the decline")]
+        text: Option<String>,
+        #[arg(long, help = "Proposal hash you read")]
+        hash: String,
     },
     /// Change an entry's name, summary or content.
     #[command(group(ArgGroup::new("changes").required(true).multiple(true)
@@ -427,6 +456,10 @@ pub(crate) enum PersonRequestCommand {
             help = "Reason for declining the request (optional for Approvals)"
         )]
         reason: Option<String>,
+        #[arg(long, help = "Duplicate entry for a Knowledge decline")]
+        duplicate_of: Option<String>,
+        #[arg(long, help = "Optional words for a Knowledge decline")]
+        text: Option<String>,
     },
     /// Propose deletion without confirmation; approval deletes the entry.
     Delete {

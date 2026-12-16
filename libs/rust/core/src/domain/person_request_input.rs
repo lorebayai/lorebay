@@ -2,6 +2,9 @@ use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+
+use super::{KnowledgeProposal, KnowledgeTarget};
 
 use super::{
     CallerError, KnowledgeChanges, KnowledgeError, KnowledgeInputError, NewKnowledgeEntry,
@@ -123,25 +126,98 @@ impl PersonRequestFilters {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DeclineReason {
+    Duplicate,
+    NotNeeded,
+    NotTrue,
+    WrongPlace,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct DuplicateEntryRef {
+    pub id: String,
+    pub key: String,
+    pub path: String,
+}
+
+impl DeclineReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Duplicate => "duplicate",
+            Self::NotNeeded => "not_needed",
+            Self::NotTrue => "not_true",
+            Self::WrongPlace => "wrong_place",
+        }
+    }
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::Duplicate => "Duplicate",
+            Self::NotNeeded => "Not needed",
+            Self::NotTrue => "Not true",
+            Self::WrongPlace => "Wrong place",
+        }
+    }
+}
+
+impl TryFrom<&str> for DeclineReason {
+    type Error = PersonRequestError;
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "duplicate" => Ok(Self::Duplicate),
+            "not_needed" => Ok(Self::NotNeeded),
+            "not_true" => Ok(Self::NotTrue),
+            "wrong_place" => Ok(Self::WrongPlace),
+            _ => Err(PersonRequestError::Validation {
+                field: "reason",
+                detail: "Choose duplicate, not_true, wrong_place or not_needed.".into(),
+            }),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PersonRequestRejection {
-    pub(super) reason: String,
-    pub(super) revision: i64,
+    pub(super) hash: String,
+    pub(super) reason: Option<DeclineReason>,
+    pub(super) duplicate_of: Option<KnowledgeTarget>,
+    pub(super) text: Option<String>,
 }
 
 impl PersonRequestRejection {
-    pub fn new(reason: String, revision: i64) -> Result<Self, PersonRequestError> {
-        if reason.trim().is_empty()
-            || reason.contains('\0')
-            || reason.chars().count() > PERSON_REQUEST_REASON_MAX_CHARACTERS
-        {
+    pub fn new(
+        hash: String,
+        reason: Option<DeclineReason>,
+        duplicate_of: Option<KnowledgeTarget>,
+        text: Option<String>,
+    ) -> Result<Self, PersonRequestError> {
+        validate_proposal_hash(&hash)?;
+        if (reason == Some(DeclineReason::Duplicate)) != duplicate_of.is_some() {
+            return Err(PersonRequestError::InvalidDuplicateOf);
+        }
+        if text.as_ref().is_some_and(|text| {
+            text.trim().is_empty()
+                || text.contains('\0')
+                || text.chars().count() > PERSON_REQUEST_REASON_MAX_CHARACTERS
+        }) {
             return Err(PersonRequestError::InvalidReason);
         }
-        if revision < 1 {
-            return Err(PersonRequestError::InvalidRevision);
-        }
-        Ok(Self { reason, revision })
+        Ok(Self {
+            hash,
+            reason,
+            duplicate_of,
+            text,
+        })
     }
+}
+
+pub(super) fn validate_proposal_hash(hash: &str) -> Result<(), PersonRequestError> {
+    if hash.trim().is_empty() || hash.contains('\0') {
+        return Err(PersonRequestError::InvalidHash);
+    }
+    Ok(())
 }
 
 #[derive(Debug, Error)]
@@ -171,18 +247,20 @@ pub enum PersonRequestError {
     Internal(#[from] anyhow::Error),
     #[error("Invalid cursor")]
     InvalidCursor,
+    #[error("Name a live published entry in this space.")]
+    InvalidDuplicateOf,
     #[error(
         "Expected a valid status, a keyword of 1 to 200 characters without NUL bytes, and space and agent filters without NUL bytes."
     )]
     InvalidFilter,
+    #[error("Provide the proposal hash you read, without NUL bytes.")]
+    InvalidHash,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
     #[error("Select one of this request's open proposals.")]
     InvalidProposal,
-    #[error("Provide a reason of 1 to 2000 characters without NUL bytes.")]
+    #[error("Provide text of 1 to 2000 characters without NUL bytes.")]
     InvalidReason,
-    #[error("Provide a positive revision.")]
-    InvalidRevision,
     #[error(transparent)]
     Knowledge(KnowledgeError),
     #[error("Knowledge name is already in use")]
@@ -191,12 +269,14 @@ pub enum PersonRequestError {
     NotDecider(String),
     #[error("Request not found")]
     NotFound,
-    #[error("Request is outdated; revise it before approval")]
-    Outdated,
+    #[error("Needs redoing · the entry changed since{}.", written_for.map(|v| format!(" (written for version {v})")).unwrap_or_default())]
+    Outdated { written_for: Option<i64> },
     #[error("A contributor cannot approve their own party's request")]
     OwnParty,
-    #[error("Request revision changed; read it before deciding again")]
-    RevisionChanged,
+    #[error("Proposal changed since you opened it.")]
+    ProposalChanged { proposal: Box<KnowledgeProposal> },
+    #[error("Entry was removed.")]
+    ProposalStale,
     #[error(transparent)]
     Task(#[from] TaskAccessError),
     #[error("{field} has {} characters; the limit is {}.", super::format_count(*actual), super::format_count(*limit))]
@@ -229,17 +309,19 @@ impl PersonRequestError {
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Decided => "person_request.decided",
-            Self::Input(_) | Self::EmptyBatch | Self::InvalidReason | Self::InvalidRevision => {
-                "request.invalid_body"
-            }
+            Self::Input(_) | Self::EmptyBatch => "request.invalid_body",
             Self::InvalidCursor | Self::InvalidFilter | Self::InvalidPageSize(_) => {
                 "request.invalid_query"
             }
             Self::Knowledge(error) => error.code(),
             Self::NameTaken => "knowledge.name_taken",
             Self::NotFound => "person_request.not_found",
-            Self::Outdated => "person_request.outdated",
-            Self::RevisionChanged => "person_request.revision_changed",
+            Self::Outdated { .. } => "knowledge.proposal_out_of_date",
+            Self::ProposalChanged { .. } => "knowledge.proposal_changed",
+            Self::ProposalStale => "knowledge.proposal_stale",
+            Self::InvalidHash | Self::InvalidDuplicateOf | Self::InvalidReason => {
+                "validation.failed"
+            }
             Self::OwnParty => "person_request.own_party",
             Self::Task(error) => error.code(),
         }

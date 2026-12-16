@@ -3,10 +3,10 @@ use std::error::Error as StdError;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallerError, CheckpointStepsError, KnowledgeError, KnowledgeInputError, PersonRequestError,
-    Refusal, SpaceAccessError, SpaceError, SpaceInputError, SpaceMemberError, TaskAccessError,
-    TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskStateError, TaskTextError,
-    TenantError,
+    CallerError, CheckpointStepsError, KnowledgeError, KnowledgeInputError, KnowledgeProposal,
+    PersonRequestError, Refusal, SpaceAccessError, SpaceError, SpaceInputError, SpaceMemberError,
+    TaskAccessError, TaskChangeError, TaskError, TaskFilterError, TaskGroupError, TaskStateError,
+    TaskTextError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
@@ -14,6 +14,9 @@ use lorebay_http::{
     server_internal, server_timeout, validation_failed,
 };
 use lorebay_problem::{ErrorCode, InvalidField, Problem};
+use serde_json::to_value;
+
+use super::person_requests::KnowledgeProposalResponse;
 
 pub(crate) const ACCESS_ROLE_NOT_ALLOWED: ErrorCode = ErrorCode {
     code: "access.role_not_allowed",
@@ -38,6 +41,12 @@ pub(crate) const KNOWLEDGE_PROPOSAL_OUT_OF_DATE: ErrorCode = ErrorCode {
     code: "knowledge.proposal_out_of_date",
     status: 409,
     title: "Proposal out of date",
+    exit_code: 1,
+};
+pub(crate) const KNOWLEDGE_PROPOSAL_STALE: ErrorCode = ErrorCode {
+    code: "knowledge.proposal_stale",
+    status: 409,
+    title: "Proposal stale",
     exit_code: 1,
 };
 pub(crate) const KNOWLEDGE_RULE_APPROVAL_REQUIRED: ErrorCode = ErrorCode {
@@ -435,21 +444,19 @@ impl From<PersonRequestError> for ApiProblem {
             PersonRequestError::EmptyBatch => {
                 Self::invalid("proposals", "required", error.to_string())
             }
-            PersonRequestError::InvalidReason => {
-                Self::invalid("reason", "invalid", error.to_string())
-            }
-            PersonRequestError::InvalidRevision => {
-                Self::invalid("revision", "invalid", error.to_string())
-            }
+            error @ (PersonRequestError::InvalidReason
+            | PersonRequestError::InvalidHash
+            | PersonRequestError::InvalidDuplicateOf) => invalid_proposal_input(error),
             PersonRequestError::Knowledge(error) => error.into(),
             PersonRequestError::NameTaken => Self::new(KNOWLEDGE_PATH_TAKEN, error.to_string()),
             PersonRequestError::NotFound => Self::not_found(),
-            PersonRequestError::Outdated => {
+            PersonRequestError::Outdated { .. } => {
                 Self::new(KNOWLEDGE_PROPOSAL_OUT_OF_DATE, error.to_string())
             }
             PersonRequestError::OwnParty => Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string()),
-            PersonRequestError::RevisionChanged => {
-                Self::new(KNOWLEDGE_PROPOSAL_CHANGED, error.to_string())
+            PersonRequestError::ProposalChanged { proposal } => proposal_changed(*proposal),
+            PersonRequestError::ProposalStale => {
+                Self::new(KNOWLEDGE_PROPOSAL_STALE, error.to_string())
             }
             PersonRequestError::Task(error) => error.into(),
             error => Self::internal(&error),
@@ -503,3 +510,27 @@ const REQUEST_VERSION_CHANGED: ErrorCode = ErrorCode {
     title: "Request version changed",
     exit_code: 1,
 };
+
+fn proposal_changed(proposal: KnowledgeProposal) -> ApiProblem {
+    match KnowledgeProposalResponse::try_from(proposal)
+        .and_then(|proposal| to_value(proposal).map_err(|error| ApiProblem::internal(&error)))
+    {
+        Ok(proposal) => Problem::builder()
+            .code(KNOWLEDGE_PROPOSAL_CHANGED)
+            .detail("Proposal changed since you opened it.")
+            .proposal(Some(proposal))
+            .build()
+            .into(),
+        Err(error) => error,
+    }
+}
+
+fn invalid_proposal_input(error: PersonRequestError) -> ApiProblem {
+    let field = match &error {
+        PersonRequestError::InvalidReason => "text",
+        PersonRequestError::InvalidHash => "hash",
+        PersonRequestError::InvalidDuplicateOf => "duplicate_of",
+        _ => return ApiProblem::internal(&error),
+    };
+    ApiProblem::invalid(field, "invalid", error.to_string())
+}

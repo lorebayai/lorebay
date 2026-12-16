@@ -283,6 +283,15 @@ impl From<KnowledgeError> for ToolError {
 impl From<PersonRequestError> for ToolError {
     fn from(error: PersonRequestError) -> Self {
         match error {
+            PersonRequestError::InvalidHash => {
+                Self::validation_field("hash", "invalid", &error.to_string())
+            }
+            PersonRequestError::InvalidDuplicateOf => {
+                Self::validation_field("duplicate_of", "invalid", &error.to_string())
+            }
+            PersonRequestError::InvalidReason => {
+                Self::validation_field("text", "invalid", &error.to_string())
+            }
             PersonRequestError::TooManyCharacters { field, .. } => {
                 Self::validation_field(field, "too_long", &error.to_string())
             }

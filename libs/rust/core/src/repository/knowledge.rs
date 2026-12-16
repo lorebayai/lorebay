@@ -57,6 +57,13 @@ pub(crate) struct KnowledgeRuleRow {
 }
 
 impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
+    pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn rules(
         &self,
         space: &str,

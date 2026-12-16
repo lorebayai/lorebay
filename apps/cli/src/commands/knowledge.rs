@@ -3,7 +3,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::addressing::Space;
-use crate::args::{ContentOptions, KnowledgeCommand, KnowledgeEdits, Page};
+use crate::args::{
+    ContentOptions, DeclineReason, KnowledgeCommand as Command, KnowledgeEdits, Page,
+};
 use crate::constants::KNOWLEDGE_GROUP;
 use crate::credentials::{Store, WriteTarget};
 use crate::error::{Failure, Result};
@@ -13,61 +15,61 @@ use crate::writes::WriteKey;
 
 use super::{Listing, content, display_field, knowledge_rules, list_page};
 
-pub(super) async fn run(command: KnowledgeCommand, store: &Store) -> Result<Outcome> {
+pub(super) async fn run(command: Command, store: &Store) -> Result<Outcome> {
     match command {
-        KnowledgeCommand::Approve {
+        Command::Approve {
             space,
             proposal,
-            revision,
-        } => approve_proposal(store, (space, proposal), revision).await,
-        KnowledgeCommand::Decline {
+            hash,
+        } => approve_proposal(store, (space, proposal), hash).await,
+        Command::Decline {
             space,
             proposal,
             reason,
-            revision,
-        } => decline_proposal(store, (space, proposal), reason, revision).await,
+            duplicate_of,
+            text,
+            hash,
+        } => decline_proposal(store, (space, proposal), hash, (reason, duplicate_of, text)).await,
 
-        KnowledgeCommand::Edit {
+        Command::Edit {
             space,
             entry,
             changes,
             version,
         } => change(store, space.as_deref(), &entry, changes, version).await,
-        KnowledgeCommand::Write {
+        Command::Write {
             space,
             path,
             name,
             summary,
             content: source,
         } => create(store, &space, (path, name), summary, source).await,
-        KnowledgeCommand::Remove {
+        Command::Remove {
             space,
             entry,
             yes,
             version,
         } => delete_entry(store, space.as_deref(), &entry, version, yes).await,
-        KnowledgeCommand::History { space, entry, page } => {
-            history(store, (space, entry), page).await
-        }
-        KnowledgeCommand::List {
+        Command::History { space, entry, page } => history(store, (space, entry), page).await,
+        Command::List {
             space,
             folder,
             page,
         } => list(store, &space, page, folder).await,
-        KnowledgeCommand::Restore {
+        Command::Restore {
             space,
             entry,
             version,
         } => restore(store, space.as_deref(), &entry, version).await,
-        KnowledgeCommand::Move { space, entry, to } => move_entry(store, space, entry, to).await,
-        KnowledgeCommand::Rule {
+        Command::Move { space, entry, to } => move_entry(store, space, entry, to).await,
+        Command::Rule {
             space,
             entry,
             version,
             rule,
         } => mark_rule(store, space.as_deref(), &entry, version, rule).await,
-        KnowledgeCommand::Rules { space, page } => knowledge_rules::list(store, &space, page).await,
-        KnowledgeCommand::Show {
+        Command::Rules { space, page } => knowledge_rules::list(store, &space, page).await,
+        Command::Show {
             space,
             entry,
             version,
@@ -363,10 +365,10 @@ fn entry_outcome(body: Value) -> Outcome {
 async fn approve_proposal(
     store: &Store,
     (supplied, proposal): (Option<String>, String),
-    revision: i64,
+    hash: String,
 ) -> Result<Outcome> {
     let (space, key) = Space::item(store, supplied.as_deref(), &proposal, KNOWLEDGE_GROUP)?;
-    decide_proposal(&space, &key, "approve", json!({"revision":revision}))
+    decide_proposal(&space, &key, "approve", json!({"hash":hash}))
         .await
         .map_err(super::person_requests::outdated_guidance)
 }
@@ -374,17 +376,21 @@ async fn approve_proposal(
 async fn decline_proposal(
     store: &Store,
     (supplied, proposal): (Option<String>, String),
-    reason: String,
-    revision: i64,
+    hash: String,
+    (reason, duplicate_of, text): (Option<DeclineReason>, Option<String>, Option<String>),
 ) -> Result<Outcome> {
     let (space, key) = Space::item(store, supplied.as_deref(), &proposal, KNOWLEDGE_GROUP)?;
-    decide_proposal(
-        &space,
-        &key,
-        "decline",
-        json!({"revision":revision,"reason":reason}),
-    )
-    .await
+    let mut body = json!({"hash":hash});
+    for (field, value) in [
+        ("reason", reason.map(|r| r.as_str().to_owned())),
+        ("duplicate_of", duplicate_of),
+        ("text", text),
+    ] {
+        if let Some(value) = value {
+            body[field] = json!(value);
+        }
+    }
+    decide_proposal(&space, &key, "decline", body).await
 }
 
 async fn decide_proposal(

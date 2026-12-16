@@ -405,6 +405,8 @@ async fn person_request_show_marks_outdated() {
             &space,
             "--summary",
             "Intervening",
+            "--content",
+            "Intervening",
         ],
     )
     .await;
@@ -417,7 +419,7 @@ async fn person_request_show_marks_outdated() {
     assert!(
         String::from_utf8(human.stdout)
             .unwrap()
-            .contains("Outdated: true\n")
+            .contains("Needs redoing · the entry changed since (written for version 1)")
     );
     assert_request_opened(&server, &space, &shown).await;
     assert_current_request_approval(&server, &space, &person_request).await;
@@ -437,7 +439,7 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
     assert_eq!(person_request["requester_agent_name"], agent_name);
     assert_eq!(person_request["from_task_key"], task["key"]);
     assert_eq!(person_request["proposals"][0]["decisions"], json!([]));
-    person_request["proposals"][0]["decisions"] = json!([{ "operation":"approve", "label":"Approve", "required_parts":[], "bound":{"revision":1}, "requires_step_up":false, "channel_limit":"ordinary" },{ "operation":"decline", "label":"Decline", "required_parts":[], "bound":{"revision":1}, "requires_step_up":false, "channel_limit":"ordinary" }]);
+    person_request["proposals"][0]["decisions"] = json!([{ "operation":"approve", "label":"Approve", "required_parts":[], "bound":{"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" },{ "operation":"decline", "label":"Decline", "required_parts":[], "bound":{"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" }]);
     assert_eq!(
         show_person_request(&server, &space, &request_key(1)).await,
         person_request
@@ -485,7 +487,7 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
 }
 
 #[tokio::test]
-async fn person_request_reject_requires_reason() {
+async fn person_request_decline_validates_optional_text() {
     let (server, space) = knowledge_context().await;
     let key = request_key(1);
     let person_request =
@@ -497,14 +499,13 @@ async fn person_request_reject_requires_reason() {
         &proposal,
         "--space",
         &space,
-        "--revision",
-        "1",
+        "--hash",
+        person_request["proposals"][0]["hash"].as_str().unwrap(),
     ];
-    assert_usage(&server.run(&output_args("json", &command)).await);
     for mode in ["human", "json"] {
         for reason in ["", " "] {
             let mut args = command.to_vec();
-            args.extend(["--reason", reason]);
+            args.extend(["--text", reason]);
             let output = server.run(&output_args(mode, &args)).await;
             assert_person_request_error(
                 &server,
@@ -513,7 +514,7 @@ async fn person_request_reject_requires_reason() {
                     &space,
                     &proposal,
                     "decline",
-                    json!({"revision":1,"reason":reason}),
+                    json!({"hash":person_request["proposals"][0]["hash"],"text":reason}),
                 ),
                 mode,
             )
@@ -525,7 +526,7 @@ async fn person_request_reject_requires_reason() {
         }
     }
     let mut args = command.to_vec();
-    args.extend(["--reason", "password=secret12"]);
+    args.extend(["--text", "password=secret12"]);
     let output = server.run(&args).await;
     assert_success(&output);
     assert_eq!(
@@ -585,29 +586,13 @@ async fn request_withdraw_withdraws_own_request() {
 async fn person_request_approve_fails_with_server_error_when_contributor_approves_own() {
     let (server, space) = knowledge_context().await;
     contributor(&server, &space).await;
-    let created = server
-        .run_as(
-            SECOND_USERNAME,
-            &[
-                "request",
-                "create",
-                "guide.md",
-                "--space",
-                &space,
-                "--summary",
-                "Summary",
-                "--content",
-                "Content",
-                "--json",
-            ],
-        )
-        .await;
-    assert_success(&created);
+    create_contributor_request(&server, &space).await;
     let agent = server.agent_as("Writer", SECOND_USERNAME).await;
     let task = create_task(&server, &space, &agent, "Write guide").await;
     submit_agent_person_request(&server, &space, &agent, &task).await;
     for key in [request_key(1), request_key(2)] {
         let proposal = request_proposal_id(&server, &space, &key).await;
+        let person_request = show_person_request(&server, &space, &key).await;
         for mode in ["human", "json"] {
             let output = server
                 .run_as(
@@ -620,8 +605,8 @@ async fn person_request_approve_fails_with_server_error_when_contributor_approve
                             &proposal,
                             "--space",
                             &space,
-                            "--revision",
-                            "1",
+                            "--hash",
+                            person_request["proposals"][0]["hash"].as_str().unwrap(),
                         ],
                     ),
                 )
@@ -629,7 +614,12 @@ async fn person_request_approve_fails_with_server_error_when_contributor_approve
             assert_person_request_error(
                 &server,
                 &output,
-                (&space, &proposal, "approve", json!({"revision":1})),
+                (
+                    &space,
+                    &proposal,
+                    "approve",
+                    json!({"hash":person_request["proposals"][0]["hash"]}),
+                ),
                 mode,
             )
             .await;
@@ -756,18 +746,7 @@ async fn refresh_prior_proposal(server: &Server, space: &str, person_request: &V
         body(&revised)["proposals"][0]["base_version"],
         show_entry(server, space, &knowledge_key(1)).await["version"]
     );
-    person_request_json(
-        server,
-        &[
-            "approve",
-            &request_key(1),
-            "--space",
-            space,
-            "--revision",
-            "2",
-        ],
-    )
-    .await;
+    person_request_json(server, &["approve", &request_key(1), "--space", space]).await;
 }
 
 #[tokio::test]
@@ -939,21 +918,33 @@ async fn request_decide_decides_single_knowledge_proposal_by_key() {
     let output = server
         .run(&["request", "decline", key, "--space", &space, "--json"])
         .await;
-    assert_eq!(output.status.code(), Some(2));
+    assert_success(&output);
     assert_eq!(
-        serde_json::from_slice::<Value>(&output.stderr).unwrap()["code"],
-        "validation.failed"
+        show_person_request(&server, &space, key).await["proposals"][0]["reject_reason"],
+        Value::Null
     );
-    assert_eq!(show_person_request(&server, &space, key).await, declined);
+    let declined = create_person_request(&server, &space, "reason.md", "Draft", "Draft").await;
+    let key = declined["key"].as_str().unwrap();
     let output = server
         .run(&[
-            "request", "decline", key, "--space", &space, "--reason", "Not now",
+            "request",
+            "decline",
+            key,
+            "--space",
+            &space,
+            "--reason",
+            "not_needed",
+            "--text",
+            "Not now",
         ])
         .await;
     let shown = show_person_request(&server, &space, key).await;
-    assert_decision_receipt(&output, &shown, "declined", ": Not now");
+    assert_decision_receipt(&output, &shown, "declined", ": Not needed: Not now");
     assert_eq!(shown["proposals"][0]["status"], "rejected");
-    assert_eq!(shown["proposals"][0]["reject_reason"], "Not now");
+    assert_eq!(
+        shown["proposals"][0]["reject_reason"],
+        "Not needed: Not now"
+    );
     assert_json_request_decline(&server, &space).await;
     contributor(&server, &space).await;
     assert_own_request_approval_refused(&server, &space).await;

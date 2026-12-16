@@ -1,3 +1,4 @@
+use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals};
 use lorebay_types::SortKey;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde::Serialize;
@@ -252,6 +253,7 @@ async fn save_mark(
     rule: bool,
     used: u64,
 ) -> Result<space_knowledge::Model, KnowledgeError> {
+    let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let current = latest(write.transaction(), &entry).await?;
     let body = current
         .content
@@ -285,6 +287,8 @@ async fn save_mark(
         None,
     )
     .await?;
+    let after = EntrySnapshot::read(write.transaction(), &entry).await?;
+    rebase_open_proposals(write.transaction(), entry.id, &before, &after, None).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = entry.latest_version;
     write.record_metadata(

@@ -1,0 +1,64 @@
+use lorebay_types::sha256_hex;
+use serde_json::{Value, json};
+
+use super::PersonRequestError;
+use super::knowledge::display_name_or_derived;
+use crate::entity::{
+    space_knowledge as entry, space_knowledge_proposal as proposal,
+    space_knowledge_version as version,
+};
+
+pub(super) fn proposal_hash(
+    proposal: &proposal::Model,
+    entry: &entry::Model,
+    base: Option<&version::Model>,
+) -> Result<String, PersonRequestError> {
+    let path = proposal.base_path.as_deref().unwrap_or(&entry.path);
+    let name = proposal.base_display_name.as_deref();
+    let value = if proposal.action == "delete" {
+        json!({"action":"delete", "base_version":proposal.base_version,
+            "name":display_name_or_derived(path, name), "path":path})
+    } else {
+        let path = proposal.new_path.as_deref().unwrap_or(path);
+        let name = if proposal.clear_display_name {
+            None
+        } else {
+            proposal.new_display_name.as_deref().or(name)
+        };
+        let summary = proposal
+            .new_summary
+            .as_deref()
+            .or_else(|| base.and_then(|v| v.summary.as_deref()))
+            .ok_or_else(|| anyhow::anyhow!("Proposal has no summary"))?;
+        let body = proposal
+            .new_content
+            .as_deref()
+            .or_else(|| base.and_then(|v| v.content.as_deref()))
+            .ok_or_else(|| anyhow::anyhow!("Proposal has no content"))?;
+        json!({"body":body,"name":display_name_or_derived(path, name),"path":path,"summary":summary})
+    };
+    Ok(sha256_hex(
+        &canonical_json(&value).map_err(anyhow::Error::from)?,
+    ))
+}
+
+fn canonical_json(value: &Value) -> Result<String, serde_json::Error> {
+    match value {
+        Value::Object(object) => {
+            let mut keys: Vec<_> = object.keys().collect();
+            keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+            let members = keys
+                .into_iter()
+                .map(|key| {
+                    Ok(format!(
+                        "{}:{}",
+                        serde_json::to_string(key)?,
+                        canonical_json(&object[key])?
+                    ))
+                })
+                .collect::<Result<Vec<_>, serde_json::Error>>()?;
+            Ok(format!("{{{}}}", members.join(",")))
+        }
+        _ => serde_json::to_string(value),
+    }
+}

@@ -42,18 +42,27 @@ pub async fn person_request_json(server: &Server, arguments: &[&str]) -> Value {
             .find(|pair| pair[0] == "--space")
             .map(|pair| pair[1])
             .unwrap();
-        let id = request_proposal_id(server, space, arguments[1]).await;
+        let proposal = request_proposal(server, space, arguments[1]).await;
+        let id = proposal["id"].as_str().unwrap().to_owned();
         if arguments[0] == "revise" {
             if !command.iter().any(|arg| arg == "--proposal-id") {
                 command.extend(["--proposal-id".to_owned(), id]);
             }
         } else {
             command[0] = "knowledge".to_owned();
+            if arguments[0] == "decline"
+                && let Some(index) = command.iter().position(|arg| arg == "--reason")
+            {
+                command[index] = "--text".into();
+            }
             command[2] = arguments[1]
                 .rsplit_once('#')
                 .map_or(id.clone(), |(prefix, _)| format!("{prefix}#{id}"));
-            if !command.iter().any(|arg| arg == "--revision") {
-                command.extend(["--revision".to_owned(), "1".to_owned()]);
+            if !command.iter().any(|arg| arg == "--hash") {
+                command.extend([
+                    "--hash".to_owned(),
+                    proposal["hash"].as_str().unwrap().to_owned(),
+                ]);
             }
         }
     }
@@ -438,10 +447,10 @@ pub async fn propose_rollback(server: &Server, space: &str, target: &str) -> (Va
     let person_request = parent_submission(body(&output).clone());
     assert_eq!(
         person_request["proposals"][0]["decisions"],
-        json!([{ "operation":"decline", "label":"Decline", "required_parts":[], "bound":{"revision":1}, "requires_step_up":false, "channel_limit":"ordinary" }])
+        json!([{ "operation":"decline", "label":"Decline", "required_parts":[], "bound":{"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" }])
     );
     let mut person_request = person_request;
-    person_request["proposals"][0]["decisions"] = json!([{ "operation":"approve", "label":"Approve", "required_parts":[], "bound":{"revision":1}, "requires_step_up":false, "channel_limit":"ordinary" },{ "operation":"decline", "label":"Decline", "required_parts":[], "bound":{"revision":1}, "requires_step_up":false, "channel_limit":"ordinary" }]);
+    person_request["proposals"][0]["decisions"] = json!([{ "operation":"approve", "label":"Approve", "required_parts":[], "bound":{"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" },{ "operation":"decline", "label":"Decline", "required_parts":[], "bound":{"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" }]);
     assert_eq!(
         show_person_request(server, space, &request_key(1)).await,
         person_request
@@ -553,8 +562,10 @@ pub async fn assert_current_request_approval(server: &Server, space: &str, perso
             &proposal,
             "--space",
             space,
-            "--revision",
-            "2",
+            "--hash",
+            show_person_request(server, space, &key).await["proposals"][0]["hash"]
+                .as_str()
+                .unwrap(),
         ])
         .await;
     let decided = show_person_request(server, space, &key).await;
@@ -663,6 +674,13 @@ pub fn parent_submission(mut value: Value) -> Value {
 }
 
 pub async fn request_proposal_id(server: &Server, space: &str, key: &str) -> String {
+    request_proposal(server, space, key).await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn request_proposal(server: &Server, space: &str, key: &str) -> Value {
     let key = key.rsplit_once('#').map_or(key, |(_, key)| key);
     let parent = server
         .json(
@@ -673,7 +691,7 @@ pub async fn request_proposal_id(server: &Server, space: &str, key: &str) -> Str
         )
         .await;
     assert_eq!(parent["proposals"].as_array().unwrap().len(), 1);
-    parent["proposals"][0]["id"].as_str().unwrap().to_owned()
+    parent["proposals"][0].clone()
 }
 
 const REQUEST_FIELDS: [(&str, &str); 9] = [
@@ -688,7 +706,7 @@ const REQUEST_FIELDS: [(&str, &str); 9] = [
     ("Decisions", "decisions"),
 ];
 
-const PROPOSAL_FIELDS: [(&str, &str); 23] = [
+const PROPOSAL_FIELDS: [(&str, &str); 24] = [
     ("Proposal", "id"),
     ("Action", "action"),
     ("Status", "status"),
@@ -702,6 +720,7 @@ const PROPOSAL_FIELDS: [(&str, &str); 23] = [
     ("Base path", "base_path"),
     ("Base name", "base_name"),
     ("Revision", "revision"),
+    ("Hash", "hash"),
     ("Outdated", "outdated"),
     ("Submitting agent", "requester_agent_name"),
     ("Rationale", "rationale"),
@@ -718,6 +737,11 @@ const LATER_VERSION: &str = "A later version exists: version 2.";
 
 fn expected_field(record: &Value, field: &str) -> String {
     let value = match (field, &record[field]) {
+        ("status", Value::String(value)) if value == "stale" => "Entry was removed".into(),
+        ("outdated", Value::Bool(true)) => format!(
+            "Needs redoing · the entry changed since (written for version {})",
+            record["base_version"]
+        ),
         ("assignment", _) => format!(
             "{} -> {}: {} at {}",
             record["from"]["name"].as_str().unwrap_or("Unassigned"),
@@ -1142,11 +1166,23 @@ pub async fn assert_json_request_decline(server: &Server, space: &str) {
     let key = request["key"].as_str().unwrap();
     let output = server
         .run(&[
-            "request", "decline", key, "--space", space, "--reason", "Not now", "--json",
+            "request",
+            "decline",
+            key,
+            "--space",
+            space,
+            "--reason",
+            "not_needed",
+            "--text",
+            "Not now",
+            "--json",
         ])
         .await;
     assert_success(&output);
     let shown = show_person_request(server, space, key).await;
     assert_eq!(done_body(&output), shown);
-    assert_eq!(shown["proposals"][0]["reject_reason"], "Not now");
+    assert_eq!(
+        shown["proposals"][0]["reject_reason"],
+        "Not needed: Not now"
+    );
 }

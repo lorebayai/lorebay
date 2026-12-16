@@ -233,6 +233,7 @@ export interface TaskRecord {
 
 /** One proposal of a Knowledge request. */
 export interface ProposalRecord {
+  readonly hash: string;
   readonly id: string;
   readonly revision: number;
 }

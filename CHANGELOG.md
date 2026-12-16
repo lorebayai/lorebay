@@ -25,6 +25,11 @@ that depends on a crate under `libs/rust/` can observe.
 - **Library:** MCP initialization instructions introduce Lorebay and its rules
   on requests, decisions and writes. On protocol versions without a handshake,
   each successful session-start tool result opens with the same introduction.
+- Knowledge proposals re-base automatically onto non-overlapping edits.
+  Body passages separated by an unchanged line merge. Conflicting proposals stay
+  readable with the version they were written for until their proposer revises.
+- Removing an entry makes its open proposals stale. Requests with no pending
+  proposals settle as stale, or resolve under their last existing decider.
 - When departure cancels a parent, its Planned descendants are canceled too,
   including held plans being released by that departure. Their parent links and
   planner history remain, and their open requests are withdrawn with the
@@ -43,11 +48,11 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `lorebay request approve <request> --space <space>` and
   `lorebay request decline <request> --space <space> [--reason <text>]` decide
   Approvals and single Knowledge proposals by request key or ID, bind the
-  version or revision read and print a receipt. `request reject` is removed
+  version or proposal hash read and print a receipt. `request reject` is removed
   with no alias.
   Direct proposal decisions use `knowledge approve <proposal> --space <space>`
-  and `knowledge decline <proposal> --space <space> --reason <text>`, both with
-  `--revision <n>`. Proposal human output labels the reason `Decline reason`.
+  and `knowledge decline <proposal> --space <space> [--text <text>]`, both with
+  `--hash <hash>`. Proposal human output labels the reason `Decline reason`.
 - **Breaking (Library):** Agent departure effects include scoped canceled-task,
   returned-task and withdrawn-request keys. Sponsor effects can be previewed
   and applied inside a Host transaction, with explicit membership handling.
@@ -438,6 +443,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** Knowledge proposal decisions bind the content `hash` instead of
+  `revision`; `knowledge approve` and `knowledge decline` require `--hash`.
+  A changed hash answers `knowledge.proposal_changed` with the current proposal;
+  out-of-date and stale proposals answer `knowledge.proposal_out_of_date` and
+  `knowledge.proposal_stale`. Declines accept an optional `reason` code
+  (`duplicate` with `duplicate_of`, `not_true`, `wrong_place`, `not_needed`)
+  and optional `text`. Request decisions bind their preflight proposal hash.
 - **Breaking (schema):** `space_task` drops `waiting_request_id` and requires
   a reason only for Failed and Canceled. `space_person_request` allows
   `cause = 'task_ended'` and indexes `(from_task_id, status)` in its create
@@ -1169,6 +1181,14 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** Core proposal reads include the RFC 8785 SHA-256 hash of path,
+  name, summary and body, structured decline reasons and proposal/hash bounds.
+  Approval and rejection inputs bind that hash. Core and MCP proposal refusal
+  codes now use the `knowledge` category. Problem documents optionally include
+  the current proposal for `knowledge.proposal_changed`.
+- **Breaking (schema):** The requests create migration adds nullable proposal
+  decline fields and the stale state, and permits declines without words.
+  Recreate development databases.
 - `lorebay-server` adds `ServerBuilder::sign_up_policy`, which replaces the
   configured policy on every path that decides a new account and in
   discovery's `sign_up`. A Host may wrap `default_sign_up_policy`. Existing

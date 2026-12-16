@@ -40,6 +40,9 @@ pub struct Model {
     pub decided_by: Option<Uuid>,
     pub decided_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
+    pub decline_reason: Option<String>,
+    pub decline_duplicate_of: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
     pub reject_reason: Option<String>,
     pub created_at: DateTimeWithTimeZone,
 }

@@ -1,9 +1,11 @@
 use lorebay_core::{
-    Caller, KnowledgeChanges, LibraryState, PersonGrantChanges, PersonRequestError,
-    PersonRequestFilters, PersonRequestRejection, PersonRequestRevision, PersonRequestSource,
-    PersonRequestStatus, SpaceRole, SubmittedPersonRequest, TaskTarget, TenantKind,
-    approve_person_request, change_person_grants, change_space_member_role, list_person_requests,
-    read_person_request, reject_person_request, remove_person, remove_space_member,
+    Caller, CreatedTask, DisplayNameChange, KnowledgeChanges, KnowledgeTarget, LibraryState,
+    NewKnowledgeEntry, PersonGrantChanges, PersonRequestContent, PersonRequestError,
+    PersonRequestFilters, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
+    SpaceRole, SubmittedPersonRequest, TaskTarget, TenantKind, VersionedKnowledgeTarget,
+    approve_person_request, change_person_grants, change_space_member_role, create_knowledge_entry,
+    delete_knowledge_entry, list_person_requests, read_knowledge_entry, read_person_request,
+    read_person_request_by_proposal_id, reject_person_request, remove_person, remove_space_member,
     revise_person_request, submit_person_request,
 };
 use tokio::{task::JoinHandle, time::timeout};
@@ -12,7 +14,7 @@ use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TIMEOUT, new_task, next_pid, page, target, with_postgres,
 };
-use super::writes::{create, grants, member, person, proposal, role};
+use super::writes::{create, grants, member, person, proposal, rejection, role, submitted_hash};
 
 #[derive(Clone, Copy)]
 enum Mutation {
@@ -608,17 +610,21 @@ fn mutate(
     tokio::spawn(async move {
         state
             .run_write(async |write| match mutation {
-                Mutation::Approve => {
-                    approve_person_request(write, &caller, SPACE, &request.proposal_ids[0], 1)
-                        .await
-                        .map(|_| ())
-                }
+                Mutation::Approve => approve_person_request(
+                    write,
+                    &caller,
+                    SPACE,
+                    &request.proposal_ids[0],
+                    submitted_hash(&request, 0),
+                )
+                .await
+                .map(|_| ()),
                 Mutation::Decline => reject_person_request(
                     write,
                     &caller,
                     SPACE,
                     &request.proposal_ids[0],
-                    PersonRequestRejection::new("Unneeded".into(), 1)?,
+                    rejection(submitted_hash(&request, 0), "Unneeded")?,
                 )
                 .await
                 .map(|_| ()),
@@ -631,7 +637,7 @@ fn mutate(
                         proposal_id: request.proposal_ids[0].clone(),
                         changes: Some(KnowledgeChanges::new(
                             None,
-                            lorebay_core::DisplayNameChange::Keep,
+                            DisplayNameChange::Keep,
                             Some("Revised".into()),
                             None,
                         )?),
@@ -917,4 +923,248 @@ async fn settlement_race(fixture: &Fixture, kind: &str) {
         .collect::<Vec<_>>();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].occurred_at, deadline);
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keeps the lock interleaving and both parent outcomes together."
+)]
+async fn task_submission_opens_fresh_parent_after_entry_removal_settles_its_parent() {
+    with_postgres(async |fixture| {
+        let (task, original) = deletion_submission_subject(fixture).await;
+        let held = Pause::default();
+        let deleting_state = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            ..Gates::default()
+        });
+        let owner = fixture.person.clone();
+        let deleting = tokio::spawn(async move {
+            deleting_state
+                .run_write(async |write| {
+                    delete_knowledge_entry(
+                        write,
+                        &owner,
+                        SPACE,
+                        VersionedKnowledgeTarget::new(
+                            KnowledgeTarget::from_reference("K-1".into())?,
+                            1,
+                        )?,
+                    )
+                    .await
+                })
+                .await
+        });
+        held.reached().await;
+        let (state, mut pid) = fixture.state_reporting_pid();
+        let agent = fixture.agent.clone();
+        let task_id = task.task_id.expose().to_owned();
+        let submitting = tokio::spawn(async move {
+            state
+                .run_write(async |write| {
+                    submit_person_request(
+                        write,
+                        &agent,
+                        PersonRequestSource::Task(TaskTarget {
+                            path_space: None,
+                            task_id: &task_id,
+                        }),
+                        change_proposal("K-2"),
+                    )
+                    .await
+                })
+                .await
+        });
+        fixture.wait_for_lock(next_pid(&mut pid).await).await;
+        held.release();
+        deleting.await.unwrap().unwrap();
+        let appended = submitting.await.unwrap().unwrap();
+        assert_ne!(
+            appended.person_request.details.id,
+            original.person_request.details.id
+        );
+        assert_eq!(
+            appended.person_request.details.status,
+            PersonRequestStatus::Pending
+        );
+        assert_eq!(
+            read_person_request(
+                &fixture.state,
+                &fixture.person,
+                SPACE,
+                &original.person_request.details.id
+            )
+            .await
+            .unwrap()
+            .details
+            .status,
+            PersonRequestStatus::Stale
+        );
+    })
+    .await;
+}
+
+fn change_proposal(key: &str) -> PersonRequestContent {
+    PersonRequestContent::Change {
+        target: VersionedKnowledgeTarget::new(
+            KnowledgeTarget::from_reference(key.into()).unwrap(),
+            1,
+        )
+        .unwrap(),
+        changes: KnowledgeChanges::new(
+            None,
+            DisplayNameChange::Keep,
+            None,
+            Some("Proposed".into()),
+        )
+        .unwrap(),
+        rationale: Some("Improve the guide".into()),
+    }
+}
+
+async fn deletion_submission_subject(fixture: &Fixture) -> (CreatedTask, SubmittedPersonRequest) {
+    fixture.space().await;
+    let task = fixture.task("Update guides").await;
+    for path in ["Removed", "Surviving"] {
+        fixture
+            .state
+            .run_write(async |write| {
+                create_knowledge_entry(
+                    write,
+                    &fixture.person,
+                    SPACE,
+                    NewKnowledgeEntry::new(path.into(), None, "Summary".into(), "Body".into())?,
+                )
+                .await
+            })
+            .await
+            .unwrap();
+    }
+    let source = target(&task);
+    let original = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Task(source),
+                change_proposal("K-1"),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    (task, original)
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keeps both approvals, lock observation and final merged readback together."
+)]
+async fn concurrent_disjoint_approvals_rebase_and_refuse_the_old_hash() {
+    with_postgres(async |fixture| {
+        fixture.space().await;
+        let first = super::prepare_change(&fixture.state, &fixture.person)
+            .await
+            .unwrap();
+        let (first_parent, _) =
+            read_person_request_by_proposal_id(&fixture.state, &fixture.person, &first)
+                .await
+                .unwrap();
+        let first_hash = first_parent.details.proposals[0].hash.clone();
+        let summary = fixture
+            .state
+            .run_write(async |write| {
+                submit_person_request(
+                    write,
+                    &fixture.person,
+                    PersonRequestSource::Space(SPACE),
+                    PersonRequestContent::Change {
+                        target: VersionedKnowledgeTarget::new(
+                            KnowledgeTarget::from_reference("K-1".into())?,
+                            1,
+                        )?,
+                        changes: KnowledgeChanges::new(
+                            None,
+                            DisplayNameChange::Keep,
+                            Some("Concurrent summary".into()),
+                            None,
+                        )?,
+                        rationale: None,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let old_hash = submitted_hash(&summary, 0);
+        let second_id = summary.proposal_ids[0].clone();
+        let held = Pause::default();
+        let first_state = fixture.state_with(Gates {
+            before_commit: Some(held.gate()),
+            ..Gates::default()
+        });
+        let owner = fixture.person.clone();
+        let applying = tokio::spawn(async move {
+            first_state
+                .run_write(async |write| {
+                    approve_person_request(write, &owner, SPACE, &first, first_hash).await
+                })
+                .await
+        });
+        held.reached().await;
+        let (second_state, mut pid) = fixture.state_reporting_pid();
+        let owner = fixture.person.clone();
+        let deciding = tokio::spawn(async move {
+            second_state
+                .run_write(async |write| {
+                    approve_person_request(write, &owner, SPACE, &second_id, old_hash).await
+                })
+                .await
+        });
+        fixture.wait_for_lock(next_pid(&mut pid).await).await;
+        held.release();
+        applying.await.unwrap().unwrap();
+        assert_eq!(
+            deciding.await.unwrap().unwrap_err().code(),
+            "knowledge.proposal_changed"
+        );
+        let rebased = read_person_request(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            &summary.person_request.details.id,
+        )
+        .await
+        .unwrap();
+        assert_eq!(rebased.details.status, PersonRequestStatus::Pending);
+        assert_eq!(rebased.details.proposals[0].base_version, Some(2));
+        fixture
+            .state
+            .run_write(async |write| {
+                approve_person_request(
+                    write,
+                    &fixture.person,
+                    SPACE,
+                    &summary.proposal_ids[0],
+                    rebased.details.proposals[0].hash.clone(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let entry = read_knowledge_entry(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            KnowledgeTarget::from_reference("K-1".into()).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(entry.version, Some(3));
+        assert_eq!(entry.summary.as_deref(), Some("Concurrent summary"));
+        assert_eq!(entry.content.as_deref(), Some("Proposed"));
+    })
+    .await;
 }

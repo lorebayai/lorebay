@@ -13,6 +13,7 @@ pub async fn assert_outdated_approval(
 ) {
     let current = show_entry(server, space, &knowledge_key(1)).await;
     let key = request_proposal_id(server, space, &request_key(1)).await;
+    let shown = super::show_person_request(server, space, &request_key(1)).await;
     for mode in ["human", "json"] {
         let arguments = output_args(
             mode,
@@ -22,8 +23,8 @@ pub async fn assert_outdated_approval(
                 &key,
                 "--space",
                 space,
-                "--revision",
-                "1",
+                "--hash",
+                shown["proposals"][0]["hash"].as_str().unwrap(),
             ],
         );
         let output = match approver {
@@ -55,7 +56,7 @@ pub async fn require_seen_versions(server: &Server, space: &str) {
             &request_key(1),
             "--space",
             space,
-            "--reason",
+            "--text",
             "Read first",
         ],
         vec![
@@ -92,7 +93,7 @@ pub async fn require_seen_versions(server: &Server, space: &str) {
         let output = server.run(&args).await;
         assert_usage(&output);
         let flag = if args[0] == "knowledge" && matches!(args[1], "approve" | "decline") {
-            "--revision"
+            "--hash"
         } else {
             "--version"
         };
@@ -159,8 +160,10 @@ pub async fn assert_revised_approval(server: &Server, space: &str, key: &str) {
             &proposal,
             "--space",
             space,
-            "--revision",
-            "2",
+            "--hash",
+            super::show_person_request(server, space, key).await["proposals"][0]["hash"]
+                .as_str()
+                .unwrap(),
         ])
         .await;
     assert_success(&approved);

@@ -617,7 +617,7 @@ async fn assert_proposal_tree_refused(server: &Server, alice: &Value, source: &V
             alice,
             Method::POST,
             &decision,
-            json!({"revision":1}),
+            json!({"hash":pending["proposals"][0]["hash"]}),
         )
         .await,
         StatusCode::CONFLICT,
@@ -636,7 +636,7 @@ async fn assert_proposal_tree_refused(server: &Server, alice: &Value, source: &V
             alice,
             Method::POST,
             &decision,
-            json!({"revision":2}),
+            json!({"hash":read(server, alice, &format!("{}/requests/{}", namespace_space_path("team"), pending["id"].as_str().unwrap())).await["proposals"][0]["hash"]}),
         )
         .await,
         StatusCode::CONFLICT,

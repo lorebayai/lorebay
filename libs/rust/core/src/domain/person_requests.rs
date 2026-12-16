@@ -424,8 +424,8 @@ async fn prepare_batches(
     task_id: Option<Uuid>,
     contents: Vec<PersonRequestContent>,
 ) -> Result<Vec<PreparedBatch>, PersonRequestError> {
-    let parents = submission_parents(write, caller, space, task_id, contents.len()).await?;
     let entries = lock_targets(write.transaction(), space, &contents).await?;
+    let parents = submission_parents(write, caller, space, task_id, contents.len()).await?;
     let mut contents = contents.into_iter();
     let mut batches = Vec::new();
     for parent in parents {
@@ -522,14 +522,17 @@ async fn submission_parents(
     } else {
         None
     };
+    let existing = if let Some(parent) = existing {
+        requests
+            .locked(space, ItemRef::Id(&parent.id.to_string()))
+            .await?
+            .filter(|parent| parent.status == "pending")
+    } else {
+        None
+    };
     let mut parents = Vec::new();
     if let Some(parent) = existing {
-        parents.push(
-            requests
-                .locked(space, ItemRef::Id(&parent.id.to_string()))
-                .await?
-                .ok_or(PersonRequestError::NotFound)?,
-        );
+        parents.push(parent);
     } else {
         let count = if caller.is_agent() { 1 } else { count };
         for lead in next_leads(
@@ -809,6 +812,8 @@ async fn proposed_model(
         decided_by: None,
         decided_at: None,
         reject_reason: None,
+        decline_reason: None,
+        decline_duplicate_of: None,
         decision_id: None,
         created_at: stored_time(now_millis()?)?,
     })

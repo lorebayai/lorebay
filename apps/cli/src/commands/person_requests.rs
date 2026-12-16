@@ -1,10 +1,12 @@
+use clap::ValueEnum;
 use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::addressing::{Space, is_knowledge_key, resolve_sign_in};
 use crate::args::{
-    ContentOptions, KnowledgeChanges, Page, PersonRequestCommand, PersonRequestStatus,
+    ContentOptions, DeclineReason, KnowledgeChanges, Page, PersonRequestCommand,
+    PersonRequestStatus,
 };
 use crate::constants::{CODE, REQUEST_GROUP};
 use crate::credentials::{Session, Store, WriteTarget, WriteTargetKind};
@@ -27,11 +29,6 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
             space,
             person_request,
         } => ((space, person_request), "approve", json!({})),
-        PersonRequestCommand::Decline {
-            space,
-            person_request,
-            reason,
-        } => ((space, person_request), "decline", json!({"reason":reason})),
         PersonRequestCommand::Change {
             space,
             entry,
@@ -56,6 +53,17 @@ pub(super) async fn run(command: PersonRequestCommand, store: &Store) -> Result<
             keyword,
             page,
         } => return list(store, &space, page, (status, keyword)).await,
+        PersonRequestCommand::Decline {
+            space,
+            person_request,
+            reason,
+            duplicate_of,
+            text,
+        } => (
+            (space, person_request),
+            "decline",
+            decline_input(reason, duplicate_of, text),
+        ),
         PersonRequestCommand::Revise {
             space,
             person_request,
@@ -137,7 +145,7 @@ pub(super) fn outdated_guidance(failure: Failure) -> Failure {
         return failure;
     }
     failure.context(
-        "Read the parent request and current entry, then revise the selected proposal with --proposal-id and reconciled changes before approving its new revision."
+        "Read the parent request and current entry, then revise the selected proposal with --proposal-id and reconciled changes before approving its new hash."
     )
 }
 
@@ -291,6 +299,11 @@ fn person_request_field(request: &Value, field: &str) -> String {
         return format!("withdrawn: {key} ended");
     }
     match field {
+        "status" if request["status"] == "stale" => "Entry was removed".into(),
+        "outdated" if request["outdated"] == true => format!(
+            "Needs redoing · the entry changed since (written for version {})",
+            display_value(&request["base_version"])
+        ),
         "waits_on" if request["waits_on"].is_null() => "Unassigned".to_owned(),
         "waits_on" => display_value(&request["waits_on"]["name"]),
         "target" => format!(
@@ -303,19 +316,7 @@ fn person_request_field(request: &Value, field: &str) -> String {
             .map(|proposals| {
                 proposals
                     .iter()
-                    .map(|proposal| {
-                        format!(
-                            "{} {} {} revision {} {} {} outdated {} {}",
-                            display_value(&proposal["id"]),
-                            display_value(&proposal["target"]["key"]),
-                            display_value(&proposal["target"]["path"]),
-                            display_value(&proposal["revision"]),
-                            display_value(&proposal["status"]),
-                            display_value(&proposal["action"]),
-                            display_value(&proposal["outdated"]),
-                            display_value(&proposal["new_summary"])
-                        )
-                    })
+                    .map(proposal_summary)
                     .collect::<Vec<_>>()
                     .join("\n")
             })
@@ -339,6 +340,20 @@ fn person_request_field(request: &Value, field: &str) -> String {
             .unwrap_or_default(),
         field => display_field(request, field),
     }
+}
+
+fn proposal_summary(proposal: &Value) -> String {
+    format!(
+        "{} {} {} revision {} {} {} outdated {} {}",
+        display_value(&proposal["id"]),
+        display_value(&proposal["target"]["key"]),
+        display_value(&proposal["target"]["path"]),
+        display_value(&proposal["revision"]),
+        display_value(&proposal["status"]),
+        display_value(&proposal["action"]),
+        display_value(&proposal["outdated"]),
+        display_value(&proposal["new_summary"])
+    )
 }
 
 fn proposal_rationale(proposal: &Value) -> String {
@@ -390,6 +405,24 @@ fn target(action: &str, entry: &str, version: i64) -> Value {
         "target_path"
     };
     json!({"action": action, (field): entry, "version":version})
+}
+
+fn decline_input(
+    reason: Option<String>,
+    duplicate_of: Option<String>,
+    text: Option<String>,
+) -> Value {
+    let mut body = json!({});
+    for (field, value) in [
+        ("reason", reason),
+        ("duplicate_of", duplicate_of),
+        ("text", text),
+    ] {
+        if let Some(value) = value {
+            body[field] = json!(value);
+        }
+    }
+    body
 }
 
 async fn decide_request(
@@ -446,13 +479,13 @@ fn decision_target(current: &Value, action: &str) -> Result<WriteTarget> {
             .as_str()
             .and_then(|id| Uuid::parse_str(id).ok())
             .ok_or_else(invalid_response)?;
-        let revision = proposal["revision"]
-            .as_i64()
-            .filter(|revision| *revision > 0)
+        let hash = proposal["hash"]
+            .as_str()
+            .filter(|hash| !hash.is_empty())
             .ok_or_else(invalid_response)?;
         return Ok(WriteTarget::builder()
             .id(id)
-            .version(Some(revision))
+            .hash(Some(hash.to_owned()))
             .kind(WriteTargetKind::Proposal)
             .build());
     }
@@ -513,15 +546,21 @@ fn decision_call(
     let mut body = input.clone();
     let path = match target.kind {
         WriteTargetKind::Proposal => {
-            body["revision"] = json!(target.version);
-            if action == "decline" && body["reason"].is_null() {
-                body["reason"] = json!("");
+            body["hash"] = json!(target.hash);
+            if action == "decline"
+                && let Some(reason) = body.get("reason").and_then(Value::as_str)
+            {
+                DeclineReason::from_str(reason, false).map_err(Failure::Usage)?;
             }
             space.path(&["knowledge", "proposals", &id, action])?
         }
         WriteTargetKind::Default => {
-            if action == "decline" && body["reason"].is_null() {
-                body = json!({});
+            if action == "decline"
+                && (body.get("duplicate_of").is_some() || body.get("text").is_some())
+            {
+                return Err(Failure::Usage(
+                    "--duplicate-of and --text apply to Knowledge proposals.".into(),
+                ));
             }
             if let Some(version) = target.version {
                 body["version"] = json!(version);
@@ -591,6 +630,7 @@ fn proposal_fields(proposal: &Value) -> Vec<Field> {
         ("Base path", "base_path"),
         ("Base name", "base_name"),
         ("Revision", "revision"),
+        ("Hash", "hash"),
         ("Outdated", "outdated"),
         ("Submitting agent", "requester_agent_name"),
         ("Rationale", "rationale"),

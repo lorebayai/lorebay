@@ -7,7 +7,7 @@ use tempfile::TempDir;
 
 use crate::knowledge::helpers::text_refusals;
 use api_helpers::{
-    Server, TEST_PASSWORD, assert_invalid_cursor_times, assert_problem, authorize_for,
+    Server, TEST_PASSWORD, assert_invalid_cursor_times, assert_problem, authorize_for, call,
     create_space, knowledge_key, list_page, list_response, login, millis, namespace_space_path,
     request, request_key, task_key,
 };
@@ -35,6 +35,12 @@ async fn submit_person_request_returns_pending_person_request_with_key() {
     assert_eq!(person_request["key"], request_key(1));
     assert_eq!(person_request["proposals"][0]["action"], "create");
     assert_eq!(person_request["status"], "pending");
+    assert_eq!(
+        person_request["proposals"][0]["hash"]
+            .as_str()
+            .map(str::len),
+        Some(64)
+    );
     assert_eq!(person_request["requested_by"], "alice");
     assert_eq!(person_request["proposals"][0]["new_path"], "Guide");
     assert_eq!(person_request["proposals"][0]["new_summary"], "Summary");
@@ -43,6 +49,16 @@ async fn submit_person_request_returns_pending_person_request_with_key() {
     assert_eq!(person_request["proposals"][0]["outdated"], false);
     assert_eq!(person_request["target"]["key"], knowledge_key(1));
     assert_eq!(person_request["waits_on"]["name"], "alice");
+    assert_eq!(
+        person_request["proposals"][0]["hash"],
+        lorebay_types::sha256_hex(
+            r#"{"body":"Content","name":"Guide","path":"Guide","summary":"Summary"}"#
+        )
+    );
+    assert_eq!(
+        person_request["proposals"][0]["decisions"][0]["bound"],
+        json!({"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]})
+    );
     assert_eq!(read(&server, &owner, &request_key(1)).await, person_request);
     assert_eq!(
         submit(&server, &owner, creation("Next")).await["key"],
@@ -568,53 +584,72 @@ async fn submit_person_request_accepts_content_at_size_limit() {
 }
 
 #[tokio::test]
-async fn read_person_request_marks_outdated_when_entry_has_newer_version() {
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keeps both refusals and the unclaimed-key approval in one scenario."
+)]
+async fn read_person_request_rebases_disjoint_entry_changes() {
     let (server, owner) = setup().await;
     seed(&server, &owner, "Guide").await;
-    submit(
+    let initial = submit(
         &server,
         &owner,
         json!({"action":"change","version":1,"target_key":knowledge_key(1),"content":"Proposed"}),
     )
     .await;
+    change_entry(
+        &server,
+        &owner,
+        &knowledge_key(1),
+        json!({"summary":"Changed"}),
+    )
+    .await;
+    let rebased = read(&server, &owner, &request_key(1)).await;
+    assert_eq!(rebased["proposals"][0]["outdated"], false);
+    assert_eq!(rebased["proposals"][0]["base_version"], 2);
+    assert_ne!(
+        rebased["proposals"][0]["hash"],
+        initial["proposals"][0]["hash"]
+    );
+    let key = uuid::Uuid::now_v7().to_string();
+    for action in ["approve", "decline"] {
+        let problem = assert_problem(
+            idempotency::send(
+                &server,
+                &owner,
+                (
+                    Method::POST,
+                    &format!("{}/{action}", proposal_path(&server, &request_key(1)).await),
+                    &key,
+                ),
+                json!({"hash":initial["proposals"][0]["hash"]}),
+            )
+            .await,
+            StatusCode::CONFLICT,
+            "knowledge.proposal_changed",
+        )
+        .await;
+        assert_eq!(problem["proposal"], rebased["proposals"][0]);
+        assert_eq!(read(&server, &owner, &request_key(1)).await, rebased);
+    }
     body(
-        request(
+        idempotency::send(
             &server,
             &owner,
-            Method::PATCH,
-            &format!("{}/{}", knowledge_path(), knowledge_key(1)),
-            json!({"version":1,"name":"Renamed"}),
+            (
+                Method::POST,
+                &format!("{}/approve", proposal_path(&server, &request_key(1)).await),
+                &key,
+            ),
+            json!({"hash":rebased["proposals"][0]["hash"]}),
         )
         .await,
         StatusCode::OK,
     )
     .await;
-    assert_eq!(
-        read(&server, &owner, &request_key(1)).await["proposals"][0]["outdated"],
-        true
-    );
-    body(
-        request(
-            &server,
-            &owner,
-            Method::PATCH,
-            &format!("{}/{}", knowledge_path(), knowledge_key(1)),
-            json!({"version":1,"summary":"Changed"}),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(
-        read(&server, &owner, &request_key(1)).await["proposals"][0]["outdated"],
-        true
-    );
-    reject(&server, &owner, &request_key(1)).await;
-    assert!(
-        read(&server, &owner, &request_key(1)).await["proposals"][0]
-            .get("outdated")
-            .is_none()
-    );
+    let result = entry(&server, &owner, &knowledge_key(1)).await;
+    assert_eq!(result["summary"], "Changed");
+    assert_eq!(result["content"], "Proposed");
 }
 
 #[tokio::test]
@@ -673,9 +708,9 @@ async fn approve_person_request_creates_entry_that_agents_can_read() {
                 &owner,
                 (Method::POST, &path, &uuid::Uuid::now_v7().to_string()),
                 if action == "approve" {
-                    json!({"revision":1})
+                    json!({"hash":"unread"})
                 } else {
-                    json!({"reason":"Invalid proposal", "revision":1})
+                    json!({"text":"Invalid proposal", "hash":"unread"})
                 },
             )
             .await,
@@ -698,9 +733,9 @@ async fn approve_person_request_creates_entry_that_agents_can_read() {
             &agent,
             (Method::POST, &path, &uuid::Uuid::now_v7().to_string()),
             if action == "approve" {
-                json!({"revision":1})
+                json!({"hash":"unread"})
             } else {
-                json!({"revision":1,"reason":"Declined"})
+                json!({"hash":"unread","text":"Declined"})
             },
         )
         .await;
@@ -756,7 +791,7 @@ async fn approve_person_request_fails_when_contributor_approves_own_partys_perso
                 &bob,
                 Method::POST,
                 &format!("{}/approve", proposal_path(&server, &key).await),
-                json!({"revision":1}),
+                json!({"hash":"unread"}),
             )
             .await,
             StatusCode::FORBIDDEN,
@@ -830,8 +865,8 @@ async fn approve_person_request_fails_when_caller_is_agent() {
     submit(&server, &owner, creation("Guide")).await;
     let agent = authorize_for(&server, &owner, "Writer").await;
     for (action, body) in [
-        ("approve", json!({"revision":1})),
-        ("decline", json!({"revision":1,"reason":"Denied"})),
+        ("approve", json!({"hash":"unread"})),
+        ("decline", json!({"hash":"unread","text":"Denied"})),
     ] {
         assert_problem(
             request(
@@ -860,8 +895,8 @@ async fn approve_person_request_fails_when_person_is_viewer() {
     space_member(&server, &owner, Method::POST, "viewer").await;
     let bob = login(&server, "bob").await;
     for (action, body) in [
-        ("approve", json!({"revision":1})),
-        ("decline", json!({"revision":1,"reason":"Denied"})),
+        ("approve", json!({"hash":"unread"})),
+        ("decline", json!({"hash":"unread","text":"Denied"})),
     ] {
         assert_problem(
             request(
@@ -915,7 +950,7 @@ async fn approve_person_request_fails_when_rename_target_belongs_to_another_entr
                 &owner,
                 Method::POST,
                 &format!("{}/approve", proposal_path(&server, &request_key(1)).await),
-                json!({"revision":1}),
+                json!({"hash":read(&server, &owner, &request_key(1)).await["proposals"][0]["hash"]}),
             )
             .await,
             StatusCode::CONFLICT,
@@ -945,8 +980,8 @@ async fn approve_person_request_fails_when_person_request_is_already_decided() {
         "invalid",
     ] {
         for (action, body) in [
-            ("approve", json!({"revision":1})),
-            ("decline", json!({"revision":1,"reason":"Again"})),
+            ("approve", json!({"hash":"unread"})),
+            ("decline", json!({"hash":"unread","text":"Again"})),
         ] {
             let (status, code) = if key == request_key(1) || key == request_key(2) {
                 (StatusCode::CONFLICT, "request.already_decided")
@@ -993,7 +1028,7 @@ async fn reject_person_request_keeps_person_request_with_reason() {
             &owner,
             Method::POST,
             &format!("{}/decline", proposal_path(&server, &request_key(1)).await),
-            json!({"revision":1,"reason":"password=secret12"}),
+            json!({"hash":read(&server, &owner, &request_key(1)).await["proposals"][0]["hash"],"text":"password=secret12"}),
         )
         .await,
         StatusCode::OK,
@@ -1024,46 +1059,79 @@ async fn reject_person_request_keeps_person_request_with_reason() {
 }
 
 #[tokio::test]
-async fn reject_person_request_fails_when_reason_is_missing() {
+async fn reject_person_request_records_optional_structured_reasons() {
     let (server, owner) = setup().await;
-    submit(&server, &owner, creation("Guide")).await;
-    let decline_path = format!("{}/decline", proposal_path(&server, &request_key(1)).await);
-    assert_invalid_decline_requests(&server, &owner, &decline_path).await;
-    assert_eq!(
-        read(&server, &owner, &request_key(1)).await["status"],
-        "pending"
-    );
-    let reason = "\u{1f680}".repeat(2000);
-    let result = body(
-        request(
-            &server,
-            &owner,
-            Method::POST,
-            &decline_path,
-            json!({"revision":1,"reason":reason}),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(result["proposals"][0]["reject_reason"], reason);
+    let agent = authorize_for(&server, &owner, "Reason reader").await;
+    let duplicate = seed(&server, &owner, "handbook/onboarding").await;
+    let foreign = seed_foreign_knowledge(&server, &owner).await;
+    for (index, (reason, label)) in [
+        (None, Value::Null),
+        (Some("duplicate"), json!("Duplicate of handbook/onboarding")),
+        (Some("duplicate"), json!("Duplicate of handbook/onboarding")),
+        (Some("duplicate"), json!("Duplicate of handbook/onboarding")),
+        (Some("not_true"), json!("Not true")),
+        (Some("wrong_place"), json!("Wrong place")),
+        (Some("not_needed"), json!("Not needed")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let initial = submit(&server, &owner, creation(&format!("Proposal {index}"))).await;
+        if index == 0 {
+            let path = format!(
+                "{}/decline",
+                proposal_path(&server, initial["key"].as_str().unwrap()).await
+            );
+            assert_invalid_decline_requests(&server, &owner, &path).await;
+            assert_decline_targets(
+                &server,
+                &owner,
+                &path,
+                &initial["proposals"][0]["hash"],
+                (&duplicate["key"], &foreign["id"]),
+            )
+            .await;
+        }
+        let mut input = json!({"hash":initial["proposals"][0]["hash"]});
+        if let Some(reason) = reason {
+            input["reason"] = json!(reason);
+        }
+        if reason == Some("duplicate") {
+            input["duplicate_of"] = duplicate[if index == 1 {
+                "id"
+            } else if index == 2 {
+                "key"
+            } else {
+                "path"
+            }]
+            .clone();
+        }
+        let result = decline_code(&server, &owner, &initial["proposals"][0], input).await;
+        assert_eq!(result["proposals"][0]["reject_reason"], label);
+        assert_eq!(result["proposals"][0]["decline_reason"], json!(reason));
+        assert_decline_readback(&server, &owner, &agent, &initial, &result).await;
+    }
 }
 
 async fn assert_invalid_decline_requests(server: &Server, owner: &Value, decline_path: &str) {
     for (body, status, code) in [
-        (json!({}), StatusCode::BAD_REQUEST, "validation.malformed"),
         (
-            json!({"revision":1,"reason":""}),
+            json!({}),
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
         ),
         (
-            json!({"revision":1,"reason":" "}),
+            json!({"hash":"unread","text":""}),
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
         ),
         (
-            json!({"revision":1,"reason":"a".repeat(2001)}),
+            json!({"hash":"unread","text":" "}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        ),
+        (
+            json!({"hash":"unread","text":"a".repeat(2001)}),
             StatusCode::UNPROCESSABLE_ENTITY,
             "validation.failed",
         ),
@@ -1081,17 +1149,17 @@ async fn assert_invalid_decline_requests(server: &Server, owner: &Value, decline
             owner,
             Method::POST,
             decline_path,
-            json!({"revision":1,"reason":"Reason\0"}),
+            json!({"hash":"unread","text":"Reason\0"}),
         )
         .await,
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation.failed",
     )
     .await;
-    assert_eq!(problem["errors"][0]["field"], "reason");
+    assert_eq!(problem["errors"][0]["field"], "text");
     assert_eq!(
         problem["errors"][0]["detail"],
-        "Provide a reason of 1 to 2000 characters without NUL bytes."
+        "Provide text of 1 to 2000 characters without NUL bytes."
     );
 }
 
@@ -1191,7 +1259,7 @@ async fn assert_whole_withdrawal(server: &Server, owner: &Value, caller: &Value,
             owner,
             Method::POST,
             &format!("{}/approve", proposal_path(server, key).await),
-            json!({"revision":1}),
+            json!({"hash":"unread"}),
         )
         .await,
         StatusCode::CONFLICT,
@@ -1264,7 +1332,7 @@ async fn approve_person_request_applies_reconciled_content_after_revision() {
             &owner,
             Method::POST,
             &format!("{}/approve", proposal_path(&server, &request_key(1)).await),
-            json!({"revision":1}),
+            json!({"hash":"unread"}),
         )
         .await,
         StatusCode::CONFLICT,
@@ -1293,56 +1361,53 @@ async fn approve_person_request_applies_reconciled_content_after_revision() {
 }
 
 #[tokio::test]
-async fn approve_person_request_restores_deleted_entry_with_person_request_content() {
+async fn approve_person_request_refuses_stale_proposal_after_entry_removal() {
     let (server, owner) = setup().await;
     seed(&server, &owner, "Guide").await;
-    submit(
-        &server,
-        &owner,
-        json!({"action":"change","version":1,"target_key":knowledge_key(1),"content":"Restored content"}),
+    let initial = submit(&server, &owner,
+        json!({"action":"change","version":1,"target_key":knowledge_key(1),"content":"Restored content"})).await;
+    delete_entry(&server, &owner, &knowledge_key(1)).await;
+    let stale = read(&server, &owner, &request_key(1)).await;
+    assert_eq!(stale["proposals"][0]["status"], "stale");
+    assert_eq!(stale["status"], "stale");
+    for action in ["approve", "decline"] {
+        assert_problem(
+            request(
+                &server,
+                &owner,
+                Method::POST,
+                &format!("{}/{action}", proposal_path(&server, &request_key(1)).await),
+                json!({"hash":initial["proposals"][0]["hash"]}),
+            )
+            .await,
+            StatusCode::CONFLICT,
+            "knowledge.proposal_stale",
+        )
+        .await;
+    }
+    assert_problem(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &format!("{}/revisions", by_key(&request_key(1))),
+            json!({"proposal_id":initial["proposals"][0]["id"]}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.proposal_stale",
     )
     .await;
-    delete_entry(&server, &owner, &knowledge_key(1)).await;
-    let before = versions(&server, &owner, &knowledge_key(1)).await;
-    assert_version(&before[0], 2, "deletion", "alice", None);
-    revise(&server, &owner, &request_key(1), json!({})).await;
-    approve_revision(&server, &owner, &request_key(1), 2).await;
-    let agent = authorize_for(&server, &owner, "Reader").await;
-    let restored = entry(&server, &agent, &knowledge_key(1)).await;
-    assert_eq!(restored["content"], "Restored content");
-    assert_eq!(restored["summary"], "Summary");
-    let history = versions(&server, &owner, &knowledge_key(1)).await;
-    assert_eq!(history.as_array().unwrap().len(), 3);
-    assert_version(&history[0], 3, "content", "alice", Some(&request_key(1)));
+    assert_eq!(read(&server, &owner, &request_key(1)).await, stale);
+    let replacement = submit(&server, &owner, json!({"action":"change","version":2,"target_key":knowledge_key(1),"content":"Restored content"})).await;
+    approve(&server, &owner, replacement["key"].as_str().unwrap()).await;
     assert_eq!(
-        &history.as_array().unwrap()[1..],
-        before.as_array().unwrap()
+        entry(&server, &owner, &knowledge_key(1)).await["content"],
+        "Restored content"
     );
-    assert_eq!(
-        prior_entry(&server, &owner, &knowledge_key(1), 2).await["kind"],
-        "deletion"
-    );
-    delete_entry(&server, &owner, &knowledge_key(1)).await;
-    let before_rename = versions(&server, &owner, &knowledge_key(1)).await;
-    let person_request = submit(
-        &server,
-        &owner,
-        json!({"action":"change","version":4,"target_path":"guide","path":"docs/Guide"}),
-    )
-    .await;
-    assert_eq!(person_request["proposals"][0]["base_version"], 4);
-    approve(&server, &owner, &request_key(2)).await;
-    let renamed = entry(&server, &agent, &knowledge_key(1)).await;
-    assert_eq!(renamed["path"], "docs/Guide");
-    assert_eq!(renamed["content"], "Restored content");
-    assert_eq!(renamed["summary"], "Summary");
-    let history = versions(&server, &owner, &knowledge_key(1)).await;
-    assert_eq!(history.as_array().unwrap().len(), 5);
-    assert_version(&history[0], 5, "content", "alice", Some(&request_key(2)));
-    assert_eq!(
-        &history.as_array().unwrap()[1..],
-        before_rename.as_array().unwrap()
-    );
+    let after_restore = read(&server, &owner, &request_key(1)).await;
+    assert_eq!(after_restore["status"], "stale");
+    assert_eq!(after_restore["proposals"][0]["status"], "stale");
 }
 
 #[tokio::test]
@@ -1511,7 +1576,7 @@ async fn assert_keyed_request_writes(server: &Server, owner: &Value) {
         server,
         owner,
         (Method::POST, &path),
-        (json!({"revision":2}), Some(json!({"revision":1}))),
+        (json!({"hash":read(server, owner, first["id"].as_str().unwrap()).await["proposals"][0]["hash"]}), Some(json!({"hash":"different"}))),
         StatusCode::OK,
     )
     .await;
@@ -1525,8 +1590,8 @@ async fn assert_keyed_request_writes(server: &Server, owner: &Value) {
         owner,
         (Method::POST, &path),
         (
-            json!({"revision":1,"reason":"Declined"}),
-            Some(json!({"revision":1,"reason":"Different"})),
+            json!({"hash":batch["requests"][1]["proposals"][0]["hash"],"text":"Declined"}),
+            Some(json!({"hash":batch["requests"][1]["proposals"][0]["hash"],"text":"Different"})),
         ),
         StatusCode::OK,
     )
@@ -1834,7 +1899,7 @@ async fn assert_person_proposal_versions(server: &Server, owner: &Value, key: &s
             owner,
             Method::POST,
             &decision,
-            json!({"revision":1}),
+            json!({"hash":"unread"}),
         )
         .await,
         StatusCode::CONFLICT,
@@ -1893,4 +1958,103 @@ async fn assert_agent_rationale_replay(server: &Server, agent: &Value, key: &str
     );
     assert_eq!(first["requests"][0]["proposals"][0]["base_version"], 2);
     assert!(first["requests"][0].get("removed").is_some());
+}
+
+async fn assert_decline_targets(
+    server: &Server,
+    owner: &Value,
+    path: &str,
+    hash: &Value,
+    (same, other): (&Value, &Value),
+) {
+    for (input, field) in [
+        (json!({"hash":hash,"reason":"duplicate"}), "duplicate_of"),
+        (
+            json!({"hash":hash,"reason":"not_needed","duplicate_of":same}),
+            "duplicate_of",
+        ),
+        (
+            json!({"hash":hash,"reason":"duplicate","duplicate_of":"Missing entry"}),
+            "duplicate_of",
+        ),
+        (
+            json!({"hash":hash,"reason":"duplicate","duplicate_of":other}),
+            "duplicate_of",
+        ),
+        (json!({"hash":hash,"reason":"unknown"}), "reason"),
+        (json!({"hash":""}), "hash"),
+    ] {
+        let problem = assert_problem(
+            request(server, owner, Method::POST, path, input).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], field);
+    }
+}
+
+async fn decline_code(server: &Server, caller: &Value, proposal: &Value, input: Value) -> Value {
+    body(
+        request(
+            server,
+            caller,
+            Method::POST,
+            &format!(
+                "{}/proposals/{}/decline",
+                knowledge_path(),
+                proposal["id"].as_str().unwrap()
+            ),
+            input,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await
+}
+
+async fn assert_decline_readback(
+    server: &Server,
+    owner: &Value,
+    agent: &Value,
+    initial: &Value,
+    result: &Value,
+) {
+    let mcp = call(
+        server,
+        agent,
+        "get_request",
+        json!({"request_id":initial["id"]}),
+    )
+    .await;
+    for field in [
+        "hash",
+        "status",
+        "reject_reason",
+        "decline_reason",
+        "decline_duplicate_of",
+    ] {
+        assert_eq!(mcp["proposals"][0][field], result["proposals"][0][field]);
+    }
+
+    assert_eq!(
+        read(server, owner, initial["key"].as_str().unwrap()).await,
+        *result
+    );
+}
+
+async fn seed_foreign_knowledge(server: &Server, owner: &Value) -> Value {
+    create_space(server, owner, "Other").await;
+    body(
+        request(
+            server,
+            owner,
+            Method::POST,
+            &format!("{}/knowledge", namespace_space_path("other")),
+            json!({"path":"Foreign","summary":"Foreign","content":"Body"}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await
 }

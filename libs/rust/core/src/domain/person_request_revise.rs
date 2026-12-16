@@ -103,8 +103,14 @@ async fn revise_in_space(
         proposal_id,
         changes,
     } = revision;
-    let (parent, proposal, identity, _) =
-        lock_parent_child(write, caller, space, item, &proposal_id).await?;
+    let (parent, proposal, identity, _, entry) = lock_parent_child(
+        write,
+        caller,
+        space,
+        item,
+        (&proposal_id, WriteOperation::RevisePersonRequest),
+    )
+    .await?;
     if Some(proposal.requested_by) != stored_id(&caller.person_id)
         || proposal.requester_agent_id != caller.agent_id()
     {
@@ -118,7 +124,8 @@ async fn revise_in_space(
     let changes = changes
         .map(|changes| clean_changes(changes, &mut sanitizer, &location))
         .transpose()?;
-    let (proposal, was_outdated) = refresh_proposal(write, caller, proposal, changes).await?;
+    let (proposal, was_outdated) =
+        refresh_proposal(write, caller, proposal, changes, entry).await?;
     let mut refs = object_refs("request", parent.id, Some(parent.space_id));
     refs.version = Some(proposal.revision);
     KnowledgeProposalRepository::builder()
@@ -154,14 +161,8 @@ async fn refresh_proposal(
     caller: &Caller,
     mut proposal: space_knowledge_proposal::Model,
     changes: Option<KnowledgeChanges>,
+    entry: space_knowledge::Model,
 ) -> Result<(space_knowledge_proposal::Model, bool), PersonRequestError> {
-    let knowledge = KnowledgeRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let entry = knowledge
-        .lock_by_id(&proposal.knowledge_id.to_string())
-        .await?
-        .ok_or(super::KnowledgeError::NotFound)?;
     let was_outdated = proposal.action != "create"
         && (proposal.base_version != entry.latest_version
             || proposal.base_path.as_ref() != Some(&entry.path)

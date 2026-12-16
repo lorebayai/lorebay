@@ -18,7 +18,9 @@ use crate::{CallTarget, Caller, Refs, TextSanitizer, Write, WriteOperation};
 
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{append_version, apply_changes, ensure_path_available, next_version};
+use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::person_request_events::request_event_metadata;
+use super::person_request_input::validate_proposal_hash;
 use super::person_requests::person_request_result;
 use super::request_routing::lock_request_space;
 use super::space_access::{READ_ROLES, SpaceRole};
@@ -33,7 +35,7 @@ pub async fn approve_person_request(
     caller: &Caller,
     space: &str,
     proposal_id: &str,
-    revision: i64,
+    hash: String,
 ) -> Result<PersonRequest, PersonRequestError> {
     write
         .begin_operation(
@@ -42,13 +44,16 @@ pub async fn approve_person_request(
             CallTarget::Space(space),
         )
         .await??;
-    let (parent, model, _, role) =
-        decision_person_request(write, caller, space, proposal_id).await?;
-    if role == SpaceRole::Contributor && Some(model.requested_by) == stored_id(&caller.person_id) {
-        return Err(PersonRequestError::OwnParty);
-    }
-    check_revision(&model, revision)?;
-    let entry = apply_person_request(write.transaction(), caller, &model).await?;
+    validate_proposal_hash(&hash)?;
+    let (parent, model, _, _, entry) = decision_person_request(
+        write,
+        caller,
+        space,
+        proposal_id,
+        WriteOperation::ApprovePersonRequest,
+    )
+    .await?;
+    let entry = apply_bound_proposal(write, caller, (&parent, &model), entry, &hash).await?;
     let mut refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
     if model.action != "delete" || model.base_version != entry.latest_version {
         let mut knowledge_ref = object_refs("knowledge", entry.id, Some(entry.space_id));
@@ -65,6 +70,7 @@ pub async fn approve_person_request(
             WriteOperation::ApprovePersonRequest,
             KNOWLEDGE_APPROVED,
             decision,
+            None,
         ),
     )
     .await
@@ -81,43 +87,38 @@ pub async fn reject_person_request(
     caller: &Caller,
     space: &str,
     proposal_id: &str,
-    mut rejection: PersonRequestRejection,
+    rejection: PersonRequestRejection,
 ) -> Result<PersonRequestWrite, PersonRequestError> {
+    let operation = WriteOperation::RejectPersonRequest;
     write
-        .begin_operation(
-            caller,
-            WriteOperation::RejectPersonRequest,
-            CallTarget::Space(space),
-        )
+        .begin_operation(caller, operation, CallTarget::Space(space))
         .await??;
-    let (parent, model, _, _) = decision_person_request(write, caller, space, proposal_id).await?;
-    check_revision(&model, rejection.revision)?;
-    let mut sanitizer = TextSanitizer::new();
-    let key = format_key(KeyKind::Request, parent.number);
-    sanitizer.clean(&mut rejection.reason, &format!("{key}'s decline reason"));
-    let rejection = PersonRequestRejection::new(rejection.reason, rejection.revision)?;
+    let (parent, mut model, _, _, entry) =
+        decision_person_request(write, caller, space, proposal_id, operation).await?;
+    check_hash(write, caller, &parent, &model, &rejection.hash).await?;
+    let duplicate = resolve_duplicate_entry(
+        write.transaction(),
+        parent.space_id,
+        rejection.duplicate_of.as_ref(),
+    )
+    .await?;
+    model.decline_duplicate_of = duplicate;
+    model.decline_reason = rejection.reason.map(|reason| reason.as_str().into());
+    let (rejection, removed) =
+        clean_rejection(rejection, &format_key(KeyKind::Request, parent.number))?;
     if model.action == "create" {
-        let repository = KnowledgeRepository::builder()
+        KnowledgeRepository::builder()
             .connection(write.transaction())
-            .build();
-        let entry = repository
-            .lock_by_id(&model.knowledge_id.to_string())
-            .await?
-            .ok_or(PersonRequestError::NotFound)?;
-        if entry.latest_version.is_none() {
-            let mut entry = entry.into_active_model();
-            entry.path_key = Set(None);
-            entry.deleted_at = Set(Some(stored_time(now_millis()?)?));
-            entry.updated_at = Set(stored_time(now_millis()?)?);
-            repository.update(entry).await?;
-        }
+            .build()
+            .release_unpublished(&[entry.id], now_millis()?)
+            .await?;
     }
     let decision = save_decision(
         write.transaction(),
         caller,
         model,
         "rejected",
-        Some(rejection.reason),
+        rejection.text,
     )
     .await?;
     let refs = vec![object_refs("request", parent.id, Some(parent.space_id))];
@@ -126,17 +127,10 @@ pub async fn reject_person_request(
         caller,
         parent,
         refs,
-        (
-            WriteOperation::RejectPersonRequest,
-            KNOWLEDGE_DECLINED,
-            decision,
-        ),
+        (operation, KNOWLEDGE_DECLINED, decision, rejection.reason),
     )
     .await?;
-    Ok(PersonRequestWrite {
-        request,
-        removed: sanitizer.into_removals(),
-    })
+    Ok(PersonRequestWrite { request, removed })
 }
 
 async fn finish_decision(
@@ -144,7 +138,12 @@ async fn finish_decision(
     caller: &Caller,
     parent: person_request::Model,
     refs: Vec<Refs>,
-    (operation, non_final_kind, decision): (WriteOperation, EventKind, Uuid),
+    (operation, non_final_kind, decision, reason): (
+        WriteOperation,
+        EventKind,
+        Uuid,
+        Option<super::DeclineReason>,
+    ),
 ) -> Result<PersonRequest, PersonRequestError> {
     let resolved = close_if_decided(write.transaction(), caller, parent.clone()).await?;
     let (kind, mut metadata) = if resolved {
@@ -163,6 +162,12 @@ async fn finish_decision(
     )
     .await?;
     metadata.insert("decision".into(), json!(decision));
+    if operation == WriteOperation::RejectPersonRequest {
+        metadata.insert("request".into(), json!(parent.id));
+        if let Some(reason) = reason {
+            metadata.insert("reason".into(), json!(reason.as_str()));
+        }
+    }
     write.record_kind_metadata(operation, kind, &caller.tenant_id, (refs, metadata));
     Ok(result)
 }
@@ -172,12 +177,14 @@ async fn decision_person_request(
     caller: &Caller,
     space: &str,
     proposal_id: &str,
+    operation: WriteOperation,
 ) -> Result<
     (
         person_request::Model,
         proposal::Model,
         SpaceIdentity,
         SpaceRole,
+        entry::Model,
     ),
     PersonRequestError,
 > {
@@ -195,7 +202,7 @@ async fn decision_person_request(
         caller,
         &space.space.id.to_string(),
         ItemRef::Id(&observed.request_id.to_string()),
-        &observed.id.to_string(),
+        (&observed.id.to_string(), operation),
     )
     .await
 }
@@ -205,13 +212,14 @@ pub(super) async fn lock_parent_child(
     caller: &Caller,
     space: &str,
     item: ItemRef<'_>,
-    child: &str,
+    (child, operation): (&str, WriteOperation),
 ) -> Result<
     (
         person_request::Model,
         proposal::Model,
         SpaceIdentity,
         SpaceRole,
+        entry::Model,
     ),
     PersonRequestError,
 > {
@@ -233,16 +241,29 @@ pub(super) async fn lock_parent_child(
             .lock_by_id(&task.to_string())
             .await?;
     }
-    let parent = requests
-        .locked(&space.space.id.to_string(), item)
-        .await?
-        .ok_or(PersonRequestError::NotFound)?;
-    let child = KnowledgeProposalRepository::builder()
+    let proposals = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
-        .build()
+        .build();
+    let child_observed = proposals
+        .by_id(child)
+        .await?
+        .filter(|child| child.request_id == observed.id)
+        .ok_or(PersonRequestError::NotFound)?;
+    let (parent, entry) =
+        lock_proposal_parent(write, &observed, &child_observed, operation).await?;
+    let child = proposals
         .locked(parent.id, child)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
+    if operation == WriteOperation::ApprovePersonRequest
+        && space.role == SpaceRole::Contributor
+        && Some(child.requested_by) == stored_id(&caller.person_id)
+    {
+        return Err(PersonRequestError::OwnParty);
+    }
+    if child.status == "stale" {
+        return Err(PersonRequestError::ProposalStale);
+    }
     if parent.status == "withdrawn" || child.status == "withdrawn" {
         let at = if parent.status == "withdrawn" {
             parent.decided_at
@@ -257,7 +278,7 @@ pub(super) async fn lock_parent_child(
         return Err(PersonRequestError::Decided);
     }
     let role = space.role;
-    Ok((parent, child, space.into(), role))
+    Ok((parent, child, space.into(), role, entry))
 }
 
 async fn save_decision(
@@ -268,7 +289,10 @@ async fn save_decision(
     reason: Option<String>,
 ) -> Result<Uuid, PersonRequestError> {
     let decision = Uuid::now_v7();
+    let (reason_code, duplicate) = (model.decline_reason.clone(), model.decline_duplicate_of);
     let mut model = model.into_active_model();
+    model.decline_reason = Set(reason_code);
+    model.decline_duplicate_of = Set(duplicate);
     model.decision_id = Set(Some(decision));
     model.status = Set(status.to_owned());
     model.decided_by = Set(Some(require_stored_id(&caller.person_id)?));
@@ -312,22 +336,10 @@ async fn apply_person_request(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     person_request: &proposal::Model,
+    entry: entry::Model,
 ) -> Result<entry::Model, PersonRequestError> {
     if person_request.action == "create" {
         return apply_create(transaction, caller, person_request).await;
-    }
-    let entry = KnowledgeRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_by_id(&person_request.knowledge_id.to_string())
-        .await?
-        .ok_or(PersonRequestError::Outdated)?;
-    super::knowledge_rules::refuse_unproven_change(&entry)?;
-    if entry.latest_version != person_request.base_version
-        || Some(&entry.path) != person_request.base_path.as_ref()
-        || entry.display_name != person_request.base_display_name
-    {
-        return Err(PersonRequestError::Outdated);
     }
     if person_request.action == "delete" {
         return apply_delete(
@@ -385,7 +397,9 @@ async fn apply_create(
         .lock_by_id(&proposal.knowledge_id.to_string())
         .await?
         .filter(|entry| entry.latest_version.is_none() && entry.path_key.is_some())
-        .ok_or(PersonRequestError::Outdated)?;
+        .ok_or(PersonRequestError::Outdated {
+            written_for: proposal.base_version,
+        })?;
     ensure_path_available(
         transaction,
         &proposal.space_id.to_string(),
@@ -416,12 +430,31 @@ async fn apply_create(
     Ok(entry)
 }
 
-fn check_revision(model: &proposal::Model, revision: i64) -> Result<(), PersonRequestError> {
-    if revision < 1 {
-        return Err(PersonRequestError::InvalidRevision);
-    }
-    if model.revision != revision {
-        return Err(PersonRequestError::RevisionChanged);
+async fn check_hash(
+    write: &Write<'_>,
+    caller: &Caller,
+    parent: &person_request::Model,
+    model: &proposal::Model,
+    hash: &str,
+) -> Result<(), PersonRequestError> {
+    validate_proposal_hash(hash)?;
+    let current = person_request_result(
+        caller,
+        write.handle(),
+        &parent.space_id.to_string(),
+        ItemRef::Id(&parent.id.to_string()),
+    )
+    .await?;
+    let proposal = current
+        .details
+        .proposals
+        .into_iter()
+        .find(|child| child.id == model.id.to_string())
+        .ok_or(PersonRequestError::NotFound)?;
+    if proposal.hash != hash {
+        return Err(PersonRequestError::ProposalChanged {
+            proposal: Box::new(proposal),
+        });
     }
     Ok(())
 }
@@ -448,4 +481,119 @@ async fn apply_delete(
         .await?;
     append_version(transaction, caller, &entry, None, Some(person_request)).await?;
     Ok(entry)
+}
+
+async fn apply_bound_proposal(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (parent, model): (&person_request::Model, &proposal::Model),
+    entry: entry::Model,
+    hash: &str,
+) -> Result<entry::Model, PersonRequestError> {
+    super::knowledge_rules::refuse_unproven_change(&entry)?;
+    if model.action != "create"
+        && (entry.latest_version != model.base_version
+            || Some(&entry.path) != model.base_path.as_ref()
+            || entry.display_name != model.base_display_name)
+    {
+        return Err(PersonRequestError::Outdated {
+            written_for: model.base_version,
+        });
+    }
+    check_hash(write, caller, parent, model, hash).await?;
+    let before = EntrySnapshot::read(write.transaction(), &entry).await?;
+    let entry = apply_person_request(write.transaction(), caller, model, entry).await?;
+    if model.action == "delete" {
+        stale_open_proposals(
+            write,
+            caller,
+            WriteOperation::ApprovePersonRequest,
+            entry.id,
+            Some((model.id, parent.id)),
+        )
+        .await?;
+    } else {
+        let after = EntrySnapshot::read(write.transaction(), &entry).await?;
+        rebase_open_proposals(
+            write.transaction(),
+            entry.id,
+            &before,
+            &after,
+            Some(model.id),
+        )
+        .await?;
+    }
+    Ok(entry)
+}
+
+async fn resolve_duplicate_entry(
+    tx: &DatabaseTransaction,
+    space: Uuid,
+    target: Option<&super::KnowledgeTarget>,
+) -> Result<Option<Uuid>, PersonRequestError> {
+    let Some(target) = target else {
+        return Ok(None);
+    };
+    Ok(Some(
+        KnowledgeRepository::builder()
+            .connection(tx)
+            .build()
+            .target(&space.to_string(), target, false)
+            .await?
+            .filter(|entry| entry.latest_version.is_some() && entry.deleted_at.is_none())
+            .ok_or(PersonRequestError::InvalidDuplicateOf)?
+            .id,
+    ))
+}
+
+async fn lock_proposal_parent(
+    write: &Write<'_>,
+    observed: &person_request::Model,
+    child_observed: &proposal::Model,
+    operation: WriteOperation,
+) -> Result<(person_request::Model, entry::Model), PersonRequestError> {
+    let proposals = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let requests = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let entry = KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock_by_id(&child_observed.knowledge_id.to_string())
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let mut ids =
+        if child_observed.action == "delete" && operation == WriteOperation::ApprovePersonRequest {
+            proposals.pending_parent_ids_for_entry(entry.id).await?
+        } else {
+            Vec::new()
+        };
+    ids.push(observed.id);
+    let parent = requests
+        .locked_ids(&ids)
+        .await?
+        .into_iter()
+        .find(|parent| parent.id == observed.id)
+        .ok_or(PersonRequestError::NotFound)?;
+    if operation == WriteOperation::ApprovePersonRequest {
+        proposals.pending_for_entry_locked(entry.id).await?;
+    }
+    Ok((parent, entry))
+}
+
+fn clean_rejection(
+    mut rejection: PersonRequestRejection,
+    key: &str,
+) -> Result<(PersonRequestRejection, Vec<String>), PersonRequestError> {
+    let mut sanitizer = TextSanitizer::new();
+    sanitizer.clean_optional(&mut rejection.text, &format!("{key}'s decline reason"));
+    let rejection = PersonRequestRejection::new(
+        rejection.hash,
+        rejection.reason,
+        rejection.duplicate_of,
+        rejection.text,
+    )?;
+    Ok((rejection, sanitizer.into_removals()))
 }

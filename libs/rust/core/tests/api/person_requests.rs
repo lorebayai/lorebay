@@ -26,6 +26,10 @@ use super::helpers::{
 pub(super) use writes::cross_tenant_pass;
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keeps both contenders and complete readback in one concurrency scenario."
+)]
 async fn approve_person_request_decides_once_when_approved_concurrently() {
     with_postgres(async |fixture| {
         fixture.space().await;
@@ -33,6 +37,7 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
             .await
             .unwrap();
         let proposal = submitted.proposal_ids[0].clone();
+        let hash = submitted.person_request.details.proposals[0].hash.clone();
         let held = Pause::default();
         let records = Records::default();
         let first = fixture.state_with(Gates {
@@ -43,7 +48,8 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
         let person = fixture.person.clone();
         let approval = {
             let proposal = proposal.clone();
-            tokio::spawn(async move { approve(&first, &person, &proposal).await })
+            let hash = hash.clone();
+            tokio::spawn(async move { approve(&first, &person, &proposal, hash).await })
         };
         held.reached().await;
         let (report_pid, mut pid) = mpsc::unbounded_channel();
@@ -52,7 +58,8 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
             ..Gates::default()
         });
         let person = fixture.person.clone();
-        let concurrent = tokio::spawn(async move { approve(&second, &person, &proposal).await });
+        let concurrent =
+            tokio::spawn(async move { approve(&second, &person, &proposal, hash).await });
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();
         assert_eq!(
@@ -94,6 +101,11 @@ async fn approve_person_request_refuses_outdated_request_when_entry_changes_conc
         let proposal = prepare_change(&fixture.state, &fixture.person)
             .await
             .unwrap();
+        let (parent, _) =
+            read_person_request_by_proposal_id(&fixture.state, &fixture.person, &proposal)
+                .await
+                .unwrap();
+        let hash = parent.details.proposals[0].hash.clone();
         let held = Pause::default();
         let records = Records::default();
         let first = fixture.state_with(Gates {
@@ -110,13 +122,14 @@ async fn approve_person_request_refuses_outdated_request_when_entry_changes_conc
             ..Gates::default()
         });
         let person = fixture.person.clone();
-        let approval = tokio::spawn(async move { approve(&second, &person, &proposal).await });
+        let approval =
+            tokio::spawn(async move { approve(&second, &person, &proposal, hash).await });
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         held.release();
         assert_eq!(changing.await.unwrap().unwrap().version, Some(2));
         assert_eq!(
             approval.await.unwrap().unwrap_err().code(),
-            "person_request.outdated"
+            "knowledge.proposal_out_of_date"
         );
         let entry = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, target().unwrap())
             .await
@@ -223,8 +236,13 @@ async fn approve(
     state: &LibraryState,
     caller: &Caller,
     proposal_id: &str,
+    hash: String,
 ) -> Result<PersonRequest, PersonRequestError> {
-    decide(state, caller, proposal_id, 1).await
+    state
+        .run_write(async |write| {
+            approve_person_request(write, caller, SPACE, proposal_id, hash).await
+        })
+        .await
 }
 
 fn target() -> Result<KnowledgeTarget, KnowledgeInputError> {
@@ -360,9 +378,14 @@ async fn approve_person_request_keeps_real_changed_refs_for_repeated_deletion_sq
         let submitted = submit(&fixture.state, &fixture.person, "Guide")
             .await
             .unwrap();
-        approve(&fixture.state, &fixture.person, &submitted.proposal_ids[0])
-            .await
-            .unwrap();
+        approve(
+            &fixture.state,
+            &fixture.person,
+            &submitted.proposal_ids[0],
+            submitted.person_request.details.proposals[0].hash.clone(),
+        )
+        .await
+        .unwrap();
         repeated_deletion(fixture).await;
     })
     .await;
@@ -371,6 +394,10 @@ async fn approve_person_request_keeps_real_changed_refs_for_repeated_deletion_sq
 #[expect(
     clippy::unwrap_used,
     reason = "scenario revises a pending deletion after another request already deleted its entry"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keeps the stale refusal and unchanged deletion history together."
 )]
 async fn repeated_deletion(fixture: &Fixture) {
     assert_history_read(fixture, &fixture.state, 1, Ok(()))
@@ -413,16 +440,24 @@ async fn repeated_deletion(fixture: &Fixture) {
     assert_history_read(fixture, &state, 2, Err("knowledge.not_found"))
         .await
         .unwrap();
-    let revised = refresh_deletion(&state, &fixture.agent, &second)
+    let error = refresh_deletion(&state, &fixture.agent, &second)
         .await
-        .unwrap();
-    assert!(revised.was_outdated);
+        .unwrap_err();
+    assert!(error.to_string().contains("Entry was removed"));
     let before = read_knowledge_entry(&state, &fixture.person, SPACE, target().unwrap())
         .await
         .unwrap();
     assert_eq!(before.version, Some(2));
-    let approved = decide(&state, &fixture.person, &second, 2).await.unwrap();
-    assert_eq!(approved.details.status.as_str(), "resolved");
+    let (parent, _) =
+        lorebay_core::read_person_request_by_proposal_id(&state, &fixture.person, &second)
+            .await
+            .unwrap();
+    assert_eq!(parent.details.status.as_str(), "stale");
+    assert_eq!(parent.details.proposals[0].status.as_str(), "stale");
+    let error = decide(&state, &fixture.person, &second, 1)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "knowledge.proposal_stale");
     assert_resumed_deletion(fixture, &task, before)
         .await
         .unwrap();
@@ -470,8 +505,17 @@ async fn decide(
     key: &str,
     revision: i64,
 ) -> Result<PersonRequest, PersonRequestError> {
+    let (parent, _) = lorebay_core::read_person_request_by_proposal_id(state, caller, key).await?;
+    let proposal = parent
+        .details
+        .proposals
+        .iter()
+        .find(|p| p.id == key)
+        .ok_or(PersonRequestError::NotFound)?;
+    assert_eq!(proposal.revision, revision);
+    let hash = proposal.hash.clone();
     state
-        .run_write(async |write| approve_person_request(write, caller, SPACE, key, revision).await)
+        .run_write(async |write| approve_person_request(write, caller, SPACE, key, hash).await)
         .await
 }
 
@@ -515,10 +559,14 @@ fn assert_repeated_deletion_refs(records: &Records, reported: &Records, submitte
             .map(|refs| refs.record.as_ref().unwrap().kind.as_str())
             .collect::<Vec<_>>()
     };
-    assert_eq!(kinds(0), ["request", "knowledge"]);
-    assert_eq!(kinds(2), ["request"]);
+    assert_eq!(kinds(0), ["request"]);
     assert_eq!(
-        committed[2][0].operation,
+        committed[0][0].event_kind,
+        Some(lorebay_core::REQUEST_STALE)
+    );
+    assert_eq!(committed[0][1].refs.len(), 2);
+    assert_eq!(
+        committed[0][1].operation,
         WriteOperation::ApprovePersonRequest
     );
 }

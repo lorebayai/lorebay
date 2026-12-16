@@ -228,7 +228,7 @@ async fn refuse_marked_proposals(server: &Server, person: &Value) {
                 person,
                 Method::POST,
                 &format!("{}/proposals/{proposal_id}/approve", knowledge_path()),
-                json!({"revision":1}),
+                json!({"hash":"unread"}),
             )
             .await,
             StatusCode::CONFLICT,
@@ -290,7 +290,7 @@ async fn approve_create_refuses_taken_name_and_revise_delete_refreshes_snapshot(
             &person,
             Method::POST,
             &format!("{}/approve", proposal_path(&server, &second).await),
-            json!({"revision":1}),
+            json!({"hash":"unread"}),
         )
         .await,
         StatusCode::CONFLICT,
@@ -443,16 +443,16 @@ async fn direct_knowledge_writes_refuse_prior_version_and_apply_nothing() {
 
 async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) {
     for action in ["approve", "decline"] {
-        assert_problem(
+        let problem = assert_problem(
             request(
                 server,
                 person,
                 Method::POST,
                 &format!("{}/{action}", proposal_path(server, &request_key(1)).await),
                 if action == "approve" {
-                    json!({"revision":2})
+                    json!({"hash":"unread"})
                 } else {
-                    json!({"revision":2,"reason":"Old decision"})
+                    json!({"hash":"unread","text":"Old decision"})
                 },
             )
             .await,
@@ -460,6 +460,7 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
             "knowledge.proposal_changed",
         )
         .await;
+        assert_eq!(problem["proposal"], third["proposals"][0]);
     }
     assert_eq!(read(server, person, &request_key(1)).await, *third);
     assert_eq!(
@@ -555,19 +556,31 @@ async fn assert_list_attribution(server: &Server, peer: &Value, third: &Value) {
 }
 
 async fn refuse_outdated(server: &Server, person: &Value, key: &str) {
-    assert_problem(
+    let problem = assert_problem(
         request(
             server,
             person,
             Method::POST,
             &format!("{}/approve", proposal_path(server, key).await),
-            json!({"revision":1}),
+            json!({"hash":"unread"}),
         )
         .await,
         StatusCode::CONFLICT,
         "knowledge.proposal_out_of_date",
     )
     .await;
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Needs redoing · the entry changed since")
+    );
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap()
+            .contains("written for version")
+    );
 }
 
 async fn refuse_non_proposers(server: &Server, person: &Value, peer: &Value, first: &Value) {
@@ -634,4 +647,144 @@ async fn assert_refused_revision_key_reusable(
     let revised = body(response, StatusCode::CREATED).await;
     assert_eq!(revised["proposals"][0]["revision"], 2);
     assert_eq!(revised["proposals"][0]["new_content"], "Own revision");
+}
+
+#[tokio::test]
+async fn body_proposals_merge_separated_passages_and_refuse_overlapping_passages() {
+    let (server, person) = setup().await;
+    for (index, (current, proposed, merged)) in [
+        (
+            "Changed first\nMiddle\nLast\n",
+            "First\nMiddle\nChanged last\n",
+            Some("Changed first\nMiddle\nChanged last\n"),
+        ),
+        (
+            "Changed first\nMiddle\nLast\n",
+            "First\nChanged middle\nLast\n",
+            None,
+        ),
+        (
+            "Changed first\nMiddle\nLast\n",
+            "Other first\nMiddle\nLast\n",
+            None,
+        ),
+        (
+            "Inserted\nFirst\nMiddle\nLast\n",
+            "First\nMiddle\nChanged last",
+            Some("Inserted\nFirst\nMiddle\nChanged last"),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("Passages {index}");
+        let entry = seed(&server, &person, &name).await;
+        let key = entry["key"].as_str().unwrap();
+        change_entry(
+            &server,
+            &person,
+            key,
+            json!({"content":"First\nMiddle\nLast\n"}),
+        )
+        .await;
+        let initial = submit(
+            &server,
+            &person,
+            json!({"action":"change","version":2,"target_key":key,"content":proposed}),
+        )
+        .await;
+        change_entry(&server, &person, key, json!({"content":current})).await;
+        let request_key = initial["key"].as_str().unwrap();
+        let result = read(&server, &person, request_key).await;
+        assert_eq!(result["proposals"][0]["outdated"], merged.is_none());
+        if let Some(merged) = merged {
+            assert_eq!(result["proposals"][0]["new_content"], merged);
+            approve(&server, &person, request_key).await;
+            assert_eq!(
+                super::helpers::entry(&server, &person, key).await["content"],
+                merged
+            );
+        } else {
+            refuse_outdated(&server, &person, request_key).await;
+            reject(&server, &person, request_key).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn knowledge_writes_rebase_open_body_proposals() {
+    let (server, person) = setup().await;
+    for (index, operation) in ["move", "restore", "rule", "approval"]
+        .into_iter()
+        .enumerate()
+    {
+        let published = seed(&server, &person, &format!("Rebase {index}")).await;
+        let key = published["key"].as_str().unwrap();
+        if operation == "restore" {
+            change_entry(&server, &person, key, json!({"summary":"Changed"})).await;
+        }
+        let current = entry(&server, &person, key).await;
+        let proposed = submit(&server, &person, json!({"action":"change","version":current["version"],"target_key":key,"content":"Proposed"})).await;
+        apply_rebase_write(&server, &person, key, operation).await;
+        let request_key = proposed["key"].as_str().unwrap();
+        let rebased = read(&server, &person, request_key).await;
+        assert_eq!(rebased["proposals"][0]["outdated"], false);
+        assert_eq!(
+            rebased["proposals"][0]["base_version"],
+            entry(&server, &person, key).await["version"]
+        );
+        if operation == "rule" {
+            assert_eq!(
+                rebased["proposals"][0]["hash"],
+                proposed["proposals"][0]["hash"]
+            );
+        }
+        approve(&server, &person, request_key).await;
+        let result = entry(&server, &person, key).await;
+        assert_eq!(result["content"], "Proposed");
+        assert_eq!(
+            result["summary"],
+            if operation == "approval" {
+                "Sibling summary"
+            } else {
+                "Summary"
+            }
+        );
+    }
+}
+
+async fn apply_rebase_write(server: &Server, person: &Value, key: &str, operation: &str) {
+    match operation {
+        "move" => {
+            change_entry(server, person, key, json!({"path":"Moved guide"})).await;
+        }
+        "restore" => {
+            body(
+                request(
+                    server,
+                    person,
+                    Method::POST,
+                    &format!("{}/{key}/restore", knowledge_path()),
+                    json!({"from":1,"version":2}),
+                )
+                .await,
+                StatusCode::OK,
+            )
+            .await;
+        }
+        "rule" => {
+            let path = format!("{}/{key}", knowledge_path());
+            mark(server, person, &path, true).await;
+            mark(server, person, &path, false).await;
+        }
+        _ => {
+            let sibling = submit(
+                server,
+                person,
+                json!({"action":"change","version":1,"target_key":key,"summary":"Sibling summary"}),
+            )
+            .await;
+            approve(server, person, sibling["key"].as_str().unwrap()).await;
+        }
+    }
 }

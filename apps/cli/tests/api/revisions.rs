@@ -50,8 +50,8 @@ async fn request_revise_keeps_key_and_cli_requires_seen_revision_and_version() {
             first["proposals"][0]["id"].as_str().unwrap(),
             "--space",
             &space,
-            "--revision",
-            "1",
+            "--hash",
+            first["proposals"][0]["hash"].as_str().unwrap(),
             "--json",
         ])
         .await;
@@ -146,7 +146,7 @@ async fn request_approve_guides_reconciliation_and_revise_reports_prior_state() 
         ],
     )
     .await;
-    let guidance = "Read the parent request and current entry, then revise the selected proposal with --proposal-id and reconciled changes before approving its new revision.";
+    let guidance = "Read the parent request and current entry, then revise the selected proposal with --proposal-id and reconciled changes before approving its new hash.";
     assert_outdated_approval(&server, &space, None, guidance).await;
     contributor(&server, &space).await;
     assert_outdated_approval(&server, &space, Some(SECOND_USERNAME), guidance).await;
@@ -158,18 +158,7 @@ async fn request_approve_guides_reconciliation_and_revise_reports_prior_state() 
     let shown = show_person_request(&server, &space, &request_key(1)).await;
     assert!(shown.get("was_outdated").is_none());
     assert_eq!(shown["proposals"][0]["outdated"], false);
-    person_request_json(
-        &server,
-        &[
-            "approve",
-            &request_key(1),
-            "--space",
-            &space,
-            "--revision",
-            "4",
-        ],
-    )
-    .await;
+    person_request_json(&server, &["approve", &request_key(1), "--space", &space]).await;
     assert_eq!(
         show_entry(&server, &space, &knowledge_key(1)).await["content"],
         "Person's edit with proposal"

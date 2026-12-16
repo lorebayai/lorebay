@@ -49,8 +49,8 @@ cargo run -p lorebay-cli -- request create deploy/staging.md --space acme/team -
 cargo run -p lorebay-cli -- request change K-1 --space acme/team --version 1 --content '# Test'
 cargo run -p lorebay-cli -- request delete K-1 --space acme/team --version 1
 cargo run -p lorebay-cli -- request revise R-1 --space acme/team --proposal-id <proposal-uuid> --summary 'Revised'
-cargo run -p lorebay-cli -- knowledge approve <proposal-uuid> --space acme/team --revision 1
-cargo run -p lorebay-cli -- knowledge decline <proposal-uuid> --space acme/team --reason 'Superseded' --revision 1
+cargo run -p lorebay-cli -- knowledge approve <proposal-uuid> --space acme/team --hash <hash>
+cargo run -p lorebay-cli -- knowledge decline <proposal-uuid> --space acme/team --reason not_needed --text 'Superseded' --hash <hash>
 cargo run -p lorebay-cli -- request decline R-2 --space acme/team --reason 'Not now'
 cargo run -p lorebay-cli -- request answer R-3 'Ship the stable release' --space acme/team
 cargo run -p lorebay-cli -- request answer '<request-id>' --option '<option-id>'
@@ -65,7 +65,7 @@ per server and namespace; `--namespace` selects a namespace on that server.
 task continuations, each group's command goes to stderr. `--space` takes a bare
 slug in the current namespace or `<namespace>/<space>`. `request approve` and
 `request decline` take Approval or single Knowledge proposal keys or IDs. Read
-the proposal UUID and revision first. `request answer` takes one written
+the proposal UUID and hash before deciding. `request answer` takes one written
 answer or `--option <id>`, reads the Question, binds its version and prints a
 receipt. Revision names the parent and `--proposal-id`. Task, Knowledge, request
 and file targets take text references such as `acme/team#T-1`; keys, IDs and

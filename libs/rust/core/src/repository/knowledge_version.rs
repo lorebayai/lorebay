@@ -1,7 +1,8 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::{Expr, Query};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult, JoinType,
-    QueryFilter, QueryOrder, QuerySelect, RelationTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, ExprTrait,
+    FromQueryResult, JoinType, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -28,6 +29,30 @@ pub(crate) struct KnowledgeVersionRow {
 }
 
 impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
+    pub async fn by_pairs(&self, pairs: &[(Uuid, i64)]) -> Result<Vec<Model>, DbErr> {
+        if pairs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut condition = Condition::any();
+        for (id, version) in pairs {
+            let content = Query::select()
+                .expr(Expr::col(Column::Version).max())
+                .from(Entity)
+                .and_where(Expr::col(Column::KnowledgeId).eq(*id))
+                .and_where(Expr::col(Column::Kind).eq("content"))
+                .and_where(Expr::col(Column::Version).lte(*version))
+                .to_owned();
+            condition = condition.add(
+                Condition::all().add(Column::KnowledgeId.eq(*id)).add(
+                    Column::Version
+                        .eq(*version)
+                        .or(Column::Version.in_subquery(content)),
+                ),
+            );
+        }
+        Entity::find().filter(condition).all(self.connection).await
+    }
+
     pub async fn last_content(&self, entry: &str) -> Result<Model, DbErr> {
         Entity::find()
             .filter(Column::KnowledgeId.eq(stored_id(entry)))
