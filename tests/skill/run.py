@@ -24,7 +24,7 @@ def write(path, value, clean):
         output.write(content)
 
 
-def admit_agents(config, callers, space, needed_homes, directory, clean):
+def admit_agents(config, callers, space, needed_homes, directory, clean, setup_sessions):
     clients, agents = callers.clients, callers.agents
     join_code = clients.cli("space", "join-prompt", space, "--tool", "other")["join_code"]
     for role, agent in agents.items():
@@ -35,6 +35,7 @@ def admit_agents(config, callers, space, needed_homes, directory, clean):
         setup = directory / f"setup-{home_name}"
         setup.mkdir(mode=0o700)
         session = Harness(home, setup, config.get("timeout", 600), clean, callers.locks.get(home["lock"]))
+        setup_sessions[f"setup-{home_name}"] = session
         session.turn(
             "Call Lorebay join_space with " + json.dumps({"code": join_code, "name": home["agent"]}) + ". "
             "Do not record this session in Lorebay and do not create any task."
@@ -56,7 +57,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
     def clean(text):
         return sanitize(text, clients.secrets)
 
-    sessions, result, checks = {}, {"expectations": [], "sessions": {}, "error": None}, None
+    sessions, setup_sessions, result, checks = {}, {}, {"expectations": [], "sessions": {}, "error": None}, None
     try:
         created = clients.cli("space", "create", "Skill acceptance " + uuid.uuid4().hex[:12])
         space = created["slug"]
@@ -74,7 +75,7 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
                 same_home if step.get("role") == "same_person" else "other")
             for step in scenario["steps"] if "turn" in step
         ))
-        admit_agents(config, callers, space, needed_homes, directory, clean)
+        admit_agents(config, callers, space, needed_homes, directory, clean, setup_sessions)
         variables = {"space": space, "space_id": created["id"],
                      "owner": people[0]["username"], "other": people[1]["username"],
                      "primary_agent": config["homes"][selected]["agent"],
@@ -107,6 +108,15 @@ def attempt(config, scenario, selected, directory, evidence, callers_for_attempt
         result["error"] = clean(str(error))
         print("FAIL scenario: " + result["error"], flush=True)
     finally:
+        for name, session in setup_sessions.items():
+            if checks and result["error"] != "Run interrupted" and session.home["harness"] == "codex":
+                try:
+                    session.codex_tools()
+                except RunInterrupted:
+                    result["error"] = "Run interrupted"
+                except Exception:
+                    pass
+            result["sessions"][name] = session.record()
         for name, session in sessions.items():
             if "-" in name:
                 if checks and result["error"] != "Run interrupted":
