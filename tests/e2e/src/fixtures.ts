@@ -17,7 +17,7 @@ import { cliFor, logIn, type Cli, type CliSetup } from "./cli";
 import { connectTool, type Agent } from "./mcp";
 import { CliCodePage } from "./pages/cli-code";
 import { SignInPage } from "./pages/sign-in";
-import type { Org, Person, Target } from "./target";
+import { loginOf, type Org, type Person, type Target } from "./target";
 
 export { expect };
 
@@ -102,7 +102,7 @@ async function browserSignIn(
 ): Promise<StorageState> {
   const context = await openContext();
   const page = await context.newPage();
-  await new SignInPage(page, web).signIn(person.username, person.password);
+  await new SignInPage(page, web).signIn(loginOf(person), person.password);
   const storageState = await context.storageState();
   await context.close();
   return storageState;

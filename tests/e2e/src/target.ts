@@ -22,7 +22,13 @@ export interface Facts {
 
 export interface Person {
   readonly username: string;
+  /** What the person types to sign in, where the server takes an email; the username when absent. */
+  readonly login?: string;
   readonly password: string;
+}
+
+export function loginOf(person: Person): string {
+  return person.login ?? person.username;
 }
 
 /** An org with people who can sign in to it and whom no other journey uses. */

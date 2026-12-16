@@ -11,6 +11,7 @@ import {
   waitForStartPage,
 } from "../flows";
 import { SignInPage } from "../pages/sign-in";
+import { loginOf } from "../target";
 
 const linksOffTheServer = [
   "https://evil.example/x",
@@ -42,7 +43,7 @@ test("web/account/accounts: Sign in from a link and land on it", async ({
     const attempt = await context.newPage();
     const signInPage = new SignInPage(attempt, web);
     await signInPage.open(next);
-    await signInPage.submit(person.username, person.password);
+    await signInPage.submit(loginOf(person), person.password);
     await waitForStartPage(attempt, web);
     if (startsAtHome) {
       await openInbox(await context.newPage(), web, org.slug, org.name);
@@ -52,7 +53,7 @@ test("web/account/accounts: Sign in from a link and land on it", async ({
   await test.step("a link opened signed out goes through sign-in and lands on it", async () => {
     await page.goto(link.href);
     await page.waitForURL((url) => isSignInFor(url, web, link));
-    await new SignInPage(page, web).submit(person.username, person.password);
+    await new SignInPage(page, web).submit(loginOf(person), person.password);
     await page.waitForURL((url) => sameAddress(url, link));
     await expectInboxOpens(page, web, org.name);
   });

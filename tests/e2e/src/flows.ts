@@ -12,7 +12,7 @@ import { CliCodePage } from "./pages/cli-code";
 import { expectGenericPage, expectLinkNotice } from "./pages/notices";
 import { Shell } from "./pages/shell";
 import { SignInPage } from "./pages/sign-in";
-import type { Org, Person } from "./target";
+import { loginOf, type Org, type Person } from "./target";
 
 /** The record a successful CLI command printed first. */
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- The caller supplies the CLI record shape.
@@ -148,7 +148,7 @@ export async function needsWithRefusals(
     ) {
       await test.step("the unreleased CLI code page shows the link notice", async () => {
         const person = personAt(org, 0);
-        await signInPage.signIn(person.username, person.password);
+        await signInPage.signIn(loginOf(person), person.password);
         const codePage = await page.context().newPage();
         await new CliCodePage(codePage, web).expectUnavailable();
       });

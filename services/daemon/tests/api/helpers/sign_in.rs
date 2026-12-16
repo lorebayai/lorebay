@@ -1,5 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr};
 
+use anyhow::{Result, ensure};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 
 use base64::Engine;
@@ -88,6 +89,28 @@ impl Server {
             request = request.header("Lorebay-Client-Agent", agent);
         }
         request.json(&body).send().await.unwrap()
+    }
+
+    pub async fn create_hosted_session(&self, bearer: &str) -> Result<Response> {
+        let request = self
+            .internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
+            .header("Lorebay-Device", DEVICE_A)
+            .bearer_auth(bearer)
+            .json(&json!({"method":"hosted"}));
+        Ok(request.send().await?)
+    }
+
+    pub async fn hosted_profile(&self, bearer: &str) -> Result<Value> {
+        let created = self.create_hosted_session(bearer).await?;
+        let status = created.status();
+        ensure!(
+            status == StatusCode::CREATED,
+            "hosted session: {status} {}",
+            created.text().await?
+        );
+        let profile = self.internal(Method::GET, "/v1/me/profile", "127.0.0.1");
+        let profile = profile.bearer_auth(bearer).send().await?;
+        Ok(profile.error_for_status()?.json().await?)
     }
 
     pub async fn tokens(&self) -> Value {
