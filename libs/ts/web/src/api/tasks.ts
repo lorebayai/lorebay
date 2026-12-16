@@ -195,7 +195,7 @@ export const readTaskOutline = {
 export const cancelTask = {
   method: "POST",
   path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/cancel",
-  input: taskPath.extend({ reason: z.string().optional() }).strict(),
+  input: taskPath.extend({ reason: z.string() }).strict(),
   answer: taskDetail.extend({
     outcome: z.enum(["done", "partly_done", "waiting"]),
     removed: z.array(z.string()).optional(),
