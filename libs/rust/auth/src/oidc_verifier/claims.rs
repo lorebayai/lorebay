@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 
-use crate::ClaimsConfig;
+use crate::IssuerConfig;
 use crate::token_verifier::{AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD};
 
 /// One `amr` entry: a string (RFC 8176), or an object with its method and time.
@@ -33,11 +33,9 @@ pub(crate) struct OutsideToken {
 }
 
 impl OutsideToken {
-    pub(super) fn from_claims(
-        issuer: &str,
-        claims: &Map<String, Value>,
-        names: &ClaimsConfig,
-    ) -> Option<Self> {
+    pub(super) fn from_claims(config: &IssuerConfig, claims: &Map<String, Value>) -> Option<Self> {
+        let issuer = config.issuer.as_str();
+        let names = &config.claims;
         let string = |name| claims.get(name).and_then(Value::as_str);
         let identifier = |name| string(name).filter(|value| !value.is_empty());
         let timestamp = |name| claims.get(name).and_then(Value::as_i64);
@@ -59,6 +57,9 @@ impl OutsideToken {
         let signed_in_at = primary_time
             .or_else(|| timestamp("auth_time"))
             .and_then(DateTime::from_timestamp_secs);
+        let email_verified = claims
+            .get("email_verified")
+            .map_or(config.emails_verified, |claim| claim == &Value::Bool(true));
         Some(
             Self::builder()
                 .issuer(issuer)
@@ -67,7 +68,7 @@ impl OutsideToken {
                 .method(method)
                 .signed_in_at(signed_in_at)
                 .email(string("email").map(str::to_owned))
-                .email_verified(claims.get("email_verified") == Some(&Value::Bool(true)))
+                .email_verified(email_verified)
                 .name(string("name").map(str::to_owned))
                 .preferred_username(string("preferred_username").map(str::to_owned))
                 .build(),

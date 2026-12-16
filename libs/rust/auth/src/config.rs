@@ -92,6 +92,11 @@ pub struct IssuerConfig {
     #[serde(default)]
     #[builder(default = ClaimsConfig::default())]
     pub claims: ClaimsConfig,
+    /// Counts `email` as verified in a token that holds no `email_verified` claim; a claim the token holds still decides.
+    /// Turn it on only when every token the server accepts from this issuer without the claim carries an address confirmed at that moment: after a sign-in, a refresh or a change of address, and for every way of signing in the issuer has on. A vouched address also opens the account that already holds it, before the sign-up policy runs.
+    #[serde(default)]
+    #[builder(default = false)]
+    pub emails_verified: bool,
 }
 
 /// Maps outside token claims to the session and authentication methods.

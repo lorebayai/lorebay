@@ -90,6 +90,24 @@ impl Server {
         request.json(&body).send().await.unwrap()
     }
 
+    pub async fn create_hosted_session(&self, bearer: &str) -> Response {
+        self.internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
+            .header("Lorebay-Device", DEVICE_A)
+            .bearer_auth(bearer)
+            .json(&json!({"method":"hosted"}))
+            .send()
+            .await
+            .unwrap()
+    }
+
+    pub async fn hosted_profile(&self, bearer: &str) -> Value {
+        let created = self.create_hosted_session(bearer).await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let profile = self.internal(Method::GET, "/v1/me/profile", "127.0.0.1");
+        let profile = profile.bearer_auth(bearer).send().await.unwrap();
+        profile.error_for_status().unwrap().json().await.unwrap()
+    }
+
     pub async fn tokens(&self) -> Value {
         login(self, TEST_USERNAME).await
     }

@@ -376,6 +376,11 @@ that depends on a crate under `libs/rust/` can observe.
   issuer's published ES256 or RS256 verification keys, cached for up to 10
   minutes. Failed key fetches have a 30-second retry cooldown. The issuer,
   subject and outside session identifier identify the recorded browser session.
+- **Breaking (Library):** `lorebay-auth`'s `IssuerConfig` adds
+  `emails_verified`; a Host that builds it as a literal sets the new field.
+  The typed builder and each `identity.issuers` entry default it to `false`.
+  With it on, a token from that issuer with no `email_verified` claim counts
+  its `email` as verified. A claim the token holds still decides.
 - `POST /v1/me/sessions` with `method` `hosted` starts a browser session from an
   outside platform's session, making its account on first use. First use
   takes the earliest timed `amr` entry or falls back to `auth_time`. It

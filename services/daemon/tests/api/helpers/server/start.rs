@@ -1,5 +1,3 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use futures_util::future::LocalBoxFuture;
@@ -8,7 +6,6 @@ use lorebay_testkit::{
     AuthKind, FixtureHost, HostCases, OrgHandle, PersonHandle, RunningServer, SetupLinks,
     TestConfig, TokenHandle,
 };
-use lorebay_types::Secret;
 use reqwest::Method;
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, ExprTrait, TransactionTrait};
@@ -18,7 +15,7 @@ use uuid::Uuid;
 use super::Server;
 use crate::device_sign_in::{codes, exchange};
 use crate::helpers::Directory;
-use crate::helpers::{DEVICE_A, REDIRECT_URI, TEST_PASSWORD, TEST_USERNAME, decode_claims};
+use crate::helpers::{REDIRECT_URI, TEST_PASSWORD, TEST_USERNAME, decode_claims};
 
 #[expect(
     dead_code,
@@ -32,18 +29,13 @@ mod issuer {
 use issuer::{FakeIssuer, IssuerGuard, TestSigningKey};
 
 pub async fn start(config: TestConfig) -> Result<RunningServer> {
-    let (issuer, guard) = FakeIssuer::start().await?;
-    let key = TestSigningKey::new("sweep")?;
-    issuer.publish(&[&key]);
+    let issuer = TestIssuer::start().await;
     let server = Server::start_with(
         Directory::with_backend(config.backend).await,
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |settings| {
             settings["identity"]["sign_up"] = json!("open");
-            settings["identity"]["issuers"] = json!([{
-                "issuer":issuer.url, "jwks_uri":format!("{}/jwks", issuer.url),
-                "audience":"identity-conformance"
-            }]);
+            settings["identity"]["issuers"] = json!([issuer.settings()]);
         },
         None,
     )
@@ -56,20 +48,45 @@ pub async fn start(config: TestConfig) -> Result<RunningServer> {
         oauth: format!("{}/oauth", server.api_base()),
         mcp: server.mcp_resource.clone(),
         host_cases: HostCases::default(),
-        host: Box::new(DaemonHost {
-            server,
-            issuer,
-            key,
-            guard,
-        }),
+        host: Box::new(DaemonHost { server, issuer }),
     })
 }
 
-struct DaemonHost {
-    server: Server,
+pub struct TestIssuer {
     issuer: FakeIssuer,
     key: TestSigningKey,
-    guard: IssuerGuard,
+    pub guard: IssuerGuard,
+}
+
+impl TestIssuer {
+    pub async fn start() -> Self {
+        let (issuer, guard) = FakeIssuer::start().await.unwrap();
+        let key = TestSigningKey::new("test").unwrap();
+        issuer.publish(&[&key]);
+        Self { issuer, key, guard }
+    }
+
+    pub fn settings(&self) -> Value {
+        let url = &self.issuer.url;
+        json!({"issuer":url, "jwks_uri":format!("{url}/jwks"), "audience":AUDIENCE})
+    }
+
+    /// Signs a new identity's first token, with `claims` added.
+    pub fn sign(&self, claims: &Value) -> String {
+        let now = Utc::now().timestamp();
+        let mut token = json!({"iss":self.issuer.url, "aud":AUDIENCE, "sub":Uuid::now_v7(),
+            "sid":Uuid::now_v7(), "amr":["pwd"], "auth_time":now, "iat":now, "exp":now + 3600});
+        let fields = token.as_object_mut().unwrap();
+        fields.extend(claims.as_object().unwrap().clone());
+        self.key.sign(&token).unwrap().expose().clone()
+    }
+}
+
+const AUDIENCE: &str = "identity-conformance";
+
+struct DaemonHost {
+    server: Server,
+    issuer: TestIssuer,
 }
 
 impl FixtureHost for DaemonHost {
@@ -85,33 +102,14 @@ impl FixtureHost for DaemonHost {
         let username = format!("{name}-{}", &Uuid::now_v7().simple().to_string()[20..]);
         let role = org_role.map(str::to_owned);
         Box::pin(async move {
-            let bearer = self.browser_token(&username)?;
-            let response = self
-                .server
-                .internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
-                .header("Lorebay-Device", DEVICE_A)
-                .bearer_auth(bearer.expose())
-                .json(&json!({"method":"hosted"}))
-                .send()
-                .await?;
-            ensure!(
-                response.status().is_success(),
-                "hosted session: {}",
-                response.text().await?
-            );
+            let bearer = self.issuer.sign(&json!({
+                "email":format!("{username}@example.com"), "email_verified":true,
+                "name":username, "preferred_username":username}));
+            let profile = self.server.hosted_profile(&bearer).await;
             let browser = TokenHandle::builder()
                 .kind(AuthKind::BrowserSession)
-                .bearer(bearer.expose().clone())
+                .bearer(bearer)
                 .build();
-            let profile: Value = self
-                .server
-                .internal(Method::GET, "/v1/me/profile", "127.0.0.1")
-                .bearer_auth(&browser.bearer)
-                .send()
-                .await?
-                .error_for_status()?
-                .json()
-                .await?;
             let account_id = profile["id"].as_str().context("profile id")?.to_owned();
             if let Some(role) = role {
                 self.link_org(&account_id, &username, &role).await?;
@@ -195,22 +193,12 @@ impl FixtureHost for DaemonHost {
     fn finish(self: Box<Self>) -> LocalBoxFuture<'static, Result<()>> {
         Box::pin(async move {
             self.server.stop().await;
-            self.guard.finish().await
+            self.issuer.guard.finish().await
         })
     }
 }
 
 impl DaemonHost {
-    fn browser_token(&self, username: &str) -> Result<Secret<String>> {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-        let claims = json!({"iss":self.issuer.url, "aud":"identity-conformance",
-            "sub":Uuid::now_v7().to_string(), "email":format!("{username}@example.com"),
-            "email_verified":true, "name":username, "preferred_username":username,
-            "sid":Uuid::now_v7().to_string(), "amr":["pwd"], "auth_time":now,
-            "iat":now, "exp":now + 3600});
-        self.key.sign(&claims)
-    }
-
     // The setup-link issuer has no daemon route. This is the single enumerated
     // setup write: link a hosted account into the already bootstrapped org.
     // The org is selected in SQL; all discovery and assertions stay on HTTP.
