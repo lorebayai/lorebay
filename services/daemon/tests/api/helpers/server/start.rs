@@ -28,8 +28,39 @@ mod issuer {
 
 use issuer::{FakeIssuer, IssuerGuard, TestSigningKey};
 
+pub struct TestIssuer {
+    issuer: FakeIssuer,
+    key: TestSigningKey,
+    pub guard: IssuerGuard,
+}
+
+impl TestIssuer {
+    pub async fn start() -> Result<Self> {
+        let (issuer, guard) = FakeIssuer::start().await?;
+        let key = TestSigningKey::new("test")?;
+        issuer.publish(&[&key]);
+        Ok(Self { issuer, key, guard })
+    }
+
+    pub fn settings(&self) -> Value {
+        let url = &self.issuer.url;
+        json!({"issuer":url, "jwks_uri":format!("{url}/jwks"), "audience":AUDIENCE})
+    }
+
+    /// Signs a new identity's first token, with `claims` added.
+    pub fn sign(&self, claims: &Value) -> Result<String> {
+        let now = Utc::now().timestamp();
+        let mut token = json!({"iss":self.issuer.url, "aud":AUDIENCE, "sub":Uuid::now_v7(),
+            "sid":Uuid::now_v7(), "amr":["pwd"], "auth_time":now, "iat":now, "exp":now + 3600});
+        for (name, value) in claims.as_object().context("claims object")? {
+            token[name] = value.clone();
+        }
+        Ok(self.key.sign(&token)?.expose().clone())
+    }
+}
+
 pub async fn start(config: TestConfig) -> Result<RunningServer> {
-    let issuer = TestIssuer::start().await;
+    let issuer = TestIssuer::start().await?;
     let server = Server::start_with(
         Directory::with_backend(config.backend).await,
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
@@ -50,36 +81,6 @@ pub async fn start(config: TestConfig) -> Result<RunningServer> {
         host_cases: HostCases::default(),
         host: Box::new(DaemonHost { server, issuer }),
     })
-}
-
-pub struct TestIssuer {
-    issuer: FakeIssuer,
-    key: TestSigningKey,
-    pub guard: IssuerGuard,
-}
-
-impl TestIssuer {
-    pub async fn start() -> Self {
-        let (issuer, guard) = FakeIssuer::start().await.unwrap();
-        let key = TestSigningKey::new("test").unwrap();
-        issuer.publish(&[&key]);
-        Self { issuer, key, guard }
-    }
-
-    pub fn settings(&self) -> Value {
-        let url = &self.issuer.url;
-        json!({"issuer":url, "jwks_uri":format!("{url}/jwks"), "audience":AUDIENCE})
-    }
-
-    /// Signs a new identity's first token, with `claims` added.
-    pub fn sign(&self, claims: &Value) -> String {
-        let now = Utc::now().timestamp();
-        let mut token = json!({"iss":self.issuer.url, "aud":AUDIENCE, "sub":Uuid::now_v7(),
-            "sid":Uuid::now_v7(), "amr":["pwd"], "auth_time":now, "iat":now, "exp":now + 3600});
-        let fields = token.as_object_mut().unwrap();
-        fields.extend(claims.as_object().unwrap().clone());
-        self.key.sign(&token).unwrap().expose().clone()
-    }
 }
 
 const AUDIENCE: &str = "identity-conformance";
@@ -104,8 +105,8 @@ impl FixtureHost for DaemonHost {
         Box::pin(async move {
             let bearer = self.issuer.sign(&json!({
                 "email":format!("{username}@example.com"), "email_verified":true,
-                "name":username, "preferred_username":username}));
-            let profile = self.server.hosted_profile(&bearer).await;
+                "name":username, "preferred_username":username}))?;
+            let profile = self.server.hosted_profile(&bearer).await?;
             let browser = TokenHandle::builder()
                 .kind(AuthKind::BrowserSession)
                 .bearer(bearer)
