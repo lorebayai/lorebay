@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { isSignInFor } from "../address";
 
-const yourAccount = /: your account$/;
+const yourAccount = /^\S+ (.+): your account$/;
 
 /** The shell around a signed-in page: the area rail, the avatar menu and Help and shortcuts. */
 export class Shell {
@@ -67,8 +67,10 @@ export class Shell {
     await expect(
       this.page.locator("[inert]").filter({ has: trigger }),
     ).toHaveCount(0);
+    const label = (await trigger.getAttribute("aria-label")) ?? "";
+    const person = label.replace(yourAccount, "$1");
     await trigger.click();
-    const menu = this.page.getByRole("menu", { name: yourAccount });
+    const menu = this.page.getByRole("menu", { name: person, exact: true });
     await expect(menu).toBeVisible();
     return menu;
   }
