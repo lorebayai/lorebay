@@ -304,7 +304,7 @@ pub(crate) enum KnowledgeCommand {
         )]
         version: i64,
     },
-    /// Mark or unmark a Knowledge entry as a Rule.
+    /// Mark or unmark a Knowledge entry as a Rule directly, or open a proposal as a Contributor.
     Rule {
         #[arg(long, help = "Space containing the entry")]
         space: Option<String>,

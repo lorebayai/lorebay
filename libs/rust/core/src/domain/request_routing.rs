@@ -1,5 +1,6 @@
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
 use super::stored::stored_time;
@@ -9,8 +10,9 @@ use crate::entity::{
 };
 use crate::operation::object_refs;
 use crate::repository::{
-    AgentApprovalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
-    RequestAssignmentRepository, RequestRotationRepository, TaskRepository,
+    AgentApprovalRepository, KnowledgeProposalRepository, MemberRepository, PersonRepository,
+    PersonRequestRepository, RequestAssignmentRepository, RequestRotationRepository,
+    TaskRepository,
 };
 use crate::{Caller, Refs, Write, WriteOperation};
 
@@ -120,7 +122,8 @@ pub(crate) async fn pass_ineligible_requests(
 ) -> anyhow::Result<()> {
     let mut handoffs = Vec::new();
     let (mut changes, mut assignments) = (Vec::new(), Vec::new());
-    let (pending, rosters) = pending_rosters(write.transaction(), tenant, spaces, person).await?;
+    let (pending, rosters, rule_requests) =
+        pending_rosters(write.transaction(), tenant, spaces, person).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     for mut row in pending {
         let Some(space_id) = row.space_id else {
@@ -129,8 +132,14 @@ pub(crate) async fn pass_ineligible_requests(
         let roster = rosters
             .get(&space_id)
             .ok_or_else(|| anyhow::anyhow!("Space roster is missing"))?;
-        let Some((from, to, waiter)) =
-            next_waiter(write.transaction(), &row, roster, (person, removing_lead)).await?
+        let Some((from, to, waiter)) = next_waiter(
+            write.transaction(),
+            &row,
+            roster,
+            (person, removing_lead),
+            rule_requests.contains(&row.id),
+        )
+        .await?
         else {
             continue;
         };
@@ -147,34 +156,60 @@ pub(crate) async fn pass_ineligible_requests(
         }
         assignments.push(assignment_model(row.id, from, to, cause)?);
         changes.push((row.id, waiter));
-        handoffs.push((
-            object_refs("request", row.id, Some(space_id)),
-            [
-                (
-                    "before".to_owned(),
-                    serde_json::json!({"waits_on": row.waits_on}),
-                ),
-                ("after".to_owned(), serde_json::json!({"waits_on": waiter})),
-                ("cause".to_owned(), serde_json::json!(cause)),
-            ]
-            .into(),
-        ));
+        handoffs.push(handoff_record(&row, waiter, cause));
     }
-    save_request_handoffs(write, tenant, changes, assignments, handoffs).await?;
-    Ok(())
+    commit_handoffs(write, tenant, &changes, assignments, handoffs).await
 }
 
-async fn save_request_handoffs(
+pub(super) async fn pass_rule_requests(
     write: &mut Write<'_>,
     tenant: &str,
-    changes: Vec<(Uuid, Option<Uuid>)>,
-    assignments: Vec<space_request_assignment::ActiveModel>,
-    handoffs: Vec<(Refs, BTreeMap<String, serde_json::Value>)>,
+    space: Uuid,
+    requests: &mut [&mut space_person_request::Model],
 ) -> anyhow::Result<()> {
+    if requests
+        .iter()
+        .all(|row| row.status != "pending" || row.waits_on.is_none())
+    {
+        return Ok(());
+    }
+    let roster = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active_in_space(tenant, &space.to_string())
+        .await?;
+    let (mut changes, mut assignments, mut handoffs) = (Vec::new(), Vec::new(), Vec::new());
+    for row in requests.iter_mut() {
+        let Some(person) = row.waits_on else {
+            continue;
+        };
+        let Some((from, to, waiter)) =
+            next_waiter(write.transaction(), row, &roster, (person, None), true).await?
+        else {
+            continue;
+        };
+        assignments.push(assignment_model(row.id, from, to, "role_changed")?);
+        changes.push((row.id, waiter));
+        handoffs.push(handoff_record(row, waiter, "role_changed"));
+        row.waits_on = waiter;
+    }
+    commit_handoffs(write, tenant, &changes, assignments, handoffs).await
+}
+
+async fn commit_handoffs(
+    write: &mut Write<'_>,
+    tenant: &str,
+    changes: &[(Uuid, Option<Uuid>)],
+    assignments: Vec<space_request_assignment::ActiveModel>,
+    handoffs: Vec<(Refs, BTreeMap<String, Value>)>,
+) -> anyhow::Result<()> {
+    if changes.is_empty() {
+        return Ok(());
+    }
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .set_waiters(&changes)
+        .set_waiters(changes)
         .await?;
     RequestAssignmentRepository::builder()
         .connection(write.transaction())
@@ -192,11 +227,28 @@ async fn save_request_handoffs(
     Ok(())
 }
 
+fn handoff_record(
+    row: &space_person_request::Model,
+    waiter: Option<Uuid>,
+    cause: &str,
+) -> (Refs, BTreeMap<String, Value>) {
+    (
+        object_refs("request", row.id, row.space_id),
+        [
+            ("before".to_owned(), json!({"waits_on": row.waits_on})),
+            ("after".to_owned(), json!({"waits_on": waiter})),
+            ("cause".to_owned(), json!(cause)),
+        ]
+        .into(),
+    )
+}
+
 async fn next_waiter(
     transaction: &DatabaseTransaction,
     row: &space_person_request::Model,
     roster: &[member::Model],
     (person, removing_lead): (Uuid, Option<Uuid>),
+    rule_change: bool,
 ) -> anyhow::Result<Option<(Option<Uuid>, Option<Uuid>, Option<Uuid>)>> {
     if row.kind == "agent_join" {
         return Ok(super::agent_approval_departure::pass_join_lead(
@@ -208,7 +260,8 @@ async fn next_waiter(
         .await?
         .map(|(owner, waiter)| (Some(person), owner, waiter)));
     }
-    let Some(successor) = planned_pass(row, roster, (person, removing_lead), &[]) else {
+    let Some(successor) = planned_pass(row, roster, (person, removing_lead), &[], rule_change)
+    else {
         return Ok(None);
     };
     Ok(Some((row.waits_on, successor, successor)))
@@ -219,6 +272,7 @@ fn planned_pass(
     roster: &[member::Model],
     (person, removing_lead): (Uuid, Option<Uuid>),
     approvals: &[space_agent_approval::Model],
+    rule_change: bool,
 ) -> Option<Option<Uuid>> {
     if row.kind == "agent_join" {
         let rows = approvals
@@ -230,7 +284,8 @@ fn planned_pass(
             .filter(|plan| !plan.admits)
             .map(|plan| plan.recipient);
     }
-    if row.status != "pending" || row.waits_on != Some(person) || eligible(row, roster) {
+    if row.status != "pending" || row.waits_on != Some(person) || eligible(row, roster, rule_change)
+    {
         return None;
     }
     Some(removing_lead.or_else(|| {
@@ -280,7 +335,7 @@ pub(crate) async fn preview_passing_requests(
         .iter()
         .filter(|row| !withdrawn.contains(&row.id) && effective.contains(&row.id))
     {
-        if let Some(Some(recipient)) = planned_pass(row, &roster, departing, &approvals) {
+        if let Some(Some(recipient)) = planned_pass(row, &roster, departing, &approvals, false) {
             *counts.entry(recipient).or_default() += 1;
         }
     }
@@ -325,14 +380,18 @@ async fn pending_rosters(
     tenant: &str,
     spaces: &[Uuid],
     person: Uuid,
-) -> anyhow::Result<(Vec<space_person_request::Model>, SpaceRosters)> {
+) -> anyhow::Result<(
+    Vec<space_person_request::Model>,
+    SpaceRosters,
+    HashSet<Uuid>,
+)> {
     let members = MemberRepository::builder().connection(transaction).build();
     let requests = PersonRequestRepository::builder()
         .connection(transaction)
         .build();
     let pending = requests.pending_waiting_on(spaces, person).await?;
     if pending.is_empty() {
-        return Ok((Vec::new(), HashMap::new()));
+        return Ok((Vec::new(), HashMap::new(), HashSet::new()));
     }
     let mut rosters: SpaceRosters = spaces.iter().map(|space| (*space, Vec::new())).collect();
     for member in members.active_in_spaces(tenant, spaces).await? {
@@ -349,15 +408,43 @@ async fn pending_rosters(
     let pending = requests
         .locked_ids(&pending.iter().map(|row| row.id).collect::<Vec<_>>())
         .await?;
-    Ok((pending, rosters))
+    let knowledge_ids: Vec<_> = pending
+        .iter()
+        .filter(|row| row.kind == "knowledge")
+        .map(|row| row.id)
+        .collect();
+    let rule_requests = if knowledge_ids.is_empty() {
+        HashSet::new()
+    } else {
+        KnowledgeProposalRepository::builder()
+            .connection(transaction)
+            .build()
+            .children(&knowledge_ids)
+            .await?
+            .into_iter()
+            .filter_map(|(child, entry)| {
+                (child.status == "pending"
+                    && entry.is_some_and(|entry| {
+                        super::knowledge_rules::is_rule_change(&entry, &child)
+                    }))
+                .then_some(child.request_id)
+            })
+            .collect()
+    };
+    Ok((pending, rosters, rule_requests))
 }
 
-fn eligible(request: &space_person_request::Model, roster: &[member::Model]) -> bool {
+fn eligible(
+    request: &space_person_request::Model,
+    roster: &[member::Model],
+    rule_change: bool,
+) -> bool {
     request.waits_on.is_none()
         || roster.iter().any(|member| {
             Some(member.account_id) == request.waits_on
                 && (matches!(member.role.as_str(), "owner" | "admin")
-                    || (member.role == "contributor"
+                    || (!rule_change
+                        && member.role == "contributor"
                         && (matches!(request.kind.as_str(), "question" | "approval")
                             || member.account_id != request.requested_by)))
         })

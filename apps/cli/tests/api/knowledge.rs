@@ -160,7 +160,86 @@ async fn assert_rule_marks(server: &Server, space: &str, key: &str, versions: &m
     let latest = show_entry(server, space, key).await;
     assert_eq!(latest["rule"], false);
     assert_rule_listing(server, space, key, false).await;
+    assert_contributor_and_viewer_rule(server, space, &reference).await;
     versions.push(latest);
+}
+
+async fn assert_contributor_and_viewer_rule(server: &Server, space: &str, reference: &str) {
+    server.login_as(SECOND_USERNAME).await;
+    let add = [
+        "member",
+        "add",
+        SECOND_USERNAME,
+        "--space",
+        space,
+        "--role",
+        "contributor",
+    ];
+    assert_success(&server.run(&add).await);
+    let base = [
+        "knowledge",
+        "rule",
+        reference,
+        "--version",
+        "4",
+        "--rule",
+        "true",
+    ];
+    let human = server.run_as(SECOND_USERNAME, &base).await;
+    assert_success(&human);
+    let stdout = String::from_utf8_lossy(&human.stdout);
+    assert!(stdout.contains("Key: R-1\n"));
+    assert!(stdout.contains("Rule change: true\n"));
+    assert!(stdout.contains("Proposed rule: true\n"));
+
+    let json_args = [
+        base[0], base[1], base[2], base[3], base[4], base[5], base[6], "--json",
+    ];
+    let json_out = server.run_as(SECOND_USERNAME, &json_args).await;
+    assert_success(&json_out);
+    let submitted = done_body(&json_out);
+    assert_eq!(
+        submitted["requests"][0]["proposals"][0]["rule_change"],
+        true
+    );
+    assert_eq!(submitted["requests"][0]["proposals"][0]["new_rule"], true);
+    assert_eq!(
+        show_entry(server, space, &knowledge_key(1)).await["rule"],
+        false
+    );
+    assert_viewer_rule_refusal(server, space, reference).await;
+}
+
+async fn assert_viewer_rule_refusal(server: &Server, space: &str, reference: &str) {
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "change",
+                SECOND_USERNAME,
+                "--space",
+                space,
+                "--role",
+                "viewer",
+            ])
+            .await,
+    );
+    let viewer = server
+        .run_as(
+            SECOND_USERNAME,
+            &[
+                "knowledge",
+                "rule",
+                reference,
+                "--version",
+                "4",
+                "--rule",
+                "true",
+                "--json",
+            ],
+        )
+        .await;
+    assert_knowledge_error(&viewer, "json", "access.role_not_allowed");
 }
 
 async fn assert_rule_listing(server: &Server, space: &str, key: &str, marked: bool) {

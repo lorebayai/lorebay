@@ -12,7 +12,7 @@ use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{clean_changes, clean_new_entry, ensure_path_available, insert_entry};
 use super::person_request_events::request_event_metadata;
-use super::person_request_input::clean_rationale;
+use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{PersonRequestListItem, RequestProjectionMode, project_requests};
 use super::request_routing::{lock_request_space, next_leads};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space, tenant_space};
@@ -418,8 +418,10 @@ async fn submit_batches(
     let mut rows = Vec::new();
     let mut selected = Vec::new();
     let mut removals = Vec::new();
+    let mut recheck_rule = Vec::new();
     for batch in batches {
         removals.push(batch.removed);
+        recheck_rule.push(!batch.opened && batch.rule_change);
         let parent = batch.parent;
         let ids: Vec<_> = batch
             .proposals
@@ -441,14 +443,59 @@ async fn submit_batches(
         rows.push(parent);
         selected.push(ids);
     }
+    pass_reopened_rule_parents(write, &caller.tenant_id, &mut rows, &recheck_rule).await?;
     let mut results = project_submissions(write.handle(), caller, &rows, selected, task).await?;
     for ((result, row), removed) in results.iter_mut().zip(&rows).zip(removals) {
         result.say =
             super::request_ask::waiting_words(write, caller, row, crate::RequestWordClass::Look)
                 .await?;
+        append_rule_step_up_note(result);
         result.removed = removed;
     }
     Ok(results)
+}
+
+async fn pass_reopened_rule_parents(
+    write: &mut Write<'_>,
+    tenant: &str,
+    rows: &mut [person_request::Model],
+    recheck_rule: &[bool],
+) -> Result<(), PersonRequestError> {
+    if !recheck_rule.iter().any(|check| *check) {
+        return Ok(());
+    }
+    let Some(space_id) = rows.first().and_then(|row| row.space_id) else {
+        return Ok(());
+    };
+    let mut targets: Vec<_> = rows
+        .iter_mut()
+        .zip(recheck_rule)
+        .filter_map(|(row, check)| check.then_some(row))
+        .collect();
+    super::request_routing::pass_rule_requests(write, tenant, space_id, &mut targets).await?;
+    Ok(())
+}
+
+fn append_rule_step_up_note(submitted: &mut SubmittedPersonRequest) {
+    if !submitted
+        .person_request
+        .details
+        .proposals
+        .iter()
+        .any(|proposal| proposal.status == PersonRequestStatus::Pending && proposal.rule_change)
+    {
+        return;
+    }
+    match &mut submitted.say {
+        Some(say) => {
+            say.push(' ');
+            say.push_str(super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL);
+        }
+        None => {
+            submitted.say =
+                Some(super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned());
+        }
+    }
 }
 
 fn knowledge_error(error: PersonRequestError) -> KnowledgeError {
@@ -658,10 +705,15 @@ async fn prepare_batch(
         .into_iter()
         .map(|content| clean_proposal(content, caller, &mut sanitizer, &location))
         .collect::<Result<Vec<_>, PersonRequestError>>()?;
+    let mut rule_change = false;
     // Creates reserve their K-key and expose each reserved path to the next item.
     for content in contents {
         let proposal =
             proposed_model(write.transaction(), caller, &parent, content, entries).await?;
+        rule_change |= proposal.new_rule.is_some()
+            || entries
+                .iter()
+                .any(|entry| entry.id == proposal.knowledge_id && entry.rule);
         models.push(proposal);
     }
     Ok(PreparedBatch {
@@ -669,6 +721,7 @@ async fn prepare_batch(
         proposals: models,
         removed: sanitizer.into_removals(),
         opened,
+        rule_change,
     })
 }
 
@@ -874,6 +927,15 @@ async fn proposed_model(
 ) -> Result<proposal::Model, PersonRequestError> {
     let (version, rationale) = proposal_basis(caller, &content, entries)?;
     let (action, entry, changes) = proposal_content(transaction, parent, content, entries).await?;
+    if action == "change" {
+        super::knowledge_rules::check_proposal_rules_limit(
+            transaction,
+            &entry,
+            changes.rule,
+            changes.content.as_deref(),
+        )
+        .await?;
+    }
     let (new_display_name, clear_display_name) = match changes.display_name {
         super::DisplayNameChange::Keep => (None, false),
         super::DisplayNameChange::Clear => (None, true),
@@ -900,6 +962,7 @@ async fn proposed_model(
         new_path: changes.path,
         new_summary: changes.summary,
         new_content: changes.content,
+        new_rule: changes.rule,
         requested_by: require_stored_id(&caller.person_id)?,
         requester_agent_id: caller.agent_id(),
         status: "pending".to_owned(),
@@ -1005,6 +1068,7 @@ struct PreparedBatch {
     proposals: Vec<proposal::Model>,
     removed: Vec<String>,
     opened: bool,
+    rule_change: bool,
 }
 
 async fn proposal_content(
@@ -1035,6 +1099,7 @@ async fn proposal_content(
                 ),
                 Some(input.summary),
                 Some(input.content),
+                None,
             )?;
             Ok(("create", entry, changes))
         }
@@ -1049,6 +1114,7 @@ async fn proposal_content(
                 display_name: super::DisplayNameChange::Keep,
                 summary: None,
                 content: None,
+                rule: None,
             },
         )),
     }

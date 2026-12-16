@@ -4,13 +4,13 @@ use std::sync::{Arc, Mutex};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, try_join_all};
 use lorebay_core::{
-    Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, KnowledgeChanges,
-    KnowledgeEntry, KnowledgeError, KnowledgeInputError, KnowledgeTarget, KnowledgeWriteOutcome,
-    LibraryState, NewKnowledgeEntry, NewSpace, PageOptions, PersonRequest, PersonRequestContent,
-    PersonRequestError, PersonRequestFilters, PersonRequestRevision, PersonRequestSource,
-    SubmittedPersonRequest, TargetKind, TaskTarget, VersionedKnowledgeTarget,
-    WaitingRequestFilters, WriteOperation, approve_person_request, change_knowledge_entry,
-    count_waiting_requests, create_knowledge_entry, create_space_as_owner,
+    Allowance, ApprovePersonRequestOutcome, CallContext, CallOperation, CallTarget, Caller,
+    CallerPolicy, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeInputError,
+    KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions,
+    PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestFilters,
+    PersonRequestRevision, PersonRequestSource, SubmittedPersonRequest, TargetKind, TaskTarget,
+    VersionedKnowledgeTarget, WaitingRequestFilters, WriteOperation, approve_person_request,
+    change_knowledge_entry, count_waiting_requests, create_knowledge_entry, create_space_as_owner,
     list_agent_waiting_requests, list_knowledge_versions, list_person_requests,
     list_waiting_requests, read_knowledge_entry, read_person_request,
     read_person_request_by_proposal_id, read_person_request_in_namespace, revise_person_request,
@@ -238,11 +238,15 @@ async fn approve(
     proposal_id: &str,
     hash: String,
 ) -> Result<PersonRequest, PersonRequestError> {
-    state
+    let ApprovePersonRequestOutcome::Done(request) = state
         .run_write(async |write| {
             approve_person_request(write, caller, SPACE, proposal_id, hash).await
         })
-        .await
+        .await?
+    else {
+        return Err(anyhow::anyhow!("expected done approval").into());
+    };
+    Ok(*request)
 }
 
 fn target() -> Result<KnowledgeTarget, KnowledgeInputError> {
@@ -269,6 +273,7 @@ async fn prepare_change(
             lorebay_core::DisplayNameChange::Keep,
             None,
             Some("Proposed".to_owned()),
+            None,
         )?,
         rationale: caller.is_agent().then(|| "Improve the guide".to_owned()),
     };
@@ -286,6 +291,7 @@ async fn change(state: &LibraryState, caller: &Caller) -> Result<KnowledgeEntry,
         lorebay_core::DisplayNameChange::Keep,
         Some("Concurrent".to_owned()),
         Some("Intervening".to_owned()),
+        None,
     )?;
     let KnowledgeWriteOutcome::Direct(written) = state
         .run_write(async |write| {
@@ -518,9 +524,13 @@ async fn decide(
         .ok_or(PersonRequestError::NotFound)?;
     assert_eq!(proposal.revision, revision);
     let hash = proposal.hash.clone();
-    state
+    let ApprovePersonRequestOutcome::Done(request) = state
         .run_write(async |write| approve_person_request(write, caller, SPACE, key, hash).await)
-        .await
+        .await?
+    else {
+        return Err(anyhow::anyhow!("expected done approval").into());
+    };
+    Ok(*request)
 }
 
 async fn delete_request(

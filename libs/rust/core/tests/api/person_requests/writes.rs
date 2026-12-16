@@ -1,19 +1,20 @@
 use futures_util::future::try_join_all;
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
-    Caller, CreatedTask, DeclineReason, DisplayNameChange, Event, KnowledgeChanges,
-    KnowledgeEntryState, KnowledgeTarget, KnowledgeWriteOutcome, NewKnowledgeEntry, NewSpace,
-    PageOptions, PersonDetails, PersonGrantChanges, PersonRequest, PersonRequestAction,
-    PersonRequestContent, PersonRequestError, PersonRequestRejection, PersonRequestRevision,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position, RevisedPersonRequest,
-    SpaceAccessError, SpaceMemberError, SpaceRole, SubmittedPersonRequest, TenantKind,
-    VersionedKnowledgeTarget, WriteOperation, add_person, add_space_member, approve_person_request,
-    change_knowledge_entry, change_person, change_person_grants, change_space_member_role,
-    create_knowledge_entry, create_space_as_owner, delete_knowledge_entry, list_knowledge_versions,
-    move_knowledge_entry, person_by_id, read_events, read_knowledge_entry, read_person_request,
-    read_role, reject_person_request, remove_person, remove_person_as, remove_space_member,
-    revise_person_request, roll_back_knowledge_entry, submit_person_request,
-    submit_person_requests, withdraw_person_request,
+    ApprovePersonRequestOutcome, Caller, CreatedTask, DeclineReason, DisplayNameChange, Event,
+    KnowledgeChanges, KnowledgeEntryState, KnowledgeTarget, KnowledgeWriteOutcome,
+    NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonGrantChanges, PersonRequest,
+    PersonRequestAction, PersonRequestContent, PersonRequestError, PersonRequestRejection,
+    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, PersonRequestTarget, Position,
+    RevisedPersonRequest, SpaceAccessError, SpaceMemberError, SpaceRole, SubmittedPersonRequest,
+    TenantKind, VersionedKnowledgeTarget, WriteOperation, add_person, add_space_member,
+    approve_person_request, change_knowledge_entry, change_person, change_person_grants,
+    change_space_member_role, create_knowledge_entry, create_space_as_owner,
+    delete_knowledge_entry, list_knowledge_versions, move_knowledge_entry, person_by_id,
+    read_events, read_knowledge_entry, read_person_request, read_role, reject_person_request,
+    remove_person, remove_person_as, remove_space_member, revise_person_request,
+    roll_back_knowledge_entry, submit_person_request, submit_person_requests,
+    withdraw_person_request,
 };
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -176,6 +177,7 @@ async fn concurrent_openings(fixture: &Fixture, bob: &Caller) -> anyhow::Result<
                                 lorebay_core::DisplayNameChange::Keep,
                                 None,
                                 Some(name.to_owned()),
+                                None,
                             )?,
                             rationale: Some("Improve the guide".to_owned()),
                         },
@@ -582,6 +584,7 @@ async fn selected_revision(fixture: &Fixture) -> anyhow::Result<()> {
                         None,
                         lorebay_core::DisplayNameChange::Keep,
                         Some("Revised".into()),
+                        None,
                         None,
                     )?),
                 },
@@ -1175,10 +1178,14 @@ async fn decide(
         .unwrap()
         .hash
         .clone();
-    fixture
+    let ApprovePersonRequestOutcome::Done(request) = fixture
         .state
         .run_write(async |write| approve_person_request(write, caller, SPACE, proposal, hash).await)
-        .await
+        .await?
+    else {
+        return Err(anyhow::anyhow!("expected done approval").into());
+    };
+    Ok(*request)
 }
 pub(super) async fn grants(
     fixture: &Fixture,
@@ -1733,18 +1740,20 @@ async fn retained_entry_paths(
     fixture: &Fixture,
     existing: &lorebay_core::KnowledgeEntry,
 ) -> anyhow::Result<()> {
+    let changes = KnowledgeChanges::new(
+        None,
+        lorebay_core::DisplayNameChange::Keep,
+        Some("Suggested".into()),
+        None,
+        None,
+    )?;
     for content in [
         PersonRequestContent::Change {
             target: VersionedKnowledgeTarget::new(
                 KnowledgeTarget::new(None, Some(existing.id.clone()))?,
                 1,
             )?,
-            changes: KnowledgeChanges::new(
-                None,
-                lorebay_core::DisplayNameChange::Keep,
-                Some("Suggested".into()),
-                None,
-            )?,
+            changes,
             rationale: Some("Improve the guide".to_owned()),
         },
         PersonRequestContent::Delete {
@@ -1755,41 +1764,54 @@ async fn retained_entry_paths(
             rationale: Some("Improve the guide".to_owned()),
         },
     ] {
-        let requested = fixture
-            .state
-            .run_write(async |write| {
-                submit_person_request(
-                    write,
-                    &fixture.agent,
-                    PersonRequestSource::Space(SPACE),
-                    content,
-                )
-                .await
-            })
-            .await?;
-        fixture
-            .state
-            .run_write(async |write| {
-                reject_person_request(
-                    write,
-                    &fixture.person,
-                    SPACE,
-                    &requested.proposal_ids[0],
-                    rejection(submitted_hash(&requested, 0), "Keep the existing entry")?,
-                )
-                .await
-            })
-            .await?;
-        let refused = fixture
-            .state
-            .run_write(async |write| {
-                create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Guide")?).await
-            })
-            .await;
-        assert_eq!(refused.unwrap_err().code(), "knowledge.name_taken");
-        let refused = proposal(fixture, &fixture.agent, "Guide").await;
-        assert_eq!(refused.unwrap_err().code(), "knowledge.name_taken");
+        assert_retained_declined_path(fixture, content).await?;
     }
+    Ok(())
+}
+
+async fn assert_retained_declined_path(
+    fixture: &Fixture,
+    content: PersonRequestContent,
+) -> anyhow::Result<()> {
+    let requested = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Space(SPACE),
+                content,
+            )
+            .await
+        })
+        .await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            reject_person_request(
+                write,
+                &fixture.person,
+                SPACE,
+                &requested.proposal_ids[0],
+                rejection(submitted_hash(&requested, 0), "Keep the existing entry")?,
+            )
+            .await
+        })
+        .await?;
+    let refused = fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, SPACE, new_entry("Guide")?).await
+        })
+        .await;
+    assert_eq!(refused.unwrap_err().code(), "knowledge.name_taken");
+    assert_eq!(
+        proposal(fixture, &fixture.agent, "Guide")
+            .await
+            .unwrap_err()
+            .code(),
+        "knowledge.name_taken"
+    );
     Ok(())
 }
 
@@ -2182,6 +2204,7 @@ async fn proposal_contract(fixture: &Fixture) -> anyhow::Result<()> {
                     lorebay_core::DisplayNameChange::Keep,
                     Some("Current".into()),
                     None,
+                    None,
                 )?,
             )
             .await
@@ -2204,6 +2227,7 @@ async fn stale_agent_proposals(fixture: &Fixture, key: &str) -> anyhow::Result<(
                 lorebay_core::DisplayNameChange::Keep,
                 None,
                 Some("Old".into()),
+                None,
             )?,
             rationale: Some("Improve the guide".into()),
         },
@@ -2642,6 +2666,7 @@ async fn seed_owner_direct_knowledge(
                     DisplayNameChange::Keep,
                     Some("Edited summary".into()),
                     Some("Edited content".into()),
+                    None,
                 )?;
                 change_knowledge_entry(
                     write,
@@ -2741,6 +2766,7 @@ async fn submit_contributor_knowledge(
                 DisplayNameChange::Keep,
                 Some("Proposed summary".into()),
                 None,
+                None,
             )?;
             change_knowledge_entry(
                 write,
@@ -2825,6 +2851,7 @@ async fn submit_contributor_uuid_path_actions(
                 None,
                 DisplayNameChange::Keep,
                 Some("UUID path summary".into()),
+                None,
                 None,
             )?;
             change_knowledge_entry(write, bob, SPACE, reference_target()?, changes).await

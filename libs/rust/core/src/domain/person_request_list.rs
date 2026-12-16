@@ -203,6 +203,8 @@ pub struct KnowledgeProposal {
     pub new_summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new_content: Option<String>,
+    pub rule_change: bool,
+    pub new_rule: Option<bool>,
     pub base_version: Option<i64>,
     pub rationale: Option<String>,
     pub base_path: Option<String>,
@@ -855,19 +857,12 @@ impl RequestProjection<'_> {
         entry: &entry::Model,
         hash: &str,
     ) -> Result<KnowledgeProposal, PersonRequestError> {
-        let pending = child.status == "pending";
+        let rule_change = super::knowledge_rules::is_rule_change(entry, child);
         Ok(KnowledgeProposal {
             id: child.id.to_string(),
             action: proposal_action(&child.action)?,
             status: PersonRequestStatus::try_from(child.status.as_str())?,
-            target: PersonRequestEntry {
-                kind: "entry".to_owned(),
-                id: entry.id.to_string(),
-                key: Some(format_key(KeyKind::Knowledge, entry.number)),
-                path: entry.path.clone(),
-                title: super::knowledge::resolved_display_name(entry),
-                version: entry.latest_version,
-            },
+            target: proposal_target(entry),
             revision: child.revision,
             hash: hash.to_owned(),
             requested_by: person_name(self.names, child.requested_by)?,
@@ -884,12 +879,7 @@ impl RequestProjection<'_> {
                 .map(|id| person_name(self.names, id))
                 .transpose()?,
             revised_at: child.revised_at.map(wire_time),
-            outdated: pending.then_some(
-                child.action != "create"
-                    && (entry.latest_version != child.base_version
-                        || Some(&entry.path) != child.base_path.as_ref()
-                        || entry.display_name != child.base_display_name),
-            ),
+            outdated: (child.status == "pending").then_some(proposal_outdated(child, entry)),
             new_path: child.new_path.clone(),
             new_name: child.new_display_name.clone(),
             clear_name: child.clear_display_name,
@@ -897,6 +887,8 @@ impl RequestProjection<'_> {
             new_content: (self.mode == RequestProjectionMode::Full)
                 .then(|| child.new_content.clone())
                 .flatten(),
+            rule_change,
+            new_rule: child.new_rule,
             base_version: child.base_version,
             rationale: child.rationale.clone(),
             base_path: child.base_path.clone(),
@@ -911,30 +903,46 @@ impl RequestProjection<'_> {
             reject_reason: None,
             decline_reason: None,
             decline_duplicate_of: None,
-            decisions: self.decisions(child, hash),
+            decisions: self.decisions(child, entry, hash),
             created_at: wire_time(child.created_at),
         })
     }
 
-    fn decisions(&self, child: &proposal::Model, hash: &str) -> Vec<RequestDecision> {
+    fn decisions(
+        &self,
+        child: &proposal::Model,
+        entry: &entry::Model,
+        hash: &str,
+    ) -> Vec<RequestDecision> {
         let Some(caller) = self.caller else {
             return Vec::new();
         };
+        let rule_change = super::knowledge_rules::is_rule_change(entry, child);
         let role = self.roles.get(&child.space_id).copied().flatten();
         let can_decide = !caller.is_agent()
-            && matches!(
-                role,
-                Some(SpaceRole::Owner | SpaceRole::Admin | SpaceRole::Contributor)
-            );
+            && if rule_change {
+                matches!(role, Some(SpaceRole::Owner | SpaceRole::Admin))
+            } else {
+                matches!(
+                    role,
+                    Some(SpaceRole::Owner | SpaceRole::Admin | SpaceRole::Contributor)
+                )
+            };
         let can_approve = can_decide
             && (role != Some(SpaceRole::Contributor)
                 || child.requested_by.to_string() != caller.person_id);
         let mut decisions = Vec::new();
         if child.status == "pending" && can_approve {
-            decisions.push(proposal_decision("approve", "Approve", child, hash));
+            decisions.push(proposal_decision(
+                "approve",
+                "Approve",
+                child,
+                hash,
+                rule_change,
+            ));
         }
         if child.status == "pending" && can_decide {
-            decisions.push(proposal_decision("decline", "Decline", child, hash));
+            decisions.push(proposal_decision("decline", "Decline", child, hash, false));
         }
         decisions
     }
@@ -1262,11 +1270,30 @@ fn request_wire_verb(kind: &str) -> &'static str {
     }
 }
 
+fn proposal_target(entry: &entry::Model) -> PersonRequestEntry {
+    PersonRequestEntry {
+        kind: "entry".to_owned(),
+        id: entry.id.to_string(),
+        key: Some(format_key(KeyKind::Knowledge, entry.number)),
+        path: entry.path.clone(),
+        title: super::knowledge::resolved_display_name(entry),
+        version: entry.latest_version,
+    }
+}
+
+fn proposal_outdated(child: &proposal::Model, entry: &entry::Model) -> bool {
+    child.action != "create"
+        && (entry.latest_version != child.base_version
+            || Some(&entry.path) != child.base_path.as_ref()
+            || entry.display_name != child.base_display_name)
+}
+
 fn proposal_decision(
     operation: &str,
     label: &str,
     child: &proposal::Model,
     hash: &str,
+    requires_step_up: bool,
 ) -> RequestDecision {
     RequestDecision {
         operation: operation.into(),
@@ -1276,8 +1303,13 @@ fn proposal_decision(
             proposal: child.id.to_string(),
             hash: hash.into(),
         },
-        requires_step_up: false,
-        channel_limit: "ordinary".into(),
+        requires_step_up,
+        channel_limit: if requires_step_up {
+            "step_up_page"
+        } else {
+            "ordinary"
+        }
+        .into(),
     }
 }
 

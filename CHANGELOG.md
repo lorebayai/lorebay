@@ -553,6 +553,22 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking (Web API, OpenAPI):** A Contributor's
+  `POST .../knowledge/{entry}/rule` (and CLI `lorebay knowledge rule`) now
+  opens a Knowledge proposal (`201 Created` `SubmittedBatchResponse`) instead
+  of returning `403 access.role_not_allowed`. `POST .../knowledge/propose`
+  (`action: "change"`), `POST .../requests/{request}/revisions`, and MCP
+  `propose_knowledge` / `revise_request` accept an optional `rule` boolean and
+  enforce the combined Rules limit (`409 knowledge.rules_limit_reached`).
+  `KnowledgeProposalResponse` adds `rule_change` and `new_rule`, keeps `approve`
+  in `decisions` with `requires_step_up: true` and
+  `channel_limit: "step_up_page"` for leads on Rule changes, and binds the
+  entry's Rule mark in `hash`. Only a space's Owners and Admins may approve or
+  decline a Rule change proposal; while no step-up proof path is served,
+  eligible lead approvals answer `202 Accepted` (`outcome: "waiting"`, CLI exit
+  `5`, with `detail` and no `destination`) instead of
+  `409 knowledge.rule_approval_required`, retiring the
+  `knowledge.rule_approval_required` error code.
 - **Breaking (Web API, OpenAPI):** A Contributor's direct Knowledge writes
   (`POST .../knowledge`, `PATCH .../knowledge/{entry}`,
   `DELETE .../knowledge/{entry}`, `POST .../knowledge/{entry}/restore`,
@@ -1316,6 +1332,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking (Library):** `lorebay-core`: `rule_knowledge` returns
+  `KnowledgeWriteOutcome<KnowledgeRuleChange>`; `approve_person_request` returns
+  `ApprovePersonRequestOutcome` (`Done` or `Waiting(StepUpWait)`);
+  `KnowledgeChanges::new` takes `rule: Option<bool>`; `KnowledgeProposal` adds
+  `rule_change` and `new_rule`; retires `KnowledgeError::RuleApprovalRequired`;
+  `space_knowledge_proposal` adds the nullable `new_rule` column.
 - **Breaking (Library):** `lorebay-core`: `create_knowledge_entry`,
   `change_knowledge_entry`, `delete_knowledge_entry`,
   `roll_back_knowledge_entry`, and `move_knowledge_entry` now return

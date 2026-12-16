@@ -1,6 +1,6 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, boolean, json_binary_null, text, text_null,
+    big_integer, big_integer_null, boolean, boolean_null, json_binary_null, text, text_null,
     timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
@@ -257,6 +257,7 @@ fn knowledge_proposal() -> TableCreateStatement {
                 .is_null()
                 .or(length(SpaceKnowledgeProposal::NewContent).between(1, 50000)),
         ))
+        .col(boolean_null(SpaceKnowledgeProposal::NewRule))
         .col(uuid(SpaceKnowledgeProposal::RequestedBy))
         .col(uuid_null(SpaceKnowledgeProposal::RequesterAgentId))
         .col(text(SpaceKnowledgeProposal::Status))
@@ -358,7 +359,8 @@ fn knowledge_proposal_action() -> Condition {
                 .add(Expr::col(SpaceKnowledgeProposal::BasePath).is_null())
                 .add(Expr::col(SpaceKnowledgeProposal::NewPath).is_not_null())
                 .add(Expr::col(SpaceKnowledgeProposal::NewSummary).is_not_null())
-                .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_not_null()),
+                .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_not_null())
+                .add(Expr::col(SpaceKnowledgeProposal::NewRule).is_null()),
         )
         .add(
             Cond::all()
@@ -372,7 +374,8 @@ fn knowledge_proposal_action() -> Condition {
                         .add(Expr::col(SpaceKnowledgeProposal::NewDisplayName).is_not_null())
                         .add(Expr::col(SpaceKnowledgeProposal::ClearDisplayName).eq(true))
                         .add(Expr::col(SpaceKnowledgeProposal::NewSummary).is_not_null())
-                        .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_not_null()),
+                        .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_not_null())
+                        .add(Expr::col(SpaceKnowledgeProposal::NewRule).is_not_null()),
                 ),
         )
         .add(
@@ -383,7 +386,8 @@ fn knowledge_proposal_action() -> Condition {
                 .add(Expr::col(SpaceKnowledgeProposal::BasePath).is_not_null())
                 .add(Expr::col(SpaceKnowledgeProposal::NewPath).is_null())
                 .add(Expr::col(SpaceKnowledgeProposal::NewSummary).is_null())
-                .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_null()),
+                .add(Expr::col(SpaceKnowledgeProposal::NewContent).is_null())
+                .add(Expr::col(SpaceKnowledgeProposal::NewRule).is_null()),
         )
 }
 

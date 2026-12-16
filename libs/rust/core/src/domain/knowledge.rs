@@ -138,6 +138,9 @@ pub async fn change_knowledge_entry(
     if changes.path.is_some() {
         return Err(KnowledgeInputError::PathChange.into());
     }
+    if changes.rule.is_some() {
+        return Err(KnowledgeInputError::NotAccepted("rule").into());
+    }
     if role == SpaceRole::Contributor {
         return submit_in_space(
             write,
@@ -298,6 +301,7 @@ pub async fn roll_back_knowledge_entry(
         super::DisplayNameChange::Keep,
         source.summary,
         source.content,
+        None,
     )?;
     if role == SpaceRole::Contributor {
         return submit_in_space(
@@ -371,6 +375,7 @@ pub async fn move_knowledge_entry(
         super::DisplayNameChange::Keep,
         current.summary,
         current.content,
+        None,
     )?;
     apply_direct_change(
         write,
@@ -550,7 +555,7 @@ pub(super) async fn apply_changes(
 ) -> Result<entry::Model, KnowledgeError> {
     let content = changed_content(transaction, &entry, &mut changes).await?;
     if let Some((_, body)) = &content {
-        super::knowledge_rules::check_rules_limit(transaction, &entry, body).await?;
+        super::knowledge_rules::check_rules_limit(transaction, &entry, entry.rule, body).await?;
     }
     let mut model = entry.into_active_model();
     if let Some(path) = changes.path {
@@ -718,7 +723,7 @@ async fn delete_direct_entry(
     Ok(result)
 }
 
-fn locked_target(
+pub(super) fn locked_target(
     entry: &entry::Model,
     version: i64,
 ) -> Result<VersionedKnowledgeTarget, KnowledgeError> {
@@ -735,7 +740,8 @@ async fn propose_move(
     target: VersionedKnowledgeTarget,
     to: String,
 ) -> Result<KnowledgeWriteOutcome<KnowledgeEntry>, KnowledgeError> {
-    let changes = KnowledgeChanges::new(Some(to.clone()), DisplayNameChange::Keep, None, None)?;
+    let changes =
+        KnowledgeChanges::new(Some(to.clone()), DisplayNameChange::Keep, None, None, None)?;
     let submitted = submit_in_space(
         write,
         caller,
@@ -771,19 +777,7 @@ async fn apply_direct_change(
     Ok(result)
 }
 
-pub(super) async fn direct_space(
-    write: &Write<'_>,
-    caller: &Caller,
-    space: &str,
-) -> Result<String, KnowledgeError> {
-    let (id, role) = knowledge_write_space(write, caller, space).await?;
-    if !matches!(role, SpaceRole::Owner | SpaceRole::Admin) {
-        return Err(SpaceAccessError::PermissionRequired.into());
-    }
-    Ok(id)
-}
-
-async fn knowledge_write_space(
+pub(super) async fn knowledge_write_space(
     write: &Write<'_>,
     caller: &Caller,
     space: &str,
@@ -982,5 +976,6 @@ pub(super) fn clean_changes(
         changes.display_name,
         changes.summary,
         changes.content,
+        changes.rule,
     )
 }

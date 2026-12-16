@@ -6,7 +6,10 @@ use crate::helpers::{
     knowledge_key, list_page, login, mcp_path, namespace_path, namespace_space_path, request,
     request_body, request_key, task_key, with_millis,
 };
-use crate::knowledge::helpers::{CONTENT_LIMIT, padded_body, text_refusals};
+use crate::knowledge::helpers::{
+    CONTENT_LIMIT, body as knowledge_body, create as create_knowledge, knowledge_path, padded_body,
+    text_refusals,
+};
 use crate::person_requests::helpers::{self as person_requests, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE};
 
@@ -62,6 +65,7 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
         1
     );
     assert_mcp_proposal_contract(&server, &person, &agent, &task).await;
+    assert_mcp_rule_proposals(&server, &person, &agent, &task).await;
     ask_contract(&server, &person, &agent).await;
     server.stop().await;
 }
@@ -728,6 +732,123 @@ async fn assert_mcp_proposal_contract(
     )
     .await;
     assert_eq!(read["proposals"][0]["rationale"], "Improve the guide");
+}
+
+async fn assert_mcp_rule_proposals(server: &Server, person: &Value, agent: &Value, task: &Value) {
+    let target = person_requests::seed(server, person, "RuleTarget").await;
+    let opened = call(
+        server,
+        agent,
+        "propose_knowledge",
+        json!({
+            "task_id": task["task_id"],
+            "action": "change",
+            "target_entry_id": target["id"],
+            "version": 1,
+            "rule": true,
+            "rationale": "Promote to rule"
+        }),
+    )
+    .await;
+    let say = opened["say"].as_str().unwrap();
+    assert!(say.contains("step-up") && !say.contains("http") && !say.contains("/r/"));
+    let first_id = opened["proposal_ids"][0].clone();
+    let first_proposal = opened["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == first_id)
+        .unwrap();
+    assert_eq!(first_proposal["rule_change"], true);
+    assert_eq!(first_proposal["new_rule"], true);
+    let old_hash = first_proposal["hash"].as_str().unwrap();
+
+    let revised = call(
+        server,
+        agent,
+        "revise_request",
+        json!({
+            "request_id": opened["id"],
+            "proposal_id": first_id,
+            "rule": false
+        }),
+    )
+    .await;
+    let revised_proposal = revised["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == first_id)
+        .unwrap();
+    assert_eq!(revised_proposal["rule_change"], true);
+    assert_eq!(revised_proposal["new_rule"], false);
+    assert_ne!(revised_proposal["hash"], old_hash);
+
+    assert_mcp_rule_limit_and_refusals(
+        server,
+        person,
+        agent,
+        task,
+        (&opened, target["key"].as_str().unwrap()),
+    )
+    .await;
+}
+
+async fn assert_mcp_rule_limit_and_refusals(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    task: &Value,
+    (opened, target_key): (&Value, &str),
+) {
+    let rule_path = format!("{}/{}/rule", knowledge_path(), target_key);
+    knowledge_body(
+        request(
+            server,
+            person,
+            Method::POST,
+            &rule_path,
+            json!({"version":1,"rule":true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let big = create_knowledge(server, person, "BigEntry", "Big", &"x".repeat(9_995)).await;
+    let over = call_error(
+        server,
+        agent,
+        "propose_knowledge",
+        json!({
+            "task_id": task["task_id"],
+            "action": "change",
+            "target_entry_id": big["id"],
+            "version": 1,
+            "rule": true,
+            "rationale": "Exceed limit"
+        }),
+    )
+    .await;
+    assert_eq!(over["code"], "knowledge.rules_limit_reached");
+
+    for (tool, args) in [
+        (
+            "propose_knowledge",
+            json!({"task_id":task["task_id"],"action":"create","path":"RuleCreate","summary":"S","content":"C","rule":true,"rationale":"Bad"}),
+        ),
+        (
+            "propose_knowledge",
+            json!({"task_id":task["task_id"],"action":"delete","target_path":"RuleTarget","version":2,"rule":true,"rationale":"Bad"}),
+        ),
+        (
+            "revise_request",
+            json!({"request_id":opened["id"],"proposal_id":opened["proposals"][0]["id"],"rule":true}),
+        ),
+    ] {
+        let error = call_error(server, agent, tool, args).await;
+        assert_eq!(error["code"], "validation.failed");
+        assert_eq!(error["errors"][0]["field"], "rule");
+    }
 }
 
 async fn assert_mcp_rationale_and_name(server: &Server, agent: &Value, task: &Value) {

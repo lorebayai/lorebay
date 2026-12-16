@@ -30,6 +30,7 @@ pub(super) struct EntrySnapshot {
     display_name: Option<String>,
     summary: Option<String>,
     content: Option<String>,
+    rule: bool,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -62,6 +63,7 @@ impl EntrySnapshot {
             display_name: entry.display_name.clone(),
             summary: content.as_ref().and_then(|v| v.summary.clone()),
             content: content.and_then(|v| v.content),
+            rule: entry.rule,
         })
     }
 }
@@ -89,6 +91,7 @@ pub(super) async fn rebase_open_proposals(
             || (after.display_name != before.display_name
                 && (proposal.clear_display_name || proposal.new_display_name.is_some()))
             || (after.summary != before.summary && proposal.new_summary.is_some())
+            || (after.rule != before.rule && proposal.new_rule.is_some())
         {
             continue;
         }

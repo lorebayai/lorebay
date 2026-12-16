@@ -64,7 +64,7 @@ impl Arguments {
         let rationale = Some(self.string("rationale")?);
         match self.string("action")?.as_str() {
             "create" => {
-                self.refuse_fields(&["target_path", "target_entry_id", "version"])?;
+                self.refuse_fields(&["target_path", "target_entry_id", "version", "rule"])?;
                 Ok(PersonRequestContent::Create {
                     entry: NewKnowledgeEntry::new(
                         self.string("path")?,
@@ -82,11 +82,12 @@ impl Arguments {
                     self.display_name_change(),
                     self.optional_string("summary"),
                     self.optional_string("content"),
+                    self.optional_bool("rule")?,
                 )?,
                 rationale,
             }),
             "delete" => {
-                self.refuse_fields(&["path", "name", "summary", "content"])?;
+                self.refuse_fields(&["path", "name", "summary", "content", "rule"])?;
                 Ok(PersonRequestContent::Delete {
                     target: self.person_request_target()?,
                     rationale,

@@ -215,7 +215,14 @@ impl TryFrom<ChangeRequest> for KnowledgeChanges {
     type Error = ApiProblem;
 
     fn try_from(request: ChangeRequest) -> Result<Self, Self::Error> {
-        Self::new(None, request.name.into(), request.summary, request.content).map_err(Into::into)
+        Self::new(
+            None,
+            request.name.into(),
+            request.summary,
+            request.content,
+            None,
+        )
+        .map_err(Into::into)
     }
 }
 
@@ -1173,13 +1180,13 @@ pub(crate) enum KnowledgeCreateResponse {
     Proposal(SubmittedBatchResponse),
 }
 
-enum KnowledgeOutcome<R> {
+pub(super) enum KnowledgeOutcome<R> {
     Direct(R),
     Proposal(SubmittedBatchResponse),
 }
 
 impl<R: Serialize> KnowledgeOutcome<R> {
-    fn into_response_with(self, direct_status: StatusCode) -> Response {
+    pub(super) fn into_response_with(self, direct_status: StatusCode) -> Response {
         match self {
             Self::Direct(body) => (direct_status, Json(body)).into_response(),
             Self::Proposal(batch) => (StatusCode::CREATED, Json(batch)).into_response(),
@@ -1193,7 +1200,7 @@ fn direct_entry_result(
     Ok(WriteResult::done(KnowledgeEntryResponse::try_from(entry)?))
 }
 
-fn record_write_outcome<T, R>(
+pub(super) fn record_write_outcome<T, R>(
     outcome: KnowledgeWriteOutcome<T>,
     direct_status: u16,
     id: impl FnOnce(&T) -> &str,
@@ -1219,7 +1226,9 @@ fn record_write_outcome<T, R>(
     }
 }
 
-fn proposed_outcome(submitted: &SubmittedPersonRequest) -> Result<RecordedOutcome, ApiProblem> {
+pub(super) fn proposed_outcome(
+    submitted: &SubmittedPersonRequest,
+) -> Result<RecordedOutcome, ApiProblem> {
     let proposal_id = submitted
         .proposal_ids
         .first()
@@ -1233,6 +1242,16 @@ fn proposed_outcome(submitted: &SubmittedPersonRequest) -> Result<RecordedOutcom
     })
 }
 
+pub(super) async fn repeat_proposal(
+    library: &LibraryState,
+    caller: &Caller,
+    outcome: &RecordedOutcome,
+) -> Result<SubmittedBatchResponse, ApiProblem> {
+    let submitted =
+        read_submitted_person_requests(library, caller, &outcome.result_ids[1..]).await?;
+    SubmittedBatchResponse::from_submitted(submitted)
+}
+
 async fn replay_write_outcome<R>(
     library: &LibraryState,
     caller: &Caller,
@@ -1241,10 +1260,8 @@ async fn replay_write_outcome<R>(
 ) -> Result<KnowledgeOutcome<R>, ApiProblem> {
     // POST /knowledge returns 201 for both outcomes; [request_id, proposal_id] marks a proposal replay without a schema change.
     if outcome.result_ids.len() == 2 {
-        let submitted =
-            read_submitted_person_requests(library, caller, &outcome.result_ids[1..]).await?;
         Ok(KnowledgeOutcome::Proposal(
-            SubmittedBatchResponse::from_submitted(submitted)?,
+            repeat_proposal(library, caller, outcome).await?,
         ))
     } else {
         let entry =

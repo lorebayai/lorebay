@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
@@ -30,13 +31,27 @@ use super::{
     KnowledgeChanges, PersonRequest, PersonRequestError, PersonRequestRejection, SpaceAccessError,
 };
 
+#[derive(Clone, Debug)]
+pub enum ApprovePersonRequestOutcome {
+    Done(Box<PersonRequest>),
+    Waiting(StepUpWait),
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct StepUpWait {
+    pub waiting_on: String,
+    pub request_id: String,
+    pub detail: String,
+}
+
 pub async fn approve_person_request(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
     proposal_id: &str,
     hash: String,
-) -> Result<PersonRequest, PersonRequestError> {
+) -> Result<ApprovePersonRequestOutcome, PersonRequestError> {
     write
         .begin_operation(
             caller,
@@ -56,7 +71,12 @@ pub async fn approve_person_request(
     let parent_space_id = parent
         .space_id
         .ok_or_else(|| anyhow::anyhow!("Proposal request has no space"))?;
-    let entry = apply_bound_proposal(write, caller, (&parent, &model), entry, &hash).await?;
+    let entry = match apply_bound_proposal(write, caller, (&parent, &model), entry, &hash).await? {
+        BoundProposalApply::Applied(entry) => entry,
+        BoundProposalApply::Waiting(wait) => {
+            return Ok(ApprovePersonRequestOutcome::Waiting(wait));
+        }
+    };
     let mut refs = vec![object_refs("request", parent.id, Some(parent_space_id))];
     if model.action != "delete" || model.base_version != entry.latest_version {
         let mut knowledge_ref = object_refs("knowledge", entry.id, Some(entry.space_id));
@@ -64,7 +84,7 @@ pub async fn approve_person_request(
         refs.push(knowledge_ref);
     }
     let decision = save_decision(write.transaction(), caller, model, "approved", None).await?;
-    finish_decision(
+    let request = finish_decision(
         write,
         caller,
         parent,
@@ -76,7 +96,8 @@ pub async fn approve_person_request(
             None,
         ),
     )
-    .await
+    .await?;
+    Ok(ApprovePersonRequestOutcome::Done(Box::new(request)))
 }
 
 #[derive(Clone, Debug)]
@@ -267,6 +288,30 @@ pub(super) async fn lock_parent_child(
         .locked(parent.id, child)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
+    check_parent_child_state(write, caller, (&space, &parent, &child, &entry), operation).await?;
+    let role = space.role;
+    Ok((parent, child, space.into(), role, entry))
+}
+
+async fn check_parent_child_state(
+    write: &Write<'_>,
+    caller: &Caller,
+    (space, parent, child, entry): (
+        &super::space_access::AuthorizedSpace,
+        &person_request::Model,
+        &proposal::Model,
+        &entry::Model,
+    ),
+    operation: WriteOperation,
+) -> Result<(), PersonRequestError> {
+    if matches!(
+        operation,
+        WriteOperation::ApprovePersonRequest | WriteOperation::RejectPersonRequest
+    ) && super::knowledge_rules::is_rule_change(entry, child)
+        && space.role == SpaceRole::Contributor
+    {
+        return Err(SpaceAccessError::PermissionRequired.into());
+    }
     if operation == WriteOperation::ApprovePersonRequest
         && space.role == SpaceRole::Contributor
         && Some(child.requested_by) == stored_id(&caller.person_id)
@@ -283,14 +328,13 @@ pub(super) async fn lock_parent_child(
             child.decided_at
         };
         return Err(
-            super::person_request_withdraw::withdrawn_error(write, caller, &parent, at).await?,
+            super::person_request_withdraw::withdrawn_error(write, caller, parent, at).await?,
         );
     }
     if parent.status != "pending" || child.status != "pending" {
         return Err(PersonRequestError::Decided);
     }
-    let role = space.role;
-    Ok((parent, child, space.into(), role, entry))
+    Ok(())
 }
 
 async fn save_decision(
@@ -386,6 +430,7 @@ async fn apply_person_request(
         },
         person_request.new_summary.clone(),
         person_request.new_content.clone(),
+        None,
     )?;
     Ok(apply_changes(
         transaction,
@@ -499,14 +544,36 @@ async fn apply_delete(
     Ok(entry)
 }
 
+enum BoundProposalApply {
+    Applied(entry::Model),
+    Waiting(StepUpWait),
+}
+
+async fn waiting_person_name(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    parent: &person_request::Model,
+    caller: &Caller,
+) -> Result<String, PersonRequestError> {
+    let assigned = parent.waits_on.map(|id| id.to_string());
+    let ids = match &assigned {
+        Some(id) if id != &caller.person_id => vec![id.clone(), caller.person_id.clone()],
+        _ => vec![caller.person_id.clone()],
+    };
+    let mut names = super::people::people_names(transaction, tenant, &ids).await?;
+    assigned
+        .and_then(|id| names.remove(&id))
+        .or_else(|| names.remove(&caller.person_id))
+        .ok_or_else(|| anyhow::anyhow!("Waiting person name is missing").into())
+}
+
 async fn apply_bound_proposal(
     write: &mut Write<'_>,
     caller: &Caller,
     (parent, model): (&person_request::Model, &proposal::Model),
     entry: entry::Model,
     hash: &str,
-) -> Result<entry::Model, PersonRequestError> {
-    super::knowledge_rules::refuse_unproven_change(&entry)?;
+) -> Result<BoundProposalApply, PersonRequestError> {
     if model.action != "create"
         && (entry.latest_version != model.base_version
             || Some(&entry.path) != model.base_path.as_ref()
@@ -517,6 +584,16 @@ async fn apply_bound_proposal(
         });
     }
     check_hash(write, caller, parent, model, hash).await?;
+    if super::knowledge_rules::is_rule_change(&entry, model) {
+        let waiting_on =
+            waiting_person_name(write.transaction(), &caller.tenant_id, parent, caller).await?;
+        write.finish_without_record();
+        return Ok(BoundProposalApply::Waiting(StepUpWait {
+            waiting_on,
+            request_id: parent.id.to_string(),
+            detail: super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL.to_owned(),
+        }));
+    }
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let entry = apply_person_request(write.transaction(), caller, model, entry).await?;
     if model.action == "delete" {
@@ -539,7 +616,7 @@ async fn apply_bound_proposal(
         )
         .await?;
     }
-    Ok(entry)
+    Ok(BoundProposalApply::Applied(entry))
 }
 
 async fn resolve_duplicate_entry(

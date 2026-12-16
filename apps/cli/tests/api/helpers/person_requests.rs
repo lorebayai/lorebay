@@ -171,6 +171,7 @@ pub fn assert_person_request_fields(output: &Output, request: &Value, target: &s
         fields.extend(
             PROPOSAL_FIELDS
                 .into_iter()
+                .filter(|(_, field)| *field != "new_rule" || !child["new_rule"].is_null())
                 .map(|(label, field)| (label, field, child)),
         );
     }
@@ -706,11 +707,13 @@ const REQUEST_FIELDS: [(&str, &str); 9] = [
     ("Decisions", "decisions"),
 ];
 
-const PROPOSAL_FIELDS: [(&str, &str); 24] = [
+const PROPOSAL_FIELDS: [(&str, &str); 26] = [
     ("Proposal", "id"),
     ("Action", "action"),
     ("Status", "status"),
     ("Target", "target"),
+    ("Rule change", "rule_change"),
+    ("Proposed rule", "new_rule"),
     ("Proposed path", "new_path"),
     ("Proposed name", "new_name"),
     ("Clear name", "clear_name"),
@@ -765,11 +768,7 @@ fn expected_field(record: &Value, field: &str) -> String {
         ),
         ("decisions", Value::Array(decisions)) => decisions
             .iter()
-            .map(|decision| {
-                decision["label"]
-                    .as_str()
-                    .unwrap_or("<missing decision label>")
-            })
+            .map(expected_decision)
             .collect::<Vec<_>>()
             .join(", "),
         ("waits_on", Value::Null) => "Unassigned".into(),
@@ -791,6 +790,18 @@ fn expected_field(record: &Value, field: &str) -> String {
             }
         })
         .collect()
+}
+
+fn expected_decision(decision: &Value) -> String {
+    let label = decision["label"]
+        .as_str()
+        .unwrap_or("<missing decision label>");
+    if decision["requires_step_up"].as_bool() == Some(true) {
+        let limit = decision["channel_limit"].as_str().unwrap_or("step_up_page");
+        format!("{label} (requires step-up · {limit})")
+    } else {
+        label.to_owned()
+    }
 }
 
 async fn assert_older_entry_opened(server: &Server, space: &str, mut address: Url) {

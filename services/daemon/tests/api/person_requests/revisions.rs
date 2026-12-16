@@ -4,8 +4,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, assert_problem, authorize_for, call, call_error, knowledge_key, list_page, login,
-    millis, request, request_key, with_millis,
+    DEVICE_A, Server, assert_problem, authorize_for, call, call_error, create_password_session_ok,
+    knowledge_key, list_page, login, millis, request, request_key, with_millis,
 };
 use crate::tasks::helpers::{create as create_task, space_member};
 
@@ -211,39 +211,185 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
 }
 
 async fn refuse_marked_proposals(server: &Server, person: &Value) {
+    let web = create_password_session_ok(server, DEVICE_A).await;
+    let web_token = web["access_token"].as_str().unwrap();
+    let agent = authorize_for(server, person, "Reviewer").await;
     for action in ["change", "delete"] {
-        let version = entry(server, person, &knowledge_key(1)).await["version"].clone();
-        let mut input = json!({"action":action,"target_key":knowledge_key(1),"version":version});
-        if action == "change" {
-            input["content"] = json!("Forbidden");
-        }
-        let proposed = submit(server, person, input).await;
-        let path = format!("{}/{}", knowledge_path(), knowledge_key(1));
-        let marked = mark(server, person, &path, true).await;
-        let before = entry(server, person, &knowledge_key(1)).await;
-        let proposal_id = proposed["proposals"][0]["id"].as_str().unwrap();
-        let problem = assert_problem(
-            request(
-                server,
-                person,
-                Method::POST,
-                &format!("{}/proposals/{proposal_id}/approve", knowledge_path()),
-                json!({"hash":"unread"}),
-            )
-            .await,
-            StatusCode::CONFLICT,
-            "knowledge.rule_approval_required",
+        assert_marked_proposal_action(server, person, web_token, &agent, action).await;
+    }
+}
+
+async fn assert_marked_proposal_action(
+    server: &Server,
+    person: &Value,
+    web_token: &str,
+    agent: &Value,
+    action: &str,
+) {
+    let version = entry(server, person, &knowledge_key(1)).await["version"].clone();
+    let mut input = json!({"action":action,"target_key":knowledge_key(1),"version":version});
+    if action == "change" {
+        input["content"] = json!("Forbidden");
+    }
+    let proposed = submit(server, person, input).await;
+    let path = format!("{}/{}", knowledge_path(), knowledge_key(1));
+    let marked = mark(server, person, &path, true).await;
+    let before = entry(server, person, &knowledge_key(1)).await;
+    let proposal_id = proposed["proposals"][0]["id"].as_str().unwrap();
+    let request_key = proposed["key"].as_str().unwrap();
+    let approve_path = format!("{}/proposals/{proposal_id}/approve", knowledge_path());
+    if action == "delete" {
+        assert_approve_conflict(
+            server,
+            person,
+            &approve_path,
+            "knowledge.proposal_out_of_date",
         )
         .await;
-        assert_eq!(problem["title"], "Rule approval required");
-        assert_eq!(entry(server, person, &knowledge_key(1)).await, before);
-        assert_eq!(
-            read(server, person, proposed["key"].as_str().unwrap()).await["proposals"][0]["status"],
-            "pending"
-        );
-        assert_eq!(before["version"], marked["version"]);
-        mark(server, person, &path, false).await;
+        revise(server, person, request_key, json!({})).await;
     }
+    let updated_hash = assert_marked_proposal_read(server, person, request_key).await;
+    let stale =
+        assert_approve_conflict(server, person, &approve_path, "knowledge.proposal_changed").await;
+    assert_eq!(stale["proposal"]["hash"].as_str().unwrap(), updated_hash);
+
+    assert_waiting_rule_approval(
+        server,
+        person,
+        web_token,
+        agent,
+        (
+            &approve_path,
+            &updated_hash,
+            proposed["id"].as_str().unwrap(),
+        ),
+    )
+    .await;
+    assert_eq!(entry(server, person, &knowledge_key(1)).await, before);
+    assert_eq!(
+        read(server, person, request_key).await["proposals"][0]["status"],
+        "pending"
+    );
+    assert_eq!(before["version"], marked["version"]);
+    if action == "delete" {
+        decline_marked_proposal(server, person, proposal_id, &updated_hash).await;
+    }
+    mark(server, person, &path, false).await;
+}
+
+async fn decline_marked_proposal(server: &Server, person: &Value, proposal_id: &str, hash: &str) {
+    let declined = body(
+        request(
+            server,
+            person,
+            Method::POST,
+            &format!("{}/proposals/{proposal_id}/decline", knowledge_path()),
+            json!({"hash": hash}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(declined["proposals"][0]["status"], "rejected");
+}
+
+async fn assert_approve_conflict(
+    server: &Server,
+    person: &Value,
+    approve_path: &str,
+    code: &str,
+) -> Value {
+    assert_problem(
+        request(
+            server,
+            person,
+            Method::POST,
+            approve_path,
+            json!({"hash":"unread"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        code,
+    )
+    .await
+}
+
+async fn assert_marked_proposal_read(server: &Server, person: &Value, request_key: &str) -> String {
+    let current = read(server, person, request_key).await;
+    assert_eq!(current["proposals"][0]["rule_change"], true);
+    assert!(current["proposals"][0]["new_rule"].is_null());
+    assert_eq!(
+        current["proposals"][0]["decisions"][0]["requires_step_up"],
+        true
+    );
+    assert_eq!(
+        current["proposals"][0]["decisions"][0]["channel_limit"],
+        "step_up_page"
+    );
+    assert_eq!(
+        current["proposals"][0]["decisions"][1]["requires_step_up"],
+        false
+    );
+    assert_eq!(
+        current["proposals"][0]["decisions"][1]["channel_limit"],
+        "ordinary"
+    );
+    current["proposals"][0]["hash"].as_str().unwrap().to_owned()
+}
+
+async fn assert_waiting_rule_approval(
+    server: &Server,
+    person: &Value,
+    web_token: &str,
+    agent: &Value,
+    (approve_path, hash, request_id): (&str, &str, &str),
+) {
+    let key = uuid::Uuid::now_v7().to_string();
+    for attempt in 0..2 {
+        let response = idempotency::send(
+            server,
+            person,
+            (Method::POST, approve_path, &key),
+            json!({"hash": hash}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::ACCEPTED, "attempt {attempt}");
+        let waiting = response.json::<Value>().await.unwrap();
+        assert_eq!(waiting["outcome"], "waiting");
+        assert_eq!(waiting["waiting_on"], "alice");
+        assert_eq!(waiting["request_id"], request_id);
+        assert!(
+            waiting["detail"]
+                .as_str()
+                .is_some_and(|d| d.contains("step-up"))
+        );
+        assert!(waiting.get("destination").is_none());
+    }
+    let web_response = server
+        .internal(Method::POST, approve_path, "127.0.0.1")
+        .bearer_auth(web_token)
+        .json(&json!({"hash": hash}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(web_response.status(), StatusCode::ACCEPTED);
+    let web_waiting = web_response.json::<Value>().await.unwrap();
+    assert_eq!(web_waiting["outcome"], "waiting");
+    assert!(web_waiting.get("destination").is_none());
+
+    assert_problem(
+        request(
+            server,
+            agent,
+            Method::POST,
+            approve_path,
+            json!({"hash": hash}),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "caller.person_only",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -296,7 +442,7 @@ async fn assert_delete_proposal_hash_and_refresh(
     assert_eq!(
         deleted["proposals"][0]["hash"],
         lorebay_types::sha256_hex(
-            r#"{"action":"delete","base_version":1,"name":"Available","path":"Available"}"#
+            r#"{"action":"delete","base_version":1,"name":"Available","path":"Available","rule":false}"#
         )
     );
     change_entry(server, person, entry_key, json!({"summary":"Changed"})).await;
@@ -319,7 +465,7 @@ async fn assert_delete_proposal_hash_and_refresh(
     assert_eq!(
         refreshed["proposals"][0]["hash"],
         lorebay_types::sha256_hex(
-            r#"{"action":"delete","base_version":2,"name":"Available","path":"Available"}"#
+            r#"{"action":"delete","base_version":2,"name":"Available","path":"Available","rule":false}"#
         )
     );
     approve_revision(server, person, person_request, 2).await;

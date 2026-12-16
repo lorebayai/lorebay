@@ -333,6 +333,21 @@ impl Arguments {
         self.values.get(name).and_then(Value::as_i64)
     }
 
+    pub(crate) fn optional_bool(&self, name: &str) -> Result<Option<bool>, ToolError> {
+        self.values
+            .get(name)
+            .map(|value| {
+                value.as_bool().ok_or_else(|| {
+                    ToolError::validation_field(
+                        name,
+                        "invalid",
+                        &format!("`{name}` must be a boolean."),
+                    )
+                })
+            })
+            .transpose()
+    }
+
     pub(crate) fn optional_string(&self, name: &str) -> Option<String> {
         self.values
             .get(name)

@@ -83,7 +83,7 @@ async fn mark_rule(
     caller: &Caller,
     key: &str,
 ) -> Result<lorebay_core::KnowledgeRuleChange, KnowledgeError> {
-    state
+    let KnowledgeWriteOutcome::Direct(change) = state
         .run_write(async |write| {
             lorebay_core::rule_knowledge(
                 write,
@@ -94,7 +94,11 @@ async fn mark_rule(
             )
             .await
         })
-        .await
+        .await?
+    else {
+        return Err(anyhow::anyhow!("expected direct rule change").into());
+    };
+    Ok(change)
 }
 
 #[tokio::test]
@@ -302,6 +306,7 @@ async fn change(
         lorebay_core::DisplayNameChange::Keep,
         summary.map(str::to_owned),
         content.map(str::to_owned),
+        None,
     )?;
     let KnowledgeWriteOutcome::Direct(written) = state
         .run_write(async |write| {

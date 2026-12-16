@@ -17,7 +17,7 @@ pub(super) fn proposal_hash(
     let name = proposal.base_display_name.as_deref();
     let value = if proposal.action == "delete" {
         json!({"action":"delete", "base_version":proposal.base_version,
-            "name":display_name_or_derived(path, name), "path":path})
+            "name":display_name_or_derived(path, name), "path":path, "rule":entry.rule})
     } else {
         let path = proposal.new_path.as_deref().unwrap_or(path);
         let name = if proposal.clear_display_name {
@@ -35,7 +35,7 @@ pub(super) fn proposal_hash(
             .as_deref()
             .or_else(|| base.and_then(|v| v.content.as_deref()))
             .ok_or_else(|| anyhow::anyhow!("Proposal has no content"))?;
-        json!({"body":body,"name":display_name_or_derived(path, name),"path":path,"summary":summary})
+        json!({"body":body,"name":display_name_or_derived(path, name),"path":path,"rule":proposal.new_rule.unwrap_or(entry.rule),"summary":summary})
     };
     Ok(sha256_hex(
         &canonical_json(&value).map_err(anyhow::Error::from)?,
