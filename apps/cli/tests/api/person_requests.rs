@@ -961,7 +961,7 @@ async fn request_decide_reports_closed_approval_sentence() {
         &server,
         &task,
         &agent,
-        json!({"result":"First","result_version":null}),
+        json!({"result":{"headline":"First"}}),
     )
     .await;
     let stale = ask_approval_request(&server, &space, &agent, Some(&task)).await;
@@ -969,7 +969,7 @@ async fn request_decide_reports_closed_approval_sentence() {
         &server,
         &task,
         &agent,
-        json!({"result":"Second","result_version":1}),
+        json!({"result":{"headline":"Second"}}),
     )
     .await;
     for (request, action, code) in [

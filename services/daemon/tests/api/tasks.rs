@@ -974,13 +974,21 @@ async fn assert_keyed_task_writes(
     assert!(read["holder"].is_null());
     assert_eq!(read["planner_agent_name"], "Research agent");
     let body = json!({"title":"Keyed planned", "parent":parent["task_id"]});
-    call_tool(
-        server,
-        agent,
-        "update_task",
-        json!({"task_id":parent["task_id"],"state":"done"}),
-    )
-    .await;
+    assert_eq!(
+        request(
+            server,
+            agent,
+            Method::POST,
+            &format!(
+                "{collection}/{}/finish",
+                parent["task_id"].as_str().unwrap()
+            ),
+            json!({"state":"done","result":{"headline":"Parent done"}}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
     let fresh = uuid::Uuid::now_v7().to_string();
     let refusal = idempotency::send(
         server,
@@ -1029,17 +1037,37 @@ async fn assert_keyed_task_writes(
         StatusCode::CREATED,
     )
     .await;
-    idempotency::replay(
+    let (finished, _) = idempotency::replay(
         server,
         agent,
         (Method::POST, &format!("{path}/finish")),
         (
-            json!({"state":"done", "result":"password=secret12"}),
-            Some(json!({"state":"done", "result":"Different"})),
+            json!({"state":"done", "result":{"headline":"password=secret12","body":"Done body"}}),
+            Some(json!({"state":"done", "result":{"headline":"Different"}})),
         ),
         StatusCode::OK,
     )
     .await;
+    assert_eq!(
+        finished["removed"],
+        json!([format!(
+            "1 secret removed from {}'s result; rotate it.",
+            task["key"].as_str().unwrap()
+        )])
+    );
+    assert_eq!(
+        finished["result"],
+        json!({"headline":"password=[secret removed by Lorebay]","body":"Done body"})
+    );
+    let with_results = list_page(server, agent, &path, &[("include_results", "true")]).await;
+    assert_eq!(
+        with_results["results"]["items"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        with_results["results"]["items"][0]["result"],
+        finished["result"]
+    );
     let (started, _) = idempotency::replay(
         server,
         agent,
@@ -1051,7 +1079,7 @@ async fn assert_keyed_task_writes(
         StatusCode::CREATED,
     )
     .await;
-    idempotency::replay(
+    let (canceled, _) = idempotency::replay(
         server,
         agent,
         (
@@ -1062,12 +1090,41 @@ async fn assert_keyed_task_writes(
             ),
         ),
         (
-            json!({"reason":"Cancelled"}),
-            Some(json!({"reason":"Different"})),
+            json!({
+                "reason": {
+                    "code": "duplicate",
+                    "words": "Covered earlier",
+                    "of": task["key"]
+                },
+                "side_effects": "Left branch open"
+            }),
+            Some(json!({
+                "reason": {
+                    "code": "duplicate",
+                    "words": "Different",
+                    "of": task["key"]
+                },
+                "side_effects": "Left branch open"
+            })),
         ),
         StatusCode::OK,
     )
     .await;
+    assert_eq!(canceled["cancel_reason"]["words"], "Covered earlier");
+    assert_eq!(
+        canceled["cancel_reason"]["of"],
+        json!({"task_id": task["task_id"], "key": task["key"]})
+    );
+    assert_eq!(canceled["side_effects"], "Left branch open");
+    let read_canceled = list_page(
+        server,
+        person,
+        &format!("{collection}/{}", started["key"].as_str().unwrap()),
+        &[],
+    )
+    .await;
+    assert_eq!(read_canceled["cancel_reason"], canceled["cancel_reason"]);
+    assert_eq!(read_canceled["side_effects"], "Left branch open");
     let free = uuid::Uuid::now_v7().to_string();
     assert_problem(
         idempotency::send(

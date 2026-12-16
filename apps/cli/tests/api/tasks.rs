@@ -9,7 +9,7 @@ use crate::helpers::{
     assert_success, assert_task_error, assert_task_opened, assert_unknown_links, assert_usage,
     assert_waiting_task_listed, body, create, create_task, human_files, human_time, list_items,
     output_args, read_task, space_path, task_context, task_id_from_show, task_key, task_pages,
-    task_waiting_for_review, task_with_agent_files, team, terminal_answer, update_task,
+    task_waiting_for_review, task_with_agent_files, team, terminal_answer,
 };
 
 #[tokio::test]
@@ -98,8 +98,7 @@ async fn assert_task_list_summary(
 async fn task_show_prints_result_task_id_and_agent_files() {
     let (server, space, agent) = task_context().await;
     let title = "# Work\nState: canceled\n- source\ttext\u{1b}[0m\r\u{7}\u{200e}";
-    let result =
-        "# Findings\nTask ID: another-task\n\n- **Done**\tcode\u{1b}[0m\r\u{7}\u{202e}\u{200f}\n";
+    let result = "# Findings\u{202e}\u{200f}\nTask ID: another-task\n\n- **Done**\tcode\u{1b}[0m\r\u{7}\u{202e}\u{200f}\n";
     let expected = task_waiting_for_review(&server, &space, &agent, title, result).await;
     let shown = server
         .run(&["task", "show", &task_key(1), "--space", &space, "--json"])
@@ -150,8 +149,81 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
-            "Key: T-1\nTask ID: {id}\nParent: \nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nWaiting on: R-1 ({})\nPerson: {}\nAgent name: Task agent\nHolder: Task agent\nClaim: \nFlags: \nState changed by: {}\nState changed agent: Task agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nResult: # Findings\n  Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nResult version: 1\nFiles: {agent_files}\n",
+            "Key: T-1\nTask ID: {id}\nParent: \nTitle: # Work\n  State: canceled\n  - source\ttext\\u{{1b}}[0m\\r\\u{{7}}\\u{{200e}}\nState: waiting\nWaiting on: R-1 ({})\nPerson: {}\nAgent name: Task agent\nHolder: Task agent\nClaim: \nFlags: \nState changed by: {}\nState changed agent: Task agent\nState changed at: {changed_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: \nLast activity at: {last_activity}\nResult headline: # Findings\\u{{200f}}\nResult body: Task ID: another-task\n  \n  - **Done**\tcode\\u{{1b}}[0m\\r\\u{{7}}\\u{{200f}}\n  \nResult version: 0\nFiles: {agent_files}\n",
             server.username, server.username, server.username
+        )
+    );
+    assert_failed_task_show(&server, &space, &agent).await;
+    assert_canceled_task_show(&server, &space, &agent).await;
+}
+
+async fn assert_failed_task_show(server: &Server, space: &str, agent: &Value) {
+    let failed = create_task(server, space, agent, "Failed work").await;
+    let id = failed["task_id"].as_str().unwrap_or_default();
+    let ended = server
+        .json(
+            Method::POST,
+            &format!("{}/tasks/{id}/finish", space_path(space)),
+            json!({
+                "state": "failed",
+                "reason": "Build broke\u{202e}",
+                "tried": "Ran checks\nChecked logs",
+                "needs": "Schema key",
+                "next": "Retry upload"
+            }),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(ended["state"], "failed");
+    let human = server
+        .run(&["task", "show", &task_key(2), "--space", space])
+        .await;
+    assert_success(&human);
+    assert!(human.stderr.is_empty());
+    let started = human_time(&ended["started_at"]);
+    let finished_at = human_time(&ended["ended_at"]);
+    let last_activity = human_time(&ended["last_activity_at"]);
+    assert_eq!(
+        String::from_utf8_lossy(&human.stdout),
+        format!(
+            "Key: T-2\nTask ID: {id}\nParent: \nTitle: Failed work\nState: failed\nPerson: {}\nAgent name: Task agent\nHolder: \nClaim: \nFlags: \nReason: Build broke (agent)\nTried: Ran checks\n  Checked logs\nNeeds: Schema key\nNext: Retry upload\nState changed by: {}\nState changed agent: Task agent\nState changed at: {finished_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: {finished_at}\nLast activity at: {last_activity}\nResult headline: \nResult body: \nResult version: 0\nFiles: \n",
+            server.username, server.username
+        )
+    );
+}
+
+async fn assert_canceled_task_show(server: &Server, space: &str, agent: &Value) {
+    let canceled = create_task(server, space, agent, "Canceled work").await;
+    let id = canceled["task_id"].as_str().unwrap_or_default();
+    let ended = server
+        .json(
+            Method::POST,
+            &format!("{}/tasks/{id}/cancel", space_path(space)),
+            json!({
+                "reason": {
+                    "code": "duplicate",
+                    "words": "Covered earlier",
+                    "of": task_key(1)
+                },
+                "side_effects": "Line 1\nLine 2"
+            }),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(ended["state"], "canceled");
+    let human = server
+        .run(&["task", "show", &task_key(3), "--space", space])
+        .await;
+    assert_success(&human);
+    assert!(human.stderr.is_empty());
+    let started = human_time(&ended["started_at"]);
+    let canceled_at = human_time(&ended["ended_at"]);
+    let last_activity = human_time(&ended["last_activity_at"]);
+    assert_eq!(
+        String::from_utf8_lossy(&human.stdout),
+        format!(
+            "Key: T-3\nTask ID: {id}\nParent: \nTitle: Canceled work\nState: canceled\nPerson: {}\nAgent name: Task agent\nHolder: \nClaim: \nFlags: \nReason: duplicate of T-1\nCancel words: Covered earlier\nDuplicate of: T-1\nSide effects: Line 1\n  Line 2\nState changed by: {}\nState changed agent: Task agent\nState changed at: {canceled_at}\nPlanner: \nPlanner agent: \nCreated at: {started}\nStarted at: {started}\nEnded at: {canceled_at}\nLast activity at: {last_activity}\nResult headline: \nResult body: \nResult version: 0\nFiles: \n",
+            server.username, server.username
         )
     );
 }
@@ -501,7 +573,7 @@ async fn task_reads_planned_child_and_cancel_requires_reason() {
         )
         .await;
     assert_eq!(planned["outcome"], "done");
-    update_task(&server, &parent, &agent, json!({"state":"done"})).await;
+    finish_task_done(&server, &space, &parent, &agent).await;
     let id = planned["task_id"].as_str().unwrap().to_owned();
     let shown = read_task(&server, &space, &task_key(2)).await;
     assert_eq!(shown["state"], "planned");
@@ -545,6 +617,19 @@ async fn task_reads_planned_child_and_cancel_requires_reason() {
     assert_eq!(body(&canceled)["state"], "canceled");
     assert_eq!(body(&canceled)["state_reason"], "No longer needed");
     assert_removed_task_names(&server, &space, &id).await;
+}
+
+async fn finish_task_done(server: &Server, space: &str, task: &Value, agent: &Value) {
+    let id = task["task_id"].as_str().unwrap_or_default();
+    let finished = server
+        .json(
+            Method::POST,
+            &format!("{}/tasks/{id}/finish", space_path(space)),
+            json!({"state":"done","result":{"headline":"Parent done"}}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(finished["outcome"], "done");
 }
 
 async fn assert_removed_task_names(server: &Server, space: &str, id: &str) {

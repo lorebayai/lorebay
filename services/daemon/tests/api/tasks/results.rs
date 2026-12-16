@@ -8,89 +8,103 @@ use crate::helpers::{
     task_key, with_millis,
 };
 
-use super::helpers::{
-    SPACE, assert_task_space, create, mcp_task, read, setup, space_member, tasks_path,
-};
+use super::helpers::{SPACE, assert_task_space, create, read, setup, space_member, tasks_path};
 
 #[tokio::test]
-async fn update_task_keeps_result_versions_and_refuses_stale_replacements() {
+async fn change_task_keeps_draft_results_until_finish() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Versioned work").await;
     let path = format!("{}/{}", tasks_path(), task_key(1));
-    assert_unwritten(&server, &person, &path).await;
-    let first = call(
-        &server,
-        &agent,
-        "update_task",
-        json!({
-            "task_id":task["task_id"], "result":"First result"
-        }),
-    )
-    .await;
-    assert_eq!(first["result_version"], 1);
-    let peer = agent.clone();
-    let second = replace(
-        &server,
-        &peer,
-        &task,
-        json!({"result":"Second result", "result_version":1}),
-    )
-    .await;
-    assert_eq!(second["result_version"], 2);
-    refuse_stale(&server, &peer, &task, &second).await;
-    refuse_version_without_result(&server, &peer, &task, &second).await;
-    let third = call(&server, &peer, "update_task", json!({
-        "task_id":task["task_id"], "result":"", "result_version":second["result_version"], "state":"done"
-    })).await;
-    assert_eq!(third["result_version"], 3);
-    assert_eq!(third["result"], "");
-    let history = list_page(&server, &person, &path, &[("include_results", "true")]).await;
-    assert_task_space(&server, &person, &history).await;
-    assert_eq!(history["task_id"], task["task_id"]);
-    assert_result_history(&history, &first, &second, &third);
-    check_pages(&server, &peer, &history["results"]).await;
-    let fourth = with_millis(
-        replace(
-            &server,
-            &peer,
-            &task,
-            json!({"result":"", "result_version":3}),
-        )
-        .await,
+    let finish_path = format!(
+        "{}/{}/finish",
+        tasks_path(),
+        task["task_id"].as_str().unwrap()
     );
-    assert_eq!(fourth["result_version"], 4);
-    assert_eq!(fourth["state_changed_at"], third["state_changed_at"]);
-    assert_eq!(fourth["ended_at"], third["ended_at"]);
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn update_task_serializes_result_writes_at_same_version() {
-    let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Concurrent work").await;
+    assert_unwritten(&server, &person, &path).await;
     let first = replace(
         &server,
         &agent,
         &task,
-        json!({"result":"First", "result_version":null}),
+        json!({"result":{"headline":"First headline","body":"First body"}}),
     )
     .await;
-    assert_eq!(first["result_version"], 1);
-    let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
+    assert_eq!(first["result_version"], 0);
+    let second = replace(
+        &server,
+        &agent,
+        &task,
+        json!({"result":{"body":"Body only"}}),
+    )
+    .await;
+    assert_eq!(
+        second["result"],
+        json!({"headline":null,"body":"Body only"})
+    );
+    assert_eq!(second["result_version"], 0);
+    let third = replace(
+        &server,
+        &agent,
+        &task,
+        json!({"result":{"headline":"Third headline","body":"Third body"}}),
+    )
+    .await;
+    assert_eq!(third["result_version"], 0);
+    assert_eq!(
+        list_page(&server, &person, &path, &[("include_results", "true")]).await["results"]["items"],
+        json!([])
+    );
+    for (method, target, body) in [
+        (
+            Method::PATCH,
+            format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
+            json!({"result":{"headline":"Rejected"},"result_version":1}),
+        ),
+        (
+            Method::POST,
+            finish_path.clone(),
+            json!({"state":"done","result_version":1}),
+        ),
+    ] {
+        assert_problem(
+            request(&server, &agent, method, &target, body).await,
+            StatusCode::BAD_REQUEST,
+            "validation.malformed",
+        )
+        .await;
+    }
+    let finished = finish_done(&server, &agent, &task, json!({"state":"done"})).await;
+    assert_eq!(finished["result_version"], 1);
+    assert_eq!(finished["result"], third["result"]);
+    let history = list_page(&server, &person, &path, &[("include_results", "true")]).await;
+    assert_task_space(&server, &person, &history).await;
+    assert_eq!(history["task_id"], task["task_id"]);
+    assert_result_history(&history, &finished);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn finish_task_serializes_concurrent_finishes() {
+    let (server, person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Concurrent work").await;
+    let finish_path = format!(
+        "{}/{}/finish",
+        tasks_path(),
+        task["task_id"].as_str().unwrap()
+    );
     let (left, right) = tokio::join!(
         request(
             &server,
             &agent,
-            Method::PATCH,
-            &path,
-            json!({"result":"Left", "result_version":1})
+            Method::POST,
+            &finish_path,
+            json!({"state":"done","result":{"headline":"Left"}})
         ),
         request(
             &server,
             &agent,
-            Method::PATCH,
-            &path,
-            json!({"result":"Right", "result_version":1})
+            Method::POST,
+            &finish_path,
+            json!({"state":"done","result":{"headline":"Right"}})
         )
     );
     let (success, conflict) = if left.status() == StatusCode::OK {
@@ -100,8 +114,8 @@ async fn update_task_serializes_result_writes_at_same_version() {
     };
     assert_eq!(success.status(), StatusCode::OK);
     let winner = done_result(success.json::<Value>().await.unwrap());
-    assert_eq!(winner["result_version"], 2);
-    assert_problem(conflict, StatusCode::CONFLICT, "task.result_changed").await;
+    assert_eq!(winner["result_version"], 1);
+    assert_problem(conflict, StatusCode::CONFLICT, "task.state_invalid").await;
     assert_eq!(read(&server, &person, &task_key(1)).await, winner);
     let history = list_page(
         &server,
@@ -111,7 +125,8 @@ async fn update_task_serializes_result_writes_at_same_version() {
     )
     .await["results"]
         .clone();
-    assert_eq!(history["items"].as_array().unwrap().len(), 2);
+    assert_eq!(history["items"].as_array().unwrap().len(), 1);
+    assert_eq!(history["items"][0]["version"], 1);
     assert_eq!(history["items"][0]["result"], winner["result"]);
     server.stop().await;
 }
@@ -120,7 +135,13 @@ async fn update_task_serializes_result_writes_at_same_version() {
 async fn read_task_results_checks_membership_and_history_queries() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Shared results").await;
-    replace(&server, &agent, &task, json!({"result":"Shared"})).await;
+    finish_done(
+        &server,
+        &agent,
+        &task,
+        json!({"state":"done","result":{"headline":"Shared","body":"Shared body"}}),
+    )
+    .await;
     let bob = login(&server, "bob").await;
     let viewer = authorize_for(&server, &bob, "Reader").await;
     let path = format!("{}/{}", tasks_path(), task_key(1));
@@ -135,7 +156,10 @@ async fn read_task_results_checks_membership_and_history_queries() {
     join_agent_in_space(&server, &bob, &viewer, server.space_id(), "Reader").await;
     for caller in [&bob, &viewer] {
         let history = list_page(&server, caller, &path, &[("include_results", "true")]).await;
-        assert_eq!(history["results"]["items"][0]["result"], "Shared");
+        assert_eq!(
+            history["results"]["items"][0]["result"],
+            json!({"headline":"Shared","body":"Shared body"})
+        );
     }
     let task = call(
         &server,
@@ -163,15 +187,34 @@ async fn read_task_results_checks_membership_and_history_queries() {
     server.stop().await;
 }
 
-fn assert_result_history(history: &Value, first: &Value, second: &Value, third: &Value) {
+fn assert_result_history(history: &Value, finished: &Value) {
     assert_eq!(
         with_millis(history["results"]["items"].clone()),
         json!([
-            {"version":3,"result":"","person":"alice","agent_name":"Research agent","agent_id":third["agent_id"],"created_at":third["last_activity_at"]},
-            {"version":2,"result":"Second result","person":"alice","agent_name":"Research agent","agent_id":second["agent_id"],"created_at":millis(&second["last_activity_at"])},
-            {"version":1,"result":"First result","person":"alice","agent_name":"Research agent","agent_id":first["agent_id"],"created_at":first["last_activity_at"]}
+            {"version":1,"result":finished["result"],"person":"alice","agent_name":"Research agent","agent_id":finished["agent_id"],"created_at":millis(&finished["ended_at"])}
         ])
     );
+    assert_eq!(history["results"]["next_cursor"], Value::Null);
+}
+
+async fn finish_done(server: &Server, agent: &Value, task: &Value, body: Value) -> Value {
+    let response = request(
+        server,
+        agent,
+        Method::POST,
+        &format!(
+            "{}/{}/finish",
+            tasks_path(),
+            task["task_id"].as_str().unwrap()
+        ),
+        body,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let finished = done_result(response.json::<Value>().await.unwrap());
+    assert_task_space(server, agent, &finished).await;
+    assert_eq!(finished["task_id"], task["task_id"]);
+    finished
 }
 
 async fn replace(server: &Server, agent: &Value, task: &Value, changes: Value) -> Value {
@@ -190,114 +233,14 @@ async fn replace(server: &Server, agent: &Value, task: &Value, changes: Value) -
     changed
 }
 
-async fn refuse_stale(server: &Server, agent: &Value, task: &Value, expected: &Value) {
-    for version in [json!(1), Value::Null] {
-        let changes = json!({"result":"Lost update", "result_version":version, "state":"done", "title":"Lost title"});
-        let mut finish = changes.clone();
-        finish.as_object_mut().unwrap().remove("title");
-        let response = request(
-            server,
-            agent,
-            Method::POST,
-            &format!(
-                "{}/{}/finish",
-                tasks_path(),
-                task["task_id"].as_str().unwrap()
-            ),
-            finish,
-        )
-        .await;
-        assert_problem(response, StatusCode::CONFLICT, "task.result_changed").await;
-        let mut arguments = changes;
-        arguments["task_id"] = task["task_id"].clone();
-        assert_eq!(
-            call_error(server, agent, "update_task", arguments).await["code"],
-            "task.result_changed"
-        );
-    }
-    assert_eq!(
-        call_error(
-            server,
-            agent,
-            "update_task",
-            json!({
-                "task_id":task["task_id"], "result":"Omitted version"
-            })
-        )
-        .await["code"],
-        "task.result_changed"
-    );
-    assert_eq!(&read(server, agent, &task_key(1)).await, expected);
-}
-
-async fn check_pages(server: &Server, agent: &Value, history: &Value) {
-    let task_id = read(server, agent, &task_key(1)).await["task_id"].clone();
-    let first = call(
-        server,
-        agent,
-        "get_task",
-        json!({
-            "task_id":task_id, "include_results":true, "limit":2
-        }),
-    )
-    .await;
-    let web = mcp_task(
-        list_page(
-            server,
-            agent,
-            &format!("{}/{}", tasks_path(), task_key(1)),
-            &[("include_results", "true"), ("limit", "2")],
-        )
-        .await,
-    );
-    assert_eq!(first, web);
-    assert_eq!(
-        first["results"]["items"],
-        with_millis(json!(history["items"].as_array().unwrap()[..2]))
-    );
-    let cursor = first["results"]["next_cursor"].as_str().unwrap();
-    let last = call(
-        server,
-        agent,
-        "get_task",
-        json!({
-            "task_id":task_id, "include_results":true, "limit":2, "cursor":cursor
-        }),
-    )
-    .await;
-    let web = list_page(
-        server,
-        agent,
-        &format!("{}/{}", tasks_path(), task_key(1)),
-        &[
-            ("include_results", "true"),
-            ("limit", "2"),
-            ("cursor", cursor),
-        ],
-    )
-    .await["results"]
-        .clone();
-    let page = &last["results"];
-    assert_eq!(
-        (&page["items"], &page["next_cursor"]),
-        (&with_millis(web["items"].clone()), &web["next_cursor"])
-    );
-    assert_eq!(
-        last["results"]["items"],
-        with_millis(json!([history["items"][2]]))
-    );
-    assert_eq!(last["results"]["next_cursor"], Value::Null);
-}
-
 async fn assert_unwritten(server: &Server, person: &Value, path: &str) {
     assert_eq!(
         list_page(server, person, path, &[("include_results", "true")]).await["results"]["items"],
         json!([])
     );
-    assert_eq!(
-        read(server, person, &task_key(1)).await["result_version"],
-        0
-    );
+    let current = read(server, person, &task_key(1)).await;
+    assert_eq!(current["result"], Value::Null);
+    assert_eq!(current["result_version"], 0);
 }
 
 async fn check_history_queries(server: &Server, agent: &Value) {
@@ -333,36 +276,4 @@ async fn check_history_queries(server: &Server, agent: &Value) {
             "validation.failed"
         );
     }
-}
-
-async fn refuse_version_without_result(
-    server: &Server,
-    agent: &Value,
-    task: &Value,
-    expected: &Value,
-) {
-    assert_problem(
-        request(
-            server,
-            agent,
-            Method::PATCH,
-            &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
-            json!({"title":"Must not apply", "result_version":2}),
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    assert_eq!(
-        call_error(
-            server,
-            agent,
-            "update_task",
-            json!({"task_id":task["task_id"],"title":"Must not apply","result_version":2})
-        )
-        .await["code"],
-        "validation.failed"
-    );
-    assert_eq!(&read(server, agent, &task_key(1)).await, expected);
 }

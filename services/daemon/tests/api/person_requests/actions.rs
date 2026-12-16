@@ -694,7 +694,7 @@ async fn task_result_changes_stale_requests_through_http_reads() {
         &server,
         &agent,
         "update_task",
-        json!({"task_id":task["task_id"],"result":"First result"}),
+        json!({"task_id":task["task_id"],"result":{"headline":"First result"}}),
     )
     .await;
     let id = asked["id"].as_str().unwrap();
@@ -706,7 +706,7 @@ async fn task_result_changes_stale_requests_through_http_reads() {
         &server,
         &agent,
         "update_task",
-        json!({"task_id":task["task_id"],"result":"Newer result", "result_version":1}),
+        json!({"task_id":task["task_id"],"result":{"headline":"Newer result"}}),
     )
     .await;
     let read = list_page(&server, &alice, &format!("{}/{id}", requests_path()), &[]).await;

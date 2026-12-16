@@ -179,13 +179,14 @@ pub async fn task_with_agent_files(
     title: &str,
     result: &str,
 ) -> Value {
+    let (headline, body) = result.split_once('\n').unwrap_or((result, ""));
     let task = create_task(server, space, agent, title).await;
     let id = task["task_id"].as_str().unwrap();
     server
         .json(
             Method::PATCH,
             &format!("{}/tasks/{id}", space_path(space)),
-            json!({"result": result}),
+            json!({"result": {"headline": headline, "body": body}}),
             agent["access_token"].as_str(),
         )
         .await;
@@ -194,7 +195,13 @@ pub async fn task_with_agent_files(
     register_task_agent_file(server, space, &task, agent, "pending.txt").await;
     let read = read_task(server, space, task["key"].as_str().unwrap()).await;
     assert_eq!(read["files"], json!([first, second]));
-    assert_eq!(read["result"], result.replace('\u{202e}', ""));
+    assert_eq!(
+        read["result"],
+        json!({
+            "headline": headline.replace('\u{202e}', ""),
+            "body": body.replace('\u{202e}', ""),
+        })
+    );
     read
 }
 
