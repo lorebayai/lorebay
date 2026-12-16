@@ -5,6 +5,7 @@ import { expect, type Page } from "@playwright/test";
 import { listNamespaces, type Discovery } from "@lorebay/web/api";
 
 import { at, sameAddress } from "./address";
+import { newIdempotencyKey } from "./idempotency";
 import { listedCapabilities, type Capability } from "./capabilities";
 import type { CliResult } from "./cli";
 import { needs, test, type Session } from "./fixtures";
@@ -468,7 +469,7 @@ export async function changeProfile(
     method: "PATCH",
     headers: {
       "content-type": "application/json",
-      "idempotency-key": randomUUID(),
+      "idempotency-key": newIdempotencyKey(),
     },
     body: JSON.stringify(change),
   });
