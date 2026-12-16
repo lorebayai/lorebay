@@ -1016,6 +1016,10 @@ that depends on a crate under `libs/rust/` can observe.
   transaction, with canonical address normalization and configured keyed
   hashes. A new join's `person.added` metadata names its setup link;
   `already_in` consumes the link without another person event or role change.
+- **Breaking:** `list_namespace_tasks` omits spaces whose `list_tasks`
+  caller policy refuses, before paging. A namespace-wide denial still returns
+  the Host's refusal; per-space denials omit that space and its tasks.
+  Allowed-space queries use bounded batches and preserve global activity order.
 - **Breaking:** `lorebay-storage` bounds journal lock checks, page requests and
   entry reads, including response bodies, at five seconds each.
   `lorebay-server` refuses duplicate job or lease keys among known jobs before

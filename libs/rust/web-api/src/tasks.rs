@@ -799,6 +799,7 @@ impl TryFrom<AgentFile> for AgentFileResponse {
     get,
     path = "/v1/namespaces/{namespace}/tasks",
     operation_id = "list_namespace_tasks",
+    description = "Lists the caller's party's working and waiting tasks by latest activity, omitting spaces refused by the caller policy before paging.",
     params(
         ("namespace" = String, Path, description = "The namespace's slug"),
         PageQuery,

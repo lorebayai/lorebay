@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -219,21 +220,27 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
+    pub async fn namespace_spaces(
+        &self,
+        query: &NamespaceTaskQuery<'_>,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        namespace_query(query)
+            .select_only()
+            .column(Column::SpaceId)
+            .distinct()
+            .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn list_namespace(
         &self,
         query: &NamespaceTaskQuery<'_>,
+        spaces: &[Uuid],
         after: Option<&NamespaceTaskAfter>,
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
-        let mut query = Entity::find()
-            .join(JoinType::InnerJoin, Relation::Space.def())
-            .filter(space::Column::TenantId.eq(stored_id(query.tenant_id)))
-            .filter(
-                Column::SpaceId
-                    .in_subquery(readable_spaces_subquery(query.person_id, query.agent_id)),
-            )
-            .filter(Column::PersonId.eq(stored_id(query.person_id)))
-            .filter(Column::State.is_in(["working", "waiting"]));
+        let mut query = namespace_query(query);
         if let Some(after) = after {
             query = query.filter(
                 Condition::any()
@@ -245,12 +252,23 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                     ),
             );
         }
-        query
+        let query = query
             .order_by_desc(Column::LastActivityAt)
             .order_by_desc(Column::Id)
-            .limit(limit)
-            .all(self.connection)
-            .await
+            .limit(limit);
+        let mut rows = Vec::new();
+        for chunk in spaces.chunks(NAMESPACE_SPACE_BATCH) {
+            rows.extend(
+                query
+                    .clone()
+                    .filter(Column::SpaceId.is_in(chunk.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
+            rows.sort_unstable_by_key(|row| Reverse((row.last_activity_at, row.id)));
+            rows.truncate(limit as usize);
+        }
+        Ok(rows)
     }
 
     pub async fn list(
@@ -565,6 +583,20 @@ fn newest_first(
         );
     }
     Ok(query.order_by_desc(column).order_by_desc(Column::Number))
+}
+
+// Leave room for membership, party and cursor parameters on SQLite.
+const NAMESPACE_SPACE_BATCH: usize = 500;
+
+fn namespace_query(query: &NamespaceTaskQuery<'_>) -> Select<Entity> {
+    Entity::find()
+        .join(JoinType::InnerJoin, Relation::Space.def())
+        .filter(space::Column::TenantId.eq(stored_id(query.tenant_id)))
+        .filter(
+            Column::SpaceId.in_subquery(readable_spaces_subquery(query.person_id, query.agent_id)),
+        )
+        .filter(Column::PersonId.eq(stored_id(query.person_id)))
+        .filter(Column::State.is_in(["working", "waiting"]))
 }
 
 fn keyword_match(backend: DbBackend, keyword: &str) -> Condition {

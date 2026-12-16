@@ -1,21 +1,22 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use futures_util::future::join_all;
 use lorebay_core::{
     Caller, CheckpointBody, CheckpointHeadline, CreatedTask, FileContentRead, LatestCheckpoint,
-    LibraryState, NewAgentFileStore, NewCheckpoint, Space, SpaceChanges, SpaceIdentity,
-    TaskChanges, TaskError, TaskFilterError, TaskGroupQuery, TaskInclude, TaskKeyword, TaskResult,
-    TaskState, TaskTextError, TaskTitle, WriteOperation, add_checkpoint, change_space, change_task,
-    delete_task, list_namespace_tasks, list_task_groups, list_tasks, plan_task,
-    read_agent_file_content, read_space, read_task, read_task_by_id, resolve_space,
-    start_agent_file_store,
+    LibraryState, NewAgentFileStore, NewCheckpoint, NewSpace, PageOptions, Space, SpaceChanges,
+    SpaceIdentity, TaskChanges, TaskError, TaskFilterError, TaskGroupQuery, TaskInclude,
+    TaskKeyword, TaskResult, TaskState, TaskTextError, TaskTitle, WriteOperation, add_checkpoint,
+    change_space, change_task, create_space_for_agent, create_task, delete_task,
+    list_namespace_tasks, list_task_groups, list_tasks, plan_task, read_agent_file_content,
+    read_space, read_task, read_task_by_id, resolve_space, start_agent_file_store,
 };
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{json, to_value};
 use tokio::sync::{Barrier, mpsc};
 
 use helpers::{
-    Gates, POSTGRES_CONNECTIONS, Pause, Records, SPACE, agent_file_input, append,
+    Gates, POSTGRES_CONNECTIONS, Pause, Records, RefuseRead, SPACE, agent_file_input, append,
     complete as complete_agent_file, delete as remove_agent_file, filters, new_task, next_pid,
     now_millis, page, put, register, spawn_completion, target, wait_until_after, with_postgres,
 };
@@ -539,7 +540,84 @@ async fn task_tenant_boundary(fixture: &helpers::Fixture) {
         .await
         .unwrap();
     assert_eq!(read.task.state, TaskState::Working);
+    assert_task_list_policy(fixture, &space.id).await;
     assert_task_space_reads(fixture, &task).await;
+    assert_namespace_task_batches(fixture).await.unwrap();
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts public list policy outcomes"
+)]
+async fn assert_task_list_policy(fixture: &helpers::Fixture, space: &str) {
+    for caller in [&fixture.person, &fixture.agent] {
+        let visible = list_namespace_tasks(&fixture.state, caller, page())
+            .await
+            .unwrap();
+        assert_eq!(visible.items.len(), 1);
+        for space_id in [Some(space.to_owned()), None] {
+            let state = fixture.state_with(Gates {
+                caller_policy: Some(Arc::new(RefuseRead {
+                    operation: "list_tasks",
+                    space_id: space_id.clone(),
+                })),
+                ..Gates::default()
+            });
+            assert_eq!(
+                list_tasks(&state, caller, SPACE, page(), filters(None))
+                    .await
+                    .unwrap_err()
+                    .code(),
+                "test.read_refused"
+            );
+            let namespace = list_namespace_tasks(&state, caller, page()).await;
+            if space_id.is_some() {
+                let namespace = namespace.unwrap();
+                assert!(namespace.items.is_empty() && namespace.next_cursor.is_none());
+            } else {
+                assert_eq!(namespace.unwrap_err().code(), "test.read_refused");
+            }
+        }
+    }
+}
+
+async fn assert_namespace_task_batches(fixture: &helpers::Fixture) -> anyhow::Result<()> {
+    let (state, person) = (&fixture.state, &fixture.person);
+    let before = list_namespace_tasks(state, person, page()).await?;
+    let mut expected = BTreeSet::from([before.items[0].summary.task_id.expose().clone()]);
+    let mut newest = String::new();
+    for number in 0..500 {
+        let agent = fixture
+            .agent_named(person, &format!("Worker {number}"))
+            .await;
+        let input = NewSpace::new(format!("Batch {number}"), None)?;
+        let space = create_space_for_agent(state, &agent, input).await?;
+        wait_until_after(now_millis()).await;
+        let task = state
+            .run_write(async |write| {
+                create_task(write, &agent, &space.space.id, helpers::title("Work")).await
+            })
+            .await?;
+        newest = task.task_id.expose().clone();
+        assert!(expected.insert(newest.clone()));
+    }
+    let first = list_namespace_tasks(state, person, PageOptions::new(Some(1), None)?).await?;
+    assert_eq!(first.items[0].summary.task_id.expose(), &newest);
+    let mut actual = BTreeSet::from([newest]);
+    let mut previous = first.items[0].summary.last_activity_at;
+    let mut cursor = first.next_cursor;
+    while let Some(next) = cursor {
+        let page =
+            list_namespace_tasks(state, person, PageOptions::new(Some(100), Some(next))?).await?;
+        for item in page.items {
+            assert!(item.summary.last_activity_at <= previous);
+            previous = item.summary.last_activity_at;
+            assert!(actual.insert(item.summary.task_id.expose().clone()));
+        }
+        cursor = page.next_cursor;
+    }
+    assert_eq!(actual, expected);
+    Ok(())
 }
 
 #[expect(
