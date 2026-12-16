@@ -1,7 +1,7 @@
 use lorebay_core::{
-    CreatedTask, LibraryState, NewCheckpoint, RecordRef, Refs, WriteOperation, WriteOutcome,
-    WriteScope, add_checkpoint, claim_task, create_task, delete_agent_file, delete_task,
-    list_tasks, plan_task, read_space, start_agent_file_store,
+    CreatedTask, LibraryState, NewCheckpoint, RecordRef, Refs, TaskChanges, TaskState,
+    WriteOperation, WriteOutcome, WriteScope, add_checkpoint, change_task, claim_task, create_task,
+    delete_agent_file, delete_task, list_tasks, plan_task, read_space, start_agent_file_store,
 };
 use std::slice::from_ref;
 use std::{sync::Arc, time::Duration};
@@ -59,7 +59,7 @@ async fn run_write_in_transaction_leaves_no_writes_when_product_rolls_back() {
             .items
             .is_empty()
         );
-        assert_eq!(fixture.task("After rollback").await.key, "T-1");
+        check_rolled_back_counter(fixture).await.unwrap();
         departure_rollback(fixture).await;
     })
     .await;
@@ -68,6 +68,28 @@ async fn run_write_in_transaction_leaves_no_writes_when_product_rolls_back() {
         departure_rollback(fixture).await;
     })
     .await;
+}
+
+async fn check_rolled_back_counter(fixture: &Fixture) -> anyhow::Result<()> {
+    let counter_check = fixture.task("After rollback").await;
+    assert_eq!(counter_check.key, "T-1");
+    fixture
+        .state
+        .run_write(async |write| {
+            change_task(
+                write,
+                &fixture.agent,
+                target(&counter_check),
+                TaskChanges::builder()
+                    .title(None)
+                    .state(Some(TaskState::Done))
+                    .result(None)
+                    .build(),
+            )
+            .await
+        })
+        .await?;
+    Ok(())
 }
 
 #[expect(
@@ -155,6 +177,7 @@ async fn departure_rollback(fixture: &Fixture) {
                 &fixture.person.tenant_id,
                 Vec::new(),
             );
+            write.record_departure(&effects)?;
             Ok::<_, anyhow::Error>(effects)
         })
         .await
@@ -164,6 +187,11 @@ async fn departure_rollback(fixture: &Fixture) {
         serde_json::to_value(preview).unwrap()
     );
     assert_eq!(outcome.records.len(), 1);
+    assert_eq!(outcome.records[0].work_transitions.len(), 3);
+    assert_eq!(
+        (outcome.value.working_tasks, outcome.value.requests),
+        (1, 2)
+    );
     assert_eq!(
         outcome.value.withdrawn_request_keys[0].key,
         request.person_request.details.key

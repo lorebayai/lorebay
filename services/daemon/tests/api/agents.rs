@@ -1021,7 +1021,7 @@ async fn assert_reauthorized_agent(
     let replayed = replayed.json::<Value>().await.unwrap();
     assert_eq!(
         replayed["effects"],
-        json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0})
+        json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0,"canceled_task_keys":[],"returned_task_keys":[],"withdrawn_request_keys":[]})
     );
     let read = request(
         server,
@@ -1181,6 +1181,13 @@ async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value)
         "Bob's worker",
     )
     .await;
+    tasks::create(
+        server,
+        &tokens,
+        private["id"].as_str().unwrap(),
+        "Hidden removal work",
+    )
+    .await;
     let (_, admin_key) = idempotency::replay(
         server,
         alice,
@@ -1210,7 +1217,8 @@ async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value)
         "{}/agents/{id}",
         namespace_space_path(private["id"].as_str().unwrap())
     );
-    idempotency::replay(
+    assert_hidden_departure(server, alice, &removal, Method::DELETE).await;
+    let (removed, _) = idempotency::replay(
         server,
         alice,
         (Method::DELETE, &removal),
@@ -1218,7 +1226,10 @@ async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value)
         StatusCode::OK,
     )
     .await;
+    assert_eq!(removed["effects"]["working_tasks"], 1);
+    assert_eq!(removed["effects"]["canceled_task_keys"], json!([]));
     let path = namespace_path(&format!("/agents/{id}/disconnect"));
+    assert_hidden_departure(server, alice, &path, Method::POST).await;
     for _ in 0..2 {
         let answer = server
             .json(
@@ -1233,6 +1244,29 @@ async fn assert_admin_agent_control(server: &Server, alice: &Value, bob: &Value)
         assert_eq!(answer["outcome"], "done");
         assert_eq!(answer["agent"]["state"], "disconnected");
         assert_eq!(answer["agent"]["id"], id);
+        assert_eq!(answer["effects"]["canceled_task_keys"], json!([]));
+    }
+}
+
+async fn assert_hidden_departure(server: &Server, person: &Value, path: &str, method: Method) {
+    let response = server
+        .json(
+            method,
+            path,
+            json!({"confirm":false,"sponsor":"bob"}),
+            person["access_token"].as_str(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let preview = response.json::<Value>().await.unwrap();
+    assert_eq!(preview["outcome"], "preview");
+    assert_eq!(preview["effects"]["working_tasks"], 1);
+    for field in [
+        "canceled_task_keys",
+        "returned_task_keys",
+        "withdrawn_request_keys",
+    ] {
+        assert_eq!(preview["effects"][field], json!([]));
     }
 }
 
@@ -3806,7 +3840,7 @@ async fn assert_keyed_agent_writes(server: &Server, person: &Value) {
     assert_eq!(response["outcome"], "done");
     assert_eq!(
         response["effects"],
-        json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0})
+        json!({"spaces":0,"working_tasks":0,"planned_assignments":0,"requests":0,"canceled_task_keys":[],"returned_task_keys":[],"withdrawn_request_keys":[]})
     );
     assert_eq!(
         server

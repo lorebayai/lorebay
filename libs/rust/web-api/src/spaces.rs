@@ -4,7 +4,9 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::routing::{delete, post};
-use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
+use lorebay_core::{
+    AgentDeparture, AgentDepartureKey, CallTarget, WriteCall, WriteOperation, Written, write_once,
+};
 use lorebay_core::{
     NewSpace, Space, SpaceChanges, SpaceRole, TaskKeyword, change_space, create_space_as_owner_in,
     list_spaces, read_space,
@@ -567,6 +569,16 @@ pub(crate) struct AgentEffectsResponse {
     working_tasks: u64,
     planned_assignments: u64,
     requests: u64,
+    canceled_task_keys: Vec<AgentEffectKeyResponse>,
+    returned_task_keys: Vec<AgentEffectKeyResponse>,
+    withdrawn_request_keys: Vec<AgentEffectKeyResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AgentEffectKeyResponse {
+    space_id: String,
+    key: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -583,6 +595,41 @@ pub(crate) struct RemoveAgentResponse {
     agent: AgentIdentityResponse,
     space: TaskSpaceResponse,
     effects: AgentEffectsResponse,
+}
+
+impl From<AgentDepartureKey> for AgentEffectKeyResponse {
+    fn from(value: AgentDepartureKey) -> Self {
+        Self {
+            space_id: value.space_id,
+            key: value.key,
+        }
+    }
+}
+
+impl From<AgentDeparture> for AgentEffectsResponse {
+    fn from(effects: AgentDeparture) -> Self {
+        Self {
+            spaces: effects.spaces,
+            working_tasks: effects.working_tasks,
+            planned_assignments: effects.planned_assignments,
+            requests: effects.requests,
+            canceled_task_keys: effects
+                .canceled_task_keys
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            returned_task_keys: effects
+                .returned_task_keys
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+            withdrawn_request_keys: effects
+                .withdrawn_request_keys
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        }
+    }
 }
 
 #[utoipa::path(delete,path="/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",operation_id="remove_agent",params(("namespace"=String,Path),("space"=String,Path),("agent"=String,Path)),request_body=RemoveAgentRequest,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=RemoveAgentResponse)))]
@@ -631,6 +678,8 @@ pub(crate) async fn remove_agent<S: WebApiState>(
         keyed.as_ref(),
     )
     .await?;
+    let effects =
+        lorebay_core::readable_agent_departure(state.library(), &caller, result.effects).await?;
     Ok(Json(RemoveAgentResponse {
         outcome: result.outcome,
         agent: AgentIdentityResponse {
@@ -638,12 +687,7 @@ pub(crate) async fn remove_agent<S: WebApiState>(
             name: result.agent.name,
         },
         space: result.space.into(),
-        effects: AgentEffectsResponse {
-            spaces: result.effects.spaces,
-            working_tasks: result.effects.working_tasks,
-            planned_assignments: result.effects.planned_assignments,
-            requests: result.effects.requests,
-        },
+        effects: effects.into(),
     }))
 }
 

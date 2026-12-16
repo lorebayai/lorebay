@@ -189,6 +189,21 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
+    pub async fn pending_ids_at(
+        &self,
+        ids: &[Uuid],
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(Expr::expr(effective_request_status(now)).eq("pending"))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn withdraw(
         &self,
         ids: &[Uuid],

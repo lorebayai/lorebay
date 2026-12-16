@@ -851,6 +851,7 @@ async fn remove_person_in_tenant(
         vec![object_refs("person", model.id, None)],
         effects.removal_metadata(),
     );
+    write.record_departure(&effects)?;
     Ok(model.into())
 }
 

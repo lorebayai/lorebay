@@ -5,7 +5,8 @@ use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
 use crate::helpers::{
-    Server, WAIT, assert_success, assert_write_retries, body, list_items, next_command,
+    Server, WAIT, assert_success, assert_write_retries, body, create, create_task, list_items,
+    next_command,
 };
 
 #[tokio::test]
@@ -72,16 +73,28 @@ async fn agent_list_returns_next_page_when_cursor_is_given() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one disconnect scenario checks first human output and retained JSON history"
+)]
 async fn agent_disconnect_keeps_agent_and_connection_history() {
     let server = Server::start().await;
     server.login().await;
     let name = "Claude Code / home? #+%";
-    server.agent(name).await;
+    let space = create(&server, "Work").await;
+    let tokens = server.agent(name).await;
+    let task = create_task(&server, &space, &tokens, "Work before disconnect").await;
     server.agent("Zulu live").await;
     let before = server.run(&["agent", "list", "--json"]).await;
     assert_success(&before);
     assert_eq!(list_items(&before)[0]["name"], name);
     let id = list_items(&before)[0]["id"].as_str().unwrap().to_owned();
+    let human = server.run(&["agent", "disconnect", &id, "--yes"]).await;
+    assert_success(&human);
+    let text = String::from_utf8_lossy(&human.stdout);
+    assert!(text.contains("Tasks canceled: 1"));
+    assert!(text.contains(task["key"].as_str().unwrap()));
+    assert!(text.contains("(space "));
     let output = server
         .run(&["agent", "disconnect", &id, "--yes", "--json"])
         .await;

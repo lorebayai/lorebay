@@ -9,10 +9,12 @@ import {
   needsWithRefusals,
   personAt,
   spaceWith,
+  toolRecord,
   toolRefusal,
   toolWrite,
   type EntryRecord,
   type RequestRecord,
+  type TaskRecord,
 } from "../flows";
 import { SignInPage } from "../pages/sign-in";
 
@@ -58,8 +60,8 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
       await joinSpace(members, reviewer, space, "Reviewer");
       return { space, reviewer };
     });
-  const setRole = async (role: "contributor" | "admin") =>
-    cliRecord(
+  const setRole = async (role: "contributor" | "admin" | "viewer") =>
+    cliRecord<{ name: string }>(
       await owners.cli.run(
         "member",
         "change",
@@ -126,6 +128,100 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
     expect(request.proposals).toHaveLength(1);
   });
 
+  const seedWork = async (label: string, parentState: "done" | "working") => {
+    const parent = toolRecord<TaskRecord>(
+      await toolWrite(reviewer, "create_task", {
+        space_id: space.id,
+        title: `${label} parent`,
+      }),
+    );
+    const child = toolRecord<TaskRecord>(
+      await toolWrite(reviewer, "create_task", {
+        space_id: space.id,
+        title: `${label} plan`,
+        parent: parent.task_id,
+      }),
+    );
+    if (parentState === "done") {
+      toolRecord(
+        await toolWrite(reviewer, "update_task", {
+          task_id: parent.task_id,
+          state: "done",
+        }),
+      );
+    }
+    toolRecord(
+      await toolWrite(reviewer, "claim_task", { task_id: child.task_id }),
+    );
+    const spaces = toolRecord<{
+      items: readonly { id: string; caller_person_id: string }[];
+    }>(await reviewer.call("list_spaces", {}));
+    toolRecord(
+      await toolWrite(reviewer, "ask_question", {
+        space_id: space.id,
+        task_id: child.task_id,
+        to: spaces.items.find(({ id }) => id === space.id)?.caller_person_id,
+        question: `Continue ${label}?`,
+        wait: true,
+      }),
+    );
+    const request = toolRecord<RequestRecord>(
+      await toolWrite(reviewer, "create_request", {
+        task_id: child.task_id,
+        action: "create",
+        path: `${label}.md`,
+        summary: label,
+        content: `# ${label}`,
+      }),
+    );
+    const started = toolRecord<TaskRecord>(
+      await toolWrite(reviewer, "create_task", {
+        space_id: space.id,
+        title: `${label} started`,
+      }),
+    );
+    return { parent, child, request, started, parentState };
+  };
+  const checkDeparture = async (
+    work: Awaited<ReturnType<typeof seedWork>>,
+    reason: string,
+  ) => {
+    const cascaded = work.parentState === "working";
+    const childReason = cascaded
+      ? `not needed: ${work.parent.key} was canceled`
+      : reason;
+    for (const [task, state, stateReason] of [
+      [work.parent, cascaded ? "canceled" : "done", cascaded ? reason : null],
+      [work.child, cascaded ? "canceled" : "planned", childReason],
+      [work.started, "canceled", reason],
+    ] as const) {
+      expect(
+        cliRecord<TaskRecord>(
+          await owners.cli.run("task", "show", task.key, "--space", space.slug),
+        ),
+      ).toMatchObject({ state, holder: null, state_reason: stateReason });
+    }
+    expect(
+      cliRecord(
+        await owners.cli.run(
+          "request",
+          "show",
+          work.request.key,
+          "--space",
+          space.slug,
+        ),
+      ),
+    ).toMatchObject({ status: "withdrawn", reason: childReason });
+  };
+  await test.step("becoming a Viewer ends the sponsored agent's work", async () => {
+    const work = await seedWork("demotion", "done");
+    const sponsor = await setRole("viewer");
+    await checkDeparture(
+      work,
+      `${sponsor.name} became a Viewer of Roles ${owner.username}`,
+    );
+  });
+
   const access =
     await test.step("an admin writes Knowledge directly", async () => {
       await setRole("admin");
@@ -133,6 +229,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
     });
 
   await test.step("a removed person can't read or write the space", async () => {
+    const work = await seedWork("removal", "working");
     cliRecord(
       await owners.cli.run(
         "member",
@@ -142,6 +239,7 @@ test("core/spaces/spaces: Give each person the right Space role", async ({
         space.slug,
       ),
     );
+    await checkDeparture(work, "disconnected by Lorebay");
     // TODO(#566): Check that a removed member can still find the Open Space.
     cliRefusal(
       await members.cli.run(

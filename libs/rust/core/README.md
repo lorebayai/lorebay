@@ -82,7 +82,7 @@ live stream on `TooMany`. `jobs()` includes `EventRetentionJob` (key 8), keeping
 names with `FactName` scopes before append via `keep_moment_facts`.
 Register `moment_fact_purge_functions()`; read with `moment_facts`.
 
-Core exports `VENDORS` and `derive_vendor_mark` for client vendor marks.
+Core exports `VENDORS` and `derive_vendor_mark` for client vendor marks;
 `Caller` carries stable `AgentIdentity` independently of its connection.
 An agent's active space membership is capped by its sponsor's current role.
 Names and attribution need no Auth tables; pending joins retain approvals.
@@ -91,8 +91,8 @@ and notices. Host approvals are independent; each person gives at most one OK.
 `ServerWords` replaces or suppresses six Host instruction places.
 `create_space_for_agent` makes the sponsor Owner and admits the named agent;
 `remove_agent_for_sponsor` requires `manage_agents` when naming a sponsor.
-Hosts authorize sponsored departures and apply access changes in one transaction
-through `end_sponsored_agent_work`, then commit once through `finish_write`.
+Apply authorized access changes with `end_sponsored_agent_work` in the same
+transaction; call `record_departure` after the outer record, then `finish_write`.
 `withdraw_person_request` takes a request target and optional proposal ID.
 `LibraryState::permissions` reads the Host's hook in an existing transaction.
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`

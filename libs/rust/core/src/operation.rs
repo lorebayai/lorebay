@@ -1125,6 +1125,17 @@ impl Write<'_> {
         }
     }
 
+    /// Attaches committed work transitions to the outer cause just recorded.
+    /// Call this after recording the departure, rather than an intermediate write.
+    pub fn record_departure(&mut self, effects: &crate::AgentDeparture) -> InterfaceResult<()> {
+        self.records
+            .last_mut()
+            .context("a departure must have an outer operation record")?
+            .work_transitions
+            .extend(effects.work_transitions.iter().cloned());
+        Ok(())
+    }
+
     pub fn record_metadata(
         &mut self,
         operation: WriteOperation,
@@ -1227,6 +1238,7 @@ impl Write<'_> {
             self.created_spaces.insert(id.clone());
         }
         self.records.push(OperationWriteRecord {
+            work_transitions: Vec::new(),
             operation,
             event_kind: None,
             occurred_at: None,

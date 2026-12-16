@@ -8,6 +8,22 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- When departure cancels a parent, its Planned descendants are canceled too,
+  including held plans being released by that departure. Their parent links and
+  planner history remain, and their open requests are withdrawn with the
+  cascade reason. Held plans under surviving parents return to Planned.
+- Agent controls report caller-readable task and request keys alongside total
+  effect counts. The CLI shows these scoped keys on confirmation.
+  Removal notices list only the departing sponsors' canceled tasks and
+  distinguish leaving. Key arrays follow task and request read policy
+  independently; expired held answers are excluded from withdrawal previews.
+- Departures record each returned task, canceled task and withdrawn request
+  with its original operation, caller, scoped key, states and machine cause.
+- **Breaking (Library):** `OperationWriteRecord` and `AgentDeparture` include
+  transient work transitions with pre-change attribution and retained names,
+  plus sponsor-owned notice keys. Hosts attach departure effects with
+  `Write::record_departure` after recording the outer operation.
+
 - **Breaking (Library):** Agent departure effects include scoped canceled-task,
   returned-task and withdrawn-request keys. Sponsor effects can be previewed
   and applied inside a Host transaction, with explicit membership handling.

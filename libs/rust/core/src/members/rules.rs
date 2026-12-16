@@ -298,7 +298,7 @@ pub async fn change_space_member_role_in(
         .build()
         .update(model)
         .await?;
-    if role == SpaceRole::Viewer {
+    let effects = if role == SpaceRole::Viewer {
         end_sponsored_agent_work(
             write,
             &caller.tenant_id,
@@ -306,8 +306,10 @@ pub async fn change_space_member_role_in(
             (Some(affected_space), crate::AgentMembershipEffect::Keep),
             "sponsor_role_changed",
         )
-        .await?;
-    }
+        .await?
+    } else {
+        crate::AgentDeparture::default()
+    };
     pass_ineligible_requests(
         write,
         &caller.tenant_id,
@@ -317,6 +319,7 @@ pub async fn change_space_member_role_in(
     )
     .await?;
     write.record(WriteOperation::ChangeMember, &caller.tenant_id, vec![refs]);
+    write.record_departure(&effects)?;
     let account = PersonRepository::builder()
         .connection(write.transaction())
         .build()
@@ -398,6 +401,7 @@ pub async fn remove_space_member_in(
         vec![refs],
         effects.removal_metadata(),
     );
+    write.record_departure(&effects)?;
     Ok(())
 }
 

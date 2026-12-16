@@ -92,7 +92,7 @@ impl TypeHandler for SpaceNotice {
     }
 }
 
-fn canceled_keys(fields: &Fields) -> Vec<&str> {
+pub(super) fn canceled_keys(fields: &Fields) -> Vec<&str> {
     fields
         .0
         .get(moments::CANCELED_TASKS)
@@ -104,7 +104,7 @@ fn canceled_keys(fields: &Fields) -> Vec<&str> {
         .collect()
 }
 
-fn join_keys(keys: &[&str]) -> String {
+pub(super) fn join_keys(keys: &[&str]) -> String {
     match keys {
         [] => String::new(),
         [only] => (*only).into(),
