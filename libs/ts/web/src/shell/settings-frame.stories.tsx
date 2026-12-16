@@ -94,6 +94,7 @@ function SectionsStory({
   return (
     <SettingsFrame
       {...frame}
+      pluginCommandsHref="#plugin-commands"
       viewer={person ? { ...frame.viewer, ...identity } : frame.viewer}
       namespace={person ? frame.namespace : { ...frame.namespace, ...identity }}
       settingsNamespace={
@@ -169,6 +170,8 @@ function SectionsStory({
         <SettingsSectionExample
           section={empty ? "language" : person ? "working-hours" : "calendars"}
           empty={collectionEmpty}
+          personal={kind === "personal"}
+          namespaceName={identity.name}
         />
       )}
     </SettingsFrame>
@@ -190,7 +193,7 @@ const personalNamespace = {
 } as const;
 const hostSection = {
   kind: "person",
-  identity: world.me,
+  identity: { ...world.me, initial: "EO" },
   entries: ["Working hours"],
 } as const;
 const namespaceSection = {
@@ -284,7 +287,12 @@ function NoticeStory() {
     onNavigate: () => undefined,
   });
   return (
-    <SettingsFrame {...frame} title="Tokens" screen="tokens">
+    <SettingsFrame
+      {...frame}
+      pluginCommandsHref="#plugin-commands"
+      title="Tokens"
+      screen="tokens"
+    >
       <LinkNoticeView
         address="https://lorebay.example.com/settings/tokens"
         frame="shell"

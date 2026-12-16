@@ -46,6 +46,7 @@
 
 @media (width <= 640px) {
   .header[data-phone-action] .actions {
+    order: 1;
     display: grid;
     flex-basis: 100%;
   }

@@ -179,20 +179,13 @@ export function SettingsNav({
     "nav",
     mergeProps(
       {
-        "aria-labelledby": titleId,
+        "aria-label": isPerson ? "Settings" : `${account.name} settings`,
         className: partClassName(styles.nav, className),
         children: (
           <>
             <div className={styles.header}>
               <h2 className={styles.title} id={titleId}>
-                {isPerson ? (
-                  "Settings"
-                ) : (
-                  <>
-                    <span className={styles.scope}>{account.name}</span>
-                    <span> settings</span>
-                  </>
-                )}
+                Settings
               </h2>
             </div>
             {(visibleSections.length > 0 || entries.length > 0) && (

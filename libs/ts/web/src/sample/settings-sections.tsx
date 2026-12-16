@@ -130,9 +130,13 @@ function EditableRow({
 export function SettingsSectionExample({
   section,
   empty = false,
+  personal = false,
+  namespaceName = "Rowanfield",
 }: {
   section: ExampleSection;
   empty?: boolean;
+  personal?: boolean;
+  namespaceName?: string;
 }) {
   const [toast] = useState(() => createToaster());
   const [away, setAway] = useState(true);
@@ -248,7 +252,9 @@ export function SettingsSectionExample({
             label="Days"
             initial="Monday to Friday"
             notify={notify}
-            onOpen={() => toast.dismiss()}
+            onOpen={() => {
+              toast.dismiss();
+            }}
           />
           <EditableRow
             label="Hours"
@@ -257,7 +263,9 @@ export function SettingsSectionExample({
             fields={["Start", "End"]}
             saved="Working hours saved"
             notify={notify}
-            onOpen={() => toast.dismiss()}
+            onOpen={() => {
+              toast.dismiss();
+            }}
           />
           <SettingsRow
             label="Show me as away outside these hours"
@@ -280,7 +288,11 @@ export function SettingsSectionExample({
       ) : section === "calendars" ? (
         <SettingsTray
           heading="Calendars"
-          description="Calendars everyone in Rowanfield can see."
+          description={
+            personal
+              ? "Calendars you can see."
+              : `Calendars everyone in ${namespaceName} can see.`
+          }
           actions={calendars.length ? addCalendar : undefined}
         >
           {calendars.length === 0 ? (
@@ -383,19 +395,22 @@ export function SettingsSectionExample({
             label="Language"
             initial="English (United States)"
             notify={notify}
-            onOpen={() => toast.dismiss()}
+            onOpen={() => {
+              toast.dismiss();
+            }}
           />
           <EditableRow
             label="Date format"
             initial="16 Dec 2026"
             notify={notify}
-            onOpen={() => toast.dismiss()}
+            onOpen={() => {
+              toast.dismiss();
+            }}
           />
           <SettingsRow
             label="First day of the week"
-            value=""
             saveState={saveState}
-            action={
+            value={
               <Select
                 value={firstDay}
                 onValueChange={(value) => {

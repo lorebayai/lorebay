@@ -40,8 +40,8 @@ export const host: Host = {
             href:
               getConfig().bases.web +
               (new URL(getConfig().bases.web).pathname === "/"
-                ? "/settings/fixture"
-                : "/settings/f%69xture/"),
+                ? "/settings/working-hours"
+                : "/settings/%77orking-hours/"),
           },
         ];
       return ctx.namespace.permissions.has("fixture_settings")
@@ -53,7 +53,7 @@ export const host: Host = {
                     label: "Working hours",
                     href:
                       new URL(getConfig().bases.web).pathname +
-                      "/settings/fixture",
+                      "/settings/working-hours",
                   },
                 ]
               : []),
@@ -64,8 +64,8 @@ export const host: Host = {
                 getConfig().bases.web +
                 `/${ctx.namespace.slug}/settings/` +
                 (new URL(getConfig().bases.web).pathname === "/"
-                  ? "fixture"
-                  : "f%69xture/"),
+                  ? "calendars"
+                  : "%63alendars/"),
             },
           ]
         : [];
@@ -114,7 +114,7 @@ export const host: Host = {
         },
         {
           id: "fixture_namespace_settings",
-          path: "/[namespace]/settings/fixture",
+          path: "/[namespace]/settings/calendars",
           surface: "fixture_surface",
           audience: { permission: "fixture_access" },
           frame: "shell",
@@ -127,7 +127,7 @@ export const host: Host = {
         variant === "space_mode"
           ? "/help/[namespace]/[space]/reports"
           : variant === "mode"
-            ? "/settings/fixture"
+            ? "/settings/directory"
             : variant === "static"
               ? "/settings/[section]"
               : "/help",
@@ -156,7 +156,7 @@ export const host: Host = {
         ? [
             {
               id: "fixture_namespace_settings",
-              path: "/[namespace]/settings/fixture",
+              path: "/[namespace]/settings/calendars",
               surface: "fixture_surface",
               audience: "any" as const,
               frame: "shell" as const,

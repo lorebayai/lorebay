@@ -332,12 +332,24 @@
   cursor: pointer;
 }
 
+.indexRow:has(.indexSummary) {
+  display: grid;
+  grid-template-columns: var(--space-icon-md) minmax(0, 1fr);
+  align-content: center;
+  column-gap: var(--space-xs);
+  row-gap: 0;
+  padding-block: var(--space-2xs);
+}
+
 .indexSummary {
+  grid-column: 2;
+  grid-row: 2;
   min-inline-size: 0;
-  margin-inline-start: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--color-on-surface-muted);
-  font: var(--type-label-sm);
-  text-align: end;
+  font: var(--type-body-xs);
 }
 
 .indexNote {
@@ -348,22 +360,6 @@
 
 .settingsIndex {
   container: settings-index / inline-size;
-}
-
-@container settings-index (width <= 12rem) {
-  .indexRow.indexRow:has(.indexSummary) {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: start;
-    row-gap: var(--space-3xs);
-  }
-
-  .indexSummary {
-    grid-column: 2;
-    margin-inline-start: 0;
-    text-align: start;
-    overflow-wrap: normal;
-  }
 }
 
 .indexRow.indexRow:active,

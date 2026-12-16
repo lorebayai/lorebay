@@ -140,7 +140,7 @@ const meLabels: UserMenuMeLabels = {
   agents: "My agents",
   notifications: "Notifications",
   appearance: "Appearance",
-  sessions: "Where you’re signed in",
+  sessions: "Sign-in & security",
   help: "Help",
   signOut: "Sign out",
   computerOnly: "Tokens and account deletion are on a computer.",
@@ -404,19 +404,13 @@ export function SettingsFrame({
       <AppFrame
         {...frame}
         area="settings"
-        title={
-          unavailable
-            ? undefined
-            : inNamespace
-              ? namespaceSettingsLabel
-              : "Settings"
-        }
+        title={unavailable ? undefined : "Settings"}
         breadcrumb={
           unavailable
             ? undefined
             : {
                 ancestors: [],
-                prefix: inNamespace ? namespaceSettingsLabel : "Settings",
+                prefix: "Settings",
                 current: title,
               }
         }
@@ -448,7 +442,7 @@ export function SettingsFrame({
                 <SettingsLayout
                   composition={inlineIndex ? "shell" : composition}
                   compact={compact}
-                  title={inlineIndex ? namespaceSettingsLabel : title}
+                  title={inlineIndex ? "Settings" : title}
                   description={inlineIndex ? undefined : description}
                   headerAction={
                     typeof headerAction === "function"

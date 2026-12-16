@@ -56,6 +56,7 @@ export function SettingsRow({
   const own = {
     className: partClassName(styles.row, className),
     "data-variant": variant,
+    "data-value": value != null && value !== "" ? "" : undefined,
     "data-stack-value": stackValue ? "" : undefined,
     "data-empty": empty ? "" : undefined,
     "data-leading": leading != null ? "" : undefined,

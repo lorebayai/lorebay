@@ -99,16 +99,20 @@ export async function readFixturePage(
       {additional && <span id="fixture-extra" aria-hidden="true" />}
       {id === "fixture_page" && !settings && <FixtureDirectory />}
       {(match.params.space ||
-        host.routes.some(
-          (entry) => entry.id === "fixture_person_settings",
-        )) && (
+        (id === "fixture_page" &&
+          host.routes.some(
+            (entry) => entry.id === "fixture_person_settings",
+          ))) && (
         <Link prefetch={false} href={host.bases.web + "/settings/profile"}>
           Profile
         </Link>
       )}
       {id === "fixture_page" &&
         host.routes.some((entry) => entry.id === "fixture_person_settings") && (
-          <Link prefetch={false} href={host.bases.web + "/settings/fixture"}>
+          <Link
+            prefetch={false}
+            href={host.bases.web + "/settings/working-hours"}
+          >
             Working hours
           </Link>
         )}
@@ -135,7 +139,7 @@ export async function readFixturePage(
           ? namespace.permissions.has("fixture_settings")
             ? "calendars"
             : "language"
-          : match.params.section === "fixture"
+          : match.params.section === "working-hours"
             ? "working-hours"
             : "language"
       }

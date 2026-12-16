@@ -6,6 +6,7 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: path.join(import.meta.dirname, "../.."),
   transpilePackages: ["@lorebay/ui", "@lorebay/web"],
   agentRules: false,
+  allowedDevOrigins: ["lorebay.example.com"],
   devIndicators: false,
   rewrites: () => ({
     beforeFiles: ["app", "sample-team"].map((prefix) => ({

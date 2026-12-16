@@ -23,6 +23,7 @@ const initial = () => ({
   redirect: false,
   unknown: false,
   settingsPermission: true,
+  settingsCore: true,
   settingsAccess: true,
   discoveryUnavailable: false,
 });
@@ -95,14 +96,20 @@ export async function startBackend(variant: Variant, login: string) {
               ? [
                   "me_tab",
                   "namespace_settings",
-                  "profile",
-                  "sign_in_security",
-                  "notifications",
-                  "appearance",
-                  "tokens",
-                  "members",
-                  "audit_log",
-                  "agent_registry",
+                  ...(state.settingsCore
+                    ? [
+                        "profile",
+                        "sign_in_security",
+                        "notifications",
+                        "appearance",
+                        "tokens",
+                        "members",
+                        "audit_log",
+                        "agent_registry",
+                        "webhooks",
+                        "api_reference",
+                      ]
+                    : []),
                 ]
               : []),
             ...(variant === "space_mode" ? ["space_pages"] : []),

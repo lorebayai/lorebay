@@ -1,9 +1,9 @@
 "use client";
 
+import { renderElement } from "@ui-sdk/react/primitive";
 import {
   Bell,
   SlidersHorizontal,
-  Bot,
   Check,
   ChevronRight,
   CircleHelp,
@@ -593,10 +593,11 @@ export function UserMenuMe({
         href: settingsIndex.profileHref,
       },
       {
-        label: labels.agents,
-        icon: Bot,
-        href: actions?.agents?.href,
-        disabled: actions?.agents?.disabled,
+        id: "sign-in-and-security",
+        label: labels.sessions,
+        icon: Monitor,
+        href: actions?.sessions?.href,
+        disabled: actions?.sessions?.disabled,
       },
       {
         id: "notifications",
@@ -612,13 +613,6 @@ export function UserMenuMe({
         icon: Palette,
         href: settingsIndex.appearanceHref,
       },
-      {
-        id: "sign-in-and-security",
-        label: labels.sessions,
-        icon: Monitor,
-        href: actions?.sessions?.href,
-        disabled: actions?.sessions?.disabled,
-      },
       ...(settingsIndex.entries ?? []).map(({ id, label, href }) => ({
         id,
         label,
@@ -629,46 +623,58 @@ export function UserMenuMe({
     return (
       <div className={cx(styles.me, className)}>
         <AccountIdentity {...identity} phone />
-        <Card className={styles.phoneCard}>
-          <Sidebar
-            layout="full"
-            appearance="settings-index"
-            className={styles.settingsIndex}
-            aria-label={labels.navigation}
-          >
-            {rows.map(
-              ({ id, label, icon, href, summary, disabled }) =>
-                href && (
-                  <SidebarItem
-                    current={id !== undefined && id === settingsIndex.current}
-                    key={id ?? href}
-                    icon={icon}
-                    href={disabled ? undefined : href}
-                    render={disabled ? <button type="button" /> : undefined}
-                    aria-disabled={disabled || undefined}
-                    className={styles.indexRow}
-                    aria-labelledby={summary ? summaryId : undefined}
-                    onClick={(event) => {
-                      if (disabled) return;
-                      settingsIndex.onNavigate(event, href);
-                    }}
-                    trailing={
-                      summary && (
-                        <span className={styles.indexSummary}>
-                          {` ${summary}`}
-                          <span id={summaryId} hidden>
-                            {label} {summary}
+        {rows.some(({ href }) => href) && (
+          <Card className={styles.phoneCard}>
+            <Sidebar
+              layout="full"
+              appearance="settings-index"
+              className={styles.settingsIndex}
+              aria-label={labels.navigation}
+            >
+              {rows.map(
+                ({ id, label, icon, href, summary, disabled }) =>
+                  href && (
+                    <SidebarItem
+                      current={id !== undefined && id === settingsIndex.current}
+                      key={id ?? href}
+                      icon={icon}
+                      href={disabled ? undefined : href}
+                      render={
+                        summary ? (
+                          (props) =>
+                            renderElement(
+                              "a",
+                              { ...props, "aria-labelledby": summaryId },
+                              disabled ? <button type="button" /> : undefined,
+                            )
+                        ) : disabled ? (
+                          <button type="button" />
+                        ) : undefined
+                      }
+                      aria-disabled={disabled || undefined}
+                      className={styles.indexRow}
+                      trailing={
+                        summary && (
+                          <span className={styles.indexSummary}>
+                            {` ${summary}`}
+                            <span id={summaryId} hidden>
+                              {label} {summary}
+                            </span>
                           </span>
-                        </span>
-                      )
-                    }
-                  >
-                    {label}
-                  </SidebarItem>
-                ),
-            )}
-          </Sidebar>
-        </Card>
+                        )
+                      }
+                      onClick={(event) => {
+                        if (disabled) return;
+                        settingsIndex.onNavigate(event, href);
+                      }}
+                    >
+                      {label}
+                    </SidebarItem>
+                  ),
+              )}
+            </Sidebar>
+          </Card>
+        )}
         {settingsIndex.showComputerOnly && (
           <p className={styles.indexNote}>{labels.computerOnly}</p>
         )}

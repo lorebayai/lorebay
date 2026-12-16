@@ -148,7 +148,11 @@ export function settingsStoryData(
 ): SettingsFrameData {
   return {
     ...sharedFrame,
-    viewer: { ...sharedFrame.viewer, username: world.me.personal },
+    viewer: {
+      ...sharedFrame.viewer,
+      initial: "EO",
+      username: world.me.personal,
+    },
     ...callbacks,
     spaces: sharedFrame.spaces.map((space) => ({ ...space, changed: false })),
     released: released ?? everySurface,

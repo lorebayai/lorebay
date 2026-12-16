@@ -204,7 +204,7 @@ modeTest.describe("nav mode", () => {
     async ({ target, discovery, hostRun, signIn }) => {
       const org = await target.makeOrg(1);
       const { page } = await signIn(org, personAt(org, 0));
-      await page.goto(discovery.bases.web + "/settings/fixture");
+      await page.goto(discovery.bases.web + "/settings/directory");
       const shell = new Shell(page, discovery.bases.web);
       await expect(shell.areaLink("Directory")).toBeVisible();
       await expect(shell.areaLink("Reports")).toBeVisible();
@@ -227,7 +227,7 @@ modeTest.describe("nav mode", () => {
       const org = await target.makeOrg(1);
       const { page } = await signIn(org, personAt(org, 0));
       hostRun.backend.set({ unknown: true });
-      await page.goto(discovery.bases.web + "/settings/fixture");
+      await page.goto(discovery.bases.web + "/settings/directory");
       await expect(
         page.getByRole("heading", { name: "Directory", exact: true }),
       ).toBeVisible();
@@ -291,8 +291,8 @@ settingsTest.describe("Settings sections", () => {
         const { page } = await signIn(org, personAt(org, 0));
         const path =
           scope === "personal"
-            ? "/settings/fixture"
-            : `/${org.slug}/settings/fixture`;
+            ? "/settings/working-hours"
+            : `/${org.slug}/settings/calendars`;
         const label = scope === "personal" ? "Working hours" : "Calendars";
         const shell = new Shell(page, discovery.bases.web);
         await page.goto(discovery.bases.web + path);
@@ -420,6 +420,13 @@ settingsTest.describe("Settings sections", () => {
           ).toBeVisible();
           await expect(shell.settingsItem(label)).toHaveCount(0);
           await expect(shell.currentSettingsItem()).toHaveCount(0);
+          await expect(shell.settingsItem("Members")).toBeVisible();
+          hostRun.backend.set({ settingsCore: false });
+          await page.reload();
+          await expect(page.locator("h1")).toHaveText("Language and region");
+          await expect(
+            page.getByRole("navigation", { name: "Settings", exact: true }),
+          ).toHaveCount(0);
           hostRun.backend.set({ settingsAccess: false });
           await page.reload();
           await expectGenericPage(page);
@@ -473,7 +480,7 @@ prefixTest.describe("mounted web base", () => {
       const org = await target.makeOrg(1);
       const { page } = await signIn(org, personAt(org, 0));
       const shell = new Shell(page, discovery.bases.web);
-      await page.goto(discovery.bases.web + `/${org.slug}/settings/fixture`);
+      await page.goto(discovery.bases.web + `/${org.slug}/settings/calendars`);
       await expect(
         page.getByRole("heading", { name: "Calendars", exact: true, level: 1 }),
       ).toBeVisible();
@@ -482,7 +489,9 @@ prefixTest.describe("mounted web base", () => {
         "page",
       );
       await shell.settingsItem("Working hours").click();
-      await expect(page).toHaveURL(discovery.bases.web + "/settings/fixture");
+      await expect(page).toHaveURL(
+        discovery.bases.web + "/settings/working-hours",
+      );
       await expect(
         page.getByRole("heading", {
           name: "Working hours",
@@ -503,7 +512,7 @@ outsideSettingsTest(
   "web/host-settings/access: Admit a signed-out namespace page after the web prefix is stripped",
   async ({ discovery, page, hostRun }) => {
     await page.goto(
-      new URL(discovery.bases.web).origin + "/sample-team/settings/fixture",
+      new URL(discovery.bases.web).origin + "/sample-team/settings/calendars",
     );
     await expect(
       page.getByRole("heading", { name: "Directory", exact: true }),

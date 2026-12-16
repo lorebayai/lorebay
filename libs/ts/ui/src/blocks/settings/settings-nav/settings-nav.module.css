@@ -22,13 +22,6 @@
   white-space: pre;
 }
 
-.scope {
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .list {
   display: grid;
   gap: var(--space-3xs);
