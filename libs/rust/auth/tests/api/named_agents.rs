@@ -27,7 +27,7 @@ use lorebay_core::{
 };
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_types::Secret;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query, SimpleExpr};
 use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -2122,6 +2122,29 @@ async fn assert_agent_space_creation_and_locks(
     )
     .await?;
     assert_eq!(created.space.name, "Refreshed role space");
+    lorebay_core::record_agent_call(&auth.library, &fresh_caller).await?;
+    lorebay_core::consume_departure_notice(&auth.library, &fresh_caller).await?;
+    let before_response = harness
+        .records
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .len();
+    let response =
+        lorebay_auth::read_space_session_start(auth, &fresh_caller, &created.space.id, None)
+            .await?;
+    assert_eq!(
+        response["agent"]["id"],
+        fresh_caller.agent.as_ref().context("named creator")?.id
+    );
+    assert_eq!(
+        harness
+            .records
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len(),
+        before_response
+    );
+
     assert_eq!(fresh_caller.org_role, Some(lorebay_core::OrgRole::Member));
     assert_eq!(
         *observed_role.lock().unwrap_or_else(PoisonError::into_inner),
@@ -7651,7 +7674,7 @@ async fn waiting_activity(
         .await?;
     let matching = Expr::col(Alias::new("random_id"))
         .eq(lorebay_core::decode_task_id(task.task_id.expose()).context("task ID")?);
-    lorebay_testkit::age_task(auth.database.connection(), matching.clone()).await?;
+    age_waiting_task(auth, matching.clone()).await?;
     lorebay_auth::get_session_start(auth, &base, Some(beta), None, None).await?;
     assert_eq!(
         waiting_cancel(auth, &owner, target).await?.code(),
@@ -7662,7 +7685,7 @@ async fn waiting_activity(
         waiting_cancel(auth, &owner, target).await?.code(),
         "task.not_abandoned"
     );
-    lorebay_testkit::age_task(auth.database.connection(), matching.clone()).await?;
+    age_waiting_task(auth, matching.clone()).await?;
     assert!(
         lorebay_auth::join_space(
             auth,
@@ -7683,13 +7706,13 @@ async fn waiting_activity(
         waiting_cancel(auth, &owner, target).await?.code(),
         "task.not_abandoned"
     );
-    lorebay_testkit::age_task(auth.database.connection(), matching.clone()).await?;
+    age_waiting_task(auth, matching.clone()).await?;
     lorebay_auth::bind_agent_session(auth, &connection, alpha, None).await?;
     assert_eq!(
         waiting_cancel(auth, &owner, target).await?.code(),
         "task.not_abandoned"
     );
-    lorebay_testkit::age_task(auth.database.connection(), matching.clone()).await?;
+    age_waiting_task(auth, matching.clone()).await?;
     let response = auth_request(
         auth,
         Method::GET,
@@ -7716,7 +7739,7 @@ async fn waiting_activity(
         lorebay_core::read_task_by_id(&auth.library, &owner, task.task_id.expose(), None).await?;
     assert_eq!(waiting.task.state, lorebay_core::TaskState::Waiting);
     assert!(waiting.task.claim.is_none());
-    lorebay_testkit::age_task(auth.database.connection(), matching).await?;
+    age_waiting_task(auth, matching).await?;
     auth.library
         .run_write(async |w| {
             lorebay_core::cancel_task(
@@ -7756,4 +7779,11 @@ async fn waiting_cancel(
         .await
         .err()
         .context("Cancellation must be refused")
+}
+
+async fn age_waiting_task(auth: &lorebay_auth::AuthState, matching: SimpleExpr) -> Result<()> {
+    let tx = auth.database.begin_write().await?;
+    lorebay_testkit::age_task(&tx, matching).await?;
+    tx.commit().await?;
+    Ok(())
 }

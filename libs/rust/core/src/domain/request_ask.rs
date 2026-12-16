@@ -1,3 +1,4 @@
+use super::stored::stored_time;
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
 use std::slice::from_ref;
@@ -12,7 +13,7 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::person_requests::person_request_result;
-use super::request_decide::{database_now, is_task_holding_caller, request_event};
+use super::request_decide::{is_task_holding_caller, request_event};
 use super::request_routing::lock_request_space;
 use super::space_access::WRITE_ROLES;
 use super::spaces::space_address;
@@ -436,7 +437,7 @@ async fn opening(
         (authorized.space.id, number),
         (kind, task.as_ref()),
         recipient,
-        database_now(write.transaction()).await?,
+        stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
     Ok((row, task))
 }

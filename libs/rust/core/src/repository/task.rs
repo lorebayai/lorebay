@@ -1,10 +1,11 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::time::Duration;
 
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
-    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LikeExpr, LockType, Order, Query,
-    SimpleExpr, WindowStatement,
+    Alias, Asterisk, CaseStatement, Expr, ExprTrait, Func, LikeExpr, LockBehavior, LockType, Order,
+    Query, SimpleExpr, WindowStatement,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -48,6 +49,8 @@ pub(crate) struct TaskAfter {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskRepository<'a, C> {
     pub connection: &'a C,
+    #[builder(default = None)]
+    pub snapshot: Option<(DateTimeWithTimeZone, Duration)>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -97,10 +100,57 @@ impl TaskListFilter<'_> {
 }
 
 impl<C: ConnectionTrait> TaskRepository<'_, C> {
+    fn query(&self) -> Select<Entity> {
+        let mut query = Entity::find();
+        if let Some((now, lease)) = self.snapshot {
+            QuerySelect::query(&mut query).from_clear().from_subquery(
+                super::task_snapshot::snapshot(now, lease, self.connection.get_database_backend()),
+                Entity,
+            );
+        }
+        query
+    }
+
+    pub async fn next_lapsed(
+        &self,
+        now: DateTimeWithTimeZone,
+        grace: Duration,
+    ) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::State.eq("working"))
+            .filter(Column::ClaimLapsesAt.lte(now))
+            .filter(
+                Condition::any().add(Column::ClaimLapsedAt.is_null()).add(
+                    Column::ClaimLapsedAt.lte(
+                        now - chrono::Duration::from_std(grace)
+                            .map_err(|e| DbErr::Type(e.to_string()))?,
+                    ),
+                ),
+            )
+            .order_by_asc(Column::ClaimLapsesAt)
+            .order_by_asc(Column::Id);
+        self.worker(query).one(self.connection).await
+    }
+    pub async fn next_quiet(&self, after: Option<Uuid>) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find().filter(Column::State.is_in(["working", "waiting"]));
+        if let Some(after) = after {
+            query = query.filter(Column::Id.gt(after));
+        }
+        self.worker(query.order_by_asc(Column::Id))
+            .one(self.connection)
+            .await
+    }
+    fn worker(&self, query: Select<Entity>) -> Select<Entity> {
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_with_behavior(LockType::NoKeyUpdate, LockBehavior::SkipLocked)
+        } else {
+            query
+        }
+    }
     pub async fn count_by_spaces(&self, spaces: &[Uuid]) -> Result<HashMap<Uuid, u64>, DbErr> {
         super::count_by_space(
             self.connection,
-            Entity::find(),
+            self.query(),
             Column::SpaceId,
             Column::Id,
             spaces,
@@ -116,7 +166,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         if agents.is_empty() || spaces.is_empty() {
             return Ok(Vec::new());
         }
-        Entity::find()
+        self.query()
             .filter(Column::SpaceId.is_in(spaces.iter().copied()))
             .filter(Column::Holder.is_in(agents.iter().copied()))
             .filter(Column::State.is_in(["working", "waiting"]))
@@ -177,7 +227,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .from_subquery(ranked, Alias::new("ranked"))
             .and_where(Expr::col(Alias::new("position")).eq(1))
             .to_owned();
-        Entity::find()
+        self.query()
             .select_only()
             .columns([Column::AgentId, Column::State, Column::EndedAt])
             .filter(Column::Id.in_subquery(latest))
@@ -190,7 +240,8 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         if ids.is_empty() {
             return Ok(());
         }
-        let mut query = Entity::find()
+        let mut query = self
+            .query()
             .filter(Column::Id.is_in(ids.iter().copied()))
             .order_by_asc(Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
@@ -204,21 +255,24 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
         };
-        Entity::find_by_id(id).one(self.connection).await
+        self.query()
+            .filter(Column::Id.eq(id))
+            .one(self.connection)
+            .await
     }
 
     pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        Entity::find()
+        self.query()
             .filter(Column::Id.is_in(ids.iter().copied()))
             .all(self.connection)
             .await
     }
 
     pub async fn by_random_ids(&self, space: &str, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
+        self.query()
             .filter(Column::SpaceId.eq(stored_id(space)))
             .filter(Column::RandomId.is_in(ids.iter().copied()))
             .all(self.connection)
@@ -226,14 +280,14 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn by_random_id(&self, task_id: &str) -> Result<Option<Model>, DbErr> {
-        Entity::find()
+        self.query()
             .filter(Column::RandomId.eq(decode_task_id(task_id)))
             .one(self.connection)
             .await
     }
 
     pub async fn by_number(&self, space_id: &str, number: i64) -> Result<Option<Model>, DbErr> {
-        Entity::find()
+        self.query()
             .filter(Column::SpaceId.eq(stored_id(space_id)))
             .filter(Column::Number.eq(number))
             .one(self.connection)
@@ -244,7 +298,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         &self,
         query: &NamespaceTaskQuery<'_>,
     ) -> Result<Vec<Uuid>, DbErr> {
-        namespace_query(query)
+        namespace_query(self.query(), query)
             .select_only()
             .column(Column::SpaceId)
             .distinct()
@@ -260,7 +314,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         after: Option<&NamespaceTaskAfter>,
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
-        let mut query = namespace_query(query);
+        let mut query = namespace_query(self.query(), query);
         if let Some(after) = after {
             query = query.filter(
                 Condition::any()
@@ -298,7 +352,8 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         after: Option<&TaskAfter>,
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
-        let mut query = Entity::find()
+        let mut query = self
+            .query()
             .filter(Column::SpaceId.eq(stored_id(space_id)))
             .filter(filter.condition(self.connection.get_database_backend()));
         if let Some(after) = after {
@@ -326,7 +381,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         filter: &TaskListFilter<'_>,
         done_after: i64,
     ) -> Result<Vec<(String, i64)>, DbErr> {
-        Entity::find()
+        self.query()
             .filter(Column::SpaceId.eq(space_id))
             .filter(filter.condition(self.connection.get_database_backend()))
             .filter(
@@ -345,7 +400,8 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn list_group(&self, group: GroupQuery<'_>) -> Result<Vec<GroupTask>, DbErr> {
-        let query = Entity::find()
+        let query = self
+            .query()
             .filter(Column::SpaceId.eq(group.space_id))
             .filter(Expr::expr(group_expression()).eq(group.group.as_str()))
             .filter(
@@ -393,7 +449,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
         };
-        let query = Entity::find_by_id(id);
+        let query = self.query().filter(Column::Id.eq(id));
         let query = if self.connection.get_database_backend() == DbBackend::Postgres {
             query.lock(lock)
         } else {
@@ -638,8 +694,8 @@ fn newest_first(
 // Leave room for membership, party and cursor parameters on SQLite.
 const NAMESPACE_SPACE_BATCH: usize = 500;
 
-fn namespace_query(query: &NamespaceTaskQuery<'_>) -> Select<Entity> {
-    Entity::find()
+fn namespace_query(select: Select<Entity>, query: &NamespaceTaskQuery<'_>) -> Select<Entity> {
+    select
         .join(JoinType::InnerJoin, Relation::Space.def())
         .filter(space::Column::TenantId.eq(stored_id(query.tenant_id)))
         .filter(

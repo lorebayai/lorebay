@@ -207,6 +207,7 @@ async fn create(
             let id = first_id(&outcome)?;
             let read = read_task_by_id(state, caller, &encode_task_id(id), None).await?;
             CreatedTask {
+                claim: read.task.claim,
                 removed: Vec::new(),
                 parent: read.task.parent,
                 task_title: read.task.title,

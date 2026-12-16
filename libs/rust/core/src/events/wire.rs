@@ -994,6 +994,13 @@ fn agent_subject(event: &Event) -> Option<Uuid> {
         .and_then(|actor| actor.agent_id)
         .or_else(|| {
             event
+                .metadata
+                .get("agent")
+                .and_then(Value::as_str)
+                .and_then(|id| id.parse().ok())
+        })
+        .or_else(|| {
+            event
                 .refs
                 .record
                 .as_ref()
@@ -1012,7 +1019,14 @@ fn agent_subject(event: &Event) -> Option<Uuid> {
 fn request_moment(kind: EventKind, event: &mut Event) -> Result<()> {
     if !matches!(
         kind,
-        REQUEST_CREATED | REQUEST_RESOLVED | REQUEST_WITHDRAWN | REQUEST_STALE
+        REQUEST_CREATED
+            | REQUEST_RESOLVED
+            | REQUEST_WITHDRAWN
+            | REQUEST_STALE
+            | TASK_CANCELED
+            | TASK_FINISHED
+            | TASK_UNCLAIMED
+            | TASK_CHANGED
     ) {
         return Ok(());
     }

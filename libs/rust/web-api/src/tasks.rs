@@ -188,6 +188,7 @@ pub(crate) enum ApiTaskState {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct CreatedTaskResponse {
+    claim: Option<TaskClaimResponse>,
     outcome: WriteOutcome,
     #[schema(required = true)]
     parent: Option<ParentTaskResponse>,
@@ -615,16 +616,18 @@ impl ReadTaskQuery {
     }
 }
 
-impl From<CreatedTask> for CreatedTaskResponse {
-    fn from(task: CreatedTask) -> Self {
-        Self::builder()
+impl TryFrom<CreatedTask> for CreatedTaskResponse {
+    type Error = ApiProblem;
+    fn try_from(task: CreatedTask) -> Result<Self, Self::Error> {
+        Ok(Self::builder()
+            .claim(task.claim.map(TryInto::try_into).transpose()?)
             .outcome(WriteOutcome::Done)
             .parent(task.parent.map(Into::into))
             .key(task.key)
             .task_id(task.task_id)
             .title(task.task_title)
             .removed(task.removed)
-            .build()
+            .build())
     }
 }
 
@@ -1025,6 +1028,7 @@ pub(crate) async fn create<S: WebApiState>(
             let id = encode_task_id(outcome.result_ids[0]);
             let read = read_task_by_id(state.library(), &caller, &id, None).await?;
             CreatedTask {
+                claim: read.task.claim,
                 parent: read.task.parent,
                 task_title: read.task.title,
                 key: read.task.key,
@@ -1033,7 +1037,7 @@ pub(crate) async fn create<S: WebApiState>(
             }
         }
     };
-    Ok((StatusCode::CREATED, Json(task.into())))
+    Ok((StatusCode::CREATED, Json(task.try_into()?)))
 }
 
 #[utoipa::path(
@@ -1117,7 +1121,7 @@ pub(crate) async fn change<S: WebApiState>(
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<ChangeTaskRequest>,
 ) -> Result<Json<TaskWriteResponse>, ApiProblem> {
-    let changes = request.clone().try_into()?;
+    let changes: TaskChanges = request.clone().try_into()?;
     let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
     let call = (
         "PATCH",
@@ -1128,13 +1132,13 @@ pub(crate) async fn change<S: WebApiState>(
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
-        operation: WriteOperation::ChangeTask,
+        operation: if changes.state == Some(TaskState::Canceled) {
+            WriteOperation::CancelTask
+        } else {
+            WriteOperation::ChangeTask
+        },
         target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    if key.is_some() {
-        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
-            .await?;
-    }
     let target = TaskTarget {
         path_space: Some(&space),
         task_id: &task_id,
@@ -1209,10 +1213,6 @@ pub(crate) async fn claim<S: WebApiState>(
         operation: WriteOperation::ClaimTask,
         target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    if key.is_some() {
-        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
-            .await?;
-    }
     let target = TaskTarget {
         path_space: Some(&space),
         task_id: &task_id,
@@ -1295,10 +1295,6 @@ pub(crate) async fn append_checkpoint<S: WebApiState>(
         operation: WriteOperation::AddCheckpoint,
         target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    if key.is_some() {
-        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
-            .await?;
-    }
     let target = TaskTarget {
         path_space: Some(&space),
         task_id: &task_id,
@@ -1422,10 +1418,6 @@ pub(crate) async fn finish<S: WebApiState>(
         operation: WriteOperation::ChangeTask,
         target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    if key.is_some() {
-        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
-            .await?;
-    }
     let target = TaskTarget {
         path_space: Some(&space),
         task_id: &task_id,
@@ -1505,10 +1497,6 @@ pub(crate) async fn cancel<S: WebApiState>(
         operation: WriteOperation::CancelTask,
         target: CallTarget::Object(lorebay_core::TargetKind::Task, &task_id),
     };
-    if key.is_some() {
-        lorebay_core::authorize_repeat(state.library(), &caller, call.operation, call.target)
-            .await?;
-    }
     let target = TaskTarget {
         path_space: Some(&space),
         task_id: &task_id,

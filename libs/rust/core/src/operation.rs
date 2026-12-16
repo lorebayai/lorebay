@@ -823,6 +823,9 @@ pub struct Write<'a> {
 }
 
 impl Write<'_> {
+    pub(crate) fn clock_millis(&self) -> InterfaceResult<i64> {
+        self.state.now_millis()
+    }
     pub(crate) fn now_millis(&self) -> InterfaceResult<i64> {
         let now = self.state.now_millis()?;
         Ok(*self.task_time.get_or_init(|| now))

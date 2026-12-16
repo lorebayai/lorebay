@@ -18,7 +18,7 @@ impl MigrationTrait for Migration {
         manager.create_table(checkpoint()).await?;
         manager
             .create_index(index(
-                "space_task_claim_deadline",
+                "space_task_state_claim_lapses_at_idx",
                 SpaceTask::Table,
                 [SpaceTask::State, SpaceTask::ClaimLapsesAt],
             ))

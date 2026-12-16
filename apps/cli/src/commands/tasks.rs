@@ -1,5 +1,6 @@
 use reqwest::Method;
 use serde_json::{Value, json};
+use std::io::{IsTerminal, stdin};
 
 use crate::addressing::Space;
 use crate::args::{Page, TaskCommand, TaskFilters};
@@ -87,10 +88,10 @@ async fn cancel(space: &Space, task_id: &str, reason: &str, yes: bool) -> Result
                 ));
             }
         };
-        output::confirm(
-            "Cancel task",
-            preview["preview"][0].as_str().unwrap_or_default(),
-        )?;
+        if stdin().is_terminal() {
+            output::hint(preview["preview"][0].as_str().unwrap_or_default())?;
+        }
+        output::confirm("Cancel task", task_id)?;
     }
     let body = http
         .authorized(
@@ -173,16 +174,16 @@ fn task_field(item: &Value, field: &str) -> String {
         if claim.is_null() {
             String::new()
         } else {
-            format!(
-                "{}{}",
-                display_value(&claim["lapses_at"]),
-                if claim["lapsed"] == true {
-                    " · claim lapsed"
-                } else {
-                    ""
-                }
-            )
+            display_value(&claim["lapses_at"])
         }
+    } else if field == "state"
+        && item["state"] == "canceled"
+        && item["state_changed_agent_id"].is_null()
+    {
+        item["state_changed_by"].as_str().map_or_else(
+            || "canceled".into(),
+            |person| format!("canceled by {person}"),
+        )
     } else if field == "parent" {
         display_value(&item["parent"]["key"])
     } else {

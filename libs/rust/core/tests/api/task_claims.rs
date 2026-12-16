@@ -198,8 +198,18 @@ async fn claim_records(fixture: &super::helpers::Fixture) {
     assert!(committed[0].is_empty());
     lease_lifecycle(fixture, &state, &clock, &task, &other).await;
     quiet_lifecycle(fixture, &state, &clock).await;
+    quiet_confirmation(fixture, &clock, &other).await;
     let committed = records.lock().unwrap();
     let facts = committed.iter().flatten().collect::<Vec<_>>();
+    assert!(
+        facts
+            .iter()
+            .filter(|fact| fact.event_kind == Some(lorebay_core::TASK_FLAGS_CHANGED))
+            .all(|fact| !serde_json::json!(&fact.metadata)
+                .to_string()
+                .contains("words"))
+    );
+
     assert_eq!(
         facts
             .iter()
@@ -310,6 +320,11 @@ async fn lease_lifecycle(
         .await
         .unwrap();
     clock.advance(41);
+    let refused = state
+        .run_write(async |w| claim_task(w, &fixture.agent, target(task)).await)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "task.state_invalid");
     while state
         .run_write(lorebay_core::change_lapsed_claims)
         .await
@@ -330,6 +345,24 @@ async fn lease_lifecycle(
     );
     assert!(withdrawn.decided_by.is_none());
 
+    let events = super::helpers::wait_for_events(&fixture.database, 1, |e| {
+        e.kind == "task.finished"
+            && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(task.key.as_str())
+    })
+    .await
+    .unwrap();
+    let event = events
+        .iter()
+        .find(|e| {
+            e.kind == "task.finished"
+                && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(task.key.as_str())
+        })
+        .unwrap();
+    assert!(event.actor.is_none());
+    assert_eq!(
+        event.states.as_ref().unwrap().after.as_deref(),
+        Some("failed")
+    );
     assert_eq!(failed.result, "Partial work");
     assert_eq!(
         failed.state_reason.as_deref(),
@@ -535,6 +568,143 @@ async fn quiet_lifecycle(fixture: &Fixture, state: &lorebay_core::LibraryState, 
 
 #[expect(
     clippy::unwrap_used,
+    clippy::too_many_lines,
+    reason = "one confirmation crosses a median change and observes the routed cancellation event"
+)]
+async fn quiet_confirmation(fixture: &Fixture, clock: &Arc<StepClock>, other: &Caller) {
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        task_timers: Some(lorebay_core::TaskTimers {
+            claim_lease: Duration::from_secs(3600),
+            quiet: Duration::from_secs(60),
+            quiet_early: Duration::from_secs(30),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let task = super::helpers::new_task(&state, &fixture.agent, "Quiet confirmation").await;
+    assert!(task.claim.is_some());
+    clock.advance(70);
+    quiet_steps(&state).await;
+    let input = lorebay_core::CancelTaskInput {
+        reason: "Stopped".into(),
+        confirm: false,
+    };
+    let preview = state
+        .run_write(async |w| {
+            lorebay_core::cancel_task(w, &fixture.person, target(&task), input).await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(preview.code(), "validation.failed");
+    let history_clock = Arc::new(StepClock::at(clock.now() - Duration::from_secs(1800)));
+    let history = fixture.state_with(Gates {
+        clock: Some(history_clock.clone()),
+        ..Default::default()
+    });
+    let cadence = super::helpers::new_task(&history, &fixture.agent, "Cadence history").await;
+    for _ in 0..7 {
+        history
+            .run_write(async |w| {
+                lorebay_core::add_checkpoint(
+                    w,
+                    &fixture.agent,
+                    target(&cadence),
+                    lorebay_core::NewCheckpoint {
+                        headline: "Progress".to_owned().try_into().unwrap(),
+                        body: None,
+                        steps: None,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        history_clock.advance(120);
+    }
+    let refused = state
+        .run_write(async |w| {
+            lorebay_core::cancel_task(
+                w,
+                &fixture.person,
+                target(&task),
+                lorebay_core::CancelTaskInput {
+                    reason: "Stopped".into(),
+                    confirm: true,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), "task.not_abandoned");
+    quiet_steps(&state).await;
+    assert!(
+        read_at(&state, &fixture.person, &task)
+            .await
+            .flags
+            .is_empty()
+    );
+    clock.advance(3601);
+    lorebay_core::change_space_member_role(&state, &fixture.person, SPACE, "bob", SpaceRole::Admin)
+        .await
+        .unwrap();
+    let admin = Caller {
+        agent: None,
+        ..other.clone()
+    };
+    state
+        .run_write(async |w| {
+            lorebay_core::cancel_task(
+                w,
+                &admin,
+                target(&task),
+                lorebay_core::CancelTaskInput {
+                    reason: "Stopped by admin".into(),
+                    confirm: true,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let events = super::helpers::wait_for_events(&fixture.database, 1, |e| {
+        e.kind == "task.canceled"
+            && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(task.key.as_str())
+    })
+    .await
+    .unwrap();
+    let event = events
+        .iter()
+        .find(|e| {
+            e.kind == "task.canceled"
+                && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(task.key.as_str())
+        })
+        .unwrap();
+    assert_eq!(
+        event.states.as_ref().unwrap().before.as_deref(),
+        Some("working")
+    );
+    assert_eq!(
+        event.states.as_ref().unwrap().after.as_deref(),
+        Some("canceled")
+    );
+    assert_eq!(
+        event.metadata["agent"],
+        serde_json::json!(fixture.agent.agent.as_ref().unwrap().id)
+    );
+    assert_eq!(
+        event.recipients,
+        vec![uuid::Uuid::parse_str(fixture.person.person_id()).unwrap()]
+    );
+    assert_eq!(
+        event.actor.as_ref().unwrap().person_id.to_string(),
+        admin.person_id
+    );
+}
+
+#[expect(
+    clippy::unwrap_used,
     reason = "scenario assertions require successful public operations"
 )]
 async fn quiet_steps(state: &lorebay_core::LibraryState) {
@@ -601,24 +771,72 @@ async fn renewal_beats_lapse(fixture: &Fixture) {
             .await
     });
     pause.reached().await;
-    let (pid_tx, mut pid) = mpsc::unbounded_channel();
     let second = fixture.state_with(Gates {
         clock: Some(clock.clone()),
-        task_timers: Some(timers),
-        report_pid: Some(pid_tx),
+        task_timers: Some(timers.clone()),
         ..Default::default()
     });
-    let second =
-        tokio::spawn(async move { second.run_write(lorebay_core::change_lapsed_claims).await });
-    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    assert!(
+        !second
+            .run_write(lorebay_core::change_lapsed_claims)
+            .await
+            .unwrap()
+    );
     pause.release();
     first.await.unwrap().unwrap();
-    assert!(!second.await.unwrap().unwrap());
     assert!(
         !read_at(&state, &fixture.person, &task)
             .await
             .claim
             .unwrap()
             .lapsed
+    );
+    lapse_beats_renewal(fixture, &task, clock, timers, &state).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "a commit barrier proves a late holder observes the fully applied rule outcome"
+)]
+async fn lapse_beats_renewal(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    clock: Arc<StepClock>,
+    timers: lorebay_core::TaskTimers,
+    state: &lorebay_core::LibraryState,
+) {
+    clock.advance(86_402);
+    let pause = Pause::default();
+    let job = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        task_timers: Some(timers),
+        before_commit: Some(pause.gate()),
+        ..Default::default()
+    });
+    let job = tokio::spawn(async move { job.run_write(lorebay_core::change_lapsed_claims).await });
+    pause.reached().await;
+    let (pid_tx, mut pid) = mpsc::unbounded_channel();
+    let writer = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        report_pid: Some(pid_tx),
+        ..Default::default()
+    });
+    let caller = fixture.agent.clone();
+    let held = task.clone();
+    let writer = tokio::spawn(async move {
+        writer
+            .run_write(async |w| claim_task(w, &caller, target(&held)).await)
+            .await
+    });
+    fixture.wait_for_lock(next_pid(&mut pid).await).await;
+    pause.release();
+    assert!(job.await.unwrap().unwrap());
+    assert_eq!(
+        writer.await.unwrap().unwrap_err().code(),
+        "task.state_invalid"
+    );
+    assert_eq!(
+        read_at(state, &fixture.person, task).await.state,
+        TaskState::Failed
     );
 }

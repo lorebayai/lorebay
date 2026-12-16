@@ -741,7 +741,7 @@ async fn list_tasks_returns_working_group_in_activity_order() {
     let server = Server::configured_with_users(
         &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |config| {
-            config["timers"] = json!({"claim_lease":"1s", "quiet":"1h", "quiet_early":"1h"});
+            config["timers"] = json!({"claim_lease":"1h", "quiet":"1h", "quiet_early":"1h"});
         },
     )
     .await;
@@ -1298,7 +1298,7 @@ async fn task_time_groups(server: &Server, person: &Value, agent: &Value, task: 
             - millis(&current["latest_checkpoint"]["at"])
                 .as_i64()
                 .unwrap(),
-        1_000
+        3_600_000
     );
     expire_claim_only(server, task).await;
     let query = [("keyword", "Task 0"), ("limit", "1")];
@@ -1355,30 +1355,7 @@ async fn assert_task_list_ids(server: &Server, agent: &Value, expected: &[Value]
 }
 
 async fn expire_claim_only(server: &Server, task: &Value) {
-    use sea_orm::prelude::DateTimeUtc;
-    use sea_orm::{
-        ConnectionTrait,
-        sea_query::{Alias, Expr, ExprTrait, Query},
-    };
-    use std::time::SystemTime;
-    let database = server.open_database().await;
-    let expired: DateTimeUtc = (SystemTime::now() - Duration::from_secs(1)).into();
-    database
-        .execute(
-            &Query::update()
-                .table(Alias::new("space_task"))
-                .value(Alias::new("claim_lapses_at"), expired.fixed_offset())
-                .and_where(
-                    Expr::col(Alias::new("random_id")).eq(lorebay_core::decode_task_id(
-                        task["task_id"].as_str().unwrap(),
-                    )
-                    .unwrap()),
-                )
-                .to_owned(),
-        )
-        .await
-        .unwrap();
-    database.close().await.unwrap();
+    helpers::expire_claim(server, task, Duration::from_secs(1)).await;
 }
 
 fn group_count(page: &Value, name: &str) -> u64 {

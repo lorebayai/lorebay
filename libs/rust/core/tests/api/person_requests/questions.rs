@@ -1327,6 +1327,49 @@ async fn hold_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
         fixture.person.person_id
     );
     assert_eq!(passed.details.hold.as_ref().unwrap().state, "taken_back");
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    let task = fixture.task("Eligibility settlement").await;
+    let ask = question(fixture,&fixture.agent,&bob,json!({"question":"Proceed?","task_id":task.task_id,"wait":true,"options":[{"label":"Yes"}]})).await?;
+    let words = serde_json::to_value(ask.request.details.words.as_ref().unwrap())?;
+    answer(
+        fixture,
+        &holder,
+        &ask.request.details.id,
+        json!({"option":words["options"][0]["id"],"hold":true}),
+    )
+    .await?;
+    let deadline = backdate(fixture, &ask.request.details.id).await?;
+    change_space_member_role(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        "bob",
+        SpaceRole::Viewer,
+    )
+    .await?;
+    let task_read = fixture.read(&task).await.task;
+    assert_eq!(task_read.state, lorebay_core::TaskState::Working);
+    assert_eq!(task_read.state_changed_at, deadline.timestamp_millis());
+    assert_eq!(
+        task_read.claim.unwrap().lapses_at,
+        deadline.timestamp_millis() + 1_800_000
+    );
+    let events = wait_for_events(&fixture.database, 1, |e| {
+        e.kind == "task.changed"
+            && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(task.key.as_str())
+            && e.states.as_ref().and_then(|s| s.after.as_deref()) == Some("working")
+    })
+    .await?;
+    assert!(events.iter().any(|e| e.kind == "task.changed"
+        && e.refs.record.as_ref().and_then(|r| r.key.as_deref()) == Some(task.key.as_str())
+        && e.states.as_ref().and_then(|s| s.after.as_deref()) == Some("working")));
     stale_hold(fixture, false).await?;
     stale_hold(fixture, true).await?;
     Ok(())
@@ -1694,7 +1737,9 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
         lorebay_core::TaskState::Waiting
     );
     let deadline = held.request.details.hold.context("held answer")?.deadline.0;
+    let reads = super::super::helpers::Records::default();
     let delayed = fixture.state_with(Gates {
+        records: Some(reads.clone()),
         clock: Some(Arc::new(StepClock::at(
             (deadline + Duration::seconds(20)).into(),
         ))),
@@ -1705,6 +1750,8 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
             .await?
             .task;
     assert_eq!(resumed.state, lorebay_core::TaskState::Working);
+    assert!(reads.lock().unwrap().is_empty());
+
     assert_eq!(resumed.state_changed_at, deadline.timestamp_millis());
     assert_eq!(
         resumed.claim.unwrap().lapses_at,

@@ -8,7 +8,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::stored::{require_stored_id, valid_wire_time, wire_time};
+use super::stored::{require_stored_id, stored_time, valid_wire_time, wire_time};
 use super::tasks::{
     LIST_TASKS, filter_person_id, listing_filter, listing_space, named_task, names_for, parents_for,
 };
@@ -71,7 +71,6 @@ pub async fn list_task_groups(
     options: PageOptions,
     query: TaskGroupQuery,
 ) -> Result<TaskGroups, TaskError> {
-    super::request_hold_job::settle_task_holds(state, caller).await?;
     let filters = query.filters;
     filters.validate()?;
     options.validate()?;
@@ -99,6 +98,10 @@ pub async fn list_task_groups(
                 let read = GroupRead {
                     repository: TaskRepository::builder()
                         .connection(handle.transaction())
+                        .snapshot(Some((
+                            stored_time(now)?,
+                            state.settings().task_timers.claim_lease,
+                        )))
                         .build(),
                     filter: listing_filter(&filters, person_id.as_deref(), caller)?,
                     space_id,
@@ -137,7 +140,7 @@ pub(super) async fn summaries(
     let names = names_for(&caller.tenant_id, handle, &records, empty()).await?;
     Ok(records
         .into_iter()
-        .map(|record| named_task(record, &names, Some(now), &parents).map(TaskSummary::from))
+        .map(|record| named_task(record, &names, now, true, &parents).map(TaskSummary::from))
         .collect::<Result<_, _>>()?)
 }
 

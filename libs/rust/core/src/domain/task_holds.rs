@@ -37,14 +37,27 @@ pub async fn claim_task(
     task.holder = Some(agent);
     task.agent_id = Some(agent);
     let unchanged = task == original;
+    if original.state == "planned" {
+        task.claim_lapsed_at = None;
+        task.lapsed_holder = None;
+    }
     super::task_leases::renew(write, caller, &mut task).await?;
+    if original.state == "planned" {
+        super::task_leases::flag_event(
+            write,
+            &caller.tenant_id,
+            &task,
+            &super::task_leases::flags(&original, write.now_millis()?),
+            write.now_millis()?,
+        )?;
+    }
     if unchanged {
         let result = full_task(
             &caller.tenant_id,
             write.handle(),
             task,
             None,
-            write.now_millis()?,
+            (write.now_millis()?, write.task_timers().claim_lease),
         )
         .await?;
         write.finish_without_record();
@@ -66,7 +79,14 @@ async fn save_hold(
         .build()
         .update(task.into_active_model().reset_all())
         .await?;
-    let result = full_task(tenant, write.handle(), task, None, write.now_millis()?).await?;
+    let result = full_task(
+        tenant,
+        write.handle(),
+        task,
+        None,
+        (write.now_millis()?, write.task_timers().claim_lease),
+    )
+    .await?;
     write.record(operation, tenant, vec![refs]);
     Ok(result)
 }

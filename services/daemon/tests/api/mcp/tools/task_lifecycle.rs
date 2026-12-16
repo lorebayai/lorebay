@@ -205,6 +205,14 @@ async fn claim_task_refuses_takeover_and_holder_completes_upload() {
         file["key"]
     );
 
+    let before = tasks::read(&server, &person, &task_key(1)).await;
+    let mut repeated = report.clone();
+    repeated["idempotency_key"] = json!(uuid::Uuid::now_v7());
+    assert_eq!(
+        call(&server, &agent, "upload_file", repeated).await,
+        complete
+    );
+    assert_eq!(tasks::read(&server, &person, &task_key(1)).await, before);
     transition(&server, &agent, &task, "done", None).await;
     assert_eq!(call(&server, &agent, "upload_file", report).await, complete);
     server.stop().await;

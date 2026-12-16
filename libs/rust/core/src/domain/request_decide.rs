@@ -15,7 +15,7 @@ use super::person_requests::person_request_result;
 use super::request_ask::{clean_optional, invalid};
 use super::request_routing::lock_request_space;
 use super::space_access::{READ_ROLES, WRITE_ROLES};
-use super::stored::{require_stored_id, stored_id};
+use super::stored::{require_stored_id, stored_id, stored_time};
 use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
     PersonRequestError,
@@ -190,7 +190,7 @@ pub async fn record_request_pickup(
         write.finish_without_record();
         return Ok(row.picked_up_at.map(|at| ApiTime(at.with_timezone(&Utc))));
     }
-    let now = database_now(write.transaction()).await?;
+    let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     settle_or_take_back(write, &mut row, now, HoldAction::Keep).await?;
     super::task_leases::reconcile_request(write, &row).await?;
     if row.status == "resolved" && row.picked_up_at.is_none() {
@@ -314,7 +314,7 @@ pub(super) async fn stale_task_requests(
     caller: &Caller,
     task: &space_task::Model,
 ) -> Result<(), PersonRequestError> {
-    let now = database_now(write.transaction()).await?;
+    let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     let rows = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
@@ -418,7 +418,7 @@ async fn decide(
     }
     let mut cleaner = TextSanitizer::new();
     clean_decision(&row, operation, &mut input, &mut cleaner)?;
-    let now = database_now(write.transaction()).await?;
+    let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     let action = if input.undo == Some(true) {
         HoldAction::TakeBack
     } else {

@@ -310,7 +310,7 @@ fn check_task_state(
     if action == TaskAction::Cancel && !held && (caller.is_agent() || task.state != "planned") {
         return Err(TaskAccessError::StateInvalid(task.state.clone()));
     }
-    if action == TaskAction::PlanChild && task.state != "working" {
+    if action == TaskAction::PlanChild && !matches!(task.state.as_str(), "working" | "waiting") {
         return Err(TaskAccessError::StateInvalid(task.state.clone()));
     }
     if action == TaskAction::Claim && held && task.holder != caller.agent_id() {

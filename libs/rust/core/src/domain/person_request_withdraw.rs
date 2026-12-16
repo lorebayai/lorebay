@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::key::{ItemRef, KeyKind};
 use super::person_request_events::request_event_metadata;
 use super::person_requests::{person_request_result, unknown_request};
-use super::request_decide::{HoldAction, database_now, settle_or_take_back};
+use super::request_decide::{HoldAction, settle_or_take_back};
 use super::space_access::{READ_ROLES, check_space, tenant_space};
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::time::now_millis;
@@ -93,7 +93,7 @@ pub async fn withdraw_person_request(
         return person_request_result(caller, (write.handle(), &kinds), &space, item).await;
     }
     if parent.status == "pending" {
-        let now = database_now(write.transaction()).await?;
+        let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
         settle_or_take_back(write, &mut parent, now, HoldAction::TakeBack).await?;
         super::task_leases::reconcile_request(write, &parent).await?;
     }

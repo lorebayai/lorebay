@@ -4,6 +4,7 @@ use sea_orm::sea_query::IntoColumnRef;
 use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect, Select};
 use uuid::Uuid;
 
+pub(crate) use agent_activity::AgentActivityRepository;
 pub(crate) use agent_approval::AgentApprovalRepository;
 pub(crate) use agent_file::{AgentFileRepository, SpaceFileAfter, SpaceFileListRequest};
 pub(crate) use checkpoint::CheckpointRepository;
@@ -28,6 +29,7 @@ pub(crate) use task_result::TaskResultRepository;
 pub(crate) use tenant::TenantRepository;
 pub(crate) use tenant_slug::TenantSlugRepository;
 
+mod agent_activity;
 mod agent_approval;
 mod agent_departure_notice;
 pub(crate) use agent_departure_notice::AgentDepartureNoticeRepository;
@@ -44,6 +46,7 @@ mod space;
 mod space_slug;
 mod task;
 mod task_result;
+mod task_snapshot;
 mod tenant;
 mod tenant_slug;
 

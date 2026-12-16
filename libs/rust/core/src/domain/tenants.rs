@@ -6,14 +6,17 @@ use lorebay_storage::{
     ScopeKind, covering_tombstones, erase,
 };
 use lorebay_types::is_reserved;
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel,
+    QueryFilter, Set,
+};
 use serde_json::{Value, json};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
-use crate::entity::space_tenant;
+use crate::entity::{agent_activity, space_tenant};
 use crate::operation::object_refs;
 use crate::repository::{AgentDepartureNoticeRepository, TenantRepository, TenantSlugRepository};
 use crate::{
@@ -661,8 +664,6 @@ async fn erased_tenants<C: ConnectionTrait>(
 }
 
 async fn delete_agent_activity(write: &Write<'_>, tenant: Uuid) -> Result<(), TenantError> {
-    use crate::entity::agent_activity;
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
     agent_activity::Entity::delete_many()
         .filter(agent_activity::Column::TenantId.eq(tenant))
         .exec(write.transaction())

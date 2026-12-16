@@ -5,11 +5,11 @@ use std::time::Duration;
 
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use api_helpers::{
-    Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, decode_claims, list_page,
-    login, millis, namespace_space_path, request, task_key,
+    Server, TEST_PASSWORD, assert_problem, authorize_for, call, create_space, decode_claims,
+    list_page, login, millis, namespace_space_path, request, task_key,
 };
 
 use super::helpers::{
@@ -482,6 +482,40 @@ async fn cancel_task_requires_abandonment_and_confirmation_for_admin() {
         .await,
         StatusCode::FORBIDDEN,
         "access.role_not_allowed",
+    )
+    .await;
+    let parent = create(&server, &agent, SPACE, "Return parent").await;
+    let returned = plan(&server, &agent, &parent, "Cross-sponsor return").await;
+    call(
+        &server,
+        &bob_agent,
+        "claim_task",
+        json!({"task_id":returned["task_id"]}),
+    )
+    .await;
+    super::helpers::expire_claim(&server, &returned, Duration::from_secs(86_460)).await;
+    timeout(Duration::from_secs(35), async {
+        loop {
+            if read(&server, &person, returned["key"].as_str().unwrap()).await["state"] == "planned"
+            {
+                break;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let path = format!("{}/{}", tasks_path(), returned["task_id"].as_str().unwrap());
+    assert_problem(
+        idempotency::send(
+            &server,
+            &bob_agent,
+            (Method::PATCH, &path, &uuid::Uuid::now_v7().to_string()),
+            json!({"title":"Late write"}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "task.claim_lapsed",
     )
     .await;
     space_member(&server, &person, Method::DELETE, "").await;

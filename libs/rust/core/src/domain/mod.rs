@@ -50,9 +50,11 @@ pub use task_filter::*;
 pub use task_group::*;
 pub use task_holds::*;
 pub use task_input::*;
+pub use task_leases::*;
 pub use task_list::*;
 pub use task_results::*;
 pub use task_state::*;
+pub use task_time_jobs::*;
 pub use tasks::*;
 pub use tenant_input::*;
 pub use tenants::*;
@@ -211,9 +213,11 @@ mod task_filter;
 mod task_group;
 mod task_holds;
 mod task_input;
+mod task_leases;
 mod task_list;
 mod task_results;
 mod task_state;
+mod task_time_jobs;
 mod tasks;
 mod tenant_input;
 mod tenants;
@@ -250,8 +254,3 @@ pub(super) fn format_count(count: usize) -> String {
     }
     formatted
 }
-
-mod task_leases;
-mod task_time_jobs;
-pub use task_leases::*;
-pub use task_time_jobs::*;

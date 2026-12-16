@@ -302,7 +302,7 @@ async fn apply_departure(
     take_back_departure_holds(write, &mut rows.requests).await?;
     let mut counts = rows.counts();
     counts.work_transitions = rows.transitions(&input.cause);
-    end_tasks(write.transaction(), &rows, input).await?;
+    end_tasks(write, tenant, &rows, input).await?;
     let requests = rows.requests.iter().map(|row| row.id).collect::<Vec<_>>();
     let actor = input
         .actor_id
@@ -363,7 +363,7 @@ async fn take_back_departure_holds(
     write: &mut Write<'_>,
     requests: &mut Vec<space_person_request::Model>,
 ) -> Result<(), AgentMembershipError> {
-    let now = super::request_decide::database_now(write.transaction()).await?;
+    let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
     // Knowledge proposals and joins cannot carry held decisions.
     for request in requests
         .iter_mut()
@@ -906,10 +906,12 @@ async fn locked_departure_rows(
 }
 
 async fn end_tasks(
-    transaction: &DatabaseTransaction,
+    write: &mut Write<'_>,
+    tenant: &str,
     rows: &DepartureRows,
     input: &AgentDepartureInput,
 ) -> Result<(), AgentMembershipError> {
+    let transaction = write.transaction();
     let now = stored_time(input.now)?;
     let mut model = space_task::ActiveModel {
         holder: Set(None),
@@ -946,6 +948,31 @@ async fn end_tasks(
     model.state = Set("planned".into());
     model.ended_at = Set(None);
     repo.return_to_planners(&returned, model).await?;
+    record_departure_flags(write, tenant, &rows.tasks, input.now).await
+}
+
+async fn record_departure_flags(
+    write: &mut Write<'_>,
+    tenant: &str,
+    tasks: &[space_task::Model],
+    now: i64,
+) -> Result<(), AgentMembershipError> {
+    let final_rows = TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(&tasks.iter().map(|row| row.id).collect::<Vec<_>>())
+        .await?;
+    for row in final_rows {
+        if let Some(before) = tasks.iter().find(|before| before.id == row.id) {
+            super::task_leases::flag_event(
+                write,
+                tenant,
+                &row,
+                &super::task_leases::flags(before, now),
+                now,
+            )?;
+        }
+    }
     Ok(())
 }
 

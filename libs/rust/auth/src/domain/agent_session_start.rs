@@ -38,11 +38,22 @@ pub async fn get_space_session_start(
     session: Option<&str>,
 ) -> Result<Value, NamedAgentError> {
     super::named_agents::validate_session_key(session)?;
+    lorebay_core::record_agent_call(&state.library, caller).await?;
+    read_space_session_start(state, caller, space_id, session).await
+}
+
+/// Assembles a response after the Host has recorded the final named-agent call.
+pub async fn read_space_session_start(
+    state: &AuthState,
+    caller: &Caller,
+    space_id: &str,
+    session: Option<&str>,
+) -> Result<Value, NamedAgentError> {
+    super::named_agents::validate_session_key(session)?;
     let (row, mut connection) = connection_caller(state, caller).await?;
     let agent = caller.agent.clone().ok_or(CallerError::AgentNotNamed)?;
     connection.agent = Some(agent.clone());
     let caller = VerifiedCaller::Agent(connection.clone()).library_caller();
-    lorebay_core::record_agent_call(&state.library, &caller).await?;
     let binding = json!({"connection":connection.agent_sign_in_id,"session":session.unwrap_or(&connection.agent_sign_in_id),"agent":agent.id});
     let transaction = state.database.connection().begin().await?;
     let sponsor = person_by_id(&transaction, &caller.tenant_id, caller.person_id())

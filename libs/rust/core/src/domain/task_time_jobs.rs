@@ -9,6 +9,11 @@ use uuid::Uuid;
 use super::task_leases::{change_lapsed_claims, change_quiet_flags};
 use crate::LibraryState;
 
+pub const LAPSED_CLAIMS_LEASE: LeaseKey = LeaseKey::new(14);
+pub const QUIET_FLAGS_LEASE: LeaseKey = LeaseKey::new(15);
+const TASK_TIME_TICK: Duration = Duration::from_secs(15);
+const TASK_TIME_STEP_BUDGET: Duration = Duration::from_secs(20);
+
 #[derive(Clone, Copy, Debug)]
 enum TaskTimeKind {
     Lapse,
@@ -37,22 +42,22 @@ impl Job for TaskTimeJob {
         ProcessRole::Work
     }
     fn mode(&self) -> RunMode {
-        RunMode::Leased(LeaseKey::new(match self.kind {
-            TaskTimeKind::Lapse => 14,
-            TaskTimeKind::Quiet => 15,
-        }))
+        RunMode::Leased(match self.kind {
+            TaskTimeKind::Lapse => LAPSED_CLAIMS_LEASE,
+            TaskTimeKind::Quiet => QUIET_FLAGS_LEASE,
+        })
     }
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, anyhow::Result<()>> {
         let tick = context.clone();
         let kind = self.kind;
         let mut after = None;
-        Box::pin(every(context, Duration::from_secs(15), async move || {
+        Box::pin(every(context, TASK_TIME_TICK, async move || {
             let state = tick
                 .parts()
                 .get::<LibraryState>()
                 .ok_or_else(|| anyhow::anyhow!("Core state is missing"))?;
             let started = Instant::now();
-            while !tick.is_stopping() && started.elapsed() < Duration::from_secs(20) {
+            while !tick.is_stopping() && started.elapsed() < TASK_TIME_STEP_BUDGET {
                 if !tick.step(task_time_step(&state, kind, &mut after)).await? {
                     break;
                 }
