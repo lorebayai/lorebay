@@ -188,7 +188,8 @@ pub(crate) enum ApiPersonRequestStatus {
 pub(crate) struct PersonRequestEntryResponse {
     kind: String,
     id: String,
-    key: String,
+    #[schema(required = true)]
+    key: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     path: String,
     title: String,

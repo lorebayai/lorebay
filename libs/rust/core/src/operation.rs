@@ -23,13 +23,13 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::FactName;
-use crate::ServerWords;
 use crate::domain::agent_departure_notice::take_departure;
 use crate::domain::agent_space_access::{check_agent_in_space, no_space_exempt};
 use crate::domain::stored::require_stored_id;
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
 use crate::repository::AgentDepartureNoticeRepository;
 use crate::{AGENT_WRITE_LIMIT, AGENT_WRITE_WINDOW};
+use crate::{RequestKinds, ServerWords};
 
 use crate::{
     AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
@@ -186,6 +186,8 @@ pub trait DatabaseTransactions: Send + Sync {
 pub struct LibrarySettings {
     #[builder(default = ServerWords::default())]
     pub server_words: ServerWords,
+    #[builder(default = RequestKinds::default())]
+    pub request_kinds: RequestKinds,
     #[builder(default = false)]
     pub personal_spaces_released: bool,
     #[builder(default = false)]

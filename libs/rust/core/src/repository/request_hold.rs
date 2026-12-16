@@ -61,6 +61,7 @@ pub(super) fn effective_request_status(now: DateTime<Utc>) -> SimpleExpr {
     Expr::case(
         Expr::col((request::Entity, request::Column::Status))
             .eq("pending")
+            .and(Expr::col((request::Entity, request::Column::HostKind)).is_null())
             .and(Expr::col((request::Entity, request::Column::Id)).in_subquery(expired_holds(now))),
         "resolved",
     )

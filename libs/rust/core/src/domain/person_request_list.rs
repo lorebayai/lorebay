@@ -32,7 +32,7 @@ use crate::repository::{
     PersonRequestListRequest, PersonRequestRepository, RequestAssignmentRepository,
     RequestHoldRepository, SpaceRepository, TaskRepository, WaitingRequestRepository,
 };
-use crate::{CallTarget, Caller, LibraryState, OperationHandle};
+use crate::{CallTarget, Caller, HostTarget, LibraryState, OperationHandle, RequestKinds};
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[serde(untagged)]
@@ -153,7 +153,7 @@ pub struct RequestReceipts {
 pub struct PersonRequestEntry {
     pub kind: String,
     pub id: String,
-    pub key: String,
+    pub key: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub path: String,
     pub title: String,
@@ -304,7 +304,8 @@ pub async fn list_person_requests(
                     .map(|row| request_cursor(&binding, row))
                     .transpose()?;
                 let projection = (RequestProjectionMode::Summary, now);
-                let items = project_requests_at(handle, caller, &rows, projection).await?;
+                let context = (handle, &state.settings().request_kinds);
+                let items = project_requests_at(context, caller, &rows, projection).await?;
                 Ok(Page { items, next_cursor })
             },
         )
@@ -319,13 +320,13 @@ pub(super) enum RequestProjectionMode {
 }
 
 pub(super) async fn project_requests(
-    handle: OperationHandle<'_>,
+    (handle, kinds): (OperationHandle<'_>, &RequestKinds),
     caller: &Caller,
     rows: &[space_person_request::Model],
     mode: RequestProjectionMode,
 ) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
     project_requests_at(
-        handle,
+        (handle, kinds),
         caller,
         rows,
         (mode, database_now(handle.transaction()).await?),
@@ -334,7 +335,7 @@ pub(super) async fn project_requests(
 }
 
 pub(super) async fn project_requests_at(
-    handle: OperationHandle<'_>,
+    (handle, kinds): (OperationHandle<'_>, &RequestKinds),
     caller: &Caller,
     rows: &[space_person_request::Model],
     (mode, now): (RequestProjectionMode, DateTime<Utc>),
@@ -367,6 +368,7 @@ pub(super) async fn project_requests_at(
     )
     .await?;
     let projection = RequestProjection {
+        kinds,
         holds: &holds,
         now,
         approvals: &approvals,
@@ -411,6 +413,7 @@ fn projection_people(
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct RequestProjection<'a> {
+    kinds: &'a RequestKinds,
     holds: &'a [space_request_hold::Model],
     now: DateTime<Utc>,
     approvals: &'a [space_agent_approval::Model],
@@ -523,6 +526,24 @@ impl RequestProjection<'_> {
                 .flatten()
                 .is_some_and(|role| role != SpaceRole::Viewer)
         {
+            if let Some(kind) = row
+                .host_kind
+                .as_deref()
+                .and_then(|name| self.kinds.get(name))
+            {
+                return kind
+                    .decisions()
+                    .into_iter()
+                    .map(|decision| RequestDecision {
+                        required_parts: decision.required_parts,
+                        ..request_decision(
+                            decision.operation.as_str(),
+                            &decision.label,
+                            row.target_version,
+                        )
+                    })
+                    .collect();
+            }
             match row.kind.as_str() {
                 "question" => vec![request_decision(
                     "answer_request",
@@ -545,13 +566,27 @@ impl RequestProjection<'_> {
         row: &space_person_request::Model,
         proposals: &[KnowledgeProposal],
     ) -> Option<PersonRequestEntry> {
+        if row.host_kind.is_some() {
+            return row
+                .host_target
+                .clone()
+                .and_then(|value| serde_json::from_value::<HostTarget>(value).ok())
+                .map(|target| PersonRequestEntry {
+                    kind: target.kind,
+                    id: target.id,
+                    key: None,
+                    path: String::new(),
+                    title: target.title,
+                    version: Some(1),
+                });
+        }
         if matches!(row.kind.as_str(), "question" | "approval") {
             row.from_task_id
                 .and_then(|id| self.tasks.get(&id))
                 .map(|task| PersonRequestEntry {
                     kind: "task".into(),
                     id: encode_task_id(task.random_id),
-                    key: format_key(KeyKind::Task, task.number),
+                    key: Some(format_key(KeyKind::Task, task.number)),
                     title: task.title.clone(),
                     version: Some(row.target_version),
                     path: String::new(),
@@ -641,7 +676,10 @@ impl RequestProjection<'_> {
             },
             deadline: ApiTime(hold.deadline_at.with_timezone(&Utc)),
             server_time: ApiTime(self.now),
-            state: if hold.state == "held" && hold.deadline_at <= self.now {
+            state: if row.host_kind.is_none()
+                && hold.state == "held"
+                && hold.deadline_at <= self.now
+            {
                 "settled".into()
             } else {
                 hold.state.clone()
@@ -745,7 +783,7 @@ impl RequestProjection<'_> {
             target: PersonRequestEntry {
                 kind: "entry".to_owned(),
                 id: entry.id.to_string(),
-                key: format_key(KeyKind::Knowledge, entry.number),
+                key: Some(format_key(KeyKind::Knowledge, entry.number)),
                 path: entry.path.clone(),
                 title: super::knowledge::resolved_display_name(entry),
                 version: entry.latest_version,
@@ -1040,7 +1078,8 @@ fn computed_requests(
     rows.iter()
         .map(|row| {
             let mut row = row.clone();
-            if row.status == "pending"
+            if row.host_kind.is_none()
+                && row.status == "pending"
                 && let Some(hold) = holds.iter().find(|hold| {
                     hold.request_id == row.id && hold.state == "held" && hold.deadline_at <= now
                 })

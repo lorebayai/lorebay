@@ -15,6 +15,7 @@ use typed_builder::TypedBuilder;
 use policy::{RefCallerPolicy, RefSignUp};
 use routes::{FakeHostedStore, ref_routes};
 
+mod kinds;
 mod policy;
 mod routes;
 mod words;
@@ -80,6 +81,7 @@ async fn main() -> Result<()> {
         .command(command)
         .mcp_server_name("reference_host")
         .server_words(words::words())
+        .request_kinds(vec![Arc::new(kinds::VendorCheck)])
         .account_store(store.clone())
         .initialize(move |state| {
             startup_store.bind(AccountInbound::new(AuthState::from_ref(state)))

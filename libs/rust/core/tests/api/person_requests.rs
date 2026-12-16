@@ -851,3 +851,9 @@ async fn assert_other_space_policy(fixture: &Fixture, proposal: &str) -> anyhow:
     reason = "integration scenario assertions fail on unexpected responses"
 )]
 mod questions;
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "integration scenario assertions fail on unexpected responses"
+)]
+mod host_kinds;

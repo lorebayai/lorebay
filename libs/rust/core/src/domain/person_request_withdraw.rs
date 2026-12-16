@@ -57,7 +57,13 @@ pub async fn prepare_person_request_withdrawal(
                     .await?
                     .ok_or(PersonRequestError::NotFound)?;
                 check_withdrawal_access(OperationAccess::Read(handle), caller, &parent).await?;
-                person_request_result(caller, handle, &space, item).await
+                person_request_result(
+                    caller,
+                    (handle, &state.settings().request_kinds),
+                    &space,
+                    item,
+                )
+                .await
             },
         )
         .await
@@ -70,6 +76,7 @@ pub async fn withdraw_person_request(
     target: PersonRequestTarget<'_>,
     proposal_id: Option<&str>,
 ) -> Result<PersonRequest, PersonRequestError> {
+    let kinds = write.state().settings().request_kinds.clone();
     let call = match target {
         PersonRequestTarget::Id(id) => CallTarget::Object(TargetKind::Request, id),
         PersonRequestTarget::Space { space, .. } => CallTarget::Space(space),
@@ -81,11 +88,11 @@ pub async fn withdraw_person_request(
         .await
         .map_err(unknown_request)?;
     let request_id = parent.id.to_string();
+    let space = parent.space_id.to_string();
     let item = ItemRef::Id(&request_id);
     if parent.status == "withdrawn" && proposal_id.is_none() {
         write.finish_without_record();
-        return person_request_result(caller, write.handle(), &parent.space_id.to_string(), item)
-            .await;
+        return person_request_result(caller, (write.handle(), &kinds), &space, item).await;
     }
     if parent.status == "pending" {
         let now = database_now(write.transaction()).await?;
@@ -124,7 +131,7 @@ pub async fn withdraw_person_request(
         &caller.tenant_id,
         (refs, metadata),
     );
-    person_request_result(caller, write.handle(), &parent.space_id.to_string(), item).await
+    person_request_result(caller, (write.handle(), &kinds), &space, item).await
 }
 
 pub(super) fn asking_join(caller: &Caller, parent: &request::Model) -> bool {
@@ -142,7 +149,7 @@ pub(super) async fn withdrawn_error(
 ) -> Result<PersonRequestError, PersonRequestError> {
     let request = person_request_result(
         caller,
-        write.handle(),
+        (write.handle(), &write.state().settings().request_kinds),
         &parent.space_id.to_string(),
         ItemRef::Id(&parent.id.to_string()),
     )

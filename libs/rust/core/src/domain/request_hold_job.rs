@@ -4,8 +4,8 @@ use futures_util::future::BoxFuture;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 
 use super::request_decide::{HoldAction, database_now, lock_request, settle_or_take_back};
-use crate::repository::RequestHoldRepository;
-use crate::{LibraryState, Write};
+use crate::repository::{MemberRepository, PersonRequestRepository, RequestHoldRepository};
+use crate::{LibraryState, Write, lock_tenant_for_write};
 
 pub const SETTLE_HELD_DECISIONS_LEASE: LeaseKey = LeaseKey::new(13);
 const HOLD_SETTLE_STEP_BUDGET: Duration = Duration::from_secs(20);
@@ -55,6 +55,20 @@ async fn settle_next(write: &mut Write<'_>) -> anyhow::Result<bool> {
         write.finish_without_record();
         return Ok(false);
     };
+    if PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(&hold.request_id.to_string())
+        .await?
+        .is_some_and(|row| row.host_kind.is_some())
+    {
+        lock_tenant_for_write(write.transaction(), &hold.tenant_id.to_string()).await?;
+        MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .share_space(&hold.space_id.to_string())
+            .await?;
+    }
     let mut row = lock_request(
         write,
         &hold.space_id.to_string(),

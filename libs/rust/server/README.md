@@ -24,15 +24,15 @@ Hosts pass `.command(ServerCommand)`; `try_parse_from` returns clap errors.
 `.openapi(document)` registers full logical Host paths under its route prefixes;
 documents omit disabled operations and unused schemas. Both `/v1/openapi.json`
 URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal routes.
+`.request_kinds(kinds)` registers kinds distinct from Core's and each other.
 `.server_words(ServerWords)` overrides or suppresses Core's words at each
 `ServerWordPlace`, such as the Inbox tail; missing entries use Core's words.
 
-Register a host migrator with `.migrations(HostMigrations::of::<M>())`, using
-`HostMigrations` from `lorebay-database`. The unit value `OssMigrator`
-applies every numbered migration into `lorebay_migration`. The host's
-migrator uses its own prefixed history table. One lock and transaction
-cover both sets. `OSS_TABLES` names the tables protected from Host column
-changes, drops and incoming foreign keys; refusals use `ServerError`.
+Register a host migrator with `.migrations(HostMigrations::of::<M>())` from
+`lorebay-database`. `OssMigrator` applies every numbered migration into
+`lorebay_migration`; the host's migrator uses its own prefixed history table.
+One lock and transaction cover both sets. `OSS_TABLES` protects its tables
+from Host column changes, drops and incoming foreign keys, using `ServerError`.
 Prior history tables, earlier schemas and unknown OSS versions refuse startup.
 `MigrationRefusal` stays in the error chain for Host recovery instructions.
 

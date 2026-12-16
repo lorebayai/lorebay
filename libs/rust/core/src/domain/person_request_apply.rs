@@ -157,7 +157,7 @@ async fn finish_decision(
     };
     let result = person_request_result(
         caller,
-        write.handle(),
+        (write.handle(), &write.state().settings().request_kinds),
         &parent.space_id.to_string(),
         ItemRef::Id(&parent.id.to_string()),
     )

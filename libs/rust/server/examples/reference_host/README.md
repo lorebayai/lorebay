@@ -5,7 +5,8 @@ hosted identity adapter, creates independent orgs and adds people as an org
 admin, and refuses writes to spaces whose names start with `Frozen `. It wraps
 the configured sign-up policy to refuse new addresses that start with `held-`.
 Use it as an example of composing a host and running the shared isolation
-sweep against an executable.
+sweep against an executable. It registers the Approval kind `ref.vendor_check`
+with an allowing check and an empty effect.
 Its `ServerWords` entries replace all five agent places: first-space steps,
 no-space refusals, chat connect guidance, sponsor-only controls and the
 bring-back sentence for a sponsor who left an org or was removed.
